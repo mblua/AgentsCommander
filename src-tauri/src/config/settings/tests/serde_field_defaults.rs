@@ -875,7 +875,7 @@ fn read_ipc_blackbox_enabled_from_path_reads_only_a_merged_true() {
 
 #[test]
 fn tutorial_flags_default_false_when_missing_from_json() {
-    // Old settings.json without the #5228 tutorial flags must deserialize to false.
+    // Old settings.json without the tutorial flags must deserialize to false.
     let json = r#"{
             "defaultShell": "bash",
             "defaultShellArgs": [],

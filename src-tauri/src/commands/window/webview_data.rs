@@ -1,4 +1,4 @@
-//! #5279: every product window of one instance uses that instance's own
+//! Every product window of one instance uses that instance's own
 //! `WebView` data directory, so another build on the same host cannot read,
 //! delete, or make the toolkit delete its storage. wry applies it on Linux
 //! and Windows; macOS ignores it.

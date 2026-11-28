@@ -395,7 +395,7 @@ fn e2432_p02_registered_atomic_failure_retains_actual_revision_and_owner() {
     assert_eq!(actual.rows[0].raw["label"], json!("Own"));
 }
 
-// #5288: an agent-file edit never adds a row to a shared configuration identity.
+// An agent-file edit never adds a row to a shared configuration identity.
 fn identity_file(registered: bool, rows: &[(&str, &str, &str)]) -> Value {
     let key = if registered { "id" } else { "key" };
     let agents: Vec<Value> = rows

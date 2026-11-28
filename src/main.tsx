@@ -31,7 +31,7 @@ if (isTauri) {
 
 void initLogLevelForWindow();
 
-// #1652 / #1707 - installed for EVERY window, but it runs only when the
+// Installed for EVERY window, but it runs only when the
 // backend's boot snapshot of `ipcBlackBoxEnabled` is true (a save applies on the
 // next start). Each window keys its record by its own webview label.
 void installIpcBlackBox(BlackBoxAPI.enabled);
@@ -68,7 +68,7 @@ if (!isTauri) {
     root
   );
 } else if (windowType === "watchers") {
-  // #1171 - the query parameter is only read here, on the window's first creation. The
+  // The query parameter is only read here, on the window's first creation. The
   // window is a singleton, so every later open focuses it and re-scopes it through the
   // `watchers_scope_request` event instead.
   render(
@@ -99,7 +99,7 @@ if (!isTauri) {
     root
   );
 } else {
-  // #1652 - one harvester per app start. The main window always exists, and
+  // One harvester per app start. The main window always exists, and
   // scanning from exactly one window is what keeps a single previous-run record
   // from being reported by several windows at once. `harvestIpcBlackBox` awaits
   // the install started above, so this line does not need to.

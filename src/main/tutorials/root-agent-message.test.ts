@@ -1,5 +1,5 @@
 // @vitest-environment node
-// #5287 - pure rules and the exact message.
+// Pure rules and the exact message.
 import { describe, expect, it } from "vitest";
 import { AGENTS, TEAM_NAME } from "./create-first-team";
 import {

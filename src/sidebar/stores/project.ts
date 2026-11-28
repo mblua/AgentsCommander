@@ -74,7 +74,7 @@ let taskGeneration = 0;
 let nextTaskRequest = 0;
 
 export const NEW_PROJECT_PICKER_TITLE = "Select a folder for your project";
-/** #5228 - last New Project result; `seq` grows on every result. */
+/** Last New Project result; `seq` grows on every result. */
 export type NewProjectOutcome = { seq: number; path: string | null; created: boolean };
 const [newProjectOutcome, setNewProjectOutcome] =
   createSignal<NewProjectOutcome>({ seq: 0, path: null, created: false });

@@ -257,7 +257,7 @@ fn split_new_row_alias_edit(path: &std::path::Path) {
     assert!(error.contains("'Two'"), "{error}");
     assert_eq!(std::fs::read(directional_path).unwrap(), before_main);
     assert_eq!(std::fs::read(&sidecar).unwrap(), before_sidecar);
-    // #5288: the alias row reaches disk only outside save, as a pre-existing duplicate.
+    // The alias row reaches disk only outside save, as a pre-existing duplicate.
     let owner = if serde_json::from_slice::<Value>(&before_sidecar).unwrap()["agents"].is_array() {
         sidecar.clone()
     } else {

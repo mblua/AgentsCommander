@@ -1,4 +1,4 @@
-//! Signal exit (#5275): the desktop app's answer to SIGTERM, SIGHUP and SIGINT.
+//! Signal exit: the desktop app's answer to SIGTERM, SIGHUP and SIGINT.
 //! Includes the listener that logs every delivery and the watchdog that bounds
 //! the shutdown. Does not include the exit claim (`QuitGate`) or the exit itself.
 

@@ -360,7 +360,7 @@ fn e2432_id_hash_activation_anagram_alias_is_source_local() {
     assert!(error.contains("DuplicateConfigurationIdentity"), "{error}");
     assert!(error.contains("'Incumbent'"), "{error}");
     assert_eq!(hash_activation_files(temp.path()), files);
-    // #5288: the alias reaches disk only outside save, as a pre-existing duplicate.
+    // The alias reaches disk only outside save, as a pre-existing duplicate.
     let sidecar = b3_sidecar_path(temp.path());
     let mut raw = serde_json::Value::Object(b3_object(&sidecar));
     let mut row = raw["agents"][0].clone();

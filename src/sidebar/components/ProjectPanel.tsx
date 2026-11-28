@@ -3031,7 +3031,7 @@ const ProjectPanel: Component = () => {
                       {communication()?.message}
                     </span>
                   </Show>
-                  {/* #592 - drift indicator for a WG replica session. Mirrors the
+                  {/* Drift indicator for a WG replica session. Mirrors the
                       SessionItem badge: the backend marks profileOutdated in
                       list_sessions when the loaded cell != current config; clicking
                       relaunches via the existing replica restart (re-stamps the hash

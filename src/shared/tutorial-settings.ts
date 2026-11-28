@@ -1,6 +1,6 @@
 import type { AppSettings } from "./types";
 
-/** #5228 - flags stored by the backend (P01); not part of AppSettings to keep types.ts small. */
+/** Flags stored by the backend (P01); not part of AppSettings to keep types.ts small. */
 export type TutorialSettings = {
   tutorialHintDismissed?: boolean;
   teamTutorialCompleted?: boolean;

@@ -155,23 +155,23 @@ const API_CLIENT_EXPIRY_MS: Record<Exclude<ApiClientExpiryOption, "default">, nu
 const errorMessage = (err: unknown): string =>
   err instanceof Error ? err.message : String(err);
 
-/** #2306 - the one reason both surfaces disable moves when the local overlay owns
+/** The one reason both surfaces disable moves when the local overlay owns
  *  top-level `agents`. Kept identical here and in AgentPickerModal. */
 const MOVE_OVERLAY_REASON =
   "Agent order is controlled by the local settings overlay (settings.50.personal.no-git.json).";
 
-/** #2544 - why every reorder handle is disabled while the draft's agent id
+/** Why every reorder handle is disabled while the draft's agent id
  *  sequence differs from the last backend-known one. */
 const REORDER_DRAFT_REASON = "Save your agent changes before reordering.";
 
-/** #2544 - `.just-dropped` lifetime; equal to the CSS keyframe duration. */
+/** `.just-dropped` lifetime; equal to the CSS keyframe duration. */
 const JUST_DROPPED_MS = 420;
 
-/** #2544 - ordered comparison: same length and the same id at every index. */
+/** Ordered comparison: same length and the same id at every index. */
 const sameIdSequence = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((id, index) => id === b[index]);
 
-/** #1313 - shape-only check: a plausible complete executable path must contain
+/** Shape-only check: a plausible complete executable path must contain
  *  a directory separator (`\` or `/`). Bare names like `powershell.exe` or
  *  `pwsh` warn; anything with a separator is the user's responsibility from
  *  there on. Empty/whitespace-only values do not warn (an empty field claims
@@ -181,7 +181,7 @@ export function isPlausibleCompleteExecutablePath(value: string): boolean {
   return trimmed === "" || trimmed.includes("/") || trimmed.includes("\\");
 }
 
-/** #2482 - the full runtime shape check, exported for its own tests. Accepts
+/** The full runtime shape check, exported for its own tests. Accepts
  *  exactly what `QuotaSourceConfig::ScreenRegex` and `::ScreenRegexRemaining`
  *  deserialize, nothing more. */
 export function isQuotaSource(v: unknown): v is QuotaSourceConfig {
@@ -193,7 +193,7 @@ export function isQuotaSource(v: unknown): v is QuotaSourceConfig {
   return true;
 }
 
-/** #1951 - the invalid Default Shell warning is platform-specific. Windows
+/** The invalid Default Shell warning is platform-specific. Windows
  *  names Git Bash's bash.exe, the shell the Windows host-platform rules
  *  require (src-tauri/src/config/session_context.rs); every other platform
  *  names /bin/bash, the backend's non-Windows default
@@ -210,7 +210,7 @@ const TERMINAL_SNAPSHOT_CONFLICT_MESSAGE =
 type SettingsTab =
   "general" | "agents" | "resources" | "integrations" | "watchers" | "context-history";
 
-// #4049 Context Heat Map is desktop-only: the browser never lists or opens it.
+// Context Heat Map is desktop-only: the browser never lists or opens it.
 const TABS: { key: SettingsTab; label: string }[] = [
   { key: "general", label: "General" },
   { key: "agents", label: "Coding Agents" },
@@ -223,7 +223,7 @@ const TABS: { key: SettingsTab; label: string }[] = [
 /**
  * Map an `open_settings` section to a tab.
  *
- * Exported for #1171's test: an unknown section falls back to `"general"` **silently**, so
+ * Exported for its test: an unknown section falls back to `"general"` **silently**, so
  * a caller asking for a tab that was never wired here opens the wrong one with no error and
  * no log. That is exactly what happens today for `"resources"`, which the Resource Monitor
  * asks for (`resource-monitor/App.tsx:422`) and which is missing below, so the one existing
@@ -290,7 +290,7 @@ const cloneSettings = (value: AppSettings | null): AppSettings | null => {
   return JSON.parse(JSON.stringify(value)) as AppSettings;
 };
 
-/** #2306 - `SettingsSnapshot` carries response-only metadata beside
+/** `SettingsSnapshot` carries response-only metadata beside
  *  `AppSettings`. None of it is a setting: strip it before a snapshot ever
  *  reaches the draft, so no Save payload can echo it back. */
 const appSettingsOnly = (snapshot: AppSettings | null): AppSettings | null => {
@@ -306,7 +306,7 @@ const appSettingsOnly = (snapshot: AppSettings | null): AppSettings | null => {
   return settingsOnly;
 };
 
-// #2337 - the typing-hold bounds the backend enforces in
+// The typing-hold bounds the backend enforces in
 // `validate_typing_hold_settings` (settings.rs). The draft is checked against the
 // same numbers so the modal refuses an invalid window before the save round-trip.
 const ROOM_IDLE_CONFIRMATION_SECONDS_DEFAULT = 15;
@@ -319,7 +319,7 @@ const TYPING_HOLD_SECONDS_DEFAULT = 30;
 const TYPING_HOLD_SECONDS_MIN = 1;
 const TYPING_HOLD_SECONDS_MAX = 3600;
 
-// #2597 — grow the params textarea to fit its content. scrollHeight excludes
+// Grow the params textarea to fit its content. scrollHeight excludes
 // the border (box-sizing: border-box), so add it back; 28px = one-line floor.
 function fitProfileCommand(el: HTMLTextAreaElement): void {
   const border = el.offsetHeight - el.clientHeight;
@@ -327,7 +327,7 @@ function fitProfileCommand(el: HTMLTextAreaElement): void {
   el.style.height = `${Math.max(28, el.scrollHeight + border)}px`;
 }
 
-// #2597 — params are one logical line: newlines (paste/drop) become spaces.
+// Params are one logical line: newlines (paste/drop) become spaces.
 // Keeps the caret at the same logical offset. Returns the sanitized value.
 function sanitizeProfileCommandInput(el: HTMLTextAreaElement): string {
   const raw = el.value;
@@ -369,7 +369,7 @@ function parseRoomIdleConfirmationSeconds(raw: string): number | null {
     : null;
 }
 
-/** #1347 - the notice shown under every settings input whose value is persisted
+/** The notice shown under every settings input whose value is persisted
  *  unencrypted in the instance settings.30.instance.no-git.json. `path` is the backend-resolved
  *  absolute file path (SettingsSnapshot.settingsFilePath); a null path degrades
  *  to the same warning without the location, because the storage fact holds
@@ -397,7 +397,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   );
   const [terminalSnapshotsOpeningValue, setTerminalSnapshotsOpeningValue] =
     createSignal(seededSettings?.terminalSnapshotsEnabled ?? false);
-  // #2337 - the input's own text, so an invalid draft (blank or fractional) can
+  // The input's own text, so an invalid draft (blank or fractional) can
   // stay on screen and keep Save disabled instead of being coerced to a number.
   const [typingHoldSecondsText, setTypingHoldSecondsText] = createSignal(
     String(seededSettings?.typingHoldSeconds ?? TYPING_HOLD_SECONDS_DEFAULT),
@@ -459,19 +459,19 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     createSignal<ApiClientMintResponse | null>(null);
   const [apiClientSecretCopied, setApiClientSecretCopied] = createSignal(false);
   const [saveError, setSaveError] = createSignal("");
-  // #1347 - snapshot-only metadata, kept out of `settings.data` on purpose: it
+  // Snapshot-only metadata, kept out of `settings.data` on purpose: it
   // is not a setting, must never enter the draft, the dirty check, or the save
   // payload, and the draft store is typed AppSettings and cannot carry it.
   const [settingsFilePath, setSettingsFilePath] = createSignal<string | null>(null);
-  // #2306 - snapshot metadata and modal-local move state. Moves are serialized
+  // Snapshot metadata and modal-local move state. Moves are serialized
   // per modal and never touch the draft until the refetch installs the order.
   const [overlayOwnsAgents, setOverlayOwnsAgents] = createSignal(false);
-  // #2716 - null while the agents layer is readable, else notice 2.
+  // Null while the agents layer is readable, else notice 2.
   const [agentsUnreadableReason, setAgentsUnreadableReason] = createSignal<string | null>(null);
   const [moveBusy, setMoveBusy] = createSignal(false);
   const [moveError, setMoveError] = createSignal("");
   const [moveAnnouncement, setMoveAnnouncement] = createSignal("");
-  // #2544 - the last backend-known agent id sequence. `expectedIds` is read from
+  // The last backend-known agent id sequence. `expectedIds` is read from
   // the draft only while the draft holds exactly this sequence.
   const [backendAgentIds, setBackendAgentIds] = createSignal<string[]>(
     (seededSettings?.agents ?? []).map((agent) => agent.id),
@@ -486,7 +486,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     setMoveAnnouncement(announcement);
   };
 
-  /** #2544 - the one writer of `backendAgentIds`. A keyboard pick-up taken from
+  /** The one writer of `backendAgentIds`. A keyboard pick-up taken from
    *  an order the backend no longer holds is abandoned, never committed. */
   const adoptBackendAgentOrder = (agents: readonly AgentConfig[]) => {
     const ids = agents.map((agent) => agent.id);
@@ -496,7 +496,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   };
   const [profileCellText, setProfileCellText] = createStore<Record<string, string>>({});
   const [profileCellErrors, setProfileCellErrors] = createStore<Record<string, string>>({});
-  // #3516 - invalid preflight timeout text by timeoutKey(); a present key blocks Save.
+  // Invalid preflight timeout text by timeoutKey(); a present key blocks Save.
   const [preflightTimeoutDrafts, setPreflightTimeoutDrafts] =
     createStore<Record<string, string>>({});
   const [preflightTest, setPreflightTest] = createSignal<
@@ -753,7 +753,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
 
   const [reseedTarget, setReseedTarget] = createSignal<CodingAgentDefinition | null>(null);
 
-  // #2143: one overlay feeds the params placeholder, the docs links and both tips windows.
+  // One overlay feeds the params placeholder, the docs links and both tips windows.
   const [agentHelpOverlay, setAgentHelpOverlay] =
     createSignal<AgentHelpOverlay>(EMPTY_AGENT_HELP_OVERLAY);
   onMount(() => {
@@ -807,7 +807,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   const railSideForIndex = (index: number): "left" | "right" =>
     index === 0 ? "left" : "right";
 
-  // #1098 - the rail a row click targets, honoring the current 1/2-rail mode.
+  // The rail a row click targets, honoring the current 1/2-rail mode.
   // 1-rail view: every row loads into the single (left) rail. 2-rail view:
   // index 0 targets the left rail, any later row the right/comparison rail.
   const rowRailTarget = (index: number): "left" | "right" =>
@@ -821,7 +821,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   };
 
   const selectAgentRail = (agentId: string, index: number) => {
-    // #1098 - 1-rail view: every row click loads into the single (left) rail.
+    // 1-rail view: every row click loads into the single (left) rail.
     // Never populate the second rail; clear any stale rightRailId (e.g. a left
     // per-rail select previously pointed at the right agent) so the view cannot
     // auto-switch to 2 rails.
@@ -856,7 +856,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   const toggleCell = (agentId: string, letter: string) =>
     setExpandedCells(`${agentId}:${letter}`, !isCellExpanded(agentId, letter));
 
-  // #2306 - every refetch installs the read-only snapshot metadata; neither the
+  // Every refetch installs the read-only snapshot metadata; neither the
   // flag nor the path is ever part of the draft or a save payload.
   const installSnapshotMetadata = (loaded: SettingsSnapshot) => {
     setSettingsFilePath(loaded.settingsFilePath ?? null);
@@ -893,7 +893,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     if (leftRailId() === null && agents[0]) setLeftRailId(agents[0].id);
   };
 
-  /** #2306 - install a refreshed snapshot without discarding unsaved edits: a
+  /** Install a refreshed snapshot without discarding unsaved edits: a
    *  dirty draft keeps every record and only receives the authoritative order
    *  and metadata; a clean draft is replaced wholesale like the mount path. The
    *  expanded row and rail IDs are then reconciled by stable ID. */
@@ -932,7 +932,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     reconcileRails(resultingAgents);
   };
 
-  // #2306 - one modal-local coalesced refresh for coding_agent_settings_updated.
+  // One modal-local coalesced refresh for coding_agent_settings_updated.
   let settingsRefreshInFlight: Promise<void> | null = null;
   let settingsRefreshQueued = false;
   const refreshCodingAgentSettings = (): Promise<void> => {
@@ -957,7 +957,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
 
   const reorderDraftStale = () =>
     !sameIdSequence((settings.data?.agents ?? []).map((agent) => agent.id), backendAgentIds());
-  /** #2544 - the one gate for every reorder gesture: busy, overlay-owned, or a
+  /** The one gate for every reorder gesture: busy, overlay-owned, or a
    *  draft whose id sequence the backend does not hold. */
   const settingsReorderDisabled = () =>
     moveBusy() || overlayOwnsAgents() || agentsUnreadableReason() !== null || reorderDraftStale();
@@ -1018,7 +1018,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     }, JUST_DROPPED_MS);
   };
 
-  /** #2544 - one reorder per gesture. `expectedIds` is the order the user saw;
+  /** One reorder per gesture. `expectedIds` is the order the user saw;
    *  the gate makes it the backend-known order. The authoritative state always
    *  comes from the follow-up get_settings. */
   const reorderSettingsAgent = async (agentId: string, targetIndex: number) => {
@@ -1130,7 +1130,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     }
   };
 
-  // #2544 - while picked up, rows render in `pendingOrder` but row controls
+  // While picked up, rows render in `pendingOrder` but row controls
   // write by draft index. Any pointer press, focus move or click that is not on
   // the grabbed handle cancels the pick-up first, so a remove, edit or select
   // never lands on another agent. Focus and click cover a screen reader's
@@ -1178,7 +1178,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     ]);
     setWebServerRunning(wsRunning);
     setApiServerRunning(apiRunning);
-    // `?? null` tolerates a mixed-version backend that predates #1347.
+    // `?? null` tolerates a mixed-version backend that predates this metadata.
     installSnapshotMetadata(loaded);
     if (!draftDirty()) {
       const nextSettings = cloneSettings(appSettingsOnly(loaded));
@@ -1215,7 +1215,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     setSettings("data", key as any, value as any);
   };
 
-  // #2236 D17: capture-phase document listener, so it runs before Solid's
+  // Capture-phase document listener, so it runs before Solid's
   // delegated handlers and shortcuts.ts, and only while the control is focused.
   const [capturingHotkey, setCapturingHotkey] = createSignal(false);
   const [hotkeyCaptureError, setHotkeyCaptureError] = createSignal<string | null>(null);
@@ -1245,7 +1245,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     onCleanup(() => document.removeEventListener("keydown", onHotkeyCapture, true));
   });
 
-  /** #1796 - one shape for both selected-row rail fields, written once. `updateField`
+  /** One shape for both selected-row rail fields, written once. `updateField`
    *  writes the store synchronously, so `draft` already holds this keystroke in the
    *  edited field's own position and the sibling's stored value in the other. An invalid
    *  value persists as typed, is not published, and the hint uses the same predicate. */
@@ -1288,7 +1288,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     </>
   );
 
-  // ── #1171 Watchers ────────────────────────────────────────────────────────
+  // ── Watchers ──────────────────────────────────────────────────────────────
   // The map is `Record<string, WatcherEntry>`, not of `WatcherConfig`: the Rust side keeps
   // an entry it could not parse verbatim so one malformed watcher costs one watcher instead
   // of the whole settings file. Everything below therefore reads through `isWatcherConfig`
@@ -1350,7 +1350,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     }));
   };
 
-  // ── #1171 Reach, held by the section rather than by each row ───────────────
+  // ── Reach, held by the section rather than by each row ─────────────────────
   // Whether a watcher holds one of an agent's 8 slots cannot be answered from that watcher
   // alone: it depends on every other enabled row, on where their ids fall in key order, and
   // on the agents, which this same modal edits in this same draft. So one debounced call
@@ -1413,7 +1413,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     onCleanup(() => clearTimeout(timer));
   });
 
-  // #3516 - preflight writers. Each marks the draft dirty first, so a settings
+  // Preflight writers. Each marks the draft dirty first, so a settings
   // refetch keeps the edit; an empty command or timeout removes the key.
   const dropPreflightTimeoutDrafts = (match: (key: string) => boolean) =>
     setPreflightTimeoutDrafts(produce((drafts) => {
@@ -1502,25 +1502,25 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     pendingQuotaSeed.delete(agentId);
   };
 
-  /** #2680 - ids of agents created in this modal whose command was not yet known
+  /** Ids of agents created in this modal whose command was not yet known
    *  when they were created. The catalog path seeds at creation; the manual path
    *  is created with `command: ""`, so its seed waits for the first command. */
   const pendingQuotaSeed = new Set<string>();
 
-  /** #2482 - what the field shows. Reads the root map, never `AgentConfig`. */
+  /** What the field shows. Reads the root map, never `AgentConfig`. */
   const quotaPattern = (agentId: string): string => {
     const entry = settings.data?.quotaSources?.[agentId];
     // Narrows the FULL shape, not just `kind`: p1's fallback arm is any JSON value.
     return isQuotaSource(entry) ? entry.pattern : "";
   };
 
-  /** #2687 - the stored kind; an absent or invalid entry falls back to `screenRegex`. */
+  /** The stored kind; an absent or invalid entry falls back to `screenRegex`. */
   const quotaKind = (agentId: string): QuotaSourceConfig["kind"] => {
     const entry = settings.data?.quotaSources?.[agentId];
     return isQuotaSource(entry) ? entry.kind : "screenRegex";
   };
 
-  /** #2482 - write, or remove the key when the field is cleared. */
+  /** Write, or remove the key when the field is cleared. */
   const setQuotaPattern = (agentId: string, pattern: string): void => {
     if (!settings.data) return;
     const blank = pattern.trim() === "";
@@ -1538,7 +1538,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     );
   };
 
-  /** #2687 - the suggest button writes the suggestion's kind along with its pattern. */
+  /** The suggest button writes the suggestion's kind along with its pattern. */
   const setQuotaSource = (agentId: string, source: SuggestedQuotaSource): void => {
     if (!settings.data) return;
     pendingQuotaSeed.delete(agentId);
@@ -1720,7 +1720,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
 
   const removeProfileLetter = (letter: string) => {
     if (!settings.data || letter === "A") return;
-    // #2057 (D1/D8) - the guard is a runtime invariant, not just a disabled
+    // The guard is a runtime invariant, not just a disabled
     // attribute: a slot still held by a live coding agent is never deleted.
     if (slotHolderIds(letter).length > 0) return;
     setDraftDirty(true);
@@ -1750,7 +1750,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     dropPreflightTimeoutDrafts((key) => key.startsWith("cell:") && key.endsWith(suffix));
   };
 
-  // #2057 (D5) - empties this one agent's cell and label for `letter` so the
+  // Empties this one agent's cell and label for `letter` so the
   // blocked slot delete has a path to become unblocked. Deletes the exact
   // per-agent key in the local stores, never the whole-letter sweep.
   const clearProfileCell = (agentId: string, letter: string) => {
@@ -1879,7 +1879,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     for (const agent of added) addAgent(agent);
   };
 
-  /** #1965 — a preset captured from an older catalog generation must not be
+  /** A preset captured from an older catalog generation must not be
    *  registered after a project switch or reload: revalidate identity and the
    *  current generation immediately before writing. */
   const addCatalogPreset = (def: CodingAgentDefinition, presetGeneration: number) => {
@@ -2219,7 +2219,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
         "numbers from 1 to 10000"
       : null;
 
-  // #2704 - which General category holds a blocking validation error (red dot cue).
+  // Which General category holds a blocking validation error (red dot cue).
   const generalInvalid = createMemo((): Record<GeneralCategoryId, boolean> => ({
     appearance: !!(validateScreenshotHotkey() || validateSidebarCompactHotkey() || validateRoomNumberMask()),
     terminal: !!(validateTypingHoldSeconds() || validateResponseCloseIdleSeconds()),
@@ -2259,7 +2259,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     setTerminalSnapshotsOpeningValue(authoritative.terminalSnapshotsEnabled);
     setDraftDirty(false);
     setSaveError(TERMINAL_SNAPSHOT_CONFLICT_MESSAGE);
-    // #1173 — the draft above already persisted the new bind/port, so the
+    // The draft above already persisted the new bind/port, so the
     // conflict must not skip the restart the success path runs; otherwise the
     // modal reports the new endpoint as running while the server still
     // listens on the old one, and the advanced seed hides the delta on retry.
@@ -2337,7 +2337,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
-    // #3516 - the open preflight test panel owns Escape (second guard).
+    // The open preflight test panel owns Escape (second guard).
     if (preflightTest()) return;
     if (e.key === "Escape") closeSettings();
   };
@@ -2388,7 +2388,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                   await SettingsAPI.stopWebServer();
                   setWebServerRunning(false);
                 } else {
-                  // #1453 - start_web_server returns false when the bind
+                  // start_web_server returns false when the bind
                   // fails, so ignoring it reported a running server that
                   // never bound.
                   const ok = await SettingsAPI.startWebServer();
@@ -2421,7 +2421,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     </div>
   );
 
-  // #2704 - General tab categories + search. All five panes stay mounted (inactive ones
+  // General tab categories + search. All five panes stay mounted (inactive ones
   // get `hidden`) so field drafts, hints, mint results and testids survive switching.
   const generalPane = (id: GeneralCategoryId, children: JSX.Element) => (
     <section
@@ -3633,7 +3633,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
           data-ac-role="button"
           data-ac-state={pill()}
         >
-          {/* #2544 - the reorder handle never selects the rail: its click is
+          {/* The reorder handle never selects the rail: its click is
               always stopped, and its keydown never reaches the row head. */}
           <button
             class="settings-agent-drag-handle"
@@ -3675,7 +3675,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
             style={{ display: "flex", "align-items": "center", gap: "4px", "flex": "0 0 auto" }}
           >
           <div class="settings-agent-row-actions">
-            {/* #526: the rail indicator is shown once, on the color line. #895:
+            {/* The rail indicator is shown once, on the color line.
                 Keep this action column symmetric across every configured row. Do not add a
                 per-row rail Remove: it widened only one row, squeezed the meta column, and
                 wrapped the rail pill. Clearing the comparison stays in the right rail header. */}
@@ -3711,7 +3711,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
               class="settings-agent-chevron"
               onClick={(e) => {
                 e.stopPropagation();
-                // #2545 - the press that expands also does what "See profiles"
+                // The press that expands also does what "See profiles"
                 // does. Read before toggling: afterwards it is inverted.
                 const willExpand = !expanded();
                 toggleAgentEditor(agent.id);
@@ -4045,7 +4045,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
               </div>
             </label>
             {renderAgentEnvEditor(agent, i())}
-            {/* #769 Phase 2 — re-seed this tool's default config folder to the
+            {/* Re-seed this tool's default config folder to the
                 shipped default. Only for built-ins that ship a re-seedable
                 master (claude/codex/opencode today); gate is exact-basename. */}
             <Show when={reseedableDefForCommand(agent.command)}>
@@ -4087,7 +4087,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
           onClose={() => setGeneralOpen(false)}
         />
       </Show>
-      {/* #1965 — catalog status. Failures and warnings render path/reason as
+      {/* Catalog status. Failures and warnings render path/reason as
           text and are never replaced by selectable embedded defaults. */}
       <Show when={codingAgentsStore.loading()}>
         <div
@@ -4542,7 +4542,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
             data-ac-testid={`${cardId}.env`}
             data-ac-role="surface"
           >
-            {/* #614 — <Index> (keyed by position) not <For> (keyed by row-object
+            {/* <Index> (keyed by position) not <For> (keyed by row-object
                 reference): updateCellEnvRow replaces the row object on every
                 keystroke, so a reference-keyed <For> would dispose+recreate the
                 edited <input> and drop focus after one character. <Index> keeps a
@@ -4628,7 +4628,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
 
           <Show when={letter !== "A"}>
             <div class="settings-profile-card-footer">
-              {/* #538: per-cell "Delete cell" removed — cells are never deleted
+              {/* Per-cell "Delete cell" removed — cells are never deleted
                   individually. Slot-level "Delete Profile" (drops the letter from
                   every agent; A is immutable) stays so added letters stay removable.
                   #2057: the slot delete is now guarded against slots still held by a
@@ -4734,7 +4734,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
               {(a) => <option value={a.id}>{a.label || a.id}</option>}
             </For>
           </select>
-          {/* #895 — emptying the comparison rail lives here rather than on the
+          {/* Emptying the comparison rail lives here rather than on the
               agent row: it sits next to what it clears, it no longer reflows the
               agent list, and it is no longer a red button 4px from the trash
               that deletes the agent outright. It selects nothing; it deletes
@@ -4820,7 +4820,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
               />
             </Show>
 
-            {/* #2306 - move outcomes: inline error + polite announcements. */}
+            {/* Move outcomes: inline error + polite announcements. */}
             <Show when={moveError()}>
               <div
                 class="settings-hint settings-hint-error"
@@ -5002,7 +5002,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
         </Show>
       </div>
 
-      {/* #2232 phase 9 - Co-managed (Jev). Deliberately a SIBLING of the Voice
+      {/* Co-managed (Jev). Deliberately a SIBLING of the Voice
           to Text section, outside its <Show when={voiceToTextEnabled}>: the Jev
           key is the feature's on-switch, while voice-to-text is off by default. */}
       <div class="settings-section">
@@ -5352,7 +5352,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
         </div>
       </div>
 
-      {/* #769 Phase 2 — destructive-action confirm for re-seeding a default
+      {/* Destructive-action confirm for re-seeding a default
           config folder (§14.7.5). Stacks over Settings via its own fixed overlay. */}
       <Show when={reseedTarget()}>
         {(def) => (

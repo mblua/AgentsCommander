@@ -59,7 +59,7 @@ pub(crate) struct LoopDeliveryGate {
     pub(crate) report: Option<LoopDeliveryReport>,
 }
 
-/// Test-only pause in a #2698 replay, before its `io_lock` wait: signals
+/// Test-only pause in a replay, before its `io_lock` wait: signals
 /// `reached`, waits for `release`, then signals `at_lock` just before it
 /// awaits `io_lock`, with no other await in between.
 #[cfg(test)]
@@ -143,7 +143,7 @@ pub struct LoopScheduler {
     /// across an await other than its own acquisition, so never across a
     /// delivery. Scope: in-process writers only. Other processes (the CLI in
     /// `cli/loop_cmd.rs`) are excluded by the per-Loop sidecar lock
-    /// (`acquire_loop_lock`, #2682), taken inside `io_lock` by every section.
+    /// (`acquire_loop_lock`), taken inside `io_lock` by every section.
     io_lock: tokio::sync::Mutex<()>,
     /// Per-Loop generation, bumped by every Loop command under `io_lock`, so
     /// a scan can tell that the Loop it read was replaced underneath it.

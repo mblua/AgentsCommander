@@ -524,7 +524,7 @@ pub(crate) struct PeerInfo {
     /// True if the matched session has `waiting_for_input`.
     pub(crate) waiting_for_input: bool,
     /// True when the matched session is parked on a blocking terminal
-    /// menu (a folder-trust prompt detected by the #1646/#1647 menu guard).
+    /// menu (a folder-trust prompt detected by the blocking-menu guard).
     /// OMITTED entirely when the session is not blocked, so existing consumers
     /// are unaffected. `working`, `sessionStatus` and `waitingForInput` keep
     /// their normal values in this state: the blocked condition is communicated

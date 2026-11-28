@@ -1,6 +1,6 @@
 import { createSignal } from "solid-js";
 
-// #5287 - the running "one message to the Root Agent" tutorial. Not saved.
+// The running "one message to the Root Agent" tutorial. Not saved.
 const [active, setActive] = createSignal(false);
 
 export const rootMessageStore = {

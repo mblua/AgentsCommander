@@ -284,7 +284,7 @@ fn start_startup_housekeeping(app: SetupApp<'_>, shutdown: &ShutdownSignal) {
     crate::config::session_context::sweep_context_cache_at_startup();
 }
 
-/// #5275: logs SIGTERM, SIGHUP and SIGINT and sends the first one through the
+/// Logs SIGTERM, SIGHUP and SIGINT and sends the first one through the
 /// single orderly exit, bounded by the watchdog. Not tied to `ShutdownSignal`,
 /// so repeats are still logged during shutdown. Runs on its own thread
 /// (`signal_exit::spawn_listener`).

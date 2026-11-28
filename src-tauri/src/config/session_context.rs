@@ -480,7 +480,7 @@ fn find_ac_root(path: &std::path::Path) -> Option<std::path::PathBuf> {
 /// The project `.ac` root and the room root for an authoritative room replica, or
 /// `None` for anything else.
 ///
-/// #1795. This is deliberately STRICTER than `phone::messaging::workgroup_root`, which
+/// This is deliberately STRICTER than `phone::messaging::workgroup_root`, which
 /// gates Golden Rule branch A. `workgroup_root` walks ancestors and accepts any
 /// descendant, at any depth, of any `room-<n>-`/`wg-<n>-` directory under any parent
 /// (`phone/messaging.rs:146-157`, `:372-383`). Entry 4 can afford that, because it

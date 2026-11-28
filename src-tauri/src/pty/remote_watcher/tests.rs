@@ -69,7 +69,7 @@ fn ci_rows(sha40: &str, rows: &[(&str, &str)]) -> String {
 }
 
 /// `ahead_by` is explicit at every call site, with no defaulting wrapper:
-/// since #2141 it decides whether the notice is suppressed, so a staleness
+/// it now decides whether the notice is suppressed, so a staleness
 /// fixture that does not state whether the branch has commits of its own is
 /// not stating its own premise.
 fn compare_body(status: &str, behind_by: u64, ahead_by: u64) -> String {

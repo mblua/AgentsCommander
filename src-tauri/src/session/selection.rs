@@ -418,7 +418,7 @@ pub enum DestructionSource {
     AutoClose,
     SpawnRollback,
     BackgroundCleanup,
-    /// #3317 - mailbox purge/close-session discard; behaves as
+    /// Mailbox purge/close-session discard; behaves as
     /// BackgroundCleanup except that it may retire a proven-quiescent response-close Closing.
     ExplicitDiscard,
 }
@@ -619,7 +619,7 @@ const CREATE_TICKET_CAPACITY: usize = 16;
 pub const SHUTDOWN_CLEANUP_BUDGET_SECS: u64 = 5;
 const SHUTDOWN_FINALIZATION_RESERVE_MAX: Duration = Duration::from_millis(500);
 
-/// #2475 - test-only timing instrumentation: recording sinks with their own
+/// Test-only timing instrumentation: recording sinks with their own
 /// registration id, per-invocation correlation and per-run occupancy.
 #[cfg(test)]
 pub(crate) mod timing_probe;

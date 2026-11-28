@@ -457,7 +457,7 @@ impl ResourceMonitorState {
                     // Also match project so two different projects running
                     // the same wg/role never dedup against each other's Terminated
                     // row. PREDICATE only; the gate above stays (wg|agent) so
-                    // unrelated non-WG launches are never merged (preserves #559).
+                    // unrelated non-WG launches are never merged.
                     && g.project == project)
             });
         }

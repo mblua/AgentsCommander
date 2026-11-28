@@ -8,8 +8,8 @@ import { tutorialProgressStore } from "../stores/tutorial-progress";
 import { TUTORIAL_LINE, TUTORIAL_TITLE } from "../tutorials/create-first-team";
 import { RM_LINE, RM_TITLE } from "../tutorials/root-agent-message";
 
-// #5228 - the Tutorials section at the top of Home. Desktop only.
-// #5287 - second card: one message to the Root Agent.
+// The Tutorials section at the top of Home. Desktop only.
+// Second card: one message to the Root Agent.
 function blockReason(): string | null {
   if (sidebarCompact()) return "Expand the sidebar to use this tutorial.";
   if (!sessionsStore.showCategories) return "Show category sections to use this tutorial.";

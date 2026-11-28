@@ -3,7 +3,7 @@ import { projectStore } from "../../sidebar/stores/project";
 import { advance, startCtx, type Probe, type RunCtx } from "../tutorials/create-first-team";
 import { tutorialProgressStore } from "./tutorial-progress";
 
-// #5228 - the running tutorial. Not saved: closing the app ends the run.
+// The running tutorial. Not saved: closing the app ends the run.
 const [run, setRun] = createSignal<RunCtx | null>(null);
 
 export const tutorialStore = {

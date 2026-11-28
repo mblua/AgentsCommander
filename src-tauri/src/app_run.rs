@@ -349,7 +349,7 @@ fn prepare_boot(
     // Same backend the CLI path now installs in `main.rs` — see `logging.rs`
     // for the rationale. Idempotent, so a hypothetical second call (or the
     // CLI path having already run in this process) is a no-op.
-    // The GUI init also captures stderr on Linux (#5279).
+    // The GUI init also captures stderr on Linux.
     crate::logging::init_gui_logger();
     log_naming_migration_summary(owners.startup_summary.as_ref());
 

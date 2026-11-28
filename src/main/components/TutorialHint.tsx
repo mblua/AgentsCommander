@@ -5,7 +5,7 @@ import { tutorialStore } from "../stores/tutorial";
 import { tutorialProgressStore } from "../stores/tutorial-progress";
 import { IDS } from "../tutorials/create-first-team";
 
-// #5228 - "Check the tutorials" bubble next to the Home button.
+// "Check the tutorials" bubble next to the Home button.
 const TutorialHint: Component<{ tick: number }> = (props) => {
   const rect = createMemo(() => {
     void props.tick;

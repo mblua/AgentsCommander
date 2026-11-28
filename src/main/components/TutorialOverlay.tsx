@@ -6,7 +6,7 @@ import {
   AGENCY_REPO_URL, HIDDEN, LINK_LABEL, view, type Probe,
 } from "../tutorials/create-first-team";
 
-// #5228 - ring around the real control and the step bubble. The ring never
+// Ring around the real control and the step bubble. The ring never
 // takes clicks; there is no keyboard handler (Esc never ends the tutorial).
 const MISSING_MS = 2000;
 const GAP = 8;

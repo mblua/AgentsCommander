@@ -869,7 +869,7 @@ fn retoken(token: &str, edit: impl Fn(&str) -> String) -> String {
     format!("{CURSOR_PREFIX}{hex}")
 }
 
-/// #5237 P16: cursor bytes frozen at pin e7f3442af stay equal and still page.
+/// Cursor bytes frozen at pin e7f3442af stay equal and still page.
 #[test]
 fn history_cursor_pin_bytes_and_second_page() {
     let fixture: serde_json::Value = serde_json::from_str(include_str!(

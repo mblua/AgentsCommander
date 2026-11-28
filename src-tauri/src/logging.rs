@@ -480,7 +480,7 @@ pub fn init_logger() {
 }
 
 /// GUI entry point: same logger as [`init_logger`]. On Linux it first sends a
-/// discarded or closed stderr to `<config_dir>/stderr.log` (#5279) and then
+/// discarded or closed stderr to `<config_dir>/stderr.log` and then
 /// stops echoing log lines to stderr, because `app.log` already has them.
 #[cfg(target_os = "linux")]
 pub fn init_gui_logger() {
@@ -856,7 +856,7 @@ async fn error_emit_loop<E: ErrorLogEvents + ?Sized>(
     }
 }
 
-/// #5279: where the GUI's stderr goes for this run.
+/// Where the GUI's stderr goes for this run.
 #[cfg(target_os = "linux")]
 enum StderrRoute {
     Inherited,
@@ -864,7 +864,7 @@ enum StderrRoute {
     CaptureFailed(String),
 }
 
-/// #5279: what fd 2 is at GUI start.
+/// What fd 2 is at GUI start.
 #[cfg(target_os = "linux")]
 enum StderrKind {
     Closed,

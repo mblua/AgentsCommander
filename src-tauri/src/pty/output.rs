@@ -108,7 +108,7 @@ fn append_history(history: &mut std::collections::VecDeque<u8>, aligned: &mut bo
     if over > 0 {
         history.drain(..over.min(history.len()));
         // The scan stays capped: this runs per chunk inside the parser mutex the whole
-        // backend shares. What #1458 changes is only that its failure is now RECORDED
+        // backend shares. What changed is only that its failure is now RECORDED
         // instead of assumed away, so the cold attach path knows it has work to do.
         match history
             .iter()
@@ -162,7 +162,7 @@ fn history_from_first_line<'a>(front: &'a [u8], back: &'a [u8]) -> Option<(&'a [
 /// convenience. Under this design the attach IS the emission gate, and `parser_availability`
 /// never returns to `Available` once it flips, so refusing to attach an unavailable parser or
 /// a failed snapshot read would leave that terminal black for the life of the session with no
-/// recovery lane left to repair it. That is #955 verbatim.
+/// recovery lane left to repair it: a terminal stuck black.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TerminalOutputAttachError {
     SessionUnavailable,

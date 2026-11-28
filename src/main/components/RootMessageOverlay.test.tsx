@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #5287 - ring and message bubble of the "one message to the Root Agent" tutorial.
+// Ring and message bubble of the "one message to the Root Agent" tutorial.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SessionAPI } from "../../shared/ipc";

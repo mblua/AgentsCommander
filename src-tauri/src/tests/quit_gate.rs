@@ -694,7 +694,7 @@ async fn stale_force_never_closes_detached() {
     assert_eq!(host.ops_named("exit"), 0);
 }
 
-// --- #5275 single process exit across the gate and the signal route ------
+// --- single process exit across the gate and the signal route ------------
 
 #[tokio::test]
 async fn signal_claim_blocks_later_gate_exit() {

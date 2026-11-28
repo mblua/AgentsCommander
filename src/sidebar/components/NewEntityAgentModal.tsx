@@ -67,7 +67,7 @@ const NewEntityAgentModal: Component<{
     filterRoleTemplates(templates(), templateQuery()),
   );
   const shouldShowAgencyInstall = createMemo(() => agencyStatus()?.available === false);
-  // #5228 tutorial marker: Agency template availability as the dialog knows it.
+  // Tutorial marker: Agency template availability as the dialog knows it.
   const agencyState = createMemo(() => {
     const s = agencyStatus();
     if (s === null) return agencyStatusFailed() ? "unknown" : "loading";

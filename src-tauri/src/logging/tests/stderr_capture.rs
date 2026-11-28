@@ -1,4 +1,4 @@
-//! #5279: the Linux GUI stderr capture file pair (`stderr.log`, `stderr.prev.log`).
+//! The Linux GUI stderr capture file pair (`stderr.log`, `stderr.prev.log`).
 
 use super::*;
 use std::fs;

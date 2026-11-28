@@ -104,7 +104,7 @@ interface SidebarAppProps {
   railSide?: MainSidebarSide;
 }
 const HYDRATION_RETRY_DELAYS = [50, 100, 250, 500, 1000] as const;
-/// #1857: the ONE tag the aggregated blocked-menu toast is pushed under. The
+/// The ONE tag the aggregated blocked-menu toast is pushed under. The
 /// per-session tags keyed by session id are gone: N sticky toasts could bury
 /// one another past MAX_VISIBLE, and only one of them can be acted on at a time.
 export const BLOCKED_MENU_TAG = "blockedMenu";
@@ -323,7 +323,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
     }
   };
 
-  // #2236 D16a - only SidebarApp hydrates the configured shortcut, on load and
+  // Only SidebarApp hydrates the configured shortcut, on load and
   // on every refresh; a detached window keeps the default.
   createEffect(() => {
     setSidebarCompactHotkey(
@@ -340,7 +340,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
     setActiveContextTemplateUpdate(next);
   });
 
-  // #1966 — the backend serves ONE catalog, derived from the FIRST persisted
+  // The backend serves ONE catalog, derived from the FIRST persisted
   // project, so the selectable presets must follow the authoritative head:
   // remove, archive, unarchive, an order change or a project-refresh event all
   // reach this effect through the reactive projects getter. It stays gated until
@@ -362,13 +362,13 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
     });
   });
 
-  // #1857: per-INSTANCE, deliberately not a module-level `Set` and deliberately
+  // Per-INSTANCE, deliberately not a module-level `Set` and deliberately
   // not a signal. A module-level set would be shared by two `App` instances
   // mounted at once, so the second would never flash; writing to a signal this
   // effect reads would be a genuine self-trigger.
   const flashedBlockedSessions = new Set<string>();
 
-  // #1857: the ONE aggregated blocked-menu notice, DERIVED from state instead of
+  // The ONE aggregated blocked-menu notice, DERIVED from state instead of
   // pushed from the event. Value objects, not session rows: reading `message` and
   // `updatedAt` inside this `map` is what subscribes the memo to them. A memo
   // that filtered only on `kind` and `visible` and read `updatedAt` in the sort
@@ -420,7 +420,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
         durationMs: null,
         pinned: true,
         tag: BLOCKED_MENU_TAG,
-        // #1669: leading action. Raises the blocked terminal (switch_session also
+        // Leading action. Raises the blocked terminal (switch_session also
         // focuses the terminal-<id> window when the session is detached) and does
         // NOT dismiss: the menu is still unanswered, so the notice must survive.
         // Both actions target the session whose text is on screen, never the oldest.
@@ -456,7 +456,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
     });
   });
 
-  // #592 refreshes profileOutdated from the list. #1779 reconciles the waiting
+  // Refreshes profileOutdated from the list, and also reconciles the waiting
   // mirror from the SAME snapshot: the sidebar's pendingReview/waitingForInput are
   // fed only by session_idle/session_busy, and a single missed busy edge latches
   // forever because nothing else re-reads the backend's own view.
@@ -472,7 +472,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
       // tick retries.
       const snapshotIsCurrent =
         sessionsStore.waitingEdgeGeneration === generationAtRequest;
-      // #1856 - same rule for the communication mirror, and evaluated ONCE here
+      // Same rule for the communication mirror, and evaluated ONCE here
       // for the same reason: setCommunication inside the loop advances its own
       // counter.
       const communicationSnapshotIsCurrent =
@@ -681,7 +681,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
     }
   };
 
-  // #2202 - the CI-stop activity stamp, beside the only other markActivity call
+  // The CI-stop activity stamp, beside the only other markActivity call
   // site (onSessionIdle below). In the body, before onMount, so the effect has a
   // reactive owner and its cleanup runs on dispose.
   startCiActivityStamp();
@@ -721,13 +721,13 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
 
   const registerProjectAndProfileListeners = async (): Promise<void> => {
     bailIfDisposed();
-    // #289 / dark-default — dark is the base CSS, so first paint is dark with
+    // Dark-default — dark is the base CSS, so first paint is dark with
     // no optimistic class; the persisted-preference check after
     // SettingsAPI.get() below opts into light only for users who chose it last
     // session. Guarded with !props.embedded because MainApp owns the
     // documentElement classList when this is mounted inside the unified layout
     // — same pattern as zoom/geometry.
-    // #912: subscribe before the startup warning drain. The backend appends
+    // Subscribe before the startup warning drain. The backend appends
     // before live emit, so exact live/drained duplicates are collapsed below.
     await register(onSessionEnvWarning(handleLiveSessionWarning));
     void drainBufferedSessionWarnings();
@@ -758,7 +758,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
         void refreshProfileOutdated();
       })
     );
-    // #609 npm update notification. Subscribe BEFORE snapshotting so a startup
+    // npm update notification. Subscribe BEFORE snapshotting so a startup
     // emit fired during mount is never dropped; showUpdateToast dedups on
     // version (subscribe-then-snapshot order). The snapshot
     // is fire-and-forget so its IPC round-trip never delays the listener
@@ -773,10 +773,10 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
       .catch((err) => {
         console.error("[update-check] getUpdateStatus failed:", err);
       });
-    // #714 screenshot capture saved/failed toasts + startup hotkey-status warning.
+    // Screenshot capture saved/failed toasts + startup hotkey-status warning.
     for (const unlisten of await wireScreenshotListeners()) addUnlistener(unlisten);
     bailIfDisposed();
-    // #1327 startup coding-agent update splash, prompt, and failure toasts.
+    // Startup coding-agent update splash, prompt, and failure toasts.
     for (const unlisten of await wireAgentUpdateListeners()) addUnlistener(unlisten);
     bailIfDisposed();
     await register(
@@ -885,13 +885,13 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
       appSettings.projectPaths ?? [],
       appSettings.projectPath ?? null,
       appSettings.archivedProjectPaths ?? [],
-      // #1077: pass the resolution report straight through. It is validated as
+      // Pass the resolution report straight through. It is validated as
       // runtime-unknown inside the store; an absent report (legacy/mixed-version
       // backend) is the only legacy fallback.
       appSettings.projectPathResolution,
     );
     bailIfDisposed();
-    // #1966: the project list is now the authoritative head; the observer above
+    // The project list is now the authoritative head; the observer above
     // reconciles (or adopts) the catalog identity from here on.
     setProjectsInitialized(true);
 
@@ -915,13 +915,13 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
       rowMembershipGeneration,
     );
 
-    // #592 - surface profile drift edited OUTSIDE the app (a hand edit to
+    // Surface profile drift edited OUTSIDE the app (a hand edit to
     // agents.30.instance.no-git.json, or any path that does not emit coding_agent_profiles_updated)
     // the moment the user returns to AC. The in-app edit events still refresh
     // immediately; this is the robust catch-all for everything else.
     window.addEventListener("focus", handleWindowFocusDriftRefresh);
     document.addEventListener("visibilitychange", handleWindowFocusDriftRefresh);
-    // #1779 - focus alone does not heal a latch while the window STAYS focused,
+    // Focus alone does not heal a latch while the window STAYS focused,
     // which is the reported field case. A low-frequency tick runs the same
     // debounced refresh; handleWindowFocusDriftRefresh skips it while hidden.
     waitingReconcileTimer = setInterval(handleWindowFocusDriftRefresh, 5000);
@@ -960,8 +960,8 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
       onSessionIdle(({ id, comanaged }) => {
         sessionsStore.markActivity(id);
         if (comanaged === true) {
-          // #2271 - the idle edge carries the Co-managed decision in its own
-          // payload. #2442 - record waiting too, or the row latches busy once
+          // The idle edge carries the Co-managed decision in its own
+          // payload. Record waiting too, or the row latches busy once
           // the flag clears. It cannot paint idle before red: while the flag is
           // set, sessionActivity returns "comanaged" before it reads waiting.
           sessionsStore.setSessionComanaged(id, true);
@@ -980,7 +980,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
 
     await register(
       onSessionComanagedState(({ id, active }) => {
-        // #2271 - transitions that do not coincide with the idle edge: trigger
+        // Transitions that do not coincide with the idle edge: trigger
         // (b) while already idle, cycle end, exit or disable mid-cycle.
         sessionsStore.setSessionComanaged(id, active === true);
       })

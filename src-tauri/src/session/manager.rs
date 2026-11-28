@@ -205,7 +205,7 @@ pub(crate) struct CommitResult {
     pub finalized_rows: Vec<SessionInfo>,
     pub cleared_raise_hand_ids: Vec<Uuid>,
     pub selection: Option<SessionSelection>,
-    /// #1149 - activity records built under the write guard and appended by
+    /// Activity records built under the write guard and appended by
     /// `SelectionCoordinator::commit` once the guard is gone. Carried out rather
     /// than appended in place because the guard is a local of
     /// `commit_selection_transition` and no append may hold it.
@@ -440,14 +440,14 @@ impl SessionManager {
             if matches!(session.status, SessionStatus::Idle) {
                 session.status = SessionStatus::Running;
             }
-            // #1682 - the boundary transaction arms this session, so its busy->idle
+            // The boundary transaction arms this session, so its busy->idle
             // edges stamp `tooling.lastAgentMessageAt`. It keys on that arming, not on
             // proven delivery: R7 is the branch that arms without delivering. This site
-            // is required because the plane bypasses `mark_busy` (see the #1149 note
+            // is required because the plane bypasses `mark_busy` (see the activity-record note
             // below). It arms BEFORE the caller's write at `phone/mailbox.rs:6029`,
             // because this block, not that write, is this function's point of no return.
             session.agent_turn_armed = true;
-            // #1149 - the third working-state mutation site, and the one that
+            // The third working-state mutation site, and the one that
             // bypasses `mark_busy`: `waiting_for_input` is already false by the
             // time `notify_pty_input_busy` reaches it, so hooking only
             // `mark_idle`/`mark_busy` would silently lose every inter-agent
@@ -476,7 +476,7 @@ impl SessionManager {
         // The `mark_busy` this reaches through the idle callback then sees no
         // edge and emits nothing, so there is exactly one record per injection.
         idle_detector.notify_pty_input_busy(id, was_idle);
-        // #1682 - the privileged exact-agent-input plane ARMS the turn here, and the
+        // The privileged exact-agent-input plane ARMS the turn here, and the
         // clear keys on that arming, not on proven delivery: R7 is the branch that
         // arms without delivering. It never reaches `mark_successful_pty_write_busy`,
         // so it sets no mark of its own; this cancels one a preceding control write
@@ -588,7 +588,7 @@ impl SessionManager {
 
         log_selection_commit(&state, &old_selection, cause, selection_changed);
 
-        // #1149 - the opening edge at session birth, deferred past every fallible
+        // The opening edge at session birth, deferred past every fallible
         // exit above so no record can survive a commit that returned `Err`. The
         // write guard is still held, which is what keeps the coalescer exclusive.
         //

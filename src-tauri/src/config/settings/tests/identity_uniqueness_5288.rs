@@ -1,4 +1,4 @@
-//! #5288: a save never adds a row to a shared configuration identity, while
+//! A save never adds a row to a shared configuration identity, while
 //! pre-existing duplicates keep loading and saving unrelated changes.
 
 use super::*;

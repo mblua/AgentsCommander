@@ -4,7 +4,7 @@ import { SettingsAPI } from "../../shared/ipc";
 import { settingsStore } from "../../shared/stores/settings";
 import { readTutorialFlags, type TutorialSettings } from "../../shared/tutorial-settings";
 
-// #5228 - saved tutorial flags (hint dismissed, team tutorial completed).
+// Saved tutorial flags (hint dismissed, team tutorial completed).
 const [loaded, setLoaded] = createSignal(false);
 const [hintDismissed, setHintDismissed] = createSignal(false);
 const [completed, setCompleted] = createSignal(false);
