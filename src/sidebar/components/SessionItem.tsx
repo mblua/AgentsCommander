@@ -414,6 +414,7 @@ const SessionItem: Component<{
   return (
     <div
       class={`session-item session-item-enter ${props.isActive ? "active" : ""} ${isInactive() ? "inactive-member" : ""}`}
+      role="none"
       onClick={isInactive() ? undefined : handleClick}
       onKeyDown={onRowKey(() => { if (!isInactive()) void handleClick(); })}
       onContextMenu={isInactive() ? undefined : handleContextMenu}
@@ -579,7 +580,7 @@ const SessionItem: Component<{
             style={telegramUi(bridge()).style}
           ><TelegramIcon /></button>
           <Show when={showBotMenu()}>
-            <div class="session-item-bot-menu" onClick={(e) => e.stopPropagation()}>
+            <div class="session-item-bot-menu" role="none" onClick={(e) => e.stopPropagation()}>
               <For each={availableBots()}>
                 {(bot) => (
                   <button
@@ -633,6 +634,7 @@ const SessionItem: Component<{
             class="session-context-menu"
             ref={contextMenuEl}
             style={{ left: `${contextMenuPos().x}px`, top: `${contextMenuPos().y}px` }}
+            role="none"
             onClick={(e) => e.stopPropagation()}
             data-ac-testid={`session.${props.session.id}.menu`}
             data-ac-role="menu"

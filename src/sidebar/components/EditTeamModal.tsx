@@ -316,13 +316,20 @@ const EditTeamModal: Component<{
           <Show when={step() === 1}>
             <div class="new-agent-form">
               <div class="new-agent-field">
-                <label class="new-agent-label">Team name</label>
-                <input class="agent-search-input" value={props.teamName} disabled />
+                <label class="new-agent-label-wrap" for="edit-team-name">
+                  <span class="new-agent-label">Team name</span>
+                  <input
+                    id="edit-team-name"
+                    class="agent-search-input"
+                    value={props.teamName}
+                    disabled
+                  />
+                </label>
               </div>
               <div class="new-agent-field">
-                <label class="new-agent-label" style={{ opacity: 0.6 }}>
+                <div class="new-agent-label" style={{ opacity: 0.6 }}>
                   Team name cannot be changed after creation.
-                </label>
+                </div>
               </div>
             </div>
             <div class="new-agent-footer">
@@ -404,6 +411,7 @@ const EditTeamModal: Component<{
             <div class="wizard-body">
               <TeamContextAlertsEditor
                 idPrefix="edit-team-context-alerts"
+                testIdPrefix="editTeam.contextAlerts"
                 drafts={contextAlertDrafts()}
                 validation={contextAlertValidation()}
                 disabled={saving()}

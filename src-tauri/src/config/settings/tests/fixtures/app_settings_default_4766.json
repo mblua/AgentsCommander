@@ -95,6 +95,7 @@
   "roomIdleConfirmationSeconds": 15,
   "roomNumberMask": "#",
   "screenshotCaptureHotkey": "Ctrl+Q",
+  "screenshotCopyPath": false,
   "screenshotHyprlandBind": false,
   "selectedRowRailColor": "#FFFFFF",
   "selectedRowRailWidth": "9px",
@@ -105,6 +106,7 @@
   "soundsEnabled": true,
   "specBoardEnabled": false,
   "teamIdleBeepEnabled": true,
+  "teamTutorialCompleted": false,
   "telegramBots": [],
   "telegramNetworkPollErrorLogging": {
     "firstFailureLevel": "warn",
@@ -117,6 +119,7 @@
   "terminalSnapshotsEnabled": true,
   "terminalZoom": 1.0,
   "themeLight": false,
+  "tutorialHintDismissed": false,
   "typingHoldSeconds": 30,
   "voiceAutoExecute": true,
   "voiceAutoExecuteDelay": 15,

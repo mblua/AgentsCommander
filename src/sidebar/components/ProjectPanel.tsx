@@ -289,9 +289,7 @@ function isSessionLive(session: Session | undefined): boolean {
 function MatrixFolderIcon() {
   return (
     <svg
-      class="session-context-matrix-icon"
-      viewBox="0 0 16 16"
-      aria-hidden="true"
+      class="session-context-matrix-icon" viewBox="0 0 16 16" aria-hidden="true"
     >
       <path
         fill="currentColor"
@@ -690,7 +688,7 @@ const ProjectPanel: Component = () => {
         try {
           await SessionAPI.restart(existing.id, { skipAutoResume: false });
           if (isTauri) {
-            await WindowAPI.ensureTerminal();
+            await WindowAPI.focusMain();
           }
         } catch (e) {
           console.error("Failed to wake session:", e);
@@ -704,7 +702,7 @@ const ProjectPanel: Component = () => {
         const detachedLabel = `terminal-${existing.id.replaceAll("-", "")}`;
         const detachedWin = await WebviewWindow.getByLabel(detachedLabel);
         if (!detachedWin) {
-          await WindowAPI.ensureTerminal();
+          await WindowAPI.focusMain();
         }
       }
       return;
@@ -1992,7 +1990,7 @@ const ProjectPanel: Component = () => {
           <Portal>
             <Show when={groupFlyoutOpen()}>
               <div
-                class="session-context-flyout"
+                class="session-context-flyout" role="none"
                 ref={groupFlyoutEl}
                 style={{ left: `${groupFlyoutPos().x}px`, top: `${groupFlyoutPos().y}px` }}
                 onMouseEnter={() => {
@@ -2180,7 +2178,7 @@ const ProjectPanel: Component = () => {
               <Show when={repoFlyout() && liveRepo()}>
                 {(repo) => (
                   <div
-                    class="session-context-flyout"
+                    class="session-context-flyout" role="none"
                     ref={repoFlyoutEl}
                     style={{ left: `${repoFlyoutPos().x}px`, top: `${repoFlyoutPos().y}px` }}
                     onMouseEnter={() => {
@@ -2265,9 +2263,7 @@ const ProjectPanel: Component = () => {
                     >
                       <span class="session-context-option-icon" aria-hidden="true">
                         <svg
-                          class="session-context-repo-icon"
-                          viewBox="0 0 16 16"
-                          aria-hidden="true"
+                          class="session-context-repo-icon" viewBox="0 0 16 16" aria-hidden="true"
                         >
                           <path
                             fill="currentColor"
@@ -2974,7 +2970,7 @@ const ProjectPanel: Component = () => {
 
           return (
             <div
-              class="replica-item"
+              class="replica-item" role="none"
               classList={{ active: session()?.id === sessionsStore.activeId,
                 working: rowIsWorking(), unleashed: unleashedReplicasStore.isUnleashed(replica) }}
               data-ac-testid={rowTestId()}
@@ -3117,9 +3113,7 @@ const ProjectPanel: Component = () => {
                       selected, quick). */}
                   <Show when={replica.selectionState === "locked"}>
                     <span
-                      class="selection-lock-chip"
-                      role="img"
-                      aria-label={lockChipLabel()}
+                      class="selection-lock-chip" role="img" aria-label={lockChipLabel()}
                       title={lockChipLabel()}
                       data-ac-testid={lockChipTestId()}
                     >
@@ -3207,7 +3201,7 @@ const ProjectPanel: Component = () => {
             <div class="ac-wg-subgroup" classList={{ working: roomIsActive(proj.path, wg) }}>
               <div
                 class="ac-wg-header ac-wg-header--collapsible"
-                title={wg.path}
+                title={wg.path} role="none"
                 onClick={() => togglePanelCollapsed(wgCollapsedKey)}
                 onKeyDown={onRowKey(() => togglePanelCollapsed(wgCollapsedKey))}
                 onContextMenu={(e) => handleWgContextMenu(e, wg)}
@@ -3266,9 +3260,7 @@ const ProjectPanel: Component = () => {
             >
               <button
                 data-ac-testid={`project.header.${projectAutomationId()}.toggle`}
-                type="button"
-                class="project-header-main"
-                title={proj.path}
+                type="button" class="project-header-main" title={proj.path}
                 aria-expanded={!isProjectPanelCollapsed(proj.path)}
                 onClick={() => toggleProjectPanelCollapsed(proj.path)}
               >
@@ -3311,7 +3303,7 @@ const ProjectPanel: Component = () => {
             {showCtxMenu() && (
               <Portal>
                 <div
-                  class="session-context-menu"
+                  class="session-context-menu" role="none"
                   style={{ left: `${ctxMenuPos().x}px`, top: `${ctxMenuPos().y}px` }}
                   onClick={(e) => e.stopPropagation()}
                 >
@@ -3388,7 +3380,7 @@ const ProjectPanel: Component = () => {
                     <Show when={filteredCoordinatorItems().length > 0}>
                       <div class="coord-quick-access-group">
                         <div
-                          class="ac-wg-header ac-wg-header--collapsible"
+                          class="ac-wg-header ac-wg-header--collapsible" role="none"
                           onClick={() => togglePanelCollapsed(coordinatorsCollapsedKey)}
                           onKeyDown={onRowKey(() => togglePanelCollapsed(coordinatorsCollapsedKey))}
                         >
@@ -3445,7 +3437,7 @@ const ProjectPanel: Component = () => {
                     <Show when={(sessionsStore.showCategories || sessionsStore.alwaysShowSelectedWorkgroup) && selectedWorkgroupVisible()}>
                       <div class="ac-wg-group">
                         <div
-                          class="ac-wg-header ac-wg-header--collapsible"
+                          class="ac-wg-header ac-wg-header--collapsible" role="none"
                           onClick={() => togglePanelCollapsed(selectedWorkgroupCollapsedKey)}
                           onKeyDown={onRowKey(() => togglePanelCollapsed(selectedWorkgroupCollapsedKey))}
                         >
@@ -3503,7 +3495,7 @@ const ProjectPanel: Component = () => {
                     <Show when={sessionsStore.showCategories && (!filterActive() || matchesFilterText("Rooms") || filteredWorkgroups().length > 0)}>
                     <div class="ac-wg-group">
                       <div
-                        class="ac-wg-header ac-wg-header--collapsible"
+                        class="ac-wg-header ac-wg-header--collapsible" role="none"
                         onClick={() => togglePanelCollapsed(workgroupsCollapsedKey)}
                         onKeyDown={onRowKey(() => togglePanelCollapsed(workgroupsCollapsedKey))}
                         onContextMenu={handleWorkgroupsHeaderContextMenu}
@@ -3534,7 +3526,7 @@ const ProjectPanel: Component = () => {
                     {workgroupsHeaderCtxMenu() && (
                       <Portal>
                         <div
-                          class="session-context-menu"
+                          class="session-context-menu" role="none"
                           style={{ left: `${workgroupsHeaderCtxMenu()!.x}px`, top: `${workgroupsHeaderCtxMenu()!.y}px` }}
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -3596,7 +3588,7 @@ const ProjectPanel: Component = () => {
                     <Show when={sessionsStore.showCategories && (!filterActive() || matchesFilterText("Loops") || filteredLoops().length > 0)}>
                     <div class="ac-wg-group ac-loop-group">
                       <div
-                        class="ac-wg-header ac-wg-header--collapsible"
+                        class="ac-wg-header ac-wg-header--collapsible" role="none"
                         onClick={() => togglePanelCollapsed(loopsCollapsedKey)}
                         onKeyDown={onRowKey(() => togglePanelCollapsed(loopsCollapsedKey))}
                         onContextMenu={handleLoopsHeaderContextMenu}
@@ -3619,7 +3611,7 @@ const ProjectPanel: Component = () => {
                           <For each={filteredLoops()}>
                             {(loop) => (
                               <div
-                                class="ac-loop-row"
+                                class="ac-loop-row" role="none"
                                 classList={{
                                   "ac-loop-row-disabled": !loop.enabled,
                                   "ac-loop-row-pending": !!loop.pendingDueAt,
@@ -3664,7 +3656,7 @@ const ProjectPanel: Component = () => {
                     {loopsHeaderCtxMenu() && (
                       <Portal>
                         <div
-                          class="session-context-menu"
+                          class="session-context-menu" role="none"
                           style={{ left: `${loopsHeaderCtxMenu()!.x}px`, top: `${loopsHeaderCtxMenu()!.y}px` }}
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -3748,7 +3740,7 @@ const ProjectPanel: Component = () => {
                     <Show when={sessionsStore.showCategories && (!filterActive() || matchesFilterText("Agents") || filteredAgents().length > 0)}>
                     <div class="ac-wg-group">
                       <div
-                        class="ac-wg-header ac-wg-header--collapsible"
+                        class="ac-wg-header ac-wg-header--collapsible" role="none"
                         onClick={() => togglePanelCollapsed(agentsCollapsedKey)}
                         onKeyDown={onRowKey(() => togglePanelCollapsed(agentsCollapsedKey))}
                         onContextMenu={handleAgentsHeaderContextMenu}
@@ -3774,7 +3766,7 @@ const ProjectPanel: Component = () => {
                                   when={session()}
                                   fallback={
                                     <div
-                                      class="replica-item"
+                                      class="replica-item" role="none"
                                       onClick={() => handleAgentClick(agent)}
                                       onKeyDown={onRowKey(() => handleAgentClick(agent))}
                                       onContextMenu={(e) => handleAgentContextMenu(e, agent)}
@@ -3811,7 +3803,7 @@ const ProjectPanel: Component = () => {
                     {agentCtxMenu() && (
                       <Portal>
                         <div
-                          class="session-context-menu"
+                          class="session-context-menu" role="none"
                           style={{ left: `${agentCtxMenu()!.x}px`, top: `${agentCtxMenu()!.y}px` }}
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -3849,7 +3841,7 @@ const ProjectPanel: Component = () => {
                     {agentsHeaderCtxMenu() && (
                       <Portal>
                         <div
-                          class="session-context-menu"
+                          class="session-context-menu" role="none"
                           style={{ left: `${agentsHeaderCtxMenu()!.x}px`, top: `${agentsHeaderCtxMenu()!.y}px` }}
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -3984,7 +3976,7 @@ const ProjectPanel: Component = () => {
                     <Show when={sessionsStore.showCategories && (!filterActive() || matchesFilterText("Teams") || filteredTeams().length > 0)}>
                     <div class="ac-wg-group">
                       <div
-                        class="ac-wg-header ac-wg-header--collapsible"
+                        class="ac-wg-header ac-wg-header--collapsible" role="none"
                         onClick={() => togglePanelCollapsed(teamsCollapsedKey)}
                         onKeyDown={onRowKey(() => togglePanelCollapsed(teamsCollapsedKey))}
                         onContextMenu={handleTeamsHeaderContextMenu}
@@ -4007,10 +3999,14 @@ const ProjectPanel: Component = () => {
                               const teamCollapsedKey = projectPanelCollapseKey(proj.path, "team", team.name);
                               const teamCollapsed = () => isPanelCollapsed(teamCollapsedKey, true);
                               const visibleTeamMembers = () => filteredTeamMembers(team);
+                              const teamIdPart = () =>
+                                `${projectAutomationId()}.${automationIdPart(team.name)}`;
                               return (
                                 <div class="ac-team-group">
                                   <div
-                                    class="ac-team-header"
+                                    class="ac-team-header" data-ac-role="row" role="none"
+                                    data-ac-testid={`team.header.${teamIdPart()}`}
+                                    data-ac-state={teamCollapsed() ? "collapsed" : "expanded"}
                                     onClick={() => togglePanelCollapsed(teamCollapsedKey, true)}
                                     onKeyDown={onRowKey(() => togglePanelCollapsed(teamCollapsedKey, true))}
                                     onContextMenu={(e) => handleTeamContextMenu(e, team)}
@@ -4025,16 +4021,20 @@ const ProjectPanel: Component = () => {
                                   <Show when={!teamCollapsed()}>
                                     <div class="ac-team-members">
                                       <For each={visibleTeamMembers()}>
-                                        {(agentName) => {
-                                          return (
-                                            <div class="ac-team-member" title={agentName}>
-                                              <span class="ac-team-member-name">{teamMemberDisplayLabel(agentName)}</span>
-                                              <Show when={agentName === team.coordinator}>
-                                                <span class="ac-discovery-badge coord">orchestrator</span>
-                                              </Show>
-                                            </div>
-                                          );
-                                        }}
+                                        {(agentName) => (
+                                          <div
+                                            class="ac-team-member" data-ac-role="row"
+                                            title={agentName}
+                                            data-ac-testid={`team.member.${teamIdPart()}`
+                                              + `.${automationIdPart(agentName)}`}
+                                            data-ac-detail={teamMemberDisplayLabel(agentName)}
+                                          >
+                                            <span class="ac-team-member-name">{teamMemberDisplayLabel(agentName)}</span>
+                                            <Show when={agentName === team.coordinator}>
+                                              <span class="ac-discovery-badge coord">orchestrator</span>
+                                            </Show>
+                                          </div>
+                                        )}
                                       </For>
                                     </div>
                                   </Show>
@@ -4051,7 +4051,7 @@ const ProjectPanel: Component = () => {
                     {teamsHeaderCtxMenu() && (
                       <Portal>
                         <div
-                          class="session-context-menu"
+                          class="session-context-menu" role="none"
                           style={{ left: `${teamsHeaderCtxMenu()!.x}px`, top: `${teamsHeaderCtxMenu()!.y}px` }}
                           onClick={(e) => e.stopPropagation()}
                         >
@@ -4080,7 +4080,7 @@ const ProjectPanel: Component = () => {
             {teamCtxMenu() && (
               <Portal>
                 <div
-                  class="session-context-menu"
+                  class="session-context-menu" role="none"
                   style={{ left: `${teamCtxMenu()!.x}px`, top: `${teamCtxMenu()!.y}px` }}
                   onClick={(e) => e.stopPropagation()}
                 >
@@ -4125,7 +4125,7 @@ const ProjectPanel: Component = () => {
             {wgCtxMenu() && (
               <Portal>
                 <div
-                  class="session-context-menu"
+                  class="session-context-menu" role="none"
                   style={{ left: `${wgCtxMenu()!.x}px`, top: `${wgCtxMenu()!.y}px` }}
                   onClick={(e) => e.stopPropagation()}
                 >
@@ -4141,7 +4141,7 @@ const ProjectPanel: Component = () => {
                       setWgCtxMenu(null);
                     }}
                   >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style={{ "flex-shrink": "0" }}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style={{ "flex-shrink": "0" }} aria-hidden="true">
                       <polyline points="3 6 5 6 21 6" />
                       <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
                     </svg>
@@ -4155,7 +4155,7 @@ const ProjectPanel: Component = () => {
             {loopCtxMenu() && (
               <Portal>
                 <div
-                  class="session-context-menu"
+                  class="session-context-menu" role="none"
                   style={{ left: `${loopCtxMenu()!.x}px`, top: `${loopCtxMenu()!.y}px` }}
                   onClick={(e) => e.stopPropagation()}
                 >
@@ -4280,8 +4280,7 @@ const ProjectPanel: Component = () => {
                 <Portal>
                   <Show when={haloBox()}>
                     <div
-                      class="replica-menu-halo-clip"
-                      aria-hidden="true"
+                      class="replica-menu-halo-clip" aria-hidden="true"
                       style={{
                         left: `${haloBox()!.clip.left}px`,
                         top: `${haloBox()!.clip.top}px`,
@@ -4309,7 +4308,7 @@ const ProjectPanel: Component = () => {
             {replicaCtxMenu() && (
               <Portal>
                 <div
-                  class="session-context-menu"
+                  class="session-context-menu" role="none"
                   ref={replicaCtxMenuEl}
                   style={{ left: `${replicaCtxMenu()!.x}px`, top: `${replicaCtxMenu()!.y}px` }}
                   onClick={(e) => e.stopPropagation()}
@@ -5074,7 +5073,7 @@ const ProjectPanel: Component = () => {
               const detachedLabel = `terminal-${newSession.id.replaceAll("-", "")}`;
               const detachedWin = await WebviewWindow.getByLabel(detachedLabel);
               if (!detachedWin) {
-                await WindowAPI.ensureTerminal();
+                await WindowAPI.focusMain();
               }
             }
             setPendingLaunch(null);

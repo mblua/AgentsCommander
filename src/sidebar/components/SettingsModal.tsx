@@ -22,8 +22,8 @@ import type {
   QuotaSourceConfig,
 } from "../../shared/types";
 import { agentsUnreadableNotice } from "../../shared/types";
-import { SettingsAPI, TelegramAPI, ReposAPI, CodingAgentsAPI, PtyAPI } from "../../shared/ipc";
-import { assertCodingAgentMoveOrder, onCodingAgentSettingsUpdated } from "../../shared/ipc";
+import { SettingsAPI, TelegramAPI, ReposAPI, CodingAgentsAPI, PtyAPI, assertCodingAgentMoveOrder,
+  onCodingAgentSettingsUpdated } from "../../shared/ipc";
 import { toastStore } from "../../shared/stores/toasts";
 import { validateScreenshotHotkeySyntax } from "../../shared/screenshot-hotkey";
 import { letterFromCaptureEvent, parseAppHotkey } from "../../shared/app-hotkey";
@@ -43,6 +43,7 @@ import { PreflightTestPanel } from "./settings/PreflightTestPanel";
 import { CodingAgentsTransfer, type TransferImportHandler } from "./settings/CodingAgentsTransfer";
 import WatchersSettings, { WATCHER_PREVIEW_DEBOUNCE_MS } from "./settings/WatchersSettings";
 import ContextHistorySettings, * as ctxHistory from "./settings/ContextHistorySettings";
+import ScreenshotSettings from "./settings/ScreenshotSettings";
 import IpcBlackBoxSetting from "./settings/IpcBlackBoxSetting";
 import { selectSessionWindow } from "../../shared/context-history";
 import {
@@ -52,14 +53,10 @@ import AgentAutoUpdateStatusList from "./AgentAutoUpdateStatusList";
 import XMarkIcon from "./XMarkIcon";
 import AgentHelpTipsModal from "./AgentHelpTipsModal";
 import {
-  EMPTY_AGENT_HELP_OVERLAY,
-  docsUrlFor,
-  loadAgentHelpOverlay,
-  paramsExampleFor,
-  resolveAgentHelpEntry,
-  resolveAgentHelpGeneral,
-  type AgentHelpOverlay,
+  EMPTY_AGENT_HELP_OVERLAY, docsUrlFor, loadAgentHelpOverlay, paramsExampleFor,
+  resolveAgentHelpEntry, resolveAgentHelpGeneral, type AgentHelpOverlay,
 } from "../../shared/agent-help";
+import { SharedIdentityWarning } from "./settings/SharedIdentityWarning";
 import { mergeSettingsForSavePreservingProjects } from "./settings-save";
 import {
   GENERAL_CATEGORIES,
@@ -2676,23 +2673,12 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                   data-ac-testid="settings.general.screenshotCaptureHotkey"
                 />
               </label>
-              <label data-ac-setting="screenshotHyprlandBind" class="settings-checkbox-field">
-                <input
-                  type="checkbox"
-                  class="settings-checkbox"
-                  checked={settings.data!.screenshotHyprlandBind ?? false}
-                  onChange={(e) =>
-                    updateField("screenshotHyprlandBind", e.currentTarget.checked)
-                  }
-                  data-ac-testid="settings.general.screenshotHyprlandBind"
-                />
-                <span class="settings-label">Add the screenshot shortcut to Hyprland for me</span>
-              </label>
-              <div class="settings-hint">
-                Linux with Hyprland (Omarchy): AgentsCommander writes its own marked lines in
-                ~/.config/hypr/bindings.lua and keeps them in step with the key above. Turn off
-                to remove them.
-              </div>
+              <ScreenshotSettings
+                hyprlandBind={settings.data!.screenshotHyprlandBind ?? false}
+                copyPath={settings.data!.screenshotCopyPath ?? false}
+                onHyprlandBind={(on) => updateField("screenshotHyprlandBind", on)}
+                onCopyPath={(on) => updateField("screenshotCopyPath", on)}
+              />
               <label data-ac-setting="sidebarCompactHotkey" class="settings-field">
                 <span class="settings-label">Compact sidebar hotkey</span>
                 <input
@@ -3560,10 +3546,10 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
             <span>Isolate CODEX_HOME for this Codex agent</span>
           </label>
           <Show when={agent.isolatedHome}>
-            <div
+            <output
               class="settings-codex-home-preview warning settings-env-managed"
               title="Variable seteada por AgentsCommander"
-              role="status"
+              style={{ display: "block" }}
               aria-label="Variable seteada por AgentsCommander"
               data-ac-testid={`settings.agentRow.${agentIndex}.codexHomeIsolation.preview`}
               data-ac-role="status"
@@ -3573,7 +3559,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
               <Show when={hasUserCodexHome()}>
                 <span> Saved CODEX_HOME rows are kept but overridden while isolation is on.</span>
               </Show>
-            </div>
+            </output>
           </Show>
           <Show when={!agent.isolatedHome && hasUserCodexHome()}>
             <div
@@ -3743,6 +3729,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
           </div>
           </div>
         </div>
+        <SharedIdentityWarning agents={displayedAgents()} index={i()} />
 
         <Show when={expanded()}>
           <div class="settings-agent-editor" data-ac-testid={`settings.agentRow.${i()}.editor`}>
@@ -4454,7 +4441,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
 
         <Show when={expanded()}>
           <div class="settings-profile-field-label-row">
-            <label class="settings-profile-field-label">Additional arguments</label>
+            <span class="settings-profile-field-label">Additional arguments</span>
             <button
               type="button"
               class="settings-field-help"
