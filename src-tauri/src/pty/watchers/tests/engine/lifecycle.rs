@@ -228,6 +228,7 @@ fn p03_harness() -> Harness {
 }
 
 /// Linux TID of the last `p03_run` engine thread.
+#[cfg(target_os = "linux")]
 static P03_TID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 /// Runs `run_with_runtime` on its own thread; returns (joined in time, join was Ok).
