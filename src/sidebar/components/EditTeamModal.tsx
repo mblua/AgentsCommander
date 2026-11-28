@@ -325,9 +325,9 @@ const EditTeamModal: Component<{
                 />
               </div>
               <div class="new-agent-field">
-                <label class="new-agent-label" style={{ opacity: 0.6 }}>
+                <div class="new-agent-label" style={{ opacity: 0.6 }}>
                   Team name cannot be changed after creation.
-                </label>
+                </div>
               </div>
             </div>
             <div class="new-agent-footer">

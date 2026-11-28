@@ -1991,6 +1991,7 @@ const ProjectPanel: Component = () => {
             <Show when={groupFlyoutOpen()}>
               <div
                 class="session-context-flyout"
+                role="none"
                 ref={groupFlyoutEl}
                 style={{ left: `${groupFlyoutPos().x}px`, top: `${groupFlyoutPos().y}px` }}
                 onMouseEnter={() => {
@@ -2179,6 +2180,7 @@ const ProjectPanel: Component = () => {
                 {(repo) => (
                   <div
                     class="session-context-flyout"
+                    role="none"
                     ref={repoFlyoutEl}
                     style={{ left: `${repoFlyoutPos().x}px`, top: `${repoFlyoutPos().y}px` }}
                     onMouseEnter={() => {
@@ -2971,6 +2973,7 @@ const ProjectPanel: Component = () => {
           return (
             <div
               class="replica-item"
+              role="none"
               classList={{ active: session()?.id === sessionsStore.activeId,
                 working: rowIsWorking(), unleashed: unleashedReplicasStore.isUnleashed(replica) }}
               data-ac-testid={rowTestId()}
@@ -3202,6 +3205,7 @@ const ProjectPanel: Component = () => {
               <div
                 class="ac-wg-header ac-wg-header--collapsible"
                 title={wg.path}
+                role="none"
                 onClick={() => togglePanelCollapsed(wgCollapsedKey)}
                 onKeyDown={onRowKey(() => togglePanelCollapsed(wgCollapsedKey))}
                 onContextMenu={(e) => handleWgContextMenu(e, wg)}
@@ -3381,6 +3385,7 @@ const ProjectPanel: Component = () => {
                       <div class="coord-quick-access-group">
                         <div
                           class="ac-wg-header ac-wg-header--collapsible"
+                          role="none"
                           onClick={() => togglePanelCollapsed(coordinatorsCollapsedKey)}
                           onKeyDown={onRowKey(() => togglePanelCollapsed(coordinatorsCollapsedKey))}
                         >
@@ -3438,6 +3443,7 @@ const ProjectPanel: Component = () => {
                       <div class="ac-wg-group">
                         <div
                           class="ac-wg-header ac-wg-header--collapsible"
+                          role="none"
                           onClick={() => togglePanelCollapsed(selectedWorkgroupCollapsedKey)}
                           onKeyDown={onRowKey(() => togglePanelCollapsed(selectedWorkgroupCollapsedKey))}
                         >
@@ -3496,6 +3502,7 @@ const ProjectPanel: Component = () => {
                     <div class="ac-wg-group">
                       <div
                         class="ac-wg-header ac-wg-header--collapsible"
+                        role="none"
                         onClick={() => togglePanelCollapsed(workgroupsCollapsedKey)}
                         onKeyDown={onRowKey(() => togglePanelCollapsed(workgroupsCollapsedKey))}
                         onContextMenu={handleWorkgroupsHeaderContextMenu}
@@ -3589,6 +3596,7 @@ const ProjectPanel: Component = () => {
                     <div class="ac-wg-group ac-loop-group">
                       <div
                         class="ac-wg-header ac-wg-header--collapsible"
+                        role="none"
                         onClick={() => togglePanelCollapsed(loopsCollapsedKey)}
                         onKeyDown={onRowKey(() => togglePanelCollapsed(loopsCollapsedKey))}
                         onContextMenu={handleLoopsHeaderContextMenu}
@@ -3612,6 +3620,7 @@ const ProjectPanel: Component = () => {
                             {(loop) => (
                               <div
                                 class="ac-loop-row"
+                                role="none"
                                 classList={{
                                   "ac-loop-row-disabled": !loop.enabled,
                                   "ac-loop-row-pending": !!loop.pendingDueAt,
@@ -3741,6 +3750,7 @@ const ProjectPanel: Component = () => {
                     <div class="ac-wg-group">
                       <div
                         class="ac-wg-header ac-wg-header--collapsible"
+                        role="none"
                         onClick={() => togglePanelCollapsed(agentsCollapsedKey)}
                         onKeyDown={onRowKey(() => togglePanelCollapsed(agentsCollapsedKey))}
                         onContextMenu={handleAgentsHeaderContextMenu}
@@ -3767,6 +3777,7 @@ const ProjectPanel: Component = () => {
                                   fallback={
                                     <div
                                       class="replica-item"
+                                      role="none"
                                       onClick={() => handleAgentClick(agent)}
                                       onKeyDown={onRowKey(() => handleAgentClick(agent))}
                                       onContextMenu={(e) => handleAgentContextMenu(e, agent)}
@@ -3977,6 +3988,7 @@ const ProjectPanel: Component = () => {
                     <div class="ac-wg-group">
                       <div
                         class="ac-wg-header ac-wg-header--collapsible"
+                        role="none"
                         onClick={() => togglePanelCollapsed(teamsCollapsedKey)}
                         onKeyDown={onRowKey(() => togglePanelCollapsed(teamsCollapsedKey))}
                         onContextMenu={handleTeamsHeaderContextMenu}
@@ -4005,6 +4017,7 @@ const ProjectPanel: Component = () => {
                                 <div class="ac-team-group">
                                   <div
                                     class="ac-team-header" data-ac-role="row"
+                                    role="none"
                                     data-ac-testid={`team.header.${teamIdPart()}`}
                                     data-ac-state={teamCollapsed() ? "collapsed" : "expanded"}
                                     onClick={() => togglePanelCollapsed(teamCollapsedKey, true)}

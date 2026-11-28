@@ -218,9 +218,9 @@ const NewEntityAgentModal: Component<{
         <div class="new-agent-form new-agent-form-scroll">
           {/* Optional role-template picker */}
           <div class="new-agent-field tpl-picker">
-            <label class="new-agent-label" for="new-agent-template-search">
+            <span class="new-agent-label">
               Template (optional)
-            </label>
+            </span>
             <div class="tpl-picker-search">
               <svg
                 class="tpl-picker-search-icon"
