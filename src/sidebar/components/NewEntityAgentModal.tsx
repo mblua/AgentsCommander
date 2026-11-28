@@ -363,43 +363,47 @@ const NewEntityAgentModal: Component<{
           </div>
 
           <div class="new-agent-field">
-            <label class="new-agent-label" for="new-agent-name">Name</label>
-            <input
-              id="new-agent-name"
-              ref={nameRef!}
-              class="agent-search-input"
-              data-ac-testid="newAgent.name"
-              data-ac-role="textbox"
-              data-ac-state={nameDirty() ? "typed" : "auto"}
-              data-ac-value={name().trim()}
-              value={name()}
-              onInput={(e) => {
-                setName(e.currentTarget.value);
-                setNameDirty(true);
-                setError("");
-              }}
-              placeholder="my-agent"
-              autofocus
-            />
+            <label class="new-agent-label-wrap" for="new-agent-name">
+              <span class="new-agent-label">Name</span>
+              <input
+                id="new-agent-name"
+                ref={nameRef!}
+                class="agent-search-input"
+                data-ac-testid="newAgent.name"
+                data-ac-role="textbox"
+                data-ac-state={nameDirty() ? "typed" : "auto"}
+                data-ac-value={name().trim()}
+                value={name()}
+                onInput={(e) => {
+                  setName(e.currentTarget.value);
+                  setNameDirty(true);
+                  setError("");
+                }}
+                placeholder="my-agent"
+                autofocus
+              />
+            </label>
           </div>
 
           <div class="new-agent-field">
-            <label class="new-agent-label" for="new-agent-description">Description</label>
-            <textarea
-              id="new-agent-description"
-              class="entity-textarea"
-              data-ac-testid="newAgent.description"
-              data-ac-state={description().trim() ? "filled" : "empty"}
-              value={description()}
-              onInput={(e) => {
-                setDescription(e.currentTarget.value);
-                setDescriptionDirty(true);
-              }}
-              placeholder="What does this agent do? (optional, max 250 chars)"
-              maxLength={250}
-              rows={3}
-              aria-describedby="description-keyhint"
-            />
+            <label class="new-agent-label-wrap" for="new-agent-description">
+              <span class="new-agent-label">Description</span>
+              <textarea
+                id="new-agent-description"
+                class="entity-textarea"
+                data-ac-testid="newAgent.description"
+                data-ac-state={description().trim() ? "filled" : "empty"}
+                value={description()}
+                onInput={(e) => {
+                  setDescription(e.currentTarget.value);
+                  setDescriptionDirty(true);
+                }}
+                placeholder="What does this agent do? (optional, max 250 chars)"
+                maxLength={250}
+                rows={3}
+                aria-describedby="description-keyhint"
+              />
+            </label>
             <div class="entity-textarea-meta">
               <span id="description-keyhint" class="entity-textarea-hint">
                 Enter to create · Shift+Enter for newline
