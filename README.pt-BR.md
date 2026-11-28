@@ -7,7 +7,8 @@
 <p align="center">
   <a href="README.md">English</a> ·
   <a href="README.es.md">Español</a> ·
-  <a href="README.pt-BR.md">Português (Brasil)</a>
+  <a href="README.pt-BR.md">Português (Brasil)</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
 </p>
 
 > A versão canônica é o [`README.md`](README.md) em inglês, que pode estar mais atualizado do que esta tradução.
