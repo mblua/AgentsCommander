@@ -473,10 +473,8 @@ fn the_production_runtime_fails_cleanly_when_descriptors_run_out() {
     };
     let (fds, tasks, pre) = (count("/proc/self/fd"), count("/proc/self/task"), tids());
     assert_eq!(
-        fds,
-        4,
-        "three inherited descriptors plus the directory being read\n{}",
-        crate::pty::git_watcher::tests::p03_fd_diag("child-at-inventory")
+        fds, 4,
+        "three inherited descriptors plus the directory being read"
     );
     // Before the start, PRE is exactly the child's main thread and this libtest thread,
     // both positive and distinct; the final set must equal it.
