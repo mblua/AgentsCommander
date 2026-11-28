@@ -1,13 +1,14 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+use super::super::source::validate_configuration_identity_delta;
 use super::super::{
     agents_instance_path, apply_project_decode_to_value, capture_registered_profile_gate,
     captured_registered_profile_object, coding_agent_identity_with_physical_overlay,
-    ensure_project_paths_migrated_at_locked_path, legacy_profiles_shape_present,
-    physical_identity_violations, physical_profile_rows, prepare_registered_profile_owner,
-    production_instance_base, project_physical_profiles, read_agents_instance_file,
-    recheck_registered_profile_gate, refresh_agent_id_hashes, refresh_pair_id_hashes,
-    registered_profiles_for_read, repair_loaded_response_close_settings,
+    ensure_project_paths_migrated_at_locked_path, identity_violation_message,
+    legacy_profiles_shape_present, physical_identity_violations, physical_profile_rows,
+    prepare_registered_profile_owner, production_instance_base, project_physical_profiles,
+    read_agents_instance_file, recheck_registered_profile_gate, refresh_agent_id_hashes,
+    refresh_pair_id_hashes, registered_profiles_for_read, repair_loaded_response_close_settings,
     repair_loaded_room_idle_confirmation_settings, replace_project_projection,
     restore_agents_groups_for_redecode, restore_codex_home_carrier,
     restrict_split_profile_mutation_rows, retain_selected_legacy_profile_aliases,
@@ -15,8 +16,8 @@ use super::super::{
     select_project_source_at_locked_path, selected_registered_profile_owner,
     validate_physical_identity_delta, validate_registered_overlay_profile_edits,
     validate_split_canonical_profile_edits, write_identity_rows, write_pre_384_v1_backup,
-    AppSettings, MainWindowPlacementWriteMode, ProjectWriteMode, RegisteredProfileDocument,
-    StartupAgentRows, TerminalSnapshotGateWriteMode,
+    AgentConfig, AppSettings, MainWindowPlacementWriteMode, ProjectWriteMode,
+    RegisteredProfileDocument, StartupAgentRows, TerminalSnapshotGateWriteMode,
 };
 use super::{
     apply_registered_main_disk_fields, preflight_duplicate_agents,
@@ -393,9 +394,9 @@ pub(crate) fn validate_directional_prepared_identity(
     let proposed = project_physical_profiles(prepared, true)?;
     let old = physical_identity_violations(previous.as_object().unwrap(), false, true)?;
     let new = physical_identity_violations(proposed.as_object().unwrap(), false, true)?;
-    for (signature, (count, error)) in new {
-        if count > old.get(&signature).map_or(0, |(count, _)| *count) {
-            return Err(error.to_string());
+    for (signature, (count, error)) in &new {
+        if *count > old.get(signature).map_or(0, |(count, _)| *count) {
+            return Err(identity_violation_message(signature, error, &new));
         }
     }
     Ok(())
@@ -432,6 +433,22 @@ fn prepare_save(
     };
     let (initial_disk, physical_sidecar, profile_gate) =
         capture_save_sources(path, disk_gate_stage)?;
+    if matches!(mode, ProjectWriteMode::Preserve)
+        && !settings.local_overlay_state.owns_top_level("agents")
+    {
+        let rows = physical_sidecar
+            .as_ref()
+            .and_then(|sidecar| sidecar.get("agents"))
+            .or_else(|| initial_disk.as_ref().and_then(|main| main.get("agents")));
+        let before: Vec<AgentConfig> = rows
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|raw| serde_json::from_value(raw.clone()).ok())
+            .collect();
+        validate_configuration_identity_delta(&before, &settings.agents)
+            .map_err(&reject_profiles)?;
+    }
     let (
         profile_before,
         (directional_split, profiles_unprotected, profiles_in_sidecar, consolidate_legacy),

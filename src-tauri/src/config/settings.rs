@@ -306,13 +306,13 @@ pub(crate) use source::{
     SourceLocalInventory, SourceOriginalProofAggregate,
 };
 pub(crate) use source::{
-    execute_identity_reference_pair_guarded, identity_reference_pair_paths, list_active_sources,
-    pair_identity, pair_identity_debug, prepare_source_candidate_with_original_links,
-    publish_source_intent_with_validation, read_identity_reference_physical,
-    read_own_source_journal, read_source_snapshot, read_source_transition,
-    recover_source_target_packet, release_identity_reference_pair_guarded, source_complete_proof,
-    source_inventory_target, source_original_mappings, source_protocol_active,
-    source_transition_digest, source_transition_digest_bytes,
+    execute_identity_reference_pair_guarded, identity_reference_pair_paths,
+    identity_violation_message, list_active_sources, pair_identity, pair_identity_debug,
+    prepare_source_candidate_with_original_links, publish_source_intent_with_validation,
+    read_identity_reference_physical, read_own_source_journal, read_source_snapshot,
+    read_source_transition, recover_source_target_packet, release_identity_reference_pair_guarded,
+    source_complete_proof, source_inventory_target, source_original_mappings,
+    source_protocol_active, source_transition_digest, source_transition_digest_bytes,
     update_own_source_journal_with_validation, verify_completed_source_target,
     verify_identity_reference_pair_guarded, IdentityWriteLease, LegacyCompatibilityOrigin,
     OriginInputs, RawSourceSnapshot, SourceCoordinationError, SourceDiscoveredTargetEvidence,
@@ -669,6 +669,11 @@ pub struct AppSettings {
     /// Whether the user has dismissed the first-run onboarding wizard
     #[serde(default)]
     pub onboarding_dismissed: bool,
+    /// #5228 - Home tutorials: hint closed with x, and team tutorial completed.
+    #[serde(default)]
+    pub tutorial_hint_dismissed: bool,
+    #[serde(default)]
+    pub team_tutorial_completed: bool,
     /// When true, sort the Coordinator Quick-Access list by most-recent-activity descending.
     /// Activity = busy→idle transition (`IdleDetector` emits `session_idle`).
     /// Per-session timestamps live in the frontend store and are NOT persisted.
