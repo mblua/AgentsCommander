@@ -167,6 +167,7 @@ pub(crate) fn p03_in_child(module: &str, name: &str) -> Option<P03Done> {
             let _ = std::io::stderr().write_all(line.as_bytes());
             std::process::abort();
         }
+        let _ = std::io::stderr().write_all(p03_fd_diag("child-entry").as_bytes());
         log::set_logger(&P03Log).expect("child installs the error logger");
         log::set_max_level(log::LevelFilter::Error);
         return Some(P03Done(fqn));
@@ -181,6 +182,8 @@ pub(crate) fn p03_in_child(module: &str, name: &str) -> Option<P03Done> {
     let dir = tempfile::tempdir().unwrap();
     let out = |n: &str| std::fs::File::create(dir.path().join(n)).unwrap();
     std::fs::create_dir(dir.path().join("config")).unwrap();
+    let parent_fds = p03_fd_diag("parent-before-spawn");
+    let _ = std::io::stderr().write_all(parent_fds.as_bytes());
     let origin = Instant::now();
     let child = std::process::Command::new(&exe)
         .arg(&fqn)
@@ -230,7 +233,59 @@ pub(crate) fn p03_in_child(module: &str, name: &str) -> Option<P03Done> {
             .as_deref()
             .map(|d| p03_tail(d, "stdout") + &p03_tail(d, "stderr"))
             .unwrap_or_default();
-        panic!("{why}; files kept in {files:?}\n{tails}");
+        panic!("{why}; files kept in {files:?}\n{parent_fds}{tails}");
     }
     None
+}
+
+/// #5255 diagnostic only: this process's FDs with targets and FD_CLOEXEC, the listing's
+/// own read_dir FD marked, plus the jobserver env (FD numbers only).
+#[cfg(target_os = "linux")]
+pub(crate) fn p03_fd_diag(tag: &str) -> String {
+    use std::os::unix::ffi::OsStrExt as _;
+    let me = std::process::id();
+    let listing = format!("/proc/{me}/fd");
+    // The listing stays open while targets are read, so its own FD is shown and marked.
+    let mut dir = match std::fs::read_dir("/proc/self/fd") {
+        Ok(dir) => dir,
+        Err(e) => return format!("P03 FD {tag} pid {me}: unreadable {e}\n"),
+    };
+    let fds: Vec<i32> = dir
+        .by_ref()
+        .filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok())
+        .collect();
+    let mut out = format!("P03 FD {tag} pid {me} count {}:", fds.len());
+    for fd in fds {
+        let target = std::fs::read_link(format!("/proc/self/fd/{fd}"));
+        let target = target.map_or_else(
+            |e| format!("<{e}>"),
+            |t| String::from_utf8_lossy(t.as_os_str().as_bytes()).into_owned(),
+        );
+        // SAFETY: F_GETFD on a plain integer FD has no memory preconditions.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        let cloexec = match flags {
+            -1 => "closed".to_owned(),
+            f => (f & libc::FD_CLOEXEC != 0).to_string(),
+        };
+        let own = if target == listing {
+            " (this listing)"
+        } else {
+            ""
+        };
+        out += &format!(" [{fd} -> {target} cloexec={cloexec}{own}]");
+    }
+    for key in ["CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"] {
+        if let Some(v) = std::env::var_os(key) {
+            let v = v.to_string_lossy().into_owned();
+            let fds: Vec<&str> = v.split(' ').filter(|w| w.contains("jobserver")).collect();
+            out += &format!(" {key}:{fds:?}");
+        }
+    }
+    drop(dir);
+    out + "\n"
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn p03_fd_diag(_tag: &str) -> String {
+    String::new()
 }

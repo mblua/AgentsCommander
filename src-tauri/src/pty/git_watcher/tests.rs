@@ -754,7 +754,7 @@ fn assert_git_discovery(owner: &GitState, first: &GitSweeper, second: &GitSweepe
 // ----- #5206 P03: observer runtime start -----------------------------------------------
 
 mod child;
-pub(crate) use child::{p03_in_child, P03_ERRORS};
+pub(crate) use child::{p03_fd_diag, p03_in_child, P03_ERRORS};
 
 /// A failed build logs once per identity, with cause and effect, and never runs the work.
 #[test]
