@@ -253,6 +253,7 @@ const CatalogueBody: Component<CatalogueBodyProps> = (props) => {
               <Show when={props.surface.flyoutKey() === key()}>
                 <div
                   class="session-context-flyout"
+                  role="none"
                   ref={(el) => props.surface.setFlyoutEl(el)}
                   style={{
                     left: `${props.surface.flyoutPos()?.x ?? 0}px`,
