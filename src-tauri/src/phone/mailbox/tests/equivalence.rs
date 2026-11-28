@@ -255,9 +255,10 @@ impl Control {
                 };
                 let open = unique(body, opener)? + opener.len() - 1;
                 let end = closing(body, open)?;
+                let binding_end = "});";
                 if current
-                    && (!body[end..].starts_with("});")
-                        || unique(body, OWNED_CORE_HANDOFF)? <= end + 2)
+                    && (!body[end..].starts_with(binding_end)
+                        || unique(body, OWNED_CORE_HANDOFF)? != end + binding_end.len())
                 {
                     return Ok(false);
                 }
@@ -455,6 +456,19 @@ fn check_control(control: &Control, source: &str, row: usize, current: bool) {
             !control.accepts(&without_handoff, current).unwrap_or(false),
             "row {row}: accepted without handing off the pinned core"
         );
+
+        let handoff = unique(&body, OWNED_CORE_HANDOFF).expect("unique pinned core handoff");
+        let mut rebound = body.clone();
+        rebound.insert_str(
+            handoff,
+            "drop(core);letcore=Box::pin(async{Ok(OwnedPeerWakeStep::Relist)});",
+        );
+        assert_eq!(
+            control.accepts(&rebound, current),
+            Ok(false),
+            "row {row}: accepted a handoff of the replacement core"
+        );
+        println!("ISSUE3946 P20 REBOUND_CORE_REJECTED {row}");
     }
     println!(
         "ISSUE3946 P20 RECEIPT row={row} current={current} source={} body={} mutant={} {} {}",
