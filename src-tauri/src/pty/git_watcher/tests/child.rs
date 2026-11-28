@@ -113,6 +113,26 @@ impl Drop for P03Done {
     }
 }
 
+/// Bytes of each private child file shown when the child fails.
+const TAIL: u64 = 4096;
+
+/// The last `TAIL` bytes of `name` in `dir`, lossy UTF-8; the read error otherwise.
+fn p03_tail(dir: &std::path::Path, name: &str) -> String {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let read = || -> std::io::Result<String> {
+        let mut file = std::fs::File::open(dir.join(name))?;
+        let len = file.metadata()?.len();
+        file.seek(SeekFrom::Start(len.saturating_sub(TAIL)))?;
+        let mut bytes = Vec::new();
+        file.take(TAIL).read_to_end(&mut bytes)?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    };
+    match read() {
+        Ok(text) => format!("--- child {name} tail ({TAIL} B max) ---\n{text}\n"),
+        Err(e) => format!("--- child {name} unreadable: {e} ---\n"),
+    }
+}
+
 /// The child's private stdout must show exactly this test passing, once, and its receipt.
 fn p03_oracle(stdout: &str, fqn: &str) -> Result<(), String> {
     let count = |want: &str| stdout.lines().filter(|l| *l == want).count();
@@ -206,7 +226,11 @@ pub(crate) fn p03_in_child(module: &str, name: &str) -> Option<P03Done> {
     if let Err(why) = verdict {
         let files = owner.dir.take().map(tempfile::TempDir::keep);
         drop(owner);
-        panic!("{why}; files kept in {files:?}");
+        let tails = files
+            .as_deref()
+            .map(|d| p03_tail(d, "stdout") + &p03_tail(d, "stderr"))
+            .unwrap_or_default();
+        panic!("{why}; files kept in {files:?}\n{tails}");
     }
     None
 }

@@ -827,7 +827,7 @@ impl GitSweeper {
         let sweeper = Arc::clone(self);
         std::thread::spawn(move || {
             git_observer_runtime("GitSweeper", SWEEP_STOPPED, build_git_runtime, move |rt| {
-                rt.block_on(sweeper.sweep(shutdown))
+                rt.block_on(sweeper.sweep(shutdown));
             });
         });
     }

@@ -236,6 +236,26 @@ where
     F: FnOnce() -> std::io::Result<tokio::runtime::Runtime> + std::panic::UnwindSafe + Send,
     F: 'static,
 {
+    p03_run_until(
+        engine,
+        make,
+        shutdown,
+        Instant::now() + Duration::from_secs(3),
+    )
+}
+
+/// `p03_run` with a bounded join: the engine thread must have ended by `until`, else it
+/// is left detached and (false, false) is returned no later than `until`.
+fn p03_run_until<F>(
+    engine: &Arc<WatcherEngine>,
+    make: F,
+    shutdown: &ShutdownSignal,
+    until: Instant,
+) -> (bool, bool)
+where
+    F: FnOnce() -> std::io::Result<tokio::runtime::Runtime> + std::panic::UnwindSafe + Send,
+    F: 'static,
+{
     let (engine, shutdown) = (Arc::clone(engine), shutdown.clone());
     let (done, wait) = std::sync::mpsc::channel();
     let thread = std::thread::spawn(move || {
@@ -245,7 +265,13 @@ where
         engine.run_with_runtime(make, shutdown);
         let _ = done.send(());
     });
-    let in_time = wait.recv_timeout(Duration::from_secs(3)).is_ok();
+    let sent = wait
+        .recv_timeout(until.saturating_duration_since(Instant::now()))
+        .is_ok();
+    while sent && !thread.is_finished() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(1).min(until - Instant::now()));
+    }
+    let in_time = sent && thread.is_finished() && Instant::now() <= until;
     (in_time, in_time && thread.join().is_ok())
 }
 
@@ -463,13 +489,18 @@ fn the_production_runtime_fails_cleanly_when_descriptors_run_out() {
     assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &low) }, 0);
     let shutdown = ShutdownSignal::new();
     let start = Instant::now();
-    let run = p03_run(&harness.engine, WatcherEngine::RUNTIME_FACTORY, &shutdown);
+    let ceiling = start + Duration::from_secs(3);
+    let run = p03_run_until(
+        &harness.engine,
+        WatcherEngine::RUNTIME_FACTORY,
+        &shutdown,
+        ceiling,
+    );
     let (joined, fds_at_join) = (Instant::now(), count("/proc/self/fd"));
     // SAFETY: setrlimit on this process with a valid pointer to an initialized rlimit.
     assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &old) }, 0);
     assert_eq!((run, fds_at_join), ((true, true), 4));
-    // The whole trial, join included, has its own 3 s ceiling.
-    let ceiling = start + Duration::from_secs(3);
+    // The whole trial, join included, has its own 3 s ceiling (also bounds the join).
     assert!(joined <= ceiling, "trial took {:?}", joined - start);
     // The final threads are exactly the child's main thread and this test thread.
     // SAFETY: getpid and gettid have no preconditions.
