@@ -45,7 +45,8 @@ export function rootMessageView(banner: string | null, agents: number | null): R
     return { target: RM_IDS.settings, text: T_NO_AGENT, warn: true };
   }
   if (banner === null) return { target: null, text: T_NO_BANNER, warn: false };
-  const text = banner === BANNER.missing ? T_MISSING
-    : banner === BANNER.dormant ? T_DORMANT : T_LIVE;
+  let text = T_LIVE;
+  if (banner === BANNER.missing) text = T_MISSING;
+  else if (banner === BANNER.dormant) text = T_DORMANT;
   return { target: RM_IDS.banner, text, warn: false };
 }
