@@ -91,7 +91,7 @@ Verify that it works, tell me how to launch it, and explain the basic concepts u
 
 1. **创建配置**。定义智能体及其角色和 skill。日常可以使用单个智能体，也可以将多个智能体组成一个 Team。
 2. **用于实际工作**。将 Team 激活为 Room，给编排者分配任务，并跟踪终端和消息。如需处理另一个任务，再打开一个 Room。
-3. **根据依据打磨**。审查消息、错误记录、计划、笔记、测试和 diff。你可以自己完成，也可以准备一组智能体来做这项审查。
+3. **根据证据打磨**。审查消息、错误记录、计划、笔记、测试和 diff。你可以自己完成，也可以准备一组智能体来做这项审查。
 4. **复用有效的做法**。改进你维护的角色、skill 和指令，对可复用的配置进行版本管理，并将其用于下一个任务。
 
 记录什么、改进什么，都由你决定。这套工作流将显性知识保存在文件中；它不会自动训练模型，也不保证效果更好。
@@ -158,7 +158,7 @@ Verify that it works, tell me how to launch it, and explain the basic concepts u
 | 平台 | 原生架构 | 状态 |
 |---|---|---|
 | **Windows 10 1809+ / Windows 11** | x86_64 / AMD64 | 完全支持；主要的开发和发行验证平台。 |
-| **Linux** | x86_64 / AMD64 | 支持，测试覆盖程度中等；部分功能未经测试或不受支持，使用中可能会遇到一些问题。安装前请确认相关限制。 |
+| **Linux** | x86_64 / AMD64 | 支持，测试覆盖程度中等；部分功能未经测试或不受支持，预计使用中会遇到一些问题。安装前请确认相关限制。 |
 | **macOS** | 任意 | 仅支持通过 npm 安装，测试覆盖程度非常低；预计会出现错误。 |
 | **其他组合** | 任意 | 不支持；请勿使用其他发行文件代替，也不要将模拟运行作为备用安装方案。 |
 
@@ -188,7 +188,7 @@ Linux 受支持，测试覆盖程度中等；macOS 通过 npm 获得支持，测
 
 AgentsCommander 的实现离不开以下项目：
 
-- **[@msitarzewski/agency-agents](https://github.com/msitarzewski/agency-agents)**：由社区维护的智能体角色模板库。AC 可以通过 `agency-templates update` 按需下载供离线使用的缓存；正常启动和浏览角色时绝不会访问网络。衷心感谢维护者让该项目保持开放。
+- **[@msitarzewski/agency-agents](https://github.com/msitarzewski/agency-agents)**：由社区维护的智能体角色模板库。AC 可以通过显式运行 `agency-templates update` 下载供离线使用的缓存；正常启动和浏览角色时绝不会访问网络。衷心感谢维护者让该项目保持开放。
 
 此外，还要感谢 Tauri、SolidJS、xterm.js、portable-pty、axum 和 tokio；没有这些工具链层面的支持，就不可能有这款应用。
 

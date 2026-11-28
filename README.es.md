@@ -108,11 +108,11 @@ Los roles, las skills, los mensajes, los errores registrados, los planes y las n
 
 - **Terminales reales, CLI reales.** Claude Code, Codex, Antigravity y Pi tienen integraciones dedicadas. Otras CLI basadas en shell, incluida OpenCode, pueden usarse mediante agentes personalizados; no todas las funciones de integración están disponibles para los comandos personalizados.
 - **Delegación que puedes inspeccionar.** Los orquestadores envían briefs y reúnen las respuestas como mensajes Markdown con marca de tiempo en el disco.
-- **Espacios de trabajo separados para tareas separadas.** Las Rooms tienen sus propios clones de repositorios y su propio estado de trabajo. Las restricciones de escritura de los agentes son instrucciones, no un sandbox de seguridad cuyo cumplimiento esté garantizado.
+- **Espacios de trabajo separados para tareas separadas.** Las Rooms tienen sus propios clones de repositorios y su propio estado de trabajo. Las restricciones de escritura de los agentes son instrucciones, no un sandbox de seguridad que las haga cumplir.
 - **Retoma el trabajo desde un estado explícito.** Las Rooms conservan archivos y mensajes. Las CLI compatibles también pueden usar un traspaso por escrito y una limpieza del contexto sin garantía de éxito (best-effort); es posible que los wrappers no compatibles no admitan ese flujo.
 - **Experimenta con tu configuración.** Vuelve a ejecutar un brief con distintos roles, skills o perfiles de CLI, y luego inspecciona por tu cuenta las pruebas, los diffs, los mensajes y la salida de la terminal.
-- **Mantén el trabajo a la vista.** Sigue las terminales de los agentes y el estado de las sesiones desde una sola ventana de escritorio. Si quieres, conecta Telegram para recibir novedades, respuestas e imágenes.
-- **Estado del proyecto local, sin telemetría.** Consulta el [contrato de almacenamiento y copias de seguridad](https://github.com/mblua/AgentsCommander/issues/1118) antes de mover o eliminar el estado de la aplicación, y [Privacidad](PRIVACY.md) para conocer los servicios externos opcionales.
+- **Mantén el trabajo a la vista.** Sigue las terminales de los agentes y el estado de las sesiones desde una sola ventana de escritorio. Si quieres, conecta Telegram para novedades, respuestas e imágenes.
+- **Estado local del proyecto, sin telemetría.** Consulta el [contrato de almacenamiento y copias de seguridad](https://github.com/mblua/AgentsCommander/issues/1118) antes de mover o eliminar el estado de la aplicación, y [Privacidad](PRIVACY.md) para conocer los servicios externos opcionales.
 
 <a id="60-second-quickstart"></a>
 
@@ -158,7 +158,7 @@ Nada de esto es casual.
 | Plataforma | Arquitectura nativa | Estado |
 |---|---|---|
 | **Windows 10 1809+ / Windows 11** | x86_64 / AMD64 | Totalmente compatible; plataforma principal de desarrollo y validación de versiones. |
-| **Linux** | x86_64 / AMD64 | Compatible, con una cobertura de pruebas media; algunas funciones no se han probado o no son compatibles, así que es posible que encuentres algunos problemas. Confirma la limitación antes de instalar. |
+| **Linux** | x86_64 / AMD64 | Compatible, con una cobertura de pruebas media; algunas funciones no se han probado o no son compatibles, así que es de esperar que encuentres algunos problemas. Confirma la limitación antes de instalar. |
 | **macOS** | Cualquiera | Compatible solo mediante npm, con una cobertura de pruebas muy baja; es de esperar que haya errores. |
 | **Otras combinaciones** | Cualquiera | No compatibles; no sustituyas los archivos por otros ni uses emulación como alternativa de instalación. |
 

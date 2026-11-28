@@ -108,11 +108,11 @@ Papéis, skills, mensagens, erros registrados, planos e notas são arquivos de t
 
 - **Terminais reais, CLIs reais.** Claude Code, Codex, Antigravity e Pi têm integrações dedicadas. Outras CLIs baseadas em shell, incluindo o OpenCode, podem ser usadas por meio de agentes personalizados; nem todos os recursos de integração estão disponíveis para comandos personalizados.
 - **Delegação que você pode inspecionar.** Os orquestradores enviam briefs e reúnem as respostas como mensagens Markdown com data e hora, gravadas em disco.
-- **Espaços de trabalho separados para tarefas separadas.** As Rooms têm seus próprios clones de repositórios e seu próprio estado de trabalho. As restrições de escrita dos agentes são instruções, não um sandbox de segurança cujo cumprimento seja garantido.
+- **Espaços de trabalho separados para tarefas separadas.** As Rooms têm seus próprios clones de repositórios e seu próprio estado de trabalho. As restrições de escrita dos agentes são instruções, não um sandbox de segurança que imponha seu cumprimento.
 - **Retome o trabalho a partir de um estado explícito.** As Rooms preservam arquivos e mensagens. CLIs compatíveis também podem usar uma passagem de contexto por escrito e uma limpeza de contexto sem garantia de sucesso (best-effort); wrappers não compatíveis podem não oferecer suporte a esse fluxo.
 - **Experimente com sua configuração.** Execute novamente um brief com diferentes papéis, skills ou perfis de CLI e depois inspecione por conta própria os testes, os diffs, as mensagens e a saída do terminal.
 - **Mantenha o trabalho visível.** Acompanhe os terminais dos agentes e os estados das sessões em uma única janela no desktop. Se quiser, conecte o Telegram para atualizações, respostas e imagens.
-- **Estado do projeto local, sem telemetria.** Consulte o [contrato de armazenamento e backup](https://github.com/mblua/AgentsCommander/issues/1118) antes de mover ou excluir o estado do aplicativo e a página de [Privacidade](PRIVACY.md) para conhecer os serviços externos opcionais.
+- **Estado local do projeto, sem telemetria.** Consulte o [contrato de armazenamento e backup](https://github.com/mblua/AgentsCommander/issues/1118) antes de mover ou excluir o estado do aplicativo, e consulte a página de [Privacidade](PRIVACY.md) para conhecer os serviços externos opcionais.
 
 <a id="60-second-quickstart"></a>
 
@@ -158,7 +158,7 @@ Nada disso é por acaso.
 | Plataforma | Arquitetura nativa | Status |
 |---|---|---|
 | **Windows 10 1809+ / Windows 11** | x86_64 / AMD64 | Totalmente compatível; principal plataforma de desenvolvimento e validação de versões. |
-| **Linux** | x86_64 / AMD64 | Compatível, com cobertura de testes média; alguns recursos não foram testados ou não são compatíveis, portanto você pode encontrar alguns problemas. Confirme a limitação antes de instalar. |
+| **Linux** | x86_64 / AMD64 | Compatível, com cobertura de testes média; alguns recursos não foram testados ou não são compatíveis, portanto é de se esperar que você encontre alguns problemas. Confirme a limitação antes de instalar. |
 | **macOS** | Qualquer uma | Compatível somente via npm, com cobertura de testes muito baixa; erros são esperados. |
 | **Outras combinações** | Qualquer uma | Não compatíveis; não substitua os arquivos por outros nem use emulação como alternativa de instalação. |
 
@@ -166,7 +166,7 @@ A presença de um artefato em uma versão não é uma promessa de compatibilidad
 
 ## Confiança
 
-O AgentsCommander não coleta telemetria, dados analíticos nem dados de uso. Os recursos opcionais (Telegram Bridge, Voice-to-Text e a classificação do Jev para [Rooms cogerenciadas](docs/features/co-managed-rooms.md), que envia o texto capturado dos agentes somente quando a chave global `coManagedEnabled`, desativada por padrão enquanto está em desenvolvimento, está ativada, a opção de uma Room está ativada e há uma chave do Jev configurada) transmitem dados a serviços externos somente quando você os ativa; consulte [`PRIVACY.md`](PRIVACY.md).
+O AgentsCommander não coleta telemetria, dados analíticos nem dados de uso. Os recursos opcionais (Telegram Bridge, Voice-to-Text e a classificação do Jev para [Rooms cogerenciadas](docs/features/co-managed-rooms.md), que envia o texto capturado dos agentes somente quando o interruptor global `coManagedEnabled`, desativado por padrão enquanto está em desenvolvimento, está ativado, a opção de uma Room está ativada e há uma chave do Jev configurada) transmitem dados a serviços externos somente quando você os ativa; consulte [`PRIVACY.md`](PRIVACY.md).
 
 ## Comunidade
 
