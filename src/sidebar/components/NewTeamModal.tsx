@@ -292,18 +292,20 @@ const NewTeamModal: Component<{
         <Show when={step() === 1}>
           <div class="new-agent-form">
             <div class="new-agent-field">
-              <label class="new-agent-label" for="new-team-name">Team name</label>
-              <input
-                id="new-team-name"
-                ref={nameRef!}
-                class="agent-search-input"
-                data-ac-testid="newTeam.name"
-                data-ac-role="textbox"
-                value={teamName()}
-                onInput={(event) => setTeamName(event.currentTarget.value)}
-                placeholder="dream-team"
-                autofocus
-              />
+              <label class="new-agent-label-wrap" for="new-team-name">
+                <span class="new-agent-label">Team name</span>
+                <input
+                  id="new-team-name"
+                  ref={nameRef!}
+                  class="agent-search-input"
+                  data-ac-testid="newTeam.name"
+                  data-ac-role="textbox"
+                  value={teamName()}
+                  onInput={(event) => setTeamName(event.currentTarget.value)}
+                  placeholder="dream-team"
+                  autofocus
+                />
+              </label>
             </div>
           </div>
           <div class="new-agent-footer">

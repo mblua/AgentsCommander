@@ -145,8 +145,8 @@ export function tail(ref: string): string {
 const pid = (p: ProjectState) => automationIdPart(p.path);
 const sel = (testid: string) => `[data-ac-testid="${testid}"]`;
 const hasAll = (refs: readonly string[]) => {
-  const tails = refs.map(tail);
-  return NAMES.every((n) => tails.includes(n));
+  const tails = new Set(refs.map(tail));
+  return NAMES.every((n) => tails.has(n));
 };
 
 function isTutorialTeam(t: Team): boolean {
@@ -159,8 +159,8 @@ function isTutorialRoom(wg: Workgroup): boolean {
 }
 
 function goal(p: ProjectState): Goal {
-  const tails = p.agents.map((a) => tail(a.name));
-  const index = AGENTS.findIndex((a) => !tails.includes(a.name));
+  const tails = new Set(p.agents.map((a) => tail(a.name)));
+  const index = AGENTS.findIndex((a) => !tails.has(a.name));
   const agent = AGENTS[index];
   if (agent) return { key: `agent:${index}`, kind: "agent", index, agent };
   const team = p.teams.find(isTutorialTeam);
@@ -210,7 +210,9 @@ function advanceMenuItem(ctx: RunCtx, p: ProjectState, probe: Probe): RunCtx {
   const g = goal(p);
   const k = kindOf(g);
   if (probe.has(k.dialog)) {
-    const count = g.kind === "agent" ? p.agents.length : g.kind === "team" ? p.teams.length : 0;
+    let count = 0;
+    if (g.kind === "agent") count = p.agents.length;
+    else if (g.kind === "team") count = p.teams.length;
     return next(ctx, { step: "dialog", goalKey: g.key, count, filled: null });
   }
   if (!probe.has(projectMenuId(k.menu, pid(p)))) return next(ctx, { step: "header" });
@@ -225,7 +227,7 @@ function closedNote(ctx: RunCtx, p: ProjectState, g: Goal): string | null {
 
 function trackFilled(ctx: RunCtx, probe: Probe): RunCtx {
   const auto = probe.state(IDS.agentName) !== NAME_TYPED ? probe.value(IDS.agentName) : null;
-  const filled = auto ? auto : ctx.filled;          // "" or null keeps the stored value
+  const filled = auto || ctx.filled;          // "" or null keeps the stored value
   if (filled !== ctx.filled) return next(ctx, { filled });
   return ctx;
 }

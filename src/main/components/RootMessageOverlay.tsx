@@ -10,13 +10,13 @@ import { bubblePos } from "./TutorialOverlay";
 // #5287 - ring on the Root Agent banner (or the Settings gear) and the message
 // bubble. Copy only fills the clipboard: no IPC, no session write, no keys.
 const COPIED_MS = 2000;
-const find = (id: string) => document.querySelector(`[data-ac-testid="${id}"]`);
+const find = (id: string) => document.querySelector<HTMLElement>(`[data-ac-testid="${id}"]`);
 
 const RootMessageOverlay: Component<{ tick: number }> = (props) => {
   let bubble: HTMLDivElement | undefined;
   const v = createMemo(() => {
     void props.tick; // the banner state lives in the DOM, so re-read per frame
-    const banner = find(RM_IDS.banner)?.getAttribute("data-ac-state") ?? null;
+    const banner = find(RM_IDS.banner)?.dataset.acState ?? null;
     const s = settingsStore.current;
     return rootMessageView(banner, s ? s.agents.length : null);
   });

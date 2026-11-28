@@ -4441,7 +4441,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
 
         <Show when={expanded()}>
           <div class="settings-profile-field-label-row">
-            <label class="settings-profile-field-label">Additional arguments</label>
+            <span class="settings-profile-field-label">Additional arguments</span>
             <button
               type="button"
               class="settings-field-help"
