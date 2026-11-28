@@ -414,6 +414,7 @@ const SessionItem: Component<{
   return (
     <div
       class={`session-item session-item-enter ${props.isActive ? "active" : ""} ${isInactive() ? "inactive-member" : ""}`}
+      role="none"
       onClick={isInactive() ? undefined : handleClick}
       onKeyDown={onRowKey(() => { if (!isInactive()) void handleClick(); })}
       onContextMenu={isInactive() ? undefined : handleContextMenu}
