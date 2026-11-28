@@ -515,7 +515,9 @@ fn the_production_runtime_fails_cleanly_when_descriptors_run_out() {
     assert!(joined <= ceiling, "trial took {:?}", joined - start);
     // Only the joined engine TID may stay listed, and it must be gone by the deadline:
     // every reading, the accepting one included, is taken before the deadline.
-    let engine = P03_TID.load(Ordering::SeqCst).to_string();
+    let engine = P03_TID.load(Ordering::SeqCst);
+    assert!(engine > 0, "engine TID {engine} not recorded");
+    let engine = engine.to_string();
     assert!(
         !pre.contains(&engine),
         "engine TID {engine} is in PRE {pre:?}"
