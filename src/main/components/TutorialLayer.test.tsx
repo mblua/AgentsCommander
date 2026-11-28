@@ -204,7 +204,7 @@ describe("TutorialOverlay", () => {
     window.dispatchEvent(new Event("resize"));
     await Promise.resolve();
     document.body.dispatchEvent(new Event("scroll"));
-    expect(frames.length).toBe(1);
+    expect(frames).toHaveLength(1);
     await flush();
     expect(spy).toHaveBeenCalledTimes(1);
   });

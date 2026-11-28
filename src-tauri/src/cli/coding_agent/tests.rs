@@ -417,7 +417,7 @@ fn identity_add(id: &str, command: &str, env: &[&str]) -> CodingAgentOp {
     let mut agent: crate::config::settings::AgentConfig =
         serde_json::from_value(json!({"id":id,"label":id,"color":"#654321","command":command}))
             .unwrap();
-    let env: Vec<String> = env.iter().map(|row| row.to_string()).collect();
+    let env: Vec<String> = env.iter().map(ToString::to_string).collect();
     agent.envs = parse_env_flags(&env).unwrap();
     CodingAgentOp::Add { agent }
 }

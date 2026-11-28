@@ -639,7 +639,7 @@ describe("create-first-team rules", () => {
     }
     probe.hide("newAgent.modal");
     ctx = settle(ctx, probe);
-    expect(ctx.filled).toBe(null);
+    expect(ctx.filled).toBeNull();
   });
 
   it("W5b opening the dialog resets filled", () => {
@@ -654,7 +654,7 @@ describe("create-first-team rules", () => {
     dlg(h.probe, { name: "", agency: "ready" });
     ctx = settle(ctx, h.probe);
     expect(ctx.step).toBe("dialog");
-    expect(ctx.filled).toBe(null);
+    expect(ctx.filled).toBeNull();
   });
 
   it("W6 (extra) every W1-W3, search and suggest text names the button", () => {
