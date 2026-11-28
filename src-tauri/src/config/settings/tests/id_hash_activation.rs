@@ -346,13 +346,34 @@ fn e2432_duplicate_rows_keep_existing_general_save_control() {
 
 #[test]
 fn e2432_id_hash_activation_anagram_alias_is_source_local() {
-    let (_temp, path) = hash_activation_seed(true);
+    let (temp, path) = hash_activation_seed(true);
     let mut settings = super::super::load_settings_for_cli_strict_from_path(Some(&path)).unwrap();
     let mut alias = settings.agents[0].clone();
     alias.id = "beta".into();
     alias.label = "Alias".into();
     alias.command = "eduacl".into();
     settings.agents.push(alias);
+    let files = hash_activation_files(temp.path());
+    let error = super::super::save_settings_to_path_preserving_project_paths(&settings, &path)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("DuplicateConfigurationIdentity"), "{error}");
+    assert!(error.contains("'Incumbent'"), "{error}");
+    assert_eq!(hash_activation_files(temp.path()), files);
+    // #5288: the alias reaches disk only outside save, as a pre-existing duplicate.
+    let sidecar = b3_sidecar_path(temp.path());
+    let mut raw = serde_json::Value::Object(b3_object(&sidecar));
+    let mut row = raw["agents"][0].clone();
+    row["id"] = serde_json::json!("beta");
+    row["label"] = serde_json::json!("Alias");
+    for key in ["command", "baseCommand"] {
+        if row.get(key).is_some() {
+            row[key] = serde_json::json!("eduacl");
+        }
+    }
+    raw["agents"].as_array_mut().unwrap().push(row);
+    b3_write(&sidecar, &raw);
+    let settings = super::super::load_settings_for_cli_strict_from_path(Some(&path)).unwrap();
     let written =
         super::super::save_settings_to_path_preserving_project_paths(&settings, &path).unwrap();
     assert_eq!(written.agents[0].id_hash, written.agents[1].id_hash);
@@ -411,7 +432,8 @@ fn id_hash_activation_profile_delta_preserves_history_and_rejects_new_pair() {
     let sidecar = b3_sidecar_path(temp.path());
     let mut raw = serde_json::Value::Object(b3_object(&sidecar));
     raw["codingAgentProfiles"]["profilesByAgent"]["alpha"] = serde_json::json!({
-        "A":{"command":"--one"},"B":{"command":"--one"},"C":{"command":"--two"}
+        "A":{"command":"--one"},"B":{"command":"--one"},"C":{"command":"--two"},
+        "D":{"command":"--three"},"E":{"command":"--three"}
     });
     let mut other = raw["agents"][0].clone();
     other["id"] = serde_json::json!("beta");
@@ -452,7 +474,12 @@ fn id_hash_activation_profile_delta_preserves_history_and_rejects_new_pair() {
     let before = hash_activation_files(temp.path());
     let error =
         super::super::save_settings_to_path_preserving_project_paths(&loaded, &path).unwrap_err();
-    assert!(error.contains("DuplicateProfileIdentity") && error.contains("Renamed"));
+    assert_eq!(
+        error,
+        "Coding agent 'Renamed' has identical profiles A, B and C. Each profile needs \
+         different additional arguments or environment variables: change them, or remove \
+         the extra profiles."
+    );
     assert_eq!(hash_activation_files(temp.path()), before);
     loaded
         .coding_agent_profiles
@@ -466,6 +493,56 @@ fn id_hash_activation_profile_delta_preserves_history_and_rejects_new_pair() {
         .get_mut("alpha")
         .unwrap()
         .remove("C");
+    assert!(super::super::save_settings_to_path_preserving_project_paths(&loaded, &path).is_ok());
+}
+
+#[test]
+fn id_hash_activation_identical_empty_profiles_reject_with_plain_message() {
+    let (temp, path) = hash_activation_seed(true);
+    let sidecar = b3_sidecar_path(temp.path());
+    let mut raw = serde_json::Value::Object(b3_object(&sidecar));
+    raw["codingAgentProfiles"]["profilesByAgent"]["alpha"] =
+        serde_json::json!({"A":{"command":""}});
+    b3_write(&sidecar, &raw);
+    let mut loaded = super::super::load_settings_for_cli_strict_from_path(Some(&path)).unwrap();
+    assert!(super::super::save_settings_to_path_preserving_project_paths(&loaded, &path).is_ok());
+    let expected = |letters: &str| {
+        format!(
+            "Coding agent 'Incumbent' has identical profiles {letters}. Each profile needs \
+             different additional arguments or environment variables: change them, or \
+             remove the extra profiles."
+        )
+    };
+    let mut error = String::new();
+    for (letter, letters) in [("B", "A and B"), ("C", "A, B and C")] {
+        let cells = loaded
+            .coding_agent_profiles
+            .profiles_by_agent
+            .get_mut("alpha")
+            .unwrap();
+        let cell = cells["A"].clone();
+        cells.insert(letter.into(), cell);
+        let before = hash_activation_files(temp.path());
+        error = super::super::save_settings_to_path_preserving_project_paths(&loaded, &path)
+            .unwrap_err();
+        assert_eq!(error, expected(letters));
+        assert_eq!(hash_activation_files(temp.path()), before);
+    }
+    for code in [
+        "DuplicateProfileIdentity",
+        "disk_settings_validation_rejected",
+        "preserve_disk_gate",
+        "pid1:",
+    ] {
+        assert!(!error.contains(code), "{code} in {error}");
+    }
+    let cells = loaded
+        .coding_agent_profiles
+        .profiles_by_agent
+        .get_mut("alpha")
+        .unwrap();
+    cells.remove("B");
+    cells.remove("C");
     assert!(super::super::save_settings_to_path_preserving_project_paths(&loaded, &path).is_ok());
 }
 
