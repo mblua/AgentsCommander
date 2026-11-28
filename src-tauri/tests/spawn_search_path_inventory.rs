@@ -516,6 +516,12 @@ const INVENTORY: &[Row] = &[
         &[(TestOnly, 1)],
     ),
     (
+        "src-tauri/src/phone/mailbox/tests/remote_activity.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
+    ),
+    (
         "src-tauri/src/phone/mailbox/tests/retained_exited.rs",
         1,
         0,
