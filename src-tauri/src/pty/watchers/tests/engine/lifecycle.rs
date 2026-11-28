@@ -476,6 +476,16 @@ fn the_production_runtime_fails_cleanly_when_descriptors_run_out() {
         fds, 4,
         "three inherited descriptors plus the directory being read"
     );
+    // Before the start, PRE is exactly the child's main thread and this libtest thread,
+    // both positive and distinct; the final set must equal it.
+    // SAFETY: getpid and gettid have no preconditions.
+    let own = unsafe { [libc::getpid(), libc::gettid()] };
+    assert!(
+        own[0] > 0 && own[1] > 0 && own[0] != own[1],
+        "PRE ids {own:?}"
+    );
+    let own = own.map(|t| t.to_string());
+    assert_eq!(pre, own.into_iter().collect(), "PRE threads");
     let mut old = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
@@ -503,13 +513,13 @@ fn the_production_runtime_fails_cleanly_when_descriptors_run_out() {
     assert_eq!((run, fds_at_join), ((true, true), 4));
     // The whole trial, join included, has its own 3 s ceiling (also bounds the join).
     assert!(joined <= ceiling, "trial took {:?}", joined - start);
-    // The final threads are exactly the child's main thread and this test thread.
-    // SAFETY: getpid and gettid have no preconditions.
-    let own = unsafe { [libc::getpid(), libc::gettid()] }.map(|t| t.to_string());
-    assert_eq!(pre, own.into_iter().collect(), "PRE threads");
     // Only the joined engine TID may stay listed, and it must be gone by the deadline:
     // every reading, the accepting one included, is taken before the deadline.
     let engine = P03_TID.load(Ordering::SeqCst).to_string();
+    assert!(
+        !pre.contains(&engine),
+        "engine TID {engine} is in PRE {pre:?}"
+    );
     let deadline = (joined + Duration::from_secs(1)).min(ceiling);
     let mut seen_engine = false;
     loop {
