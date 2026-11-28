@@ -18,6 +18,11 @@ const CLEANUP: Duration = Duration::from_secs(10);
 const LIMIT: Duration = Duration::from_secs(55);
 const STEP: Duration = Duration::from_millis(20);
 
+/// The one test whose child must start with exactly three inherited descriptors.
+#[cfg(target_os = "linux")]
+const P03_FD_TEST: &str = "pty::watchers::tests::engine::lifecycle::\
+    the_production_runtime_fails_cleanly_when_descriptors_run_out";
+
 pub(crate) static P03_ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Held from spawn to confirmed reap; `true` once a child's reap was not confirmed.
@@ -155,6 +160,25 @@ fn p03_oracle(stdout: &str, fqn: &str) -> Result<(), String> {
     }
 }
 
+/// Marks every descriptor from 3 up close-on-exec in the forked child only. They stay open
+/// until exec, so std's spawn-error pipe still works; a failure here fails the spawn.
+#[cfg(target_os = "linux")]
+fn p03_cloexec_extra_fds(command: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt as _;
+    // SAFETY: runs between fork and exec: one system call on plain integers, then errno.
+    // No allocation, lock, logging or memory shared with the parent.
+    unsafe {
+        command.pre_exec(|| {
+            let flags = libc::CLOSE_RANGE_CLOEXEC as libc::c_int;
+            if libc::close_range(3, libc::c_uint::MAX, flags) == 0 {
+                Ok(())
+            } else {
+                Err(std::io::Error::last_os_error())
+            }
+        });
+    }
+}
+
 /// Reruns `module::name` in a child of this test binary (its own process logger). In the
 /// child it returns the receipt token to hold until the end of the test; in the parent None.
 pub(crate) fn p03_in_child(module: &str, name: &str) -> Option<P03Done> {
@@ -182,7 +206,8 @@ pub(crate) fn p03_in_child(module: &str, name: &str) -> Option<P03Done> {
     let out = |n: &str| std::fs::File::create(dir.path().join(n)).unwrap();
     std::fs::create_dir(dir.path().join("config")).unwrap();
     let origin = Instant::now();
-    let child = std::process::Command::new(&exe)
+    let mut command = std::process::Command::new(&exe);
+    command
         .arg(&fqn)
         .args(P03_ARGS)
         .env(P03_CHILD, &fqn)
@@ -190,9 +215,12 @@ pub(crate) fn p03_in_child(module: &str, name: &str) -> Option<P03Done> {
         .env("AGENTSCOMMANDER_CONFIG_DIR", dir.path().join("config"))
         .stdin(std::process::Stdio::null())
         .stdout(out("stdout"))
-        .stderr(out("stderr"))
-        .spawn()
-        .expect("spawn the child test");
+        .stderr(out("stderr"));
+    #[cfg(target_os = "linux")]
+    if fqn == P03_FD_TEST {
+        p03_cloexec_extra_fds(&mut command);
+    }
+    let child = command.spawn().expect("spawn the child test");
     let (dir, done) = (Some(dir), false);
     let mut owner = P03Child {
         child,
