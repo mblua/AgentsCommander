@@ -111,7 +111,7 @@ Verify that it works, tell me how to launch it, and explain the basic concepts u
 - **不同任务使用不同的工作空间**。每个 Room 都有自己的代码仓库克隆和工作状态。对智能体的写入限制只是指令，而不是强制执行的安全沙箱。
 - **从显式状态恢复工作**。Room 会保留文件和消息。兼容的 CLI 还可以使用书面交接，并尽力清除上下文（best-effort）；不受支持的 wrapper 可能无法使用这一流程。
 - **对配置进行实验**。使用不同的角色、skill 或 CLI 配置方案重新运行同一份 brief，然后自行检查测试、diff、消息和终端输出。
-- **随时了解工作情况**。在一个桌面窗口中跟踪智能体终端和会话状态。你还可以选择连接 Telegram，用于接收动态、回复消息和传送图片。
+- **随时了解工作情况**。在一个桌面窗口中跟踪智能体终端和会话状态。你还可以选择连接 Telegram，支持的内容包括最新动态、回复和图片。
 - **项目状态保存在本地，无遥测**。移动或删除应用状态前，请参阅[存储与备份约定](https://github.com/mblua/AgentsCommander/issues/1118)；有关可选的外部服务，请参阅[隐私说明](PRIVACY.md)。
 
 <a id="60-second-quickstart"></a>
