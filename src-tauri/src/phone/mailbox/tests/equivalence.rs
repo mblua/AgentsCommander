@@ -20,6 +20,8 @@ enum Scope {
     Optional,
 }
 
+const OWNED_CORE_HANDOFF: &str = "run_owned_persist_core(WAKE_ATTEMPT.scope(attempt,core)).await";
+
 const CONTROLS: [Control; 11] = [
     Control::new(
         "phone/mailbox/wake_injection.rs",
@@ -211,27 +213,27 @@ impl Control {
         Ok(function_body(&source, symbol)?.to_owned())
     }
 
-    fn accepts(&self, body: &str) -> Result<bool, &'static str> {
+    fn accepts(&self, body: &str, current: bool) -> Result<bool, &'static str> {
         let first = unique(body, self.before)?;
         if matches!(self.scope, Scope::Optional) {
             return optional_services(body);
         }
         let second = unique(body, self.after)?;
         match self.scope {
-            Scope::Order => Ok(first < second && self.extra_order(body)?),
+            Scope::Order => Ok(first < second && self.extra_order(body, current)?),
             Scope::Outside | Scope::Inside => {
                 let open = first + self.before.len() - 1;
                 let end = closing(body, open)?;
                 let inside = open < second && second < end;
                 Ok(first < second
                     && inside == matches!(self.scope, Scope::Inside)
-                    && self.extra_order(body)?)
+                    && self.extra_order(body, current)?)
             }
             Scope::Optional => unreachable!(),
         }
     }
 
-    fn extra_order(&self, body: &str) -> Result<bool, &'static str> {
+    fn extra_order(&self, body: &str, current: bool) -> Result<bool, &'static str> {
         match self.symbol {
             "spawn_wake_session" => Ok(unique(body, "letticket=")?
                 < unique(body, "hooks.internal_spawn_error")?
@@ -246,9 +248,19 @@ impl Control {
                     && body[call..end].ends_with(".await"))
             }
             "deliver_owned_peer_replacement" => {
-                let start = unique(body, "run_owned_persist_core(asyncmove{")?;
-                let open = start + "run_owned_persist_core(asyncmove{".len() - 1;
+                let opener = if current {
+                    "letcore=Box::pin(asyncmove{"
+                } else {
+                    "run_owned_persist_core(asyncmove{"
+                };
+                let open = unique(body, opener)? + opener.len() - 1;
                 let end = closing(body, open)?;
+                if current
+                    && (!body[end..].starts_with("});")
+                        || unique(body, OWNED_CORE_HANDOFF)? <= end + 2)
+                {
+                    return Ok(false);
+                }
                 let call = unique(body, self.before)?;
                 let returned = unique(body, self.after)?;
                 Ok(open < call && call < returned && returned < end)
@@ -422,15 +434,28 @@ fn check_control(control: &Control, source: &str, row: usize, current: bool) {
         .body(source, current)
         .expect("unique source function");
     assert!(
-        control.accepts(&body).expect("unique source anchors"),
+        control
+            .accepts(&body, current)
+            .expect("unique source anchors"),
         "row {row}"
     );
     let mutant = control.mutant(&body).expect("copied mutation anchors");
     assert_ne!(body, mutant, "row {row}: mutation must change source");
     assert!(
-        !control.accepts(&mutant).unwrap_or(false),
+        !control.accepts(&mutant, current).unwrap_or(false),
         "row {row}: accepted mutant"
     );
+    if current && control.symbol == "deliver_owned_peer_replacement" {
+        let without_handoff = body.replacen(OWNED_CORE_HANDOFF, "", 1);
+        assert_ne!(
+            body, without_handoff,
+            "row {row}: missing handoff to remove"
+        );
+        assert!(
+            !control.accepts(&without_handoff, current).unwrap_or(false),
+            "row {row}: accepted without handing off the pinned core"
+        );
+    }
     println!(
         "ISSUE3946 P20 RECEIPT row={row} current={current} source={} body={} mutant={} {} {}",
         digest(source),

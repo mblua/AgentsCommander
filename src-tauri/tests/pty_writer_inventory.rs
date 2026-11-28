@@ -209,25 +209,27 @@ fn every_production_pty_writer_is_in_the_explicit_permit_inventory() {
 
     assert_eq!(route_guard_capability_paths, vec!["src/pty/input_route.rs"]);
     let manager = normalized(&source("src/pty/manager.rs"));
-    // 4. Direct PtyBackend::write callers are limited to the manager chokepoint
-    //    (production) and the pinned container-backend transport probes (tests).
-    //    Whitespace-normalized so a multiline reflow cannot drop a site.
+    // 4. Direct backend writes are pinned to the chokepoint and test helpers.
     assert_eq!(
         raw_backend_paths,
         vec![
+            "src/phone/mailbox/tests/support_core/recording.rs",
             "src/pty/backend.rs",
             "src/pty/container_backend/tests/transport.rs",
         ],
-        "direct backend writes: route guard and pinned container probes"
+        "direct backend write callers"
     );
-    assert_eq!(
-        occurrences(
-            &normalized(&source("src/pty/container_backend/tests/transport.rs")),
-            "backend.write("
-        ),
-        5,
-        "exactly five cfg(test) transport-write probes"
-    );
+    assert!(normalized(&source("src/phone/mailbox.rs")).contains("#[cfg(test)] mod tests;"));
+    for (path, count) in [
+        ("src/phone/mailbox/tests/support_core/recording.rs", 1),
+        ("src/pty/container_backend/tests/transport.rs", 5),
+    ] {
+        assert_eq!(
+            occurrences(&normalized(&source(path)), "backend.write("),
+            count,
+            "{path}"
+        );
+    }
 
     // 5. The privileged first-write boundary stays centralized in pty::inject,
     //    and the permitless facade must not reappear.

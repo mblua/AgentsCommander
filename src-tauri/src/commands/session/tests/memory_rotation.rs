@@ -269,7 +269,7 @@ fn create_session_inner_marks_spawning_until_spawn_returns() {
         ))
         .expect("first archive gate");
     let mark = normalized
-        .find("letspawn_mark={")
+        .find("letspawn_mark=pty_mgr")
         .expect("spawn mark immediately before pending-session creation");
     assert!(
         first_gate < mark,

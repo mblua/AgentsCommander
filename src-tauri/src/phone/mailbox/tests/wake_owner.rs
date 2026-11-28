@@ -643,7 +643,7 @@ fn assert_deadline(result: Result<(), String>, dispatch: &str) {
     WakeCreateProbe::assert_deadline_warning(&error, &diagnostic);
 }
 
-async fn generic_wake_conflict(fixture: &MailboxFixture) -> PublishedCarrier {
+async fn generic_wake_conflict(fixture: &MailboxFixture) -> (PublishedCarrier, PathBuf) {
     let cwd = fixture.target_cwd.join("conflicting-carrier");
     std::fs::create_dir_all(&cwd).unwrap();
     let manager = SessionManager::new();
@@ -666,22 +666,24 @@ async fn generic_wake_conflict(fixture: &MailboxFixture) -> PublishedCarrier {
         .with_current_carrier_snapshot(&permit, |s| s.versions[&row.id])
         .await;
     drop(permit);
-    let directory = fixture._temp.path().join("deadline-conflict");
-    persist_initial_carrier(
+    let key = "deadline-conflict";
+    let directory = fixture._temp.path().join(key);
+    let carrier = persist_initial_carrier(
         &manager,
         directory,
         vec![cwd.to_string_lossy().into_owned()],
-        InitialCarrierIntent::new("deadline-conflict".into(), row.id, row.token, version, cwd),
+        InitialCarrierIntent::new(key.into(), row.id, row.token, version, cwd.clone()),
     )
     .await
     .unwrap()
-    .expect("the overlapping carrier is genuinely protected")
+    .expect("the overlapping carrier is genuinely protected");
+    (carrier, cwd)
 }
 
-async fn assert_generic_conflict(fixture: &MailboxFixture, target: &str) {
+async fn assert_generic_conflict(cwd: &Path, target: &str) {
     let permit = acquire_carrier_mutation_permit().await;
     assert!(matches!(
-        classify_create_carrier_scope(&permit, target, &fixture.target_cwd),
+        classify_create_carrier_scope(&permit, target, cwd),
         CreateCarrierScope::Waiting
     ));
 }
@@ -795,11 +797,40 @@ async fn exercise_generic_conflict(fixture: &MailboxFixture, wake: &OutboxMessag
     };
     let ids = pending_ids(app).await;
     assert_eq!(ids.len(), usize::from(bound));
-    let _conflict = generic_wake_conflict(fixture).await;
-    if let Some(resume) = start {
-        resume.send(false).unwrap();
-    }
-    let (_, resume) = at_cut(actor.as_mut(), events.at(refusal, WAIT)).await;
+    let (_conflict, carrier_cwd) = generic_wake_conflict(fixture).await;
+    let (_, resume) = if case == "publication" {
+        let plan = poller
+            .resolve_wake_spawn_plan(app, wake)
+            .await
+            .expect("publication wake plan");
+        let cwd = crate::path_utils::normalize_windows_verbatim_path(&plan.cwd);
+        let canonicalize = |path: &Path| {
+            std::fs::canonicalize(path)
+                .unwrap_or_else(|error| panic!("canonicalize {}: {error}", path.display()))
+        };
+        let actor_cwd = canonicalize(Path::new(&cwd));
+        let carrier_cwd = canonicalize(&carrier_cwd);
+        assert!(
+            actor_cwd.starts_with(&carrier_cwd) || carrier_cwd.starts_with(&actor_cwd),
+            "publication actor cwd {actor_cwd:?} must overlap carrier cwd {carrier_cwd:?}"
+        );
+        assert_generic_conflict(Path::new(&cwd), &wake.to).await;
+        let waiting_since = Instant::now();
+        let cut = events.at(refusal, WAIT);
+        tokio::select! {
+            biased;
+            reached = tokio::time::timeout(WAIT, cut) => reached.expect("wake reached its cut"),
+            result = actor.as_mut() => panic!(
+                "deadline_claim returned before {refusal}: {result:?} after {:?}",
+                waiting_since.elapsed()
+            ),
+        }
+    } else {
+        if let Some(resume) = start {
+            resume.send(false).unwrap();
+        }
+        at_cut(actor.as_mut(), events.at(refusal, WAIT)).await
+    };
     assert_deadline(completes(actor).await, "generic_create");
     resume.send(false).unwrap();
     if bound {
@@ -818,7 +849,7 @@ async fn exercise_generic_conflict(fixture: &MailboxFixture, wake: &OutboxMessag
     }
     let (_, resume) = events.at("generic_exit", WAIT).await;
     resume.send(false).unwrap();
-    assert_generic_conflict(fixture, &wake.to).await;
+    assert_generic_conflict(&fixture.target_cwd, &wake.to).await;
     assert!(pending_ids(app).await.is_empty());
 }
 
