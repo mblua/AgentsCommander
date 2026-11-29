@@ -3087,6 +3087,31 @@ describe("SettingsModal automation hooks", () => {
     dispose();
   });
 
+  it("round-trips restoreCoordinatorWakeState through the On app restart checkbox", async () => {
+    const root = document.createElement("div");
+    document.body.append(root);
+    const dispose = render(
+      () => SettingsModal({ onClose: () => {} }),
+      root,
+    );
+    await settle();
+
+    const checkbox = byTestId<HTMLInputElement>(
+      "settings.general.restoreCoordinatorWakeState",
+    );
+    // Seeded on.
+    expect(checkbox.checked).toBe(true);
+
+    checkbox.checked = false;
+    checkbox.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+
+    const saved = await saveAndReadDraft();
+    expect(saved?.restoreCoordinatorWakeState).toBe(false);
+
+    dispose();
+  });
+
   it("round-trips restartResumeWakeWorkingAgents through the On app restart checkbox", async () => {
     const root = document.createElement("div");
     document.body.append(root);
