@@ -15,10 +15,10 @@
 // So `_agent_x/Skills/y/SKILL.md` is indexed on Windows and invisible on Linux, while
 // `_agent_x/skills/y/skill.md` is rejected on both.
 //
-// YAML semantics below are pinned to serde_yaml 0.9.34+deprecated (Cargo.lock:5483-5486):
-// duplicate mapping keys are a HARD parse error (mapping.rs:813-822), and plain
-// yes/no/on/off resolve as STRINGS, not booleans (de.rs:932-938, YAML 1.2 core schema).
-// A serde_yaml bump invalidates both.
+// YAML semantics below are pinned to serde_norway 0.9.42 (see Cargo.lock):
+// duplicate mapping keys are a HARD parse error (mapping.rs:814-824), and plain
+// yes/no/on/off resolve as STRINGS, not booleans (de.rs:928-934, YAML 1.2 core schema).
+// A serde_norway bump invalidates both.
 //
 // Usage:
 //   node scripts/01-skills-checker.mjs [root] [--json]
@@ -646,7 +646,7 @@ function blockScalarHeader(value) {
   if (!header) return null;
   const explicit = header[2] || header[4] || '';
   const blockIndent = explicit === '' ? null : Number(explicit);
-  // serde_yaml rejects a zero indentation indicator outright ("found an indentation
+  // serde_norway rejects a zero indentation indicator outright ("found an indentation
   // indicator equal to 0"), so `|0` and `>0` are outside the subset rather than block
   // scalars. Falling through leaves the value starting with `|` or `>`, which
   // resolveScalar reports as W-YAML-UNDECIDABLE.
@@ -749,7 +749,7 @@ function resolveQuotedScalar(value) {
 
 // Classify a non-empty plain scalar whose comment and trailing blanks are already removed.
 function classifyPlainScalar(plain, value) {
-  // de.rs:932-938 matches exactly these six bool spellings and nothing else; de.rs:925-930
+  // de.rs:928-934 matches exactly these six bool spellings and nothing else; de.rs:921-926
   // exactly these four nulls. yes/no/on/off/y/n are plain STRINGS under the 1.2 core schema.
   if (
     plain === 'true' ||
@@ -913,7 +913,7 @@ function resolveEntryValue(st, entry) {
 function recordEntry(result, entry, resolved, lineNo) {
   // 6.5.4. Key identity is the unquoted key text, byte-exact and case-sensitive,
   // matching Value::String equality at :449-450. The check lives in Mapping's
-  // deserializer (mapping.rs:813-822) and runs before any field lookup, so it covers
+  // deserializer (mapping.rs:814-824) and runs before any field lookup, so it covers
   // EVERY top-level key, not just the three the indexer reads.
   if (result.entries.has(entry.key)) {
     result.duplicate = {
@@ -1530,7 +1530,7 @@ function reportDuplicateKey(dup, candidate, folder, collector, lineOffset) {
     absolutePath: entrypoint,
     skillDirectory: candidate.dir,
     line: dup.line + lineOffset,
-    message: `The top-level key \`${sanitizeForReport(dup.key)}\` appears on line ${dup.firstLine + lineOffset} and again on line ${dup.line + lineOffset}. serde_yaml 0.9.34 rejects duplicate mapping keys (mapping.rs:813-822), so the parse fails and the skill is skipped outright. This covers every top-level key, not just the three the indexer reads.`,
+    message: `The top-level key \`${sanitizeForReport(dup.key)}\` appears on line ${dup.firstLine + lineOffset} and again on line ${dup.line + lineOffset}. serde_norway 0.9.42 rejects duplicate mapping keys (mapping.rs:814-824), so the parse fails and the skill is skipped outright. This covers every top-level key, not just the three the indexer reads.`,
     indexerMessage: skippedSkill(
       folder,
       `YAML parse error: duplicate entry with key "${sanitizeForReport(dup.key)}"`,
@@ -2555,7 +2555,7 @@ function selfTest(out) {
     }
   });
   run('42g', (root) => {
-    // serde_yaml rejects a zero indentation indicator outright, so `|0` is a hard parse
+    // serde_norway rejects a zero indentation indicator outright, so `|0` is a hard parse
     // error there. Treating it as a block scalar made the checker exit 0 on a file the
     // indexer refuses to parse.
     for (const header of ['|0', '>0']) {
