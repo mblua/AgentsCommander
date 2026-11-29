@@ -14,7 +14,7 @@ import {
   state,
   target,
   text,
-} from "./AgentPickerModal.testkit";
+} from "../testing/agent-picker-modal";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentConfig, AppSettings } from "../../shared/types";
 import { dispatchPointer, stubAgentRowGeometry } from "./settings/agentReorderDnd.testkit";

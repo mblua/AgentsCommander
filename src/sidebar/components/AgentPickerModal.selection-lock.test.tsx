@@ -15,7 +15,7 @@ import {
   settle,
   target,
   text,
-} from "./AgentPickerModal.testkit";
+} from "../testing/agent-picker-modal";
 import { describe, expect, it, vi } from "vitest";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";

@@ -20,7 +20,7 @@ import {
   state,
   target,
   text,
-} from "./AgentPickerModal.testkit";
+} from "../testing/agent-picker-modal";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { clickToSetup, startSettleTimer } from "./AgentPickerModal";
 import type {

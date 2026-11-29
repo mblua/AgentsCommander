@@ -4,7 +4,7 @@ import { render } from "solid-js/web";
 import AgentPickerModal, {
   type AgentPickerScopeContext,
   type AgentPickerSelection,
-} from "./AgentPickerModal";
+} from "../components/AgentPickerModal";
 import type {
   AgentConfig,
   AppSettings,

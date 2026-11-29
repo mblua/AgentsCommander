@@ -16,7 +16,7 @@ import {
   state,
   target,
   text,
-} from "./AgentPickerModal.testkit";
+} from "../testing/agent-picker-modal";
 import { describe, expect, it } from "vitest";
 import type { AppSettings, CodingAgentProfileResolution } from "../../shared/types";
 import { composeEffectiveCommand, profileCellCommandText } from "../../shared/profile-utils";
