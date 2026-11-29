@@ -155,6 +155,6 @@ fn install_report_gate(scheduler: &LoopScheduler, report: LoopDeliveryReport) {
 }
 
 mod issue_2682;
-mod issue_2698;
-mod issue_2733;
 mod scan;
+mod unrecorded_delivery;
+mod unresolved_target_scans;
