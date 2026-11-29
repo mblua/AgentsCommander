@@ -30,7 +30,7 @@
 
 /* Override the standalone 100vh height: in browser layout it fills the pane. */
 .browser-sidebar .sidebar-layout {
-  height: 100% !important;
+  height: 100%;
   width: 100%;
 }
 
@@ -130,8 +130,8 @@
 .browser-terminal .terminal-layout {
   display: flex;
   flex-direction: column;
-  height: 100% !important;
-  width: 100% !important;
+  height: 100%;
+  width: 100%;
   min-height: 0;
   overflow: hidden;
 }
