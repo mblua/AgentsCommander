@@ -1,4 +1,4 @@
-use super::remote_blocking_menus_1925::{offline_url, serve_once};
+use super::remote_blocking_menus_check::{offline_url, serve_once};
 use super::*;
 
 fn now() -> DateTime<Utc> {

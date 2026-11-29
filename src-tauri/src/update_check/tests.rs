@@ -136,7 +136,7 @@ fn resolve_latest_fetch_fail_no_cache() {
 
 // ---- The remote blocking-menu download ---------------------------
 
-mod remote_blocking_menus_1925;
+mod remote_blocking_menus_check;
 
 /// (P7) - the agent-help download over an injected temp `settings_path`.
-mod remote_agent_help_2133;
+mod remote_agent_help_check;
