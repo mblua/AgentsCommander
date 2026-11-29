@@ -202,12 +202,13 @@ const TemporaryRoomsPanel: Component = () => {
       if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
       closeMenus();
     };
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       window.addEventListener("click", dismiss);
       window.addEventListener("contextmenu", dismiss);
       window.addEventListener("keydown", dismiss);
     }, 0);
     removeDismiss = () => {
+      clearTimeout(timer);
       window.removeEventListener("click", dismiss);
       window.removeEventListener("contextmenu", dismiss);
       window.removeEventListener("keydown", dismiss);
