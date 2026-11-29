@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProjectPanel, { RESTART_TIMEOUT_MS } from "./ProjectPanel";
 import ToastHost from "../../shared/components/ToastHost";
-import type { AgentConfig, AppSettings, TaskSnapshot } from "../../shared/types";
+import type { AppSettings, TaskSnapshot } from "../../shared/types";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
   baseSettings,
@@ -17,6 +17,7 @@ import {
 } from "../../shared/testing/ui-harness";
 import { projectStore } from "../stores/project";
 import { sessionsStore } from "../stores/sessions";
+import { codexAgent, findButtonByText, q } from "../testing/project-panel-replica";
 import { automationIdPart } from "./replica-repo-badges";
 
 const projectPath = "C:\\Project";
@@ -28,21 +29,6 @@ const sessionId = "sess-1";
 const sessionName = `${workgroupName}/${replicaName}`;
 
 const rowSelector = `[data-ac-testid="replica.row.quick.${automationIdPart(replicaPath)}"]`;
-
-function q<T extends HTMLElement = HTMLElement>(testId: string): T | null {
-  return document.body.querySelector<T>(`[data-ac-testid="${testId}"]`);
-}
-
-function codexAgent(): AgentConfig {
-  return {
-    id: "codex",
-    label: "Codex",
-    command: "codex",
-    color: "#10b981",
-    envs: [],
-    isolatedHome: false,
-  };
-}
 
 function discoveryResult() {
   return discovery({
@@ -95,22 +81,6 @@ function seedLiveSession(): void {
       isCoordinator: true,
     }),
   ]);
-}
-
-/** Replica-menu items now lead with an icon (Restart Session and Coding
- *  Agent joined the folder/broom items), so match on the label with any leading
- *  icon stripped - the same normalization menuButtonLabels uses in
- *  ProjectPanel.context-menu.test.tsx. */
-function menuLabel(text: string): string {
-  return text.trim().replace(/^[^A-Za-z0-9]+/, "").trim();
-}
-
-function findButtonByText(label: string): HTMLButtonElement {
-  const match = Array.from(document.body.querySelectorAll("button")).find(
-    (b) => menuLabel(b.textContent ?? "") === menuLabel(label),
-  );
-  if (!(match instanceof HTMLButtonElement)) throw new Error(`Button not found: ${label}`);
-  return match;
 }
 
 /** Load the project, right-click the live replica row, and wait for its active

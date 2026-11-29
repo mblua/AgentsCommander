@@ -2,11 +2,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProjectPanel, { RESTART_TIMEOUT_MS } from "./ProjectPanel";
 import type {
-  AgentConfig,
   ApplyCodingAgentProfileSelectionResult,
   ApplySelectionLockRemovalResult,
   AppSettings,
-  CodingAgentProfileResolution,
   PreviewCodingAgentProfileSelectionResult,
   PreviewSelectionLockRemovalResult,
   ProfileAssignmentScope,
@@ -27,6 +25,13 @@ import {
 import { projectStore } from "../stores/project";
 import { replicaVolatileStore } from "../stores/replica-volatile";
 import { sessionsStore } from "../stores/sessions";
+import {
+  claudeAgent,
+  codexAgent,
+  findButtonByText,
+  q,
+  resolution,
+} from "../testing/project-panel-replica";
 import { automationIdPart } from "./replica-repo-badges";
 
 const projectPath = "C:\\Project";
@@ -38,49 +43,6 @@ const sessionId = "sess-1";
 const sessionName = `${workgroupName}/${replicaName}`;
 
 const rowSelector = `[data-ac-testid="replica.row.quick.${automationIdPart(replicaPath)}"]`;
-
-function q<T extends HTMLElement = HTMLElement>(testId: string): T | null {
-  return document.body.querySelector<T>(`[data-ac-testid="${testId}"]`);
-}
-
-function codexAgent(): AgentConfig {
-  return {
-    id: "codex",
-    label: "Codex",
-    command: "codex",
-    color: "#10b981",
-    envs: [],
-    isolatedHome: false,
-  };
-}
-
-// A second coding agent so the test can make a *real* re-assignment.
-// Re-assigning the live session's current agent (codex) is now disabled, so the
-// restart prompt is reached by switching to a different coding agent.
-function claudeAgent(): AgentConfig {
-  return {
-    id: "claude",
-    label: "Claude Code",
-    command: "claude",
-    color: "#d97706",
-    envs: [],
-    isolatedHome: false,
-  };
-}
-
-function resolution(): CodingAgentProfileResolution {
-  return {
-    requestedProfile: "A",
-    effectiveProfile: "A",
-    fallbackChain: ["A"],
-    fallbackApplied: false,
-    requestedProfileInput: null,
-    instanceProfileOverride: null,
-    originDefaultProfile: null,
-    agentDefaultProfile: null,
-    warnings: [],
-  };
-}
 
 function previewResult(): PreviewCodingAgentProfileSelectionResult {
   return {
@@ -188,6 +150,9 @@ function selectionDefaultResult(): ReplicaSelectionDefaultResult {
   };
 }
 
+// A second coding agent so the test can make a *real* re-assignment.
+// Re-assigning the live session's current agent (codex) is now disabled, so the
+// restart prompt is reached by switching to a different coding agent.
 function setupTransport(fake: FakeTransport): void {
   fake.resolve("new_project", { path: projectPath, registered: true, created: false });
   fake.resolve("discover_project", discoveryResult());
@@ -222,22 +187,6 @@ function seedLiveSession(): void {
       isCoordinator: true,
     }),
   ]);
-}
-
-/** Replica-menu items now lead with an icon (Restart Session and Coding
- *  Agent joined the folder/broom items), so match on the label with any leading
- *  icon stripped - the same normalization menuButtonLabels uses in
- *  ProjectPanel.context-menu.test.tsx. */
-function menuLabel(text: string): string {
-  return text.trim().replace(/^[^A-Za-z0-9]+/, "").trim();
-}
-
-function findButtonByText(label: string): HTMLButtonElement {
-  const match = Array.from(document.body.querySelectorAll("button")).find(
-    (b) => menuLabel(b.textContent ?? "") === menuLabel(label),
-  );
-  if (!(match instanceof HTMLButtonElement)) throw new Error(`Button not found: ${label}`);
-  return match;
 }
 
 /** Drive the real UI to the post-assign "Restart now?" prompt: load the project,

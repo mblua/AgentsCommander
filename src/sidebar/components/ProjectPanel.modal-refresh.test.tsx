@@ -3,10 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProjectPanel from "./ProjectPanel";
 import type {
   AcLoopSummary,
-  AgentConfig,
   AppSettings,
   ApplySelectionLockRemovalResult,
-  CodingAgentProfileResolution,
   PreviewSelectionLockRemovalResult,
   ProfileAssignmentScope,
   ReplicaSelectionDefaultResult,
@@ -27,6 +25,13 @@ import {
 import { projectStore } from "../stores/project";
 import { replicaVolatileStore } from "../stores/replica-volatile";
 import { sessionsStore } from "../stores/sessions";
+import {
+  claudeAgent,
+  codexAgent,
+  findButtonByText,
+  q,
+  resolution,
+} from "../testing/project-panel-replica";
 import { automationIdPart } from "./replica-repo-badges";
 
 import { executeAutomationRequest, resetAutomationBridgeForTests } from "../../shared/automation-bridge";
@@ -64,46 +69,6 @@ const sessionId = "sess-1";
 const sessionName = `${workgroupName}/${replicaName}`;
 
 const replicaRowSelector = `[data-ac-testid="replica.row.quick.${automationIdPart(replicaPath)}"]`;
-
-function q<T extends HTMLElement = HTMLElement>(testId: string): T | null {
-  return document.body.querySelector<T>(`[data-ac-testid="${testId}"]`);
-}
-
-function codexAgent(): AgentConfig {
-  return {
-    id: "codex",
-    label: "Codex",
-    command: "codex",
-    color: "#10b981",
-    envs: [],
-    isolatedHome: false,
-  };
-}
-
-function claudeAgent(): AgentConfig {
-  return {
-    id: "claude",
-    label: "Claude Code",
-    command: "claude",
-    color: "#d97706",
-    envs: [],
-    isolatedHome: false,
-  };
-}
-
-function resolution(): CodingAgentProfileResolution {
-  return {
-    requestedProfile: "A",
-    effectiveProfile: "A",
-    fallbackChain: ["A"],
-    fallbackApplied: false,
-    requestedProfileInput: null,
-    instanceProfileOverride: null,
-    originDefaultProfile: null,
-    agentDefaultProfile: null,
-    warnings: [],
-  };
-}
 
 /** Discovery payload with one workgroup + coordinator replica. `extraTeams`
  *  lets a test add teams on a later reload to prove the New Workgroup modal
@@ -249,22 +214,6 @@ function seedLiveSession(): void {
       isCoordinator: true,
     }),
   ]);
-}
-
-/** Replica-menu items now lead with an icon (Restart Session and Coding
- *  Agent joined the folder/broom items), so match on the label with any leading
- *  icon stripped - the same normalization menuButtonLabels uses in
- *  ProjectPanel.context-menu.test.tsx. */
-function menuLabel(text: string): string {
-  return text.trim().replace(/^[^A-Za-z0-9]+/, "").trim();
-}
-
-function findButtonByText(label: string): HTMLButtonElement {
-  const match = Array.from(document.body.querySelectorAll("button")).find(
-    (b) => menuLabel(b.textContent ?? "") === menuLabel(label),
-  );
-  if (!(match instanceof HTMLButtonElement)) throw new Error(`Button not found: ${label}`);
-  return match;
 }
 
 /** True when the New Workgroup modal overlay is mounted (distinct from the
