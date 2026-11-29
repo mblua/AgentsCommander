@@ -448,10 +448,10 @@ fn selection_maps_physical_rows_onto_logical_rows_without_duplicates() {
 /// Test-only instrument, not a product constant: the Codex status header with a
 /// complete `esc to interrupt` hint, upstream `fmt_elapsed_compact` durations, and an
 /// optional ` · ` context suffix.
-const I2879_PATTERN: &str = include_str!("tests/fixtures/working.regex");
+const REFERENCE_WORKING_PATTERN: &str = include_str!("tests/fixtures/working.regex");
 
 /// `(name, sha256, bytes, expected len, row 17 text, expected matches)`.
-type I2879OfflineCase = (
+type OfflineAnsiCase = (
     &'static str,
     &'static str,
     &'static [u8],
@@ -461,7 +461,7 @@ type I2879OfflineCase = (
 );
 
 /// `(name, bytes, row 17 text, expected matches)`.
-type I2879PrefixCase = (
+type GlyphPrefixCase = (
     &'static str,
     &'static [u8],
     &'static str,
@@ -470,7 +470,7 @@ type I2879PrefixCase = (
 
 /// Everything the real pipeline produces from one 24x80 `vt100` screen.
 #[derive(Debug, PartialEq)]
-struct I2879Snapshot {
+struct Vt100Snapshot {
     rows: Vec<String>,
     wrapped: Vec<bool>,
     cursor_row: u16,
@@ -478,7 +478,7 @@ struct I2879Snapshot {
 }
 
 /// Bytes -> vt100 -> `ScreenFrame` (with the real wrap flags) -> `logical_rows`.
-fn i2879_snapshot(chunks: &[&[u8]]) -> I2879Snapshot {
+fn vt100_snapshot_from_chunks(chunks: &[&[u8]]) -> Vt100Snapshot {
     let mut parser = vt100::Parser::new(24, 80, 0);
     for chunk in chunks {
         parser.process(chunk);
@@ -491,7 +491,7 @@ fn i2879_snapshot(chunks: &[&[u8]]) -> I2879Snapshot {
         stamp: None,
     };
     let logical = logical_rows(&frame);
-    I2879Snapshot {
+    Vt100Snapshot {
         rows: frame.rows,
         wrapped: frame.wrapped,
         cursor_row: frame.cursor_row,
@@ -500,8 +500,8 @@ fn i2879_snapshot(chunks: &[&[u8]]) -> I2879Snapshot {
 }
 
 /// `(start, end)` of every logical row the pattern matches.
-fn i2879_matches(snapshot: &I2879Snapshot) -> Vec<(usize, usize)> {
-    let pattern = super::super::pattern::compile(I2879_PATTERN).expect("compiles");
+fn reference_pattern_spans(snapshot: &Vt100Snapshot) -> Vec<(usize, usize)> {
+    let pattern = super::super::pattern::compile(REFERENCE_WORKING_PATTERN).expect("compiles");
     snapshot
         .logical
         .iter()
@@ -512,23 +512,23 @@ fn i2879_matches(snapshot: &I2879Snapshot) -> Vec<(usize, usize)> {
 
 /// The whole stream, then every split point `k = 0..=len`, then byte by byte, each from an
 /// empty parser. Only the final state is compared.
-fn i2879_snapshot_every_split(name: &str, bytes: &[u8]) -> I2879Snapshot {
-    let whole = i2879_snapshot(&[bytes]);
+fn snapshot_checked_at_every_split(name: &str, bytes: &[u8]) -> Vt100Snapshot {
+    let whole = vt100_snapshot_from_chunks(&[bytes]);
     for k in 0..=bytes.len() {
-        let split = i2879_snapshot(&[&bytes[..k], &bytes[k..]]);
+        let split = vt100_snapshot_from_chunks(&[&bytes[..k], &bytes[k..]]);
         assert_eq!(split, whole, "{name}: split at {k}");
         assert_eq!(
-            i2879_matches(&split),
-            i2879_matches(&whole),
+            reference_pattern_spans(&split),
+            reference_pattern_spans(&whole),
             "{name}: split at {k}"
         );
     }
     let singles: Vec<&[u8]> = bytes.chunks(1).collect();
-    let byte_by_byte = i2879_snapshot(&singles);
+    let byte_by_byte = vt100_snapshot_from_chunks(&singles);
     assert_eq!(byte_by_byte, whole, "{name}: byte by byte");
     assert_eq!(
-        i2879_matches(&byte_by_byte),
-        i2879_matches(&whole),
+        reference_pattern_spans(&byte_by_byte),
+        reference_pattern_spans(&whole),
         "{name}: byte by byte"
     );
     whole
@@ -539,10 +539,10 @@ fn i2879_snapshot_every_split(name: &str, bytes: &[u8]) -> I2879Snapshot {
 /// CUP prefixes and the initial state are derived; f3 is synthetic, not recovered raw
 /// bytes. None of this is a full session replay.
 #[test]
-fn i2879_offline_ansi() {
+fn offline_ansi_rows_and_reference_matches_hold_at_every_split() {
     const CORE_0S: &str = "Working (0s • esc to interrupt)";
     // (name, sha256, bytes, expected len, row 17 text, expected matches)
-    let cases: [I2879OfflineCase; 6] = [
+    let cases: [OfflineAnsiCase; 6] = [
         (
             "f1-paint-csi1c",
             "e164f40c63c7e7a4adf5f4576d1f2f1be39e68b5d20c2acc804b386e99119ce1",
@@ -595,7 +595,7 @@ fn i2879_offline_ansi() {
 
     for (name, sha256, bytes, len, row17, matches) in cases {
         assert_eq!(bytes.len(), len, "{name} ({sha256}): transcription length");
-        let snapshot = i2879_snapshot_every_split(name, bytes);
+        let snapshot = snapshot_checked_at_every_split(name, bytes);
         assert_eq!(snapshot.rows[17], row17, "{name}: row 17");
         let logical17 = snapshot
             .logical
@@ -607,7 +607,11 @@ fn i2879_offline_ansi() {
             (17, row17),
             "{name}"
         );
-        assert_eq!(i2879_matches(&snapshot), matches, "{name}: matches");
+        assert_eq!(
+            reference_pattern_spans(&snapshot),
+            matches,
+            "{name}: matches"
+        );
     }
 
     // f5: 80 explicit spaces fill row 16, so the next printable autowraps into row 17.
@@ -615,7 +619,7 @@ fn i2879_offline_ansi() {
     let sha256 = "bdd50457c09c56a9e4715cece6a68e17a0d3ad383c12990687d7171fd49448b5";
     let bytes: &[u8] = include_bytes!("tests/fixtures/ansi-5.ans");
     assert_eq!(bytes.len(), 152, "{name} ({sha256}): transcription length");
-    let snapshot = i2879_snapshot_every_split(name, bytes);
+    let snapshot = snapshot_checked_at_every_split(name, bytes);
     let spaces = " ".repeat(80);
     assert_eq!(snapshot.rows[16], spaces, "{name}: row 16");
     assert_eq!(snapshot.rows[17], CORE_0S, "{name}: row 17");
@@ -627,13 +631,17 @@ fn i2879_offline_ansi() {
         .expect("row 16 starts a logical row");
     assert_eq!(logical16.end, 17, "{name}");
     assert_eq!(logical16.text, format!("{spaces}{CORE_0S}"), "{name}");
-    assert_eq!(i2879_matches(&snapshot), vec![(16, 17)], "{name}: matches");
+    assert_eq!(
+        reference_pattern_spans(&snapshot),
+        vec![(16, 17)],
+        "{name}: matches"
+    );
 }
 
 /// Upstream `fmt_elapsed_compact` shapes (`Ns`, `Nm SSs`, `Nh MMm SSs`) and the
 /// ` · ` context suffix, through the same pipeline, one independent 24x80 parser each.
 #[test]
-fn i2879_offline_elapsed() {
+fn reference_pattern_checks_elapsed_time_hint_and_context() {
     let cases: [(&str, bool); 11] = [
         ("Working (59s • esc to interrupt)", true),
         ("Working (1m 00s • esc to interrupt)", true),
@@ -650,15 +658,15 @@ fn i2879_offline_elapsed() {
 
     for (row17, matches) in cases {
         let bytes = format!("\x1b[18;1H{row17}").into_bytes();
-        let snapshot = i2879_snapshot(&[&bytes]);
+        let snapshot = vt100_snapshot_from_chunks(&[&bytes]);
         assert_eq!(snapshot.rows[17], row17);
         let expected: Vec<(usize, usize)> = if matches { vec![(17, 17)] } else { vec![] };
-        assert_eq!(i2879_matches(&snapshot), expected, "{row17}");
+        assert_eq!(reference_pattern_spans(&snapshot), expected, "{row17}");
     }
 }
 
 /// `(start, end)` of every logical row the PRODUCTION Codex Working pattern matches.
-fn i2879_production_matches(snapshot: &I2879Snapshot) -> Vec<(usize, usize)> {
+fn production_pattern_spans(snapshot: &Vt100Snapshot) -> Vec<(usize, usize)> {
     let pattern =
         super::super::pattern::compile(super::super::CODEX_WORKING_PATTERN).expect("compiles");
     snapshot
@@ -673,7 +681,7 @@ fn i2879_production_matches(snapshot: &I2879Snapshot) -> Vec<(usize, usize)> {
 /// edge, through ANSI -> vt100 -> `logical_rows` -> the production pattern, at every
 /// split point (CSI and UTF-8 cut anywhere). The row-0 wrap stays skipped: a known limit.
 #[test]
-fn i2879_feature_ansi_prefix() {
+fn production_pattern_handles_glyph_prefixes_wraps_and_top_edge() {
     let spaces = " ".repeat(71);
     let wrapped_indicator = format!("\x1b[17;1H{spaces}• Working (3s • esc to interrupt)");
     let top_edge = format!(
@@ -682,7 +690,7 @@ fn i2879_feature_ansi_prefix() {
         \x1b[21;3H"
     );
     // (name, bytes, row 17 text, matches)
-    let cases: [I2879PrefixCase; 2] = [
+    let cases: [GlyphPrefixCase; 2] = [
         (
             "bullet-styled",
             include_bytes!("tests/fixtures/ansi-6.ans"),
@@ -697,23 +705,23 @@ fn i2879_feature_ansi_prefix() {
         ),
     ];
     for (name, bytes, row17, matches) in cases {
-        let snapshot = i2879_snapshot_every_split(name, bytes);
+        let snapshot = snapshot_checked_at_every_split(name, bytes);
         assert_eq!(snapshot.rows[17], row17, "{name}: row 17");
         assert_eq!(
-            i2879_production_matches(&snapshot),
+            production_pattern_spans(&snapshot),
             matches,
             "{name}: matches"
         );
         // The control: the same row with its hint truncated must not match.
         let cut = format!("\x1b[18;1H{}", &row17[..row17.find("interrupt").unwrap()]);
         assert!(
-            i2879_production_matches(&i2879_snapshot(&[cut.as_bytes()])).is_empty(),
+            production_pattern_spans(&vt100_snapshot_from_chunks(&[cut.as_bytes()])).is_empty(),
             "{name}: truncated hint"
         );
     }
 
     let name = "bullet-wrapped";
-    let snapshot = i2879_snapshot_every_split(name, wrapped_indicator.as_bytes());
+    let snapshot = snapshot_checked_at_every_split(name, wrapped_indicator.as_bytes());
     assert_eq!(
         snapshot.rows[16],
         format!("{spaces}• Working"),
@@ -738,13 +746,13 @@ fn i2879_feature_ansi_prefix() {
         "{name}"
     );
     assert_eq!(
-        i2879_production_matches(&snapshot),
+        production_pattern_spans(&snapshot),
         vec![(16, 17)],
         "{name}"
     );
 
     let name = "top-edge";
-    let snapshot = i2879_snapshot_every_split(name, top_edge.as_bytes());
+    let snapshot = snapshot_checked_at_every_split(name, top_edge.as_bytes());
     assert!(snapshot.wrapped[0], "{name}: row 0 wraps into row 1");
     assert_eq!(
         snapshot.rows[1], " (3s • esc to interrupt)",
@@ -755,7 +763,7 @@ fn i2879_feature_ansi_prefix() {
         "{name}: the wrapped group at row 0 is skipped, as logical_rows documents"
     );
     assert_eq!(
-        i2879_production_matches(&snapshot),
+        production_pattern_spans(&snapshot),
         vec![(17, 17)],
         "{name}"
     );

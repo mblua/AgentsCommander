@@ -219,7 +219,7 @@ async fn e2992_p51_unavailable_progress_and_retirement() {
 /// SHA256: 243ffe6321aacf4c2dc821e9e12ad422109aef8fc62b3b691ca3167a0f17c6a9.
 /// Wrap geometry and row 22 are preserved; unrelated transcript and Tip text are
 /// substituted. This is not a byte-for-byte terminal replay.
-fn i3059_sanitized_frame() -> ScreenFrame {
+fn sanitized_codex_snapshot_frame() -> ScreenFrame {
     let mut rows = vec![String::new(); 30];
     for row in &mut rows[..22] {
         *row = "generic transcript".to_string();
@@ -241,8 +241,8 @@ fn i3059_sanitized_frame() -> ScreenFrame {
 }
 
 #[test]
-fn i3059_fixture_preserves_snapshot_geometry() {
-    let frame = i3059_sanitized_frame();
+fn sanitized_frame_keeps_geometry_and_matches_only_a_physical_row() {
+    let frame = sanitized_codex_snapshot_frame();
     let pattern = pattern::compile(CODEX_WORKING_PATTERN).expect("compiles");
     assert_eq!(frame.rows.len(), 30);
     assert_eq!(frame.stamp.unwrap().rows, 30);
@@ -270,12 +270,12 @@ fn i3059_fixture_preserves_snapshot_geometry() {
 }
 
 #[tokio::test]
-async fn i3059_top_wrapped_physical_indicator_then_worked() {
+async fn top_wrapped_indicator_is_present_until_replaced_by_worked() {
     let (factory, observed) = recording_factory();
     let harness = Harness::with_activity_factory(factory);
     let id = Uuid::new_v4();
     harness.engine.register_session(id, None);
-    let mut frame = i3059_sanitized_frame();
+    let mut frame = sanitized_codex_snapshot_frame();
     harness.backend.push(
         id,
         Painted::Frame(frame.rows.clone(), frame.wrapped.clone(), frame.cursor_row),
@@ -305,7 +305,7 @@ async fn i3059_top_wrapped_physical_indicator_then_worked() {
 }
 
 #[tokio::test]
-async fn i3059_non_top_indicator_joined_with_tip() {
+async fn indicator_joined_with_tip_is_present_by_physical_row() {
     let (factory, observed) = recording_factory();
     let harness = Harness::with_activity_factory(factory);
     let id = Uuid::new_v4();
@@ -332,7 +332,7 @@ async fn i3059_non_top_indicator_joined_with_tip() {
 }
 
 #[tokio::test]
-async fn i3059_split_indicator_keeps_logical_recognition() {
+async fn indicator_split_across_rows_is_present_by_logical_row() {
     let (factory, observed) = recording_factory();
     let harness = Harness::with_activity_factory(factory);
     let id = Uuid::new_v4();
@@ -361,7 +361,7 @@ async fn i3059_split_indicator_keeps_logical_recognition() {
 }
 
 #[tokio::test]
-async fn i3059_anchored_negatives_deliver_absent() {
+async fn near_miss_working_rows_deliver_absent() {
     let (factory, observed) = recording_factory();
     let harness = Harness::with_activity_factory(factory);
     let id = Uuid::new_v4();
@@ -391,7 +391,7 @@ async fn i3059_anchored_negatives_deliver_absent() {
 /// The production pattern: both glyph prefixes or none, `s`/`m`/`h` durations, inline
 /// context, every logical row of a multi-row frame; and the near misses it must refuse.
 #[test]
-fn i2879_feature_grammar() {
+fn codex_working_pattern_accepts_valid_rows_and_rejects_near_misses() {
     let pattern = pattern::compile(CODEX_WORKING_PATTERN).expect("compiles");
     for row in [
         "Working (0s • esc to interrupt)",
@@ -507,7 +507,7 @@ async fn e2992_p51_unavailable_missing_next_full_read() {
 }
 
 #[tokio::test]
-async fn i2879_feature_missing_recovery() {
+async fn missing_frames_force_full_reads_until_a_complete_frame() {
     let (factory, observed) = recording_factory();
     let harness = Harness::with_activity_factory(factory);
     let id = Uuid::new_v4();
@@ -541,7 +541,7 @@ async fn i2879_feature_missing_recovery() {
 /// with every engine guard released at each callback, and leaves sink and history
 /// empty. Without a consumer, or when the factory declines, nothing is even read.
 #[tokio::test]
-async fn i2879_feature_internal_only() {
+async fn internal_consumer_observes_without_user_watchers_or_agent() {
     let engine_cell: Arc<std::sync::OnceLock<std::sync::Weak<WatcherEngine>>> = Arc::default();
     let guards_free: Arc<Mutex<Vec<bool>>> = Arc::default();
     let (inner, observed) = recording_factory();
@@ -628,7 +628,7 @@ fn user_view(harness: &Harness, id: Uuid) -> UserView {
 /// recovery read never advances the user diff or duplicates a user match: the user
 /// view is identical to an engine that has no consumer at all.
 #[tokio::test]
-async fn i2879_feature_user_isolation() {
+async fn internal_consumer_and_user_watchers_do_not_affect_each_other() {
     let (factory, observed) = recording_factory();
     let with = Harness::with_activity_factory(factory);
     let without = Harness::new();
@@ -694,7 +694,7 @@ async fn i2879_feature_user_isolation() {
 /// replacement is rejected, the old attach's retirement does not release the new one,
 /// and an attach invalidated before its validation never starts sampling.
 #[test]
-fn i2879_feature_attach_race() {
+fn stale_or_invalidated_activity_attach_is_rejected() {
     use crate::session::profile::{idle_tuning_for, CodingAgentKind};
     use std::sync::mpsc;
 
