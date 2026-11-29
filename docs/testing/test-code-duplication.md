@@ -1,6 +1,6 @@
 # Test-code duplication
 
-The SonarCloud quality gate scores test-code duplication under `new_duplicated_lines_density`. Nothing used to detect it before a push, so a duplicated arrange-and-assert block in a new test file could pass every GitHub check and then fail the gate after the full regression matrices — exactly what #2108 cost. This page is the convention, the local command, and the CI gate that catch it first.
+The SonarCloud quality gate scores test-code duplication under `new_duplicated_lines_density`. Nothing used to detect it before a push, so a duplicated arrange-and-assert block in a new test file could pass every GitHub check and then fail the gate after the full regression matrices — exactly what #2108 cost. This page is the convention, the local command, and the CI step that report it. A failure there does not by itself make the CI job fail; "Thresholds and commands" explains this.
 
 ## The rule
 
@@ -39,8 +39,10 @@ assertSessionVisible({ id: "s-x", name: "wg-9/x", path: "C:\\Project\\x" });
 `.jscpd.json` at the repository root is the single source of the thresholds (`minLines` 10, `minTokens` 100); no command line or document restates them independently.
 
 - `npm run dup` — advisory, whole tree. Prints the console report and exits 0 even on findings. Use it to see the shape of the current tree. It still walks every folder `pattern` matches, so local, gitignored copies of test files (for example evidence under `target/` or `artifacts/`) can show up there as junk clones; the gate below does not scan them.
-- `npm run dup:changed` — the blocking gate. Scans the test files git knows (see below) with the same configuration, scoped to new code against `git merge-base HEAD origin/main` (or the ref in `GATE_BASE_REF`, which CI sets to the PR's base branch). New clones and edits inside baseline clones fail; the recorded baseline clones do not.
+- `npm run dup:changed` — the new-code gate. Scans the test files git knows (see below) with the same configuration, scoped to new code against `git merge-base HEAD origin/main` (or the ref in `GATE_BASE_REF`, which CI sets to the PR's base branch). New clones and edits inside baseline clones make the command exit nonzero; the recorded baseline clones do not.
 - `npm run dup:changed:self` — the gate's self-test. Builds throwaway git repositories under the system temp directory and proves the gate goes red and green for the right reasons. It changes nothing in this repository.
+
+New clones are not allowed, even when the CI job is green: fix every failure as the rule above says. The `test-debt` job runs `dup:changed:self` and then `dup:changed` in one step. If either command exits nonzero, the step is marked failed, but it has `continue-on-error`, so the job can stay green if nothing else fails. If the self-test fails, `dup:changed` does not run in that step. Check the step's result and log, not only the job's. `npm run ci:local` runs the two commands separately and fails if either one exits nonzero.
 
 The gate passes jscpd an explicit file list: `git ls-files --cached --others --exclude-standard` over `.jscpd.json`'s `pattern` (as `:(glob)` pathspecs), minus files missing from disk (#4115). So:
 
@@ -58,6 +60,6 @@ The cross-format pairs are the worked example that a block copied between a `.ts
 
 ## `jscpd` corroborates the shape; it does not predict Sonar
 
-`jscpd` and SonarCloud use different detectors and do not agree pair-for-pair. #2108 established this on the same bytes: `jscpd` found an 81-token repeat Sonar was not counting, while Sonar's 34 duplicated lines were exactly the pair it flagged. A green `dup:changed` does not guarantee a green Sonar gate; it removes the recurrent cost by catching the shape before the expensive matrices run.
+`jscpd` and SonarCloud use different detectors and do not agree pair-for-pair. #2108 established this on the same bytes: `jscpd` found an 81-token repeat Sonar was not counting, while Sonar's 34 duplicated lines were exactly the pair it flagged. A green `dup:changed` does not guarantee a green Sonar gate; it removes the recurrent cost when you run it, and fix what it reports, before the push.
 
 **Scope.** `dup:changed` scans only the files `.jscpd.json`'s `pattern` matches — today the `src/**/*.test.{ts,tsx}` test files. Duplication in `scripts/`, in workflow YAML or in production code is outside it, so a green run is not a statement about those files; SonarCloud is the only detector there. #2155's own self-test is the worked example: Sonar flagged 32 duplicated lines in `scripts/check-test-duplication.mjs` while `dup:changed` was green, which is why this paragraph exists.

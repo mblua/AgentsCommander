@@ -3,8 +3,8 @@
 AgentsCommander caps a function's cognitive complexity at **25**. Every pull request is measured
 by Clippy on Windows and Linux, and on macOS as well when the run is a full-tier run (section 6);
 the measured sites are checked against a committed baseline.
-This page says what the gate blocks, how to get past a failing check, and exactly what the
-measurement cannot see.
+This page says what the gate reports, which results can fail a CI job, how to fix a finding, and
+exactly what the measurement cannot see.
 
 The gate has two parts:
 
@@ -33,10 +33,12 @@ attribute can silence it. The baseline, `cognitive-complexity.baseline.json`, re
 that were already above 25 when the gate was adopted; it is JSON, so it cannot carry a comment
 and this page is linked from `clippy.toml` instead.
 
-## 1. What the gate blocks, and how to fix it
+## 1. What the gate reports, and how to fix it
 
 Every site that Clippy reports above 25 is either **NEW** (not in the baseline) or **STALE** (in
-the baseline but no longer observed). Either one fails the leg. A NEW finding prints the Clippy
+the baseline but no longer observed). Either one, unless accepted, makes the check exit nonzero and
+must be fixed. On a Rust leg, the step is marked failed but has `continue-on-error`, so the job can
+stay green if nothing else fails (see the exit codes below). A NEW finding prints the Clippy
 diagnostic first and then a line like the first one below; a STALE finding prints only its line,
 because Clippy no longer reports that site:
 
@@ -53,7 +55,8 @@ site, and only the parenthesised state is illustrative.
 Fix it by **bringing the function to 25 or below**. No attribute will help:
 `#[allow(clippy::cognitive_complexity)]` and `#[expect(...)]` cannot lower a force-warned lint,
 and simply writing either of the spellings `cognitive_complexity` or `cognitive-complexity` in any
-`.rs` file fails scan rule S1 in `test-debt` on its own. Regenerating the baseline does not
+`.rs` file makes `npm run cog:scan` exit nonzero (rule S1), even with no other finding; the end of
+this section says what that does in CI. Regenerating the baseline does not
 legitimise the new debt: the baseline may only shrink, and its rules are in section 3.
 
 ### STALE: a baselined entry that no longer matches
@@ -69,12 +72,16 @@ entry in the same pull request. Section 4 lists the edits that bounce this way.
 
 A `cog` entry of `sanitizing.allowlist.json` that accepts no NEW or STALE finding prints
 `STALE allowlist entry: ... matches no finding on <platform>`. Remove the entry in the same pull
-request. This is the one complexity result that **blocks** a pull request: the Complexity check
-step itself stays `continue-on-error`, so NEW and STALE baseline findings remain advisory, and the
-`Stale allowlist enforcement` step after it fails the leg only on this case. The other gates'
+request. This is the one checker exit code in the table below that **fails the leg**. The
+Complexity check step itself has `continue-on-error`, so with NEW or STALE baseline findings alone
+the step is marked failed but the job can stay green if nothing else fails. They must still be
+fixed. The `Stale allowlist enforcement` step after it fails the leg in this case, and when there
+is no valid exit code (explained below the table). The other gates'
 stale allowlist entries still only warn.
 
-The checker's exit codes are a contract with that step and with `npm run ci:local`:
+The exit codes of the Complexity check (the checker's `--capture` mode) are a contract with that
+step and with the Rust checks of `npm run ci:local`. This table does not cover the `test-debt`
+commands, which are described at the end of this section:
 
 | Exit | Meaning | CI and `ci:local` |
 |---:|---|---|
@@ -95,6 +102,13 @@ npm run cog:self                                    # the detector's own tests
 npm run cog:scan                                    # suppression scan, rules S1-S4
 npm run cog:baseline -- --base-ref origin/main      # the baseline ratchet
 ```
+
+The `test-debt` job runs these three commands in two steps: `cog:self` and then `cog:scan` in one,
+and `cog:baseline` in the other. If a command exits nonzero, its step is marked failed, but both
+steps have `continue-on-error`, so the job can stay green if nothing else fails. If `cog:self`
+fails, `cog:scan` does not run in that step. Check the results and logs of the steps, not only the
+job's. `npm run ci:local` runs the three commands separately and fails if any of them exits nonzero.
+Every failure must still be fixed, even when the job is green.
 
 ## 2. What Clippy does not measure
 
@@ -164,9 +178,11 @@ section 6.2 says what that means for a pull request.
 ## 3. The baseline may only shrink
 
 `cognitive-complexity.baseline.json` records accepted debt; it may not grow. Only a toolchain refresh may exempt growth; a named historical cleanup below
-allows a bounded shrink.
+allows a bounded shrink. Unless stated otherwise, the results below are those of the
+`cog:baseline` command; the end of section 1 says what a failure does in CI and in `npm run ci:local`.
 
-- **An addition fails.** Any anchor in the head baseline that was not in the base prints
+- **An addition makes `cog:baseline` exit nonzero.** Any anchor in the head baseline that was
+  not in the base prints
   `Baseline grew without a toolchain refresh: <id>#<anchor> (<platform>)` followed by
   `The baseline may only shrink. Regenerating it does not legitimise new debt.`
 - **A shrink must be earned.** Removing an entry is accepted only when the pull request touched
@@ -187,8 +203,8 @@ allows a bounded shrink.
   exists for a *stricter* measurement, and a lower toolchain is a weaker one, so growth under it
   would bless new debt with an older tool rather than account for new rules. In practice the run
   toolchain must also equal the baseline's `toolchain` field, so lowering the pin without editing
-  the baseline makes every leg fail with `baseline toolchain must be ...`; editing it does not make
-  the diff exempt, because the direction test still rejects it.
+  the baseline makes the Complexity check exit nonzero with `baseline toolchain must be ...`;
+  editing it does not make the diff exempt, because the direction test still rejects it.
 
 ### Historical shrink #3319
 
@@ -277,7 +293,7 @@ another inside one id is one STALE plus one NEW, and the ratchet refuses the add
 ### 5.3 R-C1 is closed; R-C1' is the one open limitation
 
 - **R-C1 is closed.** Fixing one site and adding another above 25 in the same function is one
-  STALE plus one NEW and fails.
+  STALE plus one NEW, and the check exits nonzero unless both are accepted.
 - **R-C1' is open and declared.** Two sites of one id whose header text is byte-identical after
   whitespace collapsing share one anchor, so a swap between them is invisible to the ratchet. The
   shape a reader will actually meet is **two bare `|| {` closures in one function**: a closure's
@@ -318,7 +334,7 @@ The site anchor normalises the same way: `f(a: u32) {` and a multi-line header w
 before `) {` give different anchors, so reflowing a baselined site's own header bounces it exactly
 as an edit would.
 
-No case pins CRLF against LF, and none needs to: each platform captures and enforces against its
+No case pins CRLF against LF, and none needs to: each platform captures and compares against its
 own checkout, so a line ending never crosses between the two sides of a comparison.
 
 ## 6. Coverage: three platforms, the whole workspace, two tiers
@@ -350,8 +366,9 @@ two tiers, decided by its `ci-tier` job:
   this workflow in the repository, so it is roughly one run in ten, not one pull request in ten,
   and nobody chooses which.
 
-So on every pull request the Windows leg, the Linux leg and the baseline ratchet enforce, and the
-macOS leg enforces only in full-tier runs. macOS stays in the full tier because the Linux runner
+So on every pull request the Windows leg, the Linux leg and the baseline ratchet run, and the
+macOS leg runs only in full-tier runs. Section 1 says which results can fail a job. macOS
+stays in the full tier because the Linux runner
 cannot stand in for it: in #2424, `cargo clippy --target aarch64-apple-darwin` on ubuntu failed
 with exit 101, since `objc2-exception-helper` compiles C for Darwin and needs the Apple SDK.
 
@@ -370,7 +387,8 @@ If that happens to your pull request:
    not prove the cause is in main: a change to a parent module's `cfg` or to the features in a
    `Cargo.toml` can make functions of an untouched file appear or disappear. Only if the base shows
    the same finding did it come from main.
-2. Do not grow the baseline to get past it: the ratchet in section 3 refuses the addition. A
+2. Do not grow the baseline to get past it: section 3 does not allow the addition, and
+   `cog:baseline` exits nonzero. A
    `STALE` entry can be removed only where section 3 accepts the shrink: the pull request touched
    the entry's `.rs` file, that file is gone, or the exact historical #3319 cleanup applies.
    So if main deleted the file
