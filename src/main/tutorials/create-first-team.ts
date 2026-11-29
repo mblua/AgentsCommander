@@ -3,7 +3,7 @@ import { normalizeProjectPathForCompare } from "../../sidebar/stores/project-ref
 import { automationIdPart } from "../../sidebar/components/replica-repo-badges";
 import type { NewProjectOutcome } from "../../sidebar/stores/project";
 
-// #5228 - "create your first team" tutorial: definition and pure step rules.
+// "Create your first team" tutorial: definition and pure step rules.
 // The tutorial only watches real controls (by data-ac-testid) and the project
 // store; it never clicks, never creates anything, never changes a dialog.
 

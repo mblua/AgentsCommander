@@ -86,7 +86,7 @@ fn poisoned_global_sweep_route_removal_is_structured_residue() {
         Err(RouteRemovalError::LockPoisoned("ptyManager"))
     }));
 
-    // 50 ms could end before the remover ran once (#1253); 1 s is the run time.
+    // 50 ms could end before the remover ran once; 1 s is the run time.
     let report = backend.stop_all_started_containers_blocking(Duration::from_secs(1));
 
     assert!(!report.terminal, "retained={:?}", report.retained);

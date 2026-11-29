@@ -1,6 +1,6 @@
 import { AGENTS, COORD, TEAM_NAME } from "./create-first-team";
 
-// #5287 - "build the same team with one message to the Root Agent": texts and
+// "Build the same team with one message to the Root Agent": texts and
 // the pure view rule. The app never writes into a session; the person pastes.
 
 export const RM_TITLE = "Build the same team with one message to the Root Agent";

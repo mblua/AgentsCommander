@@ -14,7 +14,7 @@ const PATH = "/home/u/proj";
 const PID = "home-u-proj";
 const ALL = ["personal-assistant", "accountant", "social-media-expert"];
 
-// #5228 item 17: literal texts (never the exported consts) so a text change fails here.
+// Literal texts (never the exported consts) so a text change fails here.
 const L_NAME_PA = "Name it personal-assistant (no spaces), then write its role in " +
   "Description and click Create.";
 const L_ROLE = "Now write its role in Description, then click Create. Example: \"Organizes " +

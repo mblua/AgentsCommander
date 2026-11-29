@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #5228 - Home tutorials section.
+// Home tutorials section.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const platform = vi.hoisted(() => ({ tauri: true }));
@@ -132,7 +132,7 @@ describe("HomeTutorials", () => {
     expect(startBtn().disabled).toBe(true);
   });
 
-  // #5287
+  // Root-message card: shown beside the team card; starting either disables both Starts.
   const rmBtn = () => must("home.tutorial.rootMessage.start") as HTMLButtonElement;
   it("two cards; the #5228 card keeps its testids and state", () => {
     mount(() => <HomeTutorials />);

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #5228 - hint, overlay and the DOM probe of the tutorial layer.
+// Hint, overlay and the DOM probe of the tutorial layer.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const platform = vi.hoisted(() => ({ tauri: true }));

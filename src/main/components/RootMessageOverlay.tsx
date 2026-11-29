@@ -7,7 +7,7 @@ import {
 } from "../tutorials/root-agent-message";
 import { bubblePos } from "./TutorialOverlay";
 
-// #5287 - ring on the Root Agent banner (or the Settings gear) and the message
+// Ring on the Root Agent banner (or the Settings gear) and the message
 // bubble. Copy only fills the clipboard: no IPC, no session write, no keys.
 const COPIED_MS = 2000;
 const find = (id: string) => document.querySelector<HTMLElement>(`[data-ac-testid="${id}"]`);

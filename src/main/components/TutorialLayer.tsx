@@ -10,7 +10,7 @@ import RootMessageOverlay from "./RootMessageOverlay";
 import TutorialHint from "./TutorialHint";
 import TutorialOverlay from "./TutorialOverlay";
 
-// #5228 - mounted once in the main window. Watches the DOM only while a run is
+// Mounted once in the main window. Watches the DOM only while a run is
 // active or the hint can show; every trigger coalesces into one frame.
 const find = (id: string) => document.querySelector<HTMLElement>(`[data-ac-testid="${id}"]`);
 
