@@ -239,17 +239,6 @@ html.light-theme .settings-general-cat-invalid-dot {
   gap: 2px;
 }
 
-.settings-field-inline {
-  flex-direction: row;
-  align-items: center;
-  gap: 6px;
-}
-
-.settings-field-inline .settings-checkbox {
-  width: 14px;
-  height: 14px;
-}
-
 .settings-resource-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
