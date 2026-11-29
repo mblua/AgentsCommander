@@ -5,9 +5,9 @@ use super::*;
 // with injected instants, so no test sleeps.
 // -----------------------------------------------------------------
 
-type I2879Edges = Arc<Mutex<Vec<(&'static str, Uuid, usize)>>>;
+type RecordedEdges = Arc<Mutex<Vec<(&'static str, Uuid, usize)>>>;
 
-fn i2879_codex() -> IdleTuning {
+fn codex_working_tuning() -> IdleTuning {
     IdleTuning {
         activity_detector: ActivityDetectorKind::CodexWorking,
         ..IdleTuning::DEFAULT
@@ -15,13 +15,13 @@ fn i2879_codex() -> IdleTuning {
 }
 
 /// A detector whose callbacks record `(edge, id, global order)`.
-fn i2879_detector() -> (
+fn edge_recording_detector() -> (
     Arc<IdleDetector>,
-    I2879Edges,
+    RecordedEdges,
     Arc<std::sync::atomic::AtomicUsize>,
 ) {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    let edges: I2879Edges = Arc::new(Mutex::new(Vec::new()));
+    let edges: RecordedEdges = Arc::new(Mutex::new(Vec::new()));
     let order = Arc::new(AtomicUsize::new(0));
     let (idle_edges, busy_edges) = (Arc::clone(&edges), Arc::clone(&edges));
     let (idle_order, busy_order) = (Arc::clone(&order), Arc::clone(&order));
@@ -38,7 +38,7 @@ fn i2879_detector() -> (
     (detector, edges, order)
 }
 
-fn i2879_edges(edges: &I2879Edges) -> Vec<(&'static str, Uuid)> {
+fn edge_kinds_and_ids(edges: &RecordedEdges) -> Vec<(&'static str, Uuid)> {
     edges
         .lock()
         .unwrap()
@@ -47,7 +47,7 @@ fn i2879_edges(edges: &I2879Edges) -> Vec<(&'static str, Uuid)> {
         .collect()
 }
 
-fn i2879_stamp(detector: &IdleDetector, id: Uuid) -> Instant {
+fn activity_timestamp(detector: &IdleDetector, id: Uuid) -> Instant {
     *detector
         .activity
         .lock()
@@ -58,7 +58,7 @@ fn i2879_stamp(detector: &IdleDetector, id: Uuid) -> Instant {
 }
 
 /// `(kind, attached, last_valid)` of the current registration.
-fn i2879_registration(
+fn semantic_registration_state(
     detector: &IdleDetector,
     id: Uuid,
 ) -> Option<(ActivityDetectorKind, bool, Option<bool>)> {
@@ -74,13 +74,13 @@ fn i2879_registration(
 /// A visible indicator keeps a Codex session busy long after the threshold, with no
 /// bytes and no refresh of any clock; the Timed control on the same instants goes idle.
 #[test]
-fn i2879_feature_frozen() {
-    let (detector, edges, _) = i2879_detector();
+fn codex_positive_prevents_idle_without_refreshing_clocks() {
+    let (detector, edges, _) = edge_recording_detector();
     let codex = Uuid::new_v4();
     let timed = Uuid::new_v4();
-    detector.register_session(codex, i2879_codex());
+    detector.register_session(codex, codex_working_tuning());
     detector.register_session(timed, IdleTuning::DEFAULT);
-    let t0 = i2879_stamp(&detector, codex);
+    let t0 = activity_timestamp(&detector, codex);
     detector
         .activity
         .lock()
@@ -92,7 +92,7 @@ fn i2879_feature_frozen() {
     let handle = detector.activity_consumer(codex).expect("Codex attaches");
     assert!((handle.observe)(Some(true)));
 
-    let threshold = i2879_codex().idle_threshold;
+    let threshold = codex_working_tuning().idle_threshold;
     for after in [
         threshold + Duration::from_millis(1),
         threshold * 4,
@@ -104,19 +104,23 @@ fn i2879_feature_frozen() {
     }
 
     assert_eq!(
-        i2879_edges(&edges),
+        edge_kinds_and_ids(&edges),
         vec![("idle", timed)],
         "the Timed control idles once; the visible indicator never lets Codex idle"
     );
     assert!(!detector.idle_set.lock().unwrap().contains(&codex));
-    assert_eq!(i2879_stamp(&detector, codex), t0, "no activity refresh");
+    assert_eq!(
+        activity_timestamp(&detector, codex),
+        t0,
+        "no activity refresh"
+    );
     assert_eq!(
         *detector.silence.lock().unwrap().get(&codex).unwrap(),
         silence,
         "no silence refresh"
     );
     assert_eq!(
-        i2879_registration(&detector, codex),
+        semantic_registration_state(&detector, codex),
         Some((ActivityDetectorKind::CodexWorking, true, Some(true)))
     );
 }
@@ -125,13 +129,13 @@ fn i2879_feature_frozen() {
 /// Codex is exactly Timed on both sides of the threshold; a positive followed by a
 /// negative never ends the turn before the timed clock does.
 #[test]
-fn i2879_feature_fallback() {
-    let threshold = i2879_codex().idle_threshold;
+fn codex_without_current_positive_follows_timed_threshold() {
+    let threshold = codex_working_tuning().idle_threshold;
     for case in ["none", "unavailable", "negative", "positive-then-negative"] {
-        let (detector, edges, _) = i2879_detector();
+        let (detector, edges, _) = edge_recording_detector();
         let id = Uuid::new_v4();
-        detector.register_session(id, i2879_codex());
-        let t0 = i2879_stamp(&detector, id);
+        detector.register_session(id, codex_working_tuning());
+        let t0 = activity_timestamp(&detector, id);
         let handle = detector.activity_consumer(id).expect("Codex attaches");
         match case {
             "none" => {}
@@ -145,31 +149,31 @@ fn i2879_feature_fallback() {
         }
         detector.evaluate_tick(Some(t0 + threshold), false);
         assert!(
-            i2879_edges(&edges).is_empty(),
+            edge_kinds_and_ids(&edges).is_empty(),
             "{case}: not past the threshold"
         );
         detector.evaluate_tick(Some(t0 + threshold + Duration::from_millis(1)), false);
         detector.evaluate_tick(Some(t0 + Duration::from_secs(3600)), false);
-        assert_eq!(i2879_edges(&edges), vec![("idle", id)], "{case}");
+        assert_eq!(edge_kinds_and_ids(&edges), vec![("idle", id)], "{case}");
     }
 
     // The control: the same instants with positive evidence never idle.
-    let (detector, edges, _) = i2879_detector();
+    let (detector, edges, _) = edge_recording_detector();
     let id = Uuid::new_v4();
-    detector.register_session(id, i2879_codex());
-    let t0 = i2879_stamp(&detector, id);
+    detector.register_session(id, codex_working_tuning());
+    let t0 = activity_timestamp(&detector, id);
     let handle = detector.activity_consumer(id).expect("Codex attaches");
     assert!((handle.observe)(Some(true)));
     detector.evaluate_tick(Some(t0 + threshold + Duration::from_millis(1)), false);
-    assert!(i2879_edges(&edges).is_empty());
+    assert!(edge_kinds_and_ids(&edges).is_empty());
 }
 
 /// From idle, a positive under a resize grace and an unconfirmed burst - output that
 /// moves no clock - emits `on_busy` exactly once through the real commit, and the
 /// observation itself touches no output or silence clock.
 #[test]
-fn i2879_feature_suppressed_output() {
-    let (detector, edges, _) = i2879_detector();
+fn codex_positive_emits_busy_once_after_suppressed_output() {
+    let (detector, edges, _) = edge_recording_detector();
     let id = Uuid::new_v4();
     detector.register_session(
         id,
@@ -180,7 +184,7 @@ fn i2879_feature_suppressed_output() {
     );
     detector.set_auto_close_ages_for_test(id, Duration::from_mins(30), Duration::from_mins(31));
     detector.set_pty_input_ready_for_test(id);
-    let stamp = i2879_stamp(&detector, id);
+    let stamp = activity_timestamp(&detector, id);
     let silence = *detector.silence.lock().unwrap().get(&id).unwrap();
 
     detector.record_resize(id);
@@ -192,22 +196,26 @@ fn i2879_feature_suppressed_output() {
     );
     detector.evaluate_tick(Some(stamp + Duration::from_secs(3600)), false);
     assert!(
-        i2879_edges(&edges).is_empty(),
+        edge_kinds_and_ids(&edges).is_empty(),
         "suppressed output and no evidence: still idle, no edge"
     );
 
     let handle = detector.activity_consumer(id).expect("Codex attaches");
     assert!((handle.observe)(Some(true)));
     assert!(
-        i2879_edges(&edges).is_empty(),
+        edge_kinds_and_ids(&edges).is_empty(),
         "observing alone emits nothing"
     );
     detector.evaluate_tick(Some(stamp + Duration::from_secs(3600)), false);
     detector.evaluate_tick(Some(stamp + Duration::from_secs(7200)), false);
-    assert_eq!(i2879_edges(&edges), vec![("busy", id)], "exactly once");
+    assert_eq!(
+        edge_kinds_and_ids(&edges),
+        vec![("busy", id)],
+        "exactly once"
+    );
     assert!(!detector.idle_set.lock().unwrap().contains(&id));
     assert_eq!(
-        i2879_stamp(&detector, id),
+        activity_timestamp(&detector, id),
         stamp,
         "activity clock untouched"
     );
@@ -222,10 +230,10 @@ fn i2879_feature_suppressed_output() {
 /// reject every older handle without mutating anything, and nothing positive is
 /// inherited by a re-registration or a new UUID. Timed registrations never attach.
 #[test]
-fn i2879_feature_retire() {
-    let (detector, edges, _) = i2879_detector();
+fn stale_attach_handles_are_rejected_and_reregistration_clears_evidence() {
+    let (detector, edges, _) = edge_recording_detector();
     let id = Uuid::new_v4();
-    detector.register_session(id, i2879_codex());
+    detector.register_session(id, codex_working_tuning());
 
     let first = detector.activity_consumer(id).expect("Codex attaches");
     assert!((first.observe)(Some(true)));
@@ -239,7 +247,7 @@ fn i2879_feature_retire() {
         "a late retire of a replaced attach is rejected"
     );
     assert_eq!(
-        i2879_registration(&detector, id),
+        semantic_registration_state(&detector, id),
         Some((ActivityDetectorKind::CodexWorking, true, Some(true))),
         "the rejected calls mutated nothing and the new attach kept the evidence"
     );
@@ -247,7 +255,7 @@ fn i2879_feature_retire() {
 
     assert!((second.retire)(), "the current attach retires");
     assert_eq!(
-        i2879_registration(&detector, id),
+        semantic_registration_state(&detector, id),
         Some((ActivityDetectorKind::CodexWorking, false, None)),
         "retire releases the evidence and keeps the registration"
     );
@@ -263,66 +271,66 @@ fn i2879_feature_retire() {
     detector.remove_session(id);
     assert!(!(third.observe)(Some(true)));
     assert!(!(third.retire)());
-    assert!(i2879_registration(&detector, id).is_none());
+    assert!(semantic_registration_state(&detector, id).is_none());
     assert!(
         detector.activity_consumer(id).is_none(),
         "nothing to attach to"
     );
 
     // Re-registration of the same UUID starts clean and rejects the old handle.
-    detector.register_session(id, i2879_codex());
+    detector.register_session(id, codex_working_tuning());
     assert!(
         !(third.observe)(Some(true)),
         "late callback after re-registration"
     );
     assert_eq!(
-        i2879_registration(&detector, id),
+        semantic_registration_state(&detector, id),
         Some((ActivityDetectorKind::CodexWorking, false, None))
     );
     let fourth = detector.activity_consumer(id).expect("attach");
     assert!((fourth.observe)(Some(true)));
-    detector.register_session(id, i2879_codex());
+    detector.register_session(id, codex_working_tuning());
     assert!(!(fourth.observe)(Some(true)));
     assert!(!(fourth.retire)());
     assert_eq!(
-        i2879_registration(&detector, id),
+        semantic_registration_state(&detector, id),
         Some((ActivityDetectorKind::CodexWorking, false, None)),
         "no positive is inherited"
     );
 
     // A new UUID never sees another session's evidence; Timed never attaches.
     let other = Uuid::new_v4();
-    detector.register_session(other, i2879_codex());
+    detector.register_session(other, codex_working_tuning());
     assert_eq!(
-        i2879_registration(&detector, other),
+        semantic_registration_state(&detector, other),
         Some((ActivityDetectorKind::CodexWorking, false, None))
     );
     let timed = Uuid::new_v4();
     detector.register_session(timed, IdleTuning::DEFAULT);
     assert!(detector.activity_consumer(timed).is_none());
     assert_eq!(
-        i2879_registration(&detector, timed),
+        semantic_registration_state(&detector, timed),
         Some((ActivityDetectorKind::Timed, false, None)),
         "a refused attach mutates nothing"
     );
 
     // With all evidence gone, the re-registered session follows the timed clock.
-    let t0 = i2879_stamp(&detector, id);
+    let t0 = activity_timestamp(&detector, id);
     detector.evaluate_tick(Some(t0 + Duration::from_secs(3600)), false);
-    assert!(i2879_edges(&edges).contains(&("idle", id)));
+    assert!(edge_kinds_and_ids(&edges).contains(&("idle", id)));
 }
 
 /// The commit order: every edge is emitted under `activity -> idle_set`, so an edge
 /// recorded after an observation returned saw that observation. Deterministic phases
 /// first, then a real concurrent interleaving of observation and ticks.
 #[test]
-fn i2879_feature_commit_order() {
+fn codex_edges_respect_observation_order() {
     use std::sync::atomic::Ordering;
-    let (detector, edges, order) = i2879_detector();
+    let (detector, edges, order) = edge_recording_detector();
     let id = Uuid::new_v4();
-    detector.register_session(id, i2879_codex());
-    let t0 = i2879_stamp(&detector, id);
-    let threshold = i2879_codex().idle_threshold;
+    detector.register_session(id, codex_working_tuning());
+    let t0 = activity_timestamp(&detector, id);
+    let threshold = codex_working_tuning().idle_threshold;
     let handle = detector.activity_consumer(id).expect("Codex attaches");
     let far = || Instant::now() + Duration::from_secs(3600);
 
@@ -337,14 +345,14 @@ fn i2879_feature_commit_order() {
     detector.evaluate_tick(Some(far()), false);
     detector.record_activity_with_bytes(id, 3); // already busy: no edge
     assert_eq!(
-        i2879_edges(&edges),
+        edge_kinds_and_ids(&edges),
         vec![("idle", id), ("busy", id), ("idle", id), ("busy", id)]
     );
 
     // Concurrent: a tick thread races one observation. No idle may be ordered after
     // the observation's commit returned.
     let racing = Uuid::new_v4();
-    detector.register_session(racing, i2879_codex());
+    detector.register_session(racing, codex_working_tuning());
     let racing_handle = detector.activity_consumer(racing).expect("attach");
     edges.lock().unwrap().clear();
     let barrier = Arc::new(std::sync::Barrier::new(2));

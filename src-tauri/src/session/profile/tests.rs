@@ -545,7 +545,7 @@ fn agent_default_burst_matches_the_documented_constants() {
 /// Only an effective Codex launch selects `CodexWorking`; every other agent, a
 /// plain shell and `DEFAULT` stay `Timed`, and burst launch overrides keep the selector.
 #[test]
-fn i2879_feature_selection() {
+fn only_codex_selects_codex_working_activity_detector() {
     assert_eq!(
         CodingAgentKind::Codex.profile().idle.activity_detector,
         ActivityDetectorKind::CodexWorking
