@@ -1,4 +1,4 @@
-import { createMemo, createSignal } from "solid-js";
+import { batch, createMemo, createSignal } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { NO_TEAM } from "../../shared/constants";
 import { trimTrailingSlashes } from "../../shared/path-extractors";
@@ -527,17 +527,19 @@ export const sessionsStore = {
     console.debug(
       `[idle-fe] setSessionWaiting ${id.slice(0, 8)} waiting=${waiting} wasAlreadyWaiting=${wasAlreadyWaiting} wasPendingReview=${wasPendingReview} isActive=${isActive} gen=${waitingEdgeGeneration}`,
     );
-    setState("sessions", (s) => s.id === id, "waitingForInput", waiting);
-    if (waiting && !wasAlreadyWaiting && !isActive) {
-      console.debug(`[idle-fe] raise pendingReview ${id.slice(0, 8)}`);
-      setState("sessions", (s) => s.id === id, "pendingReview", true);
-    }
-    if (!waiting) {
-      console.debug(
-        `[idle-fe] clear pendingReview ${id.slice(0, 8)} wasPendingReview=${wasPendingReview}`,
-      );
-      setState("sessions", (s) => s.id === id, "pendingReview", false);
-    }
+    batch(() => {
+      setState("sessions", (s) => s.id === id, "waitingForInput", waiting);
+      if (waiting && !wasAlreadyWaiting && !isActive) {
+        console.debug(`[idle-fe] raise pendingReview ${id.slice(0, 8)}`);
+        setState("sessions", (s) => s.id === id, "pendingReview", true);
+      }
+      if (!waiting) {
+        console.debug(
+          `[idle-fe] clear pendingReview ${id.slice(0, 8)} wasPendingReview=${wasPendingReview}`,
+        );
+        setState("sessions", (s) => s.id === id, "pendingReview", false);
+      }
+    });
   },
 
   setSessionComanaged(id: string, active: boolean) {

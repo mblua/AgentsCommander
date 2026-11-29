@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createEffect, createRoot } from "solid-js";
 import { sessionsStore } from "./sessions";
 import { session } from "../../shared/testing/ui-harness";
 
@@ -104,6 +105,43 @@ describe("sessionsStore.setCommunication", () => {
 
     expect(sessionsStore.sessions).toEqual([
       expect.objectContaining({ id: "s1", communication: null }),
+    ]);
+  });
+});
+
+describe("sessionsStore.setSessionWaiting", () => {
+  let dispose: (() => void) | undefined;
+
+  beforeEach(() => {
+    sessionsStore.setSessions([]);
+  });
+  afterEach(() => {
+    dispose?.();
+    dispose = undefined;
+    sessionsStore.setSessions([]);
+  });
+
+  it("clears both flags in one update for an effect that reads both", () => {
+    sessionsStore.setSessions([
+      session({ id: "s1", pendingReview: true, waitingForInput: true }),
+    ]);
+    const pairs: [boolean | undefined, boolean | undefined][] = [];
+    createRoot((d) => {
+      dispose = d;
+      createEffect(() => {
+        const row = sessionsStore.sessions.find((s) => s.id === "s1");
+        const pendingReview = row?.pendingReview;
+        const waitingForInput = row?.waitingForInput;
+        pairs.push([pendingReview, waitingForInput]);
+      });
+    });
+    expect(pairs).toEqual([[true, true]]);
+
+    sessionsStore.setSessionWaiting("s1", false);
+
+    expect(pairs).toEqual([
+      [true, true],
+      [false, false],
     ]);
   });
 });
