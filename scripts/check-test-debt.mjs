@@ -70,14 +70,15 @@ function rustRawStringStop(source, index) {
   return end === -1 ? source.length : end + terminator.length;
 }
 
-function quotedStringStop(source, index, quote) {
+function quotedStringStop(source, index, quote, endsAtLine = false) {
   let i = index + 1;
   while (i < source.length) {
     const ch = source[i];
     if (ch === '\\') {
-      i += 2;
+      i += endsAtLine && source.startsWith('\r\n', i + 1) ? 3 : 2;
       continue;
     }
+    if (endsAtLine && quote !== '`' && (ch === '\n' || ch === '\r')) return i;
     i += 1;
     if (ch === quote) return i;
   }
@@ -125,18 +126,19 @@ function appendLiteral(out, source, start, stop, maskStrings) {
   return out + (maskStrings ? blankPreserveNewlines(slice) : slice);
 }
 
-function literalStopAt(source, i, singleQuote) {
-  const rawStop = rustRawStringStop(source, i);
+function literalStopAt(source, i, singleQuote, endsAtLine) {
+  const rawStop = endsAtLine ? -1 : rustRawStringStop(source, i);
   if (rawStop !== -1) return rawStop;
   const isByteLiteral = isTokenBoundary(source, i) && source[i] === 'b';
-  if (isByteLiteral && source[i + 1] === '"') return quotedStringStop(source, i + 1, '"');
+  if (isByteLiteral && source[i + 1] === '"') return quotedStringStop(source, i + 1, '"',
+    endsAtLine);
   if (isByteLiteral && source[i + 1] === '\'') {
     const byteStop = rustCharLiteralStop(source, i + 1);
     if (byteStop !== -1) return byteStop;
   }
   const ch = source[i];
   if (ch === '"' || ch === '`' || (singleQuote && ch === '\'')) return quotedStringStop(source, i,
-    ch);
+    ch, endsAtLine);
   if (!singleQuote && ch === '\'') return rustCharLiteralStop(source, i);
   return -1;
 }
@@ -159,7 +161,7 @@ function maskSource(source, options = {}) {
   const singleQuote = options.singleQuote ?? true;
   let out = '';
   for (let i = 0; i < source.length;) {
-    const literalStop = literalStopAt(source, i, singleQuote);
+    const literalStop = literalStopAt(source, i, singleQuote, options.endsAtLine);
     if (literalStop !== -1) {
       out = appendLiteral(out, source, i, literalStop, maskStrings);
       i = literalStop;
@@ -182,8 +184,8 @@ function maskSource(source, options = {}) {
   return out;
 }
 
-function maskComments(source) {
-  return maskSource(source, { maskStrings: false });
+function maskComments(source, options = {}) {
+  return maskSource(source, { ...options, maskStrings: false });
 }
 
 function maskCommentsAndStrings(source, options = {}) {
@@ -502,7 +504,7 @@ function scanRustFile(root, filePath) {
 }
 
 function describeRanges(source) {
-  const masked = maskCommentsAndStrings(source);
+  const masked = maskCommentsAndStrings(source, { endsAtLine: true });
   const ranges = [];
   const re =
     /\bdescribe(?:\s*\.\s*(?:only|skip|concurrent|each))*\s*\(\s*(['"`])([^'"`]+)\1[\s\S]*?\{/g;
@@ -572,7 +574,7 @@ function addFrontendFinding(findings, category, source, rel, ranges, matchIndex,
 }
 
 function addFrontendSkippedFindings(source, rel, ranges, findings) {
-  const masked = maskCommentsAndStrings(source);
+  const masked = maskCommentsAndStrings(source, { endsAtLine: true });
 
   let direct;
   const directRe =
@@ -655,7 +657,7 @@ function expressionBodyEnd(masked, start, callEnd) {
 }
 
 function isFrontendPlaceholder(body) {
-  const trimmed = maskComments(body).trim();
+  const trimmed = maskComments(body, { endsAtLine: true }).trim();
   if (trimmed === '') return true;
   if (/^return\s*;?$/.test(trimmed)) return true;
   if (/^expect\s*\(\s*true\s*\)\s*\.\s*toBe\s*\(\s*true\s*\)\s*;?$/.test(trimmed)) return true;
@@ -684,7 +686,7 @@ function pushFrontendPlaceholder(source, masked, rel, ranges, findings, matchInd
 }
 
 function addFrontendPlaceholderFindings(source, rel, ranges, findings, warnings) {
-  const masked = maskCommentsAndStrings(source);
+  const masked = maskCommentsAndStrings(source, { endsAtLine: true });
   const directRe = /\b(it|test)(?:\s*\.\s*(?:only|concurrent))*\s*\(/g;
   let match;
   while ((match = directRe.exec(masked)) !== null) {
@@ -1081,6 +1083,15 @@ it("last bare tautology", async () => expect(true).toBe(true));
     result = runFixture(root, duplicate);
     assertSelf(result.code === 1 && result.errors.some((error) => error.includes('duplicates')),
       'duplicate category/id should fail');
+
+    writeFile(path.join(root, 'src/regex-quote.test.ts'), `
+it("a", () => { expect("x").toMatch(/[^"]/); });
+it.skip("b", () => { expect(1).toBe(1); });
+`);
+    result = runFixture(root, entries);
+    assertSelf(result.code === 1 && result.comparison.unallowlisted.some((f) =>
+      f.category === 'skipped-frontend-test' && f.id === 'frontend:src/regex-quote.test.ts::b'),
+    'skip after a regex with a quote missing');
 
     console.log('check-test-debt self-test passed');
     return 0;
