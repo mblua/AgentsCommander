@@ -225,25 +225,6 @@
   color: var(--sidebar-fg);
 }
 
-.agent-back-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border: none;
-  background: transparent;
-  color: var(--sidebar-accent);
-  cursor: pointer;
-  font-size: 16px;
-  border-radius: var(--radius-sm);
-  transition: background var(--transition-fast);
-}
-
-.agent-back-btn:hover {
-  background: rgba(0, 212, 255, 0.1);
-}
-
 /* Search */
 .agent-search-container {
   position: relative;
@@ -341,14 +322,6 @@
   color: var(--sidebar-fg);
 }
 
-.agent-modal-item-detail {
-  font-size: 10px;
-  color: var(--sidebar-fg-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .agent-modal-item-badges {
   display: flex;
   gap: 4px;
@@ -379,18 +352,6 @@
 .agent-modal-item-badges [data-agent="Codex"] { background: rgba(16, 185, 129, 0.15); color: #10b981; }
 .agent-modal-item-badges [data-agent="OpenCode"] { background: rgba(59, 130, 246, 0.15); color: #3b82f6; }
 .agent-modal-item-badges [data-agent="Cursor"] { background: rgba(139, 92, 246, 0.15); color: #8b5cf6; }
-
-/* Agent choice (after repo selected) */
-.agent-choice {
-  padding: var(--spacing-md);
-}
-
-.agent-color-badge {
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  flex-shrink: 0;
-}
 
 .agent-modal-empty {
   padding: var(--spacing-lg);

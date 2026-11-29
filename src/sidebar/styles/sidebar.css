@@ -665,21 +665,6 @@ html, body, #root {
 
 .webserver-bind-option.nested { padding-left: 28px; }
 
-/* Session List */
-.session-list-container {
-  overflow-x: hidden;
-  padding: var(--spacing-xs) 0;
-}
-
-/* Team Group */
-
-.team-group-count {
-  font-size: 10px;
-  color: var(--sidebar-fg-dim);
-  opacity: 0.6;
-  flex-shrink: 0;
-}
-
 /* Session Item */
 .session-item {
   display: flex;
@@ -714,24 +699,6 @@ html, body, #root {
   font-weight: 400;
 }
 
-/* Inline rename input */
-.session-item-rename-input {
-  width: 100%;
-  background: var(--sidebar-hover);
-  border: 1px solid var(--sidebar-accent);
-  border-radius: var(--radius-sm);
-  color: var(--sidebar-fg);
-  font-family: var(--font-ui);
-  font-size: var(--font-size-md);
-  font-weight: 500;
-  padding: 1px 4px;
-  outline: none;
-}
-
-.session-item-rename-input::selection {
-  background: rgba(0, 212, 255, 0.3);
-}
-
 .session-item-branch {
   font-size: var(--font-size-sm);
   font-family: "Cascadia Code", "JetBrains Mono", monospace;
@@ -756,14 +723,6 @@ html, body, #root {
   flex-wrap: wrap;
   min-width: 0;
   margin-top: 2px;
-}
-
-.session-item-shell {
-  font-size: var(--font-size-sm);
-  color: var(--sidebar-fg-dim);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .session-item-status {
@@ -803,12 +762,6 @@ html, body, #root {
   background: transparent;
 }
 
-/* Agent badges on inactive entries */
-.session-item-agent-badges {
-  display: flex;
-  gap: 4px;
-  margin-top: 2px;
-}
 /* After the sidebar coding-agent badge moved to .ac-discovery-badge.agent,
    the ONLY consumer of .agent-badge left in the app is the Open-Agent modal's
    repo-tooling chip (OpenAgentModal.tsx:156-167), which never sets `running`.
@@ -3053,16 +3006,6 @@ html.light-theme .settings-hint-error {
   letter-spacing: 0.5px;
 }
 
-.new-agent-path-row {
-  display: flex;
-  gap: var(--spacing-xs);
-}
-
-.new-agent-path-input {
-  flex: 1;
-  cursor: pointer;
-}
-
 .new-agent-browse-btn {
   padding: var(--spacing-xs) var(--spacing-md);
   background: rgba(0, 212, 255, 0.1);
@@ -3085,40 +3028,6 @@ html.light-theme .settings-hint-error {
 .new-agent-browse-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
-}
-
-.new-agent-name-row {
-  display: flex;
-  align-items: center;
-  background: var(--sidebar-hover);
-  border: 1px solid rgba(0, 212, 255, 0.2);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  transition: border-color var(--transition-fast);
-}
-
-.new-agent-name-row:focus-within {
-  border-color: var(--sidebar-accent);
-}
-
-.new-agent-prefix {
-  padding-left: var(--spacing-md);
-  font-family: var(--font-ui);
-  font-size: var(--font-size-md);
-  color: var(--sidebar-fg-dim);
-  white-space: nowrap;
-  user-select: none;
-  opacity: 0.6;
-}
-
-.new-agent-name-input {
-  border: none !important;
-  background: transparent !important;
-  padding-left: 0 !important;
-}
-
-.new-agent-name-input:focus {
-  border: none !important;
 }
 
 .new-agent-error {
