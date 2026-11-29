@@ -331,6 +331,7 @@ fn locked_partial_file_fails_fast_and_remains_unchanged() {
     );
     assert!(elapsed < Duration::from_secs(5));
 
+    held.unlock().expect("release target lock");
     drop(held);
     assert_eq!(
         std::fs::read(&path).expect("read file after releasing lock"),
