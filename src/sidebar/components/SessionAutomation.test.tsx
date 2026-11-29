@@ -424,7 +424,7 @@ describe("Telegram indicator placement", () => {
   it("shows the button-less Telegram indicator on the root banner while a bridge is attached", async () => {
     sessionsStore.setSessions([session({ id: "root-1", isRootAgent: true, status: "running" })]);
     // A named colour: jsdom rewrites hex in style.color to rgb(), the replica
-    // test (ProjectPanel.context-menu.test.tsx) uses "red" for the same reason.
+    // test (ProjectPanel.context-menu.session-actions.test.tsx) uses "red" for the same reason.
     bridgesStore.setBridges([bridge({ sessionId: "root-1", color: "red" })]);
 
     const fake = new FakeTransport();
