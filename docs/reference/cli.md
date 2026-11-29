@@ -274,6 +274,15 @@ agentscommander list-peers --token "$AGENTSCOMMANDER_TOKEN" --root "$AGENTSCOMMA
 
 Each entry contains: `name`, `path`, `status`, `working`, `sessionStatus`, `sessionId`, `waitingForInput`, `exitCode`, `role`, `teams`, `reachable`, `lastCodingAgent`.
 
+Two more fields appear only when the matched session is blocked by a terminal menu. Neither is ever `false` or `null`:
+
+| Field | Value | Omitted when |
+|---|---|---|
+| `blockedMenu` | `true` | The session is not blocked. |
+| `blockedMenuMessage` | The notice for that menu | The session is not blocked, or it is blocked but has no message. |
+
+`working`, `sessionStatus` and `waitingForInput` keep their normal values while the session is blocked. Only these two fields show the block. If the matched session has exited, both fields are omitted, whatever `sessionStatus` says. See [Menu guard](../features/menu-guard.md).
+
 For automation in scripts, prefer `list-peers-lean` (smaller, stable shape).
 
 ---
@@ -288,6 +297,8 @@ agentscommander list-peers-lean --token "$AGENTSCOMMANDER_TOKEN" --root "$AGENTS
 
 Each default entry contains: `name`, `working`, `sessionStatus`, `waitingForInput`, `reachable`, `teams`, `roleSummary` (one line, at most 80 characters).
 
+When the matched session is blocked by a terminal menu, a default entry also contains `blockedMenu` (`true`) and, if the session has a message, `blockedMenuMessage`. Otherwise each field is omitted, never `false` or `null`. `working`, `sessionStatus` and `waitingForInput` keep their normal values while the session is blocked, and only these two fields show the block. If the matched session has exited, both fields are omitted, whatever `sessionStatus` says. These are the same rules as in [`list-peers`](#list-peers).
+
 The default peer set and `--peer` filter match `list-peers`. The `name` field is the canonical FQN. Pass it verbatim to `send --to`.
 
 For terminal snapshot target discovery only, add `--snapshot-targets`:
@@ -299,7 +310,7 @@ agentscommander list-peers-lean \
   --snapshot-targets
 ```
 
-This capability view returns every verified room Orchestrator and member in active registered projects for canonical Root, or same-room non-Orchestrator members for a verified Orchestrator. Workers and origin agents receive `[]`. It reads no session index, reports fixed identity-only runtime fields, creates no peer directories, and grants no authority. `reachable` still means ordinary-message reachability. `--peer` applies its existing exact-FQN filter. Full `list-peers` does not accept `--snapshot-targets`.
+This capability view returns every verified room Orchestrator and member in active registered projects for canonical Root, or same-room non-Orchestrator members for a verified Orchestrator. Workers and origin agents receive `[]`. It reads no session index, reports fixed identity-only runtime fields, creates no peer directories, and grants no authority. Because it reads no session index, it never shows `blockedMenu` or `blockedMenuMessage`. `reachable` still means ordinary-message reachability. `--peer` applies its existing exact-FQN filter. Full `list-peers` does not accept `--snapshot-targets`.
 
 ---
 
