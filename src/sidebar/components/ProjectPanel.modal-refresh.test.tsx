@@ -254,7 +254,7 @@ function seedLiveSession(): void {
 /** Replica-menu items now lead with an icon (Restart Session and Coding
  *  Agent joined the folder/broom items), so match on the label with any leading
  *  icon stripped - the same normalization menuButtonLabels uses in
- *  ../testing/project-panel-context-menu.tsx. */
+ *  ProjectPanel.context-menu.test.tsx. */
 function menuLabel(text: string): string {
   return text.trim().replace(/^[^A-Za-z0-9]+/, "").trim();
 }
