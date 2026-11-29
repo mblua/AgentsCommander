@@ -23,6 +23,7 @@ Delete sections that don't apply.
 - [ ] `cargo clippy` clean in `src-tauri/`
 - [ ] `npx tsc --noEmit` clean
 - [ ] `npm test` clean (if test files were touched)
+- [ ] `npm run ci:local` clean (the cheap pull-request checks)
 - [ ] Manual smoke test in `npm run tauri dev`
 
 ## Anything reviewers should know
