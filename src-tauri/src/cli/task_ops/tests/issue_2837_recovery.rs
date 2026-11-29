@@ -1,11 +1,11 @@
-use super::issue_2837::issue_2837_append;
-use super::issue_2837::issue_2837_calls;
-use super::issue_2837::issue_2837_clean;
-use super::issue_2837::issue_2837_fault;
-use super::issue_2837::issue_2837_fixture;
-use super::issue_2837::issue_2837_id;
-use super::issue_2837::issue_2837_lines;
-use super::issue_2837::issue_2837_log;
+use super::status_log_and_clean::issue_2837_append;
+use super::status_log_and_clean::issue_2837_calls;
+use super::status_log_and_clean::issue_2837_clean;
+use super::status_log_and_clean::issue_2837_fault;
+use super::status_log_and_clean::issue_2837_fixture;
+use super::status_log_and_clean::issue_2837_id;
+use super::status_log_and_clean::issue_2837_lines;
+use super::status_log_and_clean::issue_2837_log;
 use super::*;
 
 #[test]

@@ -8,9 +8,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 mod edits;
-mod issue_2837;
 mod issue_2837_recovery;
 mod set_body_io;
+mod status_log_and_clean;
 
 /// Auto-cleaned temp dir for fixture roots. Mirrors `config/teams.rs::FixtureRoot`
 /// — copied locally so we don't have to make it `pub(crate)` cross-module.
