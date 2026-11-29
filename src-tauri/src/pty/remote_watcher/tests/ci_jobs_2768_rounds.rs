@@ -2,7 +2,7 @@ use super::*;
 use std::sync::PoisonError;
 
 #[tokio::test]
-async fn i2768_closing_list_changes_restart_candidate() {
+async fn changed_closing_list_requires_new_proofs() {
     for change in ["new-completed", "new-active", "metadata", "attempt"] {
         let (h, repo) = i2768_harness();
         let mut now = Instant::now();
@@ -68,7 +68,7 @@ async fn i2768_closing_list_changes_restart_candidate() {
     }
 }
 #[tokio::test]
-async fn i2768_lifecycle_isolation() {
+async fn ci_state_survives_pause_and_stays_per_key() {
     let (h, repo) = i2768_harness();
     let alias = h.repo("alias");
     h.set_work(&[repo.clone(), alias.clone()]);
@@ -80,7 +80,7 @@ async fn i2768_lifecycle_isolation() {
     tick(&mut now, &mut wall, 60);
     h.round(now, wall).await;
     i2768_assert_edges(&h, 2, 0);
-    i2768_lifecycle_disabled_round(&h, &mut now, &mut wall).await;
+    assert_disabled_round_changes_nothing(&h, &mut now, &mut wall).await;
     h.sweeper.settings.write().await.ci_activity_enabled = true;
     i2768_list(&h, vec![]);
     queue_completion(&h, &i2768_key().nwo, i2768_row(1, "completed"));
@@ -97,7 +97,7 @@ async fn i2768_lifecycle_isolation() {
         .unwrap_or_else(PoisonError::into_inner)
         .set_head_sha(&alias, 'b');
     publish_branch(&alias, "feature", h.git_state.as_ref());
-    i2768_queue_feature_runs(&h);
+    queue_active_feature_run(&h);
     tick(&mut now, &mut wall, 1);
     h.round(now, wall).await;
     i2768_assert_edges(&h, 0, 0);
@@ -106,13 +106,13 @@ async fn i2768_lifecycle_isolation() {
         branch: "feature".to_string(),
         ..i2768_key()
     };
-    i2768_assert_known_ids(&h, &second);
+    assert_keys_know_only_own_runs(&h, &second);
     // Suppression clears the ledger and both directions of the chain.
     h.sweeper
         .lock_state()
         .base_branches
         .insert(i2768_key().nwo, "feature".to_string());
-    i2768_queue_feature_runs(&h);
+    queue_active_feature_run(&h);
     tick(&mut now, &mut wall, 10);
     h.round(now, wall).await;
     {
@@ -131,7 +131,7 @@ async fn i2768_lifecycle_isolation() {
     assert!(restarted.sweeper.lock_state().keys.is_empty());
 }
 
-async fn i2768_lifecycle_disabled_round(
+async fn assert_disabled_round_changes_nothing(
     h: &Harness,
     now: &mut Instant,
     wall: &mut DateTime<Local>,
@@ -177,7 +177,7 @@ async fn i2768_lifecycle_disabled_round(
     i2768_assert_edges(h, 0, 0);
 }
 
-fn i2768_queue_feature_runs(h: &Harness) {
+fn queue_active_feature_run(h: &Harness) {
     queue_endpoint(
         h,
         &format!(
@@ -194,7 +194,7 @@ fn i2768_queue_feature_runs(h: &Harness) {
     );
 }
 
-fn i2768_assert_known_ids(h: &Harness, second: &QueryKey) {
+fn assert_keys_know_only_own_runs(h: &Harness, second: &QueryKey) {
     let state = h.sweeper.lock_state();
     assert_eq!(state.keys.len(), 2);
     assert_eq!(
@@ -220,16 +220,16 @@ fn i2768_assert_known_ids(h: &Harness, second: &QueryKey) {
 }
 
 #[tokio::test]
-async fn i2768_budget_accounts_for_corroboration() {
+async fn budget_covers_proof_calls_with_competing_keys() {
     for point in ["active", "A", "B", "suppressed", "closing"] {
-        i2768_budget_single_key(point).await;
+        assert_single_key_budget_use(point).await;
     }
     // Three Running keys contend with an Idle key in a finite fixture.
     let mut h = Harness::new(AppSettings {
         branch_staleness_enabled: false,
         ..AppSettings::default()
     });
-    let peak = i2768_wrap_spawner(&mut h);
+    let peak = track_peak_concurrent_calls(&mut h);
     let paths = ["a", "b", "c", "z"].map(|name| {
         let path = h.repo(name);
         h.git
@@ -239,7 +239,7 @@ async fn i2768_budget_accounts_for_corroboration() {
         path
     });
     h.set_work(&paths);
-    let list = i2768_list_endpoint;
+    let list = runs_endpoint_for_repo;
     for name in ["a", "b", "c", "z"] {
         queue_endpoint(&h, &format!("repos/mblua/{name}"), Err(FailureKind::Other));
         queue_endpoint(
@@ -267,7 +267,7 @@ async fn i2768_budget_accounts_for_corroboration() {
         (Some("b"), Some("c")),
         (Some("c"), None),
     ] {
-        i2768_contention_step(&h, closing, proof, &mut now, &mut wall).await;
+        run_contention_round(&h, closing, proof, &mut now, &mut wall).await;
     }
     i2768_assert_edges(&h, 0, 3);
     for path in &paths {
@@ -277,7 +277,7 @@ async fn i2768_budget_accounts_for_corroboration() {
     i2768_assert_consumed(&h);
 }
 
-async fn i2768_budget_single_key(point: &str) {
+async fn assert_single_key_budget_use(point: &str) {
     let (h, _) = i2768_harness();
     let mut now = Instant::now();
     let mut wall = Local::now();
@@ -344,7 +344,7 @@ async fn i2768_budget_single_key(point: &str) {
     i2768_assert_consumed(&h);
 }
 
-fn i2768_wrap_spawner(h: &mut Harness) -> Arc<std::sync::atomic::AtomicUsize> {
+fn track_peak_concurrent_calls(h: &mut Harness) -> Arc<std::sync::atomic::AtomicUsize> {
     let inflight = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let peak = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     {
@@ -369,21 +369,21 @@ fn i2768_wrap_spawner(h: &mut Harness) -> Arc<std::sync::atomic::AtomicUsize> {
     peak
 }
 
-fn i2768_list_endpoint(name: &str) -> String {
+fn runs_endpoint_for_repo(name: &str) -> String {
     format!(
         "repos/mblua/{name}/actions/runs?head_sha={}&per_page=100",
         sha_of('a')
     )
 }
 
-async fn i2768_contention_step(
+async fn run_contention_round(
     h: &Harness,
     closing: Option<&str>,
     proof: Option<&str>,
     now: &mut Instant,
     wall: &mut DateTime<Local>,
 ) {
-    let list = i2768_list_endpoint;
+    let list = runs_endpoint_for_repo;
     if closing == Some("c") {
         queue_endpoint(h, &list("z"), Ok(ok_output(&runs_body(vec![]))));
     }
@@ -431,7 +431,7 @@ async fn i2768_contention_step(
     );
 }
 #[test]
-fn i2768_scripts_route_exactly_and_panic() {
+fn gh_routes_match_exactly_and_bad_queries_are_rejected() {
     let mut scripts = GhScripts::default();
     for (endpoint, text) in [
         ("repos/mblua/AgentsCommander/actions/runs/5", "five"),
@@ -501,7 +501,7 @@ fn i2768_scripts_route_exactly_and_panic() {
 
 #[test]
 #[should_panic(expected = "missing gh route")]
-fn i2768_scripts_missing_detail_panics() {
+fn unscripted_run_detail_call_panics() {
     let mut scripts = GhScripts::default();
     scripts
         .next(
@@ -519,7 +519,7 @@ fn i2768_scripts_missing_detail_panics() {
 
 #[test]
 #[should_panic(expected = "missing gh route")]
-fn i2768_scripts_missing_jobs_panics() {
+fn unscripted_jobs_call_panics() {
     let mut scripts = GhScripts::default();
     scripts
         .next(
@@ -538,7 +538,7 @@ fn i2768_scripts_missing_jobs_panics() {
 
 #[test]
 #[should_panic(expected = "exhausted gh route")]
-fn i2768_scripts_exhausted_detail_panics() {
+fn run_detail_call_beyond_script_panics() {
     let mut scripts = GhScripts::default();
     let spec = build_gh_command_spec(
         Path::new("gh"),
@@ -555,7 +555,7 @@ fn i2768_scripts_exhausted_detail_panics() {
 
 #[test]
 #[should_panic(expected = "exhausted gh route")]
-fn i2768_scripts_exhausted_jobs_panics() {
+fn jobs_call_beyond_script_panics() {
     let mut scripts = GhScripts::default();
     let spec = build_gh_command_spec(
         Path::new("gh"),
@@ -571,7 +571,7 @@ fn i2768_scripts_exhausted_jobs_panics() {
     scripts.next(&spec).unwrap();
 }
 #[tokio::test]
-async fn i2768_merge_keeps_active_rows_after_stale_attempt() {
+async fn stale_attempt_does_not_drop_new_active_run() {
     for bad_first in [true, false] {
         let (h, repo) = i2768_harness();
         h.sweeper.settings.write().await.ci_sweep_min_interval_secs = 10;
@@ -666,7 +666,7 @@ async fn i2768_merge_keeps_active_rows_after_stale_attempt() {
 }
 
 #[test]
-fn i2768_merge_errors_and_overflow_absorb_compatible_rows() {
+fn failed_merge_still_applies_compatible_rows() {
     let parse =
         |row: serde_json::Value| parse_ci_run_response(&row.to_string(), &i2768_key()).unwrap();
     for reversed in [false, true] {
@@ -733,18 +733,18 @@ fn i2768_merge_errors_and_overflow_absorb_compatible_rows() {
 }
 
 #[tokio::test]
-async fn i2768_corroboration_limits_arm_the_global_gate() {
+async fn proof_call_rate_limits_pause_all_keys() {
     for point in ["A", "B", "C"] {
         for (kind, delay) in [
             (FailureKind::RateLimited, 900),
             (FailureKind::SecondaryRateLimited, 60),
         ] {
-            i2768_corroboration_case(point, kind, delay).await;
+            assert_rate_limit_pauses_all_keys(point, kind, delay).await;
         }
     }
 }
 
-async fn i2768_corroboration_case(point: &str, kind: FailureKind, delay: u64) {
+async fn assert_rate_limit_pauses_all_keys(point: &str, kind: FailureKind, delay: u64) {
     let (h, repo) = i2768_harness();
     h.set_jitter(0.0);
     let mut now = Instant::now();
@@ -752,7 +752,7 @@ async fn i2768_corroboration_case(point: &str, kind: FailureKind, delay: u64) {
     i2768_list(&h, vec![i2768_row(1, "in_progress")]);
     h.round(now, wall).await;
     i2768_list(&h, vec![]);
-    i2768_queue_corroboration(&h, point, kind);
+    queue_rate_limit_at(&h, point, kind);
     tick(&mut now, &mut wall, 10);
     h.set_budget(4.0);
     h.round(now, wall).await;
@@ -812,7 +812,7 @@ async fn i2768_corroboration_case(point: &str, kind: FailureKind, delay: u64) {
     i2768_assert_consumed(&h);
 }
 
-fn i2768_queue_corroboration(h: &Harness, point: &str, kind: FailureKind) {
+fn queue_rate_limit_at(h: &Harness, point: &str, kind: FailureKind) {
     let detail = "repos/mblua/AgentsCommander/actions/runs/1";
     let jobs = "repos/mblua/AgentsCommander/actions/runs/1/attempts/1/jobs?per_page=100";
     if point != "A" {

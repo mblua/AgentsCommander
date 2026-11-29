@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn i2768_missing_active_run_does_not_finish() {
+async fn active_run_missing_from_list_blocks_finish() {
     for empty in [false, true] {
         let (h, repo) = i2768_harness();
         h.sweeper.settings.write().await.ci_sweep_min_interval_secs = 10;
@@ -77,7 +77,7 @@ async fn i2768_missing_active_run_does_not_finish() {
 }
 
 #[tokio::test]
-async fn i2768_jobs_contradict_terminal_run() {
+async fn completed_run_with_active_job_does_not_finish() {
     let (h, repo) = i2768_harness();
     let mut now = Instant::now();
     let mut wall = Local::now();
@@ -152,7 +152,7 @@ async fn i2768_jobs_contradict_terminal_run() {
 }
 
 #[tokio::test]
-async fn i2768_closing_round_is_required() {
+async fn finish_waits_for_closing_round() {
     let (h, repo) = i2768_harness();
     let mut now = Instant::now();
     let mut wall = Local::now();
@@ -184,7 +184,7 @@ async fn i2768_closing_round_is_required() {
     i2768_assert_consumed(&h);
 }
 #[tokio::test]
-async fn i2768_stale_completed_list_does_not_finish() {
+async fn completed_list_with_active_detail_does_not_finish() {
     let (h, repo) = i2768_harness();
     let mut now = Instant::now();
     let mut wall = Local::now();
@@ -212,7 +212,7 @@ async fn i2768_stale_completed_list_does_not_finish() {
     i2768_assert_consumed(&h);
 }
 
-fn i2768_rows(status: &str) -> Vec<serde_json::Value> {
+fn twelve_run_rows(status: &str) -> Vec<serde_json::Value> {
     (1..=12)
         .rev()
         .map(|id| {
@@ -222,7 +222,7 @@ fn i2768_rows(status: &str) -> Vec<serde_json::Value> {
         })
         .collect::<Vec<_>>()
 }
-async fn i2768_timeout_at_seven(
+async fn check_run_seven_jobs_timeout(
     h: &Harness,
     repo: &str,
     row: &serde_json::Value,
@@ -236,7 +236,7 @@ async fn i2768_timeout_at_seven(
         .proofs
         .clone();
     assert_eq!(proofs.len(), 6);
-    i2768_list(h, i2768_rows("completed"));
+    i2768_list(h, twelve_run_rows("completed"));
     queue_endpoint(
         h,
         "repos/mblua/AgentsCommander/actions/runs/7",
@@ -267,7 +267,7 @@ async fn i2768_timeout_at_seven(
         "repos/mblua/AgentsCommander/actions/runs/7/attempts/1/jobs?per_page=100".to_string(),
     ]);
 }
-fn i2768_assert_proof_round(h: &Harness, id: u64, confirmed_wall: DateTime<Local>) {
+fn assert_proofs_after_round(h: &Harness, id: u64, confirmed_wall: DateTime<Local>) {
     let state = h.sweeper.lock_state();
     let ci = &state.keys[&i2768_key()].ci;
     assert_eq!(ci.completion.proofs.len(), id as usize);
@@ -277,11 +277,11 @@ fn i2768_assert_proof_round(h: &Harness, id: u64, confirmed_wall: DateTime<Local
 }
 
 #[tokio::test]
-async fn i2768_all_runs_finish_once() {
+async fn twelve_proven_runs_finish_once_despite_timeout() {
     let (h, repo) = i2768_harness();
     let mut now = Instant::now();
     let mut wall = Local::now();
-    let rows = i2768_rows;
+    let rows = twelve_run_rows;
     i2768_list(&h, rows("in_progress"));
     h.round(now, wall).await;
     let confirmed_wall = wall;
@@ -297,7 +297,7 @@ async fn i2768_all_runs_finish_once() {
         let mut row = i2768_row(id, "completed");
         row["workflow_id"] = serde_json::json!(700 + id % 2);
         if id == 7 {
-            i2768_timeout_at_seven(&h, &repo, &row, &mut now, &mut wall, &mut expected).await;
+            check_run_seven_jobs_timeout(&h, &repo, &row, &mut now, &mut wall, &mut expected).await;
         }
         i2768_list(&h, rows("completed"));
         queue_completion(&h, &i2768_key().nwo, row);
@@ -305,7 +305,7 @@ async fn i2768_all_runs_finish_once() {
         h.round(now, wall).await;
         i2768_assert_edges(&h, 0, 0);
         i2768_assert_running(&h, &repo);
-        i2768_assert_proof_round(&h, id, confirmed_wall);
+        assert_proofs_after_round(&h, id, confirmed_wall);
         expected.extend([
             format!(
                 "repos/mblua/AgentsCommander/actions/runs?head_sha={}&per_page=100",
@@ -345,7 +345,7 @@ async fn i2768_all_runs_finish_once() {
 }
 
 #[test]
-fn i2768_parser_filter_and_count_contract() {
+fn run_parsers_validate_rows_and_filter_branches() {
     let key = i2768_key();
     for total in [0, 2] {
         let body =
@@ -438,7 +438,7 @@ fn i2768_parser_filter_and_count_contract() {
     }
 }
 #[tokio::test]
-async fn i2768_identity_and_attempt_fail_closed() {
+async fn bad_run_details_and_lower_attempts_fail_closed() {
     for (field, value) in [
         ("head_sha", serde_json::json!(sha_of('b'))),
         ("head_branch", serde_json::json!("other")),
@@ -503,10 +503,10 @@ async fn i2768_identity_and_attempt_fail_closed() {
     assert_eq!(answer.observations.len(), 2);
 }
 
-fn i2768_jobs_json() -> serde_json::Value {
+fn completed_job_json() -> serde_json::Value {
     serde_json::from_str(&ci_jobs_body(1, &sha_of('a'), "main", 1, &["completed"])).unwrap()
 }
-async fn i2768_bad_job_field(field: &str, value: serde_json::Value, kind: FailureKind) {
+async fn assert_bad_job_field_fails(field: &str, value: serde_json::Value, kind: FailureKind) {
     let (h, repo) = i2768_harness();
     let mut now = Instant::now();
     let mut wall = Local::now();
@@ -518,7 +518,7 @@ async fn i2768_bad_job_field(field: &str, value: serde_json::Value, kind: Failur
         "repos/mblua/AgentsCommander/actions/runs/1",
         Ok(ok_output(&i2768_row(1, "completed").to_string())),
     );
-    let mut jobs: serde_json::Value = i2768_jobs_json();
+    let mut jobs: serde_json::Value = completed_job_json();
     jobs["jobs"][0][field] = value;
     queue_endpoint(
         &h,
@@ -535,7 +535,7 @@ async fn i2768_bad_job_field(field: &str, value: serde_json::Value, kind: Failur
     );
     i2768_assert_consumed(&h);
 }
-fn i2768_ledger_overflow() {
+fn assert_full_ledger_rejects_new_run() {
     let mut ledger = CiCompletionState::default();
     let runs = (1..=100)
         .map(|id| {
@@ -556,7 +556,7 @@ fn i2768_ledger_overflow() {
     );
     assert_eq!(ledger.known.len(), 100);
 }
-async fn i2768_cancelled_without_jobs() {
+async fn assert_jobless_run_needs_matching_details() {
     let (h, repo) = i2768_harness();
     let mut now = Instant::now();
     let mut wall = Local::now();
@@ -605,10 +605,10 @@ async fn i2768_cancelled_without_jobs() {
 }
 
 #[tokio::test]
-async fn i2768_incomplete_evidence_never_finishes() {
+async fn invalid_or_incomplete_evidence_does_not_finish() {
     let run = parse_ci_run_response(&i2768_row(1, "completed").to_string(), &i2768_key()).unwrap();
     for count in [0, 2, 101] {
-        let mut jobs: serde_json::Value = i2768_jobs_json();
+        let mut jobs: serde_json::Value = completed_job_json();
         jobs["total_count"] = serde_json::json!(count);
         assert_eq!(
             parse_ci_jobs_response(&jobs.to_string(), &run),
@@ -636,12 +636,12 @@ async fn i2768_incomplete_evidence_never_finishes() {
             FailureKind::Incomplete,
         ),
     ] {
-        i2768_bad_job_field(field, value, kind).await;
+        assert_bad_job_field_fails(field, value, kind).await;
     }
-    let mut jobs: serde_json::Value = i2768_jobs_json();
+    let mut jobs: serde_json::Value = completed_job_json();
     jobs["jobs"][0].as_object_mut().unwrap().remove("status");
     assert_eq!(parse_ci_jobs_response(&jobs.to_string(), &run), Ok(false));
-    let mut jobs: serde_json::Value = i2768_jobs_json();
+    let mut jobs: serde_json::Value = completed_job_json();
     jobs["jobs"][0]
         .as_object_mut()
         .unwrap()
@@ -658,13 +658,13 @@ async fn i2768_incomplete_evidence_never_finishes() {
         parse_ci_jobs_response(&jobs.to_string(), &run),
         Err(FailureKind::Other)
     );
-    i2768_ledger_overflow();
+    assert_full_ledger_rejects_new_run();
     // A cancelled run with no jobs still needs matching latest details.
-    i2768_cancelled_without_jobs().await;
+    assert_jobless_run_needs_matching_details().await;
 }
 
 #[tokio::test]
-async fn i2768_rerun_invalidates_completion() {
+async fn rerun_discards_proofs_and_needs_its_own_completion() {
     for point in ["A", "C", "closing"] {
         let (h, repo) = i2768_harness();
         let mut now = Instant::now();
@@ -754,7 +754,7 @@ async fn i2768_rerun_invalidates_completion() {
         i2768_assert_consumed(&h);
     }
 }
-fn i2768_failures() -> [Result<GhCallOutput, FailureKind>; 7] {
+fn query_failure_results() -> [Result<GhCallOutput, FailureKind>; 7] {
     [
         Err(FailureKind::Timeout),
         Ok(ok_output("{")),
@@ -773,7 +773,7 @@ fn i2768_failures() -> [Result<GhCallOutput, FailureKind>; 7] {
         Err(FailureKind::Other),
     ]
 }
-fn i2768_queue_failure(
+fn queue_failure_at(
     h: &Harness,
     point: &str,
     failure: &impl Fn() -> Result<GhCallOutput, FailureKind>,
@@ -835,7 +835,7 @@ fn i2768_queue_failure(
         }
     }
 }
-async fn i2768_failure_case(
+async fn assert_failure_keeps_known_runs(
     point: &str,
     failure: &Result<GhCallOutput, FailureKind>,
     kind: FailureKind,
@@ -867,7 +867,7 @@ async fn i2768_failure_case(
         .proofs
         .clone();
     assert_eq!(proofs.len(), 1);
-    i2768_queue_failure(&h, point, &failure, &terminal);
+    queue_failure_at(&h, point, &failure, &terminal);
     tick(&mut now, &mut wall, 10);
     h.round(now, wall).await;
     i2768_assert_edges(&h, 0, 0);
@@ -926,7 +926,7 @@ async fn i2768_failure_case(
     );
     i2768_assert_consumed(&h);
 }
-async fn i2768_failed_closing_list() {
+async fn assert_failed_closing_list_delays_finish() {
     let (h, repo) = i2768_harness();
     let mut now = Instant::now();
     let mut wall = Local::now();
@@ -968,8 +968,8 @@ async fn i2768_failed_closing_list() {
 }
 
 #[tokio::test]
-async fn i2768_failures_preserve_known_runs() {
-    let failures = i2768_failures();
+async fn query_failures_keep_known_runs_and_proofs() {
+    let failures = query_failure_results();
     let kinds = [
         FailureKind::Timeout,
         FailureKind::Other,
@@ -981,9 +981,9 @@ async fn i2768_failures_preserve_known_runs() {
     ];
     for point in ["A", "B", "C", "list", "compare"] {
         for (failure, kind) in failures.iter().zip(kinds) {
-            i2768_failure_case(point, failure, kind).await;
+            assert_failure_keeps_known_runs(point, failure, kind).await;
         }
     }
     // Even all old proofs cannot finish through a failed closing list.
-    i2768_failed_closing_list().await;
+    assert_failed_closing_list_delays_finish().await;
 }
