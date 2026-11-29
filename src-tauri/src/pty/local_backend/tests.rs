@@ -28,7 +28,7 @@ mod adapter_spawn_sync;
 /// T6: `GitWatcher::new` (test-only; production uses `with_state` with the
 /// same `E: GitEvents` bound) accepts the native `AppHandle` as its `GitEvents`
 /// implementation.
-mod issue_2683_search_path_order;
+mod env_search_path_order_and_git_watcher_new;
 /// T17: the local backend marks the launch witness only once a child
 /// exists, so a `spawn_command` failure stays restorable.
 mod launch_witness;
