@@ -181,6 +181,15 @@ fn apply_append_body_strips_trailing_whitespace_from_text() {
     assert_eq!(p.body, "hello\n");
 }
 
+#[test]
+fn apply_append_body_preserves_internal_newlines_in_text_input() {
+    let text = "line1\nline2\n\nline4";
+    let empty = apply_append_body(&parse_task(""), text);
+    assert_eq!(empty.body, "line1\nline2\n\nline4\n");
+    let existing = apply_append_body(&parse_task("old\n"), text);
+    assert_eq!(existing.body, "old\n\nline1\nline2\n\nline4\n");
+}
+
 // ── U19-U22: LockGuard + atomic publish ─────────────────────────────
 
 #[test]

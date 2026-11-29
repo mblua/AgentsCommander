@@ -206,7 +206,7 @@ fn append_body_rejects_non_coordinator_with_uuid_token() {
 // Note: the substantive I19 guarantee ("--text preserves internal
 // newlines after a successful append") is covered at the apply layer by
 // the test in `task_ops::tests` named
-// `apply_append_body_preserves_internal_body_line_endings_and_documents_trailing_loss`.
+// `apply_append_body_preserves_internal_newlines_in_text_input`.
 // Reaching the apply layer through `execute` would require stubbing
 // team-config so the coordinator gate passes — the apply-layer test
 // gives the same byte-level guarantee at much lower cost.
