@@ -875,7 +875,7 @@ describe("ProjectPanel replica context menu — gray/red", () => {
         "Open Matrix folder",
         "Add to Group",
         "Edit TASK title",
-        "Clear task title",
+        "Clear task title", "Unleash",
       ]);
     });
 
