@@ -2639,10 +2639,10 @@ const ProjectPanel: Component = () => {
           void projectStore.removeProject(proj.path);
         };
 
-        const handleArchiveProject = async () => {
+        const runProjectAction = async (action: (path: string) => Promise<void>) => {
           setShowCtxMenu(false);
           try {
-            await projectStore.archiveProject(proj.path);
+            await action(proj.path);
           } catch (error) {
             toastStore.error(typeof error === "string" ? error : String(error));
           }
@@ -3278,22 +3278,19 @@ const ProjectPanel: Component = () => {
                   style={{ left: `${ctxMenuPos().x}px`, top: `${ctxMenuPos().y}px` }}
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <button
+                  <button class="session-context-option"
                     data-ac-testid={`project.action.newAgent.${projectAutomationId()}.projectMenu`}
-                    class="session-context-option"
                     onClick={() => { setShowCtxMenu(false); setNewAgentTarget({ projectPath: proj.path }); }}
                   >
                     New Agent
                   </button>
-                  <button
+                  <button class="session-context-option"
                     data-ac-testid={`project.action.newTeam.${projectAutomationId()}.projectMenu`}
-                    class="session-context-option"
                     onClick={() => { setShowCtxMenu(false); setNewTeamTarget({ projectPath: proj.path }); }}
                   >
                     New Team
                   </button>
-                  <button
-                    class="session-context-option"
+                  <button class="session-context-option"
                     data-ac-testid={`project.action.newRoom.${projectAutomationId()}.projectMenu`}
                     classList={{ "context-option-disabled": !hasTeams() }}
                     disabled={!hasTeams()}
@@ -3305,8 +3302,7 @@ const ProjectPanel: Component = () => {
                   >
                     New Room
                   </button>
-                  <button
-                    class="session-context-option"
+                  <button class="session-context-option"
                     classList={{ "context-option-disabled": !hasLoopTargets() }}
                     disabled={!hasLoopTargets()}
                     onClick={() => {
@@ -3319,17 +3315,21 @@ const ProjectPanel: Component = () => {
                     New Loop
                   </button>
                   <div class="context-separator" />
-                  <button
-                    class="session-context-option"
-                    onClick={() => void handleArchiveProject()}
+                  <button class="session-context-option"
+                    onClick={() => void runProjectAction(WindowAPI.openInExplorer)}
+                    data-ac-testid={`project.action.openFolder.${projectAutomationId()}`}
+                  >
+                    Open Project Folder
+                  </button>
+                  <button class="session-context-option"
+                    onClick={() => void runProjectAction(projectStore.archiveProject)}
                     data-ac-testid={`project.action.archive.${projectAutomationId()}`}
                   >
                     Archive Project
                   </button>
                   <div class="context-separator" />
-                  <button
+                  <button class="session-context-option context-option-danger"
                     data-ac-testid={`project.action.remove.${projectAutomationId()}`}
-                    class="session-context-option context-option-danger"
                     onClick={handleRemoveProject}
                   >
                     Remove Project
