@@ -1,21 +1,18 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// `language.ts` imports these on the desktop path; jsdom runs the browser path.
-vi.mock("@tauri-apps/api/event", () => ({
-  emit: vi.fn(() => Promise.resolve()),
-  listen: vi.fn(() => Promise.resolve(() => {})),
-}));
-vi.mock("@tauri-apps/api/webviewWindow", () => ({
-  getCurrentWebviewWindow: () => ({ label: "sidebar" }),
-}));
+// Node 25+ has its own empty `localStorage`; use jsdom's, as ipc-blackbox.test.ts does.
+const jsdomWindow = (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window;
+vi.stubGlobal("localStorage", jsdomWindow.localStorage);
 
-// Node 25+ defines its own `globalThis.localStorage`, which is `undefined`
-// without `--localstorage-file`; point it at jsdom's Storage explicitly.
-vi.stubGlobal(
-  "localStorage",
-  (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window.localStorage,
-);
+// Both Tauri modules: jsdom takes the browser path of `language.ts`.
+vi.mock("@tauri-apps/api/webviewWindow", () => ({
+  getCurrentWebviewWindow: () => ({ label: "main" }),
+}));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async () => () => {}),
+  emit: vi.fn(async () => {}),
+}));
 
 vi.mock("../../shared/ipc", () => ({
   SettingsAPI: { get: vi.fn(), update: vi.fn() },
