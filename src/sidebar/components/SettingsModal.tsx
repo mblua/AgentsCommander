@@ -108,7 +108,7 @@ import {
 
 type ProfileCellEnvRow = { key: string; value: string };
 
-const DEFAULT_ROOM_NUMBER_MASK = "#";
+const DEFAULT_ROOM_NUMBER_MASK = "##";
 const ROOM_NUMBER_MASK_MAX_WIDTH = 9;
 
 const AC_PLACEHOLDER_HELP = [

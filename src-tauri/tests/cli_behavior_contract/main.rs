@@ -126,6 +126,8 @@ fn assert_success_json_object(stdout: &str) -> Value {
 fn write_settings(config_dir: &Path, project_parent: &Path) {
     std::fs::create_dir_all(config_dir).expect("create config dir");
     let settings = serde_json::json!({
+        // #5338: these tests assert room-1-* names, so pin the one-digit mask.
+        "roomNumberMask": "#",
         "defaultShell": "powershell.exe",
         "defaultShellArgs": [],
         "agents": [],
