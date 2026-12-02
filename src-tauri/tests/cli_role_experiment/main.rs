@@ -79,6 +79,8 @@ fn write_settings(config_dir: &Path, project_parent: &Path) {
         "defaultShell": "powershell.exe",
         "defaultShellArgs": [],
         "agents": [],
+        // #5338: these tests assert room-1-* names, so pin the one-digit mask.
+        "roomNumberMask": "#",
         "projectPaths": [project_parent.to_string_lossy().to_string()]
     });
     std::fs::write(

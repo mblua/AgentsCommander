@@ -260,11 +260,11 @@ fn unpadded_existing_room_does_not_collide_with_a_padded_new_one() {
 #[test]
 fn invalid_or_missing_mask_falls_back_to_the_default_width() {
     let default_width = crate::config::settings::default_room_number_mask().len();
-    assert_eq!(default_width, 1);
+    assert_eq!(default_width, 2);
     for mask in ["", " ##", "##1", "2", "#-#", "##########"] {
         let width = pad_width_for_mask(mask);
         assert_eq!(width, default_width, "mask {mask:?}");
-        assert_eq!(room_dir_name(1, "team", width), "room-1-team");
+        assert_eq!(room_dir_name(1, "team", width), "room-01-team");
     }
 }
 

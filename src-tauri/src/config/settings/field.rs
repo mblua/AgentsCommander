@@ -286,7 +286,7 @@ pub(crate) fn default_sidebar_compact_hotkey() -> String {
 }
 
 pub(crate) fn default_room_number_mask() -> String {
-    "#".to_string()
+    "##".to_string()
 }
 
 /// Resolve the effective auto-self-clear flag for an agent.
