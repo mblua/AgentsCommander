@@ -405,6 +405,46 @@ pub fn is_coordinator_of(sender: &str, target: &str, teams: &[DiscoveredTeam]) -
         .any(|team| is_coordinator(sender, team) && is_in_team(target, team))
 }
 
+const ROOT_CLOSE_RULE: &str =
+    "authorization denied: the Root Agent can close only room agents in registered projects";
+const ORCHESTRATOR_CLOSE_RULE: &str = concat!(
+    "authorization denied: only an orchestrator can close subagents ",
+    "of its own team in its own room",
+);
+
+/// Role rule for close-session. `teams` must come only from the target's project directory.
+pub(super) fn check_close_session_role(
+    sender: &str,
+    target: &str,
+    teams: &[DiscoveredTeam],
+) -> Result<(), &'static str> {
+    let (target_project, target_local) = split_project_prefix(target);
+    let is_room_target = target_project.is_some() && is_valid_wg_local_shape(target_local);
+    if sender == crate::config::root_agent::ROOT_AGENT_SENDER {
+        return if is_room_target {
+            Ok(())
+        } else {
+            Err(ROOT_CLOSE_RULE)
+        };
+    }
+    let (sender_project, sender_local) = split_project_prefix(sender);
+    let same_room = is_room_target
+        && sender_project == target_project
+        && is_valid_wg_local_shape(sender_local)
+        && sender_local.split('/').next() == target_local.split('/').next();
+    let allowed = same_room
+        && teams.iter().any(|team| {
+            is_coordinator(sender, team)
+                && is_in_team(target, team)
+                && !is_coordinator(target, team)
+        });
+    if allowed {
+        Ok(())
+    } else {
+        Err(ORCHESTRATOR_CLOSE_RULE)
+    }
+}
+
 /// Check if an agent is a coordinator of ANY discovered team.
 pub fn is_any_coordinator(agent_name: &str, teams: &[DiscoveredTeam]) -> bool {
     teams.iter().any(|t| is_coordinator(agent_name, t))

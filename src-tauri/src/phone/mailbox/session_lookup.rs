@@ -355,7 +355,8 @@ impl MailboxPoller {
         restore_in_progress_result
     }
 
-    /// Handle close-session action: validate coordinator auth, find target sessions, destroy them.
+    /// Handle close-session action: check close-session authority, then find and destroy
+    /// target sessions.
     ///
     /// NEW ACTION HANDLERS: resolve user-supplied target fields via
     /// `config::teams::resolve_agent_target` BEFORE privileged operations.
@@ -398,7 +399,8 @@ impl MailboxPoller {
             };
         let target = resolved_target.as_str();
 
-        // Re-check master token for coordinator auth bypass (independent of routing bypass above)
+        // Re-check master token for the close-session authority bypass
+        // (independent of routing bypass above)
         let is_master = if let Some(ref token_str) = msg.token {
             let master = app.master_required();
             accepts_close_session_token(master, token_str)
@@ -406,20 +408,8 @@ impl MailboxPoller {
             false
         };
 
-        if !is_master {
-            let discovered = teams::discover_teams();
-            if !teams::is_coordinator_of(&msg.from, target, &discovered) {
-                return self
-                    .reject_message(
-                        path,
-                        msg,
-                        &format!(
-                            "Not authorized: '{}' is not an orchestrator of '{}' team",
-                            msg.from, target
-                        ),
-                    )
-                    .await;
-            }
+        if !is_master && let Err(reason) = authorize_close_request(app, msg, target).await {
+            return self.reject_message(path, msg, &reason).await;
         }
 
         // Find all sessions for the target agent.
@@ -446,6 +436,11 @@ impl MailboxPoller {
                     .wait_for_restored_close_targets(app, target, restore_flag, &mut session_ids)
                     .await;
             }
+        }
+
+        // Sessions restored during the wait were not visible to the first check.
+        if !is_master && let Err(reason) = authorize_close_request(app, msg, target).await {
+            return self.reject_message(path, msg, &reason).await;
         }
 
         let force = msg.force.unwrap_or(false);
@@ -494,6 +489,22 @@ fn accepts_close_session_token(master: &MasterToken, token_str: &str) -> bool {
         let settings = crate::config::settings::load_settings();
         settings.root_token.as_deref() == Some(token_str)
     }
+}
+
+/// Rejects tokenless requests. Authentication has already rejected a supplied token that is
+/// neither root authority nor the live session token of `msg.from`.
+async fn authorize_close_request<S: MailboxHost>(
+    app: &S,
+    msg: &OutboxMessage,
+    target: &str,
+) -> Result<(), String> {
+    if msg.token.is_none() {
+        return Err("close-session requires a session token".to_string());
+    }
+    let project_paths = app.pty_settings().read().await.project_paths.clone();
+    let sessions = app.pty_sessions().read().await.list_sessions().await;
+    let cwds: Vec<String> = sessions.into_iter().map(|s| s.working_directory).collect();
+    teams::authorize_close_session(&msg.from, target, &project_paths, &cwds)
 }
 
 async fn resolve_close_session_target(
