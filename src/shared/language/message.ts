@@ -1,10 +1,14 @@
 import type { Message, Translations } from "./catalog";
 import { statusBar as enStatusBar } from "./en/statusBar";
 import { statusBar as esStatusBar } from "./es/statusBar";
+import { welcome as enWelcome } from "./en/welcome";
+import { welcome as esWelcome } from "./es/welcome";
 
-export const ENGLISH = enStatusBar;
+export const ENGLISH = { ...enStatusBar, ...enWelcome };
 export type MessageKey = keyof typeof ENGLISH;
-export const TRANSLATIONS = { es: esStatusBar } satisfies Record<string, Translations<MessageKey>>;
+export const TRANSLATIONS = {
+  es: { ...esStatusBar, ...esWelcome },
+} satisfies Record<string, Translations<MessageKey>>;
 export type LanguageCode = "en" | keyof typeof TRANSLATIONS;
 export type MessageValues = Readonly<Record<string, string | number>>;
 

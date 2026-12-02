@@ -10,6 +10,10 @@ import {
   type MessageKey,
   type MessageValues,
 } from "./message";
+import { statusBar as enStatusBar } from "./en/statusBar";
+import { welcome as enWelcome } from "./en/welcome";
+import { statusBar as esStatusBar } from "./es/statusBar";
+import { welcome as esWelcome } from "./es/welcome";
 
 type Catalog = Readonly<Record<string, Message>>;
 
@@ -271,14 +275,174 @@ const EXACT: Expected[] = [
     { count: 2 },
     "Release held messages and resume delivery (2 held)",
     "Liberar los mensajes retenidos y reanudar la entrega (2 retenidos)",
+  ],  ["welcome.title", {}, "Welcome", "Te damos la bienvenida"],
+  [
+    "welcome.intro",
+    {},
+    "Welcome to AgentsCommander! Let's set up your first Coding Agent.",
+    "¡Te damos la bienvenida a AgentsCommander! Configuremos tu primer agente de " +
+      "programación.",
   ],
+  [
+    "welcome.dialogLabel",
+    {},
+    "Set up your first Coding Agent",
+    "Configura tu primer agente de programación",
+  ],
+  ["welcome.loadingCatalog", {}, "Loading catalog…", "Cargando catálogo…"],
+  ["welcome.sourceChanged", {}, "Catalog source changed", "Cambió el origen del catálogo"],
+  ["welcome.catalogUnavailable", {}, "Catalog unavailable", "Catálogo no disponible"],
+  ["welcome.reloadCatalog", {}, "Reload catalog", "Recargar catálogo"],
+  [
+    "welcome.catalogEmpty",
+    {},
+    "No catalog agents available",
+    "No hay agentes disponibles en el catálogo",
+  ],
+  ["welcome.customAgent", {}, "Custom Agent", "Agente personalizado"],
+  [
+    "welcome.customDescription",
+    {},
+    "Configure your own Coding Agent",
+    "Configura tu propio agente de programación",
+  ],
+  ["welcome.vendor", {vendor: "OpenAI"}, "by OpenAI", "de OpenAI"],
+  ["welcome.installed", {}, "Installed", "Instalado"],
+  ["welcome.notInstalled", {}, "Not installed", "No instalado"],
+  ["welcome.notNeeded", {}, "Not needed", "No hace falta"],
+  ["welcome.supportLow", {}, "AC Support: Experimental", "Soporte de AC: Experimental"],
+  ["welcome.supportMedium", {}, "AC Support: Beta", "Soporte de AC: Beta"],
+  ["welcome.supportHigh", {}, "AC Support: Stable", "Soporte de AC: Estable"],
+  [
+    "welcome.supportHelpLow",
+    {},
+    "Support for this Coding Agent in AgentsCommander is still experimental. If something " +
+      "does not work well here (blocking menus, etc.), please report it to the " +
+      "AgentsCommander project. Thank you!",
+    "La compatibilidad de AgentsCommander con este agente de programación aún es " +
+      "experimental. Si algo no funciona bien aquí (menús que bloquean, etc.), infórmalo al " +
+      "proyecto AgentsCommander. ¡Gracias!",
+  ],
+  [
+    "welcome.supportHelpMedium",
+    {},
+    "Support for this Coding Agent in AgentsCommander is in beta. Most things should " +
+      "work; please report any issue you find to the AgentsCommander project. Thank you!",
+    "La compatibilidad de AgentsCommander con este agente de programación está en beta. " +
+      "Casi todo debería funcionar; informa cualquier problema que encuentres al proyecto " +
+      "AgentsCommander. ¡Gracias!",
+  ],
+  [
+    "welcome.supportHelpHigh",
+    {},
+    "This Coding Agent is well supported in AgentsCommander. If you still run into an " +
+      "issue, please report it to the AgentsCommander project. Thank you!",
+    "AgentsCommander ofrece buena compatibilidad con este agente de programación. Si aun " +
+      "así tienes un problema, infórmalo al proyecto AgentsCommander. ¡Gracias!",
+  ],
+  [
+    "welcome.selectAgent",
+    {agent: "Codex", status: "Ready"},
+    "Select Codex, Ready",
+    "Seleccionar Codex, Ready",
+  ],
+  [
+    "welcome.selectAgentSupport",
+    {agent: "Codex", status: "Ready", support: "Tested"},
+    "Select Codex, Ready, Tested",
+    "Seleccionar Codex, Ready, Tested",
+  ],
+  ["welcome.copy", {}, "Copy", "Copiar"],
+  [
+    "welcome.copyCommand",
+    {agent: "Codex"},
+    "Copy the install command for Codex",
+    "Copiar el comando de instalación de Codex",
+  ],
+  ["welcome.commandCopied", {}, "Command copied", "Comando copiado"],
+  ["welcome.install", {}, "Install", "Instalar"],
+  ["welcome.installing", {}, "Installing...", "Instalando..."],
+  ["welcome.installAgent", {agent: "Codex"}, "Install Codex", "Instalar Codex"],
+  [
+    "welcome.installUnavailable",
+    {},
+    "Install is unavailable; see the app log.",
+    "No se puede instalar; consulta el registro de la app.",
+  ],
+  ["welcome.installFailed", {}, "Install failed.", "Falló la instalación."],
+  [
+    "welcome.installFailedLog",
+    {},
+    "Install failed; see the app log.",
+    "Falló la instalación; consulta el registro de la app.",
+  ],
+  ["welcome.showOutput", {}, "Show output", "Mostrar salida"],
+  ["welcome.hideOutput", {}, "Hide output", "Ocultar salida"],
+  [
+    "welcome.showAgentOutput",
+    {agent: "Codex"},
+    "Show the install output for Codex",
+    "Mostrar la salida de la instalación de Codex",
+  ],
+  [
+    "welcome.hideAgentOutput",
+    {agent: "Codex"},
+    "Hide the install output for Codex",
+    "Ocultar la salida de la instalación de Codex",
+  ],
+  [
+    "welcome.agentOutput",
+    {agent: "Codex"},
+    "Install output for Codex",
+    "Salida de la instalación de Codex",
+  ],
+  ["welcome.agentName", {}, "Agent name", "Nombre del agente"],
+  ["welcome.agentPlaceholder", {}, "My Agent", "Mi agente"],
+  ["welcome.command", {}, "Command", "Comando"],
+  ["welcome.cancel", {}, "Cancel", "Cancelar"],
+  ["welcome.setUp", {}, "Set up Coding Agent", "Configurar agente de programación"],
+  ["welcome.settingUp", {}, "Setting up...", "Configurando..."],
+  ["welcome.configured", {}, " configured!", ": ¡configuración lista!"],
+  [
+    "welcome.moreLater",
+    {},
+    "You can add more Coding Agents later in Settings.",
+    "Puedes agregar más agentes de programación después en Settings.",
+  ],
+  ["welcome.getStarted", {}, "Get started", "Comenzar"],
+  [
+    "welcome.languageHelp",
+    {},
+    "Applies immediately to this app or browser only, even if you cancel. During Preview, " +
+      "only the terminal status bar and this dialog are translated. You can change this " +
+      "later in Settings.",
+    "Se aplica de inmediato solo en esta app o navegador, aunque canceles. Durante la " +
+      "vista previa, solo se traducen la barra de estado de la terminal y este cuadro de " +
+      "diálogo. Puedes cambiarlo después en Settings.",
+  ],
+  [
+    "welcome.languageError",
+    {},
+    "Could not save the language. The previous language is still active.",
+    "No se pudo guardar el idioma. El idioma anterior sigue activo.",
+  ],
+
 ];
 
 describe("messages", () => {
-  it("covers exactly the 11 messages", () => {
+  it("covers exactly the 58 messages", () => {
     const keys = [...new Set(EXACT.map(([key]) => key))];
-    expect(keys).toHaveLength(11);
+    expect(keys).toHaveLength(58);
     expect(keys.sort()).toEqual(Object.keys(ENGLISH).sort());
+  });
+
+  it("combines the catalogs without a duplicate key", () => {
+    expect(Object.keys(ENGLISH)).toHaveLength(
+      Object.keys(enStatusBar).length + Object.keys(enWelcome).length,
+    );
+    expect(Object.keys(TRANSLATIONS.es)).toHaveLength(
+      Object.keys(esStatusBar).length + Object.keys(esWelcome).length,
+    );
   });
 
   it.each(EXACT)("%s %o has the exact text in both languages", (key, values, en, es) => {
