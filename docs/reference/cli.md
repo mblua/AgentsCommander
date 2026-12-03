@@ -798,13 +798,13 @@ Manually minted privileged scopes (`pty-input`, `terminal-snapshot`) never gain 
 
 ## `close-session`
 
-Close all sessions for a target agent. Orchestrator-only.
+Close all sessions for a target agent. Available to the Root Agent and room orchestrators.
 
 ```bash
 agentscommander close-session \
-  --token "$AGENTSCOMMANDER_TOKEN" \
-  --root  "$AGENTSCOMMANDER_ROOT" \
-  --to    "<target-agent-name>"
+  --token  "$AGENTSCOMMANDER_TOKEN" \
+  --root   "$AGENTSCOMMANDER_ROOT" \
+  --target "<project>:<room>/<agent>"
 ```
 
 Default behaviour: graceful shutdown — AC injects the coding agent's exit command (`/exit` for Claude Code, etc.) and waits up to `--timeout` seconds for clean exit, then force-kills.
@@ -812,8 +812,8 @@ Default behaviour: graceful shutdown — AC injects the coding agent's exit comm
 | Flag | Required | Description |
 |---|---|---|
 | `--token` | Yes | Session token. |
-| `--root` | Yes | Orchestrator's root directory. |
-| `--to` | Yes | Target agent name. |
+| `--root` | Yes | Caller's agent root directory. |
+| `--target` | Yes | Target room agent, as `<project>:<room>/<agent>`. See "Finding the target name" below. |
 | `--timeout` | No | Seconds to wait for graceful exit before force-kill, per session (default 30). The CLI waits this plus 60 seconds for the daemon's response; the timeout does not cancel the operation. |
 
 Exit codes:
@@ -822,7 +822,17 @@ Exit codes:
 - `1` — auth, IO, or rejection failure.
 - `2` — outcome unknown (no response within `--timeout` + 60 seconds; the close keeps running server-side).
 
-Only orchestrators of the target's team can close. The master/root token bypasses the check.
+**Who can close sessions:**
+
+- The Root Agent can close any subagent or orchestrator in a room of a registered project, but not itself. It must use its own live session token.
+- An orchestrator can close only subagents of its own team in its own room. It cannot close itself, another orchestrator, or an agent in another room, team or project.
+- Other agents cannot close sessions.
+- If more than one known project has the target's project name, the request is rejected as ambiguous and no session is closed. Known projects are the registered projects the app has loaded, the projects directly inside them, and the projects of room agents in sessions the app lists, including exited sessions. Archived projects and registrations the app could not load count only through such a session. If the project folder of such a session can no longer be found, the request is also rejected. These rules apply to the Root Agent and orchestrators, even for closes that would otherwise be allowed.
+- The master/root token bypasses these checks.
+
+Temporary Rooms and agents outside a room are not valid targets. The daemon checks these rules even if a request does not come from the CLI. Requests without a token are rejected. If only a listed session shows the duplicate name, the CLI sends the request and prints the daemon's rejection.
+
+**Finding the target name:** `--target` takes `<project>:<room>/<agent>`: the project folder name, the room folder under the project's `.ac` folder, and the agent name without `__agent_`. `list-peers-lean --snapshot-targets` lists every room orchestrator and member of registered projects for the Root Agent, and the subagents of its own room for an orchestrator; use each entry's `name`. That list grants no authority, skips agents that fail identity checks, and fails if two projects it scans (registered projects and the projects directly inside them) share a name, or one folder is found twice; then write the name yourself. For the Root Agent, the default `list-peers-lean` shows orchestrators and Temporary Rooms, not subagents. Temporary Rooms are not valid targets.
 
 ---
 
