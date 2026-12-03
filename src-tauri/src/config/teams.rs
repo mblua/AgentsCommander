@@ -37,7 +37,6 @@ pub(crate) use discovery::{
 pub use membership::can_communicate;
 pub use membership::is_any_coordinator;
 pub use membership::is_coordinator_for_cwd;
-pub use membership::is_coordinator_of;
 pub use membership::is_in_team;
 pub use membership::resolve_agent_target;
 #[cfg(test)]

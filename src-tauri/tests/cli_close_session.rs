@@ -936,3 +936,58 @@ stderr: {stderr}"
             may reach stdout); got: {stdout}"
     );
 }
+
+// #5335 P02: a session token runs the CLI authority check; allowed closes reach the daemon.
+#[test]
+fn session_authority_reaches_daemon_and_returns_normally() {
+    let tmp = Tmp::new("close-authority");
+    let mut fix = build_fixture(tmp.path(), "lead");
+    let ac = tmp.path().join("proj").join(".ac");
+    let team = ac.join("_team_test");
+    for dir in [&team, &ac.join("_agent_lead"), &ac.join("_agent_worker")] {
+        std::fs::create_dir_all(dir).expect("create team fixture dir");
+    }
+    std::fs::create_dir_all(ac.join("wg-1-test").join("__agent_worker")).expect("worker replica");
+    std::fs::write(
+        team.join("config.json"),
+        r#"{"agents":["_agent_lead","_agent_worker"],"coordinator":"_agent_lead","repos":[]}"#,
+    )
+    .expect("write team config");
+    let root_agent = config_dir_for_bin(&fix.bin).join("ac-root-agent");
+    std::fs::create_dir_all(&root_agent).expect("create Root dir");
+    fix.master = "6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7".to_string();
+    let stem = fix.bin.file_stem().unwrap().to_string_lossy().to_string();
+    let cases = [
+        (
+            fix.agent_root.clone(),
+            "proj:wg-1-test/worker",
+            "proj:wg-1-test/lead",
+        ),
+        (
+            root_agent,
+            "proj:wg-1-test/lead",
+            "agentscommander://root-agent",
+        ),
+    ];
+    for (root, target, from) in cases {
+        fix.agent_root = root;
+        let response = close_response("closed", 1, &["s-1"], target);
+        let (code, stdout, stderr, sim_out, sim_err) =
+            run_close_session_with_simulator(tmp.path(), &fix, response.clone(), target, "5");
+        assert_eq!(
+            code,
+            Some(0),
+            "{from}: stdout: {stdout}\nstderr: {stderr}\nsim: {sim_out} {sim_err}"
+        );
+        assert!(stdout.starts_with(&response), "{from}: got stdout {stdout}");
+        let delivered = fix.agent_root.join(format!(".{stem}/outbox/delivered"));
+        let files: Vec<_> = std::fs::read_dir(&delivered)
+            .expect("delivered dir")
+            .flatten()
+            .collect();
+        assert_eq!(files.len(), 1, "{from}: one delivered message");
+        let body = std::fs::read_to_string(files[0].path()).expect("read delivered");
+        let msg: serde_json::Value = serde_json::from_str(&body).expect("delivered JSON");
+        assert_eq!(msg["from"], from, "{from}: delivered message sender");
+    }
+}

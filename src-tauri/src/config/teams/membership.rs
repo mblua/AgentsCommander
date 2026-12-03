@@ -313,9 +313,9 @@ pub(super) fn is_coordinator(agent_name: &str, team: &DiscoveredTeam) -> bool {
             return true;
         }
         // WG-aware: if agent is a WG replica of this team's coordinator, match by suffix.
-        // Cross-WG authority within the same team is allowed (wg-2/tech-lead can manage
-        // agents in teams originally defined with wg-1/tech-lead as coordinator). Cross-
-        // project authority is NOT allowed — the project guard below enforces this.
+        // This recognizes the team's orchestrator in any room; callers such as
+        // `authorize_close_session` apply any room limit. Cross-project matches are NOT
+        // allowed — the project guard below enforces this.
         if let Some(wg_team) = extract_wg_team(agent_name) {
             let (agent_project, _) = split_project_prefix(agent_name);
             let Some(agent_project) = agent_project else {
@@ -396,13 +396,6 @@ pub(super) fn is_coordinator(agent_name: &str, team: &DiscoveredTeam) -> bool {
         }
     }
     false
-}
-
-/// Check if sender is a coordinator of any team that contains target as a member.
-pub fn is_coordinator_of(sender: &str, target: &str, teams: &[DiscoveredTeam]) -> bool {
-    teams
-        .iter()
-        .any(|team| is_coordinator(sender, team) && is_in_team(target, team))
 }
 
 const ROOT_CLOSE_RULE: &str =
