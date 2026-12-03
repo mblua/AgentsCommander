@@ -341,7 +341,7 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - petgraph 0.8.3 — MIT OR Apache-2.0 — texts: T4, T93
 - phf 0.13.1 — MIT — texts: T273
 - phf_shared 0.13.1 — MIT — texts: T273
-- pin-project-lite 0.2.17 — Apache-2.0 OR MIT — texts: T16, T3
+- pin-project-lite 0.2.19 — Apache-2.0 OR MIT — texts: T16, T3
 - piper 0.2.5 — MIT OR Apache-2.0 — texts: T4, T3
 - pipewire 0.9.2 — MIT — texts: T179
 - pipewire-sys 0.9.2 — MIT — texts: T179
