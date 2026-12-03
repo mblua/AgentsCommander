@@ -1,7 +1,7 @@
 use super::{
     assert_no_stdout_on_error, assert_success_json_array, assert_success_json_object,
-    config_dir_for_bin, copy_binary_as, copy_binary_into, create_send_fixture, run, Tmp,
-    LEAK_PROBE_TOKEN, VALID_TOKEN,
+    config_dir_for_bin, copy_binary_as, copy_binary_into, create_send_fixture, run, write_settings,
+    Tmp, LEAK_PROBE_TOKEN, VALID_TOKEN,
 };
 use std::path::Path;
 
@@ -875,4 +875,125 @@ fn list_sessions_stdout_matches_pin_bytes() {
     let exited: Vec<_> = rows(2).iter().map(|row| row["id"].clone()).collect();
     assert_eq!(exited, [all[4]["id"].clone(), all[7]["id"].clone()]);
     assert!(rows(4).is_empty());
+}
+
+const ORCHESTRATOR_CLOSE_RULE: &str = concat!(
+    "authorization denied: only an orchestrator can close subagents ",
+    "of its own team in its own room",
+);
+const ROOT_CLOSE_RULE: &str =
+    "authorization denied: the Root Agent can close only room agents in registered projects";
+
+// #5335 P02: CLI denials exit 1 before writing any outbox message.
+#[test]
+fn close_session_authority_denials_write_no_message() {
+    let tmp = Tmp::new("close-authority-denials");
+    let bin = copy_binary_into(tmp.path());
+    let config = config_dir_for_bin(&bin);
+    write_settings(&config, tmp.path());
+    let build = |project: &str, team: &str, room: &str, agents: &[&str]| {
+        let ac = tmp.path().join(project).join(".ac");
+        for agent in agents {
+            std::fs::create_dir_all(ac.join(room).join(format!("__agent_{agent}"))).unwrap();
+            std::fs::create_dir_all(ac.join(format!("_agent_{agent}"))).unwrap();
+        }
+        let agents: Vec<_> = agents.iter().map(|a| format!("_agent_{a}")).collect();
+        let team_config = serde_json::json!({"agents": agents, "coordinator": "_agent_lead"});
+        std::fs::create_dir_all(ac.join(format!("_team_{team}"))).unwrap();
+        let config_path = ac.join(format!("_team_{team}/config.json"));
+        std::fs::write(config_path, team_config.to_string()).unwrap();
+    };
+    // The last `proj`/`dev` call writes the team config with all three agents.
+    build("proj", "dev", "wg-2-dev", &["lead", "worker"]);
+    build("proj", "dev", "wg-1-dev", &["lead", "worker", "worker2"]);
+    build("proj", "other", "wg-1-other", &["worker"]);
+    build("proj-b", "dev", "wg-1-dev", &["worker"]);
+    let root = config.join("ac-root-agent");
+    std::fs::create_dir_all(&root).unwrap();
+    let replica = |agent: &str| tmp.path().join("proj/.ac/wg-1-dev").join(agent);
+    let (lead, worker) = (replica("__agent_lead"), replica("__agent_worker"));
+    let root_name = config.file_name().unwrap().to_string_lossy() + "/ac-root-agent";
+    let alias = "agentscommander://root-agent";
+    let cases = [
+        (&lead, "proj:wg-1-dev/lead", ORCHESTRATOR_CLOSE_RULE),
+        (&lead, "proj:wg-2-dev/worker", ORCHESTRATOR_CLOSE_RULE),
+        (&lead, "proj:wg-2-dev/lead", ORCHESTRATOR_CLOSE_RULE),
+        (&lead, "proj:wg-1-other/worker", ORCHESTRATOR_CLOSE_RULE),
+        (&lead, "proj-b:wg-1-dev/worker", ORCHESTRATOR_CLOSE_RULE),
+        (&lead, alias, ORCHESTRATOR_CLOSE_RULE),
+        (&worker, "proj:wg-1-dev/worker2", ORCHESTRATOR_CLOSE_RULE),
+        (&root, alias, ROOT_CLOSE_RULE),
+        (&root, &*root_name, ROOT_CLOSE_RULE),
+    ];
+    let stem = bin.file_stem().unwrap().to_string_lossy().to_string();
+    for (sender, target, rule) in cases {
+        let sender_root = sender.to_string_lossy().into_owned();
+        let base = ["close-session", "--token", VALID_TOKEN, "--timeout", "0"];
+        let argv = [&base[..], &["--root", &sender_root, "--target", target]].concat();
+        let (code, stdout, stderr) = run(&bin, &argv);
+        let context = format!("{target}: stdout: {stdout}\nstderr: {stderr}");
+        assert_eq!(code, Some(1), "{context}");
+        assert_no_stdout_on_error(&stdout);
+        assert!(stderr.contains(rule), "expected {rule}; {context}");
+        let outbox = sender.join(format!(".{stem}")).join("outbox");
+        let files: Vec<_> = std::fs::read_dir(&outbox)
+            .map(|rd| rd.flatten().map(|e| e.path()).collect())
+            .unwrap_or_default();
+        assert!(files.is_empty(), "{target}: outbox files {files:?}");
+    }
+}
+
+/// The new AUTHORIZATION and DISCOVERY paragraphs; each sentence is checked on its own.
+const CLOSE_SESSION_HELP: [&str; 2] = [
+    "AUTHORIZATION: The Root Agent can close any subagent or orchestrator in a room of a \
+     registered project, but not itself. An orchestrator can close only subagents of its own \
+     team in its own room. Other agents cannot close sessions. If more than one known project \
+     has the target's project name, the request is rejected and no session is closed. Known \
+     projects are the registered projects the app has loaded, their immediate child projects, \
+     and the projects of room agents in sessions the app lists, including exited sessions. The \
+     request is also rejected if the project of such a session cannot be found. The \
+     master/root token bypasses these checks.",
+    "DISCOVERY: --target takes `<project>:<room>/<agent>`: the project folder name, the room \
+     folder under the project's `.ac` folder, and the agent name without `__agent_`. \
+     `list-peers-lean --snapshot-targets` lists every room orchestrator and member of \
+     registered projects for the Root Agent, and the subagents of its own room for an \
+     orchestrator; use each entry's `name`. That list grants no authority, skips agents that \
+     fail identity checks, and fails if two projects it scans (registered projects and the \
+     projects directly inside them) share a name, or one folder is found twice; then write \
+     the name yourself. For the Root Agent, the default `list-peers-lean` shows orchestrators \
+     and Temporary Rooms, not subagents. Temporary Rooms are not valid targets.",
+];
+
+#[test]
+fn close_session_help_states_authority() {
+    let bin = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    let help = |args: &[&str]| {
+        let (code, stdout, stderr) = run(bin, args);
+        assert_eq!(code, Some(0), "{args:?}: {stderr}");
+        stdout.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let text = help(&["close-session", "--help"]);
+    for stale in [
+        "shows orchestrators only",
+        "Use `list-peers-lean` to discover valid names",
+        "Use `list-peers-lean` to get valid agent names",
+        "Only orchestrators of the target agent's team can close sessions",
+    ] {
+        assert!(!text.contains(stale), "stale help {stale:?} in:\n{text}");
+    }
+    for sentence in CLOSE_SESSION_HELP.join(" ").split_inclusive(". ") {
+        let sentence = sentence.trim();
+        assert!(text.contains(sentence), "missing {sentence:?} in:\n{text}");
+    }
+    assert!(text.contains("--target"), "{text}");
+    let is_to = |w: &str| w.trim_matches(|c: char| c.is_ascii_punctuation() && c != '-') == "--to";
+    let names_to = text.split_whitespace().any(is_to);
+    assert!(!names_to, "close-session help must not name --to: {text}");
+    let summary = "Close all sessions for a target agent";
+    for page in [help(&["--help"]), text] {
+        let new = format!("{summary} (Root Agent or room orchestrator; see AUTHORIZATION)");
+        assert!(page.contains(&new), "{page}");
+        let old = format!("{summary} (orchestrator authorization required)");
+        assert!(!page.contains(&old), "{page}");
+    }
 }

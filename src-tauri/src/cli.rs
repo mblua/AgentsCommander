@@ -172,7 +172,7 @@ pub enum Commands {
     /// Manage Role.md variant experiments
     #[command(hide = true)]
     RoleExperiment(role_experiment::RoleExperimentArgs),
-    /// Close all sessions for a target agent (orchestrator authorization required)
+    /// Close all sessions for a target agent (Root Agent or room orchestrator; see AUTHORIZATION)
     CloseSession(close_session::CloseSessionArgs),
     /// Purge every agent in the caller's own room (orchestrator-only, fail-closed busy gate)
     #[command(name = "purge-room", alias = "purge-wg")]
