@@ -477,7 +477,7 @@ pub struct AppSettings {
     #[serde(default = "default_sidebar_compact_hotkey")]
     pub sidebar_compact_hotkey: String,
     /// #2507 One `#` per zero-padded digit of a NEWLY created room's number. Default
-    /// `"#"` reproduces today's names (`room-1-<team>`); `"##"` gives `room-01-<team>`.
+    /// `"##"` (#5338) gives `room-01-<team>`; `"#"` gives the older `room-1-<team>`.
     /// A wider number is never truncated (`"##"` + 100 -> `room-100-<team>`). Existing
     /// rooms are never renamed. An invalid value blocks the save; it is not repaired.
     #[serde(default = "default_room_number_mask")]

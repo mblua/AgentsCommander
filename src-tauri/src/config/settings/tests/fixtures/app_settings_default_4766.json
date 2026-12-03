@@ -93,7 +93,7 @@
   "restartResumeWakeWorkingAgents": true,
   "restoreCoordinatorWakeState": true,
   "roomIdleConfirmationSeconds": 15,
-  "roomNumberMask": "#",
+  "roomNumberMask": "##",
   "screenshotCaptureHotkey": "Ctrl+Q",
   "screenshotCopyPath": false,
   "screenshotHyprlandBind": false,

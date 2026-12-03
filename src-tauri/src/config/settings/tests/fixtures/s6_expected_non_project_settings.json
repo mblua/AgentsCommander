@@ -127,7 +127,7 @@
   "restartResumeOrchestratorPrompt": "AgentsCommander was restarted. Continue with the work that was in flight.",
   "restartResumeWakeWorkingAgents": false,
   "restoreCoordinatorWakeState": false,
-  "roomNumberMask": "#",
+  "roomNumberMask": "##",
   "screenshotCaptureHotkey": "Ctrl+Q",
   "screenshotHyprlandBind": false,
   "selectedRowRailColor": "#FFFFFF",
