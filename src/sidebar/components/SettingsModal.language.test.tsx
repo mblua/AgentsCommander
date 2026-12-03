@@ -120,9 +120,9 @@ describe("the Settings language selector", () => {
     const { fake, rendered, onClose, $, select } = await renderModal();
     try {
       const mask = $<HTMLInputElement>(MASK);
-      change(mask, "##", "input");
+      change(mask, "####", "input");
       change(select, "es");
-      expect(mask.value).toBe("##");
+      expect(mask.value).toBe("####");
       expect(fake.lastCall("save_settings_draft")).toBeUndefined();
       $<HTMLButtonElement>(tid("settings.cancel")).click();
       expect(onClose).toHaveBeenCalledTimes(1);
@@ -136,13 +136,13 @@ describe("the Settings language selector", () => {
   it("Draft and Save: the draft has the mask and no language, Spanish stays", async () => {
     const { fake, rendered, $, select } = await renderModal();
     try {
-      change($<HTMLInputElement>(MASK), "##", "input");
+      change($<HTMLInputElement>(MASK), "####", "input");
       change(select, "es");
       expect(fake.lastCall("save_settings_draft")).toBeUndefined();
       $<HTMLButtonElement>(tid("settings.save")).click();
       await waitFor(() => expect(fake.lastCall("save_settings_draft")).toBeTruthy());
       const saved = (fake.lastCall("save_settings_draft")!.args as { draft: AppSettings }).draft;
-      expect(saved.roomNumberMask).toBe("##");
+      expect(saved.roomNumberMask).toBe("####");
       expect("language" in saved).toBe(false);
       expect(language()).toBe("es");
     } finally {
