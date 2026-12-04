@@ -6,6 +6,8 @@ const ROOT = new URL("../../../", import.meta.url);
 const CASES: [file: string, selector: string][] = [
   ["src/shared/styles/toast.css", ".toast-item--success"],
   ["src/shared/styles/toast.css", ".toast-item--warning"],
+  ["src/sidebar/styles/sidebar.css", ".toast-success"],
+  ["src/sidebar/styles/sidebar.css", ".toast-warning"],
 ];
 
 const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
