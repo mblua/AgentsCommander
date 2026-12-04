@@ -294,6 +294,8 @@ pub(crate) async fn new_project_inner_with_settings_path_and_hooks(
     let path = path.to_string();
     let settings = std::sync::Arc::clone(settings);
     crate::config::seed_manifest::run_blocking_owned(move || {
+        crate::config::projects::check_new_project_name(&settings.blocking_read(), &path)
+            .map_err(|error| error.to_string())?;
         let prepared = crate::config::projects::prepare_new_project(&path)
             .map_err(|error| error.to_string())?;
         let mut current = settings.blocking_write();
@@ -309,7 +311,8 @@ pub(crate) async fn new_project_inner_with_settings_path_and_hooks(
         }
         let before_archived = candidate.archived_project_paths.clone();
         let result =
-            crate::config::projects::commit_prepared_new_project(&mut candidate, &prepared);
+            crate::config::projects::commit_prepared_new_project(&mut candidate, &prepared)
+                .map_err(|error| error.to_string())?;
         crate::config::settings::resync_project_state_from_runtime(&mut candidate);
         prepared.revalidate().map_err(|error| error.to_string())?;
         let written = match hooks.save_settings(&candidate, &mut transaction) {
