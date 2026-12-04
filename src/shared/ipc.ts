@@ -9,105 +9,23 @@ import type { ListenOptions, Transport, TransportConnectionState, UnlistenFn } f
 import { TauriTransport } from "./transport-tauri";
 import { WsTransport } from "./transport-ws";
 import type {
-  RemoteActivityUpdate,
   Session,
   SessionCommunication,
-  SessionRepo,
-  SessionAgentMessagePayload,
-  SessionContextPayload,
-  AgentQuotaPayload,
-  SessionEnvWarningPayload,
   SessionWarning,
   PtyOutputEvent,
   PtyScreenSnapshot,
   TypingHoldSnapshot,
-  AppSettings,
-  AppSettingsWire,
-  AgentConfig,
-  AgentConfigWire,
-  ProfileCellConfig,
-  ProfileCellConfigWire,
-  CodingAgentProfilesConfigWire,
   MainWindowDisplayState,
-  SettingsSnapshot,
-  AgentConfigWireInput,
-  CodingAgentDefinitionWireInput,
-  ProfileCellConfigWireInput,
-  CodingAgentProfilesWireInput,
-  SettingsSnapshotWireInput,
-  CatalogReportWireInput,
-  CodingAgentDefinitionProjection,
-  ProfileCellConfigProjection,
-  CodingAgentProfilesProjection,
-  SettingsSnapshotProjection,
-  CatalogReportProjection,
-  MoveCodingAgentDirection,
-  MoveCodingAgentRequest,
-  ReorderCodingAgentRequest,
-  LogLevel,
-  UpdateInfo,
-  AgentUpdateResult,
   AgentUpdateStatus,
-  AgentUpdatePrompt,
-  AgentUpdateCommandRef,
-  AgentUpdateNode,
   AgentUpdateOverviewRow,
   AgentUpdateCancelResponse,
   AgentUpdateCancelAllResponse,
-  AgentUpdateCancellationChanged,
-  AgentInstallStateChanged,
-  CodingAgentEnv,
-  CodingAgentDefinition,
-  CodingAgentWelcomeStatus,
-  CodingAgentInstallFinished,
-  CatalogReport,
-  ReseedResult,
-  CodingAgentProfilesConfig,
   RepoMatch,
-  BridgeInfo,
-  AcDiscoveryResult,
-  ContextTemplateOverwriteResult,
-  ContextTemplateUpdate,
-  AcProjectRefreshRequestedPayload,
-  ProjectGroupsUpdatedPayload,
-  LoopConfigDetails,
-  LoopCreateInput,
-  LoopCronPreview,
-  LoopEventPayload,
-  UnresolvedLoopTarget,
-  LoopUpdateInput,
-  TeamConfigResult,
-  TeamAgentSource,
-  TeamWizardAgentEntry,
   WindowGeometry,
   TaskUpdateResult,
   TaskSnapshot,
-  WorkgroupTaskUpdatedEvent,
-  ProjectRegistration,
-  ArchivedProject,
   ProjectArchiveChanged,
   ErrorLogEntry,
-  AgencyTemplatesStatus,
-  AgencyTemplatesUpdateResult,
-  RoleTemplateMeta,
-  CodingAgentProfileResolution,
-  ProfileAssignmentScope,
-  ProfileAssignmentError,
-  PreviewCodingAgentProfileSelectionRequest,
-  PreviewCodingAgentProfileSelectionResult,
-  ApplyCodingAgentProfileSelectionRequest,
-  ApplyCodingAgentProfileSelectionResult,
-  PreviewSelectionLockRemovalRequest,
-  PreviewSelectionLockRemovalResult,
-  ApplySelectionLockRemovalRequest,
-  ApplySelectionLockRemovalResult,
-  GetReplicaSelectionDefaultRequest,
-  SetReplicaSelectionDefaultRequest,
-  ReplicaSelectionDefaultResult,
-  SelectionDefault,
-  SpecBoardDocument,
-  SpecBoardSnapshot,
-  SpecBoardChangedEvent,
   UiAutomationAction,
   UiAutomationRequest,
   UiAutomationResponse,
@@ -118,20 +36,12 @@ import type {
   ScreenshotOverlayState,
   ScreenshotSelection,
   ScreenshotCaptureResult,
-  ScreenshotCaptureFailedEvent,
   ScreenshotHotkeyStatus,
-  WorkgroupGroupsConfig,
-  NonStopReport,
   NonStopAlarmEvent,
-  WebServerOwnedStatus,
-  WebServerInterfaceInfo,
-  ApiClientMintRequest,
-  ApiClientMintResponse,
   SessionSelection,
   WatcherActivitySnapshot,
   WatcherAgentDraftEntry,
   WatcherDraftEntry,
-  WatcherMatchBatch,
   WatcherPatternPreview,
   WatcherReachRow,
   CoManagedConfig,
@@ -152,6 +62,17 @@ import { createTempRoomAPI } from "./temp-rooms";
 import { createAudioSinkAPI } from "./audio-sink";
 import { createCodingAgentsTransferAPI } from "./coding-agents-transfer";
 import { decodeSessionSelection } from "./session-selection";
+import { createCodingAgentsAPI } from "./ipc/coding-agents-api";
+import { createSettingsAPI } from "./ipc/settings-api";
+import { createTelegramAPI } from "./ipc/telegram-api";
+import { createSessionEvents } from "./ipc/session-events";
+import { createAcDiscoveryAPI, createProjectAPI, createNonStopAPI } from "./ipc/project-api";
+import { createLoopAPI, createRoleTemplateAPI } from "./ipc/loop-api";
+import { createEntityAPI } from "./ipc/entity-api";
+import { createWebBrowserAPI } from "./ipc/web-browser-api";
+import { createAppEvents } from "./ipc/app-events";
+import { createSpecBoardAPI, createSpecBoardEvents } from "./ipc/spec-board-api";
+import { createQuitAPI, createQuitEvents } from "./ipc/quit-api";
 export type { UiTerminalOperation } from "./terminal-viewport";
 export interface SessionRepoInput {
   label: string;
@@ -219,28 +140,7 @@ export interface CreateRootAgentOptions {
   requestedProfile?: string | null;
 }
 
-/** @deprecated v1 compatibility: the legacy per-agent default/instance
- *  scope. Superseded by {@link ProfileAssignmentScope}. */
-export type ProfileSelectionScope = "default" | "instance";
-
-export interface CodingAgentProfileSelectionUpdatedPayload {
-  scope: ProfileAssignmentScope | ProfileSelectionScope | string;
-  agentPath?: string;
-  codingAgentId?: string;
-  profile?: string | null;
-  updatedCount?: number;
-  restartedCount?: number;
-  targetFingerprint?: string;
-  errors?: ProfileAssignmentError[];
-  /** Which operation produced this event; absent on legacy payloads. */
-  operation?: "assign" | "assignAndLock" | "unlock" | "default";
-  affectedPaths?: string[];
-  removedCount?: number;
-  newlyProtectedCount?: number;
-  skippedLockedCount?: number;
-  /** The published Matrix default on an `operation: "default"` event. */
-  default?: SelectionDefault | null;
-}
+export type { ProfileSelectionScope, CodingAgentProfileSelectionUpdatedPayload } from "./ipc/profile-selection";
 
 export const SessionAPI = {
   /** The stored last-agent-message instant for a session, for a terminal
@@ -399,175 +299,9 @@ export const PtyAPI = {
     transport.invoke<{ rows: number; cols: number }>("get_pty_size", { sessionId }),
 };
 
-// Frozen selection set W; do not substitute runtime whitespace rules.
-function hasConfigurationContent(value: string): boolean {
-  return /[^\u0009-\u000D\u0020\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF]/u.test(value);
-}
 
-function selectConfigurationText(
-  input: { command?: unknown; baseCommand?: unknown; additionalArguments?: unknown },
-  key: "baseCommand" | "additionalArguments",
-): string | undefined {
-  const hasNew = Object.hasOwn(input, key);
-  const hasOld = Object.hasOwn(input, "command");
-  const current = input[key];
-  const legacy = input.command;
-  if ((hasNew && typeof current !== "string") || (hasOld && typeof legacy !== "string")) {
-    throw new Error("Invalid configuration: command fields must be strings when present.");
-  }
-  if (typeof current === "string" && hasConfigurationContent(current)) return current;
-  if (typeof legacy === "string" && hasConfigurationContent(legacy)) return legacy;
-  if (typeof current === "string") return current;
-  if (typeof legacy === "string") return legacy;
-  return undefined;
-}
-
-function decodeBaseCommand<T extends AgentConfigWireInput | CodingAgentDefinitionWireInput>(
-  input: T,
-): Omit<T, "baseCommand" | "command"> & { command?: string } {
-  const command = selectConfigurationText(input, "baseCommand");
-  if (!Object.hasOwn(input, "baseCommand")) {
-    return input as Omit<T, "baseCommand" | "command"> & { command?: string };
-  }
-  const { baseCommand: _baseCommand, command: _command, ...rest } = input;
-  return command === undefined ? rest : { ...rest, command };
-}
-
-function decodeProfileCell(input: ProfileCellConfigWireInput): ProfileCellConfigProjection {
-  const command = selectConfigurationText(input, "additionalArguments");
-  if (!Object.hasOwn(input, "additionalArguments")) {
-    return input as ProfileCellConfigProjection;
-  }
-  const { additionalArguments: _additionalArguments, command: _command, ...rest } = input;
-  return command === undefined ? rest : { ...rest, command };
-}
-
-function decodeProfiles(input: CodingAgentProfilesWireInput): CodingAgentProfilesProjection {
-  let changed = false;
-  const profilesByAgent = input.profilesByAgent && Object.fromEntries(
-    Object.entries(input.profilesByAgent).map(([agent, cells]) => {
-      let cellsChanged = false;
-      const projected = Object.fromEntries(Object.entries(cells).map(([slot, cell]) => {
-        const decoded = decodeProfileCell(cell);
-        if (decoded !== cell) cellsChanged = true;
-        return [slot, decoded];
-      }));
-      if (cellsChanged) changed = true;
-      return [agent, cellsChanged ? projected : cells as Record<string, ProfileCellConfigProjection>];
-    }),
-  );
-  return changed ? { ...input, profilesByAgent } : input as CodingAgentProfilesProjection;
-}
-
-function decodeSettings(input: SettingsSnapshotWireInput): SettingsSnapshotProjection {
-  const agents = input.agents?.map(decodeBaseCommand);
-  const agentsChanged = agents?.some((agent, index) => agent !== input.agents![index]);
-  const codingAgentProfiles = input.codingAgentProfiles && decodeProfiles(input.codingAgentProfiles);
-  if (!agentsChanged && codingAgentProfiles === input.codingAgentProfiles) {
-    return input as SettingsSnapshotProjection;
-  }
-  return {
-    ...input,
-    ...(agentsChanged ? { agents } : {}),
-    ...(codingAgentProfiles !== input.codingAgentProfiles ? { codingAgentProfiles } : {}),
-  } as SettingsSnapshotProjection;
-}
-
-function decodeCatalog(input: CodingAgentDefinitionWireInput[]): CodingAgentDefinitionProjection[] {
-  const catalog = input.map(decodeBaseCommand);
-  return catalog.some((row, index) => row !== input[index])
-    ? catalog : input as CodingAgentDefinitionProjection[];
-}
-
-function decodeCatalogReport(input: CatalogReportWireInput): CatalogReportProjection {
-  const catalog = input.catalog && decodeCatalog(input.catalog);
-  return catalog === input.catalog ? input as CatalogReportProjection : { ...input, catalog };
-}
-
-// Outbound configuration writes emit only the canonical keys; internal command
-// members carry effective text and never forward legacy copies.
-function encodeAgent({ command, ...rest }: AgentConfig): AgentConfigWire {
-  return { ...rest, baseCommand: command };
-}
-
-function encodeProfileCell({ command, ...rest }: ProfileCellConfig): ProfileCellConfigWire {
-  return { ...rest, additionalArguments: command };
-}
-
-function encodeProfiles(profiles: CodingAgentProfilesConfig): CodingAgentProfilesConfigWire {
-  return {
-    ...profiles,
-    profilesByAgent: Object.fromEntries(
-      Object.entries(profiles.profilesByAgent).map(([agent, cells]) => [
-        agent,
-        Object.fromEntries(Object.entries(cells).map(([slot, cell]) => [slot, encodeProfileCell(cell)])),
-      ]),
-    ),
-  };
-}
-
-function encodeSettings(settings: AppSettings): AppSettingsWire {
-  return {
-    ...settings,
-    agents: settings.agents.map(encodeAgent),
-    codingAgentProfiles: encodeProfiles(settings.codingAgentProfiles),
-  };
-}
-
-export const CodingAgentsAPI = {
-  // Trusted complete typed Rust response after field projection; unrelated fields
-  // are not runtime-validated. Partial fake payloads test projection only.
-  getCatalog: (): Promise<CodingAgentDefinition[]> =>
-    transport.invoke<CodingAgentDefinitionWireInput[]>("get_coding_agent_catalog")
-      .then(input => decodeCatalog(input) as CodingAgentDefinition[]),
-
-  welcomeStatus: (): Promise<CodingAgentWelcomeStatus[]> =>
-    transport.invoke<CodingAgentWelcomeStatus[]>("get_coding_agent_welcome_status"),
-
-  install: (key: string): Promise<void> =>
-    transport.invoke<void>("install_coding_agent", { key }),
-
-  // Trusted complete typed Rust response after field projection; unrelated fields
-  // are not runtime-validated. Partial fake payloads test projection only.
-  getCatalogReport: (): Promise<CatalogReport> =>
-    transport.invoke<CatalogReportWireInput>("get_coding_agent_catalog_report").then(input => decodeCatalogReport(input) as CatalogReport),
-
-  listReseedableCommands: () =>
-    transport.invoke<string[]>("list_reseedable_agent_commands"),
-
-  reseedDefault: (command: string) =>
-    transport.invoke<ReseedResult>("reseed_coding_agent_default", { command }),
-};
-
-/** The exact id order a successful adjacent move must produce:
- *  `id` swapped with its immediate neighbor in `direction`. Both reorder surfaces
- *  derive the expectation from the vector they display. */
-export function expectedCodingAgentMoveOrder(
-  ids: readonly string[],
-  id: string,
-  direction: MoveCodingAgentDirection,
-): string[] {
-  const from = ids.indexOf(id);
-  const to = direction === "up" ? from - 1 : from + 1;
-  if (from < 0 || to < 0 || to >= ids.length) return [...ids];
-  const next = [...ids];
-  next.splice(to, 0, ...next.splice(from, 1));
-  return next;
-}
-
-/** The move's consistency check: the backend's authoritative order
- *  must be EXACTLY the requested swap, never merely a permutation of the same ids. */
-export function assertCodingAgentMoveOrder(
-  returned: readonly string[],
-  expected: readonly string[],
-): void {
-  if (
-    returned.length !== expected.length ||
-    !returned.every((value, position) => value === expected[position])
-  ) {
-    throw new Error("The backend returned an unexpected agent order.");
-  }
-}
+export { expectedCodingAgentMoveOrder, assertCodingAgentMoveOrder } from "./ipc/coding-agents-api";
+export const CodingAgentsAPI = createCodingAgentsAPI(transport);
 
 /** The saved preflight chain test; the same transport serves Tauri and WS. */
 export const PreflightTestAPI = createPreflightTestAPI(transport);
@@ -575,137 +309,7 @@ export const TempRoomAPI = createTempRoomAPI(transport);
 export const AudioSinkAPI = createAudioSinkAPI(transport);
 export const CodingAgentsTransferAPI = createCodingAgentsTransferAPI(transport);
 
-export const SettingsAPI = {
-  // get_settings returns the flattened SettingsSnapshot (AppSettings +
-  // projectPathResolution). update/save-draft still take a plain AppSettings;
-  // the extra report field riding along on a round-tripped object is ignored by
-  // the backend (non-deny_unknown_fields) and cannot re-pair persisted state.
-  // Trusted complete typed Rust response after field projection; unrelated fields
-  // are not runtime-validated. Partial fake payloads test projection only.
-  get: (): Promise<SettingsSnapshot> =>
-    transport.invoke<SettingsSnapshotWireInput>("get_settings")
-      .then(input => decodeSettings(input) as SettingsSnapshot),
-  /** The narrow move command: only the requested adjacent swap is
-   *  persisted; the resolved value is the backend's authoritative ordered ids. */
-  moveCodingAgent: (request: MoveCodingAgentRequest) =>
-    transport.invoke<string[]>("move_coding_agent", {
-      id: request.id,
-      neighborId: request.neighborId,
-      direction: request.direction,
-    }),
-  /** Reorder to an absolute index; resolves the backend's ordered ids
-   *  unchecked, the caller asserts them. */
-  reorderCodingAgent: (request: ReorderCodingAgentRequest) =>
-    transport.invoke<string[]>("reorder_coding_agent", {
-      id: request.id,
-      expectedIds: request.expectedIds,
-      targetIndex: request.targetIndex,
-    }),
-  update: (settings: AppSettings) =>
-    transport.invoke<void>("update_settings", { newSettings: encodeSettings(settings) }),
-  saveDraft: (settings: AppSettings) =>
-    transport.invoke<void>("save_settings_draft", { draft: encodeSettings(settings) }),
-  openWebRemote: () => transport.invoke<void>("open_web_remote"),
-  startWebServer: () => transport.invoke<boolean>("start_web_server"),
-  stopWebServer: () => transport.invoke<boolean>("stop_web_server"),
-  getWebServerStatus: () => transport.invoke<boolean>("get_web_server_status"),
-  startApiServer: () => transport.invoke<boolean>("start_api_server"),
-  stopApiServer: () => transport.invoke<boolean>("stop_api_server"),
-  apiServerStatus: () => transport.invoke<boolean>("api_server_status"),
-  mintApiClient: (request: ApiClientMintRequest) =>
-    transport.invoke<ApiClientMintResponse>("mint_api_client", {
-      root: request.root,
-      scopes: request.scopes,
-      label: request.label ?? null,
-      expires: request.expires ?? null,
-    }),
-  getWebServerOwnedStatus: () =>
-    transport.invoke<WebServerOwnedStatus>("get_web_server_owned_status"),
-  listWebServerInterfaces: () =>
-    transport.invoke<WebServerInterfaceInfo[]>("list_web_server_interfaces"),
-  setSoundsEnabled: (value: boolean) =>
-    transport.invoke<void>("set_sounds_enabled", { value }),
-  setTerminalSnapshotsEnabled: (expected: boolean, enabled: boolean) =>
-    transport.invoke<void>("set_terminal_snapshots_enabled", { expected, enabled }),
-  setThemeLight: (value: boolean) =>
-    transport.invoke<void>("set_theme_light", { value }),
-  setMainResourceMonitorAttached: (value: boolean) =>
-    transport.invoke<void>("set_main_resource_monitor_attached", { value }),
-  setRailCollapse: (collapsedProjects: string[], favoritesCollapsed: boolean) =>
-    transport.invoke<void>("set_rail_collapse", { collapsedProjects, favoritesCollapsed }),
-  setLogLevel: (level: LogLevel) =>
-    transport.invoke<void>("set_log_level", { level }),
-  updateCodingAgentProfiles: (profiles: CodingAgentProfilesConfig) =>
-    transport.invoke<void>("update_coding_agent_profiles", { profiles: encodeProfiles(profiles) }),
-  updateCodingAgentEnvSettings: (
-    agentId: string,
-    envs: CodingAgentEnv[],
-    isolatedHome: boolean,
-  ) =>
-    transport.invoke<void>("update_coding_agent_env_settings", {
-      agentId,
-      envs,
-      isolatedHome,
-    }),
-  setAgentDefaultProfile: (agentPath: string, profile: string) =>
-    transport.invoke<void>("set_agent_default_profile", { agentPath, profile }),
-  setInstanceProfileOverride: (agentPath: string, profile: string | null) =>
-    transport.invoke<void>("set_instance_profile_override", { agentPath, profile }),
-  previewCodingAgentProfileSelection: (
-    request: PreviewCodingAgentProfileSelectionRequest,
-  ) =>
-    transport.invoke<PreviewCodingAgentProfileSelectionResult>(
-      "preview_coding_agent_profile_selection",
-      { request },
-    ),
-  applyCodingAgentProfileSelection: (
-    request: ApplyCodingAgentProfileSelectionRequest,
-  ) =>
-    transport.invoke<ApplyCodingAgentProfileSelectionResult>(
-      "apply_coding_agent_profile_selection",
-      { request },
-    ),
-  previewSelectionLockRemoval: (
-    request: PreviewSelectionLockRemovalRequest,
-  ) =>
-    transport.invoke<PreviewSelectionLockRemovalResult>(
-      "preview_selection_lock_removal",
-      { request },
-    ),
-  applySelectionLockRemoval: (
-    request: ApplySelectionLockRemovalRequest,
-  ) =>
-    transport.invoke<ApplySelectionLockRemovalResult>(
-      "apply_selection_lock_removal",
-      { request },
-    ),
-  getReplicaSelectionDefault: (
-    request: GetReplicaSelectionDefaultRequest,
-  ) =>
-    transport.invoke<ReplicaSelectionDefaultResult>(
-      "get_replica_selection_default",
-      { request },
-    ),
-  setReplicaSelectionDefault: (
-    request: SetReplicaSelectionDefaultRequest,
-  ) =>
-    transport.invoke<ReplicaSelectionDefaultResult>(
-      "set_replica_selection_default",
-      { request },
-    ),
-  resolveCodingAgentProfile: (
-    agentPath: string | null,
-    agentId: string,
-    requestedProfile?: string | null,
-  ) =>
-    transport.invoke<CodingAgentProfileResolution>("resolve_coding_agent_profile", {
-      agentPath,
-      agentId,
-      requestedProfile: requestedProfile ?? null,
-    }),
-  getUpdateStatus: () =>
-    transport.invoke<UpdateInfo | null>("get_update_status"),
-};
+export const SettingsAPI = createSettingsAPI(transport);
 
 /** The three phase-2 Co-managed commands, typed to the serde
  *  shapes in `config::co_managed` (see `types.ts`). `roomRoot` is the Room root
@@ -1110,313 +714,39 @@ export const TaskAPI = {
     transport.invoke<TaskUpdateResult>("task_set_title_at", { workgroupRoot, title }),
 };
 
-export const TelegramAPI = {
-  attach: (sessionId: string, botId: string) =>
-    transport.invoke<BridgeInfo>("telegram_attach", { sessionId, botId }),
+export const TelegramAPI = createTelegramAPI(transport);
 
-  detach: (sessionId: string) =>
-    transport.invoke<void>("telegram_detach", { sessionId }),
+export const {
+  onPtyResized,
+  onTerminalDetached,
+  onTerminalAttached,
+  onSessionGitRepos,
+  onSessionCoordinatorChanged,
+  onDiscoveryBranchUpdated,
+  onRemoteActivityUpdated,
+  onCoordinatorClockUpdated,
+  onCoordinatorAutoCloseChanged,
+  onCoordinatorManualCloseChanged,
+  onAcProjectRefreshRequested,
+  onProjectGroupsUpdated,
+  onLoopEvent,
+  onSessionIdle,
+  onSessionBusy,
+  onSessionComanagedState,
+  onSessionContext,
+  onAgentQuota,
+  onSessionAgentMessage,
+  onWatcherMatches,
+  onWatchersScopeRequest,
+  onTelegramBridgeAttached,
+  onTelegramBridgeDetached,
+  onTelegramBridgeError,
+  onSessionEnvWarning,
+} = createSessionEvents(transport);
 
-  listBridges: () => transport.invoke<BridgeInfo[]>("telegram_list_bridges"),
-
-  getBridge: (sessionId: string) =>
-    transport.invoke<BridgeInfo | null>("telegram_get_bridge", { sessionId }),
-
-  sendTest: (token: string) =>
-    transport.invoke<number>("telegram_send_test", { token }),
-
-  sendImage: (botId: string, path: string, caption?: string) =>
-    transport.invoke<void>("telegram_send_image", { botId, path, caption }),
-};
-
-export function onPtyResized(
-  callback: (data: { sessionId: string; rows: number; cols: number }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ sessionId: string; rows: number; cols: number }>(
-    "pty_resized",
-    callback
-  );
-}
-
-export function onTerminalDetached(
-  callback: (data: { sessionId: string; windowLabel: string }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ sessionId: string; windowLabel: string }>(
-    "terminal_detached",
-    callback
-  );
-}
-
-export function onTerminalAttached(
-  callback: (data: { sessionId: string }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ sessionId: string }>("terminal_attached", callback);
-}
-
-export function onSessionGitRepos(
-  callback: (data: { sessionId: string; repos: SessionRepo[] }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ sessionId: string; repos: SessionRepo[] }>(
-    "session_git_repos",
-    callback
-  );
-}
-
-export function onSessionCoordinatorChanged(
-  callback: (data: { sessionId: string; isCoordinator: boolean }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ sessionId: string; isCoordinator: boolean }>(
-    "session_coordinator_changed",
-    callback
-  );
-}
-
-interface DiscoveryBranchUpdate {
-  replicaPath: string;
-  branch: string | null;
-  repoBranches: (string | null)[];
-  repoPaths: string[];
-  repoDirty: (boolean | null)[];
-}
-
-export function onDiscoveryBranchUpdated(
-  callback: (data: DiscoveryBranchUpdate) => void
-): Promise<UnlistenFn> {
-  return transport.listen<DiscoveryBranchUpdate>(
-    "ac_discovery_branch_updated",
-    callback
-  );
-}
-
-/** The repo-keyed remote-activity sweep (CI state and base staleness): the
- *  repo-level sibling of the discovery branch event above, emitted by the Rust
- *  remote sweeper for the complete live set of repos on every round. */
-export function onRemoteActivityUpdated(
-  callback: (data: RemoteActivityUpdate) => void
-): Promise<UnlistenFn> {
-  return transport.listen<RemoteActivityUpdate>("ac_remote_activity_updated", callback);
-}
-
-export function onCoordinatorClockUpdated(
-  callback: (data: { replicaPath: string; lastUserMessageAt: string }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ replicaPath: string; lastUserMessageAt: string }>(
-    "coordinator_clock_updated",
-    callback
-  );
-}
-
-export function onCoordinatorAutoCloseChanged(
-  callback: (data: { replicaPath: string; autoClosedAt: string | null }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ replicaPath: string; autoClosedAt: string | null }>(
-    "coordinator_auto_close_changed",
-    callback
-  );
-}
-
-export function onCoordinatorManualCloseChanged(
-  callback: (data: { replicaPath: string; manuallyClosedAt: string | null }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ replicaPath: string; manuallyClosedAt: string | null }>(
-    "coordinator_manual_close_changed",
-    callback
-  );
-}
-
-export function onAcProjectRefreshRequested(
-  callback: (data: AcProjectRefreshRequestedPayload) => void
-): Promise<UnlistenFn> {
-  return transport.listen<AcProjectRefreshRequestedPayload>(
-    "ac_project_refresh_requested",
-    callback
-  );
-}
-
-export function onProjectGroupsUpdated(
-  callback: (data: ProjectGroupsUpdatedPayload) => void
-): Promise<UnlistenFn> {
-  return transport.listen<ProjectGroupsUpdatedPayload>(
-    "project_groups_updated",
-    callback
-  );
-}
-
-export function onLoopEvent(
-  callback: (data: LoopEventPayload) => void
-): Promise<UnlistenFn> {
-  return transport.listen<LoopEventPayload>("loop_event", callback);
-}
-
-export function onSessionIdle(
-  callback: (data: { id: string; comanaged?: boolean }) => void
-): Promise<UnlistenFn> {
-  // `comanaged` is additive: an older payload that carries only `{ id }`
-  // is still valid and is treated as false by the consumer.
-  return transport.listen<{ id: string; comanaged?: boolean }>("session_idle", callback);
-}
-
-export function onSessionBusy(
-  callback: (data: { id: string }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ id: string }>("session_busy", callback);
-}
-
-/**
- * The Co-managed transitions that do NOT coincide with the idle edge:
- * trigger (b) (a record arriving while already idle), cycle end, and exit or
- * disable mid-cycle. Emitted with `emit` to every window, like `session_idle`,
- * so a detached terminal receives it too. `reason` is null when `active` is true.
- */
-export function onSessionComanagedState(
-  callback: (data: { id: string; active: boolean; reason: string | null }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ id: string; active: boolean; reason: string | null }>(
-    "session_comanaged_state",
-    callback
-  );
-}
-
-export function onSessionContext(
-  callback: (data: SessionContextPayload) => void
-): Promise<UnlistenFn> {
-  return transport.listen<SessionContextPayload>("session_context", callback);
-}
-
-/** Registered UNSCOPED, exactly like `onSessionContext`: the backend emits to
- *  every window so a detached terminal receives it too. */
-export function onAgentQuota(
-  callback: (data: AgentQuotaPayload) => void
-): Promise<UnlistenFn> {
-  return transport.listen<AgentQuotaPayload>("agent_quota", callback);
-}
-
-/**
- * The busy->idle edge the backend judged an agent turn, after the write
- * to disk landed. Registered UNSCOPED, exactly like `onSessionContext` and
- * `onSessionIdle`: the backend emits it to every window and a detached terminal
- * window must receive it too.
- */
-export function onSessionAgentMessage(
-  callback: (data: SessionAgentMessagePayload) => void
-): Promise<UnlistenFn> {
-  return transport.listen<SessionAgentMessagePayload>("session_agent_message", callback);
-}
-
-/**
- * One tick's watcher matches for one session.
- *
- * Delivery is directed at the `watchers` window label and coalesced into one batch per
- * `(session, tick)`, and nothing is emitted at all while that window does not exist. The
- * ring still records, so opening the window later shows the history.
- */
-export function onWatcherMatches(
-  callback: (data: WatcherMatchBatch) => void
-): Promise<UnlistenFn> {
-  return transport.listen<WatcherMatchBatch>("watcher_matches", callback);
-}
-
-/**
- * Re-scope an already-open watcher window.
- *
- * The window is a singleton, so its `?sessionId=` query parameter is only read on first
- * creation; every later open focuses the existing window and arrives through here instead.
- */
-export function onWatchersScopeRequest(
-  callback: (data: { sessionId: string }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ sessionId: string }>("watchers_scope_request", callback);
-}
-
-export function onTelegramBridgeAttached(
-  callback: (data: BridgeInfo) => void
-): Promise<UnlistenFn> {
-  return transport.listen<BridgeInfo>("telegram_bridge_attached", callback);
-}
-
-export function onTelegramBridgeDetached(
-  callback: (data: { sessionId: string }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ sessionId: string }>(
-    "telegram_bridge_detached",
-    callback
-  );
-}
-
-export function onTelegramBridgeError(
-  callback: (data: { sessionId: string; error: string }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ sessionId: string; error: string }>(
-    "telegram_bridge_error",
-    callback
-  );
-}
-
-export function onSessionEnvWarning(
-  callback: (data: SessionEnvWarningPayload) => void
-): Promise<UnlistenFn> {
-  return transport.listen<SessionEnvWarningPayload>(
-    "session_env_warning",
-    callback
-  );
-}
-
-export const AcDiscoveryAPI = {
-  discover: () => transport.invoke<AcDiscoveryResult>("discover_ac_agents"),
-  getReplicaContextFiles: (path: string) =>
-    transport.invoke<string[]>("get_replica_context_files", { path }),
-  setReplicaContextFiles: (path: string, files: string[]) =>
-    transport.invoke<void>("set_replica_context_files", { path, files }),
-  setReplicaUnleashed: (replicaPath: string, unleashed: boolean) =>
-    transport.invoke<void>("set_replica_unleashed", { replicaPath, unleashed }),
-};
-
-export const ProjectAPI = {
-  fileDifference: (path: string) =>
-    transport.invoke<{ count: number | null }>("get_project_file_difference", { path }),
-  checkPath: (path: string) =>
-    transport.invoke<boolean>("check_project_path", { path }),
-  createAcProject: (path: string) =>
-    transport.invoke<void>("create_ac_project", { path }),
-  discover: (path: string) =>
-    transport.invoke<AcDiscoveryResult>("discover_project", { path }),
-  getGroups: (path: string) =>
-    transport.invoke<WorkgroupGroupsConfig>("get_project_groups", { path }),
-  updateGroups: (path: string, config: WorkgroupGroupsConfig) =>
-    transport.invoke<WorkgroupGroupsConfig>("update_project_groups", { path, config }),
-  keepCustomContextTemplate: (update: ContextTemplateUpdate) =>
-    transport.invoke<void>("keep_custom_context_template", {
-      path: update.projectPath,
-      filename: update.filename,
-      currentFileSha256: update.currentFileSha256,
-      currentDefaultSha256: update.currentDefaultSha256,
-    }),
-  overwriteContextTemplateWithDefault: (update: ContextTemplateUpdate) =>
-    transport.invoke<ContextTemplateOverwriteResult>(
-      "overwrite_context_template_with_default",
-      {
-        path: update.projectPath,
-        filename: update.filename,
-        currentFileSha256: update.currentFileSha256,
-        currentDefaultSha256: update.currentDefaultSha256,
-      }
-    ),
-  open: (path: string) =>
-    transport.invoke<ProjectRegistration>("open_project", { path }),
-  new: (path: string) =>
-    transport.invoke<ProjectRegistration>("new_project", { path }),
-  remove: (path: string) => transport.invoke<void>("remove_project", { path }),
-  archive: (path: string) => transport.invoke<void>("archive_project", { path }),
-  unarchive: (path: string) =>
-    transport.invoke<ProjectRegistration>("unarchive_project", { path }),
-  listArchived: () =>
-    transport.invoke<ArchivedProject[]>("list_archived_projects", {}),
-};
-
-export const NonStopAPI = {
-  report: (reports: NonStopReport[]) =>
-    transport.invoke<void>("non_stop_report", { reports }),
-};
+export const AcDiscoveryAPI = createAcDiscoveryAPI(transport);
+export const ProjectAPI = createProjectAPI(transport);
+export const NonStopAPI = createNonStopAPI(transport);
 
 export const NON_STOP_ALARM_EVENT = "non_stop_alarm";
 
@@ -1426,213 +756,10 @@ export function onNonStopAlarm(
   return transport.listen<NonStopAlarmEvent>(NON_STOP_ALARM_EVENT, callback);
 }
 
-export const LoopAPI = {
-  create: (projectPath: string, input: LoopCreateInput) =>
-    transport.invoke<LoopConfigDetails>("create_loop", {
-      request: {
-        projectPath,
-        id: input.id ?? null,
-        name: input.name,
-        expr: input.expr,
-        workgroup: input.workgroup,
-        promptBody: input.promptBody,
-        busyCoordinator: input.busyCoordinator ?? null,
-        sessionStart: input.sessionStart ?? null,
-        enabled: input.enabled ?? null,
-      },
-    }),
+export const LoopAPI = createLoopAPI(transport);
+export const RoleTemplateAPI = createRoleTemplateAPI(transport);
 
-  update: (projectPath: string, id: string, input: LoopUpdateInput) =>
-    transport.invoke<LoopConfigDetails>("update_loop", {
-      request: {
-        projectPath,
-        id,
-        name: input.name ?? null,
-        expr: input.expr ?? null,
-        workgroup: input.workgroup ?? null,
-        promptBody: input.promptBody ?? null,
-        busyCoordinator: input.busyCoordinator ?? null,
-        sessionStart: input.sessionStart ?? null,
-        enabled: input.enabled ?? null,
-      },
-    }),
-
-  delete: (projectPath: string, id: string) =>
-    transport.invoke<void>("delete_loop", { projectPath, id }),
-
-  setEnabled: (projectPath: string, id: string, enabled: boolean) =>
-    transport.invoke<LoopConfigDetails>("toggle_loop", {
-      projectPath,
-      id,
-      enabled,
-    }),
-
-  runNow: (projectPath: string, id: string) =>
-    transport.invoke<LoopConfigDetails>("run_loop_now", { projectPath, id }),
-
-  getConfig: (projectPath: string, id: string) =>
-    transport.invoke<LoopConfigDetails>("get_loop_config", { projectPath, id }),
-
-  listUnresolvedTargets: () =>
-    transport.invoke<UnresolvedLoopTarget[]>("list_unresolved_loop_targets"),
-
-  previewCron: (expr: string) =>
-    transport.invoke<LoopCronPreview>("preview_loop_cron", { expr }),
-};
-
-export const RoleTemplateAPI = {
-  list: () => transport.invoke<RoleTemplateMeta[]>("list_role_templates"),
-  status: () => transport.invoke<AgencyTemplatesStatus>("get_agency_templates_status"),
-  updateAgencyTemplates: () =>
-    transport.invoke<AgencyTemplatesUpdateResult>("update_agency_templates"),
-};
-
-function isUnknownRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((item) => typeof item === "string");
-}
-
-function normalizeTeamConfigResult(value: unknown): TeamConfigResult {
-  if (!isUnknownRecord(value)) {
-    throw new Error("Invalid get_team_config response: expected an object");
-  }
-
-  const agents = value.agents;
-  if (!isStringArray(agents)) {
-    throw new Error(
-      "Invalid get_team_config response: agents must be an array of strings",
-    );
-  }
-
-  const coordinator = value.coordinator;
-  if (typeof coordinator !== "string") {
-    throw new TypeError("Invalid get_team_config response: coordinator must be a string");
-  }
-
-  const rawRepos = value.repos;
-  if (!Array.isArray(rawRepos)) {
-    throw new TypeError(
-      "Invalid get_team_config response: repos must be an array of { url: string; agents: string[] }",
-    );
-  }
-  const repos: { url: string; agents: string[] }[] = [];
-  for (const rawRepo of rawRepos) {
-    if (
-      !isUnknownRecord(rawRepo)
-      || typeof rawRepo.url !== "string"
-      || !isStringArray(rawRepo.agents)
-    ) {
-      throw new Error(
-        "Invalid get_team_config response: repos must be an array of { url: string; agents: string[] }",
-      );
-    }
-    repos.push({ url: rawRepo.url, agents: [...rawRepo.agents] });
-  }
-
-  const rawContextAlertPercentages = value.contextAlertPercentages;
-  let contextAlertPercentages: number[];
-  if (rawContextAlertPercentages === undefined) {
-    contextAlertPercentages = [];
-  } else if (
-    Array.isArray(rawContextAlertPercentages)
-    && rawContextAlertPercentages.every(
-      (percentage) => typeof percentage === "number" && Number.isFinite(percentage),
-    )
-  ) {
-    contextAlertPercentages = [...rawContextAlertPercentages];
-  } else {
-    throw new Error(
-      "Invalid get_team_config response: contextAlertPercentages must be an array of finite numbers",
-    );
-  }
-
-  return {
-    agents: [...agents],
-    coordinator,
-    repos,
-    contextAlertPercentages,
-  };
-}
-
-export const EntityAPI = {
-  createAgentMatrix: (
-    projectPath: string,
-    name: string,
-    description: string,
-    roleTemplateId?: string | null,
-  ) =>
-    transport.invoke<void>("create_agent_matrix", {
-      projectPath,
-      name,
-      description,
-      roleTemplateId: roleTemplateId ?? null,
-    }),
-
-  deleteAgentMatrix: (projectPath: string, agentPath: string) =>
-    transport.invoke<void>("delete_agent_matrix", { projectPath, agentPath }),
-
-  listAllAgents: (projectPaths: string[], destinationProjectPath?: string) =>
-    transport.invoke<(TeamWizardAgentEntry & { description: string })[]>(
-      "list_all_agents",
-      { projectPaths, ...(destinationProjectPath !== undefined ? { destinationProjectPath } : {}) }
-    ),
-
-  createTeam: (
-    projectPath: string,
-    name: string,
-    agents: string[],
-    coordinator: string,
-    repos: { url: string; agents: string[] }[],
-    contextAlertPercentages: number[],
-    agentSources?: TeamAgentSource[],
-  ) =>
-    transport.invoke<void>("create_team", {
-      projectPath,
-      name,
-      agents,
-      coordinator,
-      repos,
-      contextAlertPercentages,
-      ...(agentSources !== undefined ? { agentSources } : {}),
-    }),
-
-  deleteTeam: (projectPath: string, teamName: string) =>
-    transport.invoke<void>("delete_team", { projectPath, teamName }),
-
-  updateTeam: (
-    projectPath: string,
-    teamName: string,
-    agents: string[],
-    coordinator: string,
-    repos: { url: string; agents: string[] }[],
-    contextAlertPercentages: number[],
-  ) =>
-    transport.invoke<void>("update_team", {
-      projectPath,
-      teamName,
-      agents,
-      coordinator,
-      repos,
-      contextAlertPercentages,
-    }),
-
-  getTeamConfig: (projectPath: string, teamName: string) =>
-    transport.invoke<unknown>("get_team_config", { projectPath, teamName })
-      .then(normalizeTeamConfigResult),
-
-  createWorkgroup: (projectPath: string, teamName: string, taskTitle?: string) =>
-    transport.invoke<void>("create_workgroup", {
-      projectPath,
-      teamName,
-      taskTitle: taskTitle ?? "",
-    }),
-
-  deleteWorkgroup: (projectPath: string, workgroupName: string, force?: boolean) =>
-    transport.invoke<void>("delete_workgroup", { projectPath, workgroupName, force: force ?? false }),
-};
+export const EntityAPI = createEntityAPI(transport);
 
 export const AgentCreatorAPI = {
   pickFolder: (defaultPath?: string, title?: string) =>
@@ -1677,410 +804,51 @@ export function onResourceMonitorAttach(
   return transport.listen<unknown>("resource_monitor_attach", () => callback());
 }
 
-// Embedded web browser over the central pane. Bounds are physical
-// pixels relative to the main window client area.
-export interface WebBrowserBounds {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+export type { WebBrowserBounds, WebBrowserSnapshot } from "./ipc/web-browser-api";
+export const WebBrowserAPI = createWebBrowserAPI(transport);
 
-export interface WebBrowserSnapshot {
-  url: string;
-  title: string;
-  loading: boolean;
-  visible: boolean;
-}
+export const {
+  onWebBrowserState,
+  onWebBrowserOpenRequested,
+  emitOpenSettings,
+  onOpenSettings,
+  onNpmUpdateAvailable,
+  onAgentUpdatesStarted,
+  onAgentUpdatePrompt,
+  onAgentUpdatePromptClosed,
+  onAgentUpdatesFinished,
+  onCodingAgentInstallFinished,
+  onAgentUpdateCommandStarted,
+  onAgentUpdateCommandSkipped,
+  onAgentUpdateCommandFinished,
+  onAgentUpdateCommandVerifying,
+  onAgentUpdateCancellationChanged,
+  onAgentInstallStateChanged,
+  onCodingAgentProfilesUpdated,
+  onRoomIdleConfirmationUpdated,
+  onCodingAgentSettingsUpdated,
+  onScreenshotCaptureSaved,
+  onScreenshotCaptureFailed,
+  onScreenshotHotkeyStatusChanged,
+  onCodingAgentEnvSettingsUpdated,
+  onCodingAgentProfileSelectionUpdated,
+  onLastPrompt,
+  onTelegramIncoming,
+  onWorkgroupTaskUpdated,
+} = createAppEvents(transport);
 
-export const WebBrowserAPI = {
-  show: (bounds: WebBrowserBounds) =>
-    transport.invoke<WebBrowserSnapshot>("web_browser_show", { bounds }),
-  hide: () => transport.invoke<WebBrowserSnapshot>("web_browser_hide"),
-  navigate: (url: string) =>
-    transport.invoke<WebBrowserSnapshot>("web_browser_navigate", { url }),
-  go: (delta: -1 | 1) => transport.invoke<void>("web_browser_go", { delta }),
-  reload: () => transport.invoke<WebBrowserSnapshot>("web_browser_reload"),
-  snapshot: () => transport.invoke<WebBrowserSnapshot>("web_browser_snapshot"),
-};
+export const SpecBoardAPI = createSpecBoardAPI(transport);
+export const {
+  onSpecBoardChanged,
+  onSpecBoardConflict,
+  onSpecBoardFileMissing,
+} = createSpecBoardEvents(transport);
 
-export function onWebBrowserState(
-  callback: (snapshot: WebBrowserSnapshot) => void
-): Promise<UnlistenFn> {
-  return transport.listen<WebBrowserSnapshot>("web_browser_state", callback);
-}
-
-export function onWebBrowserOpenRequested(
-  callback: (snapshot: WebBrowserSnapshot) => void
-): Promise<UnlistenFn> {
-  return transport.listen<WebBrowserSnapshot>("web_browser_open_requested", callback);
-}
-
-export function emitOpenSettings(section?: string): Promise<void> {
-  return transport.emit<{ section?: string }>(
-    "open_settings",
-    section ? { section } : {}
-  );
-}
-
-export function onOpenSettings(
-  callback: (section?: string) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ section?: string }>("open_settings", (data) =>
-    callback(data?.section)
-  );
-}
-
-export function onNpmUpdateAvailable(
-  callback: (info: UpdateInfo) => void
-): Promise<UnlistenFn> {
-  return transport.listen<UpdateInfo>("npm_update_available", (info) =>
-    callback(info)
-  );
-}
-
-/** Round 5 - the pass started; the payload carries its nodes in pass order (`null` from an older backend's unit payload). */
-export function onAgentUpdatesStarted(
-  callback: (payload: { nodes: AgentUpdateNode[] } | null) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ nodes: AgentUpdateNode[] } | null>(
-    "agent_updates_started",
-    (payload) => callback(payload ?? null)
-  );
-}
-
-export function onAgentUpdatePrompt(
-  callback: (prompt: AgentUpdatePrompt) => void
-): Promise<UnlistenFn> {
-  return transport.listen<AgentUpdatePrompt>("agent_update_prompt", (prompt) =>
-    callback(prompt)
-  );
-}
-
-/** A prompt stopped being pending (answered on any surface, or timed out after 60s).
- * The payload names the closed prompt so a client clears only that one
- * (`null` when an older backend still sends its unit payload). */
-export function onAgentUpdatePromptClosed(
-  callback: (closed: AgentUpdateCommandRef | null) => void
-): Promise<UnlistenFn> {
-  return transport.listen<AgentUpdateCommandRef | null>(
-    "agent_update_prompt_closed",
-    (payload) => callback(payload ?? null)
-  );
-}
-
-export function onAgentUpdatesFinished(
-  callback: (payload: { results: AgentUpdateResult[] }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ results: AgentUpdateResult[] }>(
-    "agent_updates_finished",
-    (payload) => callback(payload)
-  );
-}
-
-/** One silent Coding Agent install finished (ok or failed). */
-export function onCodingAgentInstallFinished(
-  callback: (payload: CodingAgentInstallFinished) => void
-): Promise<UnlistenFn> {
-  return transport.listen<CodingAgentInstallFinished>(
-    "coding_agent_install_finished",
-    (payload) => callback(payload)
-  );
-}
-
-/** Round 5 - a command's update sequence started; the payload is its pass node with `installBefore` filled. */
-export function onAgentUpdateCommandStarted(
-  callback: (node: AgentUpdateNode) => void
-): Promise<UnlistenFn> {
-  return transport.listen<AgentUpdateNode>("agent_update_command_started", (node) =>
-    callback(node)
-  );
-}
-
-/** Round 5 - a prompted target left the pass (its prompt was answered No, or expired). */
-export function onAgentUpdateCommandSkipped(
-  callback: (ref: AgentUpdateCommandRef) => void
-): Promise<UnlistenFn> {
-  return transport.listen<AgentUpdateCommandRef>("agent_update_command_skipped", (ref) =>
-    callback(ref)
-  );
-}
-
-/** A command's update sequence ended (ok, failed, or panicked). */
-export function onAgentUpdateCommandFinished(
-  callback: (result: AgentUpdateResult) => void
-): Promise<UnlistenFn> {
-  return transport.listen<AgentUpdateResult>("agent_update_command_finished", (result) =>
-    callback(result)
-  );
-}
-
-/** A command's update sequence ended and its post-update probe is running; the payload is
- *  that one command's ref. The row is no longer running, is not yet terminal, and stays cancellable. */
-export function onAgentUpdateCommandVerifying(
-  callback: (ref: AgentUpdateCommandRef) => void
-): Promise<UnlistenFn> {
-  return transport.listen<AgentUpdateCommandRef>("agent_update_command_verifying", (ref) =>
-    callback(ref)
-  );
-}
-
-/** The pass's cancellation state changed; the payload is the FULL snapshot, not a delta. */
-export function onAgentUpdateCancellationChanged(
-  callback: (payload: AgentUpdateCancellationChanged) => void
-): Promise<UnlistenFn> {
-  return transport.listen<AgentUpdateCancellationChanged>(
-    "agent_update_cancellation_changed",
-    (payload) => callback(payload)
-  );
-}
-
-/** A probe result was committed to the backend's install cache; carries that state's `seq`. */
-export function onAgentInstallStateChanged(
-  callback: (payload: AgentInstallStateChanged) => void
-): Promise<UnlistenFn> {
-  return transport.listen<AgentInstallStateChanged>(
-    "agent_install_state_changed",
-    (payload) => callback(payload)
-  );
-}
-
-export function onCodingAgentProfilesUpdated(
-  callback: () => void
-): Promise<UnlistenFn> {
-  return transport.listen<unknown>("coding_agent_profiles_updated", () => callback());
-}
-
-export function onRoomIdleConfirmationUpdated(
-  callback: () => void
-): Promise<UnlistenFn> {
-  return transport.listen<Record<string, never>>("room_idle_confirmation_updated", () => callback());
-}
-
-export function onCodingAgentSettingsUpdated(
-  callback: (payload: { op: string; agentId: string | null }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ op: string; agentId: string | null }>(
-    "coding_agent_settings_updated",
-    (payload) => callback(payload)
-  );
-}
-
-export function onScreenshotCaptureSaved(
-  callback: (data: ScreenshotCaptureResult) => void
-): Promise<UnlistenFn> {
-  return transport.listen<ScreenshotCaptureResult>(
-    "screenshot_capture_saved",
-    callback
-  );
-}
-
-export function onScreenshotCaptureFailed(
-  callback: (data: ScreenshotCaptureFailedEvent) => void
-): Promise<UnlistenFn> {
-  return transport.listen<ScreenshotCaptureFailedEvent>(
-    "screenshot_capture_failed",
-    callback
-  );
-}
-
-/** Final Wayland hotkey status (after startup and after each Settings save). */
-export function onScreenshotHotkeyStatusChanged(
-  callback: (status: ScreenshotHotkeyStatus) => void
-): Promise<UnlistenFn> {
-  return transport.listen<ScreenshotHotkeyStatus>(
-    "screenshot_hotkey_status_changed",
-    callback
-  );
-}
-
-export function onCodingAgentEnvSettingsUpdated(
-  callback: (data: { agentId: string }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ agentId: string }>(
-    "coding_agent_env_settings_updated",
-    callback
-  );
-}
-
-export function onCodingAgentProfileSelectionUpdated(
-  callback: (data: CodingAgentProfileSelectionUpdatedPayload) => void
-): Promise<UnlistenFn> {
-  return transport.listen<CodingAgentProfileSelectionUpdatedPayload>(
-    "coding_agent_profile_selection_updated",
-    callback
-  );
-}
-
-export function onLastPrompt(
-  callback: (data: { sessionId: string; text: string }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ sessionId: string; text: string }>(
-    "last_prompt",
-    callback
-  );
-}
-
-export function onTelegramIncoming(
-  callback: (data: { sessionId: string; text: string; from: string }) => void
-): Promise<UnlistenFn> {
-  return transport.listen<{ sessionId: string; text: string; from: string }>(
-    "telegram_incoming",
-    callback
-  );
-}
-
-export function onWorkgroupTaskUpdated(
-  callback: (data: WorkgroupTaskUpdatedEvent) => void
-): Promise<UnlistenFn> {
-  return transport.listen<WorkgroupTaskUpdatedEvent>(
-
-    "workgroup_task_updated",
-    callback
-  );
-}
-
-export const SpecBoardAPI = {
-  open: () => transport.invoke<void>("open_spec_board_window"),
-  new: (repoRoot?: string | null) =>
-    transport.invoke<SpecBoardDocument>("spec_board_new", { repoRoot: repoRoot ?? null }),
-  pickOpen: (repoRoot?: string | null) =>
-    transport.invoke<SpecBoardDocument | null>("spec_board_pick_open", { repoRoot: repoRoot ?? null }),
-  openFile: (path: string) =>
-    transport.invoke<SpecBoardDocument>("spec_board_open", { path }),
-  save: (docId: string, content: string) =>
-    transport.invoke<SpecBoardDocument>("spec_board_save", { docId, content }),
-  pickSave: (docId: string, content: string, repoRoot?: string | null) =>
-    transport.invoke<SpecBoardDocument | null>("spec_board_pick_save", { docId, content, repoRoot: repoRoot ?? null }),
-  updateContent: (docId: string, content: string) =>
-    transport.invoke<SpecBoardDocument>("spec_board_update_content", { docId, content }),
-  listSnapshots: (docId: string) =>
-    transport.invoke<SpecBoardSnapshot[]>("spec_board_list_snapshots", { docId }),
-  checkoutSnapshot: (docId: string, snapshotId: string) =>
-    transport.invoke<SpecBoardDocument>("spec_board_checkout_snapshot", { docId, snapshotId }),
-  applyExternal: (docId: string) =>
-    transport.invoke<SpecBoardDocument>("spec_board_apply_external", { docId }),
-  keepMine: (docId: string) =>
-    transport.invoke<SpecBoardDocument>("spec_board_keep_mine", { docId }),
-  close: (docId: string) =>
-    transport.invoke<void>("spec_board_close", { docId }),
-};
-
-export function onSpecBoardChanged(callback: (payload: SpecBoardChangedEvent) => void): Promise<UnlistenFn> {
-  return transport.listen<SpecBoardChangedEvent>("spec_board_changed", callback);
-}
-
-export function onSpecBoardConflict(callback: (payload: SpecBoardDocument) => void): Promise<UnlistenFn> {
-  return transport.listen<SpecBoardDocument>("spec_board_conflict", callback);
-}
-
-export function onSpecBoardFileMissing(callback: (payload: { docId: string; path: string }) => void): Promise<UnlistenFn> {
-  return transport.listen<{ docId: string; path: string }>("spec_board_file_missing", callback);
-}
-
-// --- quit gate --------------------------------------------------------------
-//
-// Typed wrappers over phase 1's `quit_*` commands and events. They go through
-// the same `transport` funnel as every other command, so the Tauri path keeps
-// its blackbox accounting and the WS path keeps its parity; nothing here
-// imports `@tauri-apps/api` directly. The caller window label is always
-// supplied by Tauri, never by this module.
-
-/** Terminal outcomes of `quit_application` and payloads of `app_quit_outcome`. */
-export type QuitOutcomeKind = "Exiting" | "Aborted" | "InFlight" | "Stale";
-
-/** Abort reasons phase 1 can report, already lower-cased on the wire. */
-export type QuitAbortReason =
-  | "refused"
-  | "timeout"
-  | "unregistered"
-  | "destroyed"
-  | "cancelled";
-
-export interface QuitOutcome {
-  outcome: QuitOutcomeKind;
-  epoch: number;
-  reason?: QuitAbortReason;
-  refusingLabels?: string[];
-  unansweredLabels?: string[];
-}
-
-/** `quit_gate_register` answer: enrolled, or refused inside an active round. */
-export type QuitGateRegistration =
-  | { status: "Registered" }
-  | { status: "InFlight"; epoch: number };
-
-export interface AppQuitStartedPayload {
-  epoch: number;
-  attemptId: string;
-}
-
-/** `app_quit_requested` / `app_quit_cancelled` payload, carrying its target label. */
-export interface AppQuitTargetPayload {
-  epoch: number;
-  label: string;
-}
-
-export const QuitAPI = {
-  /** Starts one normal quit round. `attemptId` correlates the round's start event. */
-  startQuit: (attemptId: string) =>
-    transport.invoke<QuitOutcome>("quit_application", { force: false, attemptId }),
-
-  /** Forces the bound live epoch. A stale epoch answers `Stale` with no exit. */
-  forceQuit: (epoch: number) =>
-    transport.invoke<QuitOutcome>("quit_application", { force: true, epoch }),
-
-  registerGate: () =>
-    transport.invoke<QuitGateRegistration>("quit_gate_register", {}),
-
-  unregisterGate: () => transport.invoke<void>("quit_gate_unregister", {}),
-
-  resolveGate: (epoch: number, consent: boolean) =>
-    transport.invoke<void>("quit_gate_resolve", { epoch, consent }),
-
-  reportProgress: (epoch: number, busy: boolean) =>
-    transport.invoke<void>("quit_gate_progress", { epoch, busy }),
-};
-
-/** Main-only start event for its own pending attempt; scoped to this window. */
-export function onAppQuitStarted(
-  callback: (payload: AppQuitStartedPayload) => void,
-): Promise<UnlistenFn> {
-  return transport.listen<AppQuitStartedPayload>("app_quit_started", callback, {
-    scopeToCurrentWindow: true,
-  });
-}
-
-/**
- * Terminal abort outcome addressed at `main`.
- *
- * `options` exists because the unregistered Spec Board listens UNSCOPED (an
- * `Any` listener receives an `emit_to` regardless of label), while main keeps
- * the scoped registration its targeted delivery expects. Callers filter epochs
- * themselves: the payload is data, the label filter is not an isolation
- * boundary.
- */
-export function onAppQuitOutcome(
-  callback: (payload: QuitOutcome) => void,
-  options?: ListenOptions,
-): Promise<UnlistenFn> {
-  return transport.listen<QuitOutcome>("app_quit_outcome", callback, options);
-}
-
-/** Consent request targeted at this gate window; scoped to the current window. */
-export function onAppQuitRequested(
-  callback: (payload: AppQuitTargetPayload) => void,
-): Promise<UnlistenFn> {
-  return transport.listen<AppQuitTargetPayload>("app_quit_requested", callback, {
-    scopeToCurrentWindow: true,
-  });
-}
-
-/** The round this gate belonged to was cancelled; scoped to the current window. */
-export function onAppQuitCancelled(
-  callback: (payload: AppQuitTargetPayload) => void,
-): Promise<UnlistenFn> {
-  return transport.listen<AppQuitTargetPayload>("app_quit_cancelled", callback, {
-    scopeToCurrentWindow: true,
-  });
-}
+export type { QuitOutcomeKind, QuitAbortReason, QuitOutcome, QuitGateRegistration, AppQuitStartedPayload, AppQuitTargetPayload } from "./ipc/quit-api";
+export const QuitAPI = createQuitAPI(transport);
+export const {
+  onAppQuitStarted,
+  onAppQuitOutcome,
+  onAppQuitRequested,
+  onAppQuitCancelled,
+} = createQuitEvents(transport);
