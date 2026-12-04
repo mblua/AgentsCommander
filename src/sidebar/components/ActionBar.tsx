@@ -155,10 +155,15 @@ const ActionBar: Component = () => {
     setShowDropdown(false);
     setIsPendingDialog(true);
     try {
-      const { picked, hasWorkspace } = await projectStore.pickAndCheck();
+      const { picked, hasWorkspace, loadError } = await projectStore.pickAndCheck();
       if (!picked) return;
+      if (loadError) showToast(loadError);
       if (!hasWorkspace) {
-        await projectStore.createAndLoad(picked);
+        try {
+          await projectStore.createAndLoad(picked);
+        } catch (e) {
+          showToast(typeof e === "string" ? e : String(e));
+        }
       }
     } finally {
       setIsPendingDialog(false);
@@ -179,7 +184,8 @@ const ActionBar: Component = () => {
       if (!picked) return;
       const hasWorkspace = await ProjectAPI.checkPath(picked);
       if (hasWorkspace) {
-        await projectStore.loadProject(picked);
+        const loadError = await projectStore.loadProject(picked);
+        if (loadError) showToast(loadError);
       } else {
         showToast("No AC project found in this folder (.ac/ not found)");
       }

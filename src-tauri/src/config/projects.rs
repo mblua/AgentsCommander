@@ -15,7 +15,7 @@ use crate::filesystem::config_locations;
 use crate::filesystem::projects as project_fs;
 use std::collections::HashSet;
 use std::ops::ControlFlow;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use super::ac_root::{ac_root_for_project, existing_ac_root, has_ac_root};
 use super::settings::AppSettings;
@@ -106,6 +106,15 @@ pub enum ProjectError {
         operation: &'static str,
         error: String,
     },
+    #[error(
+        "project folder name '{name}' is already used by project '{existing_name}' at \
+         {existing_path}; rename the folder or remove that project first"
+    )]
+    DuplicateProjectName {
+        name: String,
+        existing_name: String,
+        existing_path: String,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -147,6 +156,7 @@ pub fn register_existing_project(
         return Err(ProjectError::AcRootMissing(abs));
     }
     let abs_str = abs.to_string_lossy().into_owned();
+    ensure_unique_project_name(settings, &abs_str)?;
     let registered = upsert_project_path(settings, &abs_str);
     Ok(ProjectRegistration {
         path: abs_str,
@@ -225,6 +235,7 @@ fn register_new_project_with_store(
     store: NewProjectSettingsStore,
     activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
 ) -> Result<ProjectRegistration, ProjectError> {
+    check_new_project_name(settings, raw_path)?;
     let prepared = prepare_new_project_impl(raw_path, activation, |ac_root, on_publication| {
         crate::config::session_context::create_default_context_templates_with_publications(
             ac_root,
@@ -258,7 +269,7 @@ fn register_new_project_with_store(
             error: "project metadata is malformed".to_string(),
         });
     }
-    let result = commit_prepared_new_project(&mut candidate, &prepared);
+    let result = commit_prepared_new_project(&mut candidate, &prepared)?;
     prepared.revalidate()?;
     let saved = result.created || result.registered;
     if saved {
@@ -471,14 +482,15 @@ where
 pub(crate) fn commit_prepared_new_project(
     settings: &mut AppSettings,
     prepared: &PreparedNewProject,
-) -> ProjectRegistration {
+) -> Result<ProjectRegistration, ProjectError> {
     let abs_str = prepared.abs.to_string_lossy().into_owned();
+    ensure_unique_project_name(settings, &abs_str)?;
     let registered = upsert_project_path(settings, &abs_str);
-    ProjectRegistration {
+    Ok(ProjectRegistration {
         path: abs_str,
         registered,
         created: prepared.created,
-    }
+    })
 }
 
 #[allow(
@@ -751,6 +763,81 @@ fn path_compare_key(s: &str) -> String {
         s.strip_prefix(r"\\?\").unwrap_or(s).to_string()
     };
     normalize_for_compare(&without_extended)
+}
+
+/// #5339: the folder a path points to. Canonical when it exists (follows
+/// symlinks); otherwise a lexical clean so a trailing `..` is resolved.
+fn resolved_project_path(raw: &str) -> PathBuf {
+    let path = Path::new(raw);
+    if let Ok(canonical) = project_fs::canonical_project_path(path) {
+        return canonical;
+    }
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// (identity key, folder name) of a project path.
+fn project_identity(raw: &str) -> (String, Option<String>) {
+    let resolved = resolved_project_path(raw);
+    let name = resolved
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    (path_compare_key(&resolved.to_string_lossy()), name)
+}
+
+/// #5339: reject a folder name already used by another active or archived
+/// project (case-insensitive). Re-opening the same folder is never checked.
+fn ensure_unique_project_name(settings: &AppSettings, abs_path: &str) -> Result<(), ProjectError> {
+    let (key, name) = project_identity(abs_path);
+    if settings
+        .project_paths
+        .iter()
+        .any(|p| project_identity(p).0 == key)
+    {
+        return Ok(());
+    }
+    let Some(name) = name else {
+        return Ok(());
+    };
+    let folded = name.to_lowercase();
+    let clash = settings
+        .project_paths
+        .iter()
+        .chain(&settings.archived_project_paths)
+        .find_map(|p| match project_identity(p) {
+            (other_key, Some(other)) if other_key != key && other.to_lowercase() == folded => {
+                Some((other, p.clone()))
+            }
+            _ => None,
+        });
+    match clash {
+        Some((existing_name, existing_path)) => Err(ProjectError::DuplicateProjectName {
+            name,
+            existing_name,
+            existing_path,
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Pre-check for new-project flows, before any filesystem effect.
+pub(crate) fn check_new_project_name(
+    settings: &AppSettings,
+    raw_path: &str,
+) -> Result<(), ProjectError> {
+    let abs = absolutise(raw_path)?;
+    ensure_unique_project_name(settings, &abs.to_string_lossy())
 }
 
 #[cfg(test)]

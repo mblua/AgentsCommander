@@ -56,7 +56,7 @@ const [initState, setInitState] = createSignal<{ attempted: boolean; pathCount: 
   attempted: false,
   pathCount: 0,
 });
-const inFlightLoads = new Map<string, Promise<void>>();
+const inFlightLoads = new Map<string, Promise<string | null>>();
 const inFlightReloads = new Map<string, Promise<void>>();
 const archiveChangeTails = new Map<string, Promise<void>>();
 const queuedReloads = new Set<string>();
@@ -504,9 +504,9 @@ export const projectStore = {
     return initState();
   },
 
-  async loadProject(path: string) {
+  async loadProject(path: string): Promise<string | null> {
     const normalized = normalizePath(path);
-    if (projects().some((p) => normalizePath(p.path) === normalized)) return;
+    if (projects().some((p) => normalizePath(p.path) === normalized)) return null;
     const existing = inFlightLoads.get(normalized);
     if (existing) return existing;
 
@@ -520,9 +520,12 @@ export const projectStore = {
           discoverAndAppendIfCurrent(reg.path, normalizedReg)
         );
         setLastLoadError(null);
+        return null;
       } catch (e) {
         console.error("Failed to load project:", e);
-        setLastLoadError(formatLoadError(e));
+        const message = formatLoadError(e);
+        setLastLoadError(message);
+        return message;
       } finally {
         loadingCount--;
         if (loadingCount === 0) setLoading(false);
@@ -623,19 +626,24 @@ export const projectStore = {
     noteNewProject(normalized, true);
   },
 
-  async pickAndCheck(): Promise<{ picked: string | null; hasWorkspace: boolean }> {
+  async pickAndCheck(): Promise<{
+    picked: string | null;
+    hasWorkspace: boolean;
+    loadError: string | null;
+  }> {
     const picked = await AgentCreatorAPI.pickFolder(undefined, NEW_PROJECT_PICKER_TITLE);
     if (!picked) {
       noteNewProject(null, false);
-      return { picked: null, hasWorkspace: false };
+      return { picked: null, hasWorkspace: false, loadError: null };
     }
 
     const hasWorkspace = await ProjectAPI.checkPath(picked);
+    let loadError: string | null = null;
     if (hasWorkspace) {
-      await projectStore.loadProject(picked);
+      loadError = await projectStore.loadProject(picked);
       noteNewProject(normalizePath(picked), false);
     }
-    return { picked, hasWorkspace };
+    return { picked, hasWorkspace, loadError };
   },
 
 
