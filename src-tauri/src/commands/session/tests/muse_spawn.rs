@@ -99,9 +99,9 @@ async fn muse_live_root_selection_is_one_fresh_replacement() {
 }
 
 #[tokio::test]
-#[ignore = "#2854 WIP/technical debt: simulator-dependent C19 reclaim test"]
 async fn retained_exited_respawn_c19_completed_restarts_reclaim_more_than_64_entries() {
-    let settings = muse_test_settings("muse");
+    let mut settings = muse_test_settings("muse");
+    settings.resource_monitor_enabled = false;
     let manager = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
     let backend = Arc::new(CapturingSpawnBackend::default());
     let pty = Arc::new(Mutex::new(crate::pty::manager::PtyManager::new_for_test(

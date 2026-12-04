@@ -194,14 +194,6 @@
       "resolution": "Stays ignored by design; its parent row runs it with cargo test --lib <name> --exact --ignored --test-threads=1 in a child process armed with AC2786_LOAD_PROBE=1."
     },
     {
-      "id": "rust:src-tauri/src/commands/session/tests/muse_spawn.rs::retained_exited_respawn_c19_completed_restarts_reclaim_more_than_64_entries",
-      "category": "ignored-rust-test",
-      "owner": "dev-rust",
-      "issue": 2854,
-      "reason": "#2854 WIP/technical debt: simulator-dependent C19 reclaim test.",
-      "resolution": "Fix the fixture under #2854, then remove #[ignore] and this entry."
-    },
-    {
       "id": "rust:src-tauri/src/phone/mailbox/tests/retained_exited.rs::retained_exited_respawn_ordinary_ticket_source_and_newer_b",
       "category": "ignored-rust-test",
       "owner": "dev-rust",
