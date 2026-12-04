@@ -24,6 +24,8 @@ export interface PushToastOptions {
    *  exists, the aggregated blocked-menu notice, so `MAX_VISIBLE` remains an
    *  honest cap: the last eviction tier can still take it. */
   pinned?: boolean;
+  /** Language of `message`, set as its `lang`. Omit to inherit the page language. */
+  lang?: string;
 }
 
 export interface Toast {
@@ -35,6 +37,7 @@ export interface Toast {
   secondaryAction?: ToastAction;
   tag?: string;
   pinned?: boolean;
+  lang?: string;
 }
 
 // Errors stay until dismissed (a failure MUST be noticed); info/success
@@ -130,6 +133,7 @@ function updateTaggedToast(existingIndex: number, opts: PushToastOptions): numbe
   setToasts(existingIndex, "action", opts.action);
   setToasts(existingIndex, "secondaryAction", opts.secondaryAction);
   setToasts(existingIndex, "pinned", opts.pinned);
+  setToasts(existingIndex, "lang", opts.lang);
   return existing.id;
 }
 
@@ -175,6 +179,7 @@ export const toastStore = {
       secondaryAction: opts.secondaryAction,
       tag: opts.tag,
       pinned: opts.pinned,
+      lang: opts.lang,
     };
 
     const next = [...toasts, toast];
