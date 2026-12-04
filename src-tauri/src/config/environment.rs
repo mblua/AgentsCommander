@@ -88,7 +88,7 @@ pub(crate) fn mise_data_dir() -> Option<std::ffi::OsString> {
     std::env::var_os("MISE_DATA_DIR").filter(|v| !v.is_empty())
 }
 
-/// Set by the AppImage runtime; empty counts as set (any value means AppImage).
+/// Set by the `AppImage` runtime; empty counts as set (any value means `AppImage`).
 pub(crate) fn in_appimage() -> bool {
     std::env::var_os("APPIMAGE").is_some()
 }

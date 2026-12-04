@@ -464,7 +464,7 @@ impl MailboxPoller {
     /// no SELF-HANDOFF.md would wipe context with no way to resume (the agent would post-clear
     /// read a nonexistent file = blank). Queue-time intent guard (not transactional): the real
     /// read-time safety net is the handoff prompt's "if missing or empty, wait" clause
-    /// (self_clear_handoff_base_prompt). Use .is_file() so a stray directory named
+    /// (`self_clear_handoff_base_prompt`). Use .`is_file()` so a stray directory named
     /// SELF-HANDOFF.md does not pass. Runs BEFORE the idempotency insert and the archive, so
     /// nothing is queued/archived with nothing to resume. Returns the reject outcome, if any.
     async fn reject_missing_handoff(
