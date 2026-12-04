@@ -33,10 +33,10 @@ export interface ReposHandlers {
   onOpenRepo: (sourcePath: string) => void;
   onOpenBrowse: (url: string) => void;
 }
-export interface SelectHandler {
+interface SelectHandler {
   onSelect: () => void;
 }
-export interface OpenFolderOptions {
+interface OpenFolderOptions {
   onSelect: () => void;
   label?: string;
   title?: string;
@@ -49,7 +49,7 @@ export interface TelegramHandlers {
   onSelect: () => void;
   onSelectBot: (botId: string) => void;
 }
-export interface DeleteAgentHandlers {
+interface DeleteAgentHandlers {
   onSelect: () => void;
   testId: string;
 }
@@ -72,7 +72,7 @@ export interface TaskTitleData {
   onSave: () => void;
   onCancel: () => void;
 }
-export interface ClearTaskTitleOptions {
+interface ClearTaskTitleOptions {
   onSelect: () => void;
   disabled?: boolean;
   title?: string;
