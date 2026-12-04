@@ -45,11 +45,11 @@ function seeTerminalAction(name: string, target: string) {
     dismissOnClick: false,
     onClick: () => {
       SessionAPI.switch(target).catch((e: unknown) => {
-        toastStore.info(
-          isSelectionCoordinatorBusyError(e)
-            ? `${name}: busy, try again`
-            : `${name}: could not open the terminal`,
-        );
+        if (isSelectionCoordinatorBusyError(e)) {
+          toastStore.warning(`${name}: busy, try again`, { durationMs: 4000 });
+        } else {
+          toastStore.error(`${name}: could not open the terminal`, { durationMs: 4000 });
+        }
       });
     },
   };
@@ -89,10 +89,12 @@ export async function showSessionWarningToast(
   }
 
   const message = `${name}: ${warning.message}`;
-  toastStore.error(
+  toastStore.push({
     message,
-    target ? { secondaryAction: seeTerminalAction(name, target) } : undefined,
-  );
+    // A failed self-handoff is a failure; every other session warning is a warning.
+    kind: warning.kind === "self-handoff-failed" ? "error" : "warning",
+    secondaryAction: target ? seeTerminalAction(name, target) : undefined,
+  });
 }
 
 export function resetSessionWarningToastForTests(): void {

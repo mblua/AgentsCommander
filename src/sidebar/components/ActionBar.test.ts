@@ -603,7 +603,7 @@ describe("ActionBar sound sink alert", () => {
   const expectOneSinkToast = () => {
     expect(toastStore.items).toHaveLength(1);
     expect(toastStore.items[0]?.tag).toBe("audio-sink-missing");
-    expect(toastStore.items[0]?.kind).toBe("error");
+    expect(toastStore.items[0]?.kind).toBe("warning");
     expect(toastStore.items[0]?.message).toBe(MESSAGE);
   };
 
@@ -637,7 +637,7 @@ describe("ActionBar sound sink alert", () => {
 
   it("a click in alert shows the sticky toast before it mutes", async () => {
     __setAudioSinkStatusForTests("missing");
-    const spy = vi.spyOn(toastStore, "error");
+    const spy = vi.spyOn(toastStore, "warning");
     const { dispose } = renderActionBar();
     soundButton().click();
     await flush();
