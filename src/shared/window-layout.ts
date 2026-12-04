@@ -2,7 +2,7 @@ import { isTauri } from "./platform";
 
 const SIDEBAR_WIDTH_RATIO = 0.4;
 
-export type LayoutSide = "left" | "right";
+type LayoutSide = "left" | "right";
 
 export async function applyWindowLayout(side: LayoutSide): Promise<void> {
   if (!isTauri) return; // No window layout in browser mode
