@@ -101,6 +101,9 @@ impl TelegramEvents for RecordingEvents {
 }
 
 async fn check_delivery(injection_fails: bool, valid_session: bool) {
+    // Holds the global diagnostic-file lock: `BridgeLogger` and `deliver_text`
+    // write `telegram-bridge.log`, which room-only watcher tests assert is untouched.
+    let _logs = crate::telegram::codex_watcher::lock_global_diagnostic_files().await;
     let trace = Arc::new(Mutex::new(DeliveryTrace::default()));
     let runtime = RecordingRuntime {
         trace: Arc::clone(&trace),
@@ -156,6 +159,9 @@ async fn delivery_emits_final_event_for_invalid_session_identity() {
 }
 
 async fn trace_for(text: &str) -> Vec<String> {
+    // Holds the global diagnostic-file lock: `BridgeLogger` and `deliver_text`
+    // write `telegram-bridge.log`, which room-only watcher tests assert is untouched.
+    let _logs = crate::telegram::codex_watcher::lock_global_diagnostic_files().await;
     let trace = Arc::new(Mutex::new(DeliveryTrace::default()));
     let runtime = RecordingRuntime {
         trace: Arc::clone(&trace),
