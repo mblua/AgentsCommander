@@ -367,18 +367,22 @@ describe("verification, cancellation folds and terminal first-winner", () => {
   // row response folding
   // -------------------------------------------------------------------------
 
+  /** Fresh store with `claude` running, cancel answered with `disposition`; cancels that row. */
+  async function cancelRunningRowWith(disposition: string): Promise<boolean> {
+    resetAgentUpdateForTests();
+    fake.clearCalls();
+    fake.resolve(
+      "get_agent_update_status",
+      status({ inProgress: true, nodes: [node("claude")] }),
+    );
+    resolveCancel(disposition);
+    setAgentUpdateStore({ inProgress: true, nodes: [node("claude")], running: [ref("claude")] });
+    return cancelAgentUpdateRow("claude");
+  }
+
   it("`requested` and `already_requested` latch the row AND fold it into cancelRequested, then hydrate once", async () => {
     for (const disposition of ["requested", "already_requested"]) {
-      resetAgentUpdateForTests();
-      fake.clearCalls();
-      fake.resolve(
-        "get_agent_update_status",
-        status({ inProgress: true, nodes: [node("claude")] }),
-      );
-      resolveCancel(disposition);
-      setAgentUpdateStore({ inProgress: true, nodes: [node("claude")], running: [ref("claude")] });
-
-      const accepted = await cancelAgentUpdateRow("claude");
+      const accepted = await cancelRunningRowWith(disposition);
       expect(accepted).toBe(true);
       expect(fake.lastCall("agent_update_cancel")?.args).toEqual({ command: "claude" });
       expect(store.cancelResponses).toEqual(["claude"]);
@@ -390,16 +394,7 @@ describe("verification, cancellation folds and terminal first-winner", () => {
 
   it("`already_terminal` and `not_in_pass` latch the row, fabricate no result and request nothing", async () => {
     for (const disposition of ["already_terminal", "not_in_pass"]) {
-      resetAgentUpdateForTests();
-      fake.clearCalls();
-      fake.resolve(
-        "get_agent_update_status",
-        status({ inProgress: true, nodes: [node("claude")] }),
-      );
-      resolveCancel(disposition);
-      setAgentUpdateStore({ inProgress: true, nodes: [node("claude")], running: [ref("claude")] });
-
-      const accepted = await cancelAgentUpdateRow("claude");
+      const accepted = await cancelRunningRowWith(disposition);
       expect(accepted).toBe(true);
       expect(store.cancelResponses).toEqual(["claude"]);
       expect(store.cancelRequested).toEqual([]);
