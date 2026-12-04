@@ -1,61 +1,39 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import WatchersApp, { STARTUP_DEGRADED_MESSAGE } from "./App";
 import { ALL_SESSIONS_LIMIT } from "./activity";
 import {
   AGENT_SESSIONS,
   deferred,
+  InertWsTransport,
   flush,
   match,
   snapshot,
   startupBanner,
   transportWith,
+  useWindowDom,
 } from "./App.testkit";
 import { FakeTransport } from "../shared/testing/fake-transport";
 import {
   input,
-  installBrowserDomStubs,
   renderWithFakeTransport,
-  resetUiStoresForTests,
   waitFor,
 } from "../shared/testing/ui-harness";
 import type { Session, WatcherActivitySnapshot } from "../shared/types";
 
-// A call that lands after `rendered.cleanup()` restores the test transport falls through to
-// the default one, which outside Tauri is a real `WsTransport`. Under jsdom that opens a `ws`
-// client and leaves an unhandled rejection. An inert stand-in keeps those late calls
-// pending instead of reaching the network.
+// Late calls after cleanup must not reach a real `ws` client: see `InertWsTransport`. The
+// factory stays synchronous and defers the lookup to construction time, because awaiting the
+// testkit here would deadlock: it reaches this module through `ipc.ts`.
 vi.mock("../shared/transport-ws", () => ({
   WsTransport: class {
-    invoke(): Promise<never> {
-      return new Promise<never>(() => {});
-    }
-    listen(): Promise<() => void> {
-      return Promise.resolve(() => {});
-    }
-    emit(): Promise<void> {
-      return Promise.resolve();
-    }
-    connectionState(): { state: "disconnected"; generation: number } {
-      return { state: "disconnected", generation: 0 };
+    constructor() {
+      return new InertWsTransport();
     }
   },
 }));
 
 describe("the watcher activity window", () => {
-  let cleanupDom: (() => void) | null = null;
-
-  beforeEach(() => {
-    cleanupDom = installBrowserDomStubs();
-    resetUiStoresForTests();
-  });
-
-  afterEach(() => {
-    cleanupDom?.();
-    cleanupDom = null;
-    resetUiStoresForTests();
-    document.body.replaceChildren();
-  });
+  useWindowDom();
 
   // Test 81, the four states told apart from snapshot values alone.
   it("shows the warming state before the engine has ticked, never the day-one message", async () => {

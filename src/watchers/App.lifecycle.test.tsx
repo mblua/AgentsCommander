@@ -11,33 +11,30 @@ import WatchersApp, {
   STARTUP_DEGRADED_MESSAGE,
   withDeadline,
 } from "./App";
-import { deferred, match, snapshot, startupBanner, transportWith } from "./App.testkit";
+import {
+  deferred,
+  InertWsTransport,
+  flushMicrotaskTurns,
+  match,
+  snapshot,
+  startupBanner,
+  transportWith,
+  useWindowDom,
+} from "./App.testkit";
 import { FakeTransport } from "../shared/testing/fake-transport";
 import {
-  installBrowserDomStubs,
   renderWithFakeTransport,
-  resetUiStoresForTests,
   waitFor,
 } from "../shared/testing/ui-harness";
 import type { WatcherActivitySnapshot } from "../shared/types";
 
-// A call that lands after `rendered.cleanup()` restores the test transport falls through to
-// the default one, which outside Tauri is a real `WsTransport`. Under jsdom that opens a `ws`
-// client and leaves an unhandled rejection. An inert stand-in keeps those late calls
-// pending instead of reaching the network.
+// Late calls after cleanup must not reach a real `ws` client: see `InertWsTransport`. The
+// factory stays synchronous and defers the lookup to construction time, because awaiting the
+// testkit here would deadlock: it reaches this module through `ipc.ts`.
 vi.mock("../shared/transport-ws", () => ({
   WsTransport: class {
-    invoke(): Promise<never> {
-      return new Promise<never>(() => {});
-    }
-    listen(): Promise<() => void> {
-      return Promise.resolve(() => {});
-    }
-    emit(): Promise<void> {
-      return Promise.resolve();
-    }
-    connectionState(): { state: "disconnected"; generation: number } {
-      return { state: "disconnected", generation: 0 };
+    constructor() {
+      return new InertWsTransport();
     }
   },
 }));
@@ -208,19 +205,7 @@ describe("bounding one activity round", () => {
  * settles never reaches.
  */
 describe("the activity poll chain", () => {
-  let cleanupDom: (() => void) | null = null;
-
-  beforeEach(() => {
-    cleanupDom = installBrowserDomStubs();
-    resetUiStoresForTests();
-  });
-
-  afterEach(() => {
-    cleanupDom?.();
-    cleanupDom = null;
-    resetUiStoresForTests();
-    document.body.replaceChildren();
-  });
+  useWindowDom();
 
   /**
    * Drive the mount with microtask turns, never `waitFor`.
@@ -244,9 +229,7 @@ describe("the activity poll chain", () => {
    * before any timer was advanced. That is this count, not broken arming. 200 microtask turns
    * cost microseconds, so the margin is cheap.
    */
-  const flushMount = async (): Promise<void> => {
-    for (let i = 0; i < 200; i += 1) await Promise.resolve();
-  };
+  const flushMount = (): Promise<void> => flushMicrotaskTurns(200);
 
   const errorBanner = (root: HTMLElement): HTMLElement | null =>
     root.querySelector<HTMLElement>('[data-ac-testid="watchers.error"]');
@@ -428,31 +411,19 @@ describe("the activity poll chain", () => {
  * made to settle. Neither half works alone.
  */
 describe("the watcher window mount chain", () => {
-  let cleanupDom: (() => void) | null = null;
-
-  beforeEach(() => {
-    cleanupDom = installBrowserDomStubs();
-    resetUiStoresForTests();
-  });
-
-  afterEach(() => {
-    cleanupDom?.();
-    cleanupDom = null;
-    resetUiStoresForTests();
-    document.body.replaceChildren();
-  });
+  useWindowDom();
 
   /**
    * The poll-chain driver, at its mount-chain count.
    *
-   * Copied rather than shared because AC2 makes `flushMount()`'s turn count the ONLY permitted
-   * modification inside the poll-chain block, and hoisting it to module scope would be a second
-   * one. `waitFor` is still unusable here for the reason given in that block: it polls on
-   * `Date.now()` and a real `setTimeout`, both of which `vi.useFakeTimers()` replaces.
+   * It once kept a private copy of the loop because AC2 of the original change (#1196's plan,
+   * which limited that diff over the #1188 poll-chain block) made `flushMount()`'s turn count
+   * its only permitted modification there. AC2 bound that change alone; both drivers now share
+   * `flushMicrotaskTurns` and keep their own count. `waitFor` is still unusable here for the
+   * reason given in that block: it polls on `Date.now()` and a real `setTimeout`, both of which
+   * `vi.useFakeTimers()` replaces.
    */
-  const flushMount = async (): Promise<void> => {
-    for (let i = 0; i < 200; i += 1) await Promise.resolve();
-  };
+  const flushMount = (): Promise<void> => flushMicrotaskTurns(200);
 
   /**
    * Drain the zero-length deadlines the exhausted budget arms.

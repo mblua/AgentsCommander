@@ -1,5 +1,10 @@
 import { FakeTransport } from "../shared/testing/fake-transport";
-import { session } from "../shared/testing/ui-harness";
+import { afterEach, beforeEach } from "vitest";
+import {
+  installBrowserDomStubs,
+  resetUiStoresForTests,
+  session,
+} from "../shared/testing/ui-harness";
 import type { WatcherActivitySnapshot, WatcherMatchPayload } from "../shared/types";
 
 export function snapshot(
@@ -84,3 +89,51 @@ export async function flush(): Promise<void> {
 export const startupBanner = (root: HTMLElement): HTMLElement | null =>
   root.querySelector<HTMLElement>('[data-ac-testid="watchers.startupDegraded"]');
 
+
+/**
+ * Inert stand-in for `WsTransport`, installed by each suite's `vi.mock("../shared/transport-ws")`.
+ *
+ * A call that lands after `rendered.cleanup()` restores the test transport falls through to
+ * the default one, which outside Tauri is a real `WsTransport`. Under jsdom that opens a `ws`
+ * client and leaves an unhandled rejection. This keeps those late calls pending instead of
+ * reaching the network.
+ */
+export class InertWsTransport {
+  invoke(): Promise<never> {
+    return new Promise<never>(() => {});
+  }
+  listen(): Promise<() => void> {
+    return Promise.resolve(() => {});
+  }
+  emit(): Promise<void> {
+    return Promise.resolve();
+  }
+  connectionState(): { state: "disconnected"; generation: number } {
+    return { state: "disconnected", generation: 0 };
+  }
+}
+
+/**
+ * Register, in the calling `describe`, the browser DOM stubs and UI-store reset that every
+ * window suite needs. Each call owns its own cleanup, so suites stay isolated.
+ */
+export function useWindowDom(): void {
+  let cleanupDom: (() => void) | null = null;
+
+  beforeEach(() => {
+    cleanupDom = installBrowserDomStubs();
+    resetUiStoresForTests();
+  });
+
+  afterEach(() => {
+    cleanupDom?.();
+    cleanupDom = null;
+    resetUiStoresForTests();
+    document.body.replaceChildren();
+  });
+}
+
+/** Run `turns` microtask turns, never a timer: safe under `vi.useFakeTimers()`. */
+export async function flushMicrotaskTurns(turns: number): Promise<void> {
+  for (let i = 0; i < turns; i += 1) await Promise.resolve();
+}
