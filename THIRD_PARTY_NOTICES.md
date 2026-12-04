@@ -628,7 +628,7 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - dagre-d3-es 7.0.14 — MIT — texts: T442
 - dayjs 1.11.23 — MIT — texts: T443
 - delaunator 5.1.0 — ISC — texts: T444
-- dompurify 3.4.18 — (MPL-2.0 OR Apache-2.0) — texts: T94, T69
+- dompurify 3.5.1 — (MPL-2.0 OR Apache-2.0) — texts: T94, T69
 - entities 4.5.0 — BSD-2-Clause — texts: T445
 - es-toolkit 1.53.2 — MIT — texts: T446, T447
 - fastdom 1.0.12 — MIT — texts: T448
