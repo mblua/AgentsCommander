@@ -140,11 +140,11 @@ const AgentUpdateOverlay: Component = () => {
           const status = await AgentUpdateAPI.getStatus();
           const persisted = status?.answered?.[command];
           if (persisted === true) {
-            toastStore.info("This coding agent will be updated at the next startup.", {
+            toastStore.success("This coding agent will be updated at the next startup.", {
               durationMs: 10_000,
             });
           } else if (persisted === false) {
-            toastStore.info("You will not be asked again.", { durationMs: 10_000 });
+            toastStore.success("You will not be asked again.", { durationMs: 10_000 });
           }
         } catch (err) {
           console.error("[agent-update] getStatus after answer failed:", err);

@@ -3881,7 +3881,7 @@ const ProjectPanel: Component = () => {
                                     console.error("delete_agent_matrix failed:", e);
                                     const msg = typeof e === "string" ? e : (e as Error | null | undefined)?.message ?? "Failed to delete agent";
                                     if (msg.startsWith(AGENT_DELETE_PARTIAL_REMOVAL_PREFIX)) {
-                                      toastStore.info(formatAgentDeletePartialRemovalWarning(msg), { durationMs: null });
+                                      toastStore.warning(formatAgentDeletePartialRemovalWarning(msg), { durationMs: null });
                                       closeAgentDeleteModal();
                                       await projectStore.reloadProject(proj.path);
                                       return;

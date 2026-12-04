@@ -1106,7 +1106,7 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     await waitFor(() => expect(fake.callsFor("discover_project").length).toBeGreaterThan(initialDiscoveryCalls));
     await waitFor(() => {
       const toast = toastStore.items.find(
-        (item) => item.kind === "info" && item.message.includes("Agent was removed")
+        (item) => item.kind === "warning" && item.message.includes("Agent was removed")
       );
       expect(toast).toBeTruthy();
       expect(toast!.message).toContain("hidden cleanup folder remains");

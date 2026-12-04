@@ -221,4 +221,14 @@ describe("ToastHost", () => {
       document.removeEventListener("mousedown", spy);
     }
   });
+
+  it("renders a warning toast as a yellow assertive alert", () => {
+    dispose = renderHost();
+    toastStore.warning("w");
+    const item = q("toast.item");
+    expect(item?.classList.contains("toast-item--warning")).toBe(true);
+    expect(item?.getAttribute("data-ac-kind")).toBe("warning");
+    expect(item?.getAttribute("role")).toBe("alert");
+    expect(item?.getAttribute("aria-live")).toBe("assertive");
+  });
 });
