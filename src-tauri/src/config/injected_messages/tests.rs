@@ -361,8 +361,7 @@ static WRITE_LOG: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 pub(super) fn record_write(path: &Path) {
     let counted = COUNTED_DIRS
         .lock()
-        .map(|dirs| dirs.iter().any(|dir| path.starts_with(dir)))
-        .unwrap_or(false);
+        .is_ok_and(|dirs| dirs.iter().any(|dir| path.starts_with(dir)));
     if !counted {
         return;
     }
