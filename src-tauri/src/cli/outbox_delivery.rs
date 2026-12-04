@@ -35,7 +35,7 @@ pub(crate) fn confirm(outbox: &Path, id: &str) -> Result<(), ConfirmationError> 
 pub(crate) fn deliver(outbox: &Path, message: &OutboxMessage, action: &str) -> Result<(), String> {
     directories::ensure_cli_outbox(outbox)
         .map_err(|e| format!("failed to create outbox directory: {e}"))?;
-    let file = outbox.join(format!("{}.json", message.id));
+    let file = crate::phone::types::outbox_message_file(outbox, &message.id);
     let json = serde_json::to_string_pretty(message)
         .map_err(|e| format!("failed to serialize message: {e}"))?;
     documents::write_cli_outbox_message(&file, json.as_bytes())
