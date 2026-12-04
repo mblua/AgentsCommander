@@ -19,8 +19,8 @@ impl RecaptureBackoff {
         Self { site, attempts: 0 }
     }
 
-    /// Retries 1..=SPIN_RETRIES yield. Later retries sleep 25 ms doubling to 1 s.
-    /// Logs one warn per instance, on sleep number WARN_AFTER_SLEEPS.
+    /// Retries `1..=SPIN_RETRIES` yield. Later retries sleep 25 ms doubling to 1 s.
+    /// Logs one warn per instance, on sleep number `WARN_AFTER_SLEEPS`.
     pub(super) async fn wait(&mut self, reason: &'static str) {
         self.attempts = self.attempts.saturating_add(1);
         if self.attempts <= SPIN_RETRIES {

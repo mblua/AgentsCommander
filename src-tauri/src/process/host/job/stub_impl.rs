@@ -3,7 +3,7 @@
 //! The real Win32 implementation lives in `windows_impl`.
 
 /// No-op Job Object for non-Windows builds. The Win32 tree-kill primitive does
-/// not exist here, so PtyManager simply never holds one (`for_child` -> None).
+/// not exist here, so `PtyManager` simply never holds one (`for_child` -> None).
 pub struct JobObject;
 
 impl JobObject {

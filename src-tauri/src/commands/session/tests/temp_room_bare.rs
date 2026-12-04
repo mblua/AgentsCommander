@@ -40,7 +40,7 @@ struct TempRoomRun {
     pty_mgr: Arc<Mutex<crate::pty::manager::PtyManager>>,
 }
 
-/// `gate_create_with` (default_shell.rs) with the cwd as a parameter; the
+/// `gate_create_with` (`default_shell.rs`) with the cwd as a parameter; the
 /// coordinator stays open so the caller can restart before closing it.
 async fn launch_in(cwd: &str, container: bool) -> TempRoomRun {
     let mut settings = test_settings();
