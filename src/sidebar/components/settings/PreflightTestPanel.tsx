@@ -36,7 +36,7 @@ const NOTES = [
     + "use the saved values.",
 ];
 
-export interface PreflightTestPanelProps {
+interface PreflightTestPanelProps {
   agentId: string;
   letter: string | null;
   draft: AppSettings;
