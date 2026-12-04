@@ -269,7 +269,6 @@ pub(crate) enum RequiredVisibility {
     Private,
     Crate,
     Super,
-    Public,
 }
 
 fn restricted_visibility_parts(visibility: &Visibility) -> Option<(bool, Vec<String>)> {
@@ -314,7 +313,6 @@ pub(crate) fn require_visibility(
             .is_some_and(|(has_in, path)| !has_in && path.len() == 1 && path[0] == "crate"),
         RequiredVisibility::Super => restricted_visibility_parts(visibility)
             .is_some_and(|(has_in, path)| !has_in && path.len() == 1 && path[0] == "super"),
-        RequiredVisibility::Public => matches!(visibility, Visibility::Public(_)),
     };
     if matches {
         return Ok(());
@@ -325,7 +323,6 @@ pub(crate) fn require_visibility(
         RequiredVisibility::Private => "private",
         RequiredVisibility::Crate => "pub(crate) with absent in_token",
         RequiredVisibility::Super => "pub(super) with absent in_token",
-        RequiredVisibility::Public => "pub",
     };
     let evidence = if observed == "pub(in crate)" {
         "; measured detector 1.1.0 variant is graph-neutral, but it \
@@ -419,7 +416,7 @@ fn verify_output_module_ownership(
     }
     require_visibility(
         &telegram_output_declarations[0].vis,
-        RequiredVisibility::Public,
+        RequiredVisibility::Crate,
         "telegram::output module",
     )?;
     Ok(())
