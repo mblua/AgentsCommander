@@ -3,6 +3,7 @@ import "./shared/styles/select.css";
 import "./shared/console-capture";
 import { render } from "solid-js/web";
 import { WindowErrorBoundary } from "./shared/window-error-boundary";
+import { startLanguage } from "./shared/language";
 import { isTauri } from "./shared/platform";
 import TerminalApp from "./terminal/App";
 import BrowserApp from "./browser/App";
@@ -24,6 +25,8 @@ storeRemoteTokenFromUrl(params, sessionStorage);
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Root element not found");
+
+void startLanguage();
 
 if (isTauri) {
   void initAutomationBridge();

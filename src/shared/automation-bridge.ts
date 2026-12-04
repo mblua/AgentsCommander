@@ -1208,8 +1208,8 @@ async function runKeyAction(
   const chord = parseUiKeyChord(request.value)!;
   const expired = expiredMutationResponse(windowLabel, request, diagnostics);
   if (expired) return expired;
-
   element.focus();
+  element.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   const focused = document.activeElement === element;
   const eventView = element.ownerDocument.defaultView ?? window;
   const init: KeyboardEventInit = { ...chord, bubbles: true, cancelable: true, composed: true };

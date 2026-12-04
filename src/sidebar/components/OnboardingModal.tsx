@@ -2,14 +2,15 @@ import { Component } from "solid-js";
 import type { AppSettings } from "../../shared/types";
 import { SettingsAPI } from "../../shared/ipc";
 import { settingsStore } from "../../shared/stores/settings";
+import { message } from "../../shared/language";
 import CodingAgentQuickConfiguration from "./CodingAgentQuickConfiguration";
+import LanguageSetting from "./settings/LanguageSetting";
 
 // The first-run Welcome flow is now a thin wrapper over the reusable
 // CodingAgentQuickConfiguration. Every `onboardingDismissed` write lives here:
 // the reusable component never touches first-run state, so other consumers can
 // mount it without dismissing onboarding as a side effect.
-const WELCOME_TITLE = "Welcome";
-const WELCOME_MESSAGE = "Welcome to AgentsCommander! Let's set up your first Coding Agent.";
+// Text is read in the JSX props, never stored, so a language change updates it.
 
 const OnboardingModal: Component<{ onClose: () => void }> = (props) => {
   // Cancel path: persist dismissal, then close. Escape resolves to this same
@@ -32,9 +33,17 @@ const OnboardingModal: Component<{ onClose: () => void }> = (props) => {
 
   return (
     <CodingAgentQuickConfiguration
-      title={WELCOME_TITLE}
-      message={WELCOME_MESSAGE}
-      ariaLabel="Set up your first Coding Agent"
+      title={message("welcome.title")}
+      message={message("welcome.intro")}
+      ariaLabel={message("welcome.dialogLabel")}
+      languageSetting={
+        <LanguageSetting
+          welcome={{
+            help: message("welcome.languageHelp"),
+            error: message("welcome.languageError"),
+          }}
+        />
+      }
       showInstallStatus={true}
       onCancel={() => void dismissAndClose()}
       onBeforeSave={withDismissal}

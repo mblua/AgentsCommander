@@ -45,6 +45,7 @@ import WatchersSettings, { WATCHER_PREVIEW_DEBOUNCE_MS } from "./settings/Watche
 import ContextHistorySettings, * as ctxHistory from "./settings/ContextHistorySettings";
 import ScreenshotSettings from "./settings/ScreenshotSettings";
 import IpcBlackBoxSetting from "./settings/IpcBlackBoxSetting";
+import LanguageSetting from "./settings/LanguageSetting";
 import { selectSessionWindow } from "../../shared/context-history";
 import {
   TIMEOUT_SAVE_ERROR, isTimeoutKeyOfAgent, parseTimeoutInput, timeoutKey,
@@ -2583,6 +2584,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
           {generalPane("appearance", <>
             <div class="settings-section">
               <div class="settings-section-title">Window</div>
+              <LanguageSetting />
               <label data-ac-setting="sidebarStyle" class="settings-field">
                 <span class="settings-label">App Theme</span>
                 <select
@@ -2622,9 +2624,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                   type="checkbox"
                   class="settings-checkbox"
                   checked={settings.data!.sidebarAlwaysOnTop}
-                  onChange={(e) =>
-                    updateField("sidebarAlwaysOnTop", e.currentTarget.checked)
-                  }
+                  onChange={(e) => updateField("sidebarAlwaysOnTop", e.currentTarget.checked)}
                 />
                 <span>Sidebar always on top</span>
               </label>
