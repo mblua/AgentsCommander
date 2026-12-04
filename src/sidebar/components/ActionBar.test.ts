@@ -502,6 +502,9 @@ describe("ActionBar theme toggle document class", () => {
     themeButton.click();
     expect(classes.contains("light-theme")).toBe(true);
     await vi.waitFor(() => expect(classes.contains("light-theme")).toBe(false));
+    expect(document.body.querySelector(".toast-error")?.textContent).toContain(
+      "Failed to switch to",
+    );
 
     dispose();
   });
@@ -603,7 +606,7 @@ describe("ActionBar sound sink alert", () => {
   const expectOneSinkToast = () => {
     expect(toastStore.items).toHaveLength(1);
     expect(toastStore.items[0]?.tag).toBe("audio-sink-missing");
-    expect(toastStore.items[0]?.kind).toBe("error");
+    expect(toastStore.items[0]?.kind).toBe("warning");
     expect(toastStore.items[0]?.message).toBe(MESSAGE);
   };
 
@@ -637,7 +640,7 @@ describe("ActionBar sound sink alert", () => {
 
   it("a click in alert shows the sticky toast before it mutes", async () => {
     __setAudioSinkStatusForTests("missing");
-    const spy = vi.spyOn(toastStore, "error");
+    const spy = vi.spyOn(toastStore, "warning");
     const { dispose } = renderActionBar();
     soundButton().click();
     await flush();
@@ -691,6 +694,7 @@ describe("ActionBar sound sink alert", () => {
     expect(vi.mocked(setSoundsEnabled).mock.calls).toEqual([[false], [true]]);
     expect(soundButton().getAttribute("data-ac-state")).toBe("alert");
     expect(document.body.textContent).toContain("Failed to mute sounds: boom");
+    expect(document.body.querySelector(".toast-error")?.textContent).toContain("mute sounds");
     expectOneSinkToast();
     dispose();
   });
@@ -790,6 +794,22 @@ describe("ActionBar #5339 project open/new errors", () => {
     const { dispose } = renderActionBar();
     clickMenu("actionBar.menu.openProject");
     await vi.waitFor(() => expect(toastText()).toBe("dup error"));
+    dispose();
+  });
+
+  it("10d open: a folder without .ac/ shows a warning", async () => {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const { ProjectAPI } = await import("../../shared/ipc");
+    vi.mocked(open).mockResolvedValue("C:\\Projects\\Empty");
+    vi.mocked(ProjectAPI.checkPath).mockResolvedValue(false);
+    const { dispose } = renderActionBar();
+    clickMenu("actionBar.menu.openProject");
+    await vi.waitFor(() =>
+      expect(document.body.querySelector(".toast-warning")?.textContent).toBe(
+        "No AC project found in this folder (.ac/ not found)",
+      ),
+    );
+    expect(toastText()).toBeUndefined();
     dispose();
   });
 

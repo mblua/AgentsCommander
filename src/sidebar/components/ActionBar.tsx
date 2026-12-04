@@ -7,6 +7,7 @@ import { ProjectAPI, SettingsAPI, SpecBoardAPI, emitThemeChanged, onOpenSettings
 import { settingsStore } from "../../shared/stores/settings";
 import { resourceMonitorStore } from "../../shared/stores/resourceMonitor";
 import { setSoundsEnabled } from "../../shared/sound";
+import type { ToastKind } from "../../shared/stores/toasts";
 import { isBrowser } from "../../shared/platform";
 import {
   audioSinkStatus,
@@ -75,7 +76,7 @@ const ActionBar: Component = () => {
   const [showSettings, setShowSettings] = createSignal(false);
   const [pendingSection, setPendingSection] = createSignal<string | undefined>(undefined, { equals: false });
   const [confirmPath, setConfirmPath] = createSignal<string | null>(null);
-  const [toastMsg, setToastMsg] = createSignal<string | null>(null);
+  const [toastMsg, setToastMsg] = createSignal<{ message: string; kind: ToastKind } | null>(null);
   const [isPendingDialog, setIsPendingDialog] = createSignal(false);
   const [showBrowserCreateProjectNotice, setShowBrowserCreateProjectNotice] = createSignal(false);
   const [localThemeLight, setLocalThemeLight] = createSignal(
@@ -157,12 +158,12 @@ const ActionBar: Component = () => {
     try {
       const { picked, hasWorkspace, loadError } = await projectStore.pickAndCheck();
       if (!picked) return;
-      if (loadError) showToast(loadError);
+      if (loadError) showToast(loadError, "error");
       if (!hasWorkspace) {
         try {
           await projectStore.createAndLoad(picked);
         } catch (e) {
-          showToast(typeof e === "string" ? e : String(e));
+          showToast(typeof e === "string" ? e : String(e), "error");
         }
       }
     } finally {
@@ -170,8 +171,8 @@ const ActionBar: Component = () => {
     }
   };
 
-  const showToast = (msg: string) => {
-    setToastMsg(msg);
+  const showToast = (msg: string, kind: ToastKind) => {
+    setToastMsg({ message: msg, kind });
     setTimeout(() => setToastMsg(null), 3000);
   };
 
@@ -185,9 +186,9 @@ const ActionBar: Component = () => {
       const hasWorkspace = await ProjectAPI.checkPath(picked);
       if (hasWorkspace) {
         const loadError = await projectStore.loadProject(picked);
-        if (loadError) showToast(loadError);
+        if (loadError) showToast(loadError, "error");
       } else {
-        showToast("No AC project found in this folder (.ac/ not found)");
+        showToast("No AC project found in this folder (.ac/ not found)", "warning");
       }
     } finally {
       setIsPendingDialog(false);
@@ -217,7 +218,7 @@ const ActionBar: Component = () => {
     } catch (err) {
       setSoundsEnabled(previousValue);
       const msg = err instanceof Error ? err.message : String(err);
-      showToast(`Failed to ${newValue ? "unmute" : "mute"} sounds: ${msg}`);
+      showToast(`Failed to ${newValue ? "unmute" : "mute"} sounds: ${msg}`, "error");
     }
   };
 
@@ -238,7 +239,7 @@ const ActionBar: Component = () => {
       applyThemeClass(previousValue);
       emitThemeChanged(previousValue).catch(console.error);
       const msg = err instanceof Error ? err.message : String(err);
-      showToast(`Failed to switch to ${newValue ? "light" : "dark"} theme: ${msg}`);
+      showToast(`Failed to switch to ${newValue ? "light" : "dark"} theme: ${msg}`, "error");
     }
   };
 
@@ -553,8 +554,8 @@ const ActionBar: Component = () => {
           </div>
         </div>
       </Show>
-      <Show when={toastMsg()}>
-        <div class="toast-error">{toastMsg()}</div>
+      <Show when={toastMsg()?.message}>
+        <div class={`toast-${toastMsg()?.kind}`}>{toastMsg()?.message}</div>
       </Show>
     </>
   );

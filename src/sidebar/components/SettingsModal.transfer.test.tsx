@@ -98,7 +98,7 @@ describe("SettingsModal coding agents export/import (#5071)", () => {
   it("exports all agents and warns about env values", async () => {
     const fake = makeFake([agent("a1", "Claude", "secret"), agent("a2", "Codex")]);
     fake.resolve(EXPORT_CMD, "/tmp/out.json");
-    const error = vi.spyOn(toastStore, "error");
+    const warning = vi.spyOn(toastStore, "warning");
     const r = render(fake);
     try {
       await waitFor(() => expect(labels(r.root)).toHaveLength(2));
@@ -110,12 +110,12 @@ describe("SettingsModal coding agents export/import (#5071)", () => {
         "Claude", "Codex",
       ]);
       expect(args.defaultFileName).toMatch(/^ac-coding-agents-exports_\d{8}_\d{6}\.json$/);
-      expect(toastStore.items[0].kind).toBe("error");
+      expect(toastStore.items[0].kind).toBe("warning");
       expect(toastStore.items[0].message).toBe(
         "Exported 2 coding agents to /tmp/out.json." +
           " The file contains environment variable values; share it carefully.",
       );
-      expect(error).toHaveBeenCalledWith(toastStore.items[0].message);
+      expect(warning).toHaveBeenCalledWith(toastStore.items[0].message);
     } finally {
       r.cleanup();
     }

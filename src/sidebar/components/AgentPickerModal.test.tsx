@@ -1051,7 +1051,7 @@ describe("AgentPickerModal", () => {
     expect(target("agentPicker.errors")).toBeTruthy();
     expect(text("agentPicker.errors")).toContain("Assignment failed");
     expect(text("agentPicker.errors")).toContain("Targets changed; rerun preview.");
-    expect(maybe("agentPicker.toast")).toBeTruthy();
+    expect(target("agentPicker.toast").className).toBe("toast-error");
     expect(text("agentPicker.toast")).toContain("Targets changed; rerun preview.");
     // Modal stays open; selection is not committed; checkbox confirmation is reset.
     expect(onSelect).not.toHaveBeenCalled();
@@ -1083,9 +1083,9 @@ describe("AgentPickerModal", () => {
     mockSettingsApi.previewCodingAgentProfileSelection.mockClear();
     target<HTMLButtonElement>("agentPicker.apply").click();
     await settle();
-
     expect(onSelect).not.toHaveBeenCalled();
     expect(text("agentPicker.toast")).toContain(staleFingerprintMessage);
+    expect(target("agentPicker.toast").className).toBe("toast-error");
     expect(target<HTMLInputElement>("agentPicker.armToggle").checked).toBe(false);
     expect(target<HTMLButtonElement>("agentPicker.apply").disabled).toBe(true);
     expect(mockSettingsApi.previewCodingAgentProfileSelection).toHaveBeenCalledTimes(1);
@@ -1851,7 +1851,6 @@ describe("AgentPickerModal", () => {
           remainingProtectedCount: 0,
         }),
       );
-
       target<HTMLButtonElement>("agentPicker.removeLock").click();
       await settle();
 
@@ -1864,6 +1863,7 @@ describe("AgentPickerModal", () => {
       expect(text("agentPicker.removeDone")).toBe(
         "Lock removed from 3 replicas · Coding Agent + Profile kept · no restart",
       );
+      expect(target("agentPicker.toast").className).toBe("toast-success");
       expect(text("agentPicker.removeScopeCount.workgroup")).toBe("0 of 4 protected");
       expect(text("agentPicker.removeLock")).toBe("Nothing to remove");
       expect(mockSettingsApi.applyCodingAgentProfileSelection).not.toHaveBeenCalled();
@@ -1907,9 +1907,9 @@ describe("AgentPickerModal", () => {
 
       target<HTMLButtonElement>("agentPicker.removeLock").click();
       await settle();
-
       expect(text("agentPicker.removeDone")).toContain("Lock removed from 2 replicas");
       expect(text("agentPicker.removeErrors")).toContain("p4 could not be written");
+      expect(target("agentPicker.toast").className).toBe("toast-error");
       // An incomplete enumeration is never rendered as a confident zero.
       expect(text("agentPicker.lockState")).toBe("Protection unknown");
       expect(text("agentPicker.removeScopeCount.workgroup")).toBe("count unknown");
@@ -2064,7 +2064,7 @@ describe("AgentPickerModal", () => {
       expect(text("agentPicker.defaultPersisted")).toContain("Codex · Profile B");
       expect(text("agentPicker.defaultPersisted")).toContain("Start locked");
       expect(mockSettingsApi.applyCodingAgentProfileSelection).not.toHaveBeenCalled();
-
+      expect(target("agentPicker.toast").className).toBe("toast-success");
       dispose();
     });
 
@@ -2092,7 +2092,7 @@ describe("AgentPickerModal", () => {
       // The draft survives for the retry, and a refreshed default was fetched.
       expect(target<HTMLInputElement>("agentPicker.defaultStartLocked").checked).toBe(true);
       expect(mockSettingsApi.getReplicaSelectionDefault.mock.calls.length).toBeGreaterThan(1);
-
+      expect(target("agentPicker.toast").className).toBe("toast-error");
       dispose();
     });
 
