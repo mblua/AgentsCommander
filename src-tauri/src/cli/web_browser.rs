@@ -140,7 +140,7 @@ fn request(session: SessionArgs, action: &str, body: String) -> Result<String, (
         .map_err(|e| (1, format!("failed to create outbox directory: {e}")))?;
     let json = serde_json::to_string_pretty(&message)
         .map_err(|e| (1, format!("failed to serialize message: {e}")))?;
-    let outbox_file = outbox.join(format!("{}.json", message.id));
+    let outbox_file = crate::phone::types::outbox_message_file(&outbox, &message.id);
     documents::write_cli_outbox_message(&outbox_file, json.as_bytes())
         .map_err(|e| (1, format!("failed to write outbox file: {e}")))?;
 
