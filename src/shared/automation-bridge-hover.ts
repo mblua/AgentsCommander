@@ -288,7 +288,9 @@ const UI_POINTER_EVENTS = {
 const UI_KEY_CHORD =
   /^(Ctrl\+)?(Alt\+)?(Shift\+)?(Meta\+)?(Escape|Enter|Space|Tab|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Home|End)$/;
 
-export function parseUiPointerOperation(value: string | null | undefined): UiPointerOperation | null {
+export function parseUiPointerOperation(
+  value: string | null | undefined,
+): UiPointerOperation | null {
   if (typeof value !== "string" || !Object.hasOwn(UI_POINTER_OPERATIONS, value)) return null;
   return UI_POINTER_OPERATIONS[value] ?? null;
 }
@@ -308,7 +310,10 @@ export function parseUiKeyChord(value: string | null | undefined): UiKeyChord | 
 }
 
 
-export function pointerPoint(element: HTMLElement, position: UiPointerOperation["position"]): ClientPoint {
+export function pointerPoint(
+  element: HTMLElement,
+  position: UiPointerOperation["position"],
+): ClientPoint {
   const center = elementCenterPoint(element);
   const rect = element.getBoundingClientRect();
   if (position === "top" && rect.height >= 3) return { clientX: center.clientX, clientY: rect.top + 1 };
@@ -356,4 +361,3 @@ export function dispatchObserved(target: HTMLElement, event: Event): { defaultPr
   }
   return { defaultPrevented: event.defaultPrevented, errors };
 }
-
