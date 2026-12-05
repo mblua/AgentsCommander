@@ -329,17 +329,21 @@ describe("confirmed room completion lifecycle", () => {
     vi.advanceTimersByTime(1); expect(beep).toHaveBeenCalledTimes(1);
     idle(); expire(); expect(beep).toHaveBeenCalledTimes(1);
   });
-  it.each(["empty", "idle", "exited", "replacement", "unmatched"])("%s alone cannot complete", async (kind) => {
+  it.each(["empty", "idle", "exited", "replacement", "unmatched"])(
+    "%s alone cannot complete", async (kind) => {
     await start(kind === "empty" ? [] : kind === "idle" ? [live("idle")] : [live()]);
     if (kind === "exited") sessionsStore.setSessions([live({ exited: 0 })]);
     if (kind === "replacement") sessionsStore.setSessions([live("idle", { id: "new" })]);
-    if (kind === "unmatched") sessionsStore.setSessions([live("idle", { workingDirectory: "C:/elsewhere" })]);
+    if (kind === "unmatched") {
+      sessionsStore.setSessions([live("idle", { workingDirectory: "C:/elsewhere" })]);
+    }
     expire(); expect(beep).not.toHaveBeenCalled();
   });
   it("CI-only falls stay silent", async () => {
     await start([live("idle")]); ci(true); ci(false); expire(); expect(beep).not.toHaveBeenCalled();
   });
-  it.each([{ pendingReview: true }, { waitingForInput: true }])("common raw idle flags %j can complete", async (flags) => {
+  it.each([{ pendingReview: true }, { waitingForInput: true }])(
+    "common raw idle flags %j can complete", async (flags) => {
     await start(); sessionsStore.setSessions([live("running", flags)]);
     vi.advanceTimersByTime(14999); expect(beep).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1); expect(beep).toHaveBeenCalledTimes(1);
@@ -355,7 +359,8 @@ describe("confirmed room completion lifecycle", () => {
     ci(false); vi.advanceTimersByTime(14999); expect(beep).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1); expect(beep).toHaveBeenCalledTimes(1);
   });
-  it.each([false, true])("new CI after capture cancels, including after original CI ends (%s)", async (existing) => {
+  it.each([false, true])(
+    "new CI after capture cancels, including after original CI ends (%s)", async (existing) => {
     await start(); if (existing) ci(true); idle(); if (existing) ci(false);
     ci(true); ci(false); expire(); expect(beep).not.toHaveBeenCalled();
   });
@@ -365,7 +370,8 @@ describe("confirmed room completion lifecycle", () => {
     vi.advanceTimersByTime(14999); expect(beep).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1); expect(beep).toHaveBeenCalledTimes(1);
   });
-  it.each(["gone", "replaced", "exited", "unmatched"])("contributing ID %s cancels the entire multi-ID latch", async (kind) => {
+  it.each(["gone", "replaced", "exited", "unmatched"])(
+    "contributing ID %s cancels the entire multi-ID latch", async (kind) => {
     const member = (status: SessionStatus) => live(status, {
       id: "s2", name: "room-1/member", workingDirectory: roomPath + "/__agent_member",
     });
@@ -392,15 +398,18 @@ describe("confirmed room completion lifecycle", () => {
     expect(sessionsStore.activeId).toBe("other"); expire();
     expect(beep).toHaveBeenCalledTimes(1);
   });
-  it.each([false, true])("focus or recent 4s leave consumes completion without replay (leave=%s)", async (leave) => {
-    await start(); sessionsStore.setVisibleActiveIdForTests("s1"); sessionsStore.setSessionWaiting("s1", true);
+  it.each([false, true])(
+    "focus or recent 4s leave consumes completion without replay (leave=%s)", async (leave) => {
+    await start(); sessionsStore.setVisibleActiveIdForTests("s1");
+    sessionsStore.setSessionWaiting("s1", true);
     vi.advanceTimersByTime(13000);
     if (leave) sessionsStore.setVisibleActiveIdForTests(null);
     vi.advanceTimersByTime(2000); expect(beep).not.toHaveBeenCalled();
     sessionsStore.setVisibleActiveIdForTests(null); expire(); expect(beep).not.toHaveBeenCalled();
   });
   it("focus grace expires independently before the 15s room deadline", async () => {
-    await start(); sessionsStore.setVisibleActiveIdForTests("s1"); sessionsStore.setSessionWaiting("s1", true);
+    await start(); sessionsStore.setVisibleActiveIdForTests("s1");
+    sessionsStore.setSessionWaiting("s1", true);
     sessionsStore.setVisibleActiveIdForTests(null); expire(); expect(beep).toHaveBeenCalledTimes(1);
   });
   it("disabled clears pending and reseeds; reenable and focus changes cannot replay", async () => {
