@@ -50,11 +50,16 @@ describe("SettingsModal response close", () => {
       expect([m.input.min, m.input.max, m.input.step]).toEqual(["1", "3600", "1"]);
       const search = m.rendered.root.querySelector<HTMLInputElement>(tid("general.search"))!;
       type(search, "idle seconds after response");
-      await waitFor(() => expect(m.rendered.root.querySelector(".settings-general-result")).toBeTruthy());
+      await waitFor(() => expect(
+        m.rendered.root.querySelector(".settings-general-result")
+      ).toBeTruthy());
       const result = m.rendered.root.querySelector<HTMLButtonElement>(".settings-general-result")!;
       expect(result.textContent).toContain("Idle seconds after response");
       result.click();
-      expect(m.rendered.root.querySelector(tid("general.category.terminal"))?.getAttribute("aria-current")).toBe("page");
+      expect(
+        m.rendered.root.querySelector(tid("general.category.terminal"))
+          ?.getAttribute("aria-current")
+      ).toBe("page");
       m.save.click();
       await waitFor(() => expect(m.fake.lastCall("save_settings_draft")).toBeTruthy());
       const saved = (m.fake.lastCall("save_settings_draft")!.args as { draft: AppSettings }).draft;
@@ -63,7 +68,9 @@ describe("SettingsModal response close", () => {
     } finally { m.rendered.cleanup(); }
   });
 
-  it.each([1, 3600])("persists false and editable seconds %i, then reopens saved preferences", async (seconds) => {
+  it.each([1, 3600])(
+    "persists false and editable seconds %i, then reopens saved preferences",
+    async (seconds) => {
     const m = await renderModal({ responseCloseIdleSeconds: 120 });
     let saved: AppSettings;
     try {
@@ -78,18 +85,26 @@ describe("SettingsModal response close", () => {
       expect(saved.responseCloseIdleSeconds).toBe(seconds);
     } finally { m.rendered.cleanup(); }
     const reopened = await renderModal(saved!);
-    try { expect(reopened.toggle.checked).toBe(false); expect(reopened.input.value).toBe(String(seconds)); }
+    try {
+      expect(reopened.toggle.checked).toBe(false);
+      expect(reopened.input.value).toBe(String(seconds));
+    }
     finally { reopened.rendered.cleanup(); }
   });
 
-  it("blocks invalid text, marks the terminal category and never sends the last valid number", async () => {
+  it(
+    "blocks invalid text, marks the terminal category and never sends the last valid number",
+    async () => {
     const m = await renderModal({ responseCloseIdleSeconds: 120 });
     try {
       for (const invalid of ["", "12.5", "-1", "0", "3601", "text", "9007199254740992"]) {
         type(m.input, invalid);
         expect(m.rendered.root.querySelector(ERROR)).toBeTruthy();
         expect(m.save.disabled).toBe(true);
-        expect(m.rendered.root.querySelector(tid("general.category.terminal"))?.getAttribute("data-ac-state")).toBe("invalid");
+        expect(
+          m.rendered.root.querySelector(tid("general.category.terminal"))
+            ?.getAttribute("data-ac-state")
+        ).toBe("invalid");
         m.save.click();
         expect(m.fake.lastCall("save_settings_draft")).toBeFalsy();
       }
@@ -114,25 +129,37 @@ describe("SettingsModal response close", () => {
     try {
       m.fake.reject("save_settings_draft", "preferences failed");
       m.toggle.click(); type(m.input, "90"); m.save.click();
-      await waitFor(() => expect(m.rendered.root.querySelector(".modal-save-error")?.textContent).toContain("preferences failed"));
+      await waitFor(() => expect(
+        m.rendered.root.querySelector(".modal-save-error")?.textContent
+      ).toContain("preferences failed"));
       expect(m.input.value).toBe("90"); expect(m.toggle.checked).toBe(false);
       expect(m.closed()).toBe(0);
     } finally { m.rendered.cleanup(); }
   });
 
   it.each(["terminal_snapshot_setting_conflict", "snapshot write failed"])(
-    "keeps rebased committed preferences and synchronized text after later CAS failure: %s", async (error) => {
+    "keeps rebased committed preferences and synchronized text after later CAS failure: %s",
+    async (error) => {
       const m = await renderModal({ responseCloseIdleSeconds: 120 });
       try {
-        m.fake.resolve("get_settings", settingsSnapshot({ responseCloseEnabled: false, responseCloseIdleSeconds: 240,
-          projectPath: "C:/fresh", projectPaths: ["C:/fresh"], archivedProjectPaths: ["C:/archive"] }));
+        m.fake.resolve("get_settings", settingsSnapshot({
+          responseCloseEnabled: false, responseCloseIdleSeconds: 240,
+          projectPath: "C:/fresh", projectPaths: ["C:/fresh"],
+          archivedProjectPaths: ["C:/archive"] }));
         m.fake.reject("set_terminal_snapshots_enabled", error);
-        m.rendered.root.querySelector<HTMLInputElement>(tid("general.terminalSnapshotsEnabled"))!.click();
+        m.rendered.root
+          .querySelector<HTMLInputElement>(tid("general.terminalSnapshotsEnabled"))!.click();
         m.save.click();
-        await waitFor(() => expect(m.rendered.root.querySelector(".modal-save-error")?.textContent).toBeTruthy());
-        const saved = (m.fake.lastCall("save_settings_draft")!.args as { draft: AppSettings }).draft;
-        expect(saved.responseCloseEnabled).toBe(false); expect(saved.responseCloseIdleSeconds).toBe(240);
-        expect(saved.projectPath).toBe("C:/fresh"); expect(saved.projectPaths).toEqual(["C:/fresh"]);
+        await waitFor(() => expect(
+          m.rendered.root.querySelector(".modal-save-error")?.textContent
+        ).toBeTruthy());
+        const saved = (
+          m.fake.lastCall("save_settings_draft")!.args as { draft: AppSettings }
+        ).draft;
+        expect(saved.responseCloseEnabled).toBe(false);
+        expect(saved.responseCloseIdleSeconds).toBe(240);
+        expect(saved.projectPath).toBe("C:/fresh");
+        expect(saved.projectPaths).toEqual(["C:/fresh"]);
         expect(saved.archivedProjectPaths).toEqual(["C:/archive"]);
         expect(m.input.value).toBe("240"); expect(m.toggle.checked).toBe(false);
         expect(m.rendered.root.querySelector(".modal-save-error")?.textContent).toContain(
@@ -141,17 +168,27 @@ describe("SettingsModal response close", () => {
       } finally { m.rendered.cleanup(); }
     });
 
-  it("preserves explicit preferences over fresh concurrent changes after later CAS failure", async () => {
+  it(
+    "preserves explicit preferences over fresh concurrent changes after later CAS failure",
+    async () => {
     const m = await renderModal({ responseCloseIdleSeconds: 120 });
     try {
       m.toggle.click(); type(m.input, "90");
-      m.fake.resolve("get_settings", settingsSnapshot({ responseCloseEnabled: true, responseCloseIdleSeconds: 240 }));
+      m.fake.resolve(
+        "get_settings",
+        settingsSnapshot({ responseCloseEnabled: true, responseCloseIdleSeconds: 240 })
+      );
       m.fake.reject("set_terminal_snapshots_enabled", "snapshot write failed");
-      m.rendered.root.querySelector<HTMLInputElement>(tid("general.terminalSnapshotsEnabled"))!.click(); m.save.click();
-      await waitFor(() => expect(m.rendered.root.querySelector(".modal-save-error")?.textContent).toContain("snapshot write failed"));
+      m.rendered.root
+        .querySelector<HTMLInputElement>(tid("general.terminalSnapshotsEnabled"))!.click();
+      m.save.click();
+      await waitFor(() => expect(
+        m.rendered.root.querySelector(".modal-save-error")?.textContent
+      ).toContain("snapshot write failed"));
       expect(m.input.value).toBe("90"); expect(m.toggle.checked).toBe(false);
       const saved = (m.fake.lastCall("save_settings_draft")!.args as { draft: AppSettings }).draft;
-      expect(saved.responseCloseEnabled).toBe(false); expect(saved.responseCloseIdleSeconds).toBe(90);
+      expect(saved.responseCloseEnabled).toBe(false);
+      expect(saved.responseCloseIdleSeconds).toBe(90);
     } finally { m.rendered.cleanup(); }
   });
 });
