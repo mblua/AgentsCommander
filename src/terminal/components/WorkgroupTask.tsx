@@ -110,9 +110,7 @@ const WorkgroupTask: Component = () => {
   const [capturedSessionId, setCapturedSessionId] = createSignal<string | null>(null);
 
   const snapshot = createMemo(() => terminalStore.activeTaskSnapshot);
-  const taskTitle = createMemo(
-    () => snapshot()?.taskTitle?.trim() || "--No title specified--"
-  );
+  const taskTitle = createMemo(() => snapshot()?.taskTitle?.trim() || "--No title specified--");
   const readable = createMemo(() => snapshot() !== null && !terminalStore.cleanPending);
   const tooltipStatus = createMemo(
     () => terminalStore.taskReadState === "ready" ? snapshot()?.status ?? null : null
