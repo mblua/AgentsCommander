@@ -55,7 +55,8 @@ vi.mock("../stores/sessions", () => ({
     },
     toggleShowCategories: vi.fn(),
     toggleAlwaysShowSelectedWorkgroup: vi.fn(async () => {
-      mockState.sessions.alwaysShowSelectedWorkgroup = !mockState.sessions.alwaysShowSelectedWorkgroup;
+      mockState.sessions.alwaysShowSelectedWorkgroup =
+        !mockState.sessions.alwaysShowSelectedWorkgroup;
     }),
     toggleCoordSortByActivity: vi.fn(),
   },
@@ -405,7 +406,8 @@ describe("ActionBar helpers", () => {
     ["limit", true, snap({ activeAgentGroups: 4 })],
     ["ok", true, snap({ activeAgentGroups: 9, maxConcurrentAgentGroups: 0 })],
     ["unknown", true, snap({ overallState: "unknown" })],
-    // retired-field probe for step 7: an unknown value of the removed per-agent socket field must not gate the badge
+    // retired-field probe for step 7: an unknown value of the removed per-agent socket field
+    // must not gate the badge
     ["ok", true, snap({ ["network" + "State"]: "unknown" })],
     ["ok", undefined, snap()],
   ])("computeResourceBadgeState -> %s", (expected, enabled, monitor) => {
@@ -556,7 +558,12 @@ describe("ActionBar toggle button labels", () => {
     ["terminal", "Show web browser"],
     ["browser", "Hide web browser"],
   ] as const)("web browser button in %s view -> %s", (view, expected) => {
-    mockState.settings = { soundsEnabled: true, themeLight: true, specBoardEnabled: false, webBrowserEnabled: true };
+    mockState.settings = {
+      soundsEnabled: true,
+      themeLight: true,
+      specBoardEnabled: false,
+      webBrowserEnabled: true
+    };
     centralViewStore.setInitialView(view);
     const { dispose } = renderActionBar();
     expect(labels("actionBar.webBrowser")).toEqual([expected, expected]);
@@ -568,13 +575,21 @@ describe("ActionBar toggle button labels", () => {
     [undefined, false],
     [false, false],
     [true, true],
-  ] as const)("web browser button with webBrowserEnabled=%s -> shown=%s", (webBrowserEnabled, shown) => {
-    mockState.settings = { soundsEnabled: true, themeLight: true, specBoardEnabled: false, webBrowserEnabled };
-    const { dispose } = renderActionBar();
-    const el = document.body.querySelector('[data-ac-testid="actionBar.webBrowser"]');
-    expect(el !== null).toBe(shown);
-    dispose();
-  });
+  ] as const)(
+    "web browser button with webBrowserEnabled=%s -> shown=%s",
+    (webBrowserEnabled, shown) => {
+      mockState.settings = {
+        soundsEnabled: true,
+        themeLight: true,
+        specBoardEnabled: false,
+        webBrowserEnabled
+      };
+      const { dispose } = renderActionBar();
+      const el = document.body.querySelector('[data-ac-testid="actionBar.webBrowser"]');
+      expect(el !== null).toBe(shown);
+      dispose();
+    }
+  );
 
   it.each([
     [true, "Mute all app sounds"],
