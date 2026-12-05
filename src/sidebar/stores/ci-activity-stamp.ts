@@ -12,7 +12,9 @@ import { normalizeProjectPathForCompare } from "./project-refresh";
 const previous = new Map<string, boolean>();
 
 function keyFor(project: ProjectState, wg: AcWorkgroup): string {
-  return `${normalizeProjectPathForCompare(project.path)}|${normalizeProjectPathForCompare(wg.path || wg.name)}`;
+  return `${normalizeProjectPathForCompare(project.path)}|${
+    normalizeProjectPathForCompare(wg.path || wg.name)
+  }`;
 }
 
 function stampCoordinators(wg: AcWorkgroup): void {
