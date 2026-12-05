@@ -120,7 +120,9 @@ function railButton(projectFolder: string, buttonKey: string): HTMLElement {
     `[data-ac-testid="workgroupGroups.rail.${projectFolder}"]`
   );
   if (!section) throw new Error(`rail section not found for ${projectFolder}`);
-  const btn = section.querySelector<HTMLElement>(`[data-ac-testid="workgroupGroups.button.${buttonKey}"]`);
+  const btn = section.querySelector<HTMLElement>(
+    `[data-ac-testid="workgroupGroups.button.${buttonKey}"]`
+  );
   if (!btn) throw new Error(`rail button ${buttonKey} not found in ${projectFolder}`);
   return btn;
 }
@@ -312,83 +314,94 @@ describe("RoomGroupRail selection focus", () => {
     }
   });
 
-  it("keeps scroll fixed on a same-selection re-click while preserving collapse and expand", async () => {
-    const fake = createProjectFake([projectPathA, projectPathB]);
+  it(
+    "keeps scroll fixed on a same-selection re-click while preserving collapse and expand",
+    async () => {
+      const fake = createProjectFake([projectPathA, projectPathB]);
 
-    const rendered = renderWithFakeTransport(() => <SidebarHarness />, fake);
-    try {
-      await projectStore.createAndLoad(projectPathA);
-      await projectStore.createAndLoad(projectPathB);
-      await waitFor(() => expect(findProjectHeader(rendered.root, projectPathA)).toBeTruthy());
+      const rendered = renderWithFakeTransport(() => <SidebarHarness />, fake);
+      try {
+        await projectStore.createAndLoad(projectPathA);
+        await projectStore.createAndLoad(projectPathB);
+        await waitFor(() => expect(findProjectHeader(rendered.root, projectPathA)).toBeTruthy());
 
-      const scrollable = installScrollableLayout(rendered.root, [
-        [projectPathA, 0],
-        [projectPathB, 240],
-      ]);
+        const scrollable = installScrollableLayout(rendered.root, [
+          [projectPathA, 0],
+          [projectPathB, 240],
+        ]);
 
-      // All is already the active selection. Manually collapse its owner first;
-      // ProjectB remains expanded, so the re-click has both side effects to do.
-      click(findProjectHeaderButton(rendered.root, projectPathA));
-      await waitFor(() =>
-        expect(headerCollapsed(findProjectHeader(rendered.root, projectPathA))).toBe(true)
-      );
+        // All is already the active selection. Manually collapse its owner first;
+        // ProjectB remains expanded, so the re-click has both side effects to do.
+        click(findProjectHeaderButton(rendered.root, projectPathA));
+        await waitFor(() =>
+          expect(headerCollapsed(findProjectHeader(rendered.root, projectPathA))).toBe(true)
+        );
 
-      const priorScrollTop = 137;
-      scrollable.scrollTop = priorScrollTop;
-      click(railButton("ProjectA", "all"));
-      // Assert the scroll position directly after both re-click side effects
-      // settle; this behavior must not depend on the focus-target plumbing.
-      await waitFor(() => {
-        expect(headerCollapsed(findProjectHeader(rendered.root, projectPathA))).toBe(false);
-        expect(headerCollapsed(findProjectHeader(rendered.root, projectPathB))).toBe(true);
-        expect(scrollable.scrollTop).toBe(priorScrollTop);
-      });
-    } finally {
-      rendered.cleanup();
+        const priorScrollTop = 137;
+        scrollable.scrollTop = priorScrollTop;
+        click(railButton("ProjectA", "all"));
+        // Assert the scroll position directly after both re-click side effects
+        // settle; this behavior must not depend on the focus-target plumbing.
+        await waitFor(() => {
+          expect(headerCollapsed(findProjectHeader(rendered.root, projectPathA))).toBe(false);
+          expect(headerCollapsed(findProjectHeader(rendered.root, projectPathB))).toBe(true);
+          expect(scrollable.scrollTop).toBe(priorScrollTop);
+        });
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
-  it("preserves the other project's sub-section collapse when auto-focus collapses its project", async () => {
-    const fake = createProjectFake([projectPathA, projectPathB]);
+  it(
+    "preserves the other project's sub-section collapse when auto-focus collapses its project",
+    async () => {
+      const fake = createProjectFake([projectPathA, projectPathB]);
 
-    const rendered = renderWithFakeTransport(() => <SidebarHarness />, fake);
-    try {
-      await projectStore.createAndLoad(projectPathA);
-      await projectStore.createAndLoad(projectPathB);
-      await waitFor(() => expect(findProjectHeader(rendered.root, projectPathB)).toBeTruthy());
+      const rendered = renderWithFakeTransport(() => <SidebarHarness />, fake);
+      try {
+        await projectStore.createAndLoad(projectPathA);
+        await projectStore.createAndLoad(projectPathB);
+        await waitFor(() => expect(findProjectHeader(rendered.root, projectPathB)).toBeTruthy());
 
-      // Collapse the "Workgroups" sub-section header in ProjectB before auto-focus.
-      const workgroupsHeaderB = Array.from(
-        rendered.root.querySelectorAll<HTMLElement>(".ac-wg-header--collapsible")
-      ).find((h) => h.querySelector(".ac-wg-name")?.textContent?.trim() === "Rooms");
-      if (!workgroupsHeaderB) throw new Error("Workgroups sub-header not found in ProjectB");
-      // First locate ProjectB's panel to scope the sub-header lookup.
-      const projectBPanel = findProjectHeader(rendered.root, projectPathB).closest(".project-panel");
-      const workgroupsHeaderInB = Array.from(
-        projectBPanel!.querySelectorAll<HTMLElement>(".ac-wg-header--collapsible")
-      ).find((h) => h.querySelector(".ac-wg-name")?.textContent?.trim() === "Rooms");
-      if (!workgroupsHeaderInB) throw new Error("Workgroups sub-header not found inside ProjectB panel");
-      click(workgroupsHeaderInB);
-      await waitFor(() => {
-        const chev = workgroupsHeaderInB.querySelector(".ac-discovery-chevron");
-        expect(chev?.classList.contains("collapsed")).toBe(true);
-      });
+        // Collapse the "Workgroups" sub-section header in ProjectB before auto-focus.
+        const workgroupsHeaderB = Array.from(
+          rendered.root.querySelectorAll<HTMLElement>(".ac-wg-header--collapsible")
+        ).find((h) => h.querySelector(".ac-wg-name")?.textContent?.trim() === "Rooms");
+        if (!workgroupsHeaderB) throw new Error("Workgroups sub-header not found in ProjectB");
+        // First locate ProjectB's panel to scope the sub-header lookup.
+        const projectBPanel = findProjectHeader(rendered.root, projectPathB)
+          .closest(".project-panel");
+        const workgroupsHeaderInB = Array.from(
+          projectBPanel!.querySelectorAll<HTMLElement>(".ac-wg-header--collapsible")
+        ).find((h) => h.querySelector(".ac-wg-name")?.textContent?.trim() === "Rooms");
+        if (!workgroupsHeaderInB)
+          throw new Error("Workgroups sub-header not found inside ProjectB panel");
+        click(workgroupsHeaderInB);
+        await waitFor(() => {
+          const chev = workgroupsHeaderInB.querySelector(".ac-discovery-chevron");
+          expect(chev?.classList.contains("collapsed")).toBe(true);
+        });
 
-      // Auto-focus ProjectA -> ProjectB's project-level collapses, but its
-      // "Workgroups" sub-section collapse choice must survive (sub-sections
-      // are NOT touched by auto-focus - they live in the local collapsedByKey signal).
-      click(railButton("ProjectA", "all"));
-      await waitFor(() =>
-        expect(headerCollapsed(findProjectHeader(rendered.root, projectPathB))).toBe(true)
-      );
+        // Auto-focus ProjectA -> ProjectB's project-level collapses, but its
+        // "Workgroups" sub-section collapse choice must survive (sub-sections
+        // are NOT touched by auto-focus - they live in the local collapsedByKey signal).
+        click(railButton("ProjectA", "all"));
+        await waitFor(() =>
+          expect(headerCollapsed(findProjectHeader(rendered.root, projectPathB))).toBe(true)
+        );
 
-      // ProjectB is now project-collapsed, but its Workgroups sub-section
-      // header chevron is still collapsed (preserved).
-      expect(workgroupsHeaderInB.querySelector(".ac-discovery-chevron")?.classList.contains("collapsed")).toBe(true);
-    } finally {
-      rendered.cleanup();
+        // ProjectB is now project-collapsed, but its Workgroups sub-section
+        // header chevron is still collapsed (preserved).
+        expect(
+          workgroupsHeaderInB.querySelector(".ac-discovery-chevron")
+            ?.classList.contains("collapsed")
+        ).toBe(true);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("resets an actual selection change in a single-project layout", async () => {
     const fake = createProjectFake([projectPathA]);
