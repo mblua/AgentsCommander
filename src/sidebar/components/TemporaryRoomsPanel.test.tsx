@@ -27,8 +27,16 @@ import type { AgentConfig, Session } from "../../shared/types";
 import type { TempRoomAgentChoice, TempRoomInfo } from "../../shared/temp-rooms";
 import { tempRoomPlaceholderWarning } from "../../shared/temp-rooms";
 
-const ROOM_1: TempRoomInfo = { name: "temp-room-tr01", path: "/cfg/temp-room-tr01", unleashed: false };
-const ROOM_2: TempRoomInfo = { name: "temp-room-tr02", path: "/cfg/temp-room-tr02", unleashed: false };
+const ROOM_1: TempRoomInfo = {
+  name: "temp-room-tr01",
+  path: "/cfg/temp-room-tr01",
+  unleashed: false
+};
+const ROOM_2: TempRoomInfo = {
+  name: "temp-room-tr02",
+  path: "/cfg/temp-room-tr02",
+  unleashed: false
+};
 const CONTAINER_ERR = "temp rooms cannot use container transport";
 const LIVE_ERR = "temp room temp-room-tr01 has a live session";
 
@@ -273,7 +281,8 @@ describe("TemporaryRoomsPanel", () => {
   });
 
   it("4e. chosen agent with %AC_MATRIX_ROOT%: warning and exactly one toast", async () => {
-    const matrixErr = "%AC_MATRIX_ROOT% does not apply to Temporary Rooms: they have no Agent Matrix";
+    const matrixErr =
+      "%AC_MATRIX_ROOT% does not apply to Temporary Rooms: they have no Agent Matrix";
     const { fake } = track(
       setup({ rooms: [], agents: [agent("claude", "claude %AC_MATRIX_ROOT%")] }),
     );
