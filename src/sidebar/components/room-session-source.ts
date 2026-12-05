@@ -121,7 +121,10 @@ export function roomHasBlockedMenu(room: AcWorkgroup): boolean {
 }
 
 /** Raw room policy shared by the confirmation observer. */
-export function isRoomSessionBusy(session: Session | null | undefined, comanaged: boolean): boolean {
+export function isRoomSessionBusy(
+  session: Session | null | undefined,
+  comanaged: boolean
+): boolean {
   if (!session || sessionRuntimeState(session.status) === "exited") return false;
   return comanaged || isSessionWorking(session);
 }
@@ -129,6 +132,9 @@ export function isRoomSessionBusy(session: Session | null | undefined, comanaged
 export function roomIsRawActive(room: AcWorkgroup): boolean {
   return room.agents.some((replica) => {
     const session = findReplicaSession(room, replica);
-    return isRoomSessionBusy(session, !!session && !!sessionsStore.comanagedBySessionId[session.id]);
+    return isRoomSessionBusy(
+      session,
+      !!session && !!sessionsStore.comanagedBySessionId[session.id]
+    );
   }) || roomCiRunning(room);
 }
