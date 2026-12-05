@@ -119,7 +119,9 @@ describe("ProjectPanel collapse state", () => {
       await waitFor(() => expect(rendered.root.textContent).toContain("dev-rust"));
 
       click(headerByName(rendered.root, "wg-2-dev-team"));
-      await waitFor(() => expect(headerCollapsed(headerByName(rendered.root, "wg-2-dev-team"))).toBe(true));
+      await waitFor(() =>
+        expect(headerCollapsed(headerByName(rendered.root, "wg-2-dev-team"))).toBe(true)
+      );
 
       click(headerByName(rendered.root, "Rooms"));
       await waitFor(() => expect(headerCollapsed(headerByName(rendered.root, "Rooms"))).toBe(true));
@@ -130,7 +132,9 @@ describe("ProjectPanel collapse state", () => {
       await waitFor(() => expect(headerCollapsed(headerByName(rendered.root, "Rooms"))).toBe(true));
 
       click(headerByName(rendered.root, "Rooms"));
-      await waitFor(() => expect(headerCollapsed(headerByName(rendered.root, "Rooms"))).toBe(false));
+      await waitFor(() =>
+        expect(headerCollapsed(headerByName(rendered.root, "Rooms"))).toBe(false)
+      );
 
       await waitFor(() => {
         expect(rendered.root.textContent).toContain("Reloaded task title");
@@ -252,13 +256,19 @@ describe("ProjectPanel collapse state", () => {
       if (!workgroupsHeaderB) throw new Error("Workgroups sub-header not found in ProjectB");
       click(workgroupsHeaderB);
       await waitFor(() =>
-        expect(workgroupsHeaderB.querySelector(".ac-discovery-chevron")?.classList.contains("collapsed")).toBe(true)
+        expect(
+          workgroupsHeaderB.querySelector(".ac-discovery-chevron")?.classList.contains("collapsed")
+        ).toBe(true)
       );
 
       // Click a rail group button in ProjectA's section (owner).
-      const railSectionA = document.querySelector<HTMLElement>('[data-ac-testid="workgroupGroups.rail.Project"]');
+      const railSectionA = document.querySelector<HTMLElement>(
+        '[data-ac-testid="workgroupGroups.rail.Project"]'
+      );
       if (!railSectionA) throw new Error("rail section for Project not found");
-      const allButton = railSectionA.querySelector<HTMLElement>('[data-ac-testid="workgroupGroups.button.all"]');
+      const allButton = railSectionA.querySelector<HTMLElement>(
+        '[data-ac-testid="workgroupGroups.button.all"]'
+      );
       if (!allButton) throw new Error("All button not found in Project rail section");
       click(allButton);
 
@@ -268,7 +278,9 @@ describe("ProjectPanel collapse state", () => {
         expect(chev?.classList.contains("collapsed")).toBe(true);
       });
       // ...but B's "Workgroups" sub-section collapse choice survives.
-      expect(workgroupsHeaderB.querySelector(".ac-discovery-chevron")?.classList.contains("collapsed")).toBe(true);
+      expect(
+        workgroupsHeaderB.querySelector(".ac-discovery-chevron")?.classList.contains("collapsed")
+      ).toBe(true);
     } finally {
       rendered.cleanup();
     }
