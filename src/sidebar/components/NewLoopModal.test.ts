@@ -185,7 +185,9 @@ describe("NewLoopModal", () => {
       root,
     );
 
-    expect(document.querySelector<HTMLButtonElement>('[data-ac-testid="loop.new.create"]')?.disabled).toBe(true);
+    expect(
+      document.querySelector<HTMLButtonElement>('[data-ac-testid="loop.new.create"]')?.disabled
+    ).toBe(true);
     expect(document.body.textContent).toContain("verified orchestrator");
 
     dispose();
@@ -208,7 +210,9 @@ describe("NewLoopModal", () => {
       document
         .querySelector<HTMLElement>('[data-ac-testid="loop.new.scheduleStart"]')
         ?.textContent?.trim(),
-    ).toBe("The schedule starts when you create this Loop. The first run is counted from that moment.");
+    ).toBe(
+      "The schedule starts when you create this Loop. The first run is counted from that moment."
+    );
 
     dispose();
   });
