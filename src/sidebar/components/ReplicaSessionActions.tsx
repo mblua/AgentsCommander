@@ -51,7 +51,9 @@ export default function ReplicaSessionActions(props: {
           classList={{ "context-option-disabled": unleashDisabled() }}
           data-ac-testid={`replica.${props.session.id}.menu.unleash`}
           data-ac-role="menuitem"
-          data-ac-state={unleashedReplicasStore.isUnleashed(props.replica) ? "unleashed" : "leashed"}
+          data-ac-state={
+            unleashedReplicasStore.isUnleashed(props.replica) ? "unleashed" : "leashed"
+          }
           disabled={unleashDisabled()}
           title={
             unleashDisabled()
@@ -79,7 +81,10 @@ export default function ReplicaSessionActions(props: {
         class="session-context-option context-option-danger"
         onClick={(event) => props.closeSession(event, props.session.id)}
       >
-        <span class="session-context-option-icon" aria-hidden="true">&#x2715;</span> Close Session (Ctrl+Shift+W)
+        <span
+          class="session-context-option-icon"
+          aria-hidden="true"
+        >&#x2715;</span> Close Session (Ctrl+Shift+W)
       </button>
     </>
   );
