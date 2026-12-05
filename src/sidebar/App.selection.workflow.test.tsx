@@ -166,7 +166,8 @@ describe("SidebarApp authoritative selection workflow", () => {
     }
   });
 
-  it("never re-promotes an exited Root between destroyed, row refresh, and dormant selection", async () => {
+  it("never re-promotes an exited Root between destroyed, row refresh, and dormant selection",
+    async () => {
     const fake = new FakeTransport();
     setup(fake, [session({ id: ROOT_SESSION, status: "active", isRootAgent: true })]);
     fake.resolve("get_active_session", liveSelection(ROOT_SESSION, 1));
@@ -189,7 +190,8 @@ describe("SidebarApp authoritative selection workflow", () => {
     }
   });
 
-  it("keeps a non-Root first-exit row dormant until the authoritative final selection", async () => {
+  it("keeps a non-Root first-exit row dormant until the authoritative final selection",
+    async () => {
     const fake = new FakeTransport();
     setup(fake, [session({ id: SESSION_A, status: "active" })]);
     fake.resolve("get_active_session", liveSelection(SESSION_A, 1));
@@ -231,8 +233,10 @@ describe("SidebarApp authoritative selection workflow", () => {
   });
 
   it("revokes voice on disconnect, destroy, and an exited upsert", async () => {
-    const revokeLive = vi.spyOn(voiceRecorder, "revokeLiveBinding").mockImplementation(() => undefined);
-    const revokeSession = vi.spyOn(voiceRecorder, "revokeSession").mockImplementation(() => undefined);
+    const revokeLive = vi.spyOn(voiceRecorder, "revokeLiveBinding")
+      .mockImplementation(() => undefined);
+    const revokeSession = vi.spyOn(voiceRecorder, "revokeSession")
+      .mockImplementation(() => undefined);
     const fake = new FakeTransport();
     setup(fake, [session({ id: SESSION_A, status: "active" })]);
     fake.resolve("get_active_session", liveSelection(SESSION_A, 1));
@@ -411,14 +415,16 @@ describe("SidebarApp authoritative selection workflow", () => {
 
       expect(applyInitialRows).toHaveReturnedWith(false);
       expect(sessionsStore.sessions).toHaveLength(0);
-      expect(sessionsStore.sessions.find((value) => value.id === SESSION_A)?.status).toBeUndefined();
+      expect(sessionsStore.sessions.find((value) => value.id === SESSION_A)?.status)
+        .toBeUndefined();
       expect(sessionsStore.activeId).toBeNull();
     } finally {
       rendered.cleanup();
     }
   });
 
-  it("preserves exited refresh status and final selection after an older initial list", async () => {
+  it("preserves exited refresh status and final selection after an older initial list",
+    async () => {
     const fake = new FakeTransport();
     const rows = deferred<ReturnType<typeof session>[]>();
     setup(fake, []);
