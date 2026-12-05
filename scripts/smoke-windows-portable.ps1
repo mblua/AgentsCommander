@@ -60,10 +60,12 @@ function Assert-SmokeProfile {
     if ([string]::IsNullOrWhiteSpace($Known) -or [string]::IsNullOrWhiteSpace($Environment)) {
         throw "[portable-smoke] PROFILE_IDENTITY: UserProfile and USERPROFILE must both be non-blank"
     }
-    if (-not [IO.Path]::IsPathFullyQualified($Known) -or -not [IO.Path]::IsPathFullyQualified($Environment)) {
+    if (-not [IO.Path]::IsPathFullyQualified($Known) -or
+        -not [IO.Path]::IsPathFullyQualified($Environment)) {
         throw "[portable-smoke] PROFILE_IDENTITY: UserProfile and USERPROFILE must both be fully qualified paths"
     }
-    if (-not (Test-Path -LiteralPath $Known -PathType Container) -or -not (Test-Path -LiteralPath $Environment -PathType Container)) {
+    if (-not (Test-Path -LiteralPath $Known -PathType Container) -or
+        -not (Test-Path -LiteralPath $Environment -PathType Container)) {
         throw "[portable-smoke] PROFILE_IDENTITY: UserProfile and USERPROFILE must both be existing directories"
     }
     $trailing = [char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
@@ -243,9 +245,12 @@ if ($admitted -and $inventoryOk -and $versionOk) {
 
         if (-not $child.WaitForExit(15000)) {
             $timedOut = $true
-            try { $child.Kill() } catch { $lifecycleErrors += "timeout kill failed: $($_.Exception.Message)" }
+            try { $child.Kill() } catch {
+                $lifecycleErrors += "timeout kill failed: $($_.Exception.Message)" }
             $reaped = $child.WaitForExit(5000)
-            if (-not $reaped) { $lifecycleErrors += "timed-out child was not reaped within 5000 ms (pid $childPid)" }
+            if (-not $reaped) {
+                $lifecycleErrors += "timed-out child was not reaped within 5000 ms (pid $childPid)"
+            }
         }
 
         if ($child.HasExited) {
@@ -265,7 +270,8 @@ if ($admitted -and $inventoryOk -and $versionOk) {
         # gets the same bounded kill/reap attempt.
         $lifecycleErrors += $_.Exception.Message
         if ($childStarted -and $null -ne $child -and -not $child.HasExited) {
-            try { $child.Kill() } catch { $lifecycleErrors += "kill after failure failed: $($_.Exception.Message)" }
+            try { $child.Kill() } catch {
+                $lifecycleErrors += "kill after failure failed: $($_.Exception.Message)" }
             $reaped = $child.WaitForExit(5000)
             if (-not $reaped) { $lifecycleErrors += "child was not reaped within 5000 ms after failure (pid $childPid)" }
         }
@@ -303,14 +309,16 @@ if ($admitted -and $inventoryOk -and $versionOk) {
     Write-Host "  stdout  :"
     if ($stdoutCaptureOk) {
         [IO.File]::WriteAllText($stdoutPath, $stdout)
-        if ([string]::IsNullOrWhiteSpace($stdout)) { Write-Host "    (empty)" } else { Write-Host ($stdout.TrimEnd()) }
+        if ([string]::IsNullOrWhiteSpace($stdout)) { Write-Host "    (empty)" } else {
+            Write-Host ($stdout.TrimEnd()) }
     } else {
         Write-Host "    (capture failed)"
     }
     Write-Host "  stderr  :"
     if ($stderrCaptureOk) {
         [IO.File]::WriteAllText($stderrPath, $stderr)
-        if ([string]::IsNullOrWhiteSpace($stderr)) { Write-Host "    (empty)" } else { Write-Host ($stderr.TrimEnd()) }
+        if ([string]::IsNullOrWhiteSpace($stderr)) { Write-Host "    (empty)" } else {
+            Write-Host ($stderr.TrimEnd()) }
     } else {
         Write-Host "    (capture failed)"
     }
@@ -330,7 +338,8 @@ if ($admitted -and $inventoryOk -and $versionOk) {
         Write-Host "  skip  HOME storage checks: the child did not exit 0 within bounds"
     }
 } else {
-    $skipReason = if (-not $admitted) { 'admission was refused' } elseif (-not $inventoryOk) { 'the zip inventory failed' } else { 'the build identity checks failed' }
+    $skipReason = if (-not $admitted) { 'admission was refused' } elseif (-not $inventoryOk) {
+        'the zip inventory failed' } else { 'the build identity checks failed' }
     Write-Host "  skip  child launch and HOME checks: $skipReason"
 }
 
