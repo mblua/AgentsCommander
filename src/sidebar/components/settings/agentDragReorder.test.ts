@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot } from "solid-js";
-import { type AgentDragReorder, type AgentDragReorderOptions, createAgentDragReorder } from "./agentDragReorder";
+import {
+  type AgentDragReorder,
+  type AgentDragReorderOptions,
+  createAgentDragReorder
+} from "./agentDragReorder";
 import { reorderIndex } from "./agentReorderDnd";
 import { dispatchPointer, stubAgentRowGeometry } from "./agentReorderDnd.testkit";
 
@@ -168,7 +172,12 @@ describe("createAgentDragReorder", () => {
 
   it("ignores a pointer event whose pointerId does not match", () => {
     dispatchPointer(grip, "pointerdown", 5, 60);
-    const foreign = new MouseEvent("pointermove", { bubbles: true, cancelable: true, clientX: 5, clientY: 140 });
+    const foreign = new MouseEvent("pointermove", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 5,
+      clientY: 140
+    });
     Object.defineProperty(foreign, "pointerId", { value: 2 });
     grip.dispatchEvent(foreign);
     expect(ghosts()).toHaveLength(0);
@@ -180,7 +189,16 @@ describe("createAgentDragReorder", () => {
 
   it("auto-scrolls on a frame tick and stops after teardown", () => {
     container.getBoundingClientRect = () =>
-      ({ top: 0, bottom: 120, height: 120, left: 0, right: 200, width: 200, x: 0, y: 0 }) as DOMRect;
+      ({
+        top: 0,
+        bottom: 120,
+        height: 120,
+        left: 0,
+        right: 200,
+        width: 200,
+        x: 0,
+        y: 0
+      }) as DOMRect;
     Object.defineProperty(container, "scrollTop", { configurable: true, writable: true, value: 0 });
     dispatchPointer(grip, "pointerdown", 5, 60);
     dispatchPointer(grip, "pointermove", 5, 115);
