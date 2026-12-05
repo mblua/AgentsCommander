@@ -30,14 +30,34 @@ In the sidebar, click **New Project** and point at any folder, empty or an exist
 
 ## 3. Create your first Team
 
-Open the Teams pane. A **Team** is one orchestrator plus one or more worker agents working toward a shared goal. The agents are created first, then the team definition links those existing agents together.
+A **Team** is one orchestrator plus one or more worker agents working toward a shared goal. Create the two agents first, then a Team that links them.
 
-1. Click **+ Team** and give it a name (for example `feature-x`).
-2. Add the **orchestrator** — give the agent a directory name (for example `tech-lead`), pick a role template from the [Agents Agency picker](integrations/coding-agents.md#role-template-picker), and finish.
-3. Add one **worker** the same way (for example `dev-rust` with the *Rust developer* template).
-4. Mark the first agent as **orchestrator**.
+**Install the role templates once.** On a new install the role-template picker is empty and shows "Agents Agency templates are not installed". Click **Install templates** in the New Agent dialog, or run `agentscommander agency-templates update`. Both download the template catalog from the network; see [Role-template picker](integrations/coding-agents.md#role-template-picker).
 
-Behind the scenes AC creates agent matrices under `.ac/_agent_tech-lead/` and `.ac/_agent_dev-rust/`, then saves the team definition under `.ac/_team_<team-name>/`.
+1. Right-click your project in the sidebar, or the **Agents** header under it, and choose **New Agent**. Set **Name** to `tech-lead`, pick the *Agents Orchestrator* template, and click **Create**.
+2. Open **New Agent** again. Set **Name** to `dev-rust`, pick the *Senior Developer* template, and click **Create**.
+3. Right-click your project, or the **Teams** header under it, and choose **New Team**. The dialog has three steps:
+   1. **Team name** — for example `feature-x`.
+   2. **Agents** — select `tech-lead` and `dev-rust`, then tick **Coord** next to `tech-lead` to make it the orchestrator.
+   3. **Repositories (optional)** — add the URLs of the repos the team works on. When you open a room for this team, AC clones each one into the room as a `repo-*` folder. You can skip this and add repos later by editing the team.
+
+   Click **Create**.
+
+AC creates the agent matrices `.ac/_agent_tech-lead/` and `.ac/_agent_dev-rust/` in steps 1 and 2, and the team definition `.ac/_team_feature-x/` in step 3.
+
+> CLI equivalent:
+>
+> ```bash
+> agentscommander agency-templates update
+> agentscommander create-agent-matrix --project <project> --name tech-lead \
+>   --description "Orchestrator" --role-template agency:specialized-agents-orchestrator
+> agentscommander create-agent-matrix --project <project> --name dev-rust \
+>   --description "Worker" --role-template agency:engineering-engineering-senior-developer
+> agentscommander team create --project <project> --team feature-x \
+>   --coordinator tech-lead --agent dev-rust --repo https://github.com/org/repo.git
+> ```
+>
+> `--project` is the project folder name as registered in AC, not a path.
 
 ## 4. Write a brief and launch the orchestrator
 
