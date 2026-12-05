@@ -56,7 +56,12 @@ describe("ProjectPanel header keyboard access", () => {
       teams: [{ name: "frontend-team", agents: [agent], coordinator: agent }],
       workgroups: [{
         name: "wg-2-dev-team", path: room, task: null, taskTitle: "Task",
-        agents: [{ name: "dev-webpage-ui", path: `${room}\\__agent_dev-webpage-ui`, repoPaths: [], isCoordinator: true }],
+        agents: [{
+          name: "dev-webpage-ui",
+          path: `${room}\\__agent_dev-webpage-ui`,
+          repoPaths: [],
+          isCoordinator: true
+        }],
       }],
       loops: [loop()],
     }));
