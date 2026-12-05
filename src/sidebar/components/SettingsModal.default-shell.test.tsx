@@ -61,38 +61,52 @@ describe("SettingsModal Default Shell warning (#1313)", () => {
     fake.resolve("get_web_server_status", false);
     fake.resolve("get_coding_agent_catalog", []);
     fake.resolve("list_reseedable_agent_commands", []);
-    return renderWithFakeTransport(() => <SettingsModal section="general" onClose={() => {}} />, fake);
+    return renderWithFakeTransport(
+      () => <SettingsModal section="general" onClose={() => {}} />,
+      fake
+    );
   }
 
-  it("warns for a bare name while typing, never blocks save, and clears for a complete path", async () => {
-    const r = renderShell();
-    try {
-      await waitFor(() => expect(byTestId(r.root, "settings.general.defaultShell")).toBeTruthy());
+  it(
+    "warns for a bare name while typing, never blocks save, and clears for a complete path",
+    async () => {
+      const r = renderShell();
+      try {
+        await waitFor(() =>
+          expect(byTestId(r.root, "settings.general.defaultShell")).toBeTruthy()
+        );
 
-      const input = byTestId<HTMLInputElement>(r.root, "settings.general.defaultShell")!;
-      expect(input.closest("label.settings-field")?.querySelector(".settings-label")?.textContent).toBe(
-        "Default Shell (Complete path)"
-      );
+        const input = byTestId<HTMLInputElement>(r.root, "settings.general.defaultShell")!;
+        expect(
+          input.closest("label.settings-field")?.querySelector(".settings-label")?.textContent
+        ).toBe(
+          "Default Shell (Complete path)"
+        );
 
-      // Bare "powershell.exe" (factory default on Windows): banner visible.
-      expect(byTestId(r.root, "settings.general.defaultShell.warning")).toBeTruthy();
+        // Bare "powershell.exe" (factory default on Windows): banner visible.
+        expect(byTestId(r.root, "settings.general.defaultShell.warning")).toBeTruthy();
 
-      // Informational only: save stays enabled.
-      const save = byTestId<HTMLButtonElement>(r.root, "settings.save")!;
-      expect(save.disabled).toBe(false);
+        // Informational only: save stays enabled.
+        const save = byTestId<HTMLButtonElement>(r.root, "settings.save")!;
+        expect(save.disabled).toBe(false);
 
-      // Typing a complete path clears the banner live, without saving.
-      input.value = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-      await waitFor(() => expect(byTestId(r.root, "settings.general.defaultShell.warning")).toBeNull());
+        // Typing a complete path clears the banner live, without saving.
+        input.value = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        await waitFor(() =>
+          expect(byTestId(r.root, "settings.general.defaultShell.warning")).toBeNull()
+        );
 
-      // Typing back to the bare name brings the banner back, live.
-      const input2 = byTestId<HTMLInputElement>(r.root, "settings.general.defaultShell")!;
-      input2.value = "powershell.exe";
-      input2.dispatchEvent(new Event("input", { bubbles: true }));
-      await waitFor(() => expect(byTestId(r.root, "settings.general.defaultShell.warning")).toBeTruthy());
-    } finally {
-      r.cleanup();
+        // Typing back to the bare name brings the banner back, live.
+        const input2 = byTestId<HTMLInputElement>(r.root, "settings.general.defaultShell")!;
+        input2.value = "powershell.exe";
+        input2.dispatchEvent(new Event("input", { bubbles: true }));
+        await waitFor(() =>
+          expect(byTestId(r.root, "settings.general.defaultShell.warning")).toBeTruthy()
+        );
+      } finally {
+        r.cleanup();
+      }
     }
-  });
+  );
 });
