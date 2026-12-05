@@ -12,7 +12,12 @@ import { CodingAgentsAPI, onCodingAgentInstallFinished, SettingsAPI } from "../.
 import type { UnlistenFn } from "../../shared/transport";
 import { settingsStore } from "../../shared/stores/settings";
 import { toastStore } from "../../shared/stores/toasts";
-import { newAgentId, definitionToSeed, sortWelcomeAgents, welcomeVendorForKey } from "../../shared/agent-presets";
+import {
+  newAgentId,
+  definitionToSeed,
+  sortWelcomeAgents,
+  welcomeVendorForKey
+} from "../../shared/agent-presets";
 import { codingAgentsStore } from "../stores/coding-agents";
 import { language, message } from "../../shared/language";
 
