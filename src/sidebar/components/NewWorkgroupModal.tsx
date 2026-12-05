@@ -1,4 +1,14 @@
-import { Component, createSignal, createMemo, createEffect, on, For, Show, onMount, onCleanup } from "solid-js";
+import {
+  Component,
+  createSignal,
+  createMemo,
+  createEffect,
+  on,
+  For,
+  Show,
+  onMount,
+  onCleanup
+} from "solid-js";
 import type { AcTeam } from "../../shared/types";
 import { EntityAPI } from "../../shared/ipc";
 import { projectStore } from "../stores/project";
@@ -169,7 +179,9 @@ const NewWorkgroupModal: Component<{
   };
 
   const handleDocumentKeyDown = (e: KeyboardEvent) => {
-    if (!e.defaultPrevented && !e.isComposing && !compositionActive && e.key === "Escape") props.onClose();
+    if (
+      !e.defaultPrevented && !e.isComposing && !compositionActive && e.key === "Escape"
+    ) props.onClose();
   };
 
   document.addEventListener("keydown", handleDocumentKeyDown);
@@ -200,7 +212,9 @@ const NewWorkgroupModal: Component<{
               aria-autocomplete="list"
               aria-expanded={listOpen()}
               aria-controls="new-room-team-list"
-              aria-activedescendant={activeIndex() >= 0 ? `new-room-team-option-${activeIndex()}` : undefined}
+              aria-activedescendant={
+                activeIndex() >= 0 ? `new-room-team-option-${activeIndex()}` : undefined
+              }
               placeholder="Search teams..."
               value={teamSearch()}
               onInput={handleTeamInput}
@@ -233,7 +247,10 @@ const NewWorkgroupModal: Component<{
               aria-label="Team"
               hidden={!listOpen()}
               data-ac-testid="newRoom.team.list"
-              data-ac-detail={JSON.stringify({ options: filteredTeams().map(team => team.name), active: activeIndex() })}
+              data-ac-detail={JSON.stringify({
+                options: filteredTeams().map(team => team.name),
+                active: activeIndex()
+              })}
               onFocusOut={handleListFocusOut}
             >
               <For each={filteredTeams()}>
@@ -280,7 +297,11 @@ const NewWorkgroupModal: Component<{
               data-ac-testid="newRoom.taskTitle"
               data-ac-detail="Task title (optional)"
             />
-            <span class="new-room-hint" data-ac-testid="newRoom.taskTitle.hint" data-ac-role="text">Leave empty to start with Clean.</span>
+            <span
+              class="new-room-hint"
+              data-ac-testid="newRoom.taskTitle.hint"
+              data-ac-role="text"
+            >Leave empty to start with Clean.</span>
             <span id="task-keyhint" class="new-room-hint">Enter to create</span>
           </div>
 
@@ -294,7 +315,13 @@ const NewWorkgroupModal: Component<{
         </div>
 
         <div class="new-agent-footer">
-          <button data-ac-testid="newRoom.cancel" type="button" class="new-agent-cancel-btn" onClick={() => props.onClose()} disabled={creating()}>Cancel</button>
+          <button
+            data-ac-testid="newRoom.cancel"
+            type="button"
+            class="new-agent-cancel-btn"
+            onClick={() => props.onClose()}
+            disabled={creating()}
+          >Cancel</button>
           <button
             class="new-agent-create-btn"
             data-ac-testid="newRoom.create"
