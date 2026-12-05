@@ -227,7 +227,10 @@ export function upsertNode(nodes: AgentUpdateNode[], node: AgentUpdateNode): Age
  * own is absent: nodes only shrink, so a snapshot can never resurrect a skipped
  * node, and a snapshot that predates a skip carries a superset the filter ignores.
  */
-export function mergeNodes(current: AgentUpdateNode[], incoming: AgentUpdateNode[]): AgentUpdateNode[] {
+export function mergeNodes(
+  current: AgentUpdateNode[],
+  incoming: AgentUpdateNode[]
+): AgentUpdateNode[] {
   if (current.length === 0) return incoming;
   return current
     .filter((node) => incoming.some((entry) => entry.command === node.command))
@@ -265,7 +268,10 @@ export function labelFor(state: AgentUpdateState, command: string): string {
  *  a snapshot's prompt is applied only when that prompt was not closed this boot.
  *  Results are normalized first, so every fold below classifies on the canonical shape;
  *  running/verifying/cancel arrays drop terminal rows; `cancelAllRequested` only ever ORs upward. */
-export function mergeSnapshot(current: AgentUpdateState, status: AgentUpdateStatus): AgentUpdateState {
+export function mergeSnapshot(
+  current: AgentUpdateState,
+  status: AgentUpdateStatus
+): AgentUpdateState {
   const results = mergeMissingResults(current.results, normalizeAgentUpdateResults(status.results));
   const cancelResponses = current.cancelResponses.filter((command) => !hasResult(results, command));
   // The batch latch is monotonic even across the finished boundary: a delayed `false`
@@ -282,7 +288,10 @@ export function mergeSnapshot(current: AgentUpdateState, status: AgentUpdateStat
     };
   }
   const running = withoutTerminal(unionRunning(current.running, status.running ?? []), results);
-  const verifying = withoutTerminal(unionRunning(current.verifying, status.verifying ?? []), results);
+  const verifying = withoutTerminal(
+    unionRunning(current.verifying, status.verifying ?? []),
+    results
+  );
   // A row that verifies is no longer running, whichever source reported it first.
   const runningWithoutVerifying = running.filter(
     (ref) => !verifying.some((entry) => entry.command === ref.command)
@@ -291,7 +300,9 @@ export function mergeSnapshot(current: AgentUpdateState, status: AgentUpdateStat
     unionRunning(current.cancelRequested, status.cancelRequested ?? []),
     results
   );
-  const prompt = status.prompt && !current.closedPrompts.includes(status.prompt.command) ? status.prompt : current.prompt;
+  const prompt = status.prompt && !current.closedPrompts.includes(status.prompt.command)
+    ? status.prompt
+    : current.prompt;
   const incomingNodes = status.nodes ?? [];
   // A snapshot computed BEFORE the pass started (inProgress false, nodes []) can be delivered
   // AFTER agent_updates_started on Tauri (§3.3): it carries no node information and must never shrink the store.
