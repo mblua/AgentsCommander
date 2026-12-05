@@ -70,7 +70,11 @@ const deferToFrame = (fn: () => void): void => {
 };
 
 const optionClass = (danger: boolean, dim: boolean): string =>
-  ["session-context-option", danger ? "context-option-danger" : "", dim ? "context-option-disabled" : ""]
+  [
+    "session-context-option",
+    danger ? "context-option-danger" : "",
+    dim ? "context-option-disabled" : ""
+  ]
     .filter((c) => c !== "")
     .join(" ");
 
