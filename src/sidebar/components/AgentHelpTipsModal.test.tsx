@@ -8,8 +8,16 @@ import AgentHelpTipsModal from "./AgentHelpTipsModal";
 const ENTRY: AgentHelpEntry = {
   label: "Tool",
   tips: [
-    { title: "First tip", body: "First body", link: { label: "Docs", url: "https://example.com/docs" } },
-    { title: "Second tip", body: "Second body", link: { label: "More", url: "https://example.com/more" } },
+    {
+      title: "First tip",
+      body: "First body",
+      link: { label: "Docs", url: "https://example.com/docs" }
+    },
+    {
+      title: "Second tip",
+      body: "Second body",
+      link: { label: "More", url: "https://example.com/more" }
+    },
   ],
 };
 
@@ -26,7 +34,12 @@ function stubSelection(text: () => string): void {
 }
 
 function rightClickBody(x = 100, y = 120): MouseEvent {
-  const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: x, clientY: y });
+  const event = new MouseEvent("contextmenu", {
+    bubbles: true,
+    cancelable: true,
+    clientX: x,
+    clientY: y
+  });
   document.querySelector(".agent-help-tips-body")!.dispatchEvent(event);
   return event;
 }
@@ -75,7 +88,12 @@ describe("AgentHelpTipsModal", () => {
     dispose = render(
       () => (
         <Show when={open()}>
-          <AgentHelpTipsModal title="Tool" entry={ENTRY} localError={null} onClose={() => setOpen(false)} />
+          <AgentHelpTipsModal
+            title="Tool"
+            entry={ENTRY}
+            localError={null}
+            onClose={() => setOpen(false)}
+          />
         </Show>
       ),
       root,
@@ -96,7 +114,12 @@ describe("AgentHelpTipsModal", () => {
     dispose = render(
       () => (
         <Show when={open()}>
-          <AgentHelpTipsModal title="Tool" entry={ENTRY} localError={null} onClose={() => setOpen(false)} />
+          <AgentHelpTipsModal
+            title="Tool"
+            entry={ENTRY}
+            localError={null}
+            onClose={() => setOpen(false)}
+          />
         </Show>
       ),
       root,
@@ -172,10 +195,14 @@ describe("AgentHelpTipsModal", () => {
     mount({ entry: ENTRY, onClose });
     rightClickBody();
     expect(byTestId("agentHelpTips.copyMenu")).toBeTruthy();
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+    );
     expect(byTestId("agentHelpTips.copyMenu")).toBeNull();
     expect(onClose).not.toHaveBeenCalled();
-    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+    );
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -184,7 +211,12 @@ describe("AgentHelpTipsModal", () => {
     const reached = vi.fn();
     document.addEventListener("keydown", reached);
     try {
-      const event = new KeyboardEvent("keydown", { key: "c", ctrlKey: true, bubbles: true, cancelable: true });
+      const event = new KeyboardEvent("keydown", {
+        key: "c",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true
+      });
       document.querySelector(".agent-help-tips-body")!.dispatchEvent(event);
       expect(event.defaultPrevented).toBe(false);
       expect(reached).toHaveBeenCalledTimes(1);
@@ -242,7 +274,9 @@ describe("AgentHelpTipsModal", () => {
   it("Shift-Tab wraps from the first tip link to the last control", async () => {
     mount({ entry: ENTRY });
     await Promise.resolve();
-    const [link, second] = document.querySelectorAll<HTMLAnchorElement>(".agent-help-tips-tip-link");
+    const [link, second] = document.querySelectorAll<HTMLAnchorElement>(
+      ".agent-help-tips-tip-link"
+    );
     const close = byTestId<HTMLButtonElement>("agentHelpTips.close")!;
     expect(second).toBeTruthy();
 
