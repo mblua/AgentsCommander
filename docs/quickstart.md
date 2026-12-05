@@ -61,6 +61,7 @@ That's the loop. Every message is a file you can `cat`, `git diff`, and audit.
 - [Teams and rooms](agents/teams-and-workgroups.md) — orchestrator authority, brief writing, recovery.
 - [Inter-agent messaging](agents/inter-agent-messaging.md) — the file protocol and the `send` CLI.
 - [Feature index](features/README.md): every feature page, grouped by what it does.
+- [Context tracking](features/context-tracking.md) — set up each coding agent so the `CTX` badge shows a reading.
 - [Use cases](use-cases.md) — recipes other people are running.
 - [Troubleshooting](troubleshooting.md) — when something does not work.
 - [Install and rollback](install-with-agent.md) — platform gates, checksum verification, secondary routes, and uninstall guidance.
