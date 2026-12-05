@@ -174,9 +174,10 @@ const OpenAgentModal: Component<{ onClose: () => void; initialRepo?: RepoMatch }
                       <span class="agent-modal-item-name" style={{ display: "block" }}>
                         {repo.name.includes("/") ? (
                           <>
-                            <span class="name-prefix">
-                              {repo.name.slice(0, repo.name.lastIndexOf("/") + 1)}
-                            </span>
+                            <span class="name-prefix">{repo.name.slice(
+                              0,
+                              repo.name.lastIndexOf("/") + 1
+                            )}</span>
                             {repo.name.slice(repo.name.lastIndexOf("/") + 1)}
                           </>
                         ) : repo.name}
