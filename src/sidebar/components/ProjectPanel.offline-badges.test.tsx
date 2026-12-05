@@ -91,7 +91,10 @@ const profileBadges = (root: HTMLElement): Element[] =>
 const closedPills = (root: HTMLElement): Element[] =>
   Array.from(root.querySelectorAll(".coord-autoclosed"));
 
-async function mount(discoveryResult: ReturnType<typeof discovery>, settings = settingsWithAgents()) {
+async function mount(
+  discoveryResult: ReturnType<typeof discovery>,
+  settings = settingsWithAgents()
+) {
   const fake = new FakeTransport();
   fake.resolve("new_project", { path: projectPath, registered: true, created: false });
   fake.resolve("get_settings", settings);
@@ -118,137 +121,152 @@ describe("ProjectPanel offline Coding Agent + Profile badges", () => {
     document.body.replaceChildren();
   });
 
-  it("shows both the Coding Agent and Profile badges for a shut-down NON-coordinator replica from persisted config", async () => {
-    // Member replica (isCoordinator: false), no live session, but persisted
-    // currentCodingAgentId + currentProfile — proves the fallback fires for ALL
-    // replicas, not just coordinators (no isCoord() gate).
-    const rendered = await mount(
-      replicaDiscovery({ currentCodingAgentId: "codex", currentProfile: "A" })
-    );
-    try {
-      await waitFor(() => {
-        const agents = agentBadges(rendered.root);
+  it(
+    "shows both the Coding Agent and Profile badges for a shut-down NON-coordinator replica from persisted config",
+    async () => {
+      // Member replica (isCoordinator: false), no live session, but persisted
+      // currentCodingAgentId + currentProfile — proves the fallback fires for ALL
+      // replicas, not just coordinators (no isCoord() gate).
+      const rendered = await mount(
+        replicaDiscovery({ currentCodingAgentId: "codex", currentProfile: "A" })
+      );
+      try {
+        await waitFor(() => {
+          const agents = agentBadges(rendered.root);
+          const profiles = profileBadges(rendered.root);
+          expect(agents.length).toBeGreaterThan(0);
+          expect(agents.every((b) => b.textContent === "Codex")).toBe(true);
+          expect(profiles.length).toBeGreaterThan(0);
+          expect(profiles.every((b) => b.textContent === "A")).toBe(true);
+        });
+        // The tooltip resolves from the persisted agent id + profile letter.
+        expect(profileBadges(rendered.root)[0]?.getAttribute("title")).toBe("A-FAST");
+      } finally {
+        rendered.cleanup();
+      }
+    }
+  );
+
+  it(
+    "shows NO Coding Agent or Profile badge for a shut-down replica with no persisted config (never invents)",
+    async () => {
+      // Gray replica that was never assigned an agent/profile: no
+      // currentCodingAgentId, no currentProfile, no preferredAgentId hint.
+      const rendered = await mount(replicaDiscovery({}));
+      try {
+        // The row itself renders (name is visible) so the absence of badges is a
+        // real "no badge", not a missing row.
+        expect(rendered.root.textContent).toContain("dev-webpage-ui");
+        expect(agentBadges(rendered.root)).toHaveLength(0);
+        expect(profileBadges(rendered.root)).toHaveLength(0);
+      } finally {
+        rendered.cleanup();
+      }
+    }
+  );
+
+  it(
+    "shows the AUTO-CLOSED pill together with the persisted Coding Agent + Profile badges",
+    async () => {
+      // Auto-closed coordinators are DESTROYED (no live session), so before the fix
+      // their agent/profile badges vanished with the session. The pill and the
+      // persisted badges must now coexist.
+      const rendered = await mount(
+        replicaDiscovery({
+          isCoordinator: true,
+          autoClosedAt: "2026-06-30T00:00:00.000Z",
+          currentCodingAgentId: "codex",
+          currentProfile: "A",
+        })
+      );
+      try {
+        await waitFor(() => {
+          const pills = closedPills(rendered.root);
+          expect(pills.length).toBeGreaterThan(0);
+          expect(pills.every((p) => p.textContent === "AUTO-CLOSED")).toBe(true);
+          const agents = agentBadges(rendered.root);
+          const profiles = profileBadges(rendered.root);
+          expect(agents.length).toBeGreaterThan(0);
+          expect(agents.every((b) => b.textContent === "Codex")).toBe(true);
+          expect(profiles.length).toBeGreaterThan(0);
+          expect(profiles.every((b) => b.textContent === "A")).toBe(true);
+        });
+      } finally {
+        rendered.cleanup();
+      }
+    }
+  );
+
+  it(
+    "shows the MANUALLY-CLOSED pill together with the persisted Coding Agent + Profile badges",
+    async () => {
+      const rendered = await mount(
+        replicaDiscovery({
+          isCoordinator: true,
+          manuallyClosedAt: "2026-06-30T00:00:00.000Z",
+          currentCodingAgentId: "codex",
+          currentProfile: "A",
+        })
+      );
+      try {
+        await waitFor(() => {
+          const pills = closedPills(rendered.root);
+          expect(pills.length).toBeGreaterThan(0);
+          expect(pills.every((p) => p.textContent === "MANUALLY-CLOSED")).toBe(true);
+          const agents = agentBadges(rendered.root);
+          const profiles = profileBadges(rendered.root);
+          expect(agents.length).toBeGreaterThan(0);
+          expect(agents.every((b) => b.textContent === "Codex")).toBe(true);
+          expect(profiles.length).toBeGreaterThan(0);
+          expect(profiles.every((b) => b.textContent === "A")).toBe(true);
+        });
+      } finally {
+        rendered.cleanup();
+      }
+    }
+  );
+
+  it(
+    "keeps the live session as the source of truth — persisted replica config does not override a live session's badges",
+    async () => {
+      // Live coordinator running claude/B, while the persisted replica config says
+      // codex/A. The live-session branch must win (byte-identical to today): badges
+      // read claude/B and the persisted codex/A must NOT leak through.
+      sessionsStore.setSessions([
+        session({
+          id: "live-coord",
+          name: replicaSessionName,
+          workingDirectory: replicaPath,
+          isCoordinator: true,
+          status: "running",
+          agentId: "claude",
+          agentLabel: "Claude",
+          requestedProfile: "B",
+          effectiveProfile: "B",
+        }),
+      ]);
+
+      const rendered = await mount(
+        replicaDiscovery({
+          isCoordinator: true,
+          currentCodingAgentId: "codex",
+          currentProfile: "A",
+        })
+      );
+      try {
+        await waitFor(() => {
+          const agents = agentBadges(rendered.root);
+          expect(agents.length).toBeGreaterThan(0);
+          expect(agents.every((b) => b.textContent === "Claude")).toBe(true);
+        });
         const profiles = profileBadges(rendered.root);
-        expect(agents.length).toBeGreaterThan(0);
-        expect(agents.every((b) => b.textContent === "Codex")).toBe(true);
         expect(profiles.length).toBeGreaterThan(0);
-        expect(profiles.every((b) => b.textContent === "A")).toBe(true);
-      });
-      // The tooltip resolves from the persisted agent id + profile letter.
-      expect(profileBadges(rendered.root)[0]?.getAttribute("title")).toBe("A-FAST");
-    } finally {
-      rendered.cleanup();
+        expect(profiles.every((b) => b.textContent === "B")).toBe(true);
+        // The persisted codex/A fallback must not surface while the session is live.
+        expect(agentBadges(rendered.root).some((b) => b.textContent === "Codex")).toBe(false);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
-
-  it("shows NO Coding Agent or Profile badge for a shut-down replica with no persisted config (never invents)", async () => {
-    // Gray replica that was never assigned an agent/profile: no
-    // currentCodingAgentId, no currentProfile, no preferredAgentId hint.
-    const rendered = await mount(replicaDiscovery({}));
-    try {
-      // The row itself renders (name is visible) so the absence of badges is a
-      // real "no badge", not a missing row.
-      expect(rendered.root.textContent).toContain("dev-webpage-ui");
-      expect(agentBadges(rendered.root)).toHaveLength(0);
-      expect(profileBadges(rendered.root)).toHaveLength(0);
-    } finally {
-      rendered.cleanup();
-    }
-  });
-
-  it("shows the AUTO-CLOSED pill together with the persisted Coding Agent + Profile badges", async () => {
-    // Auto-closed coordinators are DESTROYED (no live session), so before the fix
-    // their agent/profile badges vanished with the session. The pill and the
-    // persisted badges must now coexist.
-    const rendered = await mount(
-      replicaDiscovery({
-        isCoordinator: true,
-        autoClosedAt: "2026-06-30T00:00:00.000Z",
-        currentCodingAgentId: "codex",
-        currentProfile: "A",
-      })
-    );
-    try {
-      await waitFor(() => {
-        const pills = closedPills(rendered.root);
-        expect(pills.length).toBeGreaterThan(0);
-        expect(pills.every((p) => p.textContent === "AUTO-CLOSED")).toBe(true);
-        const agents = agentBadges(rendered.root);
-        const profiles = profileBadges(rendered.root);
-        expect(agents.length).toBeGreaterThan(0);
-        expect(agents.every((b) => b.textContent === "Codex")).toBe(true);
-        expect(profiles.length).toBeGreaterThan(0);
-        expect(profiles.every((b) => b.textContent === "A")).toBe(true);
-      });
-    } finally {
-      rendered.cleanup();
-    }
-  });
-
-  it("shows the MANUALLY-CLOSED pill together with the persisted Coding Agent + Profile badges", async () => {
-    const rendered = await mount(
-      replicaDiscovery({
-        isCoordinator: true,
-        manuallyClosedAt: "2026-06-30T00:00:00.000Z",
-        currentCodingAgentId: "codex",
-        currentProfile: "A",
-      })
-    );
-    try {
-      await waitFor(() => {
-        const pills = closedPills(rendered.root);
-        expect(pills.length).toBeGreaterThan(0);
-        expect(pills.every((p) => p.textContent === "MANUALLY-CLOSED")).toBe(true);
-        const agents = agentBadges(rendered.root);
-        const profiles = profileBadges(rendered.root);
-        expect(agents.length).toBeGreaterThan(0);
-        expect(agents.every((b) => b.textContent === "Codex")).toBe(true);
-        expect(profiles.length).toBeGreaterThan(0);
-        expect(profiles.every((b) => b.textContent === "A")).toBe(true);
-      });
-    } finally {
-      rendered.cleanup();
-    }
-  });
-
-  it("keeps the live session as the source of truth — persisted replica config does not override a live session's badges", async () => {
-    // Live coordinator running claude/B, while the persisted replica config says
-    // codex/A. The live-session branch must win (byte-identical to today): badges
-    // read claude/B and the persisted codex/A must NOT leak through.
-    sessionsStore.setSessions([
-      session({
-        id: "live-coord",
-        name: replicaSessionName,
-        workingDirectory: replicaPath,
-        isCoordinator: true,
-        status: "running",
-        agentId: "claude",
-        agentLabel: "Claude",
-        requestedProfile: "B",
-        effectiveProfile: "B",
-      }),
-    ]);
-
-    const rendered = await mount(
-      replicaDiscovery({
-        isCoordinator: true,
-        currentCodingAgentId: "codex",
-        currentProfile: "A",
-      })
-    );
-    try {
-      await waitFor(() => {
-        const agents = agentBadges(rendered.root);
-        expect(agents.length).toBeGreaterThan(0);
-        expect(agents.every((b) => b.textContent === "Claude")).toBe(true);
-      });
-      const profiles = profileBadges(rendered.root);
-      expect(profiles.length).toBeGreaterThan(0);
-      expect(profiles.every((b) => b.textContent === "B")).toBe(true);
-      // The persisted codex/A fallback must not surface while the session is live.
-      expect(agentBadges(rendered.root).some((b) => b.textContent === "Codex")).toBe(false);
-    } finally {
-      rendered.cleanup();
-    }
-  });
+  );
 });
