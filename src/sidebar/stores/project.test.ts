@@ -166,8 +166,7 @@ describe("projectStore", () => {
   );
 
   it.each(["connected", "disconnected", "generation"] as const)(
-    "checks transport for a current request after %s",
-    async (change) => {
+    "checks transport for a current request after %s", async (change) => {
     const wg = makeWorkgroup("room-1", []);
     const initial = taskSnapshot(wg.path);
     m.getSnapshot.mockResolvedValue(initial);
@@ -193,9 +192,8 @@ describe("projectStore", () => {
     await Promise.resolve();
     expect(projectStore.taskSnapshot(wg.path)?.status).toBe("line one\nline two");
     expect(projectStore.projects[0].workgroups[0].task).toBeNull();
-    expect(projectStore.taskSnapshot(
-      wg.path.split(String.fromCharCode(92)).join("/").toLowerCase())?.taskTitle)
-      .toBe("USER title");
+    expect(projectStore.taskSnapshot(wg.path.split(String.fromCharCode(92)).join("/").toLowerCase())
+      ?.taskTitle).toBe("USER title");
   });
 
   it("rejects reordered invalidation responses and refreshes a status-only update", async () => {
@@ -212,8 +210,7 @@ describe("projectStore", () => {
     expect(projectStore.taskSnapshot(wg.path)?.status).toBe("newest");
   });
 
-  it.each(["remove", "archive", "clear", "reconnect"])(
-    "rejects a late snapshot after %s",
+  it.each(["remove", "archive", "clear", "reconnect"])("rejects a late snapshot after %s",
     async (action) => {
     const wg = makeWorkgroup("room-1", []);
     await loadProjectWith([wg]);
@@ -267,8 +264,7 @@ describe("projectStore", () => {
     expect(projectStore.taskSnapshot(wg.path)).toBeUndefined();
   });
 
-  it(
-    "clears unverified status on errors, reports once, and rejects a different original root",
+  it("clears unverified status on errors, reports once, and rejects a different original root",
     async () => {
     const wg = makeWorkgroup("room-1", []);
     await loadProjectWith([wg]);
@@ -383,8 +379,7 @@ describe("projectStore", () => {
       toastStore.clear();
     });
 
-    it(
-      "surfaces one sticky error toast for a conflict-only startup and makes zero project calls",
+    it("surfaces one sticky error toast for a conflict-only startup and makes zero project calls",
       async () => {
       const errorSpy = vi.spyOn(toastStore, "error");
 
@@ -447,8 +442,7 @@ describe("projectStore", () => {
       expect(errorSpy).toHaveBeenCalledTimes(2);
     });
 
-    it(
-      "escapes control and bidi characters in the toast without truncating printable path text",
+    it("escapes control and bidi characters in the toast without truncating printable path text",
       async () => {
       const errorSpy = vi.spyOn(toastStore, "error");
       const longTail = "verylongsegmentthatmustnotbetruncated";
@@ -521,47 +515,27 @@ describe("projectStore", () => {
         null,
         42,
         { activeRegistrationCount: -1, archivedRegistrationCount: 0,
-          issues: [],
-          reconciliationError: null
-        },
+          issues: [], reconciliationError: null },
         { activeRegistrationCount: 1.5, archivedRegistrationCount: 0,
-          issues: [],
-          reconciliationError: null
-        },
+          issues: [], reconciliationError: null },
+        { activeRegistrationCount: 0, archivedRegistrationCount: 0, issues: [{ kind: "unknown",
+          id: CONFLICT_ID_A, source: "projectPaths" }], reconciliationError: null },
         { activeRegistrationCount: 0, archivedRegistrationCount: 0,
-          issues: [{ kind: "unknown", id: CONFLICT_ID_A, source: "projectPaths" }],
-          reconciliationError: null
-        },
+          issues: [{ ...conflict(), id: "SHORT" }], reconciliationError: null },
         { activeRegistrationCount: 0, archivedRegistrationCount: 0,
-          issues: [{ ...conflict(), id: "SHORT" }],
-          reconciliationError: null
-        },
+          issues: [{ ...conflict(), id: "A".repeat(64) }], reconciliationError: null },
+        { activeRegistrationCount: 0, archivedRegistrationCount: 0, issues: [{
+          kind: "missing", id: CONFLICT_ID_A, source: "projectPaths",
+          absoluteCandidate: { present: false, value: "not-null" },
+          instanceRelativeCandidate: { present: false, value: null }, absoluteResolvedPath: null,
+          instanceRelativeResolvedPath: null, message: "m" }], reconciliationError: null },
+        { activeRegistrationCount: 0, archivedRegistrationCount: 0, issues: [{
+          kind: "invalid", id: CONFLICT_ID_A, source: "projectPaths",
+          absoluteCandidate: { present: true, value: Number.NaN },
+          instanceRelativeCandidate: { present: false, value: null }, absoluteResolvedPath: null,
+          instanceRelativeResolvedPath: null, reason: "r" }], reconciliationError: null },
         { activeRegistrationCount: 0, archivedRegistrationCount: 0,
-          issues: [{ ...conflict(), id: "A".repeat(64) }],
-          reconciliationError: null
-        },
-        { activeRegistrationCount: 0, archivedRegistrationCount: 0,
-          issues: [{
-            kind: "missing", id: CONFLICT_ID_A, source: "projectPaths",
-            absoluteCandidate: { present: false, value: "not-null" },
-            instanceRelativeCandidate: { present: false, value: null }, absoluteResolvedPath: null,
-            instanceRelativeResolvedPath: null, message: "m"
-          }],
-          reconciliationError: null
-        },
-        { activeRegistrationCount: 0, archivedRegistrationCount: 0,
-          issues: [{
-            kind: "invalid", id: CONFLICT_ID_A, source: "projectPaths",
-            absoluteCandidate: { present: true, value: Number.NaN },
-            instanceRelativeCandidate: { present: false, value: null }, absoluteResolvedPath: null,
-            instanceRelativeResolvedPath: null, reason: "r"
-          }],
-          reconciliationError: null
-        },
-        { activeRegistrationCount: 0, archivedRegistrationCount: 0,
-          issues: [],
-          reconciliationError: { stage: "read", message: "m", retryable: false }
-        },
+          issues: [], reconciliationError: { stage: "read", message: "m", retryable: false } },
       ];
 
       try {
@@ -640,8 +614,7 @@ describe("projectStore", () => {
       expect(after.workgroups[1]).toBe(before.workgroups[1]);
     });
 
-    it(
-      "a dedup-discarded duplicate load does NOT wipe live volatile overrides (review fix)",
+    it("a dedup-discarded duplicate load does NOT wipe live volatile overrides (review fix)",
       async () => {
       await loadProjectWith(twoWorkgroups());
       const before = projectStore.projects;
@@ -709,8 +682,7 @@ describe("projectStore", () => {
       expect(effectiveAutoClosedAt(findReplica(COORD_A)!)).toBe("2026-06-19T19:00:00Z");
     });
 
-    it(
-      "updateWorkgroupTask clones only the matched workgroup's chain, by normalized path",
+    it("updateWorkgroupTask clones only the matched workgroup's chain, by normalized path",
       async () => {
       await loadProjectWith(twoWorkgroups());
       const before = projectStore.projects;
@@ -797,8 +769,7 @@ describe("projectStore", () => {
         .toEqual({ seq: before + 1, path: null, created: false });
     });
 
-    it(
-      "pickAndCheck on a folder with a workspace records a loaded, not created, project",
+    it("pickAndCheck on a folder with a workspace records a loaded, not created, project",
       async () => {
       const before = projectStore.newProjectOutcome.seq;
       m.pickFolder.mockResolvedValueOnce(PROJECT_PATH);
@@ -948,8 +919,7 @@ describe("project diagnostic operation controls with real gate/FakeTransport", (
     expect(records().find(record => record.event === "discover-end")?.outcome).toBe("applied");
     expect(records().find(record => record.event === "reload-start")?.projectId).toBe(projectId);
     expect(railEntity(PROJECT_PATH).projectId).toBe(projectId);
-    await vi.waitFor(() =>
-      expect(records().some(record => record.event === "snapshots-end")).toBe(true));
+    await vi.waitFor(() => expect(records().some(record => record.event === "snapshots-end")).toBe(true));
     fake.clearCalls();
     projectStore.updateWorkgroupTask(room.path, "PRIVATE task", "PRIVATE title");
     expect(records().map(record => record.event)).toEqual(["task-start", "task-end"]);
@@ -1010,8 +980,7 @@ describe("project diagnostic operation controls with real gate/FakeTransport", (
     expect(railEntity(survivor).projectId).toBeUndefined();
   });
 
-  it(
-    "reports stale and error snapshot settlement without changing recovery; Info emits nothing",
+  it("reports stale and error snapshot settlement without changing recovery; Info emits nothing",
     async () => {
     const room = makeWorkgroup("room-1", []);
     m.getSnapshot.mockResolvedValue(taskSnapshot(room.path));
