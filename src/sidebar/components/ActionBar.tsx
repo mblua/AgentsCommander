@@ -3,7 +3,13 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { projectStore } from "../stores/project";
 import { sessionsStore } from "../stores/sessions";
 import type { UnlistenFn } from "../../shared/transport";
-import { ProjectAPI, SettingsAPI, SpecBoardAPI, emitThemeChanged, onOpenSettings } from "../../shared/ipc";
+import {
+  ProjectAPI,
+  SettingsAPI,
+  SpecBoardAPI,
+  emitThemeChanged,
+  onOpenSettings
+} from "../../shared/ipc";
 import { settingsStore } from "../../shared/stores/settings";
 import { resourceMonitorStore } from "../../shared/stores/resourceMonitor";
 import { setSoundsEnabled } from "../../shared/sound";
@@ -74,7 +80,10 @@ export function activeClass(flag: boolean): string {
 const ActionBar: Component = () => {
   const [showDropdown, setShowDropdown] = createSignal(false);
   const [showSettings, setShowSettings] = createSignal(false);
-  const [pendingSection, setPendingSection] = createSignal<string | undefined>(undefined, { equals: false });
+  const [pendingSection, setPendingSection] = createSignal<string | undefined>(
+    undefined,
+    { equals: false }
+  );
   const [confirmPath, setConfirmPath] = createSignal<string | null>(null);
   const [toastMsg, setToastMsg] = createSignal<{ message: string; kind: ToastKind } | null>(null);
   const [isPendingDialog, setIsPendingDialog] = createSignal(false);
@@ -251,7 +260,9 @@ const ActionBar: Component = () => {
     const snapshot = resourceMonitorStore.snapshot;
     if (state === "disabled") return "Resource Monitor disabled";
     if (!snapshot) return "Resource Monitor status unknown";
-    return `Resource Monitor: ${snapshot.activeAgentGroups}/${snapshot.maxConcurrentAgentGroups} agents, ${state}`;
+    return `Resource Monitor: ${snapshot.activeAgentGroups}/${
+      snapshot.maxConcurrentAgentGroups
+    } agents, ${state}`;
   };
 
   const handleToggleResourceMonitor = () => {
@@ -277,12 +288,22 @@ const ActionBar: Component = () => {
             aria-expanded={showDropdown()}
             data-ac-testid="actionBar.newOpen"
             data-ac-role="button"
-            data-ac-state={triState(isPendingDialog(), () => showDropdown(), ["disabled", "open", "closed"])}
+            data-ac-state={triState(
+              isPendingDialog(),
+              () => showDropdown(),
+              ["disabled", "open", "closed"]
+            )}
           >
             New / Open
             <svg aria-hidden="true" class="action-bar-chevron"
               width="10" height="6" viewBox="0 0 10 6" fill="none">
-              <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              <path
+                d="M1 1l4 4 4-4"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
             </svg>
           </button>
           <Show when={showDropdown()}>
@@ -346,7 +367,9 @@ const ActionBar: Component = () => {
           {/* Opt-in via webBrowserEnabled in settings.json; off by default. */}
           <Show when={settingsStore.current?.webBrowserEnabled === true}>
             <button
-              class={`toolbar-gear-btn web-browser-toggle-btn ${activeClass(centralViewStore.isBrowser)}`}
+              class={`toolbar-gear-btn web-browser-toggle-btn ${activeClass(
+                centralViewStore.isBrowser
+              )}`}
               onClick={() => centralViewStore.toggleBrowser()}
               title={browserLabel()}
               aria-label={browserLabel()}
@@ -376,10 +399,16 @@ const ActionBar: Component = () => {
             </Show>
           </Show>
           <button
-            class={`toolbar-gear-btn coord-sort-activity-btn ${activeClass(sessionsStore.coordSortByActivity)}`}
+            class={`toolbar-gear-btn coord-sort-activity-btn ${activeClass(
+              sessionsStore.coordSortByActivity
+            )}`}
             disabled={!sessionsStore.hydrated || sessionsStore.toggleInFlight}
             onClick={() => sessionsStore.toggleCoordSortByActivity()}
-            title={sessionsStore.coordSortByActivity ? "Show recent orchestrators first" : "Show orchestrators in default order"}
+            title={
+              sessionsStore.coordSortByActivity
+                ? "Show recent orchestrators first"
+                : "Show orchestrators in default order"
+            }
             aria-pressed={sessionsStore.coordSortByActivity}
             data-ac-testid="actionBar.sortCoordinators"
             data-ac-role="button"
@@ -405,9 +434,15 @@ const ActionBar: Component = () => {
             {isSoundsEnabled() ? "🔊" : "🔇"}
           </button>
           <button
-            class={`toolbar-gear-btn show-categories-btn ${activeClass(sessionsStore.showCategories)}`}
+            class={`toolbar-gear-btn show-categories-btn ${activeClass(
+              sessionsStore.showCategories
+            )}`}
             onClick={() => sessionsStore.toggleShowCategories()}
-            title={sessionsStore.showCategories ? "Hide category sections" : "Show category sections"}
+            title={
+              sessionsStore.showCategories
+                ? "Hide category sections"
+                : "Show category sections"
+            }
             aria-pressed={sessionsStore.showCategories}
             data-ac-testid="actionBar.categories"
             data-ac-role="button"
@@ -416,7 +451,9 @@ const ActionBar: Component = () => {
             &#x1F441;
           </button>
           <button
-            class={`toolbar-gear-btn show-categories-btn ${activeClass(sessionsStore.alwaysShowSelectedWorkgroup)}`}
+            class={`toolbar-gear-btn show-categories-btn ${activeClass(
+              sessionsStore.alwaysShowSelectedWorkgroup
+            )}`}
             onClick={() => sessionsStore.toggleAlwaysShowSelectedWorkgroup()}
             title={SELECTED_WORKGROUP_VISIBILITY_LABEL}
             aria-label={SELECTED_WORKGROUP_VISIBILITY_LABEL}
@@ -428,7 +465,11 @@ const ActionBar: Component = () => {
             &#x1F4CC;
           </button>
           <button
-            class={`toolbar-gear-btn resource-monitor-btn state-${resourceBadgeState()} ${activeClass(centralViewStore.isResourceMonitor)}`}
+            class={`toolbar-gear-btn resource-monitor-btn state-${
+              resourceBadgeState()
+            } ${activeClass(
+              centralViewStore.isResourceMonitor
+            )}`}
             onClick={handleToggleResourceMonitor}
             title={resourceBadgeTitle()}
             aria-label={resourceBadgeTitle()}
@@ -447,7 +488,11 @@ const ActionBar: Component = () => {
             title="Toggle theme"
             data-ac-testid="actionBar.theme"
             data-ac-role="button"
-            data-ac-state={triState(!settingsStore.current, () => isLight(), ["disabled", "light", "dark"])}
+            data-ac-state={triState(
+              !settingsStore.current,
+              () => isLight(),
+              ["disabled", "light", "dark"]
+            )}
           >
             {isLight() ? "\u2600\uFE0F" : "\uD83C\uDF19"}
           </button>
