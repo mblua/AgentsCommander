@@ -104,7 +104,12 @@ const NewTeamModal: Component<{
   };
 
   const agentLabel = (agent: AgentEntry) => (
-    <>{agent.name}<Show when={!agent.isLocal}><span class="wizard-agent-project">@{agent.projectName}</span></Show></>
+    <>
+      {agent.name}
+      <Show when={!agent.isLocal}>
+        <span class="wizard-agent-project">@{agent.projectName}</span>
+      </Show>
+    </>
   );
 
   const canNext1 = createMemo(() => {
@@ -217,7 +222,9 @@ const NewTeamModal: Component<{
       sourceProjectPath: agent.projectPath,
     }));
     if (new Set(agentSources.map((source) => source.agentRef)).size !== agentSources.length) {
-      setCreateError("Selected agents have the same portable reference. Select only one agent per reference.");
+      setCreateError(
+        "Selected agents have the same portable reference. Select only one agent per reference."
+      );
       return;
     }
 
