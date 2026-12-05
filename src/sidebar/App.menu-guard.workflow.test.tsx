@@ -252,48 +252,54 @@ describe("SidebarApp menu-guard workflow", () => {
     });
   });
 
-  it("See terminal invokes switch_session with the blocked session id and keeps the toast", async () => {
-    const { fake } = await mountSidebar();
-    fake.emitFromBackend("session_communication_changed", {
-      sessionId,
-      communication: blockedMenu(),
-    });
-    await waitFor(() =>
-      expect(
-        document.body.querySelector("[data-ac-testid='toast.item.action.secondary']")
-      ).not.toBeNull()
-    );
+  it(
+    "See terminal invokes switch_session with the blocked session id and keeps the toast",
+    async () => {
+      const { fake } = await mountSidebar();
+      fake.emitFromBackend("session_communication_changed", {
+        sessionId,
+        communication: blockedMenu(),
+      });
+      await waitFor(() =>
+        expect(
+          document.body.querySelector("[data-ac-testid='toast.item.action.secondary']")
+        ).not.toBeNull()
+      );
 
-    document.body
-      .querySelector<HTMLButtonElement>("[data-ac-testid='toast.item.action.secondary']")!
-      .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+      document.body
+        .querySelector<HTMLButtonElement>("[data-ac-testid='toast.item.action.secondary']")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
 
-    await waitFor(() =>
-      expect(fake.callsFor("switch_session")).toEqual([
-        { cmd: "switch_session", args: { id: sessionId } },
-      ])
-    );
+      await waitFor(() =>
+        expect(fake.callsFor("switch_session")).toEqual([
+          { cmd: "switch_session", args: { id: sessionId } },
+        ])
+      );
 
-    expect(fake.callsFor("resolve_blocking_menu")).toEqual([]);
-    const item = document.body.querySelector("[data-ac-testid='toast.item']");
-    expect(item).not.toBeNull();
-    expect(item?.classList.contains("toast-item--exiting")).toBe(false);
-  });
+      expect(fake.callsFor("resolve_blocking_menu")).toEqual([]);
+      const item = document.body.querySelector("[data-ac-testid='toast.item']");
+      expect(item).not.toBeNull();
+      expect(item?.classList.contains("toast-item--exiting")).toBe(false);
+    }
+  );
   // ---- The aggregated notice ----------------------------------------------
 
-  it("12. one blocked session: the toast carries that session's verbatim text, no suffix", async () => {
-    const { fake } = await mountSidebar();
+  it(
+    "12. one blocked session: the toast carries that session's verbatim text, no suffix",
+    async () => {
+      const { fake } = await mountSidebar();
 
-    fake.emitFromBackend("session_communication_changed", {
-      sessionId,
-      communication: blockedMenu(),
-    });
+      fake.emitFromBackend("session_communication_changed", {
+        sessionId,
+        communication: blockedMenu(),
+      });
 
-    await waitFor(() => expect(aggregateToast()).toBeDefined());
-    expect(aggregateToast()?.message).toBe(`${wgName}/${replicaName}: ${menuMessage}`);
-    expect(aggregateToast()?.message).not.toContain("more waiting");
-    expect(visibleToastCount()).toBe(1);
-  });
+      await waitFor(() => expect(aggregateToast()).toBeDefined());
+      expect(aggregateToast()?.message).toBe(`${wgName}/${replicaName}: ${menuMessage}`);
+      expect(aggregateToast()?.message).not.toContain("more waiting");
+      expect(visibleToastCount()).toBe(1);
+    }
+  );
 
   it("13. ten blocked sessions: one toast, the NEWEST text, and (and 9 more waiting)", async () => {
     // The newest by `updatedAt` is deliberately index 3, not the last element,
