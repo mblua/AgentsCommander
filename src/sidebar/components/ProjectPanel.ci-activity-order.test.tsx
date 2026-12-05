@@ -144,7 +144,9 @@ describe("CI stop floats the room under sort-by-activity", () => {
     try {
       publishCi([[ciRepo, "idle"]]);
       // The stamp still lands; the order does not follow it.
-      await waitFor(() => expect(sessionsStore.lastActivityBySessionId[SESSION_B]).toBeTypeOf("number"));
+      await waitFor(() =>
+        expect(sessionsStore.lastActivityBySessionId[SESSION_B]).toBeTypeOf("number")
+      );
       expect(quickOrder(rendered)).toEqual([rowA, rowB]);
     } finally {
       rendered.cleanup();
