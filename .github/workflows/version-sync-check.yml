@@ -12,6 +12,8 @@ on:
       - 'src-tauri/tauri.conf.json'
       - 'scripts/bump-version.mjs'
       - 'scripts/check-version-sync.mjs'
+      - 'scripts/check-tauri-alignment.mjs'
+      - 'scripts/check-tauri-alignment.test.mjs'
       - '.github/workflows/version-sync-check.yml'
   push:
     branches-ignore:
@@ -31,6 +33,8 @@ on:
       - 'src-tauri/tauri.conf.json'
       - 'scripts/bump-version.mjs'
       - 'scripts/check-version-sync.mjs'
+      - 'scripts/check-tauri-alignment.mjs'
+      - 'scripts/check-tauri-alignment.test.mjs'
       - '.github/workflows/version-sync-check.yml'
 
 permissions:
@@ -54,6 +58,9 @@ jobs:
 
       - name: Pin npm version
         run: npm install -g npm@12.2.3 --ignore-scripts
+
+      - name: Tauri alignment checker self-test
+        run: node --test scripts/check-tauri-alignment.test.mjs
 
       - name: Verify all version locations agree
         run: npm run version:check
