@@ -6,7 +6,8 @@ Assumptions:
 - By default, AgentsCommander_ac is checked out at:
   $env:USERPROFILE\0_repos\AgentsCommander_ac
 - Override -AcRoot if the checkout moved.
-- Workgroup folders are immediate children of the AgentsCommander_ac .ac directory and match ^wg-\d+.
+- Workgroup folders are immediate children of the AgentsCommander_ac .ac directory
+  and match ^wg-\d+.
 - The script reads from each workgroup repo and writes only to -Destination.
 
 Destination filename convention:
@@ -56,7 +57,8 @@ function ConvertTo-SafeFileName {
         [string]$Name
     )
 
-    $invalidPattern = '[{0}]' -f [Regex]::Escape((-join [System.IO.Path]::GetInvalidFileNameChars()))
+    $invalidPattern = '[{0}]' -f [Regex]::Escape(
+        (-join [System.IO.Path]::GetInvalidFileNameChars()))
     return ($Name -replace $invalidPattern, '_')
 }
 
@@ -151,7 +153,8 @@ foreach ($workgroup in $workgroups) {
             $destItem = Get-Item -LiteralPath $destPath
             $destHash = (Get-FileHash -LiteralPath $destPath -Algorithm SHA256).Hash
             $stats.Copied++
-            Write-Host ("COPY {0} -> {1} ({2} bytes, SHA256 {3})" -f $exe.FullName, $destPath, $destItem.Length, $destHash)
+            Write-Host ("COPY {0} -> {1} ({2} bytes, SHA256 {3})" -f $exe.FullName, $destPath,
+                $destItem.Length, $destHash)
         } catch {
             $stats.Failed++
             Write-Warning ("FAILED {0}: {1}" -f $exe.FullName, $_.Exception.Message)
