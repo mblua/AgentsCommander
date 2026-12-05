@@ -46,8 +46,10 @@ function Write-CaseLogs {
         [AllowNull()] [string]$Stderr
     )
     Set-Content -LiteralPath $Paths.CommandPath -Value $Command -Encoding UTF8
-    Set-Content -LiteralPath $Paths.StdoutPath -Value $(if ($null -eq $Stdout) { '' } else { $Stdout }) -Encoding UTF8
-    Set-Content -LiteralPath $Paths.StderrPath -Value $(if ($null -eq $Stderr) { '' } else { $Stderr }) -Encoding UTF8
+    Set-Content -LiteralPath $Paths.StdoutPath -Value $(if ($null -eq $Stdout) {
+        '' } else { $Stdout }) -Encoding UTF8
+    Set-Content -LiteralPath $Paths.StderrPath -Value $(if ($null -eq $Stderr) {
+        '' } else { $Stderr }) -Encoding UTF8
 }
 
 # Bug-reproducing harness: spawn a fresh PowerShell process with -NonInteractive -NoProfile
@@ -393,8 +395,10 @@ function Invoke-StartupMessageRedirectedFiles {
     $hasExited = $proc.HasExited
     if ($hasExited) {
         $proc.WaitForExit()
-        $shellStdout = if ($null -eq $shellStdoutTask.Result) { '' } else { $shellStdoutTask.Result }
-        $shellStderr = if ($null -eq $shellStderrTask.Result) { '' } else { $shellStderrTask.Result }
+        $shellStdout = if ($null -eq $shellStdoutTask.Result) {
+            '' } else { $shellStdoutTask.Result }
+        $shellStderr = if ($null -eq $shellStderrTask.Result) {
+            '' } else { $shellStderrTask.Result }
     } else {
         $shellStdout = ''
         $shellStderr = '<capture unavailable; process tree did not exit after taskkill>'
@@ -626,7 +630,8 @@ if ([string]::IsNullOrWhiteSpace($mergedOut)) {
 
 if ([System.IO.Path]::GetFileName($BinaryPath) -ieq 'agentscommander.exe') {
     $createdNew = $false
-    $instanceMutex = New-Object System.Threading.Mutex($true, 'Local\AgentsCommander_SingleInstance', [ref]$createdNew)
+    $instanceMutex = New-Object System.Threading.Mutex($true,
+        'Local\AgentsCommander_SingleInstance', [ref]$createdNew)
     try {
         if (-not $createdNew) {
             throw "Startup-message smoke did not create Local\AgentsCommander_SingleInstance"
