@@ -81,12 +81,16 @@ describe("loopToastFromEvent delivered", () => {
   });
 
   it("calls a legacy wg- workgroup a room", () => {
-    const toast = loopToastFromEvent(event("delivered", { summary: summary({ workgroup: "wg-3-team" }) }));
+    const toast = loopToastFromEvent(
+      event("delivered", { summary: summary({ workgroup: "wg-3-team" }) })
+    );
     expect(toast?.message).toContain(" to room 3");
   });
 
   it("omits the room when the workgroup has no number", () => {
-    const toast = loopToastFromEvent(event("delivered", { summary: summary({ workgroup: "room-x" }) }));
+    const toast = loopToastFromEvent(
+      event("delivered", { summary: summary({ workgroup: "room-x" }) })
+    );
     expect(toast?.message).toBe(`Loop "Standup" delivered · next ${next}`);
   });
 
@@ -96,7 +100,9 @@ describe("loopToastFromEvent delivered", () => {
   });
 
   it("omits the next part when nextDueAt is not a valid date", () => {
-    const toast = loopToastFromEvent(event("delivered", { summary: summary({ nextDueAt: "garbage" }) }));
+    const toast = loopToastFromEvent(
+      event("delivered", { summary: summary({ nextDueAt: "garbage" }) })
+    );
     expect(toast?.message).not.toContain("next");
     expect(toast?.message).not.toContain("Invalid Date");
   });
@@ -110,7 +116,10 @@ describe("loopToastFromEvent unresolved", () => {
   it("T-C1 uses warning styling and names the Loop and the backend message", () => {
     for (const kind of ["unresolved", "targetUnresolved"]) {
       const toast = loopToastFromEvent(
-        event(kind, { summary: summary(), message: "Room 'room-9-x' not found in project C:\\Project" }),
+        event(kind, {
+          summary: summary(),
+          message: "Room 'room-9-x' not found in project C:\\Project"
+        }),
       );
       expect(toast?.className).toBe("toast-warning");
       expect(toast?.message).toContain("Standup");
