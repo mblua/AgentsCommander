@@ -1213,7 +1213,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", key as any, value as any);
+    setSettings("data", key, value);
   };
 
   // #2236 D17: capture-phase document listener, so it runs before Solid's
@@ -1485,14 +1485,14 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     (opener?.isConnected ? opener : fallback)?.focus();
   };
 
-  const updateAgent = (
+  const updateAgent = <K extends keyof AgentConfig>(
     index: number,
-    field: keyof AgentConfig,
-    value: string | boolean | string[] | CodingAgentEnv[]
+    field: K,
+    value: AgentConfig[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "agents", index, field as any, value as any);
+    setSettings("data", "agents", index, field, value);
     if (field !== "command") return;
     const agentId = settings.data.agents[index]?.id;
     if (!agentId || !pendingQuotaSeed.has(agentId)) return;
@@ -1601,15 +1601,15 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     }));
   };
 
-  const updateAgentEnv = (
+  const updateAgentEnv = <K extends keyof CodingAgentEnv>(
     agentIndex: number,
     rowIndex: number,
-    field: keyof CodingAgentEnv,
-    value: string | boolean
+    field: K,
+    value: CodingAgentEnv[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "agents", agentIndex, "envs", rowIndex, field as any, value as any);
+    setSettings("data", "agents", agentIndex, "envs", rowIndex, field, value);
   };
 
   const addAgentEnv = (agentIndex: number) => {
@@ -1906,14 +1906,14 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     }
   };
 
-  const updateBot = (
+  const updateBot = <K extends keyof TelegramBotConfig>(
     index: number,
-    field: keyof TelegramBotConfig,
-    value: string | number
+    field: K,
+    value: TelegramBotConfig[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "telegramBots", index, field as any, value as any);
+    setSettings("data", "telegramBots", index, field, value);
   };
 
   const addBot = () => {
