@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   AGENCY, DESC_FILLED, IDS, INSTALL, NAME_TYPED, NEW_OPEN_DISABLED, NO_TEMPLATE,
   templateRowSelector, ROOM_HEADER_CLASS, TEAM_STEPS, projectHeaderId, projectMenuId,
-  orchRowId, roomHeaderSelector,
+  orchRowId, roomHeaderSelector, ORCH_GROUP_SELECTOR,
 } from "./create-first-team";
 import { automationIdPart } from "../../sidebar/components/replica-repo-badges";
 import { BANNER, RM_IDS } from "./root-agent-message";
@@ -129,6 +129,8 @@ describe("tutorial targets contract", () => {
       "`replica.row.${automationIdPart(rowContext)}.${automationIdPart(replica.path)}`");
     expect(PANEL).toContain('item.wg.taskTitle, "quick")');
     expect(orchRowId("/a/b")).toBe(`replica.row.quick.${automationIdPart("/a/b")}`);
+    expect(PANEL).toContain('class="coord-quick-access-group"');
+    expect(ORCH_GROUP_SELECTOR).toBe(".coord-quick-access-group");
     const css = read("../styles/main.css");
     const start = css.indexOf(".tutorial-bubble-actions {");
     expect(start).toBeGreaterThan(-1);
