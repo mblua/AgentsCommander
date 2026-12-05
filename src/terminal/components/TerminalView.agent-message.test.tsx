@@ -323,7 +323,9 @@ describe("TerminalView last coding-agent message stamp", () => {
     }
   });
 
-  it("ignores an event for a different session and applies one for the visible session", async () => {
+  it(
+    "ignores an event for a different session and applies one for the visible session",
+    async () => {
     const fake = new FakeTransport();
     setupTerminalTransport(fake);
     fake.resolve("get_last_agent_message", localIso(8, 31, 21, 29));
@@ -420,7 +422,9 @@ describe("TerminalView last coding-agent message stamp", () => {
     }
   });
 
-  it("degrades to a blank chip when the command rejects, and still renders the terminal", async () => {
+  it(
+    "degrades to a blank chip when the command rejects, and still renders the terminal",
+    async () => {
     const fake = new FakeTransport();
     setupTerminalTransport(fake);
     fake.reject("get_last_agent_message", "no dispatcher entry");

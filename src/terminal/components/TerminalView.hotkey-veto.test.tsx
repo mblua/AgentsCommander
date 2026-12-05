@@ -33,7 +33,9 @@ function bytesFor(init: KeyboardEventInit): number[] {
   terminal.onData((data) => bytes.push(...Array.from(data, (c) => c.charCodeAt(0))));
   const textarea = host.querySelector("textarea");
   if (!textarea) throw new Error("real xterm rendered no textarea");
-  textarea.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+  textarea.dispatchEvent(
+    new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })
+  );
   return bytes;
 }
 
@@ -54,7 +56,9 @@ describe("real xterm keyboard facts", () => {
 
   it("rot tripwire: installed @xterm/xterm matches package-lock.json", () => {
     const lock = JSON.parse(readFileSync(new URL("../../../package-lock.json", moduleUrl), "utf8"));
-    const installed = JSON.parse(readFileSync(new URL("../../../node_modules/@xterm/xterm/package.json", moduleUrl), "utf8"));
+    const installed = JSON.parse(
+      readFileSync(new URL("../../../node_modules/@xterm/xterm/package.json", moduleUrl), "utf8")
+    );
     expect(installed.version).toBe(lock.packages["node_modules/@xterm/xterm"].version);
   });
 });
