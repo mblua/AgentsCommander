@@ -44,7 +44,9 @@ async function renderRow(settings: AppSettings, sessionProps: Partial<Session> =
   const rendered = renderWithFakeTransport(
     () => (
       <SessionItem
-        session={session({ id: sessionId, agentId: "claude", agentLabel: "Claude Code", ...sessionProps })}
+        session={session({
+          id: sessionId, agentId: "claude", agentLabel: "Claude Code", ...sessionProps
+        })}
         isActive={false}
       />
     ),
@@ -177,7 +179,9 @@ describe("SessionItem agent chip weekly-quota fill", () => {
   const otherSessionId = "s2";
 
   function chip(root: ParentNode, id = sessionId): HTMLElement {
-    const all = root.querySelectorAll<HTMLElement>(`[data-ac-testid="session.${id}"] .ac-discovery-badge.agent`);
+    const all = root.querySelectorAll<HTMLElement>(
+      `[data-ac-testid="session.${id}"] .ac-discovery-badge.agent`
+    );
     expect(all).toHaveLength(1);
     return all[0];
   }
@@ -223,7 +227,9 @@ describe("SessionItem agent chip weekly-quota fill", () => {
     sessionsStore.setAgentQuota("claude", 40);
     const rendered = await renderRow(baseSettings({ agents: [agentConfig()] }));
     try {
-      await waitFor(() => expect(chip(rendered.root).style.getPropertyValue("--ac-quota-remaining")).toBe("60%"));
+      await waitFor(() => expect(
+        chip(rendered.root).style.getPropertyValue("--ac-quota-remaining")
+      ).toBe("60%"));
       sessionsStore.setAgentQuota("claude", null);
       await waitFor(() => {
         const el = chip(rendered.root);
@@ -242,15 +248,27 @@ describe("SessionItem agent chip weekly-quota fill", () => {
     const rendered = renderWithFakeTransport(
       () => (
         <>
-          <SessionItem session={session({ id: sessionId, agentId: "claude", agentLabel: "Claude Code" })} isActive={false} />
-          <SessionItem session={session({ id: otherSessionId, agentId: "claude", agentLabel: "Claude Code" })} isActive={false} />
+          <SessionItem
+            session={session({
+              id: sessionId, agentId: "claude", agentLabel: "Claude Code"
+            })}
+            isActive={false}
+          />
+          <SessionItem
+            session={session({
+              id: otherSessionId, agentId: "claude", agentLabel: "Claude Code"
+            })}
+            isActive={false}
+          />
         </>
       ),
       fake,
     );
     await settingsStore.load();
     try {
-      await waitFor(() => expect(chip(rendered.root, otherSessionId).className).toContain("quota-fill"));
+      await waitFor(() => expect(
+        chip(rendered.root, otherSessionId).className
+      ).toContain("quota-fill"));
       for (const id of [sessionId, otherSessionId]) {
         const el = chip(rendered.root, id);
         expect(el.className).toContain("quota-fill");
@@ -266,13 +284,26 @@ describe("SessionItem agent chip weekly-quota fill", () => {
     const fake = new FakeTransport();
     fake.resolve(
       "get_settings",
-      baseSettings({ agents: [agentConfig(), agentConfig({ id: "codex", label: "Codex", command: "codex" })] }),
+      baseSettings({ agents: [
+        agentConfig(),
+        agentConfig({ id: "codex", label: "Codex", command: "codex" })
+      ] }),
     );
     const rendered = renderWithFakeTransport(
       () => (
         <>
-          <SessionItem session={session({ id: sessionId, agentId: "claude", agentLabel: "Claude Code" })} isActive={false} />
-          <SessionItem session={session({ id: otherSessionId, agentId: "codex", agentLabel: "Codex" })} isActive={false} />
+          <SessionItem
+            session={session({
+              id: sessionId, agentId: "claude", agentLabel: "Claude Code"
+            })}
+            isActive={false}
+          />
+          <SessionItem
+            session={session({
+              id: otherSessionId, agentId: "codex", agentLabel: "Codex"
+            })}
+            isActive={false}
+          />
         </>
       ),
       fake,
@@ -294,7 +325,8 @@ describe("SessionItem agent chip weekly-quota fill", () => {
     try {
       await waitFor(() => expect(chip(rendered.root).textContent).toBe("Claude Code"));
       const el = chip(rendered.root);
-      expect(el.getAttribute("class")!.split(/\s+/).sort()).toEqual(["ac-discovery-badge", "agent"]);
+      expect(el.getAttribute("class")!.split(/\s+/).sort())
+        .toEqual(["ac-discovery-badge", "agent"]);
       expect(el.getAttributeNames().sort()).toEqual(["class"]);
     } finally {
       rendered.cleanup();
