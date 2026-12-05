@@ -1,4 +1,13 @@
-import { Component, For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import {
+  Component,
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount
+} from "solid-js";
 import type { AcLoopSummary, AcWorkgroup, LoopConfigDetails } from "../../shared/types";
 import { LoopAPI } from "../../shared/ipc";
 import { projectStore } from "../stores/project";
