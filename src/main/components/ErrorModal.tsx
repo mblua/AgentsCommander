@@ -1,4 +1,13 @@
-import { Component, createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack } from "solid-js";
+import {
+  Component,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+  Show,
+  untrack,
+} from "solid-js";
 import { Portal } from "solid-js/web";
 import type { UnlistenFn } from "../../shared/transport";
 import type { ErrorLogEntry } from "../../shared/types";
@@ -39,7 +48,8 @@ const ErrorModal: Component = () => {
     return id !== null && mutedIds().includes(id);
   };
   const muteDisabled = () => !synced() || mutePending() || currentTypeId() === null;
-  const showSyncStatus = () => syncFailed() || (currentEntry() !== null && currentTypeId() === null);
+  const showSyncStatus = () =>
+    syncFailed() || (currentEntry() !== null && currentTypeId() === null);
 
   // One chain serializes snapshot/drain/set of this instance; each step owns
   // its errors, so a rejection never breaks the chain.
@@ -143,7 +153,10 @@ const ErrorModal: Component = () => {
       if (e.key === "Tab") {
         e.stopImmediatePropagation();
         const mute = muteRef && !muteRef.disabled ? muteRef : undefined;
-        trapTabFocus(e, [messageRef, mute, copyBtnRef, dismissBtnRef].filter(Boolean) as HTMLElement[]);
+        trapTabFocus(
+          e,
+          [messageRef, mute, copyBtnRef, dismissBtnRef].filter(Boolean) as HTMLElement[],
+        );
         return;
       }
       e.stopImmediatePropagation();

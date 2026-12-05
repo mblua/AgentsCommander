@@ -210,7 +210,9 @@ describe("MainApp compact host", () => {
     }
   });
 
-  it("restores the collapse-time snapshot and ignores a preset received while compact", async () => {
+  it(
+    "restores the collapse-time snapshot and ignores a preset received while compact",
+    async () => {
     testDoubles.readSettings.mockResolvedValue({
       ...appSettings(),
       mainSidebarWidth: 520,

@@ -185,7 +185,9 @@ async function mountWith(snapshot: string[], drained: ErrorLogEntry[]): Promise<
 }
 
 describe("ErrorModal popup mute", () => {
-  it("registers the listener, then snapshots, then drains; box enabled only after snapshot", async () => {
+  it(
+    "registers the listener, then snapshots, then drains; box enabled only after snapshot",
+    async () => {
     const snap = deferred<string[]>();
     ipc.getErrorPopupMutes.mockReturnValueOnce(snap.promise);
     ipc.drainErrorLogs.mockResolvedValueOnce([A1]);
@@ -293,7 +295,9 @@ describe("ErrorModal popup mute", () => {
     expect(errorModalStore.entries).toEqual([A1, e1, e2, e3]);
   });
 
-  it("blocks a second change in flight; Copy works; Dismiss during set applies only the captured ID", async () => {
+  it(
+    "blocks a second change in flight; Copy works; Dismiss during set applies only the captured ID",
+    async () => {
     await mountWith([], [A1, B1]);
     const set = deferred<string[]>();
     ipc.setErrorPopupMuted.mockReturnValueOnce(set.promise);
@@ -305,7 +309,10 @@ describe("ErrorModal popup mute", () => {
     expect(ipc.setErrorPopupMuted).toHaveBeenCalledTimes(1);
 
     const write = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: write },
+      configurable: true,
+    });
     copyBtn().click();
     await hop();
     expect(write).toHaveBeenCalledWith("2026-10-16 05:00:00.000 [ERROR] t\na1");
@@ -350,7 +357,9 @@ describe("ErrorModal popup mute", () => {
     expect(statusText()).toBe("");
   });
 
-  it("set and snapshot failing shows status and disables; a ping recovers without re-sending set", async () => {
+  it(
+    "set and snapshot failing shows status and disables; a ping recovers without re-sending set",
+    async () => {
     await mountWith([], [A1]);
     ipc.setErrorPopupMuted.mockRejectedValueOnce(new Error("set"));
     ipc.getErrorPopupMutes.mockRejectedValueOnce(new Error("snap"));
@@ -360,7 +369,9 @@ describe("ErrorModal popup mute", () => {
     expect(muteBox().disabled).toBe(true);
     expect(muteBox().checked).toBe(false);
     expect(statusText()).toBe(STATUS);
-    expect(document.getElementById("error-mute-help")?.textContent).toBe("Errors will still be logged.");
+    expect(document.getElementById("error-mute-help")?.textContent).toBe(
+      "Errors will still be logged.",
+    );
     expect(errorModalStore.entries).toEqual([A1]);
     expect(ipc.getErrorPopupMutes).toHaveBeenCalledTimes(2); // no polling
 
@@ -439,7 +450,9 @@ describe("ErrorModal popup mute", () => {
     expect(ipc.drainErrorLogs).not.toHaveBeenCalled();
   });
 
-  it("unmount during a drain ignores the late response and never starts the queued set", async () => {
+  it(
+    "unmount during a drain ignores the late response and never starts the queued set",
+    async () => {
     await mountWith([], [A1]);
     const drain = deferred<ErrorLogEntry[]>();
     ipc.drainErrorLogs.mockReturnValueOnce(drain.promise);
@@ -486,7 +499,9 @@ describe("ErrorModal popup mute", () => {
     expect(document.querySelector(".error-modal-message")?.textContent).toBe("a1");
   });
 
-  it("keeps the enabled box in the Tab trap, Space native, focus/counter/Escape intact", async () => {
+  it(
+    "keeps the enabled box in the Tab trap, Space native, focus/counter/Escape intact",
+    async () => {
     await mountWith([], [A1, B1]);
     const message = document.querySelector<HTMLElement>(".error-modal-message")!;
     expect(document.activeElement).toBe(dismissBtn());

@@ -215,7 +215,9 @@ describe("MainApp quit handshake", () => {
     document.body.replaceChildren();
   });
 
-  it("intercepts a zero-detached close, shows waiting status and issues one normal invoke", async () => {
+  it(
+    "intercepts a zero-detached close, shows waiting status and issues one normal invoke",
+    async () => {
     fake.onInvoke("quit_application", () => new Promise(() => {}));
     await mountMain();
     const event = await triggerClose();
@@ -408,13 +410,40 @@ describe("MainApp quit handshake", () => {
   // round ended with no status; otherwise the status must contain the text.
   it.each([
     ["Exiting ends the round", null, { outcome: "Exiting", epoch: 5 }, ""],
-    ["Aborted shows its reason", null, { outcome: "Aborted", epoch: 5, reason: "refused" }, "refused"],
+    [
+      "Aborted shows its reason",
+      null,
+      { outcome: "Aborted", epoch: 5, reason: "refused" },
+      "refused",
+    ],
     ["Stale ends the round quietly", null, { outcome: "Stale", epoch: 5 }, ""],
-    ["an unknown outcome changes nothing", null, { outcome: "Bogus", epoch: 5 }, "Waiting to quit..."],
-    ["a non-live epoch changes nothing", null, { outcome: "Exiting", epoch: -1 }, "Waiting to quit..."],
-    ["a result for another epoch changes nothing", 7, { outcome: "Exiting", epoch: 8 }, "Waiting to quit..."],
-    ["a rejection after an epoch was bound changes nothing", 7, new Error("late transport failure"), "Waiting to quit..."],
-  ] as const)("settles the normal attempt from its invoke result: %s", async (_label, bindEpoch, settle, status) => {
+    [
+      "an unknown outcome changes nothing",
+      null,
+      { outcome: "Bogus", epoch: 5 },
+      "Waiting to quit...",
+    ],
+    [
+      "a non-live epoch changes nothing",
+      null,
+      { outcome: "Exiting", epoch: -1 },
+      "Waiting to quit...",
+    ],
+    [
+      "a result for another epoch changes nothing",
+      7,
+      { outcome: "Exiting", epoch: 8 },
+      "Waiting to quit...",
+    ],
+    [
+      "a rejection after an epoch was bound changes nothing",
+      7,
+      new Error("late transport failure"),
+      "Waiting to quit...",
+    ],
+  ] as const)(
+    "settles the normal attempt from its invoke result: %s",
+    async (_label, bindEpoch, settle, status) => {
     const pending = deferred<unknown>();
     fake.onInvoke("quit_application", () => pending.promise);
     await mountMain();
@@ -432,7 +461,9 @@ describe("MainApp quit handshake", () => {
     else expect(statusText()).toContain(status);
   });
 
-  it("binds a matching start event during a slow invoke and dedupes its terminal result by epoch", async () => {
+  it(
+    "binds a matching start event during a slow invoke and dedupes its terminal result by epoch",
+    async () => {
     const pending = deferred<unknown>();
     fake.onInvoke("quit_application", () => pending.promise);
     await mountMain();
@@ -454,7 +485,9 @@ describe("MainApp quit handshake", () => {
     expect(fake.callsFor("quit_application")).toHaveLength(1);
   });
 
-  it("offers Force at ten seconds, names the possible loss, declines safely and confirms once", async () => {
+  it(
+    "offers Force at ten seconds, names the possible loss, declines safely and confirms once",
+    async () => {
     tauri.webviews = [{ label: "terminal-1", destroy: async () => undefined }];
     fake.onInvoke("quit_application", (args) =>
       args.force
@@ -596,7 +629,9 @@ describe("MainApp quit handshake", () => {
     expect(fake.callsFor("quit_application")).toHaveLength(3);
   });
 
-  it("ignores a stale Force result from a replaced epoch without disturbing the new round", async () => {
+  it(
+    "ignores a stale Force result from a replaced epoch without disturbing the new round",
+    async () => {
     const forceCall = deferred<unknown>();
     let normalAttempts = 0;
     fake.onInvoke("quit_application", (args) => {
@@ -683,7 +718,9 @@ describe("MainApp quit handshake", () => {
     expect(fake.callsFor("quit_application")).toHaveLength(1);
   });
 
-  it("bounds a pending-forever placement save at two seconds and still issues one first quit command", async () => {
+  it(
+  "bounds a pending-forever placement save at two seconds and still issues one first quit command",
+    async () => {
     fake.onInvoke("set_main_window_placement", () => new Promise(() => {}));
     fake.onInvoke("quit_application", () => ({ outcome: "InFlight", epoch: 44 }));
     await mountMain();
@@ -709,7 +746,9 @@ describe("MainApp quit handshake", () => {
     expect(forceOffer()).not.toBeNull();
   });
 
-  it("starts a fresh placement save with the newer bounds after the bounded attempt settles", async () => {
+  it(
+    "starts a fresh placement save with the newer bounds after the bounded attempt settles",
+    async () => {
     let placementInvokes = 0;
     fake.onInvoke("set_main_window_placement", () => {
       placementInvokes += 1;
