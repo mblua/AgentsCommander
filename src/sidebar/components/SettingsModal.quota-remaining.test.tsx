@@ -21,7 +21,12 @@ function agent(id: string, label: string, command: string): AgentConfig {
 
 function renderAgents() {
   const fake = new FakeTransport();
-  fake.resolve("get_settings", baseSettings({ agents: [agent("codex", "Codex", "codex"), agent("claude", "Claude Code", "claude")] }));
+  fake.resolve(
+    "get_settings",
+    baseSettings({
+      agents: [agent("codex", "Codex", "codex"), agent("claude", "Claude Code", "claude")]
+    })
+  );
   fake.resolve("get_web_server_status", false);
   fake.resolve("get_coding_agent_catalog", []);
   fake.resolve("list_reseedable_agent_commands", []);
@@ -53,10 +58,13 @@ describe("SettingsModal weekly quota remaining", () => {
   it("shows_the_label_only_without_a_reading", async () => {
     const r = renderAgents();
     try {
-      await waitFor(() => expect(r.root.querySelector('[data-ac-testid="settings.agentRow.1"]')).toBeTruthy());
+      await waitFor(() =>
+        expect(r.root.querySelector('[data-ac-testid="settings.agentRow.1"]')).toBeTruthy()
+      );
       const claude = row(r.root, 1);
       expect(claude.querySelector(".agent-quota-name")?.textContent).toBe("Claude Code");
-      const head = claude.querySelector<HTMLElement>('[data-ac-testid="settings.agentRow.1.select"]')!;
+      const head =
+        claude.querySelector<HTMLElement>('[data-ac-testid="settings.agentRow.1.select"]')!;
       expect(head.textContent).toContain("Claude Code");
       expect(claude.textContent).not.toContain("% left");
       expect(claude.querySelector(".agent-quota-remaining")).toBeNull();
@@ -68,7 +76,9 @@ describe("SettingsModal weekly quota remaining", () => {
   it("shows_remaining_for_the_agent_with_a_reading_and_updates_live", async () => {
     const r = renderAgents();
     try {
-      await waitFor(() => expect(r.root.querySelector('[data-ac-testid="settings.agentRow.1"]')).toBeTruthy());
+      await waitFor(() =>
+        expect(r.root.querySelector('[data-ac-testid="settings.agentRow.1"]')).toBeTruthy()
+      );
 
       sessionsStore.setAgentQuota("claude", 28);
       expect(row(r.root, 1).textContent).toContain("72% left");
