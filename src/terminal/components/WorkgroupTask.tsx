@@ -1,5 +1,7 @@
 import { createTaskStatusTooltip } from "../../shared/task-status-tooltip";
-import { Component, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, untrack, Show } from "solid-js";
+import {
+  Component, createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, untrack, Show
+} from "solid-js";
 import { Portal } from "solid-js/web";
 import { terminalStore } from "../stores/terminal";
 import { TaskAPI } from "../../shared/ipc";
@@ -38,7 +40,9 @@ function readTitleLine(rawLine: string): string | null {
   return null;
 }
 
-function scanFrontmatter(detect: string, start: number): { title: string | null; bodyStart: number } {
+function scanFrontmatter(
+  detect: string, start: number
+): { title: string | null; bodyStart: number } {
   let title: string | null = null;
   let pos = start;
   let bodyStart = -1;
@@ -106,16 +110,22 @@ const WorkgroupTask: Component = () => {
   const [capturedSessionId, setCapturedSessionId] = createSignal<string | null>(null);
 
   const snapshot = createMemo(() => terminalStore.activeTaskSnapshot);
-  const taskTitle = createMemo(() => snapshot()?.taskTitle?.trim() || "--No title specified--");
+  const taskTitle = createMemo(
+    () => snapshot()?.taskTitle?.trim() || "--No title specified--"
+  );
   const readable = createMemo(() => snapshot() !== null && !terminalStore.cleanPending);
-  const tooltipStatus = createMemo(() => terminalStore.taskReadState === "ready" ? snapshot()?.status ?? null : null);
+  const tooltipStatus = createMemo(
+    () => terminalStore.taskReadState === "ready" ? snapshot()?.status ?? null : null
+  );
   const readMessage = createMemo(() => {
     if (terminalStore.cleanPending) return terminalStore.cleanReadFailed
       ? "Clean was saved, but the updated task could not be read. Clean is disabled until the task can be read."
       : "Loading task…";
     if (terminalStore.taskReadState === "loading") return "Loading task…";
     if (terminalStore.taskReadState === "refreshing") return "Refreshing task…";
-    if (terminalStore.taskReadState === "error") return readable() ? "Could not refresh the task." : "Could not read the task.";
+    if (terminalStore.taskReadState === "error") return readable()
+      ? "Could not refresh the task."
+      : "Could not read the task.";
     return null;
   });
   const tooltipId = createUniqueId();
@@ -144,7 +154,9 @@ const WorkgroupTask: Component = () => {
     const root = snapshot()?.workgroupRoot;
     if (root) return root;
     const parts = cwd().split(String.fromCodePoint(92)).join("/").split("/");
-    const index = parts.map(part => part.startsWith("room-") || part.startsWith("wg-")).lastIndexOf(true);
+    const index = parts
+      .map(part => part.startsWith("room-") || part.startsWith("wg-"))
+      .lastIndexOf(true);
     return parts.slice(0, index < 0 ? parts.length : index + 1).join("/");
   };
   const sessionId = createMemo(() => terminalStore.activeSessionId);
@@ -299,9 +311,11 @@ const WorkgroupTask: Component = () => {
           TASK
           <Show when={readable()}>
             <span>: </span>
-            <span data-ac-testid="workgroupTask.title" data-ac-role="surface" ref={titleAnchor} class="workgroup-task-title" tabIndex={0}
+            <span data-ac-testid="workgroupTask.title" data-ac-role="surface" ref={titleAnchor}
+              class="workgroup-task-title" tabIndex={0}
               aria-describedby={tooltipStatus() !== null ? tooltipId : undefined}
-              onPointerEnter={() => enterTooltip("title")} onPointerLeave={() => leaveTooltip("title")}
+              onPointerEnter={() => enterTooltip("title")}
+              onPointerLeave={() => leaveTooltip("title")}
               onFocus={tooltip.focus}
               onBlur={tooltip.blur}
               onKeyDown={tooltipKeyDown}>{taskTitle()}</span>
@@ -331,15 +345,30 @@ const WorkgroupTask: Component = () => {
         </div>
       </div>
       <Show when={readMessage()}>
-        <div data-ac-testid="workgroupTask.readMessage" data-ac-role="status" class="workgroup-task-error" classList={{ "workgroup-task-loading": terminalStore.taskReadState === "loading" || terminalStore.taskReadState === "refreshing" || (terminalStore.cleanPending && !terminalStore.cleanReadFailed) }}>{readMessage()}</div>
+        <div data-ac-testid="workgroupTask.readMessage" data-ac-role="status"
+          class="workgroup-task-error"
+          classList={{
+            "workgroup-task-loading": terminalStore.taskReadState === "loading"
+              || terminalStore.taskReadState === "refreshing"
+              || (terminalStore.cleanPending && !terminalStore.cleanReadFailed)
+          }}>{readMessage()}</div>
       </Show>
-      <Show when={readable()}><div data-ac-testid="workgroupTask.description" data-ac-role="surface" class="workgroup-task-text">{snapshot()?.description}</div></Show>
-      <Show when={snapshot()?.tailIncomplete && readable()}><div data-ac-testid="workgroupTask.historyIncomplete" data-ac-role="status" class="workgroup-task-error">Task history is incomplete.</div></Show>
+      <Show when={readable()}><div data-ac-testid="workgroupTask.description" data-ac-role="surface"
+        class="workgroup-task-text">{snapshot()?.description}</div></Show>
+      <Show when={snapshot()?.tailIncomplete && readable()}><div
+        data-ac-testid="workgroupTask.historyIncomplete" data-ac-role="status"
+        class="workgroup-task-error">Task history is incomplete.</div></Show>
       <Show when={tooltipStatus() !== null}>
-        <Portal><div data-ac-testid="workgroupTask.tooltip" data-ac-role="overlay" id={tooltipId} ref={tooltipElement} role="tooltip" class="workgroup-task-tooltip"
-          style={{ display: tooltipOpen() && tooltipVisible() ? "block" : "none", left: tooltipPosition().left + "px", top: tooltipPosition().top + "px",
-            "max-width": tooltipPosition().width + "px", "max-height": tooltipPosition().height + "px" }}
-          onPointerEnter={() => enterTooltip("tooltip")} onPointerLeave={() => leaveTooltip("tooltip")}>{tooltipStatus()}</div></Portal>
+        <Portal><div data-ac-testid="workgroupTask.tooltip" data-ac-role="overlay" id={tooltipId}
+          ref={tooltipElement} role="tooltip" class="workgroup-task-tooltip"
+          style={{
+            display: tooltipOpen() && tooltipVisible() ? "block" : "none",
+            left: tooltipPosition().left + "px", top: tooltipPosition().top + "px",
+            "max-width": tooltipPosition().width + "px",
+            "max-height": tooltipPosition().height + "px"
+          }}
+          onPointerEnter={() => enterTooltip("tooltip")}
+          onPointerLeave={() => leaveTooltip("tooltip")}>{tooltipStatus()}</div></Portal>
       </Show>
       <Show when={editing()}>
         <div class="workgroup-task-title-edit">
@@ -374,7 +403,8 @@ const WorkgroupTask: Component = () => {
         </div>
       </Show>
       <Show when={error()}>
-        <div data-ac-testid="workgroupTask.mutationError" data-ac-role="status" class="workgroup-task-error">{error()}</div>
+        <div data-ac-testid="workgroupTask.mutationError" data-ac-role="status"
+          class="workgroup-task-error">{error()}</div>
       </Show>
       <Show when={confirmingClean()}>
         <Portal>
