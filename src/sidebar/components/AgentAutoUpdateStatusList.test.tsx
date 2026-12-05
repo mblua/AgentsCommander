@@ -98,7 +98,9 @@ function cell(
 
 function rowIds(root: HTMLElement): string[] {
   return Array.from(
-    root.querySelectorAll<HTMLElement>('[data-ac-testid^="settings.autoUpdate.row."][data-ac-role="row"]')
+    root.querySelectorAll<HTMLElement>(
+      '[data-ac-testid^="settings.autoUpdate.row."][data-ac-role="row"]'
+    )
   ).map((element) => element.getAttribute("data-ac-testid") ?? "");
 }
 
@@ -202,7 +204,9 @@ describe("AgentAutoUpdateStatusList", () => {
     }
   });
 
-  it("an event after the response updates one row, and both rows of a duplicate command", async () => {
+  it(
+    "an event after the response updates one row, and both rows of a duplicate command",
+    async () => {
     const fake = new FakeTransport();
     fake.onInvoke(CMD, () =>
       Promise.resolve([
@@ -336,7 +340,9 @@ describe("AgentAutoUpdateStatusList", () => {
     }
   });
 
-  it("data-ac-state per cell covers ask/yes/no, every install state and every live state", async () => {
+  it(
+    "data-ac-state per cell covers ask/yes/no, every install state and every live state",
+    async () => {
     setAgentUpdateStore({
       running: [{ command: "hermes", label: "Hermes" }],
       results: [
