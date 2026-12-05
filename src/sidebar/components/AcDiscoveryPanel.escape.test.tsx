@@ -28,7 +28,9 @@ describe("AcDiscoveryPanel context files overlay keyboard (#2660)", () => {
   const openPanel = async () => {
     await waitFor(() => expect(rendered.root.querySelector(".replica-item")).not.toBeNull());
     contextMenu(rendered.root.querySelector(".replica-item")!);
-    const option = Array.from(document.body.querySelectorAll<HTMLElement>(".session-context-option")).find(
+    const option = Array.from(
+      document.body.querySelectorAll<HTMLElement>(".session-context-option")
+    ).find(
       (el) => el.textContent?.trim() === "Context Files"
     )!;
     click(option);
@@ -62,7 +64,11 @@ describe("AcDiscoveryPanel context files overlay keyboard (#2660)", () => {
   });
 
   it("closes on Escape from the panel or the input, and on backdrop click", async () => {
-    for (const close of [() => press(panel(), "Escape"), () => press(input(), "Escape"), () => click(overlay()!)]) {
+    for (const close of [
+      () => press(panel(), "Escape"),
+      () => press(input(), "Escape"),
+      () => click(overlay()!)
+    ]) {
       await openPanel();
       close();
       await waitFor(() => expect(overlay()).toBeNull());
