@@ -87,9 +87,9 @@ describe("Project root file difference", () => {
     async () => {
       const fake = new FakeTransport();
       fake.onInvoke(
-      command,
-      ({ path: requested }) => ({ count: requested === path ? 0 : 123456789 })
-    );
+        command,
+        ({ path: requested }) => ({ count: requested === path ? 0 : 123456789 })
+      );
       const root = await mount(fake, [path, "C:\Other"]);
       const headers = root.querySelectorAll(".project-header");
       expect(pill(headers[0])).toBeNull();
