@@ -2,17 +2,18 @@
 //! `$HOME/.agentscommander` and never reads, copies, moves, imports, deletes
 //! or adopts a legacy root.
 //!
-//! Black-box integration test. It copies the built product binary
-//! (`CARGO_BIN_EXE_agentscommander`) into a temp directory, runs real CLI
-//! verbs against it and observes the filesystem and stdout. It deliberately
-//! imports nothing from `agentscommander_lib`, so the target also builds and
-//! runs in the release profile (where the pre-existing
+//! Black-box integration test. It places the built product binary
+//! (`CARGO_BIN_EXE_agentscommander`) into a temp directory under the shared
+//! test run root of `cli_test_fixture` (a hard link when possible, #4932),
+//! runs real CLI verbs against it and observes the filesystem and stdout. It
+//! deliberately imports nothing from `agentscommander_lib`, so the target also
+//! builds and runs in the release profile (where the pre-existing
 //! `cli_workgroup_team.rs` defect blocks whole-suite release integration
 //! builds).
 //!
-//! Only `std`, `tempfile`, `dirs` and `serde_json` are named, and `sha256_hex`
-//! below is a test-local implementation: the phase plan freezes
-//! `src-tauri/Cargo.toml` and `Cargo.lock`, so no other crate may be named.
+//! Only `std`, `tempfile`, `dirs`, `serde_json` and the dev-only
+//! `cli_test_fixture` crate are named, and `sha256_hex` below is a test-local
+//! implementation.
 //!
 //! Modes (see `admission`):
 //! - non-Windows: the seven cases run against a fresh per-case `TempDir` HOME.
@@ -35,30 +36,11 @@ use profile::{
     write_json, write_legacy_root, InventoryEntry,
 };
 
+use cli_test_fixture::{run_root, spawn_lock};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
-
-/// Excludes this crate's in-flight copy write descriptor on a freshly copied
-/// product binary from overlapping another thread's fork/exec of its copy.
-///
-/// The suite runs its tests on parallel threads and `Command::spawn` forks. A
-/// fork performed while another thread still holds the write descriptor from
-/// `fs::copy` lets the child inherit that descriptor, and exec'ing a binary
-/// any process holds open for writing fails with `ETXTBSY`. One process-local
-/// mutex covering every write of the copy and every spawn of it closes that
-/// window. The guard is released before the child is waited for, so child runs
-/// still overlap.
-static SPAWN_LOCK: Mutex<()> = Mutex::new(());
-
-fn spawn_lock() -> MutexGuard<'static, ()> {
-    // A test that panics elsewhere must not disable the guard for the rest.
-    SPAWN_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 const CANONICAL: &str = ".agentscommander";
 const LEGACY_HOME_NEW: &str = ".agentscommander-new";
@@ -469,7 +451,7 @@ fn issue_1850_default_root_acceptance() {
 /// case. This is the check that would have caught the Windows
 /// `0xC0000139` loader failure in an ordinary run.
 fn mechanism_control() {
-    let temp = tempfile::TempDir::new().expect("mechanism TempDir");
+    let temp = tempfile::TempDir::new_in(run_root()).expect("mechanism TempDir");
     let case_root = temp.path();
     let bin_dir = case_root.join("bin");
     let cli_root = case_root.join("cli-root");
@@ -512,10 +494,13 @@ fn mechanism_control() {
 }
 
 /// Per-case harness: owns the case `TempDir`, chooses the case HOME, and keeps
-/// both directories on failure so diagnostics survive.
+/// both directories on failure so diagnostics survive. The case dir lives in
+/// the `cli_test_fixture` run root, so a kept case dir is removed by the stale
+/// sweep of the first CLI test process that starts 60 s or more after this
+/// process ends.
 fn run_case(case: &Case, mode: Mode, known_home: Option<&Path>) -> Result<(), String> {
-    let case_temp =
-        tempfile::TempDir::new().map_err(|error| format!("case TempDir failed: {error}"))?;
+    let case_temp = tempfile::TempDir::new_in(run_root())
+        .map_err(|error| format!("case TempDir failed: {error}"))?;
     let case_root = case_temp.path().to_path_buf();
     let home_temp = if mode == Mode::InjectedHome {
         Some(tempfile::TempDir::new().map_err(|error| format!("home TempDir failed: {error}"))?)
