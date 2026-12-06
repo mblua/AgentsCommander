@@ -104,6 +104,7 @@ tao = { version = "0.37.1", default-features = false, features = ["rwh_06"] }
 #4545 paused clock in tests; dev-only feature, not in the normal build (resolver 2)
 tokio = { version = "1", features = ["test-util"] }
 rust-source-scrub = { path = "../crates/rust-source-scrub" }
+cli-test-fixture = { path = "../crates/cli-test-fixture" }
 syn = { version = "=2.0.117", features = ["full", "visit"] }
 tempfile = "3"
 tauri = { version = "2.12.1", features = ["image-png", "test"] }
