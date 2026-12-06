@@ -1,7 +1,7 @@
 use super::*;
 
 fn make_run(parent: &Path, age: Duration) -> PathBuf {
-    let dir = parent.join(format!("{RUN_PREFIX}{}", Uuid::new_v4().simple()));
+    let dir = parent.join(run_dir_name());
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("payload"), b"x").unwrap();
     let lock = File::create_new(dir.join(LOCK_FILE)).unwrap();
@@ -44,7 +44,8 @@ fn sweep_keeps_young_run() {
 #[test]
 fn sweep_ignores_non_matching_entries() {
     let parent = tempfile::tempdir().unwrap();
-    let hex = Uuid::new_v4().simple().to_string();
+    let name = run_dir_name();
+    let hex = &name[RUN_PREFIX.len()..];
     let bad = make_run(parent.path(), OLD);
     let bad_name = parent.path().join(format!("{RUN_PREFIX}xyz"));
     fs::rename(&bad, &bad_name).unwrap();
@@ -52,9 +53,7 @@ fn sweep_ignores_non_matching_entries() {
     fs::create_dir(&other).unwrap();
     let file = parent.path().join(format!("{RUN_PREFIX}{hex}"));
     fs::write(&file, b"x").unwrap();
-    let no_lock = parent
-        .path()
-        .join(format!("{RUN_PREFIX}{}", Uuid::new_v4().simple()));
+    let no_lock = parent.path().join(run_dir_name());
     fs::create_dir(&no_lock).unwrap();
     assert_eq!(sweep_stale_runs(parent.path()), 0);
     for kept in [&bad_name, &other, &file, &no_lock] {
@@ -101,8 +100,8 @@ fn link_or_copy_never_writes_onto_existing_link() {
 }
 
 #[test]
-fn is_run_dir_name_accepts_only_prefix_and_32_hex() {
-    let hex = "0123456789abcdef0123456789abcdef";
+fn is_run_dir_name_accepts_only_prefix_and_16_hex() {
+    let hex = "0123456789abcdef";
     assert!(is_run_dir_name(&format!("{RUN_PREFIX}{hex}")));
     assert!(!is_run_dir_name(&format!(
         "{RUN_PREFIX}{}",

@@ -6,14 +6,17 @@
 //! symlink would resolve to the target and break config isolation).
 //!
 //! All fixtures live under one run root per test process,
-//! `<temp_dir>/ac-cli-run-<32 hex>/`, which holds an exclusive lock on
+//! `<temp_dir>/ac-cli-run-<16 hex>/`, which holds an exclusive lock on
 //! `run.lock` for the whole process life. The next process removes roots whose
 //! lock is free and older than [`STALE_GRACE`], so a killed run cannot leave
-//! gigabytes behind. Never used by product code.
+//! gigabytes behind. Names are short (#4932 AC-4932-002): fixture paths
+//! must stay within Windows `MAX_PATH` for the deepest test git repos. Never
+//! used by product code.
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -23,11 +26,14 @@ use uuid::Uuid;
 pub const RUN_PREFIX: &str = "ac-cli-run-";
 /// Lock file inside each run root.
 pub const LOCK_FILE: &str = "run.lock";
+/// Hex digits after [`RUN_PREFIX`] in a run root name.
+pub const RUN_HEX_LEN: usize = 16;
 /// A free run lock must be at least this old before its root is swept.
 pub const STALE_GRACE: Duration = Duration::from_secs(60);
 
 static SPAWN_LOCK: Mutex<()> = Mutex::new(());
 static ROOT: OnceLock<RunRoot> = OnceLock::new();
+static NEXT_FIXTURE: AtomicUsize = AtomicUsize::new(0);
 static STATE: Mutex<State> = Mutex::new(State {
     live: 0,
     product: None,
@@ -69,7 +75,7 @@ pub fn run_root() -> &'static Path {
 fn create_run_root() -> RunRoot {
     let parent = std::env::temp_dir();
     sweep_stale_runs(&parent);
-    let dir = parent.join(format!("{RUN_PREFIX}{}", Uuid::new_v4().simple()));
+    let dir = parent.join(run_dir_name());
     if let Err(e) = fs::create_dir_all(&dir) {
         panic!("create run root {}: {e}", dir.display());
     }
@@ -84,12 +90,21 @@ fn create_run_root() -> RunRoot {
     RunRoot { dir, _lock: lock }
 }
 
+/// `ac-cli-run-` plus [`RUN_HEX_LEN`] random lowercase hex digits.
+fn run_dir_name() -> String {
+    let hex = Uuid::new_v4().simple().to_string();
+    format!("{RUN_PREFIX}{}", &hex[..RUN_HEX_LEN])
+}
+
 /// A per-test directory under the run root; removed on drop.
 pub struct Fixture(PathBuf);
 
 impl Fixture {
-    pub fn new(prefix: &str) -> Self {
-        let dir = run_root().join(format!("{prefix}-{}", Uuid::new_v4().simple()));
+    /// The dir is `<run root>/<n>`, `n` unique in this process. `_prefix` is
+    /// kept for call-site compatibility only; it is not part of the path.
+    pub fn new(_prefix: &str) -> Self {
+        let n = NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed);
+        let dir = run_root().join(n.to_string());
         if let Err(e) = fs::create_dir_all(&dir) {
             panic!("create tmp dir {}: {e}", dir.display());
         }
@@ -196,7 +211,7 @@ fn link_or_copy_with<'a>(
 }
 
 /// Removes stale run roots directly under `parent`; returns how many.
-/// Only real dirs named `ac-cli-run-<32 lowercase hex>` whose `run.lock` is
+/// Only real dirs named `ac-cli-run-<16 lowercase hex>` whose `run.lock` is
 /// older than [`STALE_GRACE`] and not locked by a live process are removed.
 pub fn sweep_stale_runs(parent: &Path) -> usize {
     let Ok(entries) = fs::read_dir(parent) else {
@@ -234,7 +249,7 @@ fn sweep_entry(entry: &fs::DirEntry) -> bool {
 
 fn is_run_dir_name(name: &str) -> bool {
     name.strip_prefix(RUN_PREFIX).is_some_and(|hex| {
-        hex.len() == 32
+        hex.len() == RUN_HEX_LEN
             && hex
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
