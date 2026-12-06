@@ -24,7 +24,7 @@ Clicking a toast's body does not raise or focus the terminal behind it, so dismi
 
 One toast is worth calling out separately, because it is the only one that means a session has stopped working and is waiting for you.
 
-When a coding agent parks on a dialog it will not move past, such as a folder-trust prompt, the menu guard raises a **sticky info toast** carrying that agent's own notice, for example:
+When a coding agent parks on a dialog it will not move past, such as a folder-trust prompt, the menu guard raises a **sticky warning toast** carrying that agent's own notice, for example:
 
 > codex is waiting for you to answer the folder-trust menu in this terminal
 

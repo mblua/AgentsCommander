@@ -293,6 +293,11 @@ describe("SidebarApp menu-guard workflow", () => {
     expect(aggregateToast()?.message).toBe(`${wgName}/${replicaName}: ${menuMessage}`);
     expect(aggregateToast()?.message).not.toContain("more waiting");
     expect(visibleToastCount()).toBe(1);
+    expect(aggregateToast()?.kind).toBe("warning");
+    expect(aggregateToast()?.pinned).toBe(true);
+    const item = document.body.querySelector("[data-ac-testid='toast.item']");
+    expect(item?.getAttribute("data-ac-kind")).toBe("warning");
+    expect(item?.classList.contains("toast-item--warning")).toBe(true);
   });
 
   it("13. ten blocked sessions: one toast, the NEWEST text, and (and 9 more waiting)", async () => {
