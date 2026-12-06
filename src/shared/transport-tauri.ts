@@ -16,7 +16,8 @@ interface TauriListenOptions {
 /// Transport implementation using Tauri's native IPC.
 /// Uses dynamic imports to avoid failing in non-Tauri environments.
 export class TauriTransport implements Transport {
-  private invokeImpl: ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null = null;
+  private invokeImpl:
+    ((cmd: string, args?: Record<string, unknown>) => Promise<unknown>) | null = null;
   private listenImpl:
     | ((
         event: string,
