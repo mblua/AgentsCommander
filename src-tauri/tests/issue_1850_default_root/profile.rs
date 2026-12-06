@@ -377,9 +377,9 @@ pub(crate) fn scan_canonical_for_legacy(root: &Path, case: &str) -> Result<(), S
     walk(root, root, case)
 }
 
-/// Test-local SHA-256 (FIPS 180-4). The frozen manifest forbids adding a
-/// dependency for the inventory digests, and the plan names only `std`,
-/// `tempfile`, `dirs` and `serde_json`.
+/// Test-local SHA-256 (FIPS 180-4). No digest dependency is added for the
+/// inventory digests; the target names only `std`, `tempfile`, `dirs`,
+/// `serde_json` and the dev-only `cli_test_fixture`.
 fn sha256_hex(bytes: &[u8]) -> String {
     #[rustfmt::skip]
     const K: [u32; 64] = [

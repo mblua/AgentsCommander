@@ -1,59 +1,10 @@
+use cli_test_fixture::{self as cli_binary, spawn_lock, Fixture as Tmp};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 
 static TESTABLE_RESET_IDENTITY_LOCK: Mutex<()> = Mutex::new(());
-
-/// Excludes one test's open write descriptor on a freshly copied binary from
-/// overlapping another test's fork/exec. This is separate from the identity
-/// lock above, which governs testable-reset identity, not copied-binary
-/// serialization.
-static SPAWN_LOCK: Mutex<()> = Mutex::new(());
-
-fn spawn_lock() -> MutexGuard<'static, ()> {
-    // A test that panics elsewhere must not disable the guard for the rest.
-    SPAWN_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-struct Tmp(PathBuf);
-
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-impl Tmp {
-    fn new(prefix: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "ac-{}-{}-{}",
-            prefix,
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos())
-        ));
-        std::fs::create_dir_all(&path).expect("create tmp dir");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-fn copy_binary_as(tmp: &Path, name: &str) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let dst = tmp.join(name);
-    {
-        let _guard = spawn_lock();
-        std::fs::copy(src, &dst).expect("copy binary");
-    }
-    dst
-}
 
 /// Returns a path that `Command` can actually launch for a copied binary.
 ///
@@ -540,4 +491,9 @@ fn held_mutex_guard_releases_the_handle_when_the_test_panics() {
         !mutex_exists(NAME),
         "the guard must close the handle during unwinding"
     );
+}
+
+fn copy_binary_as(tmp: &Path, name: &str) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    cli_binary::place_binary(src, tmp, name)
 }

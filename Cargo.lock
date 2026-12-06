@@ -18,6 +18,7 @@ dependencies = [
  "cairo-rs",
  "chrono",
  "clap",
+ "cli-test-fixture",
  "croner",
  "dirs 6.0.0",
  "env_logger",
@@ -984,6 +985,14 @@ name = "clap_lex"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
+
+[[package]]
+name = "cli-test-fixture"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
+ "uuid",
+]
 
 [[package]]
 name = "clipboard-win"

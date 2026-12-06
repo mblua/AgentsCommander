@@ -1,28 +1,10 @@
+use cli_test_fixture::{self as cli_binary, spawn_lock, Fixture as Tmp};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard};
 
 const VALID_TOKEN: &str = "00000000-0000-0000-0000-000000000487";
 const LEAK_PROBE_TOKEN: &str = "zzzz-leakprobe-487-not-a-token";
-
-/// Excludes one test's open write descriptor on a freshly copied binary from
-/// overlapping another test's fork/exec.
-///
-/// These tests run in parallel and each copies the binary into its own temp dir
-/// before exec'ing it. `Command::spawn` forks, and the child inherits the write
-/// descriptor another thread still holds on *its* copy; exec'ing a binary that
-/// any process holds open for writing fails with `ETXTBSY`. Covering both the
-/// copy and the spawn closes that window. The lock is released before output is
-/// collected, so the binary runs themselves still overlap.
-static SPAWN_LOCK: Mutex<()> = Mutex::new(());
-
-fn spawn_lock() -> MutexGuard<'static, ()> {
-    // A test that panics elsewhere must not disable the guard for the rest.
-    SPAWN_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 fn command_for_binary(bin: &Path) -> Command {
     let mut command = Command::new(bin);
@@ -32,47 +14,6 @@ fn command_for_binary(bin: &Path) -> Command {
         command.env("AGENTSCOMMANDER_CONFIG_DIR", config_dir_for_bin(bin));
     }
     command
-}
-
-struct Tmp(PathBuf);
-
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-impl Tmp {
-    fn new(prefix: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("ac-{}-{}", prefix, uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&path).expect("create tmp dir");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-fn copy_binary_into(tmp: &Path) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let dst = tmp.join(src.file_name().expect("binary file name"));
-    {
-        let _guard = spawn_lock();
-        std::fs::copy(src, &dst).expect("copy binary");
-    }
-    dst
-}
-
-fn copy_binary_as(tmp: &Path, name: &str) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let dst = tmp.join(name);
-    {
-        let _guard = spawn_lock();
-        std::fs::copy(src, &dst).expect("copy binary");
-    }
-    dst
 }
 
 fn config_dir_for_bin(bin: &Path) -> PathBuf {
@@ -850,3 +791,14 @@ fn telegram_send_message_local_rejections_and_missing_config() {
 }
 
 mod public_commands;
+
+fn copy_binary_into(tmp: &Path) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    let name = src.file_name().expect("binary file name").to_string_lossy();
+    cli_binary::place_binary(src, tmp, &name)
+}
+
+fn copy_binary_as(tmp: &Path, name: &str) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    cli_binary::place_binary(src, tmp, name)
+}
