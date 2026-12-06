@@ -32,12 +32,6 @@ fn config_dir_for_bin(bin: &Path) -> PathBuf {
     bin.parent().expect("bin parent").join(format!(".{stem}"))
 }
 
-fn copy_binary_into(tmp: &Path) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let name = src.file_name().expect("binary file name").to_string_lossy();
-    cli_binary::place_binary(src, tmp, &name)
-}
-
 struct Fixture {
     bin: PathBuf,
     agent_root: PathBuf,
@@ -940,4 +934,10 @@ fn session_authority_reaches_daemon_and_returns_normally() {
         let msg: serde_json::Value = serde_json::from_str(&body).expect("delivered JSON");
         assert_eq!(msg["from"], from, "{from}: delivered message sender");
     }
+}
+
+fn copy_binary_into(tmp: &Path) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    let name = src.file_name().expect("binary file name").to_string_lossy();
+    cli_binary::place_binary(src, tmp, &name)
 }

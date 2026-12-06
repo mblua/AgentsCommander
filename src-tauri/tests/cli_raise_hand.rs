@@ -27,12 +27,6 @@ fn config_dir_for_bin(bin: &Path) -> PathBuf {
     bin.parent().expect("bin parent").join(format!(".{stem}"))
 }
 
-fn copy_binary_into(tmp: &Path) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let name = src.file_name().expect("binary file name").to_string_lossy();
-    cli_binary::place_binary(src, tmp, &name)
-}
-
 struct Fixture {
     bin: PathBuf,
     agent_root: PathBuf,
@@ -47,6 +41,12 @@ fn build_fixture(tmp: &Path) -> Fixture {
         .join("__agent_dev-rust");
     std::fs::create_dir_all(&agent_root).expect("create agent dir");
     Fixture { bin, agent_root }
+}
+
+fn copy_binary_into(tmp: &Path) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    let name = src.file_name().expect("binary file name").to_string_lossy();
+    cli_binary::place_binary(src, tmp, &name)
 }
 
 #[cfg(target_os = "windows")]

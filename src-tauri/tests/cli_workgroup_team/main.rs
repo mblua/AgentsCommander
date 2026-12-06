@@ -14,12 +14,6 @@ fn command_for_binary(bin: &Path) -> Command {
     command
 }
 
-fn copy_binary_into(tmp: &Path) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let name = src.file_name().expect("binary file name").to_string_lossy();
-    cli_binary::place_binary(src, tmp, &name)
-}
-
 /// Assert a CLI-emitted path string points to the same directory as `expected`.
 /// `workgroup add` prints the SELECTED CANONICAL path (§3.4), so a raw
 /// `tmp.path()` expectation breaks on a CI runner whose %TEMP% is an 8.3 short
@@ -407,3 +401,9 @@ mod room;
 mod scope;
 mod team;
 mod workgroup;
+
+fn copy_binary_into(tmp: &Path) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    let name = src.file_name().expect("binary file name").to_string_lossy();
+    cli_binary::place_binary(src, tmp, &name)
+}

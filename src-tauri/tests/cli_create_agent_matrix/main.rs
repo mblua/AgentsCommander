@@ -16,12 +16,6 @@ fn command_for_binary(bin: &Path) -> Command {
     command
 }
 
-fn copy_binary_into(tmp: &Path) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let name = src.file_name().expect("binary file name").to_string_lossy();
-    cli_binary::place_binary(src, tmp, &name)
-}
-
 fn config_dir_for_bin(bin: &Path) -> PathBuf {
     let stem = bin
         .file_stem()
@@ -816,3 +810,9 @@ fn create_agent_matrix_from_cached_agency_template_seeds_role_without_skills() {
 }
 
 mod launch;
+
+fn copy_binary_into(tmp: &Path) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    let name = src.file_name().expect("binary file name").to_string_lossy();
+    cli_binary::place_binary(src, tmp, &name)
+}

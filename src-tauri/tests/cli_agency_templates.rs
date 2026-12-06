@@ -11,12 +11,6 @@ fn command_for_binary(bin: &Path) -> Command {
     command
 }
 
-fn copy_binary_into(tmp: &Path) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let name = src.file_name().expect("binary file name").to_string_lossy();
-    cli_binary::place_binary(src, tmp, &name)
-}
-
 fn config_dir_for_bin(bin: &Path) -> PathBuf {
     let stem = bin
         .file_stem()
@@ -306,4 +300,10 @@ fn agency_templates_status_reports_locked_cache() {
     let value: serde_json::Value = serde_json::from_str(stdout.trim()).expect("status json");
     assert_eq!(value["available"], false);
     assert_eq!(value["reason"], "locked");
+}
+
+fn copy_binary_into(tmp: &Path) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    let name = src.file_name().expect("binary file name").to_string_lossy();
+    cli_binary::place_binary(src, tmp, &name)
 }

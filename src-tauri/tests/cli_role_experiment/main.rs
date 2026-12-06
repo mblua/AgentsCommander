@@ -15,12 +15,6 @@ fn command_for_binary(bin: &Path) -> Command {
     command
 }
 
-fn copy_binary_into(tmp: &Path) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let name = src.file_name().expect("binary file name").to_string_lossy();
-    cli_binary::place_binary(src, tmp, &name)
-}
-
 fn config_dir_for_bin(bin: &Path) -> PathBuf {
     let stem = bin
         .file_stem()
@@ -248,3 +242,9 @@ fn init_experiment(bin: &Path) -> serde_json::Value {
 mod execution;
 mod reports;
 mod variants;
+
+fn copy_binary_into(tmp: &Path) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    let name = src.file_name().expect("binary file name").to_string_lossy();
+    cli_binary::place_binary(src, tmp, &name)
+}

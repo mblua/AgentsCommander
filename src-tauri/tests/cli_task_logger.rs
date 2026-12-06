@@ -28,14 +28,6 @@ fn command_for_binary(bin: &Path) -> Command {
     command
 }
 
-/// Copy the bin under test into `tmp` so its `config_dir()` lands in
-/// `<tmp>/.<stem>/`, isolated from every other consumer of the dev tree.
-fn copy_binary_into(tmp: &Path) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let name = src.file_name().expect("binary file name").to_string_lossy();
-    cli_binary::place_binary(src, tmp, &name)
-}
-
 fn config_dir_for_bin(bin: &Path) -> PathBuf {
     let stem = bin
         .file_stem()
@@ -657,4 +649,12 @@ fn task_set_body_subprocess_rejections_have_no_managed_writes() {
     assert!(!out.status.success());
     assert_eq!(std::fs::read_dir(outside).unwrap().count(), 0);
     assert_eq!(std::fs::read_to_string(sentinel).unwrap(), "keep");
+}
+
+/// Copy the bin under test into `tmp` so its `config_dir()` lands in
+/// `<tmp>/.<stem>/`, isolated from every other consumer of the dev tree.
+fn copy_binary_into(tmp: &Path) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    let name = src.file_name().expect("binary file name").to_string_lossy();
+    cli_binary::place_binary(src, tmp, &name)
 }
