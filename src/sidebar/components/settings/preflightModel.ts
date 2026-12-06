@@ -13,10 +13,10 @@ const MAX_TIMEOUT_SECONDS = 4294967295;
 
 export const INVALID_TIMEOUT_TEXT = "Enter a whole number of seconds from 1 to 4294967295.";
 export const TIMEOUT_SAVE_ERROR = `Preflight timeout: ${INVALID_TIMEOUT_TEXT}`;
-export const CANCELLING_TEXT = "Cancelling…";
+const CANCELLING_TEXT = "Cancelling…";
 const PREPARING_TEXT = "Preparing test context…";
 
-export type TimeoutParse = { ok: true; value: number | undefined } | { ok: false };
+type TimeoutParse = { ok: true; value: number | undefined } | { ok: false };
 
 /** Empty means "use the default" (the key is removed); else a whole number 1..u32::MAX. */
 export function parseTimeoutInput(text: string): TimeoutParse {
