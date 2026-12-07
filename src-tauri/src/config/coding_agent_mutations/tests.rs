@@ -6,6 +6,7 @@ mod agent_ops;
 mod agent_order;
 mod p02_patch_schema;
 mod preflight;
+mod profile_ops;
 mod queue_handler;
 mod source_status;
 mod source_transition_driver;
