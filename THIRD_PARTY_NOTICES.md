@@ -402,7 +402,7 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - serde 1.0.229 — MIT OR Apache-2.0 — texts: T15, T3
 - serde-untagged 0.1.9 — MIT OR Apache-2.0 — texts: T15, T3
 - serde_core 1.0.229 — MIT OR Apache-2.0 — texts: T15, T3
-- serde_json 1.0.154 — MIT OR Apache-2.0 — texts: T15, T3
+- serde_json 1.0.157 — MIT OR Apache-2.0 — texts: T15, T3
 - serde_norway 0.9.42 — MIT OR Apache-2.0 — texts: T15, T3
 - serde_path_to_error 0.1.20 — MIT OR Apache-2.0 — texts: T15, T3
 - serde_spanned 0.6.9 — MIT OR Apache-2.0 — texts: T13, T14
