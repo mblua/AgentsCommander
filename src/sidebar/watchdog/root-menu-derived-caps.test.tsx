@@ -33,8 +33,18 @@ import { bridgesStore } from "../stores/bridges";
 import type { SessionRepo, TelegramBotConfig } from "../../shared/types";
 
 const payloadA: SessionRepo[] = [
-  { label: "AgentsCommander", sourcePath: "D:\\0_repos\\AgentsCommander_iac\\repo-AgentsCommander", branch: null, dirty: null },
-  { label: "personal", sourcePath: "D:\\0_repos\\AgentsCommander_iac\\repo-personal", branch: null, dirty: null },
+  {
+    label: "AgentsCommander",
+    sourcePath: "D:\\0_repos\\AgentsCommander_iac\\repo-AgentsCommander",
+    branch: null,
+    dirty: null
+  },
+  {
+    label: "personal",
+    sourcePath: "D:\\0_repos\\AgentsCommander_iac\\repo-personal",
+    branch: null,
+    dirty: null
+  },
 ];
 
 // A different non-empty payload: three repos, none of whose labels or
@@ -45,8 +55,20 @@ const payloadB: SessionRepo[] = [
   { label: "mid", sourcePath: "D:\\elsewhere\\repo-mid", branch: null, dirty: null },
 ];
 
-const BOT_1: TelegramBotConfig = { id: "b1", label: "Ops bot", token: "t1", chatId: 1, color: "#ff0000" };
-const BOT_2: TelegramBotConfig = { id: "b2", label: "Dev bot", token: "t2", chatId: 2, color: "#00ff00" };
+const BOT_1: TelegramBotConfig = {
+  id: "b1",
+  label: "Ops bot",
+  token: "t1",
+  chatId: 1,
+  color: "#ff0000"
+};
+const BOT_2: TelegramBotConfig = {
+  id: "b2",
+  label: "Dev bot",
+  token: "t2",
+  chatId: 2,
+  color: "#00ff00"
+};
 
 const q = (testid: string): HTMLElement | null =>
   document.querySelector<HTMLElement>(`[data-ac-testid="${testid}"]`);
@@ -117,63 +139,68 @@ describe("root menu is derived from data", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders the root's repo entries from the store, following four payloads across two opens on one mount", async () => {
-    // 1. A live root carrying two repos.
-    const root = liveRoot({ gitRepos: payloadA });
-    sessionsStore.setSessions([root]);
-    // 2. The fixture first. If this line is ever softened the rest of the test
-    //    is meaningless: an empty fixture makes the entries absent whether the
-    //    record is derived or hardcoded.
-    expect(sessionsStore.sessions[0].gitRepos).toHaveLength(2);
+  it(
+    "renders the root's repo entries from the store, following four payloads across two opens on one mount",
+    async () => {
+      // 1. A live root carrying two repos.
+      const root = liveRoot({ gitRepos: payloadA });
+      sessionsStore.setSessions([root]);
+      // 2. The fixture first. If this line is ever softened the rest of the test
+      //    is meaningless: an empty fixture makes the entries absent whether the
+      //    record is derived or hardcoded.
+      expect(sessionsStore.sessions[0].gitRepos).toHaveLength(2);
 
-    // 3, 4.
-    const fake = renderRoot(newFake());
-    await openRootMenu();
+      // 3, 4.
+      const fake = renderRoot(newFake());
+      await openRootMenu();
 
-    // 5. The same-mount transition. No unmount, no re-render by hand, no reopen.
-    sessionsStore.setGitRepos("root-1", payloadB);
-    expect(q("rootAgent.menu.repo.0")).not.toBeNull();
-    expect(q("rootAgent.menu.repo.1")).not.toBeNull();
-    expect(q("rootAgent.menu.repo.2")).not.toBeNull();
-    expect(q("rootAgent.menu.repo.3")).toBeNull();
-    const entries = [0, 1, 2].map((i) => q(`rootAgent.menu.repo.${i}`)!);
-    expect(entries.map((el) => el.textContent?.trim())).toEqual(["zeta", "alpha", "mid"]);
-    expect(entries.map((el) => el.getAttribute("title"))).toEqual(payloadB.map((r) => r.sourcePath));
+      // 5. The same-mount transition. No unmount, no re-render by hand, no reopen.
+      sessionsStore.setGitRepos("root-1", payloadB);
+      expect(q("rootAgent.menu.repo.0")).not.toBeNull();
+      expect(q("rootAgent.menu.repo.1")).not.toBeNull();
+      expect(q("rootAgent.menu.repo.2")).not.toBeNull();
+      expect(q("rootAgent.menu.repo.3")).toBeNull();
+      const entries = [0, 1, 2].map((i) => q(`rootAgent.menu.repo.${i}`)!);
+      expect(entries.map((el) => el.textContent?.trim())).toEqual(["zeta", "alpha", "mid"]);
+      expect(entries.map((el) => el.getAttribute("title"))).toEqual(
+        payloadB.map((r) => r.sourcePath)
+      );
 
-    // 6. Position within the catalogue, against the three-repo state on screen.
-    const head = ["rootAgent.restart", "rootAgent.codingAgent", "rootAgent.openFolder"];
-    const repos = payloadB.map((_, i) => `rootAgent.menu.repo.${i}`);
-    const tail = ["rootAgent.close", "rootAgent.menu.detachToggle", "rootAgent.menu.telegram"];
-    expect(menuItems()).toEqual([
-      "rootAgent.restart",
-      "rootAgent.codingAgent",
-      "rootAgent.openFolder",
-      "rootAgent.menu.repo.0",
-      "rootAgent.menu.repo.1",
-      "rootAgent.menu.repo.2",
-      "rootAgent.close",
-      "rootAgent.menu.detachToggle",
-      "rootAgent.menu.telegram",
-    ]);
-    expect(menuItems()).toEqual([...head, ...repos, ...tail]);
+      // 6. Position within the catalogue, against the three-repo state on screen.
+      const head = ["rootAgent.restart", "rootAgent.codingAgent", "rootAgent.openFolder"];
+      const repos = payloadB.map((_, i) => `rootAgent.menu.repo.${i}`);
+      const tail = ["rootAgent.close", "rootAgent.menu.detachToggle", "rootAgent.menu.telegram"];
+      expect(menuItems()).toEqual([
+        "rootAgent.restart",
+        "rootAgent.codingAgent",
+        "rootAgent.openFolder",
+        "rootAgent.menu.repo.0",
+        "rootAgent.menu.repo.1",
+        "rootAgent.menu.repo.2",
+        "rootAgent.close",
+        "rootAgent.menu.detachToggle",
+        "rootAgent.menu.telegram",
+      ]);
+      expect(menuItems()).toEqual([...head, ...repos, ...tail]);
 
-    // 7. Click through the exact sourcePath, and watch the menu close.
-    click(q("rootAgent.menu.repo.1")!);
-    expect(fake.lastCall("open_in_explorer")?.args).toEqual({ path: payloadB[1].sourcePath });
-    expect(q("rootAgent.menu")).toBeNull();
+      // 7. Click through the exact sourcePath, and watch the menu close.
+      click(q("rootAgent.menu.repo.1")!);
+      expect(fake.lastCall("open_in_explorer")?.args).toEqual({ path: payloadB[1].sourcePath });
+      expect(q("rootAgent.menu")).toBeNull();
 
-    // 8. Reopen, then two more payloads.
-    await openRootMenu();
-    sessionsStore.setGitRepos("root-1", []);
-    expect(q("rootAgent.menu.repo.0")).toBeNull();
-    expect(q("rootAgent.restart")).not.toBeNull();
-    sessionsStore.setGitRepos("root-1", [payloadA[1]]);
-    const single = q("rootAgent.menu.repo.0");
-    expect(single).not.toBeNull();
-    expect(single!.textContent?.trim()).toBe("personal");
-    expect(single!.getAttribute("title")).toBe(payloadA[1].sourcePath);
-    expect(q("rootAgent.menu.repo.1")).toBeNull();
-  });
+      // 8. Reopen, then two more payloads.
+      await openRootMenu();
+      sessionsStore.setGitRepos("root-1", []);
+      expect(q("rootAgent.menu.repo.0")).toBeNull();
+      expect(q("rootAgent.restart")).not.toBeNull();
+      sessionsStore.setGitRepos("root-1", [payloadA[1]]);
+      const single = q("rootAgent.menu.repo.0");
+      expect(single).not.toBeNull();
+      expect(single!.textContent?.trim()).toBe("personal");
+      expect(single!.getAttribute("title")).toBe(payloadA[1].sourcePath);
+      expect(q("rootAgent.menu.repo.1")).toBeNull();
+    }
+  );
 
   describe("telegram epoch and its guards", () => {
     it("zero bots: selecting the toggle closes the menu and attaches nothing", async () => {
@@ -194,72 +221,105 @@ describe("root menu is derived from data", () => {
       renderRoot(fake);
       await openRootMenu();
       click(q("rootAgent.menu.telegram")!);
-      await waitFor(() => expect(fake.lastCall("telegram_attach")?.args).toEqual({ sessionId: "root-1", botId: "b1" }));
+      await waitFor(() =>
+        expect(fake.lastCall("telegram_attach")?.args).toEqual({
+          sessionId: "root-1",
+          botId: "b1"
+        })
+      );
       expect(q("rootAgent.menu")).toBeNull();
     });
 
-    it("many bots: the menu stays open with the rows in order; picking one closes it and attaches that bot", async () => {
-      sessionsStore.setSessions([liveRoot()]);
-      const fake = newFake();
-      fake.resolve("get_settings", baseSettings({ telegramBots: [BOT_1, BOT_2] }));
-      renderRoot(fake);
-      await openRootMenu();
-      click(q("rootAgent.menu.telegram")!);
-      await waitFor(() => expect(q("rootAgent.menu.telegram.bot.b1")).not.toBeNull());
-      expect(q("rootAgent.menu")).not.toBeNull();
-      const rows = Array.from(q("rootAgent.menu")!.querySelectorAll('[data-ac-testid^="rootAgent.menu.telegram.bot."]'));
-      expect(rows.map((el) => el.getAttribute("data-ac-testid"))).toEqual([
-        "rootAgent.menu.telegram.bot.b1",
-        "rootAgent.menu.telegram.bot.b2",
-      ]);
-      expect(rows.map((el) => el.textContent?.trim())).toEqual(["Ops bot", "Dev bot"]);
-      click(q("rootAgent.menu.telegram.bot.b2")!);
-      expect(q("rootAgent.menu")).toBeNull();
-      await waitFor(() => expect(fake.lastCall("telegram_attach")?.args).toEqual({ sessionId: "root-1", botId: "b2" }));
-    });
+    it(
+      "many bots: the menu stays open with the rows in order; picking one closes it and attaches that bot",
+      async () => {
+        sessionsStore.setSessions([liveRoot()]);
+        const fake = newFake();
+        fake.resolve("get_settings", baseSettings({ telegramBots: [BOT_1, BOT_2] }));
+        renderRoot(fake);
+        await openRootMenu();
+        click(q("rootAgent.menu.telegram")!);
+        await waitFor(() => expect(q("rootAgent.menu.telegram.bot.b1")).not.toBeNull());
+        expect(q("rootAgent.menu")).not.toBeNull();
+        const rows = Array.from(
+          q("rootAgent.menu")!.querySelectorAll('[data-ac-testid^="rootAgent.menu.telegram.bot."]')
+        );
+        expect(rows.map((el) => el.getAttribute("data-ac-testid"))).toEqual([
+          "rootAgent.menu.telegram.bot.b1",
+          "rootAgent.menu.telegram.bot.b2",
+        ]);
+        expect(rows.map((el) => el.textContent?.trim())).toEqual(["Ops bot", "Dev bot"]);
+        click(q("rootAgent.menu.telegram.bot.b2")!);
+        expect(q("rootAgent.menu")).toBeNull();
+        await waitFor(() =>
+          expect(fake.lastCall("telegram_attach")?.args).toEqual({
+            sessionId: "root-1",
+            botId: "b2"
+          })
+        );
+      }
+    );
 
-    it("stale await, dismissed: a settings fetch that resolves after a dismiss publishes nothing", async () => {
-      sessionsStore.setSessions([liveRoot()]);
-      const fake = newFake();
-      let resolveSettings: ((value: unknown) => void) | null = null;
-      fake.onInvoke("get_settings", () => new Promise((resolve) => { resolveSettings = resolve; }));
-      renderRoot(fake);
-      await openRootMenu();
-      click(q("rootAgent.menu.telegram")!);
-      await hop();
-      expect(resolveSettings).not.toBeNull();
-      clickElsewhere();
-      expect(q("rootAgent.menu")).toBeNull();
-      resolveSettings!(baseSettings({ telegramBots: [BOT_1, BOT_2] }));
-      await hop();
-      await hop();
-      expect(q("rootAgent.menu.telegram.bot.b1")).toBeNull();
-      expect(q("rootAgent.menu")).toBeNull();
-    });
+    it(
+      "stale await, dismissed: a settings fetch that resolves after a dismiss publishes nothing",
+      async () => {
+        sessionsStore.setSessions([liveRoot()]);
+        const fake = newFake();
+        let resolveSettings: ((value: unknown) => void) | null = null;
+        fake.onInvoke(
+          "get_settings",
+          () =>
+            new Promise((resolve) => {
+              resolveSettings = resolve;
+            })
+        );
+        renderRoot(fake);
+        await openRootMenu();
+        click(q("rootAgent.menu.telegram")!);
+        await hop();
+        expect(resolveSettings).not.toBeNull();
+        clickElsewhere();
+        expect(q("rootAgent.menu")).toBeNull();
+        resolveSettings!(baseSettings({ telegramBots: [BOT_1, BOT_2] }));
+        await hop();
+        await hop();
+        expect(q("rootAgent.menu.telegram.bot.b1")).toBeNull();
+        expect(q("rootAgent.menu")).toBeNull();
+      }
+    );
 
-    it("stale await, reopened: a settings fetch from the previous open never publishes into the new menu", async () => {
-      sessionsStore.setSessions([liveRoot()]);
-      const fake = newFake();
-      let resolveSettings: ((value: unknown) => void) | null = null;
-      fake.onInvoke("get_settings", () => new Promise((resolve) => { resolveSettings = resolve; }));
-      renderRoot(fake);
-      await openRootMenu();
-      click(q("rootAgent.menu.telegram")!);
-      await hop();
-      expect(resolveSettings).not.toBeNull();
-      // Right-click the banner again WITHOUT dismissing: handleContextMenu stops
-      // propagation, so the surface's window contextmenu listener never sees it.
-      contextMenu(banner());
-      await hop();
-      expect(q("rootAgent.menu")).not.toBeNull();
-      expect(q("rootAgent.restart")).not.toBeNull();
-      resolveSettings!(baseSettings({ telegramBots: [BOT_1, BOT_2] }));
-      await hop();
-      await hop();
-      expect(q("rootAgent.menu")).not.toBeNull();
-      expect(q("rootAgent.menu.telegram.bot.b1")).toBeNull();
-      expect(q("rootAgent.menu.telegram.bot.b2")).toBeNull();
-    });
+    it(
+      "stale await, reopened: a settings fetch from the previous open never publishes into the new menu",
+      async () => {
+        sessionsStore.setSessions([liveRoot()]);
+        const fake = newFake();
+        let resolveSettings: ((value: unknown) => void) | null = null;
+        fake.onInvoke(
+          "get_settings",
+          () =>
+            new Promise((resolve) => {
+              resolveSettings = resolve;
+            })
+        );
+        renderRoot(fake);
+        await openRootMenu();
+        click(q("rootAgent.menu.telegram")!);
+        await hop();
+        expect(resolveSettings).not.toBeNull();
+        // Right-click the banner again WITHOUT dismissing: handleContextMenu stops
+        // propagation, so the surface's window contextmenu listener never sees it.
+        contextMenu(banner());
+        await hop();
+        expect(q("rootAgent.menu")).not.toBeNull();
+        expect(q("rootAgent.restart")).not.toBeNull();
+        resolveSettings!(baseSettings({ telegramBots: [BOT_1, BOT_2] }));
+        await hop();
+        await hop();
+        expect(q("rootAgent.menu")).not.toBeNull();
+        expect(q("rootAgent.menu.telegram.bot.b1")).toBeNull();
+        expect(q("rootAgent.menu.telegram.bot.b2")).toBeNull();
+      }
+    );
 
     it("session replaced under an expanded list: a bot click attaches nothing", async () => {
       sessionsStore.setSessions([liveRoot()]);
@@ -360,70 +420,99 @@ describe("root menu is derived from data", () => {
         },
       ];
 
-      it.each(rows)("$name rejects: no unhandled rejection, console.error exactly once", async (row) => {
-        sessionsStore.setSessions([liveRoot()]);
-        const fake = newFake();
-        row.setup(fake);
-        fake.reject(row.cmd, "boom");
-        const unhandled = vi.fn();
-        window.addEventListener("unhandledrejection", unhandled);
-        const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-        try {
-          renderRoot(fake);
-          await openRootMenu();
-          await row.act();
-          await waitFor(() => expect(errorSpy).toHaveBeenCalledTimes(1));
-          await hop();
-          expect(errorSpy).toHaveBeenCalledTimes(1);
-          expect(unhandled).not.toHaveBeenCalled();
-          if (row.menuOpenAfter) expect(q("rootAgent.menu")).not.toBeNull();
-          else expect(q("rootAgent.menu")).toBeNull();
-        } finally {
-          window.removeEventListener("unhandledrejection", unhandled);
+      it.each(rows)(
+        "$name rejects: no unhandled rejection, console.error exactly once",
+        async (row) => {
+          sessionsStore.setSessions([liveRoot()]);
+          const fake = newFake();
+          row.setup(fake);
+          fake.reject(row.cmd, "boom");
+          const unhandled = vi.fn();
+          window.addEventListener("unhandledrejection", unhandled);
+          const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+          try {
+            renderRoot(fake);
+            await openRootMenu();
+            await row.act();
+            await waitFor(() => expect(errorSpy).toHaveBeenCalledTimes(1));
+            await hop();
+            expect(errorSpy).toHaveBeenCalledTimes(1);
+            expect(unhandled).not.toHaveBeenCalled();
+            if (row.menuOpenAfter) expect(q("rootAgent.menu")).not.toBeNull();
+            else expect(q("rootAgent.menu")).toBeNull();
+          } finally {
+            window.removeEventListener("unhandledrejection", unhandled);
+          }
         }
-      });
+      );
     });
 
-    it("reclamp: an expanded bot list that would overflow moves the menu up to innerHeight - height - 8", async () => {
-      let menuHeight = 100;
-      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-        const height = this.classList.contains("session-context-menu") ? menuHeight : 0;
-        const width = this.classList.contains("session-context-menu") ? 200 : 0;
-        return { left: 0, top: 0, width, height, right: width, bottom: height, x: 0, y: 0, toJSON: () => ({}) } as DOMRect;
-      });
-      const previousHeight = window.innerHeight;
-      Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: 400 });
-      try {
+    it(
+      "reclamp: an expanded bot list that would overflow moves the menu up to innerHeight - height - 8",
+      async () => {
+        let menuHeight = 100;
+        vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+          this: Element
+        ) {
+          const height = this.classList.contains("session-context-menu") ? menuHeight : 0;
+          const width = this.classList.contains("session-context-menu") ? 200 : 0;
+          return {
+            left: 0,
+            top: 0,
+            width,
+            height,
+            right: width,
+            bottom: height,
+            x: 0,
+            y: 0,
+            toJSON: () => ({})
+          } as DOMRect;
+        });
+        const previousHeight = window.innerHeight;
+        Object.defineProperty(window, "innerHeight", {
+          configurable: true,
+          writable: true,
+          value: 400
+        });
+        try {
+          sessionsStore.setSessions([liveRoot()]);
+          const fake = newFake();
+          fake.resolve("get_settings", baseSettings({ telegramBots: [BOT_1, BOT_2] }));
+          renderRoot(fake);
+          await openRootMenu();
+          // The harness contextMenu() requests y = 96; with height 100 it fits.
+          expect(q("rootAgent.menu")!.style.top).toBe("96px");
+          menuHeight = 300;
+          click(q("rootAgent.menu.telegram")!);
+          await waitFor(() => expect(q("rootAgent.menu.telegram.bot.b1")).not.toBeNull());
+          await waitFor(() => expect(q("rootAgent.menu")!.style.top).toBe("92px"));
+        } finally {
+          Object.defineProperty(window, "innerHeight", {
+            configurable: true,
+            writable: true,
+            value: previousHeight
+          });
+        }
+      }
+    );
+  });
+
+  describe("the menu's bot list dismisses with the menu", () => {
+    it(
+      "a left click on something that stops nothing dismisses the menu and clears its bot list",
+      async () => {
         sessionsStore.setSessions([liveRoot()]);
         const fake = newFake();
         fake.resolve("get_settings", baseSettings({ telegramBots: [BOT_1, BOT_2] }));
         renderRoot(fake);
         await openRootMenu();
-        // The harness contextMenu() requests y = 96; with height 100 it fits.
-        expect(q("rootAgent.menu")!.style.top).toBe("96px");
-        menuHeight = 300;
         click(q("rootAgent.menu.telegram")!);
         await waitFor(() => expect(q("rootAgent.menu.telegram.bot.b1")).not.toBeNull());
-        await waitFor(() => expect(q("rootAgent.menu")!.style.top).toBe("92px"));
-      } finally {
-        Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: previousHeight });
+        clickElsewhere();
+        expect(q("rootAgent.menu")).toBeNull();
+        expect(q("rootAgent.menu.telegram.bot.b1")).toBeNull();
       }
-    });
-  });
-
-  describe("the menu's bot list dismisses with the menu", () => {
-    it("a left click on something that stops nothing dismisses the menu and clears its bot list", async () => {
-      sessionsStore.setSessions([liveRoot()]);
-      const fake = newFake();
-      fake.resolve("get_settings", baseSettings({ telegramBots: [BOT_1, BOT_2] }));
-      renderRoot(fake);
-      await openRootMenu();
-      click(q("rootAgent.menu.telegram")!);
-      await waitFor(() => expect(q("rootAgent.menu.telegram.bot.b1")).not.toBeNull());
-      clickElsewhere();
-      expect(q("rootAgent.menu")).toBeNull();
-      expect(q("rootAgent.menu.telegram.bot.b1")).toBeNull();
-    });
+    );
   });
 
   describe("the root's exact key census", () => {
