@@ -15,6 +15,44 @@ Two consequences follow from that:
 
 The reading is per session, because the pattern belongs to the coding agent that session is running.
 
+## Make the coding agent show its context usage
+
+A pattern alone gives no reading. The coding agent must itself print its context usage in its terminal, and **a stock Claude Code and a default Codex print none**. With either one as shipped, the badge stays `CTX N/A` for the whole session and context alerts never fire, even after **Use suggested pattern** fills in the pattern.
+
+Set up each coding agent as below. These steps were checked with Claude Code 2.1.337 and Codex CLI 0.174.0.
+
+### Claude Code
+
+Install the [Claude Code status line](../integrations/claude_statusline/README.md). It adds a row such as:
+
+```text
+project (main) [Claude · high] ctx 10% | 5h 3% | 7d 28%
+```
+
+The suggested pattern for a `claude` command, `CLAUDE_CONTEXT_REGEX` in `src/shared/profile-utils.ts`, matches the `[...] ctx 10%` part of that row.
+
+### Codex
+
+Add the `context-used` item to Codex's status line in a Codex `config.toml`:
+
+```toml
+[tui]
+status_line = ["model-with-reasoning", "context-used", "current-dir"]
+```
+
+Codex then draws its footer as:
+
+```text
+  gpt-6.2-sol default · Context 0% used · /path/to/workdir
+```
+
+The suggested pattern for a `codex` command, `CODEX_CONTEXT_REGEX` in `src/shared/profile-utils.ts`, matches `Context 0% used` in that row. Keep `context-used` in the list; the other items are optional.
+
+Put the entry in either place:
+
+- **Every replica of the project:** `<workspace>/.ac/default.codex/config.toml`, the workspace template that [config seeding](config-seed.md) copies into each replica as `.codex/config.toml`. Codex reads that project file only when it trusts the folder.
+- **Every Codex session on the machine:** `config.toml` in your Codex home (`~/.codex/` unless `CODEX_HOME` points elsewhere).
+
 ## The context badge
 
 Each session row carries a badge with the current reading:
@@ -97,7 +135,7 @@ See [Settings reference](../reference/settings.md#coding-agents) for the field i
 
 **"The session row shows no badge."** The coding agent that session runs has no `contextRegex`, or it is blank. Set the pattern on the agent, not on the session.
 
-**"The badge is stuck on `CTX N/A`."** The pattern is configured but has matched nothing yet. Check that the agent actually prints a context percentage, and that the pattern matches its exact output; the value is used byte-for-byte, so a trailing space in the pattern is a real difference.
+**"The badge is stuck on `CTX N/A`."** The pattern is configured but has matched nothing yet. Check that the agent actually prints a context percentage (see [Make the coding agent show its context usage](#make-the-coding-agent-show-its-context-usage)), and that the pattern matches its exact output; the value is used byte-for-byte, so a trailing space in the pattern is a real difference.
 
 **"A member is clearly over the threshold and no alert arrived."** Most often the alert already fired for that crossing and the threshold is latched. It re-arms when the reading drops back below. If the reading has never been under it, check the log: **a reading above 100 percent is rejected outright, with an error line and no alert**, so an agent printing a nonsense percentage produces silence rather than a warning.
 

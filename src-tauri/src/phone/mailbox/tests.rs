@@ -1,5 +1,6 @@
 mod claim_and;
 mod clear_watch;
+mod close_session_authority;
 mod coordinator_ticket;
 mod deliver_wake;
 mod equivalence;

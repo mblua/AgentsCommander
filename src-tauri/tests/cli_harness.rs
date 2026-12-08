@@ -1,25 +1,7 @@
+use cli_test_fixture::{self as cli_binary, spawn_lock, Fixture as Tmp};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard};
-
-/// Excludes one test's open write descriptor on a freshly copied binary from
-/// overlapping another test's fork/exec.
-///
-/// These tests run in parallel and each copies the binary into its own temp dir
-/// before exec'ing it. `Command::spawn` forks, and the child inherits the write
-/// descriptor another thread still holds on *its* copy; exec'ing a binary that
-/// any process holds open for writing fails with `ETXTBSY`. Covering both the
-/// copy and the spawn closes that window. The lock is released before output is
-/// collected, so the binary runs themselves still overlap.
-static SPAWN_LOCK: Mutex<()> = Mutex::new(());
-
-fn spawn_lock() -> MutexGuard<'static, ()> {
-    // A test that panics elsewhere must not disable the guard for the rest.
-    SPAWN_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 fn command_for_binary(bin: &Path) -> Command {
     let mut command = Command::new(bin);
@@ -30,45 +12,10 @@ fn command_for_binary(bin: &Path) -> Command {
     command
 }
 
-struct Tmp(PathBuf);
-
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-impl Tmp {
-    fn new(prefix: &str) -> Self {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        std::process::id().hash(&mut h);
-        std::thread::current().id().hash(&mut h);
-        let path = std::env::temp_dir().join(format!(
-            "ac-{}-{}-{}",
-            prefix,
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos()),
-            h.finish()
-        ));
-        std::fs::create_dir_all(&path).expect("create tmp dir");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
 fn copy_binary_into(tmp: &Path) -> PathBuf {
     let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let dst = tmp.join(src.file_name().expect("binary file name"));
-    {
-        let _guard = spawn_lock();
-        std::fs::copy(src, &dst).expect("copy binary");
-    }
-    dst
+    let name = src.file_name().expect("binary file name").to_string_lossy();
+    cli_binary::place_binary(src, tmp, &name)
 }
 
 fn config_dir_for(bin: &Path) -> PathBuf {
@@ -268,4 +215,31 @@ fn harness_dry_run_does_not_spawn_child() {
     let (code, stdout, stderr) = run(&bin, &["harness", "--dry-run", "--raw-command", &raw]);
     assert_eq!(code, Some(0), "stdout: {stdout}\nstderr: {stderr}");
     assert!(!sentinel.exists(), "dry-run spawned child command");
+}
+
+#[test]
+fn placed_suffixed_binaries_keep_separate_config_dirs() {
+    let product = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    let (a, b) = (Tmp::new("harness-iso-a"), Tmp::new("harness-iso-b"));
+    let name = format!("agentscommander_iso4932{}", std::env::consts::EXE_SUFFIX);
+    let bin_a = cli_binary::place_binary(product, a.path(), &name);
+    let bin_b = cli_binary::place_binary(product, b.path(), &name);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let ino = |p: &Path| std::fs::metadata(p).expect("metadata").ino();
+        assert_eq!(ino(&bin_a), ino(&bin_b), "placements must share one inode");
+    }
+    let args = ["harness", "--explain", "--raw-command", "echo a"];
+    assert_eq!(run(&bin_a, &args).0, Some(0));
+    assert!(config_dir_for(&bin_a)
+        .join("logs")
+        .join("harness.log")
+        .exists());
+    assert!(!config_dir_for(&bin_b).exists());
+    assert_eq!(run(&bin_b, &args).0, Some(0));
+    assert!(config_dir_for(&bin_b)
+        .join("logs")
+        .join("harness.log")
+        .exists());
 }

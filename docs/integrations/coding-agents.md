@@ -464,6 +464,7 @@ Each coding agent can have several **profiles** (lettered launch variants: a che
 When you create a new agent through the UI you can pick a role template. The picker shows two sources:
 
 1. **Agency templates** — read from the validated offline cache at `<config-dir>/agency-agents_templates`, refreshed only by `agency-templates update`.
+   A new install has no cache, so the picker shows "Agents Agency templates are not installed". Create the cache with the **Install templates** button in that message, or with `agentscommander agency-templates update`. Both download the catalog from the network.
 2. **Local templates** — read from `<config-dir>/agent-templates/<folder>/` (override the path via `settings.agentTemplatesPath`).
 
 Each template provides metadata (name, description, category, accent color) and a markdown role body. AC writes the body into the new agent's `Role.md`; the coding-agent role file (`CLAUDE.md` or `AGENTS.md`) is materialized from `Role.md` plus AC context at launch.

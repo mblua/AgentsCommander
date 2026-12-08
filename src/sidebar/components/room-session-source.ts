@@ -19,15 +19,26 @@ function normalizedReplicaSessionPath(path: string | null | undefined): string |
   return trimmed ? normalizeProjectPathForCompare(trimmed) : null;
 }
 
-export function findReplicaSession(room: AcWorkgroup, replica: AcAgentReplica): Session | undefined {
+export function findReplicaSession(
+  room: AcWorkgroup,
+  replica: AcAgentReplica,
+  sessions: readonly Session[] = sessionsStore.sessions
+): Session | undefined {
   const expectedName = replicaSessionName(room, replica);
   const expectedPath = normalizedReplicaSessionPath(replica.path);
   if (!expectedPath) return undefined;
 
-  return sessionsStore.sessions.find(
+  return sessions.find(
     (session) =>
       session.name === expectedName &&
       normalizedReplicaSessionPath(session.workingDirectory) === expectedPath
+  );
+}
+
+export function hasSessionInFolder(path: string, sessions: readonly Session[]): boolean {
+  const expected = normalizedReplicaSessionPath(path);
+  return expected !== null && sessions.some(
+    (session) => normalizedReplicaSessionPath(session.workingDirectory) === expected
   );
 }
 

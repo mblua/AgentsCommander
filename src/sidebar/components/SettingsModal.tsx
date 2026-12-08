@@ -45,6 +45,7 @@ import WatchersSettings, { WATCHER_PREVIEW_DEBOUNCE_MS } from "./settings/Watche
 import ContextHistorySettings, * as ctxHistory from "./settings/ContextHistorySettings";
 import ScreenshotSettings from "./settings/ScreenshotSettings";
 import IpcBlackBoxSetting from "./settings/IpcBlackBoxSetting";
+import LanguageSetting from "./settings/LanguageSetting";
 import { selectSessionWindow } from "../../shared/context-history";
 import {
   TIMEOUT_SAVE_ERROR, isTimeoutKeyOfAgent, parseTimeoutInput, timeoutKey,
@@ -108,7 +109,7 @@ import {
 
 type ProfileCellEnvRow = { key: string; value: string };
 
-const DEFAULT_ROOM_NUMBER_MASK = "#";
+const DEFAULT_ROOM_NUMBER_MASK = "##";
 const ROOM_NUMBER_MASK_MAX_WIDTH = 9;
 
 const AC_PLACEHOLDER_HELP = [
@@ -1212,7 +1213,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", key as any, value as any);
+    setSettings("data", key, value);
   };
 
   // #2236 D17: capture-phase document listener, so it runs before Solid's
@@ -1484,14 +1485,14 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     (opener?.isConnected ? opener : fallback)?.focus();
   };
 
-  const updateAgent = (
+  const updateAgent = <K extends keyof AgentConfig>(
     index: number,
-    field: keyof AgentConfig,
-    value: string | boolean | string[] | CodingAgentEnv[]
+    field: K,
+    value: AgentConfig[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "agents", index, field as any, value as any);
+    setSettings("data", "agents", index, field, value);
     if (field !== "command") return;
     const agentId = settings.data.agents[index]?.id;
     if (!agentId || !pendingQuotaSeed.has(agentId)) return;
@@ -1600,15 +1601,15 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     }));
   };
 
-  const updateAgentEnv = (
+  const updateAgentEnv = <K extends keyof CodingAgentEnv>(
     agentIndex: number,
     rowIndex: number,
-    field: keyof CodingAgentEnv,
-    value: string | boolean
+    field: K,
+    value: CodingAgentEnv[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "agents", agentIndex, "envs", rowIndex, field as any, value as any);
+    setSettings("data", "agents", agentIndex, "envs", rowIndex, field, value);
   };
 
   const addAgentEnv = (agentIndex: number) => {
@@ -1905,14 +1906,14 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     }
   };
 
-  const updateBot = (
+  const updateBot = <K extends keyof TelegramBotConfig>(
     index: number,
-    field: keyof TelegramBotConfig,
-    value: string | number
+    field: K,
+    value: TelegramBotConfig[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "telegramBots", index, field as any, value as any);
+    setSettings("data", "telegramBots", index, field, value);
   };
 
   const addBot = () => {
@@ -2583,6 +2584,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
           {generalPane("appearance", <>
             <div class="settings-section">
               <div class="settings-section-title">Window</div>
+              <LanguageSetting />
               <label data-ac-setting="sidebarStyle" class="settings-field">
                 <span class="settings-label">App Theme</span>
                 <select
@@ -2622,9 +2624,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                   type="checkbox"
                   class="settings-checkbox"
                   checked={settings.data!.sidebarAlwaysOnTop}
-                  onChange={(e) =>
-                    updateField("sidebarAlwaysOnTop", e.currentTarget.checked)
-                  }
+                  onChange={(e) => updateField("sidebarAlwaysOnTop", e.currentTarget.checked)}
                 />
                 <span>Sidebar always on top</span>
               </label>

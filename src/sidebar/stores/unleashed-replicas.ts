@@ -16,9 +16,21 @@ export interface UnleashPrompt {
   replicaName: string;
 }
 
+/** A start from a replica without a session. The object itself identifies the attempt. */
+export interface UnleashInit {
+  projectPath: string;
+  roomPath: string;
+  replicaPath: string;
+  replicaName: string;
+  stage: "confirm" | "picker";
+}
+
 const [overrides, setOverrides] = createStore<Record<string, boolean | undefined>>({});
 const [prompt, setPrompt] = createSignal<UnleashPrompt | null>(null);
 const [busy, setBusy] = createSignal(false);
+const [init, setInit] = createSignal<UnleashInit | null>(null);
+/** Normalized paths whose flag a sessionless start or Leash is changing. */
+const changing = new Set<string>();
 
 export const unleashedReplicasStore = {
   isUnleashed(replica: Pick<AcAgentReplica, "path" | "unleashed">): boolean {
@@ -43,9 +55,29 @@ export const unleashedReplicasStore = {
     setBusy(b);
   },
 
+  init,
+  openInit(i: UnleashInit): void {
+    setInit(i);
+  },
+  closeInit(): void {
+    setInit(null);
+  },
+
+  beginChange(path: string): boolean {
+    const key = normalizeProjectPathForCompare(path);
+    if (changing.has(key)) return false;
+    changing.add(key);
+    return true;
+  },
+  endChange(path: string): void {
+    changing.delete(normalizeProjectPathForCompare(path));
+  },
+
   resetForTests(): void {
     setOverrides(reconcile({}));
     setPrompt(null);
     setBusy(false);
+    setInit(null);
+    changing.clear();
   },
 };

@@ -4,7 +4,7 @@ import { formatLoopNextDue } from "./components/loop-modal-helpers";
 
 export type LoopToast = {
   message: string;
-  className: "toast-info" | "toast-error";
+  className: "toast-info" | "toast-error" | "toast-success" | "toast-warning";
 };
 
 export function loopToastFromEvent(data: LoopEventPayload): LoopToast | null {
@@ -14,7 +14,7 @@ export function loopToastFromEvent(data: LoopEventPayload): LoopToast | null {
     case "missedWhileClosed":
       return {
         message: data.message ?? `Loop "${name}" was missed while AgentsCommander was closed`,
-        className: "toast-error",
+        className: "toast-warning",
       };
     case "failed":
     case "deliveryFailed":
@@ -26,7 +26,7 @@ export function loopToastFromEvent(data: LoopEventPayload): LoopToast | null {
     case "skippedBusy":
       return {
         message: data.message ?? `Loop "${name}" skipped because the orchestrator is busy`,
-        className: "toast-error",
+        className: "toast-warning",
       };
     case "pending":
     case "pendingBusy":
@@ -40,13 +40,13 @@ export function loopToastFromEvent(data: LoopEventPayload): LoopToast | null {
       let message = `Loop "${name}" delivered`;
       if (room !== null) message += ` to room ${room}`;
       if (next) message += ` · next ${next}`;
-      return { message, className: "toast-info" };
+      return { message, className: "toast-success" };
     }
     case "unresolved":
     case "targetUnresolved":
       return {
         message: `Loop "${name}" paused on this machine: ${data.message ?? "its room was not found"}`,
-        className: "toast-info",
+        className: "toast-warning",
       };
     case "coalesced":
     case "coalescedPending":

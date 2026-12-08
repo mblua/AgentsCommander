@@ -1,6 +1,6 @@
 import { createStore, reconcile } from "solid-js/store";
 
-export type ToastKind = "error" | "success" | "info";
+export type ToastKind = "error" | "warning" | "success" | "info";
 
 export interface ToastAction {
   label: string;
@@ -24,6 +24,8 @@ export interface PushToastOptions {
    *  exists, the aggregated blocked-menu notice, so `MAX_VISIBLE` remains an
    *  honest cap: the last eviction tier can still take it. */
   pinned?: boolean;
+  /** Language of `message`, set as its `lang`. Omit to inherit the page language. */
+  lang?: string;
 }
 
 export interface Toast {
@@ -35,12 +37,14 @@ export interface Toast {
   secondaryAction?: ToastAction;
   tag?: string;
   pinned?: boolean;
+  lang?: string;
 }
 
-// Errors stay until dismissed (a failure MUST be noticed); info/success
-// auto-dismiss. Matches the existing loop toast's ~3s feel for non-errors.
+// Errors and warnings stay until dismissed (a failure or a warning MUST be
+// noticed); info/success auto-dismiss. Matches the existing loop toast's ~3s feel for non-errors.
 const DEFAULT_DURATION_MS: Record<ToastKind, number | null> = {
   error: null,
+  warning: null,
   success: 4000,
   info: 4000,
 };
@@ -130,21 +134,23 @@ function updateTaggedToast(existingIndex: number, opts: PushToastOptions): numbe
   setToasts(existingIndex, "action", opts.action);
   setToasts(existingIndex, "secondaryAction", opts.secondaryAction);
   setToasts(existingIndex, "pinned", opts.pinned);
+  setToasts(existingIndex, "lang", opts.lang);
   return existing.id;
 }
 
 function evictOverflow(next: Toast[]): number[] {
   const evicted: number[] = [];
   // Three ordered eviction tiers (§15.3). Tier 1 keeps the kind-aware
-  // rule for unpinned toasts: a transient info/success goes before an unread
-  // sticky error. Tier 2 takes an unpinned ERROR, which fires when a pinned
+  // rule for unpinned toasts and skips errors and warnings: a transient
+  // info/success goes before an unread sticky error or warning. Tier 2
+  // takes an unpinned ERROR, which fires when a pinned
   // toast arrives and every other visible toast is an error. That trade-off is
   // deliberate: a blocked session is unanswerable work the user asked to be
   // un-losable, an error is a report. Tier 3 takes index 0 unconditionally; it
   // is unreachable while only one toast is ever pinned, and exists so the loop
   // always terminates and the cap cannot quietly become 5.
   while (next.length > MAX_VISIBLE) {
-    let victim = next.findIndex((t) => t.kind !== "error" && !t.pinned);
+    let victim = next.findIndex((t) => t.kind !== "error" && t.kind !== "warning" && !t.pinned);
     if (victim === -1) victim = next.findIndex((t) => !t.pinned);
     if (victim === -1) victim = 0;
     evicted.push(...next.splice(victim, 1).map((t) => t.id));
@@ -175,6 +181,7 @@ export const toastStore = {
       secondaryAction: opts.secondaryAction,
       tag: opts.tag,
       pinned: opts.pinned,
+      lang: opts.lang,
     };
 
     const next = [...toasts, toast];
@@ -212,6 +219,9 @@ export const toastStore = {
   // Convenience wrappers.
   error(message: string, opts?: Omit<PushToastOptions, "message" | "kind">): number {
     return toastStore.push({ ...opts, message, kind: "error" });
+  },
+  warning(message: string, opts?: Omit<PushToastOptions, "message" | "kind">): number {
+    return toastStore.push({ ...opts, message, kind: "warning" });
   },
   info(message: string, opts?: Omit<PushToastOptions, "message" | "kind">): number {
     return toastStore.push({ ...opts, message, kind: "info" });
