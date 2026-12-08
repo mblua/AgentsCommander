@@ -30,16 +30,16 @@ pub enum QuestionAction {
         #[command(flatten)]
         session: SessionArgs,
         /// The question itself
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         question: String,
         /// First explanation (max 5 lines)
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         level1: String,
         /// More detail (max 10 lines)
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         level2: String,
         /// One answer option; repeat 2 to 8 times
-        #[arg(long = "option")]
+        #[arg(long = "option", allow_hyphen_values = true)]
         options: Vec<String>,
         /// Let the user pick several options
         #[arg(long)]
@@ -56,7 +56,7 @@ pub enum QuestionAction {
         #[arg(long)]
         id: i64,
         /// Reply text
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         text: String,
     },
     /// Close a question

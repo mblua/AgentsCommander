@@ -131,3 +131,51 @@ fn post_parses_repeated_option_flags() {
     });
     assert_eq!(body, expected);
 }
+
+fn parse_action(args: &[&str]) -> QuestionAction {
+    let argv = ["agentscommander", "question"].iter().chain(args);
+    let parsed = crate::cli::Cli::try_parse_from(argv).expect("clap should accept question");
+    let Some(crate::cli::Commands::Question(parsed)) = parsed.command else {
+        panic!("expected Question subcommand");
+    };
+    parsed.action
+}
+
+#[test]
+fn post_parses_values_starting_with_hyphen() {
+    let action = parse_action(&[
+        "post",
+        "--token",
+        "tok",
+        "--root",
+        "root",
+        "--question",
+        "- which?",
+        "--level1",
+        "- a",
+        "--level2",
+        "-b",
+        "--option",
+        "- x",
+        "--option",
+        "--y",
+        "--multiple",
+    ]);
+    let (action, body) = built(action);
+    assert_eq!(action, QUESTION_POST_ACTION);
+    let expected = json!({
+        "question": "- which?", "level1": "- a", "level2": "-b",
+        "options": ["- x", "--y"], "multiple": true, "blocking": false,
+    });
+    assert_eq!(body, expected);
+}
+
+#[test]
+fn reply_parses_text_starting_with_hyphen() {
+    let action = parse_action(&[
+        "reply", "--token", "tok", "--root", "root", "--id", "7", "--text", "- done",
+    ]);
+    let (action, body) = built(action);
+    assert_eq!(action, QUESTION_REPLY_ACTION);
+    assert_eq!(body, json!({ "id": 7, "text": "- done" }));
+}
