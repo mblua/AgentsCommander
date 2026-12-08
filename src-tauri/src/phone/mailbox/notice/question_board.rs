@@ -1,13 +1,6 @@
 //! The question board notice: "the user answered / closed your question #N".
 //! It names only the injected-message registry and std, never its parent, so it
 //! stays out of the module cycle.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "#5886: P11 delivers question board notices; P11 removes this attribute"
-    )
-)]
 
 use crate::config::injected_messages::render;
 use crate::config::injected_messages::MessageWarnings;

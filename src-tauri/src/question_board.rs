@@ -2,13 +2,6 @@
 //!
 //! Includes the domain types, input validation, the turn rule and FQN parsing. Does not
 //! include storage (owned by `store`) or any Tauri, web, phone or CLI wiring.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "#5886: consumed by P02-P11; P11 removes this attribute"
-    )
-)]
 
 use serde::{Deserialize, Serialize};
 

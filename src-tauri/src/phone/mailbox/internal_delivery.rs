@@ -135,6 +135,39 @@ impl MailboxPoller {
             .await
     }
 
+    /// #5886: delivers only to a live session; never destroys, spawns or respawns.
+    /// `Ok(true)` = injected; `Ok(false)` = no live session, nothing sent.
+    pub(crate) async fn deliver_internal_system_notice_if_live<S: MailboxHost>(
+        &self,
+        app: &S,
+        target: InternalSystemTarget,
+        notice: InternalSystemNotice,
+        cancellation: CancellationToken,
+        guard: InternalNoticeGuard,
+    ) -> Result<bool, String> {
+        // Admission reservation, as in `deliver_wake_engine`: a response-close waits for
+        // this in-flight delivery.
+        let _response_delivery = match app.message_store() {
+            Some(state) => match &state.store {
+                Ok(store) => Some(store.begin_response_delivery(target.fqn())?),
+                Err(_) => None,
+            },
+            None => None,
+        };
+        wake_receipt::check_cancellation(&cancellation)?;
+        if let Some(purge) = app.pty_purge() {
+            wake_receipt::check_purge(purge, target.fqn())?;
+        }
+        Self::run_internal_guard(Arc::clone(&guard)).await?;
+        match self
+            .deliver_internal_live_notice(app, &target, &notice, &cancellation, &guard)
+            .await?
+        {
+            InternalLiveDelivery::Delivered => Ok(true),
+            InternalLiveDelivery::Exited(_) => Ok(false),
+        }
+    }
+
     fn stale_internal_session_error(exited_id: Uuid, error: String) -> String {
         format!("Failed to destroy stale orchestrator session {exited_id}: {error}")
     }

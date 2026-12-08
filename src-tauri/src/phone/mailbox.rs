@@ -119,7 +119,7 @@ use notice::{
 };
 pub(crate) use notice::{
     retain_unarchived_session_dirs, InternalNoticeGuard, InternalSystemNotice,
-    InternalSystemTarget, RemoteNoticeKind, WakeDeliveryOrigin,
+    InternalSystemTarget, QuestionNotice, QuestionNoticeKind, RemoteNoticeKind, WakeDeliveryOrigin,
 };
 pub use poller::MailboxPoller;
 #[cfg(test)]

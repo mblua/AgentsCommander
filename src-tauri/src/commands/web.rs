@@ -24,6 +24,7 @@ use crate::commands::config::{
 use crate::config::projects::ProjectRegistration;
 use crate::config::settings::SettingsState;
 use crate::phone::mailbox::host::QuestionHost;
+use crate::phone::mailbox::QuestionNoticeKind;
 use crate::pty::manager::PtyManager;
 use crate::question_board::store::QuestionStore;
 use crate::question_board::QuestionBoardError;
@@ -33,6 +34,8 @@ use crate::web::commands::{
     AgentUpdateOperations, QuestionBoardOperations, QuestionBoardResult, WebOperations,
     WebSessionCreate,
 };
+
+mod question_notice;
 
 impl crate::web::commands::WsState {
     pub(crate) fn new(
@@ -135,22 +138,40 @@ impl QuestionBoardOperations for tauri::AppHandle {
         text: String,
     ) -> QuestionBoardResult<'_> {
         Box::pin(async move {
+            let store = QuestionHost::question_store(self)?;
             let now = chrono::Utc::now();
-            let (_target, count) = question_board_call(self, move |store| {
+            let (target, count) = question_board_call(self, move |store| {
                 store.user_answer(id, &picked, &text, now)
             })
             .await?;
             self.question_board_changed(count);
+            tauri::async_runtime::spawn(question_notice::notify_owner(
+                self.clone(),
+                crate::api::ApiMessageWarnings::message_warnings(self),
+                store,
+                id,
+                target,
+                QuestionNoticeKind::Answered,
+            ));
             Ok(json!({ "ok": true }))
         })
     }
 
     fn question_board_close(&self, id: i64) -> QuestionBoardResult<'_> {
         Box::pin(async move {
+            let store = QuestionHost::question_store(self)?;
             let now = chrono::Utc::now();
-            let (_target, count) =
+            let (target, count) =
                 question_board_call(self, move |store| store.user_close(id, now)).await?;
             self.question_board_changed(count);
+            tauri::async_runtime::spawn(question_notice::notify_owner(
+                self.clone(),
+                crate::api::ApiMessageWarnings::message_warnings(self),
+                store,
+                id,
+                target,
+                QuestionNoticeKind::ClosedByUser,
+            ));
             Ok(json!({ "ok": true }))
         })
     }

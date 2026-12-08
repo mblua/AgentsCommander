@@ -2,7 +2,7 @@
 
 mod question_board;
 pub(crate) use super::refresh::{ProjectRefreshEventPayload, ProjectRefreshPollBatch};
-pub(crate) use question_board::QuestionNotice;
+pub(crate) use question_board::{QuestionNotice, QuestionNoticeKind};
 
 use crate::config::injected_messages::render;
 use crate::config::injected_messages::BRANCH_STALE_MESSAGE_ID;
@@ -221,7 +221,6 @@ pub(crate) enum InternalSystemNotice {
         at: String,
         blind_gap: Option<(String, String)>,
     },
-    #[expect(dead_code, reason = "#5886: P11 constructs it")]
     QuestionBoard(QuestionNotice),
 }
 
