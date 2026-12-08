@@ -615,6 +615,12 @@ impl IdleDetector {
         lock(&self.silence).insert(session_id, Instant::now());
     }
 
+    /// The raw silence stamp, so tests compare stamps instead of real-clock ages.
+    #[cfg(test)]
+    pub(crate) fn silence_stamp_for_test(&self, session_id: Uuid) -> Option<Instant> {
+        lock(&self.silence).get(&session_id).copied()
+    }
+
     #[cfg(test)]
     pub(crate) fn set_auto_close_ages_for_test(
         &self,
