@@ -67,12 +67,36 @@ struct BrowserModel {
 impl BrowserModel {
     fn snapshot(&self) -> WebBrowserSnapshot {
         WebBrowserSnapshot {
-            url: self.url.clone().unwrap_or_else(|| DEFAULT_URL.to_string()),
+            url: redact_remote_token(self.url.as_deref().unwrap_or(DEFAULT_URL)),
             title: self.title.clone(),
             loading: self.loading,
             visible: self.visible,
         }
     }
+}
+
+/// `url` without its `remoteToken` query pairs, so no snapshot (the agent-visible
+/// `web-browser status` reply, the frontend state event) carries the web token. A URL that
+/// does not parse or has no `remoteToken` pair is returned byte-identical.
+pub(crate) fn redact_remote_token(url: &str) -> String {
+    const TOKEN_KEY: &str = "remoteToken";
+    let Ok(mut parsed) = Url::parse(url) else {
+        return url.to_string();
+    };
+    if !parsed.query_pairs().any(|(key, _)| key == TOKEN_KEY) {
+        return url.to_string();
+    }
+    let kept: Vec<(String, String)> = parsed
+        .query_pairs()
+        .filter(|(key, _)| key != TOKEN_KEY)
+        .map(|(key, value)| (key.into_owned(), value.into_owned()))
+        .collect();
+    if kept.is_empty() {
+        parsed.set_query(None);
+    } else {
+        parsed.query_pairs_mut().clear().extend_pairs(kept);
+    }
+    parsed.into()
 }
 
 /// Managed state, registered lazily by `state()`.
