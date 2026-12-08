@@ -95,7 +95,7 @@ pub(crate) async fn record_agent_turn_completed<R: tauri::Runtime>(
         }
     }
 
-    crate::web::commands::broadcast_all_r(
+    crate::web::event_broadcast::broadcast_all_r(
         app,
         "session_agent_message",
         &serde_json::json!({ "sessionId": id.to_string(), "at": at }),
