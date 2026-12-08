@@ -8,7 +8,7 @@
   },
   "moduleCycles": [
     {
-      "id": "1a136a90a5045b02",
+      "id": "941182e0fb8408ef",
       "members": [
         "agentscommander_lib",
         "agentscommander_lib::agent_update",
@@ -223,7 +223,6 @@
         "agentscommander_lib::phone::terminal_snapshot::failure",
         "agentscommander_lib::phone::terminal_snapshot::process",
         "agentscommander_lib::phone::terminal_snapshot::publish",
-        "agentscommander_lib::phone::terminal_snapshot::request",
         "agentscommander_lib::phone::terminal_snapshot::scanner",
         "agentscommander_lib::phone::terminal_snapshot::shutdown",
         "agentscommander_lib::pty::backend",

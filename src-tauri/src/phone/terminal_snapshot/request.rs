@@ -2,13 +2,14 @@
 //! validation (`validate`, `validate_correlation`) and a redacting `Debug` impl.
 //! `confirmation_tag` derives the request's confirmation tag; processing happens elsewhere.
 
-use super::REQUEST_KIND;
-use super::REQUEST_VERSION;
 use serde::Deserialize;
 use serde::Serialize;
 use terminal_snapshot_renderer::TerminalSnapshotFormat;
 use terminal_snapshot_renderer::TerminalSnapshotReasonCode;
 use uuid::Uuid;
+
+pub(super) const REQUEST_KIND: &str = "terminal-snapshot";
+pub(super) const REQUEST_VERSION: u32 = 1;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
