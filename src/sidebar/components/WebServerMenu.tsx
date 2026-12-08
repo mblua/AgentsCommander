@@ -65,7 +65,9 @@ interface BindOptionProps {
  *  adapters and the revealed virtual adapters all share this markup. */
 const BindOption: Component<BindOptionProps> = (props) => (
   <button
-    class={`webserver-bind-option${props.selected ? " selected" : ""}${props.nested ? " nested" : ""}`}
+    class={
+      `webserver-bind-option${props.selected ? " selected" : ""}${props.nested ? " nested" : ""}`
+    }
     onClick={() => props.onSelect(props.address)}
     disabled={props.disabled}
     data-ac-testid="titlebar.webserver.addrOption"
