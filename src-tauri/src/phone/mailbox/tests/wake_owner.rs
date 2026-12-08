@@ -646,6 +646,7 @@ fn assert_deadline(result: Result<(), String>, dispatch: &str) {
 async fn generic_wake_conflict(fixture: &MailboxFixture) -> (PublishedCarrier, PathBuf) {
     let cwd = fixture.target_cwd.join("conflicting-carrier");
     std::fs::create_dir_all(&cwd).unwrap();
+    let canonical = std::fs::canonicalize(&cwd).unwrap();
     let manager = SessionManager::new();
     let row = manager
         .create_session(
@@ -672,20 +673,22 @@ async fn generic_wake_conflict(fixture: &MailboxFixture) -> (PublishedCarrier, P
         &manager,
         directory,
         vec![cwd.to_string_lossy().into_owned()],
-        InitialCarrierIntent::new(key.into(), row.id, row.token, version, cwd.clone()),
+        InitialCarrierIntent::new(key.into(), row.id, row.token, version, canonical.clone()),
     )
     .await
     .unwrap()
     .expect("the overlapping carrier is genuinely protected");
-    (carrier, cwd)
+    (carrier, canonical)
 }
 
 async fn assert_generic_conflict(cwd: &Path, target: &str) {
     let permit = acquire_carrier_mutation_permit().await;
-    assert!(matches!(
-        classify_create_carrier_scope(&permit, target, cwd),
-        CreateCarrierScope::Waiting
-    ));
+    let scope = match classify_create_carrier_scope(&permit, target, cwd) {
+        CreateCarrierScope::Waiting => return,
+        CreateCarrierScope::Foreign { publication_epoch } => format!("Foreign {publication_epoch}"),
+        CreateCarrierScope::Protected { target, .. } => format!("Protected {target}"),
+    };
+    panic!("expected Waiting for {cwd:?}, got {scope}");
 }
 
 async fn remove_deadline_fixture_origin(app: &impl MailboxHost, previous: Uuid) {
@@ -804,12 +807,8 @@ async fn exercise_generic_conflict(fixture: &MailboxFixture, wake: &OutboxMessag
             .await
             .expect("publication wake plan");
         let cwd = crate::path_utils::normalize_windows_verbatim_path(&plan.cwd);
-        let canonicalize = |path: &Path| {
-            std::fs::canonicalize(path)
-                .unwrap_or_else(|error| panic!("canonicalize {}: {error}", path.display()))
-        };
-        let actor_cwd = canonicalize(Path::new(&cwd));
-        let carrier_cwd = canonicalize(&carrier_cwd);
+        let actor_cwd = std::fs::canonicalize(Path::new(&cwd))
+            .unwrap_or_else(|error| panic!("canonicalize {cwd}: {error}"));
         assert!(
             actor_cwd.starts_with(&carrier_cwd) || carrier_cwd.starts_with(&actor_cwd),
             "publication actor cwd {actor_cwd:?} must overlap carrier cwd {carrier_cwd:?}"
