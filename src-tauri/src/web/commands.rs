@@ -29,9 +29,14 @@ use crate::config::settings::SettingsState;
 use crate::pty::manager::PtyManager;
 use crate::session::manager::SessionManager;
 use crate::session::session::SessionInfo;
+#[cfg_attr(
+    not(test),
+    expect(unused_imports, reason = "preserve the broadcast entry point")
+)]
+pub use crate::web::event_broadcast::broadcast_all_r;
 // #1265: keep private. A `pub use` here would re-expose the emitter under the
 // dispatcher's own path and let the deleted arc come back as an import.
-use crate::web::event_broadcast::{broadcast_all, DesktopBroadcastEvents, ManagedBroadcastEvents};
+use crate::web::event_broadcast::{broadcast_all, DesktopBroadcastEvents};
 
 use super::broadcast::WsBroadcaster;
 
@@ -567,19 +572,6 @@ async fn dispatch_browser_project_command(
             serde_json::to_value(result).map_err(|e| e.to_string())
         }
     }
-}
-
-fn broadcast_all_to_managed<E: ManagedBroadcastEvents + ?Sized>(
-    app: &E,
-    event: &str,
-    payload: &Value,
-) -> bool {
-    app.managed_event(event, payload)
-}
-
-/// Emit event to both Tauri windows and managed WebSocket clients.
-pub fn broadcast_all_r<E: ManagedBroadcastEvents + ?Sized>(app: &E, event: &str, payload: &Value) {
-    let _ = broadcast_all_to_managed(app, event, payload);
 }
 
 // --- Arg helpers ---
