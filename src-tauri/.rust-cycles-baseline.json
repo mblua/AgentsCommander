@@ -293,28 +293,6 @@
         "agentscommander_lib::telegram::manager",
         "agentscommander_lib::window"
       ]
-    },
-    {
-      "id": "e67cf64f4b1e7659",
-      "members": [
-        "agentscommander_lib::commands::config",
-        "agentscommander_lib::commands::config::coding_agent_profile",
-        "agentscommander_lib::commands::config::settings_update"
-      ]
-    },
-    {
-      "id": "150ff4b5e4960622",
-      "members": [
-        "agentscommander_lib::commands::config::profile_selection",
-        "agentscommander_lib::commands::config::profile_selection::assignment"
-      ]
-    },
-    {
-      "id": "efc8ada7783d5728",
-      "members": [
-        "agentscommander_lib::web::commands",
-        "agentscommander_lib::web::commands::agent_update_dispatch"
-      ]
     }
   ],
   "functionCycles": []
