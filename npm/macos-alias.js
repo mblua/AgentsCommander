@@ -67,7 +67,9 @@ function createLaunchpadAlias(bundlePath, options = {}) {
 
   const written = fs.lstatSync(alias);
   if (!written.isSymbolicLink()) throw new Error(`alias was not written as a symlink at ${alias}`);
-  if (fs.readlinkSync(alias) !== bundlePath) throw new Error(`alias at ${alias} does not point at ${bundlePath}`);
+  if (fs.readlinkSync(alias) !== bundlePath) throw new Error(
+    `alias at ${alias} does not point at ${bundlePath}`
+  );
   return { created: true, path: alias, target: bundlePath };
 }
 
