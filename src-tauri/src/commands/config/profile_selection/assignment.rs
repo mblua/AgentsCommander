@@ -20,19 +20,21 @@ use crate::config::settings::SettingsState;
 use crate::pty::manager::PtyManager;
 use crate::session::manager::SessionManager;
 
+use super::fingerprint::{
+    assignment_expected_fingerprint, assignment_snapshot, assignment_write_intent,
+    assignment_write_paths, refresh_locked_count, resolve_assignment_conflict_decision,
+    selection_error_code,
+};
+use super::target::{
+    canonical_compare_key, classify_restart_failure, enumerate_profile_assignment_targets,
+    normalize_profile_letter_for_assignment, prevalidate_profile_assignment_restarts,
+    profile_assignment_requires_explicit_confirmation, validate_assignment_decision_scope,
+    validate_profile_assignment_confirmation, validate_profile_assignment_request,
+};
 use super::wire::{
     ApplyCodingAgentProfileSelectionRequest, ApplyCodingAgentProfileSelectionResult,
     PreviewCodingAgentProfileSelectionRequest, PreviewCodingAgentProfileSelectionResult,
     ProfileAssignmentError, ProfileAssignmentTarget, SelectionState,
-};
-use super::{
-    assignment_expected_fingerprint, assignment_snapshot, assignment_write_intent,
-    assignment_write_paths, canonical_compare_key, classify_restart_failure,
-    enumerate_profile_assignment_targets, normalize_profile_letter_for_assignment,
-    prevalidate_profile_assignment_restarts, profile_assignment_requires_explicit_confirmation,
-    refresh_locked_count, resolve_assignment_conflict_decision, selection_error_code,
-    validate_assignment_decision_scope, validate_profile_assignment_confirmation,
-    validate_profile_assignment_request,
 };
 
 pub(crate) struct ProfileAssignmentWrites {
