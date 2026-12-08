@@ -1,6 +1,8 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+mod question_board;
 pub(crate) use super::refresh::{ProjectRefreshEventPayload, ProjectRefreshPollBatch};
+pub(crate) use question_board::QuestionNotice;
 
 use crate::config::injected_messages::render;
 use crate::config::injected_messages::BRANCH_STALE_MESSAGE_ID;
@@ -219,6 +221,8 @@ pub(crate) enum InternalSystemNotice {
         at: String,
         blind_gap: Option<(String, String)>,
     },
+    #[expect(dead_code, reason = "#5886: P11 constructs it")]
+    QuestionBoard(QuestionNotice),
 }
 
 /// An `nwo` shaped `owner/name`, each part non-empty and free of anything that
@@ -374,7 +378,7 @@ impl InternalSystemNotice {
     pub(crate) fn thresholds(&self) -> Option<&[u8]> {
         match self {
             Self::ContextAlert { thresholds, .. } => Some(thresholds),
-            Self::RemoteActivity { .. } => None,
+            Self::RemoteActivity { .. } | Self::QuestionBoard(_) => None,
         }
     }
 
@@ -473,6 +477,7 @@ impl InternalSystemNotice {
                 }
                 truncate_to_rendered_cap(rendered)
             }
+            Self::QuestionBoard(notice) => notice.line(warnings),
         }
     }
 }

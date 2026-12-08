@@ -746,6 +746,13 @@ impl MailboxPoller {
                     sha7
                 );
             }
+            InternalSystemNotice::QuestionBoard(notice) => log::info!(
+                "[question-board] delivered session={} project={} kind={:?} question={}",
+                session_id,
+                project.unwrap_or(""),
+                notice.kind,
+                notice.question_id
+            ),
         }
     }
 
