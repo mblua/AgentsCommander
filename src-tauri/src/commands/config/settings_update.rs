@@ -16,7 +16,14 @@ use crate::config::settings::{
 };
 use crate::web::broadcast::WsBroadcaster;
 
-use super::{apply_and_broadcast_log_level, SettingsDraftUpdateEvents};
+use super::preferences::apply_and_broadcast_log_level;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SettingsDraftUpdateEvents {
+    pub room_idle_confirmation_changed: bool,
+    pub profiles_changed: bool,
+    pub env_agent_ids: Vec<String>,
+}
 
 #[tauri::command]
 pub async fn update_settings(

@@ -295,14 +295,6 @@
       ]
     },
     {
-      "id": "e67cf64f4b1e7659",
-      "members": [
-        "agentscommander_lib::commands::config",
-        "agentscommander_lib::commands::config::coding_agent_profile",
-        "agentscommander_lib::commands::config::settings_update"
-      ]
-    },
-    {
       "id": "150ff4b5e4960622",
       "members": [
         "agentscommander_lib::commands::config::profile_selection",
