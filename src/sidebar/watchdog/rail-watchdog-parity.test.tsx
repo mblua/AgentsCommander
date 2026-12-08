@@ -18,7 +18,11 @@ import { settingsStore } from "../../shared/stores/settings";
 import RoomGroupRail from "../components/RoomGroupRail";
 import { projectStore } from "../stores/project";
 import { sessionsStore } from "../stores/sessions";
-import { defaultGroupsConfig, defaultNonStop, workgroupGroupsStore } from "../stores/workgroup-groups";
+import {
+  defaultGroupsConfig,
+  defaultNonStop,
+  workgroupGroupsStore
+} from "../stores/workgroup-groups";
 import { buildSnapshot } from "./non-stop-watchdog-client";
 
 const projectPath = "C:\\Project";
@@ -39,7 +43,12 @@ function wgDiscovery() {
       path: wgPath(name),
       task: null,
       taskTitle: null,
-      agents: [{ name: "dev-webpage-ui", path: agentPath(name), repoPaths: [wgPath(name) + "\repo-main"], isCoordinator: true }],
+      agents: [{
+        name: "dev-webpage-ui",
+        path: agentPath(name),
+        repoPaths: [wgPath(name) + "\repo-main"],
+        isCoordinator: true
+      }],
     })),
   });
 }
@@ -88,7 +97,9 @@ function renderRail(): () => void {
 }
 
 function nonStopButton(): HTMLElement {
-  const button = document.querySelector<HTMLElement>('[data-ac-testid="workgroupGroups.button.nonstop"]');
+  const button = document.querySelector<HTMLElement>(
+    '[data-ac-testid="workgroupGroups.button.nonstop"]'
+  );
   if (!button) throw new Error("Missing non-stop rail button");
   return button;
 }
@@ -191,7 +202,9 @@ describe("rail/watchdog working parity", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
     sessionsStore.setSessions([replicaSession(wgNames[0])]); cleanupRender = renderRail();
     sessionsStore.setSessions([]); vi.advanceTimersByTime(14000);
-    sessionsStore.setSessions([replicaSession(wgNames[0])]); vi.advanceTimersByTime(1000); assertParity(1);
+    sessionsStore.setSessions([replicaSession(wgNames[0])]);
+    vi.advanceTimersByTime(1000);
+    assertParity(1);
     sessionsStore.setSessions([]); vi.advanceTimersByTime(14999); assertParity(1);
     vi.advanceTimersByTime(1); assertParity(0);
   });
