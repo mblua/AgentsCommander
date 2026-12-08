@@ -197,6 +197,17 @@ fn user_answer_rejects_two_picks_on_single_choice_and_empty_answers() {
 }
 
 #[test]
+fn user_answer_accepts_a_pick_only_and_a_text_only_answer() {
+    let (_dir, store) = fixture();
+    let pick_only = post(&store, false);
+    let answer = store.user_answer(pick_only, &picks(&["yes"]), "", now());
+    assert!(answer.is_ok(), "{answer:?}");
+    let text_only = post(&store, false);
+    let answer = store.user_answer(text_only, &[], "my own answer", now());
+    assert!(answer.is_ok(), "{answer:?}");
+}
+
+#[test]
 fn user_close_then_reopen() {
     let (_dir, store) = fixture();
     let id = post(&store, false);
