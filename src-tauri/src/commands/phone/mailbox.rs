@@ -5,8 +5,10 @@ use crate::config::coordinator_clocks::CoordinatorClocksState;
 use crate::config::sessions_persistence::CreationGateEnforcement;
 use crate::config::settings::SettingsState;
 use crate::phone::mailbox::browser::snapshot::WebBrowserSnapshot;
-use crate::phone::mailbox::host::{BrowserHost, MailboxHost, MailboxSessionCreate};
+use crate::phone::mailbox::host::{BrowserHost, MailboxHost, MailboxSessionCreate, QuestionHost};
 use crate::pty::manager::PtyManager;
+use crate::question_board::store::{QuestionBoardState, QuestionStore};
+use crate::question_board::QUESTION_BOARD_CHANGED_EVENT;
 use crate::session::create_contracts::{
     OwnedReplacementCreateRequest, OwnedReplacementCreateStep, PtyTargetCreateStep,
 };
@@ -195,6 +197,22 @@ impl<R: tauri::Runtime> BrowserHost for tauri::AppHandle<R> {
 
     fn snapshot(&self) -> WebBrowserSnapshot {
         crate::commands::web_browser::snapshot(self)
+    }
+}
+
+impl<R: tauri::Runtime> QuestionHost for tauri::AppHandle<R> {
+    fn question_store(&self) -> Result<Arc<QuestionStore>, String> {
+        self.try_state::<QuestionBoardState>()
+            .ok_or_else(|| "question board is not available".to_string())
+            .and_then(|state| state.store.clone())
+    }
+
+    fn question_board_changed(&self, open_count: u64) {
+        crate::web::event_broadcast::broadcast_all_r(
+            self,
+            QUESTION_BOARD_CHANGED_EVENT,
+            &serde_json::json!({ "openCount": open_count }),
+        );
     }
 }
 

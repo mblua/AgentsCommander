@@ -165,8 +165,14 @@ pub(crate) trait MailboxHost:
     fn spawn_background(&self, future: BoxFuture<'static, ()>);
 }
 
+/// Question board effects used by mailbox policy.
+pub(crate) trait QuestionHost: MailboxHost {
+    fn question_store(&self) -> Result<Arc<crate::question_board::store::QuestionStore>, String>;
+    fn question_board_changed(&self, open_count: u64);
+}
+
 /// Synchronous browser effects used by mailbox policy.
-pub(crate) trait BrowserHost: MailboxHost {
+pub(crate) trait BrowserHost: MailboxHost + QuestionHost {
     fn agent_navigate(&self, url: &str) -> Result<WebBrowserSnapshot, String>;
     fn reload(&self) -> Result<WebBrowserSnapshot, String>;
     fn snapshot(&self) -> WebBrowserSnapshot;

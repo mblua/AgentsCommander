@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) mod store;
 
+pub(crate) const QUESTION_BOARD_CHANGED_EVENT: &str = "question_board_changed";
+
 const QUESTION_MAX_CHARS: usize = 300;
 const LEVEL1_MAX_LINES: usize = 5;
 const LEVEL1_MAX_CHARS: usize = 2000;

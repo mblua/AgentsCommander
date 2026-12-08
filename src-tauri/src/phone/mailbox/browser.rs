@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::filesystem::phone_mailbox;
 use crate::phone::mailbox::browser::snapshot::WebBrowserSnapshot;
-use crate::phone::mailbox::host::BrowserHost;
+use crate::phone::mailbox::host::{BrowserHost, MailboxHost};
 use crate::phone::mailbox::poller::MailboxPoller;
 use crate::phone::types::OutboxMessage;
 use crate::session::session::SessionInfo;
@@ -42,7 +42,10 @@ pub(crate) fn response_json(action: &str, snapshot: &WebBrowserSnapshot) -> serd
     })
 }
 
-async fn caller_session<S: BrowserHost>(app: &S, msg: &OutboxMessage) -> Option<SessionInfo> {
+pub(super) async fn caller_session<S: MailboxHost>(
+    app: &S,
+    msg: &OutboxMessage,
+) -> Option<SessionInfo> {
     let token = msg.token.as_deref().and_then(|t| Uuid::parse_str(t).ok())?;
     let mgr = {
         let session_mgr = app.pty_sessions();
@@ -78,7 +81,7 @@ impl MailboxPoller {
         match result {
             Ok(snapshot) => {
                 let response = response_json(&action, &snapshot);
-                self.write_web_browser_response(app, path, msg, &response, is_app_outbox)
+                self.write_action_response(app, path, msg, &response, is_app_outbox)
                     .await
             }
             Err(e) => {
@@ -88,7 +91,7 @@ impl MailboxPoller {
         }
     }
 
-    async fn write_web_browser_response<S: BrowserHost>(
+    pub(super) async fn write_action_response<S: MailboxHost>(
         &self,
         app: &S,
         path: &Path,

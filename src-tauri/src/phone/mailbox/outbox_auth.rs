@@ -695,6 +695,11 @@ impl MailboxPoller {
                 self.handle_web_browser(app, path, msg, is_app_outbox).await,
             ));
         }
+        if crate::phone::mailbox::question::is_question_action(msg.action.as_deref()) {
+            return Ok(std::ops::ControlFlow::Break(
+                self.handle_question(app, path, msg, is_app_outbox).await,
+            ));
+        }
 
         // (F-7) `purge-wg` dispatches pre-routing, after the anti-spoof block.
         // `msg.from` is anti-spoof-verified ONLY inside the `if !is_master` block
