@@ -54,7 +54,8 @@ function consumers(sheets: Sheet[], token: string): { site: string; fallback: st
       const args = body.slice(after, i - 1);
       const comma = args.indexOf(",");
       const line = body.slice(0, m.index).split("\n").length;
-      out.push({ site: `${path}:${line}`, fallback: comma === -1 ? null : norm(args.slice(comma + 1)) });
+      out.push({ site: `${path}:${line}`,
+        fallback: comma === -1 ? null : norm(args.slice(comma + 1)) });
     }
   }
   return out;
@@ -64,7 +65,8 @@ function mismatches(sheets: Sheet[], variablesCss: string, token: string): strin
   const expected = rootValue(variablesCss, token);
   return consumers(sheets, token)
     .filter((c) => c.fallback !== expected)
-    .map((c) => `${c.site} ${token} fallback=${c.fallback ?? "<none>"} root=${expected ?? "<undefined>"}`);
+    .map((c) =>
+      `${c.site} ${token} fallback=${c.fallback ?? "<none>"} root=${expected ?? "<undefined>"}`);
 }
 
 function declares(sheets: Sheet[], token: string): string[] {
@@ -117,6 +119,7 @@ describe("token fallback parity (phase C)", () => {
       "i.css:1 --zz-probe fallback=#ff0000 root=#00d4ff",
     ]);
     expect(mismatches(fixture.slice(0, 1), vars, "--zz-probe")).toEqual([]);
-    expect(declares([{ path: "d.css", text: ":root { --zz-probe: red; }" }], "--zz-probe")).toEqual(["d.css"]);
+    expect(declares([{ path: "d.css", text: ":root { --zz-probe: red; }" }], "--zz-probe"))
+      .toEqual(["d.css"]);
   });
 });
