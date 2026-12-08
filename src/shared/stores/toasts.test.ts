@@ -168,6 +168,27 @@ describe("toastStore", () => {
         "error-4",
       ]);
     });
+
+    it("(d) sticky warnings are protected: a transient info is the victim", () => {
+      for (let i = 0; i < 4; i++) toastStore.warning(`warning-${i}`);
+      toastStore.info("transient");
+      expect(toastStore.items).toHaveLength(4);
+      expect(toastStore.items.every((t) => t.kind === "warning")).toBe(true);
+    });
+  });
+
+  it("warning() pushes kind warning and returns an id", () => {
+    const id = toastStore.warning("careful");
+    expect(typeof id).toBe("number");
+    expect(toastStore.items[0]).toMatchObject({ id, kind: "warning", message: "careful" });
+  });
+
+  it("warning toasts are sticky by default", () => {
+    vi.useFakeTimers();
+    toastStore.warning("careful");
+    vi.advanceTimersByTime(60_000);
+    expect(toastStore.items).toHaveLength(1);
+    expect(toastStore.items[0]).toMatchObject({ kind: "warning", exiting: false });
   });
 });
 

@@ -128,6 +128,122 @@ function Set-Issue1577LogText {
     )
 }
 
+# Checks the adjacent-refusal child's exit code, stdout and exact stderr.
+function Add-Issue1577OutputErrors {
+    param(
+        $Errors,
+        [bool]$TimedOut,
+        $ExitCode,
+        [string]$Stdout,
+        [string]$Stderr,
+        [string]$Candidate
+    )
+
+    if ($timedOut) {
+        $errors.Add("copied release CLI timed out after 15 seconds") | Out-Null
+    }
+    if ($exitCode -ne 1) {
+        $errors.Add("expected exit code 1, got $exitCode") | Out-Null
+    }
+    $stdoutBytes = [System.Text.Encoding]::UTF8.GetByteCount($stdout)
+    if ($stdoutBytes -ne 0) {
+        $errors.Add("expected byte-empty stdout, got $stdoutBytes UTF-8 byte(s)") | Out-Null
+    }
+
+    $nativeReason = ([System.ComponentModel.Win32Exception]::new(183)).Message.Trim()
+    if (-not $nativeReason.EndsWith(".")) {
+        $nativeReason += "."
+    }
+    $osReason = "$nativeReason (os error 183)"
+    $expectedStderr = "AgentsCommander cannot start because configuration directory `"$candidate`" could not be safely selected: write probe could not create configuration directory `"$candidate`" after 1 attempt(s): $osReason. Set AGENTSCOMMANDER_CONFIG_DIR to a writable directory and restart.`n"
+    if ($stderr -cne $expectedStderr) {
+        $errors.Add("stderr did not match the exact adjacent-refusal startup message") | Out-Null
+    }
+    foreach ($forbidden in @("[log] file logging to", "[instance-gitignore]", "panicked at", "stack backtrace:", '"ok":', '"peers":')) {
+        if ($stderr.Contains($forbidden)) {
+            $errors.Add("stderr contained forbidden startup residue: $forbidden") | Out-Null
+        }
+    }
+}
+
+# Checks that no startup artifact or write-probe residue appeared under bin/cli-root.
+function Add-Issue1577ResidueErrors {
+    param(
+        $Errors,
+        [string]$BinDir,
+        [string]$CliRoot
+    )
+
+    $criticalNames = @("app.log", ".gitignore", "master-token.txt", "web-token.txt", "daemon.pid", "settings.json", "app-outbox-path.txt")
+    foreach ($criticalName in $criticalNames) {
+        if (@(Get-ChildItem -Force -Recurse -LiteralPath $binDir, $cliRoot -ErrorAction SilentlyContinue | Where-Object { $_.Name -ceq $criticalName }).Count -gt 0) {
+            $errors.Add("critical startup artifact appeared: $criticalName") | Out-Null
+        }
+    }
+    if (@(Get-ChildItem -Force -Recurse -LiteralPath $binDir, $cliRoot -ErrorAction SilentlyContinue | Where-Object { $_.Name -like ".agentscommander-write-probe-*.tmp" }).Count -gt 0) {
+        $errors.Add("write-probe residue appeared") | Out-Null
+    }
+}
+
+# Runs the copied CLI once and records exit code, output and timeout in $State.
+function Invoke-Issue1577Child {
+    param(
+        $Errors,
+        [hashtable]$State,
+        [string]$CopiedBinary,
+        [string]$Token,
+        [string]$CliRoot,
+        [string]$CommandPath,
+        [string]$StdoutPath,
+        [string]$StderrPath
+    )
+
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $CopiedBinary
+    $psi.Arguments = "list-peers-lean --token `"$Token`" --root `"$CliRoot`""
+    $psi.WorkingDirectory = $CliRoot
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.EnvironmentVariables.Remove("AGENTSCOMMANDER_CONFIG_DIR")
+    $psi.EnvironmentVariables.Remove("AGENTSCOMMANDER_TEST_CONFIG_DIR")
+    Set-Issue1577LogText -Path $CommandPath -Text "$CopiedBinary $($psi.Arguments)"
+
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $psi
+    if (-not $process.Start()) {
+        throw "Process.Start returned false for $CopiedBinary"
+    }
+    $State.process = $process
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+
+    if (-not $process.WaitForExit(15000)) {
+        $State.timedOut = $true
+        try { $process.Kill() } catch { $Errors.Add("timeout kill failed: $($_.Exception.Message)") | Out-Null }
+        if (-not $process.WaitForExit(5000)) {
+            $Errors.Add("timed-out child did not reap within 5 seconds: pid=$($process.Id)") | Out-Null
+        }
+    }
+
+    if ($process.HasExited) {
+        $State.exitCode = $process.ExitCode
+    }
+    if (-not $stdoutTask.Wait(5000)) {
+        $Errors.Add("stdout capture did not finish within 5 seconds") | Out-Null
+    } else {
+        $State.stdout = $stdoutTask.Result
+    }
+    if (-not $stderrTask.Wait(5000)) {
+        $Errors.Add("stderr capture did not finish within 5 seconds") | Out-Null
+    } else {
+        $State.stderr = $stderrTask.Result
+    }
+    Set-Issue1577LogText -Path $StdoutPath -Text $State.stdout
+    Set-Issue1577LogText -Path $StderrPath -Text $State.stderr
+}
+
 function Invoke-Issue1577AdjacentRefusalGate {
     param(
         [Parameter(Mandatory=$true)] [string]$BinaryPath,
@@ -176,76 +292,19 @@ function Invoke-Issue1577AdjacentRefusalGate {
         $before = Get-Issue1577TreeSnapshot -Roots $snapshotRoots
         Set-Issue1577LogText -Path $baselinePath -Text $before
 
-        $psi = [System.Diagnostics.ProcessStartInfo]::new()
-        $psi.FileName = $copiedBinary
-        $psi.Arguments = "list-peers-lean --token `"$Token`" --root `"$cliRoot`""
-        $psi.WorkingDirectory = $cliRoot
-        $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $psi.EnvironmentVariables.Remove("AGENTSCOMMANDER_CONFIG_DIR")
-        $psi.EnvironmentVariables.Remove("AGENTSCOMMANDER_TEST_CONFIG_DIR")
-        Set-Issue1577LogText -Path $commandPath -Text "$copiedBinary $($psi.Arguments)"
-
-        $process = [System.Diagnostics.Process]::new()
-        $process.StartInfo = $psi
-        if (-not $process.Start()) {
-            throw "Process.Start returned false for $copiedBinary"
-        }
-        $processStarted = $true
-        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
-        $stderrTask = $process.StandardError.ReadToEndAsync()
-
-        if (-not $process.WaitForExit(15000)) {
-            $timedOut = $true
-            try { $process.Kill() } catch { $errors.Add("timeout kill failed: $($_.Exception.Message)") | Out-Null }
-            if (-not $process.WaitForExit(5000)) {
-                $errors.Add("timed-out child did not reap within 5 seconds: pid=$($process.Id)") | Out-Null
-            }
+        $run = @{ exitCode = $null; stdout = ""; stderr = ""; timedOut = $false; process = $null }
+        try {
+            Invoke-Issue1577Child -Errors $errors -State $run -CopiedBinary $copiedBinary -Token $Token -CliRoot $cliRoot -CommandPath $commandPath -StdoutPath $stdoutPath -StderrPath $stderrPath
+        } finally {
+            $exitCode = $run.exitCode
+            $stdout = $run.stdout
+            $stderr = $run.stderr
+            $timedOut = $run.timedOut
+            $process = $run.process
+            $processStarted = $null -ne $run.process
         }
 
-        if ($process.HasExited) {
-            $exitCode = $process.ExitCode
-        }
-        if (-not $stdoutTask.Wait(5000)) {
-            $errors.Add("stdout capture did not finish within 5 seconds") | Out-Null
-        } else {
-            $stdout = $stdoutTask.Result
-        }
-        if (-not $stderrTask.Wait(5000)) {
-            $errors.Add("stderr capture did not finish within 5 seconds") | Out-Null
-        } else {
-            $stderr = $stderrTask.Result
-        }
-        Set-Issue1577LogText -Path $stdoutPath -Text $stdout
-        Set-Issue1577LogText -Path $stderrPath -Text $stderr
-
-        if ($timedOut) {
-            $errors.Add("copied release CLI timed out after 15 seconds") | Out-Null
-        }
-        if ($exitCode -ne 1) {
-            $errors.Add("expected exit code 1, got $exitCode") | Out-Null
-        }
-        $stdoutBytes = [System.Text.Encoding]::UTF8.GetByteCount($stdout)
-        if ($stdoutBytes -ne 0) {
-            $errors.Add("expected byte-empty stdout, got $stdoutBytes UTF-8 byte(s)") | Out-Null
-        }
-
-        $nativeReason = ([System.ComponentModel.Win32Exception]::new(183)).Message.Trim()
-        if (-not $nativeReason.EndsWith(".")) {
-            $nativeReason += "."
-        }
-        $osReason = "$nativeReason (os error 183)"
-        $expectedStderr = "AgentsCommander cannot start because configuration directory `"$candidate`" could not be safely selected: write probe could not create configuration directory `"$candidate`" after 1 attempt(s): $osReason. Set AGENTSCOMMANDER_CONFIG_DIR to a writable directory and restart.`n"
-        if ($stderr -cne $expectedStderr) {
-            $errors.Add("stderr did not match the exact adjacent-refusal startup message") | Out-Null
-        }
-        foreach ($forbidden in @("[log] file logging to", "[instance-gitignore]", "panicked at", "stack backtrace:", '"ok":', '"peers":')) {
-            if ($stderr.Contains($forbidden)) {
-                $errors.Add("stderr contained forbidden startup residue: $forbidden") | Out-Null
-            }
-        }
+        Add-Issue1577OutputErrors -Errors $errors -TimedOut $timedOut -ExitCode $exitCode -Stdout $stdout -Stderr $stderr -Candidate $candidate
 
         $after = Get-Issue1577TreeSnapshot -Roots $snapshotRoots
         Set-Issue1577LogText -Path $afterPath -Text $after
@@ -255,15 +314,7 @@ function Invoke-Issue1577AdjacentRefusalGate {
         if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
             $errors.Add("candidate file changed type or disappeared: $candidate") | Out-Null
         }
-        $criticalNames = @("app.log", ".gitignore", "master-token.txt", "web-token.txt", "daemon.pid", "settings.json", "app-outbox-path.txt")
-        foreach ($criticalName in $criticalNames) {
-            if (@(Get-ChildItem -Force -Recurse -LiteralPath $binDir, $cliRoot -ErrorAction SilentlyContinue | Where-Object { $_.Name -ceq $criticalName }).Count -gt 0) {
-                $errors.Add("critical startup artifact appeared: $criticalName") | Out-Null
-            }
-        }
-        if (@(Get-ChildItem -Force -Recurse -LiteralPath $binDir, $cliRoot -ErrorAction SilentlyContinue | Where-Object { $_.Name -like ".agentscommander-write-probe-*.tmp" }).Count -gt 0) {
-            $errors.Add("write-probe residue appeared") | Out-Null
-        }
+        Add-Issue1577ResidueErrors -Errors $errors -BinDir $binDir -CliRoot $cliRoot
     } catch {
         $errors.Add($_.Exception.ToString()) | Out-Null
     } finally {

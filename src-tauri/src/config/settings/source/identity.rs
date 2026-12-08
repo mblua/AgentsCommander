@@ -17,6 +17,7 @@ use serde::Serialize;
 use serde_json::Map;
 use serde_json::Value;
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::collections::HashSet;
 
 pub(crate) fn identity_preimage(parts: impl IntoIterator<Item = impl AsRef<str>>) -> String {
@@ -210,7 +211,7 @@ pub enum IdentityValidationCode {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, thiserror::Error)]
-#[error("{code:?}: existing Coding Agent '{existing_name}'")]
+#[error("{}", self.message())]
 #[serde(rename_all = "camelCase")]
 pub struct IdentityValidationError {
     pub code: IdentityValidationCode,
@@ -218,6 +219,78 @@ pub struct IdentityValidationError {
     pub entry_hint: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub requested_profile: Option<String>,
+}
+
+impl IdentityValidationError {
+    fn message(&self) -> String {
+        let name = &self.existing_name;
+        match self.code {
+            IdentityValidationCode::DuplicateConfigurationIdentity => format!(
+                "DuplicateConfigurationIdentity: Coding Agent '{name}' has the same command and \
+                 envs (ignoring order, case and spaces), so both would share the same profiles. \
+                 Change the command or the envs."
+            ),
+            code => format!("{code:?}: existing Coding Agent '{name}'"),
+        }
+    }
+}
+
+/// Refuse rows that join a configuration identity; pre-existing duplicates stay allowed.
+pub(crate) fn validate_configuration_identity_delta(
+    before: &[AgentConfig],
+    after: &[AgentConfig],
+) -> Result<(), String> {
+    let kept: HashSet<(String, String)> = before
+        .iter()
+        .map(|agent| (agent.id.clone(), hash_of(agent)))
+        .collect();
+    let mut groups: Vec<(String, Vec<&AgentConfig>)> = Vec::new();
+    for agent in after {
+        let digest = hash_of(agent);
+        match groups.iter_mut().find(|(key, _)| *key == digest) {
+            Some((_, rows)) => rows.push(agent),
+            None => groups.push((digest, vec![agent])),
+        }
+    }
+    for (digest, group) in groups.iter().filter(|(_, rows)| rows.len() > 1) {
+        let Some(entry) = group
+            .iter()
+            .rev()
+            .find(|agent| !kept.contains(&(agent.id.clone(), digest.clone())))
+        else {
+            continue;
+        };
+        let existing = incumbent_label(group, &kept).unwrap_or_else(|| group[0].label.clone());
+        let named = group
+            .iter()
+            .find(|agent| kept.contains(&(agent.id.clone(), digest.clone())))
+            .unwrap_or(&group[0]);
+        let same = configuration_identity_preimage(&entry.command, &entry.envs)
+            == configuration_identity_preimage(&named.command, &named.envs);
+        return Err(IdentityValidationError {
+            code: if same {
+                IdentityValidationCode::DuplicateConfigurationIdentity
+            } else {
+                IdentityValidationCode::IdentityHashCollision
+            },
+            existing_name: existing,
+            entry_hint: entry.id.clone(),
+            requested_profile: None,
+        }
+        .to_string());
+    }
+    Ok(())
+}
+
+fn incumbent_label(group: &[&AgentConfig], kept: &HashSet<(String, String)>) -> Option<String> {
+    group
+        .iter()
+        .find(|agent| kept.contains(&(agent.id.clone(), hash_of(agent))))
+        .map(|agent| agent.label.clone())
+}
+
+fn hash_of(agent: &AgentConfig) -> String {
+    configuration_identity(&agent.command, &agent.envs)
 }
 
 /// Validate one physical source at a time; this never compares other sources.
@@ -424,6 +497,44 @@ pub(crate) fn collect_profile_identity_violations(
     }
 }
 
+/// Plain text for the Settings UI. Only a new duplicate profile gets it; other codes
+/// keep the technical text. Letters come from every pair with the same group and preimage.
+pub(crate) fn identity_violation_message(
+    signature: &PhysicalIdentityViolation,
+    error: &IdentityValidationError,
+    violations: &BTreeMap<PhysicalIdentityViolation, (usize, IdentityValidationError)>,
+) -> String {
+    let PhysicalIdentityViolation::Profile([(group, _, preimage), _]) = signature else {
+        return error.to_string();
+    };
+    if error.code != IdentityValidationCode::DuplicateProfileIdentity {
+        return error.to_string();
+    }
+    let letters: BTreeSet<&str> = violations
+        .keys()
+        .filter_map(|key| match key {
+            PhysicalIdentityViolation::Profile(pair) => Some(pair),
+            PhysicalIdentityViolation::Configuration(_) => None,
+        })
+        .flatten()
+        .filter(|(other_group, _, other_preimage)| {
+            other_group == group && other_preimage == preimage
+        })
+        .map(|(_, letter, _)| letter.as_str())
+        .collect();
+    let letters: Vec<&str> = letters.into_iter().collect();
+    let listed = match letters.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => letters.join(", "),
+    };
+    format!(
+        "Coding agent '{}' has identical profiles {listed}. Each profile needs different \
+         additional arguments or environment variables: change them, or remove the extra \
+         profiles.",
+        error.existing_name
+    )
+}
+
 #[allow(
     clippy::unwrap_used,
     reason = "both projections always build a JSON object"
@@ -454,10 +565,11 @@ pub(crate) fn validate_physical_identity_delta(
         configurations_editable,
         profiles_editable,
     )?;
-    for (signature, (count, mut error)) in new {
-        if count > old.get(&signature).map_or(0, |(count, _)| *count) {
+    for (signature, (count, error)) in &new {
+        if *count > old.get(signature).map_or(0, |(count, _)| *count) {
+            let mut error = error.clone();
             // A prepended new row must still name an incumbent from BEFORE.
-            if let PhysicalIdentityViolation::Configuration(pair) = &signature {
+            if let PhysicalIdentityViolation::Configuration(pair) = signature {
                 let incumbent = before
                     .get("agents")
                     .and_then(Value::as_array)
@@ -474,7 +586,7 @@ pub(crate) fn validate_physical_identity_delta(
                     error.existing_name = incumbent.label;
                 }
             }
-            return Err(error.to_string());
+            return Err(identity_violation_message(signature, &error, &new));
         }
     }
     Ok(())

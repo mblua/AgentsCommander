@@ -114,6 +114,11 @@ pub(crate) fn sender_for_root(root: &str, root_is_root_agent: bool) -> String {
     }
 }
 
+/// Sender name for a caller that uses its own session token.
+pub(crate) fn session_sender_for_root(root: &str) -> String {
+    sender_for_root(root, crate::config::root_agent::is_root_agent_path(root))
+}
+
 fn root_agent_target_allowed(target: &str, project_paths: &[String]) -> bool {
     crate::config::teams::verified_wg_coordinator_target(target, project_paths).is_some()
 }

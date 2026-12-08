@@ -337,3 +337,270 @@ fn issue_3349_team_discovery_preserves_filter_and_read_fallbacks() {
     discover_teams_in_project_filtered(&project, &mut excluded, |path| path != valid.as_path());
     assert!(excluded.is_empty());
 }
+
+const CLOSE_TARGET: &str = "proj-a:wg-1-dev-team/dev-rust";
+const CLOSE_LEAD: &str = "proj-a:wg-1-dev-team/tech-lead";
+const CLOSE_ROOT_RULE: &str =
+    "authorization denied: the Root Agent can close only room agents in registered projects";
+const CLOSE_ORCHESTRATOR_RULE: &str = concat!(
+    "authorization denied: only an orchestrator can close subagents ",
+    "of its own team in its own room",
+);
+
+/// Writes `_team_<team>` in `project/.ac` with origin folders for every agent.
+fn write_close_team(project: &Path, team: &str, agents: &[&str], coordinator: &str) {
+    let ac = project.join(".ac");
+    let refs: Vec<String> = agents
+        .iter()
+        .map(|a| format!("\"../_agent_{a}\""))
+        .collect();
+    for agent in agents.iter().chain([&coordinator]) {
+        std::fs::create_dir_all(ac.join(format!("_agent_{agent}"))).unwrap();
+    }
+    std::fs::create_dir_all(ac.join(format!("_team_{team}"))).unwrap();
+    std::fs::write(
+        ac.join(format!("_team_{team}/config.json")),
+        format!(
+            r#"{{"agents":[{}],"coordinator":"../_agent_{coordinator}"}}"#,
+            refs.join(",")
+        ),
+    )
+    .unwrap();
+}
+
+fn close_path(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn close_ambiguous(project: &str) -> String {
+    format!(
+        "close-session rejected: project name '{project}' is ambiguous because more than one \
+         known project uses it; no session was closed"
+    )
+}
+
+fn close_unlocatable(cwd: &str, project: &str) -> String {
+    format!(
+        "close-session rejected: cannot find the project of the listed session at '{cwd}', \
+         which counts for project name '{project}'; no session was closed"
+    )
+}
+
+#[test]
+fn close_session_authority_matrix() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(temp.path()).unwrap();
+    let registered = root.join("registered");
+    let proj_a = registered.join("proj-a");
+    write_close_team(&proj_a, "dev-team", &["dev-rust", "dev-ts"], "tech-lead");
+    write_close_team(&proj_a, "other", &["worker"], "worker");
+    for room in ["wg-1-dev-team", "room-1-dev-team", "wg-2-dev-team"] {
+        std::fs::create_dir_all(proj_a.join(".ac").join(room)).unwrap();
+    }
+    write_close_team(
+        &registered.join("proj-b"),
+        "dev-team",
+        &["dev-rust"],
+        "tech-lead",
+    );
+    write_close_team(
+        &root.join("unlisted/proj-u"),
+        "dev-team",
+        &["dev-rust"],
+        "tech-lead",
+    );
+    let paths = vec![close_path(&registered)];
+    let root_sender = crate::config::root_agent::ROOT_AGENT_SENDER;
+    let root_name = agent_fqn_from_path(&crate::config::root_agent::root_agent_dir().unwrap());
+    let check = |sender: &str, target: &str| authorize_close_session(sender, target, &paths, &[]);
+
+    assert_eq!(check(root_sender, CLOSE_TARGET), Ok(()));
+    assert_eq!(check(root_sender, CLOSE_LEAD), Ok(()));
+    assert_eq!(check(CLOSE_LEAD, CLOSE_TARGET), Ok(()));
+    for target in [
+        root_sender,
+        root_name.as_str(),
+        "agentscommander://temp-room/tr01",
+        "proj-a/dev-rust",
+        "dev-rust",
+    ] {
+        assert_eq!(
+            check(root_sender, target),
+            Err(CLOSE_ROOT_RULE.into()),
+            "{target}"
+        );
+    }
+    let denied = [
+        (CLOSE_LEAD, "proj-a:room-1-dev-team/dev-rust"),
+        (
+            "proj-u:wg-1-dev-team/tech-lead",
+            "proj-u:wg-1-dev-team/dev-rust",
+        ),
+        ("proj-a/tech-lead", CLOSE_TARGET),
+        (CLOSE_LEAD, "proj-a:wg-2-dev-team/dev-rust"),
+        (CLOSE_LEAD, "proj-a:wg-2-dev-team/tech-lead"),
+        (CLOSE_LEAD, CLOSE_LEAD),
+        (CLOSE_LEAD, "proj-a:wg-1-other/worker"),
+        (CLOSE_LEAD, "proj-b:wg-1-dev-team/dev-rust"),
+        (CLOSE_LEAD, "proj-a:wg-1-dev-team/outsider"),
+        (CLOSE_LEAD, root_sender),
+        (CLOSE_LEAD, root_name.as_str()),
+        (CLOSE_TARGET, "proj-a:wg-1-dev-team/dev-ts"),
+        (CLOSE_TARGET, CLOSE_LEAD),
+    ];
+    for (sender, target) in denied {
+        assert_eq!(
+            check(sender, target),
+            Err(CLOSE_ORCHESTRATOR_RULE.into()),
+            "{sender} -> {target}"
+        );
+    }
+
+    #[cfg(unix)]
+    {
+        // A registered folder whose name holds ':' carries its own team. Teams come only from
+        // the target's project directory, so that team grants nothing in `proj-a`.
+        let colon = registered.join("proj-a:wg-1-dev-team");
+        write_close_team(&colon, "colon", &["dev-ts"], "dev-rust");
+        let colon_paths = vec![close_path(&registered), close_path(&colon)];
+        assert_eq!(
+            authorize_close_session(
+                CLOSE_TARGET,
+                "proj-a:wg-1-dev-team/dev-ts",
+                &colon_paths,
+                &[]
+            ),
+            Err(CLOSE_ORCHESTRATOR_RULE.into())
+        );
+    }
+}
+
+/// Builds one fresh project-name case: `a/proj-a` holds the target replica. `setup` returns
+/// the registered list and the listed session working directories.
+fn close_name_case(setup: impl FnOnce(&Path) -> (Vec<String>, Vec<String>)) -> Result<(), String> {
+    let temp = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(temp.path()).unwrap();
+    let replica = root.join("a/proj-a/.ac/wg-1-dev-team/__agent_dev-rust");
+    std::fs::create_dir_all(&replica).unwrap();
+    let (paths, cwds) = setup(&root);
+    let sender = crate::config::root_agent::ROOT_AGENT_SENDER;
+    authorize_close_session(sender, CLOSE_TARGET, &paths, &cwds)
+}
+
+fn close_project(root: &Path, relative: &str) -> String {
+    let dir = root.join(relative);
+    std::fs::create_dir_all(dir.join(".ac")).unwrap();
+    close_path(&dir)
+}
+
+fn close_session_cwd(root: &Path, project: &str, create: bool) -> String {
+    let cwd = root
+        .join(project)
+        .join(".ac/wg-1-dev-team/__agent_dev-rust");
+    if create {
+        std::fs::create_dir_all(&cwd).unwrap();
+    }
+    close_path(&cwd)
+}
+
+#[test]
+fn close_session_authority_project_names() {
+    let a = |root: &Path| close_path(&root.join("a/proj-a"));
+    let allowed = close_name_case(|root| (vec![a(root)], vec![]));
+    assert_eq!(allowed, Ok(()), "only a/proj-a");
+    let parent = close_name_case(|root| (vec![a(root), close_path(&root.join("a"))], vec![]));
+    assert_eq!(parent, Ok(()), "a/proj-a and its parent");
+    let missing =
+        close_name_case(|root| (vec![a(root), close_path(&root.join("m/proj-a"))], vec![]));
+    assert_eq!(missing, Ok(()), "registered folder that does not exist");
+    let case = close_name_case(|root| {
+        close_project(root, "c/Proj-A");
+        (vec![a(root), close_path(&root.join("c"))], vec![])
+    });
+    assert_eq!(case, Ok(()), "Proj-A differs from proj-a");
+    let linked = close_name_case(|root| {
+        std::fs::create_dir_all(root.join("b")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("a/proj-a"), root.join("b/proj-a")).unwrap();
+        #[cfg(windows)]
+        create_test_junction(&root.join("b/proj-a"), &root.join("a/proj-a"));
+        (vec![a(root), close_path(&root.join("b"))], vec![])
+    });
+    assert_eq!(linked, Ok(()), "a link to the same project counts once");
+    #[cfg(unix)]
+    {
+        let old = close_name_case(|root| {
+            (
+                vec![a(root)],
+                vec![close_session_cwd(root, "x/proj-a:old", true)],
+            )
+        });
+        assert_eq!(
+            old,
+            Ok(()),
+            "a session in project proj-a:old does not count"
+        );
+    }
+
+    let two = close_name_case(|root| (vec![a(root), close_project(root, "c/proj-a")], vec![]));
+    assert_eq!(
+        two,
+        Err(close_ambiguous("proj-a")),
+        "second registered proj-a"
+    );
+    let child = close_name_case(|root| {
+        close_project(root, "c/proj-a");
+        (vec![a(root), close_path(&root.join("c"))], vec![])
+    });
+    assert_eq!(
+        child,
+        Err(close_ambiguous("proj-a")),
+        "second proj-a as a child"
+    );
+    let listed = close_name_case(|root| {
+        (
+            vec![a(root)],
+            vec![close_session_cwd(root, "d/proj-a", true)],
+        )
+    });
+    assert_eq!(
+        listed,
+        Err(close_ambiguous("proj-a")),
+        "second proj-a known from a session"
+    );
+    let both = close_name_case(|root| {
+        let gone = close_session_cwd(root, "gone/proj-a", false);
+        (vec![a(root), close_project(root, "c/proj-a")], vec![gone])
+    });
+    assert_eq!(
+        both,
+        Err(close_ambiguous("proj-a")),
+        "ambiguity wins over the session error"
+    );
+
+    let mut gone_cwd = String::new();
+    let gone = close_name_case(|root| {
+        gone_cwd = close_session_cwd(root, "gone/proj-a", false);
+        (vec![a(root)], vec![gone_cwd.clone()])
+    });
+    assert_eq!(
+        gone,
+        Err(close_unlocatable(&gone_cwd, "proj-a")),
+        "gone session folder"
+    );
+    #[cfg(unix)]
+    {
+        let mut plain_cwd = String::new();
+        let plain = close_name_case(|root| {
+            let cwd = root.join("f/proj-a:wg-1-dev-team/dev-rust");
+            std::fs::create_dir_all(&cwd).unwrap();
+            plain_cwd = close_path(&cwd);
+            (vec![a(root)], vec![plain_cwd.clone()])
+        });
+        assert_eq!(
+            plain,
+            Err(close_unlocatable(&plain_cwd, "proj-a")),
+            "named like the target"
+        );
+    }
+}

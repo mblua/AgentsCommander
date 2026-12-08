@@ -1,22 +1,6 @@
+use cli_test_fixture::{self as cli_binary, spawn_lock, Fixture as Tmp};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard, PoisonError};
-
-/// Excludes one test's open write descriptor on a freshly copied binary from
-/// overlapping another test's fork/exec.
-///
-/// These tests run in parallel and each copies the binary into its own temp dir
-/// before exec'ing it. `Command::spawn` forks, and the child inherits the write
-/// descriptor another thread still holds on *its* copy; exec'ing a binary that
-/// any process holds open for writing fails with `ETXTBSY`. Covering both the
-/// copy and the spawn closes that window. The lock is released before output is
-/// collected, so the binary runs themselves still overlap.
-static SPAWN_LOCK: Mutex<()> = Mutex::new(());
-
-fn spawn_lock() -> MutexGuard<'static, ()> {
-    // A test that panics elsewhere must not disable the guard for the rest.
-    SPAWN_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 fn command_for_binary(bin: &Path) -> Command {
     let mut command = Command::new(bin);
@@ -30,43 +14,6 @@ fn command_for_binary(bin: &Path) -> Command {
 fn config_dir_for_bin(bin: &Path) -> PathBuf {
     let stem = bin.file_stem().expect("bin stem").to_string_lossy();
     bin.parent().expect("bin parent").join(format!(".{stem}"))
-}
-
-struct Tmp(PathBuf);
-
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-impl Tmp {
-    fn new(prefix: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "ac-{}-{}-{}",
-            prefix,
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos())
-        ));
-        std::fs::create_dir_all(&path).expect("create tmp dir");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-fn copy_binary_as(tmp: &Path, name: &str) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let dst = tmp.join(name);
-    {
-        let _guard = spawn_lock();
-        std::fs::copy(src, &dst).expect("copy binary");
-    }
-    dst
 }
 
 fn run(bin: &Path, args: &[&str]) -> (Option<i32>, String, String) {
@@ -187,4 +134,9 @@ fn window_maximized_alone_counts_as_testable_only_input() {
     let (code, stdout, stderr) = run(&bin, &["--app", "--window-maximized"]);
     assert_eq!(code, Some(1), "stdout: {stdout}\nstderr: {stderr}");
     assert!(stderr.contains("test_placement_requires_testeable_binary"));
+}
+
+fn copy_binary_as(tmp: &Path, name: &str) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    cli_binary::place_binary(src, tmp, name)
 }

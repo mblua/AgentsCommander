@@ -341,7 +341,7 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - petgraph 0.8.3 — MIT OR Apache-2.0 — texts: T4, T93
 - phf 0.13.1 — MIT — texts: T273
 - phf_shared 0.13.1 — MIT — texts: T273
-- pin-project-lite 0.2.17 — Apache-2.0 OR MIT — texts: T16, T3
+- pin-project-lite 0.2.19 — Apache-2.0 OR MIT — texts: T16, T3
 - piper 0.2.5 — MIT OR Apache-2.0 — texts: T4, T3
 - pipewire 0.9.2 — MIT — texts: T179
 - pipewire-sys 0.9.2 — MIT — texts: T179
@@ -402,7 +402,7 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - serde 1.0.229 — MIT OR Apache-2.0 — texts: T15, T3
 - serde-untagged 0.1.9 — MIT OR Apache-2.0 — texts: T15, T3
 - serde_core 1.0.229 — MIT OR Apache-2.0 — texts: T15, T3
-- serde_json 1.0.154 — MIT OR Apache-2.0 — texts: T15, T3
+- serde_json 1.0.157 — MIT OR Apache-2.0 — texts: T15, T3
 - serde_norway 0.9.42 — MIT OR Apache-2.0 — texts: T15, T3
 - serde_path_to_error 0.1.20 — MIT OR Apache-2.0 — texts: T15, T3
 - serde_spanned 0.6.9 — MIT OR Apache-2.0 — texts: T13, T14
@@ -628,7 +628,7 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - dagre-d3-es 7.0.14 — MIT — texts: T442
 - dayjs 1.11.23 — MIT — texts: T443
 - delaunator 5.1.0 — ISC — texts: T444
-- dompurify 3.4.18 — (MPL-2.0 OR Apache-2.0) — texts: T94, T69
+- dompurify 3.5.1 — (MPL-2.0 OR Apache-2.0) — texts: T94, T69
 - entities 4.5.0 — BSD-2-Clause — texts: T445
 - es-toolkit 1.53.2 — MIT — texts: T446, T447
 - fastdom 1.0.12 — MIT — texts: T448

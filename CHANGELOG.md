@@ -6,6 +6,72 @@ This file follows a lightweight [Keep a Changelog](https://keepachangelog.com/en
 
 ## Unreleased
 
+## 0.50.0
+
+### Added
+
+- Home has a **Tutorials** section. **Build a team: personal assistant, accountant and social media expert** walks you through creating a project, three agents, a team and a room with the real controls. **Build the same team with one message to the Root Agent** gives you one message to copy to the Root Agent, which then creates them; the app never writes into a session. (#5228, #5270, #5287, #5289)
+- **Language (Preview)** in Settings > General > Appearance and in the Welcome dialog chooses English or Spanish. The choice applies at once, only to this app or browser, and is kept after a restart. During Preview only the terminal status bar and the Welcome dialog are translated. (#5329, #5337)
+- The project menu ("Project: <name>") has **Open Project Folder**, above Archive Project. (#5333, #5334)
+- An agent without a session offers **Unleash** in its menu: it opens the Coding Agent screen and starts the agent unleashed. An agent that is already unleashed offers **Leash**, which clears the flag without starting anything. (#5328, #5332)
+- On Linux and macOS, SIGTERM, SIGHUP and SIGINT are logged (`[signal] received ...`) and the app shuts down cleanly, so sessions are saved. If shutdown hangs for 60 s, the app exits. (#5275, #5276)
+- On Linux, when stderr would go nowhere (desktop launcher or background start), it is kept in `<config-dir>/stderr.log`, with the previous run in `stderr.prev.log`. Attach both to Linux crash reports. (#5279, #5284)
+- Published blocking-menu patterns pause Claude's "Quick safety check" and Grok's "Do you trust the contents of this directory?" folder-trust prompts. Installed apps download them. (#5283, #5285)
+
+### Changed
+
+- `close-session` is available to the Root Agent, which can close any room subagent or orchestrator, and to orchestrators, which can close only subagents of their own team and room. Nothing is closed when the target's project name is ambiguous. (#5335, #5345)
+- New installs default `roomNumberMask` to `"##"`, so new rooms are named `room-01-<team>`. Saved values and existing rooms are unchanged. (#5338, #5340)
+- Two Coding Agents can no longer have the same command and environment variables. Existing duplicates still load and work, and Settings > Coding Agents shows a warning on both rows. (#5288, #5291)
+- On Linux and Windows, each instance keeps its WebView data (localStorage, cache, cookies) in `<config-dir>/webview-data/`, so a room test build or another build cannot read or delete the installed app's IPC black-box record. macOS is unchanged. (#5279, #5284)
+
+### Fixed
+
+- In **Context by agent**, the Team, Coding agent, Model at launch and Effort at launch filters keep every option while a filter is active. (#5272, #5277)
+- Saving a coding agent whose profiles are identical shows a plain message instead of `DuplicateProfileIdentity`. (#5280, #5290)
+- CLI commands no longer panic when writing to stdout fails: a closed pipe exits 0 silently; other errors print `failed printing to stdout: <error>` and exit 1. AutoClose logs a warning and skips a tick instead of panicking when its state is missing. (#5206, #5238, #5248)
+
+### Security
+
+- `dompurify` 3.5.1 fixes GHSA-hrxw-jjj6-2g2j, a bypass of its `SAFE_FOR_TEMPLATES` option. AgentsCommander does not use that option. (#5351, #5352)
+
+### Notes
+
+- Spanish, Brazilian Portuguese and Simplified Chinese READMEs, and a guide recommending Codex Scrollback mode. (#5294, #5301, #5223, #5226)
+- Dependency updates: the yanked `pin-project-lite` 0.2.17 moves to 0.2.19, and development tooling clears npm audit advisories (`cross-spawn` 7.1.2, `minimatch` 11.0.10). (#5343, #5346, #5341, #5342)
+- About 20 behavior-preserving refactor, test and CI PRs: Sonar findings, cognitive-complexity and long-function splits, sidebar accessibility roles and labels, `data-ac-testid` hooks for New Agent and New Team, logical-clock and child-process tests, and release steps loaded from pinned scripts. (#5172, #5271, #5295, #5296, #3960, #5239, #5174, #5245, #5265, #5266)
+## 0.49.0
+
+### Added
+
+- Settings > Coding Agents has **Export** and **Import** buttons. Export saves every coding agent and its A/B/C profiles to `ac-coding-agents-exports_YYYYMMDD_HHMMSS.json`; when the file contains environment variable values, a red sticky warning says so. Import adds the file's agents with new IDs (a duplicated label gets ` (N)`) to the tab draft, kept only when you press Save; an invalid file changes nothing. (#5071, #5129, #5130, #5131)
+- On Linux, when sound alerts cannot play because the GStreamer element `autoaudiosink` (gst-plugins-good) is missing, the sidebar sound icon shows a warning badge; pressing it shows the install command for Arch, Debian/Ubuntu and Fedora. (#4843, #4853)
+- Settings > General > System > Logging has **Record IPC black box (renderer freeze diagnostics)** (`ipcBlackBoxEnabled`, off by default). A change applies after a restart. (#1707, #5166)
+- Hovering the **Preflight command** box lists `%AC_REPLICA_ROOT%`, `%AC_WORKSPACE_ROOT%` and `%AC_MATRIX_ROOT%`, what each resolves to, and that other `%VAR%` markers block launch and `$VAR` is not expanded. (#5139, #5143)
+
+### Changed
+
+- A confirmed screenshot now copies the PNG image to the clipboard. The new setting **Paste image path instead of image** (`screenshotCopyPath`, off by default) keeps the old behavior of copying the file path. The PNG is always saved, and the toast reads `Screenshot saved: <path>`. (#5178, #5199)
+- Session warning toasts name the agent and offer **See terminal** when its session is live. (#5146, #5150)
+- `engines.node` is `>=22` for development and CI. (#4896, #4897)
+
+### Fixed
+
+- Quitting the app no longer hangs forever on the final session save. (#4929, #4934)
+- The team idle clock ignores PTY resize repaints and the first repaint after a restore, so they no longer count as activity. (#2158, #4957)
+- In the Open Agent dialog, choosing a repository now opens the agent picker. (#5103, #5213)
+- Closing a session can recover a stuck response-close, but only when all close work is proven idle. (#3317, #4854)
+- CLI outbox messages are written atomically, so a reader never sees a half-written message. (#5081, #5082)
+- Select dropdowns are readable on Linux (WebKitGTK), and the Context History select has enough contrast in the light theme. (#5140, #5200)
+- Sidebar, main window and resource monitor controls use native elements and correct roles for screen readers. (#4924, #4962, #5001, #4945, #5183, #5061, #5220)
+
+### Security
+
+- Rust dependency updates for RUSTSEC-2026-0592 (`url` 2.5.9) and RUSTSEC-2026-0594 (`cookie` 0.18.3). (#4863, #4864, #4987, #4988)
+
+### Notes
+
+- About 160 behavior-preserving refactor, test, documentation and CI PRs: issue references removed from code comments and test titles, module docs for every Rust file, reasons for every lint `allow`, `unwrap`/`expect` lints in production code, module-cycle cuts, Sonar findings, less PTY output copying, smaller `tokio` and `reqwest` feature sets, and fewer flaky tests. (#4860, #4868, #4878, #4900, #4949, #4965, #4981, #5181, #5182, #5188, #5198)
 ## 0.48.0
 
 ### Added

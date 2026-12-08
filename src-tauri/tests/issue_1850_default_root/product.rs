@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -26,25 +25,15 @@ pub(crate) fn copy_product_binary(bin_dir: &Path) -> Result<PathBuf, String> {
         "agentscommander"
     };
     let source = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let destination = bin_dir.join(name);
-    {
-        let _guard = spawn_lock();
-        fs::copy(source, &destination).map_err(|error| {
-            format!(
-                "copy {} -> {} failed: {error}",
-                source.display(),
-                destination.display()
-            )
-        })?;
-    }
+    let destination = cli_test_fixture::place_binary(source, bin_dir, name);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mut permissions = fs::metadata(&destination)
+        let mut permissions = std::fs::metadata(&destination)
             .map_err(|error| format!("copied binary metadata failed: {error}"))?
             .permissions();
         permissions.set_mode(permissions.mode() | 0o111);
-        fs::set_permissions(&destination, permissions)
+        std::fs::set_permissions(&destination, permissions)
             .map_err(|error| format!("set executable mode failed: {error}"))?;
     }
     Ok(destination)

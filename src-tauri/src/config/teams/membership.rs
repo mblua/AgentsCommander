@@ -313,9 +313,9 @@ pub(super) fn is_coordinator(agent_name: &str, team: &DiscoveredTeam) -> bool {
             return true;
         }
         // WG-aware: if agent is a WG replica of this team's coordinator, match by suffix.
-        // Cross-WG authority within the same team is allowed (wg-2/tech-lead can manage
-        // agents in teams originally defined with wg-1/tech-lead as coordinator). Cross-
-        // project authority is NOT allowed — the project guard below enforces this.
+        // This recognizes the team's orchestrator in any room; callers such as
+        // `authorize_close_session` apply any room limit. Cross-project matches are NOT
+        // allowed — the project guard below enforces this.
         if let Some(wg_team) = extract_wg_team(agent_name) {
             let (agent_project, _) = split_project_prefix(agent_name);
             let Some(agent_project) = agent_project else {
@@ -398,11 +398,44 @@ pub(super) fn is_coordinator(agent_name: &str, team: &DiscoveredTeam) -> bool {
     false
 }
 
-/// Check if sender is a coordinator of any team that contains target as a member.
-pub fn is_coordinator_of(sender: &str, target: &str, teams: &[DiscoveredTeam]) -> bool {
-    teams
-        .iter()
-        .any(|team| is_coordinator(sender, team) && is_in_team(target, team))
+const ROOT_CLOSE_RULE: &str =
+    "authorization denied: the Root Agent can close only room agents in registered projects";
+const ORCHESTRATOR_CLOSE_RULE: &str = concat!(
+    "authorization denied: only an orchestrator can close subagents ",
+    "of its own team in its own room",
+);
+
+/// Role rule for close-session. `teams` must come only from the target's project directory.
+pub(super) fn check_close_session_role(
+    sender: &str,
+    target: &str,
+    teams: &[DiscoveredTeam],
+) -> Result<(), &'static str> {
+    let (target_project, target_local) = split_project_prefix(target);
+    let is_room_target = target_project.is_some() && is_valid_wg_local_shape(target_local);
+    if sender == crate::config::root_agent::ROOT_AGENT_SENDER {
+        return if is_room_target {
+            Ok(())
+        } else {
+            Err(ROOT_CLOSE_RULE)
+        };
+    }
+    let (sender_project, sender_local) = split_project_prefix(sender);
+    let same_room = is_room_target
+        && sender_project == target_project
+        && is_valid_wg_local_shape(sender_local)
+        && sender_local.split('/').next() == target_local.split('/').next();
+    let allowed = same_room
+        && teams.iter().any(|team| {
+            is_coordinator(sender, team)
+                && is_in_team(target, team)
+                && !is_coordinator(target, team)
+        });
+    if allowed {
+        Ok(())
+    } else {
+        Err(ORCHESTRATOR_CLOSE_RULE)
+    }
 }
 
 /// Check if an agent is a coordinator of ANY discovered team.

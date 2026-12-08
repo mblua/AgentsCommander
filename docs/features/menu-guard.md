@@ -228,7 +228,7 @@ See [Settings reference](../reference/settings.md#menu-guard) for the full `Bloc
 
 **"The pattern matches text I can see on one line, but nothing fires."** The line is wrapping across the top edge of the screen. A wrapped logical row that starts at physical row 0 is skipped, because its beginning may have scrolled away. Make the terminal wider, or scroll, and it evaluates on the next tick.
 
-**"I get the row chip but no toast."** At most four toasts are visible at once, and the menu-guard toast is an info toast. Four unread sticky **error** toasts fill the cap, and the eviction rule protects errors, so the menu-guard toast is the one dropped. Dismiss the errors. The chip and `list-peers` still report the block either way. See [Notifications and dialogs](notifications-and-dialogs.md#toasts).
+**"I get the row chip but no toast."** Other toasts are not the cause. The menu-guard toast is a pinned warning toast, so new toasts, even a full stack of sticky errors, never push it out. The chip and `list-peers` still report the block. See [Notifications and dialogs](notifications-and-dialogs.md#toasts).
 
 **"I clicked `Resolved by user` and it came back."** That is the re-arm working. Suppression lasts for the current episode only; once the menu leaves the screen and returns, it is a new episode and a new notice.
 

@@ -56,7 +56,7 @@ const [initState, setInitState] = createSignal<{ attempted: boolean; pathCount: 
   attempted: false,
   pathCount: 0,
 });
-const inFlightLoads = new Map<string, Promise<void>>();
+const inFlightLoads = new Map<string, Promise<string | null>>();
 const inFlightReloads = new Map<string, Promise<void>>();
 const archiveChangeTails = new Map<string, Promise<void>>();
 const queuedReloads = new Set<string>();
@@ -72,6 +72,14 @@ const taskRequests = new Map<string, number>();
 const taskErrors = new Set<string>();
 let taskGeneration = 0;
 let nextTaskRequest = 0;
+
+export const NEW_PROJECT_PICKER_TITLE = "Select a folder for your project";
+/** #5228 - last New Project result; `seq` grows on every result. */
+export type NewProjectOutcome = { seq: number; path: string | null; created: boolean };
+const [newProjectOutcome, setNewProjectOutcome] =
+  createSignal<NewProjectOutcome>({ seq: 0, path: null, created: false });
+const noteNewProject = (path: string | null, created: boolean) =>
+  setNewProjectOutcome((o) => ({ seq: o.seq + 1, path, created }));
 
 function loadedTaskRooms(): Map<string, string> {
   return new Map(projects().flatMap(project => project.workgroups.map(wg =>
@@ -467,6 +475,7 @@ function issueBlockingText(issue: ProjectPathIssue): string {
 }
 
 export const projectStore = {
+  get newProjectOutcome() { return newProjectOutcome(); },
   taskSnapshot(path: string) { return taskSnapshots().get(normalizePath(path)); },
   refreshTaskSnapshot,
   refreshTaskSnapshots,
@@ -495,9 +504,9 @@ export const projectStore = {
     return initState();
   },
 
-  async loadProject(path: string) {
+  async loadProject(path: string): Promise<string | null> {
     const normalized = normalizePath(path);
-    if (projects().some((p) => normalizePath(p.path) === normalized)) return;
+    if (projects().some((p) => normalizePath(p.path) === normalized)) return null;
     const existing = inFlightLoads.get(normalized);
     if (existing) return existing;
 
@@ -511,9 +520,12 @@ export const projectStore = {
           discoverAndAppendIfCurrent(reg.path, normalizedReg)
         );
         setLastLoadError(null);
+        return null;
       } catch (e) {
         console.error("Failed to load project:", e);
-        setLastLoadError(formatLoadError(e));
+        const message = formatLoadError(e);
+        setLastLoadError(message);
+        return message;
       } finally {
         loadingCount--;
         if (loadingCount === 0) setLoading(false);
@@ -611,17 +623,27 @@ export const projectStore = {
     await runSerializedArchiveChange(normalized, () =>
       discoverAndAppendIfCurrent(reg.path, normalized)
     );
+    noteNewProject(normalized, true);
   },
 
-  async pickAndCheck(): Promise<{ picked: string | null; hasWorkspace: boolean }> {
-    const picked = await AgentCreatorAPI.pickFolder();
-    if (!picked) return { picked: null, hasWorkspace: false };
+  async pickAndCheck(): Promise<{
+    picked: string | null;
+    hasWorkspace: boolean;
+    loadError: string | null;
+  }> {
+    const picked = await AgentCreatorAPI.pickFolder(undefined, NEW_PROJECT_PICKER_TITLE);
+    if (!picked) {
+      noteNewProject(null, false);
+      return { picked: null, hasWorkspace: false, loadError: null };
+    }
 
     const hasWorkspace = await ProjectAPI.checkPath(picked);
+    let loadError: string | null = null;
     if (hasWorkspace) {
-      await projectStore.loadProject(picked);
+      loadError = await projectStore.loadProject(picked);
+      noteNewProject(normalizePath(picked), false);
     }
-    return { picked, hasWorkspace };
+    return { picked, hasWorkspace, loadError };
   },
 
 

@@ -621,3 +621,28 @@ async fn new_project_compensation_failure_reports_error_and_keeps_last_written_s
     assert!(error.contains(persistence_error));
     assert_eq!(std::fs::read(&sidecar).unwrap(), b"{broken");
 }
+
+#[tokio::test]
+async fn new_project_rejects_duplicate_name_before_creating_files() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let settings_path = temp.path().join("settings.json");
+    let active = temp.path().join("a").join("foo");
+    std::fs::create_dir_all(active.join(".ac")).expect("create active workspace");
+    let state: SettingsState = crate::config::settings::new_settings_state(AppSettings {
+        project_paths: vec![active.to_string_lossy().to_string()],
+        ..AppSettings::default()
+    });
+    let duplicate = temp.path().join("b").join("Foo");
+
+    let err = new_project_inner_with_settings_path(
+        &state,
+        &duplicate.to_string_lossy(),
+        Some(SettingsFileTarget::for_test_path(&settings_path)),
+    )
+    .await
+    .expect_err("duplicate folder name must fail");
+
+    assert!(err.contains("already used"), "{err}");
+    assert!(!duplicate.exists());
+    assert!(!settings_path.exists());
+}

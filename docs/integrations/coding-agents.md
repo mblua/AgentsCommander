@@ -390,6 +390,18 @@ When you launch a session AC shows a dropdown listing every entry in `agents[]`.
 
 You can change the choice for a session later: right-click → **Launch with…** → pick a different agent.
 
+## Codex terminal mode
+
+Use **Scrollback** when running Codex in AgentsCommander. In this mode, the terminal handles scrollback.
+
+If your Codex version includes the terminal mode picker:
+
+1. Run `/tui` in Codex.
+2. Select **Scrollback** and press Enter.
+3. Restart the Codex process to apply the change.
+
+Launch overrides still apply. See the [official Codex terminal mode instructions](https://learn.chatgpt.com/docs/developer-commands?surface=cli#choose-the-terminal-mode-with-tui).
+
 ## Pi resume behavior
 
 AC uses Pi's direct `--continue` option, not `--resume`, which opens Pi's interactive session selector. AC injects one `--continue` immediately after the Pi executable only when all of these conditions hold:
@@ -452,6 +464,7 @@ Each coding agent can have several **profiles** (lettered launch variants: a che
 When you create a new agent through the UI you can pick a role template. The picker shows two sources:
 
 1. **Agency templates** — read from the validated offline cache at `<config-dir>/agency-agents_templates`, refreshed only by `agency-templates update`.
+   A new install has no cache, so the picker shows "Agents Agency templates are not installed". Create the cache with the **Install templates** button in that message, or with `agentscommander agency-templates update`. Both download the catalog from the network.
 2. **Local templates** — read from `<config-dir>/agent-templates/<folder>/` (override the path via `settings.agentTemplatesPath`).
 
 Each template provides metadata (name, description, category, accent color) and a markdown role body. AC writes the body into the new agent's `Role.md`; the coding-agent role file (`CLAUDE.md` or `AGENTS.md`) is materialized from `Role.md` plus AC context at launch.

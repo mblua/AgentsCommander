@@ -1,4 +1,4 @@
-import { Component, onCleanup } from "solid-js";
+import { Component, Show, onCleanup } from "solid-js";
 import { automationAttrs } from "../../shared/automation-hooks";
 import { focusOnMount } from "../../shared/focus-on-mount";
 
@@ -10,6 +10,8 @@ import { focusOnMount } from "../../shared/focus-on-mount";
 const UnleashConfirmModal: Component<{
   replicaName: string;
   busy: boolean;
+  /** The replica has no session: confirming leads to the picker, not a restart. */
+  startsAgent?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }> = (props) => {
@@ -66,7 +68,22 @@ const UnleashConfirmModal: Component<{
           <p style={{ margin: "0", "line-height": "1.5" }}>
             The Git brakes are removed too: no GIT_CEILING_DIRECTORIES and no git guard on PATH.
           </p>
-          <p style={{ margin: "0", "line-height": "1.5" }}>The session will be restarted now.</p>
+          <Show
+            when={props.startsAgent}
+            fallback={
+              <p style={{ margin: "0", "line-height": "1.5" }}>
+                The session will be restarted now.
+              </p>
+            }
+          >
+            <p style={{ margin: "0", "line-height": "1.5" }}>
+              Next, choose a coding agent and profile. The agent will start when you confirm
+              that screen.
+            </p>
+            <p style={{ margin: "0", "line-height": "1.5" }}>
+              Unleash has no effect if the agent starts in a container (Docker).
+            </p>
+          </Show>
         </div>
         <div class="new-agent-footer">
           <button
@@ -84,7 +101,7 @@ const UnleashConfirmModal: Component<{
             onClick={props.onConfirm}
             {...automationAttrs("unleashConfirm.confirm", "button")}
           >
-            Unleash and restart
+            {props.startsAgent ? "Unleash and init" : "Unleash and restart"}
           </button>
         </div>
       </dialog>

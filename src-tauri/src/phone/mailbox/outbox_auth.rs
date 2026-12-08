@@ -867,6 +867,14 @@ impl MailboxPoller {
             token_belongs_to_root_agent,
             saw_session_token,
         ) = authentication;
+        // close-session has its own authority check on `target` in the handler.
+        // Authentication matched this session token to `msg.from`.
+        if saw_session_token
+            && msg.action.as_deref() == Some("close-session")
+            && msg.command.is_none()
+        {
+            return Ok(std::ops::ControlFlow::Continue(()));
+        }
         if origin == OutboxOrigin::CoManaged {
             return self
                 .authorize_comanaged_outbox(app, path, msg, root_agent_recipient)

@@ -22,8 +22,8 @@ import type {
   QuotaSourceConfig,
 } from "../../shared/types";
 import { agentsUnreadableNotice } from "../../shared/types";
-import { SettingsAPI, TelegramAPI, ReposAPI, CodingAgentsAPI, PtyAPI } from "../../shared/ipc";
-import { assertCodingAgentMoveOrder, onCodingAgentSettingsUpdated } from "../../shared/ipc";
+import { SettingsAPI, TelegramAPI, ReposAPI, CodingAgentsAPI, PtyAPI, assertCodingAgentMoveOrder,
+  onCodingAgentSettingsUpdated } from "../../shared/ipc";
 import { toastStore } from "../../shared/stores/toasts";
 import { validateScreenshotHotkeySyntax } from "../../shared/screenshot-hotkey";
 import { letterFromCaptureEvent, parseAppHotkey } from "../../shared/app-hotkey";
@@ -45,6 +45,7 @@ import WatchersSettings, { WATCHER_PREVIEW_DEBOUNCE_MS } from "./settings/Watche
 import ContextHistorySettings, * as ctxHistory from "./settings/ContextHistorySettings";
 import ScreenshotSettings from "./settings/ScreenshotSettings";
 import IpcBlackBoxSetting from "./settings/IpcBlackBoxSetting";
+import LanguageSetting from "./settings/LanguageSetting";
 import { selectSessionWindow } from "../../shared/context-history";
 import {
   TIMEOUT_SAVE_ERROR, isTimeoutKeyOfAgent, parseTimeoutInput, timeoutKey,
@@ -53,14 +54,10 @@ import AgentAutoUpdateStatusList from "./AgentAutoUpdateStatusList";
 import XMarkIcon from "./XMarkIcon";
 import AgentHelpTipsModal from "./AgentHelpTipsModal";
 import {
-  EMPTY_AGENT_HELP_OVERLAY,
-  docsUrlFor,
-  loadAgentHelpOverlay,
-  paramsExampleFor,
-  resolveAgentHelpEntry,
-  resolveAgentHelpGeneral,
-  type AgentHelpOverlay,
+  EMPTY_AGENT_HELP_OVERLAY, docsUrlFor, loadAgentHelpOverlay, paramsExampleFor,
+  resolveAgentHelpEntry, resolveAgentHelpGeneral, type AgentHelpOverlay,
 } from "../../shared/agent-help";
+import { SharedIdentityWarning } from "./settings/SharedIdentityWarning";
 import { mergeSettingsForSavePreservingProjects } from "./settings-save";
 import {
   GENERAL_CATEGORIES,
@@ -112,7 +109,7 @@ import {
 
 type ProfileCellEnvRow = { key: string; value: string };
 
-const DEFAULT_ROOM_NUMBER_MASK = "#";
+const DEFAULT_ROOM_NUMBER_MASK = "##";
 const ROOM_NUMBER_MASK_MAX_WIDTH = 9;
 
 const AC_PLACEHOLDER_HELP = [
@@ -1216,7 +1213,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", key as any, value as any);
+    setSettings("data", key, value);
   };
 
   // #2236 D17: capture-phase document listener, so it runs before Solid's
@@ -1488,14 +1485,14 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     (opener?.isConnected ? opener : fallback)?.focus();
   };
 
-  const updateAgent = (
+  const updateAgent = <K extends keyof AgentConfig>(
     index: number,
-    field: keyof AgentConfig,
-    value: string | boolean | string[] | CodingAgentEnv[]
+    field: K,
+    value: AgentConfig[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "agents", index, field as any, value as any);
+    setSettings("data", "agents", index, field, value);
     if (field !== "command") return;
     const agentId = settings.data.agents[index]?.id;
     if (!agentId || !pendingQuotaSeed.has(agentId)) return;
@@ -1604,15 +1601,15 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     }));
   };
 
-  const updateAgentEnv = (
+  const updateAgentEnv = <K extends keyof CodingAgentEnv>(
     agentIndex: number,
     rowIndex: number,
-    field: keyof CodingAgentEnv,
-    value: string | boolean
+    field: K,
+    value: CodingAgentEnv[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "agents", agentIndex, "envs", rowIndex, field as any, value as any);
+    setSettings("data", "agents", agentIndex, "envs", rowIndex, field, value);
   };
 
   const addAgentEnv = (agentIndex: number) => {
@@ -1909,14 +1906,14 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     }
   };
 
-  const updateBot = (
+  const updateBot = <K extends keyof TelegramBotConfig>(
     index: number,
-    field: keyof TelegramBotConfig,
-    value: string | number
+    field: K,
+    value: TelegramBotConfig[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "telegramBots", index, field as any, value as any);
+    setSettings("data", "telegramBots", index, field, value);
   };
 
   const addBot = () => {
@@ -2587,6 +2584,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
           {generalPane("appearance", <>
             <div class="settings-section">
               <div class="settings-section-title">Window</div>
+              <LanguageSetting />
               <label data-ac-setting="sidebarStyle" class="settings-field">
                 <span class="settings-label">App Theme</span>
                 <select
@@ -2626,9 +2624,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                   type="checkbox"
                   class="settings-checkbox"
                   checked={settings.data!.sidebarAlwaysOnTop}
-                  onChange={(e) =>
-                    updateField("sidebarAlwaysOnTop", e.currentTarget.checked)
-                  }
+                  onChange={(e) => updateField("sidebarAlwaysOnTop", e.currentTarget.checked)}
                 />
                 <span>Sidebar always on top</span>
               </label>
@@ -3733,6 +3729,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
           </div>
           </div>
         </div>
+        <SharedIdentityWarning agents={displayedAgents()} index={i()} />
 
         <Show when={expanded()}>
           <div class="settings-agent-editor" data-ac-testid={`settings.agentRow.${i()}.editor`}>
@@ -4444,7 +4441,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
 
         <Show when={expanded()}>
           <div class="settings-profile-field-label-row">
-            <label class="settings-profile-field-label">Additional arguments</label>
+            <span class="settings-profile-field-label">Additional arguments</span>
             <button
               type="button"
               class="settings-field-help"
