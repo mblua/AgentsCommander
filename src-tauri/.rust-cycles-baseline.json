@@ -293,13 +293,6 @@
         "agentscommander_lib::telegram::manager",
         "agentscommander_lib::window"
       ]
-    },
-    {
-      "id": "efc8ada7783d5728",
-      "members": [
-        "agentscommander_lib::web::commands",
-        "agentscommander_lib::web::commands::agent_update_dispatch"
-      ]
     }
   ],
   "functionCycles": []
