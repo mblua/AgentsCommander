@@ -714,6 +714,7 @@ Subcommands:
 | `add` | writes | `{ "ok": true, "op": "add", "agent": { ... } }` |
 | `update --id <id>` | writes | `{ "ok": true, "op": "update", "agent": { ... } }` |
 | `remove --id <id>` | writes | `{ "ok": true, "op": "remove", "id": "<id>" }` |
+| `profile <list\|add\|update\|clear\|remove>` | reads / writes | see [`coding-agent profile`](#coding-agent-profile) |
 
 `catalog` reads the persisted project catalog, or the instance catalog in no-project mode (initialized at app startup when no project is registered); it never seeds, migrates or writes. Stdout is a single JSON array; report warnings print to stderr; when no readable catalog exists the verb exits 1 with the unavailability code, path and reason and prints no array. See [Coding agents § Managed catalog](../integrations/coding-agents.md#managed-catalog-base-local-overrides-and-migration).
 
@@ -746,6 +747,54 @@ Subcommands:
 **Known limitation (documented for scripts).** The CLI does not clobber the GUI, but the reverse remains possible: a Settings dialog that is already open with an unsaved draft can, on its next Save, revert a concurrent CLI mutation (it writes a full snapshot). Run `--launch` (or re-`show`) right after `add` so consumption happens before a Settings Save can revert.
 
 **Exit codes.** 0 on success, 1 on error. Both terminal (validation) and retryable (GUI busy) failures exit 1; the stderr message carries the distinction. Only a `cancelled (safe to retry)` message is blind-retry-safe. A `may or may not have applied` message is NOT: run `coding-agent show --id <id>` before retrying.
+
+### `coding-agent profile`
+
+Read and edit [coding agent profiles](../features/coding-agent-profiles.md) (letters `A`-`Z`) without the GUI. Use it instead of editing `agents.30.instance.no-git.json` by hand. A **cell** is one agent's profile for one letter; a **slot** is the letter itself, shared by all agents.
+
+```bash
+agentscommander coding-agent profile list --id claude
+agentscommander coding-agent profile add --id <agent> --letter B --args "--model claude-fable-5-2 --effort high"
+agentscommander coding-agent profile update --id <agent> --letter B --enabled false
+agentscommander coding-agent profile clear --id <agent> --letter B
+agentscommander coding-agent profile remove --letter B
+```
+
+| Subcommand | What it does |
+|---|---|
+| `list --id <id>` | Reads disk (like `coding-agent show`, so GUI-made profiles appear). Prints `{ "agentId", "defaultProfile", "profiles": [ { "letter", "label", "inUse", "cell" } ] }`. Letters: every slot letter, `A`, and this agent's cells, sorted. `cell` is the stored cell (`enabled`, `additionalArguments`, `env`, `notes`, optional preflight fields) or `null` when the agent has no cell for that letter. `id_hash` / `id_hash_debug` in a cell are internal identity fields. |
+| `add --id <id> --letter <L>` | Creates the cell `<id>:<L>`, and the slot if `L` is new. Fails if the cell exists (`use 'coding-agent profile update'`). `A` always exists. |
+| `update --id <id> --letter <L>` | Changes only the given fields of an existing cell. |
+| `clear --id <id> --letter <L>` | Same as the GUI "Clear in this agent": removes this agent's cell and label for `L`. Other agents and the slot stay. Clearing `A` leaves an empty `A` cell. |
+| `remove --letter <L>` | Same as the GUI "Delete Profile": deletes the slot and `L` from every agent. `A` cannot be removed. Refused while `L` is in use (below). `defaultProfileByAgent` is not changed. |
+
+`add` / `update` flags:
+
+| Flag | Description |
+|---|---|
+| `--id <id>` | Exact agent id. |
+| `--letter <L>` | Profile letter `A`-`Z` (lowercase is accepted). |
+| `--args <TEXT>` | Additional arguments appended to the agent's base command (the GUI "Additional arguments"). The same banned-flag checks as the GUI apply to the composed command. |
+| `--env <KEY=VALUE>` | Repeatable. Any `--env` replaces the whole env map. |
+| `--clear-env` | (update) Empty the env map. Conflicts with `--env`. `add --help` lists it, but `add` rejects it. |
+| `--notes <TEXT>` | Free-text notes. |
+| `--label <TEXT>` | This agent's label for the letter. `--label ""` removes it. |
+| `--enabled <true\|false>` | Enable or disable the cell. A disabled cell makes launch fall back (see [Step 2](../features/coding-agent-profiles.md#step-2-walk-down-to-the-nearest-enabled-cell)). |
+| `--confirm-timeout <secs>` | Seconds to wait for the GUI to process the request (daemon path only). Default 30. Also on `clear` and `remove`. |
+
+**In use.** `L` is in use when at least one configured coding agent still holds it: its cell is enabled, or has arguments, env or notes, or the agent has a non-empty label for `L` (the GUI #2057/#2061 guard). Then `remove` changes nothing and fails with:
+
+```text
+Error: profile 'L' is in use by coding agent(s): <ids>; run 'coding-agent profile clear --id <id> --letter L' for each, then retry
+```
+
+**Output.** Mutations print `{ "ok": true, "op": "profileAdd|profileUpdate|profileClear|profileRemove", "profile": { "letter", "agentId"?, "cell"?, "label"? } }`. Errors print `Error: ...` on stderr and exit 1.
+
+**Routing and platforms.** Same as the other `coding-agent` mutations: GUI-running routing, `--confirm-timeout`, exit codes, and the `cancelled (safe to retry)` vs `may or may not have applied` messages (check with `profile list` before retrying). GUI detection is Windows-only. Off Windows the direct write path is always used, so a running GUI does not see the change until its settings reload, and an open Settings draft can overwrite it on Save. This gap is tracked in [#5795](https://github.com/mblua/AgentsCommander/issues/5795). On Windows with the GUI running, an open Settings window shows the change only when its draft has no unsaved edits, and the sidebar "outdated" badge can take up to 5 s.
+
+**Shared cells.** Agents created before #5288 with the same base command and env share their stored profile cells, so editing one changes the other too. New duplicates are refused.
+
+**Not covered:** profile resolution at launch, `send --profile`, and replica/session profile assignment.
 
 ---
 

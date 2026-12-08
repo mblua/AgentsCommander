@@ -2,11 +2,18 @@
 //! Defines the request and result types (`ProfileResolutionRequest`, `ProfileResolution`,
 //! `ProfileSelectionResolution`) and re-exports the resolver and selection submodules.
 //! Reads and writes `tooling` strings in an agent's config pair (decisions or state file).
-//! Profile cells themselves live in `AppSettings`; this module does not edit them.
+//! Also owns the pure in-memory edits of profile cells and slots used by the coding-agent op
+//! layer (add, update, clear, slot remove), the GUI holder rule and a read-only view; these
+//! never touch disk.
 
-use crate::config::settings::ProfileCellConfig;
+use crate::config::settings::{
+    empty_profile_cell, is_valid_profile_letter, normalize_profile_letter, AppSettings,
+    CodingAgentProfilesConfig, ProfileCellConfig, ProfileSlotConfig,
+};
 use crate::filesystem::coding_agent_profiles::{profile_path_symlink_metadata, read_profile_text};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 mod paths;
@@ -234,3 +241,301 @@ pub(crate) fn source_target_is_affected(
 
 #[cfg(test)]
 mod tests;
+
+/// Partial cell edit. Only `Some` fields change.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfilePatch {
+    /// Replaces `cell.command` (wire name `additionalArguments`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub additional_arguments: Option<String>,
+    /// Replaces the WHOLE env map; `Some(empty)` clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub env: Option<BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+    /// Per-agent label; trimmed; `""` removes the key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// Profile part of an op outcome and of the queue result.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ProfileOutcome {
+    pub letter: String,
+    /// `None` only for a slot-level remove.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// The written cell after add/update/clear, else `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cell: Option<ProfileCellConfig>,
+    /// The agent's own label after the op, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// Normalize a user-supplied profile letter to `A`-`Z`.
+pub fn profile_letter(raw: &str) -> Result<String, String> {
+    normalize_profile_letter(raw)
+        .ok_or_else(|| format!("profile letter '{raw}' must be one letter A-Z"))
+}
+
+/// Create the cell `agent_id:letter`; the slot is created only when missing.
+pub fn add_profile(
+    p: &mut CodingAgentProfilesConfig,
+    agent_id: &str,
+    letter: &str,
+    patch: ProfilePatch,
+) -> Result<ProfileOutcome, String> {
+    if agent_cell(p, agent_id, letter).is_some() {
+        return Err(format!(
+            "profile '{agent_id}:{letter}' already exists; use 'coding-agent profile update'"
+        ));
+    }
+    p.profile_slots
+        .entry(letter.to_string())
+        .or_insert_with(|| ProfileSlotConfig {
+            label: String::new(),
+        });
+    let mut cell = empty_profile_cell();
+    apply_cell_patch(&mut cell, &patch);
+    p.profiles_by_agent
+        .entry(agent_id.to_string())
+        .or_default()
+        .insert(letter.to_string(), cell);
+    apply_label(p, agent_id, letter, patch.label.as_deref());
+    Ok(current_outcome(p, agent_id, letter))
+}
+
+/// Patch the existing cell `agent_id:letter`. Fields not in the patch stay as they are.
+pub fn update_profile(
+    p: &mut CodingAgentProfilesConfig,
+    agent_id: &str,
+    letter: &str,
+    patch: ProfilePatch,
+) -> Result<ProfileOutcome, String> {
+    let Some(cell) = p
+        .profiles_by_agent
+        .get_mut(agent_id)
+        .and_then(|cells| cells.get_mut(letter))
+    else {
+        return Err(format!(
+            "profile '{agent_id}:{letter}' does not exist; use 'coding-agent profile add'"
+        ));
+    };
+    if patch == ProfilePatch::default() {
+        return Err("profile update needs at least one change".to_string());
+    }
+    apply_cell_patch(cell, &patch);
+    apply_label(p, agent_id, letter, patch.label.as_deref());
+    Ok(current_outcome(p, agent_id, letter))
+}
+
+/// GUI "Clear in this agent": remove this agent's cell and label for `letter`. No in-use guard.
+pub fn clear_profile(
+    p: &mut CodingAgentProfilesConfig,
+    agent_id: &str,
+    letter: &str,
+) -> Result<ProfileOutcome, String> {
+    let cell = p
+        .profiles_by_agent
+        .get_mut(agent_id)
+        .and_then(|cells| cells.remove(letter));
+    let label = p
+        .profile_labels_by_agent
+        .get_mut(agent_id)
+        .and_then(|labels| labels.remove(letter));
+    if cell.is_none() && label.is_none() {
+        return Err(format!(
+            "profile '{agent_id}:{letter}' has nothing to clear"
+        ));
+    }
+    Ok(ProfileOutcome {
+        letter: letter.to_string(),
+        agent_id: Some(agent_id.to_string()),
+        cell: None,
+        label: None,
+    })
+}
+
+/// GUI "Delete Profile": remove the slot and `letter` from every agent's cells and labels.
+/// Refused for `A` and while a live agent holds the letter. Never touches the defaults.
+pub fn remove_profile_slot(
+    p: &mut CodingAgentProfilesConfig,
+    live_agent_ids: &[&str],
+    letter: &str,
+) -> Result<ProfileOutcome, String> {
+    if letter == "A" {
+        return Err("profile A cannot be deleted".to_string());
+    }
+    let exists = p.profile_slots.contains_key(letter)
+        || p.profiles_by_agent.values().any(|c| c.contains_key(letter))
+        || p.profile_labels_by_agent
+            .values()
+            .any(|l| l.contains_key(letter));
+    if !exists {
+        return Err(format!("profile '{letter}' does not exist"));
+    }
+    let holders = profile_slot_holders(p, live_agent_ids, letter);
+    if !holders.is_empty() {
+        return Err(format!(
+            "profile '{letter}' is in use by coding agent(s): {}; run 'coding-agent profile \
+             clear --id <id> --letter {letter}' for each, then retry",
+            holders.join(", ")
+        ));
+    }
+    p.profile_slots.remove(letter);
+    for cells in p.profiles_by_agent.values_mut() {
+        cells.remove(letter);
+    }
+    for labels in p.profile_labels_by_agent.values_mut() {
+        labels.remove(letter);
+    }
+    Ok(ProfileOutcome {
+        letter: letter.to_string(),
+        agent_id: None,
+        cell: None,
+        label: None,
+    })
+}
+
+/// Ids in `live_agent_ids` (in that order) that hold `letter`.
+/// Mirror of `profileSlotHolders` in src/shared/profile-utils.ts; keep in sync.
+pub fn profile_slot_holders(
+    p: &CodingAgentProfilesConfig,
+    live_agent_ids: &[&str],
+    letter: &str,
+) -> Vec<String> {
+    live_agent_ids
+        .iter()
+        .filter(|id| {
+            agent_cell(p, id, letter).is_some_and(cell_holds_data)
+                || agent_label(p, id, letter).is_some_and(|l| !l.trim().is_empty())
+        })
+        .map(|id| (*id).to_string())
+        .collect()
+}
+
+/// Mirror of `profileCellHoldsData` in src/shared/profile-utils.ts; keep in sync.
+fn cell_holds_data(cell: &ProfileCellConfig) -> bool {
+    cell.enabled
+        || !cell.command.trim().is_empty()
+        || !cell.env.is_empty()
+        || !cell.notes.trim().is_empty()
+}
+
+/// Reload `cell` and `label` from the written settings (after validation or save).
+pub fn refresh_profile_outcome(o: ProfileOutcome, written: &AppSettings) -> ProfileOutcome {
+    match o.agent_id.as_deref() {
+        Some(agent_id) => current_outcome(&written.coding_agent_profiles, agent_id, &o.letter),
+        None => o,
+    }
+}
+
+/// Read-only view of one agent's profiles for `profile list`. `None` when no agent in
+/// `s.agents` has exactly this id.
+pub fn agent_profiles_view(s: &AppSettings, agent_id: &str) -> Option<serde_json::Value> {
+    if !s.agents.iter().any(|a| a.id == agent_id) {
+        return None;
+    }
+    let p = &s.coding_agent_profiles;
+    let mut letters: BTreeSet<&str> = p.profile_slots.keys().map(String::as_str).collect();
+    letters.insert("A");
+    if let Some(cells) = p.profiles_by_agent.get(agent_id) {
+        letters.extend(cells.keys().map(String::as_str));
+    }
+    let profiles: Vec<serde_json::Value> = letters
+        .into_iter()
+        .filter(|letter| is_valid_profile_letter(letter))
+        .map(|letter| {
+            serde_json::json!({
+                "letter": letter,
+                "label": resolved_label(p, agent_id, letter),
+                "inUse": !profile_slot_holders(p, &[agent_id], letter).is_empty(),
+                "cell": agent_cell(p, agent_id, letter),
+            })
+        })
+        .collect();
+    Some(serde_json::json!({
+        "agentId": agent_id,
+        "defaultProfile": p.default_profile_by_agent.get(agent_id),
+        "profiles": profiles,
+    }))
+}
+
+/// Own trimmed label, else slot label, else `""` (same chain as `resolveProfileLabel`).
+fn resolved_label(p: &CodingAgentProfilesConfig, agent_id: &str, letter: &str) -> String {
+    let own = agent_label(p, agent_id, letter).map_or("", |l| l.trim());
+    if !own.is_empty() {
+        return own.to_string();
+    }
+    p.profile_slots
+        .get(letter)
+        .map_or("", |slot| slot.label.trim())
+        .to_string()
+}
+
+fn agent_cell<'a>(
+    p: &'a CodingAgentProfilesConfig,
+    agent_id: &str,
+    letter: &str,
+) -> Option<&'a ProfileCellConfig> {
+    p.profiles_by_agent.get(agent_id)?.get(letter)
+}
+
+fn agent_label<'a>(
+    p: &'a CodingAgentProfilesConfig,
+    agent_id: &str,
+    letter: &str,
+) -> Option<&'a String> {
+    p.profile_labels_by_agent.get(agent_id)?.get(letter)
+}
+
+fn current_outcome(p: &CodingAgentProfilesConfig, agent_id: &str, letter: &str) -> ProfileOutcome {
+    ProfileOutcome {
+        letter: letter.to_string(),
+        agent_id: Some(agent_id.to_string()),
+        cell: agent_cell(p, agent_id, letter).cloned(),
+        label: agent_label(p, agent_id, letter).cloned(),
+    }
+}
+
+fn apply_cell_patch(cell: &mut ProfileCellConfig, patch: &ProfilePatch) {
+    if let Some(arguments) = &patch.additional_arguments {
+        cell.command.clone_from(arguments);
+    }
+    if let Some(env) = &patch.env {
+        cell.env.clone_from(env);
+    }
+    if let Some(notes) = &patch.notes {
+        cell.notes.clone_from(notes);
+    }
+    if let Some(enabled) = patch.enabled {
+        cell.enabled = enabled;
+    }
+}
+
+/// Store the trimmed label; a blank label removes the key.
+fn apply_label(
+    p: &mut CodingAgentProfilesConfig,
+    agent_id: &str,
+    letter: &str,
+    label: Option<&str>,
+) {
+    let Some(label) = label.map(str::trim) else {
+        return;
+    };
+    if label.is_empty() {
+        if let Some(labels) = p.profile_labels_by_agent.get_mut(agent_id) {
+            labels.remove(letter);
+        }
+    } else {
+        p.profile_labels_by_agent
+            .entry(agent_id.to_string())
+            .or_default()
+            .insert(letter.to_string(), label.to_string());
+    }
+}

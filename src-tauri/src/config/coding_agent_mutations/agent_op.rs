@@ -1,6 +1,7 @@
 //! Pure mutations of `settings.agents`: add, update and remove (`CodingAgentOp`), plus moves.
 //! Validates ids and colors, mints ids, applies an `AgentPatch`, and reorders agents with
 //! `move_registered_agent` and `reorder_registered_agent`; then runs the shared validator.
+//! Profile ops are dispatched here; their edits live in `config::coding_agent_profiles`.
 //! Works only in memory: it never saves settings to disk.
 //! Persistence belongs to the callers, such as the request queue in `request_queue`.
 
@@ -8,9 +9,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::config::settings::{
     finalize_agent_order, normalize_agent_order, normalize_container_image_input,
-    validate_and_repair_settings, AgentConfig, AppSettings, CodingAgentEnv, ConfigSeedConfig,
+    validate_and_repair_settings, AgentConfig, AppSettings, CodingAgentEnv,
+    CodingAgentProfilesConfig, ConfigSeedConfig,
 };
 use crate::pty::backend::SessionBackendKind;
+
+use crate::config::coding_agent_profiles::{
+    add_profile, clear_profile, profile_letter, refresh_profile_outcome, remove_profile_slot,
+    update_profile, ProfileOutcome, ProfilePatch,
+};
 
 /// Default custom-agent color when none is supplied (matches `OnboardingModal`).
 pub const DEFAULT_CUSTOM_COLOR: &str = "#6366f1";
@@ -26,6 +33,28 @@ pub enum CodingAgentOp {
     Update { id: String, patch: AgentPatch },
     /// Remove the agent with this exact `id`.
     Remove { id: String },
+    /// Create the profile cell `agentId:letter`.
+    ProfileAdd {
+        #[serde(rename = "agentId")]
+        agent_id: String,
+        letter: String,
+        patch: ProfilePatch,
+    },
+    /// Patch the existing profile cell `agentId:letter`.
+    ProfileUpdate {
+        #[serde(rename = "agentId")]
+        agent_id: String,
+        letter: String,
+        patch: ProfilePatch,
+    },
+    /// Remove this agent's cell and label for `letter`.
+    ProfileClear {
+        #[serde(rename = "agentId")]
+        agent_id: String,
+        letter: String,
+    },
+    /// Delete the profile slot `letter` for every agent.
+    ProfileRemove { letter: String },
 }
 
 /// Partial update for `coding-agent update`. Every field is optional; only the
@@ -136,12 +165,14 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 
-/// Result of a successful `apply_coding_agent_op`. `op` is `"add"|"update"|"remove"`.
+/// Result of a successful `apply_coding_agent_op`. `op` is the camelCase op kind
+/// (`"add"|"update"|"remove"|"profileAdd"|...`).
 #[derive(Debug, Clone)]
 pub struct CodingAgentOpOutcome {
     pub op: &'static str,
     pub agent: Option<AgentConfig>,
     pub removed_id: Option<String>,
+    pub profile: Option<ProfileOutcome>,
 }
 
 /// Validate a user-supplied custom agent id: `^[a-z0-9][a-z0-9_-]{0,63}$`.
@@ -251,6 +282,7 @@ pub fn apply_coding_agent_op(
                 op: "add",
                 agent: Some(new_agent),
                 removed_id: None,
+                profile: None,
             }
         }
         CodingAgentOp::Update { id, patch } => {
@@ -270,6 +302,7 @@ pub fn apply_coding_agent_op(
                 op: "update",
                 agent: Some(updated),
                 removed_id: None,
+                profile: None,
             }
         }
         CodingAgentOp::Remove { id } => {
@@ -287,8 +320,27 @@ pub fn apply_coding_agent_op(
                 op: "remove",
                 agent: None,
                 removed_id: Some(id.clone()),
+                profile: None,
             }
         }
+        CodingAgentOp::ProfileAdd {
+            agent_id,
+            letter,
+            patch,
+        } => profile_agent_op(settings, "profileAdd", agent_id, letter, |p, a, l| {
+            add_profile(p, a, l, patch.clone())
+        })?,
+        CodingAgentOp::ProfileUpdate {
+            agent_id,
+            letter,
+            patch,
+        } => profile_agent_op(settings, "profileUpdate", agent_id, letter, |p, a, l| {
+            update_profile(p, a, l, patch.clone())
+        })?,
+        CodingAgentOp::ProfileClear { agent_id, letter } => {
+            profile_agent_op(settings, "profileClear", agent_id, letter, clear_profile)?
+        }
+        CodingAgentOp::ProfileRemove { letter } => profile_remove_op(settings, letter)?,
     };
 
     // Keep vector and ordinals aligned after every op: Add appended at
@@ -301,6 +353,43 @@ pub fn apply_coding_agent_op(
     // This is exactly what every existing writer enforces.
     validate_and_repair_settings(settings)?;
     outcome_from_written(outcome, settings)
+}
+
+/// Profile op on one live agent: normalize the letter, require an exact agent id, then run `f`.
+fn profile_agent_op(
+    settings: &mut AppSettings,
+    op: &'static str,
+    agent_id: &str,
+    raw_letter: &str,
+    f: impl FnOnce(&mut CodingAgentProfilesConfig, &str, &str) -> Result<ProfileOutcome, String>,
+) -> Result<CodingAgentOpOutcome, String> {
+    let letter = profile_letter(raw_letter)?;
+    if !settings.agents.iter().any(|a| a.id == agent_id) {
+        return Err(unknown_agent_id_error(agent_id, &settings.agents));
+    }
+    let profile = f(&mut settings.coding_agent_profiles, agent_id, &letter)?;
+    Ok(CodingAgentOpOutcome {
+        op,
+        agent: None,
+        removed_id: None,
+        profile: Some(profile),
+    })
+}
+
+/// Slot-level profile delete; the holder check uses the live agent ids.
+fn profile_remove_op(
+    settings: &mut AppSettings,
+    raw_letter: &str,
+) -> Result<CodingAgentOpOutcome, String> {
+    let letter = profile_letter(raw_letter)?;
+    let live_ids: Vec<&str> = settings.agents.iter().map(|a| a.id.as_str()).collect();
+    let profile = remove_profile_slot(&mut settings.coding_agent_profiles, &live_ids, &letter)?;
+    Ok(CodingAgentOpOutcome {
+        op: "profileRemove",
+        agent: None,
+        removed_id: None,
+        profile: Some(profile),
+    })
 }
 
 /// Select the final row by its stable ID after validation or persistence.
@@ -325,6 +414,9 @@ pub fn outcome_from_written(
                 .clone(),
         );
     }
+    outcome.profile = outcome
+        .profile
+        .map(|profile| refresh_profile_outcome(profile, written));
     Ok(outcome)
 }
 

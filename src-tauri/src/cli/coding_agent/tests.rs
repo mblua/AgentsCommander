@@ -464,3 +464,388 @@ fn cli_add_same_command_other_envs_ok() {
     assert_eq!(reload.agents.len(), 2);
     assert_ne!(reload.agents[0].id_hash, reload.agents[1].id_hash);
 }
+
+// ---- #5794 P02: `coding-agent profile` ------------------------------------
+
+#[derive(clap::Parser)]
+struct ProfileTestCli {
+    #[command(subcommand)]
+    cmd: CodingAgentCmd,
+}
+
+fn parse_profile(argv: &[&str]) -> ProfileCmd {
+    use clap::Parser;
+    let full = ["coding-agent", "profile"]
+        .into_iter()
+        .chain(argv.iter().copied());
+    match ProfileTestCli::try_parse_from(full).unwrap().cmd {
+        CodingAgentCmd::Profile(a) => a.cmd,
+        _ => unreachable!(),
+    }
+}
+
+type Dispatched = Option<(CodingAgentOp, bool, u64)>;
+
+/// Run a mutating profile handler with a capturing dispatch instead of `dispatch_mutation`.
+fn run_profile(argv: &[&str], gui_running: bool) -> (Result<(), String>, Dispatched) {
+    let mut seen = None;
+    let dispatch = |op: CodingAgentOp, gui: bool, timeout: u64| {
+        seen = Some((op, gui, timeout));
+        Ok(())
+    };
+    let result = match parse_profile(argv) {
+        ProfileCmd::Add(a) => cmd_profile_edit_with(a, true, gui_running, dispatch),
+        ProfileCmd::Update(a) => cmd_profile_edit_with(a, false, gui_running, dispatch),
+        ProfileCmd::Clear(a) => cmd_profile_clear_with(a, gui_running, dispatch),
+        ProfileCmd::Remove(a) => cmd_profile_remove_with(a, gui_running, dispatch),
+        ProfileCmd::List(_) => unreachable!(),
+    };
+    (result, seen)
+}
+
+fn dispatched_patch(seen: Dispatched, add: bool) -> ProfilePatch {
+    match seen.unwrap().0 {
+        CodingAgentOp::ProfileAdd {
+            agent_id,
+            letter,
+            patch,
+        } if add => {
+            assert_eq!((agent_id.as_str(), letter.as_str()), ("a1", "B"));
+            patch
+        }
+        CodingAgentOp::ProfileUpdate {
+            agent_id,
+            letter,
+            patch,
+        } if !add => {
+            assert_eq!((agent_id.as_str(), letter.as_str()), ("a1", "B"));
+            patch
+        }
+        other => panic!("unexpected op {other:?}"),
+    }
+}
+
+#[test]
+fn profile_add_builds_op() {
+    let (result, seen) = run_profile(
+        &[
+            "add",
+            "--id",
+            "a1",
+            "--letter",
+            "b",
+            "--args",
+            "--model x --effort high",
+            "--env",
+            "K=v",
+            "--notes",
+            "n",
+            "--label",
+            "Fast",
+        ],
+        false,
+    );
+    result.unwrap();
+    let expected = ProfilePatch {
+        additional_arguments: Some("--model x --effort high".into()),
+        env: Some(BTreeMap::from([("K".to_string(), "v".to_string())])),
+        notes: Some("n".into()),
+        enabled: None,
+        label: Some("Fast".into()),
+    };
+    assert_eq!(dispatched_patch(seen, true), expected);
+}
+
+#[test]
+fn profile_update_enable_flag() {
+    let argv = [
+        "update",
+        "--id",
+        "a1",
+        "--letter",
+        "B",
+        "--enabled",
+        "false",
+    ];
+    let (result, seen) = run_profile(&argv, false);
+    result.unwrap();
+    let expected = ProfilePatch {
+        enabled: Some(false),
+        ..ProfilePatch::default()
+    };
+    assert_eq!(dispatched_patch(seen, false), expected);
+}
+
+#[test]
+fn profile_update_clear_env() {
+    let (result, seen) = run_profile(
+        &["update", "--id", "a1", "--letter", "B", "--clear-env"],
+        false,
+    );
+    result.unwrap();
+    let expected = ProfilePatch {
+        env: Some(BTreeMap::new()),
+        ..ProfilePatch::default()
+    };
+    assert_eq!(dispatched_patch(seen, false), expected);
+
+    let argv = [
+        "update",
+        "--id",
+        "a1",
+        "--letter",
+        "B",
+        "--clear-env",
+        "--env",
+        "K=v",
+    ];
+    let (result, seen) = run_profile(&argv, false);
+    assert_eq!(result.unwrap_err(), "--clear-env conflicts with --env");
+    assert!(seen.is_none());
+}
+
+#[test]
+fn profile_update_without_changes_is_error() {
+    let (result, seen) = run_profile(&["update", "--id", "a1", "--letter", "B"], false);
+    assert_eq!(
+        result.unwrap_err(),
+        "profile update needs at least one change"
+    );
+    assert!(seen.is_none());
+}
+
+#[test]
+fn profile_add_clear_env_is_error() {
+    let (result, seen) = run_profile(
+        &["add", "--id", "a1", "--letter", "B", "--clear-env"],
+        false,
+    );
+    assert_eq!(result.unwrap_err(), "--clear-env is only valid for update");
+    assert!(seen.is_none());
+}
+
+#[test]
+fn profile_bad_letter_is_error() {
+    let expected = profile_letter("AB").unwrap_err();
+    for argv in [
+        &["add", "--id", "a1", "--letter", "AB"][..],
+        &["update", "--id", "a1", "--letter", "AB", "--notes", "n"][..],
+        &["clear", "--id", "a1", "--letter", "AB"][..],
+        &["remove", "--letter", "AB"][..],
+    ] {
+        let (result, seen) = run_profile(argv, false);
+        assert_eq!(result.unwrap_err(), expected);
+        assert!(seen.is_none());
+    }
+}
+
+#[test]
+fn profile_env_duplicate_key_is_error() {
+    let argv = [
+        "add", "--id", "a1", "--letter", "B", "--env", "K=1", "--env", "K=2",
+    ];
+    let (result, seen) = run_profile(&argv, false);
+    assert_eq!(result.unwrap_err(), "--env key 'K' given more than once");
+    assert!(seen.is_none());
+}
+
+#[test]
+fn profile_env_without_equals_is_error() {
+    let argv = ["update", "--id", "a1", "--letter", "B", "--env", "NOEQUALS"];
+    let (result, seen) = run_profile(&argv, false);
+    assert_eq!(result.unwrap_err(), "--env 'NOEQUALS' must be KEY=VALUE");
+    assert!(seen.is_none());
+}
+
+#[test]
+fn profile_clear_and_remove_build_ops() {
+    let argv = [
+        "clear",
+        "--id",
+        "a1",
+        "--letter",
+        "c",
+        "--confirm-timeout",
+        "7",
+    ];
+    let (result, seen) = run_profile(&argv, false);
+    result.unwrap();
+    let (op, _, timeout) = seen.unwrap();
+    assert_eq!(timeout, 7);
+    assert!(
+        matches!(&op, CodingAgentOp::ProfileClear { agent_id, letter }
+            if agent_id == "a1" && letter == "C"),
+        "{op:?}"
+    );
+
+    let (result, seen) = run_profile(&["remove", "--letter", "d"], false);
+    result.unwrap();
+    let (op, _, timeout) = seen.unwrap();
+    assert_eq!(timeout, DEFAULT_CONFIRM_TIMEOUT_SECS);
+    assert!(
+        matches!(&op, CodingAgentOp::ProfileRemove { letter } if letter == "D"),
+        "{op:?}"
+    );
+}
+
+#[test]
+fn profile_routing_uses_gui_flag() {
+    for gui_running in [false, true] {
+        for argv in [
+            &["add", "--id", "a1", "--letter", "B"][..],
+            &["update", "--id", "a1", "--letter", "B", "--enabled", "true"][..],
+            &["clear", "--id", "a1", "--letter", "B"][..],
+            &["remove", "--letter", "B"][..],
+        ] {
+            let (result, seen) = run_profile(argv, gui_running);
+            result.unwrap();
+            assert_eq!(seen.unwrap().1, gui_running, "{argv:?}");
+        }
+    }
+}
+
+fn profile_fixture() -> AppSettings {
+    AppSettings {
+        agents: vec![
+            serde_json::from_value(
+                json!({"id":"a1","label":"A1","color":"#123456","command":"claude"}),
+            )
+            .unwrap(),
+            serde_json::from_value(
+                json!({"id":"a2","label":"A2","color":"#654321","command":"codex"}),
+            )
+            .unwrap(),
+        ],
+        ..AppSettings::default()
+    }
+}
+
+#[test]
+fn profile_direct_path_end_to_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    save_at(&profile_fixture(), &path).unwrap();
+    let settings = crate::config::settings::load_settings_from_path(&path);
+    let others = |s: &AppSettings| {
+        let p = &s.coding_agent_profiles;
+        (
+            p.profiles_by_agent.get("a2").cloned(),
+            p.profile_labels_by_agent.get("a2").cloned(),
+        )
+    };
+    let before = others(&settings);
+    assert!(before.0.is_some(), "a2 starts with its A cell");
+    let op = CodingAgentOp::ProfileAdd {
+        agent_id: "a1".into(),
+        letter: "B".into(),
+        patch: ProfilePatch {
+            additional_arguments: Some("--model x".into()),
+            ..ProfilePatch::default()
+        },
+    };
+    let outcome = apply_and_save_direct(settings, &op, |s| save_at(s, &path)).unwrap();
+    assert_eq!(outcome_json(&outcome)["op"], "profileAdd");
+
+    let written = crate::config::settings::load_settings_from_path(&path);
+    let view = agent_profiles_view(&written, "a1").unwrap();
+    let b = view["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["letter"] == "B")
+        .unwrap();
+    assert_eq!(b["cell"]["additionalArguments"], "--model x");
+    assert_eq!(others(&written), before);
+}
+
+fn daemon_result(op: &str) -> CodingAgentResult {
+    CodingAgentResult {
+        request_id: "r".into(),
+        ok: true,
+        op: Some(op.into()),
+        error: None,
+        agent: None,
+        removed_id: None,
+        profile: None,
+    }
+}
+
+fn direct_outcome(op: &'static str) -> CodingAgentOpOutcome {
+    CodingAgentOpOutcome {
+        op,
+        agent: None,
+        removed_id: None,
+        profile: None,
+    }
+}
+
+#[test]
+fn profile_output_json_matches_between_paths() {
+    let mut cell = crate::config::settings::empty_profile_cell();
+    cell.command = "--model x".into();
+    let p = ProfileOutcome {
+        letter: "B".into(),
+        agent_id: Some("a1".into()),
+        cell: Some(cell),
+        label: Some("Fast".into()),
+    };
+    let direct = outcome_json(&CodingAgentOpOutcome {
+        profile: Some(p.clone()),
+        ..direct_outcome("profileAdd")
+    });
+    let queued = daemon_result_json(CodingAgentResult {
+        profile: Some(p.clone()),
+        ..daemon_result("profileAdd")
+    })
+    .unwrap();
+    let literal =
+        json!({"ok": true, "op": "profileAdd", "profile": serde_json::to_value(&p).unwrap()});
+    assert_eq!(direct, literal);
+    assert_eq!(queued, literal);
+
+    // Old shapes are unchanged: agent add and remove.
+    let agent = profile_fixture().agents.remove(0);
+    let added = json!({"ok": true, "op": "add", "agent": serde_json::to_value(&agent).unwrap()});
+    let direct_add = outcome_json(&CodingAgentOpOutcome {
+        agent: Some(agent.clone()),
+        ..direct_outcome("add")
+    });
+    let queued_add = daemon_result_json(CodingAgentResult {
+        agent: Some(agent),
+        ..daemon_result("add")
+    })
+    .unwrap();
+    assert_eq!(direct_add, added);
+    assert_eq!(queued_add, added);
+    let removed = json!({"ok": true, "op": "remove", "id": "gone"});
+    let direct_remove = outcome_json(&CodingAgentOpOutcome {
+        removed_id: Some("gone".into()),
+        ..direct_outcome("remove")
+    });
+    let queued_remove = daemon_result_json(CodingAgentResult {
+        removed_id: Some("gone".into()),
+        ..daemon_result("remove")
+    })
+    .unwrap();
+    assert_eq!(direct_remove, removed);
+    assert_eq!(queued_remove, removed);
+    let failed = CodingAgentResult {
+        ok: false,
+        error: Some("boom".into()),
+        ..daemon_result("profileAdd")
+    };
+    assert_eq!(daemon_result_json(failed).unwrap_err(), "boom");
+}
+
+#[test]
+fn profile_list_unknown_agent_uses_unknown_agent_id_error() {
+    let s = profile_fixture();
+    assert_eq!(
+        profiles_view_or_err(&s, "nope").unwrap_err(),
+        ops::unknown_agent_id_error("nope", &s.agents)
+    );
+    assert_eq!(
+        profiles_view_or_err(&s, "a1").unwrap(),
+        agent_profiles_view(&s, "a1").unwrap()
+    );
+}
