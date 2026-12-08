@@ -22,8 +22,11 @@ function resolveBinPath(platform, binDir) {
 
   const bundles = entries.filter((entry) => entry.isDirectory() && entry.name.endsWith('.app'));
   if (bundles.length !== 1) {
-    const found = bundles.length === 0 ? 'none' : `${bundles.length}: ${bundles.map((b) => b.name).join(', ')}`;
-    throw new Error(`macOS app bundle not found in ${binDir}: expected exactly one *.app directory, found ${found}`);
+    const found =
+      bundles.length === 0 ? 'none' : `${bundles.length}: ${bundles.map((b) => b.name).join(', ')}`;
+    throw new Error(
+      `macOS app bundle not found in ${binDir}: expected exactly one *.app directory, found ${found}`
+    );
   }
 
   const appDir = path.join(binDir, bundles[0].name);
@@ -44,7 +47,9 @@ function resolveBinPath(platform, binDir) {
     executable.includes('/') ||
     executable.includes('\\')
   ) {
-    throw new Error(`macOS app bundle is incomplete: valid CFBundleExecutable not found in ${plistPath}`);
+    throw new Error(
+      `macOS app bundle is incomplete: valid CFBundleExecutable not found in ${plistPath}`
+    );
   }
 
   return path.join(appDir, 'Contents', 'MacOS', executable);
@@ -56,7 +61,9 @@ function assertExecutable(platform, binDir) {
   try {
     stat = fs.statSync(binPath);
   } catch (err) {
-    throw new Error(`macOS app bundle is incomplete: executable missing at ${binPath} (${err.code})`);
+    throw new Error(
+      `macOS app bundle is incomplete: executable missing at ${binPath} (${err.code})`
+    );
   }
   if (!stat.isFile()) {
     throw new Error(`macOS app bundle is incomplete: not a regular file at ${binPath}`);
