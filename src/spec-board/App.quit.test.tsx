@@ -221,8 +221,8 @@ describe("SpecBoardApp quit gate", () => {
   });
 
   it(
-    "keeps the board inert while registration is unresolved and contains only the mutating controls"
-    , async () => {
+    "keeps the board inert while registration is unresolved and contains only the mutating controls",
+    async () => {
     const gate = deferred<unknown>();
     fake.onInvoke("quit_gate_register", () => gate.promise);
     setSpecBoardStore({
