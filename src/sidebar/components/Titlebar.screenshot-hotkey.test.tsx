@@ -224,7 +224,9 @@ describe("Titlebar screenshot hotkey status", () => {
     expect(mocks.getHotkeyStatus).not.toHaveBeenCalled();
   });
 
-  it("uses the typed status and label routes while preserving the complete native invoke allowlist", async () => {
+  it(
+    "uses the typed status and label routes while preserving the complete native invoke allowlist",
+    async () => {
     await mountTitlebar();
 
     expect(mocks.getHotkeyStatus).toHaveBeenCalledTimes(1);
