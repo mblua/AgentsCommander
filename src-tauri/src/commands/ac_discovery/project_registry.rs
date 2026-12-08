@@ -92,7 +92,7 @@ pub(crate) fn broadcast_project_archive_changed<R: tauri::Runtime>(
         reason,
         session_name: session_name.map(std::string::ToString::to_string),
     });
-    crate::web::commands::broadcast_all_r(app, "project_archive_changed", &payload);
+    crate::web::event_broadcast::broadcast_all_r(app, "project_archive_changed", &payload);
 }
 
 impl<R: tauri::Runtime> crate::config::archive_gate::ArchiveGateHost for tauri::AppHandle<R> {
