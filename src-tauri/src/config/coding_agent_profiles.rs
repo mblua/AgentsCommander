@@ -437,13 +437,6 @@ pub fn refresh_profile_outcome(o: ProfileOutcome, written: &AppSettings) -> Prof
 
 /// Read-only view of one agent's profiles for `profile list`. `None` when no agent in
 /// `s.agents` has exactly this id.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "first non-test caller is the profile list CLI in #5794 P02"
-    )
-)]
 pub fn agent_profiles_view(s: &AppSettings, agent_id: &str) -> Option<serde_json::Value> {
     if !s.agents.iter().any(|a| a.id == agent_id) {
         return None;
