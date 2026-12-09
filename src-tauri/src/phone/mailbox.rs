@@ -19,6 +19,7 @@ mod pty_claim;
 mod pty_dispatch;
 pub(crate) mod pty_observation;
 mod pty_validation;
+pub(crate) mod question;
 pub(crate) mod refresh;
 mod request_polling;
 pub(crate) mod response_observation;
@@ -118,7 +119,7 @@ use notice::{
 };
 pub(crate) use notice::{
     retain_unarchived_session_dirs, InternalNoticeGuard, InternalSystemNotice,
-    InternalSystemTarget, RemoteNoticeKind, WakeDeliveryOrigin,
+    InternalSystemTarget, QuestionNotice, QuestionNoticeKind, RemoteNoticeKind, WakeDeliveryOrigin,
 };
 pub use poller::MailboxPoller;
 #[cfg(test)]

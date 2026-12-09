@@ -1,0 +1,320 @@
+use super::*;
+use crate::question_board::Turn;
+
+const OWNER: &str = "p:r/a";
+const OTHER: &str = "p:r/ab";
+
+fn now() -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339("2026-12-08T10:00:00Z")
+        .expect("fixed time")
+        .with_timezone(&Utc)
+}
+
+fn owner() -> Owner {
+    Owner {
+        fqn: OWNER.to_string(),
+        root: "/roots/a".to_string(),
+    }
+}
+
+fn new_question(multiple: bool) -> NewQuestion {
+    NewQuestion {
+        question: " Which one? ".to_string(),
+        level1: "Short context.".to_string(),
+        level2: "Long context.".to_string(),
+        options: vec![" yes ".to_string(), "no".to_string(), "maybe".to_string()],
+        multiple,
+        blocking: true,
+    }
+}
+
+fn fixture() -> (tempfile::TempDir, QuestionStore) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = QuestionStore::open(dir.path().join("q.sqlite3")).expect("open store");
+    (dir, store)
+}
+
+fn post(store: &QuestionStore, multiple: bool) -> i64 {
+    store
+        .post(&owner(), &new_question(multiple), now())
+        .expect("post")
+}
+
+fn picks(values: &[&str]) -> Vec<String> {
+    values.iter().map(|value| (*value).to_string()).collect()
+}
+
+fn wrong_state(id: i64, state: &'static str) -> QuestionBoardError {
+    QuestionBoardError::WrongState { id, state }
+}
+
+fn schema_version(path: &std::path::Path) -> i64 {
+    let conn = Connection::open(path).expect("raw open");
+    conn.query_row("SELECT version FROM question_board_schema", [], |row| {
+        row.get(0)
+    })
+    .expect("version")
+}
+
+#[test]
+fn post_and_list_round_trip_with_camel_case_serde() {
+    let (_dir, store) = fixture();
+    let id = post(&store, false);
+    let list = store.list().expect("list");
+    assert_eq!(list.len(), 1);
+    let question = &list[0];
+    assert_eq!(question.id, id);
+    assert_eq!(question.owner_fqn, OWNER);
+    assert_eq!(
+        (question.project.as_str(), question.room.as_deref()),
+        ("p", Some("r"))
+    );
+    assert_eq!(question.agent, "a");
+    assert_eq!(question.question, "Which one?");
+    assert_eq!(question.options, picks(&["yes", "no", "maybe"]));
+    assert!(!question.multiple && question.blocking);
+    assert_eq!(question.state, QuestionState::Open);
+    assert_eq!(question.turn, Some(Turn::User));
+    assert_eq!(question.created_at, "2026-12-08T10:00:00Z");
+    assert_eq!(question.closed_at, None);
+    let json = serde_json::to_value(question).expect("serialize");
+    assert_eq!(json["ownerFqn"], OWNER);
+    assert_eq!(json["createdAt"], "2026-12-08T10:00:00Z");
+    assert_eq!(json["closedAt"], serde_json::Value::Null);
+    assert_eq!(json["state"], "open");
+    assert_eq!(json["turn"], "user");
+    assert_eq!(json["messages"], serde_json::json!([]));
+}
+
+#[test]
+fn reopening_the_file_keeps_rows_and_version_one() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("q.sqlite3");
+    let first = QuestionStore::open(path.clone()).expect("open");
+    let id = post(&first, false);
+    drop(first);
+    let second = QuestionStore::open(path.clone()).expect("reopen");
+    assert_eq!(second.list().expect("list")[0].id, id);
+    drop(second);
+    assert_eq!(schema_version(&path), 1);
+}
+
+#[test]
+fn an_unknown_schema_version_fails_to_open() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("q.sqlite3");
+    drop(QuestionStore::open(path.clone()).expect("open"));
+    let conn = Connection::open(&path).expect("raw open");
+    conn.execute("UPDATE question_board_schema SET version = 2", [])
+        .expect("bump");
+    drop(conn);
+    let error = QuestionStore::open(path).err().expect("open must fail");
+    let expected = "unsupported question board schema version 2".to_string();
+    assert_eq!(error, QuestionBoardError::Storage(expected));
+}
+
+#[test]
+fn open_in_a_missing_directory_is_a_storage_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("missing").join("q.sqlite3");
+    let error = QuestionStore::open(path).err().expect("open must fail");
+    assert!(matches!(error, QuestionBoardError::Storage(_)), "{error:?}");
+}
+
+#[test]
+fn every_method_reports_not_found() {
+    let (_dir, store) = fixture();
+    let missing = QuestionBoardError::NotFound(999);
+    assert_eq!(
+        store.agent_reply(999, OWNER, "x", now()),
+        Err(missing.clone())
+    );
+    assert_eq!(store.agent_close(999, OWNER, now()), Err(missing.clone()));
+    assert_eq!(store.get_owned(999, OWNER).err(), Some(missing.clone()));
+    assert_eq!(
+        store.user_answer(999, &[], "x", now()).err(),
+        Some(missing.clone())
+    );
+    assert_eq!(store.user_close(999, now()).err(), Some(missing.clone()));
+    assert_eq!(store.reopen(999), Err(missing.clone()));
+    assert_eq!(store.add_system(999, "x", now()), Err(missing));
+}
+
+#[test]
+fn a_prefix_sharing_fqn_is_not_the_owner() {
+    let (_dir, store) = fixture();
+    let id = post(&store, false);
+    let foreign = QuestionBoardError::NotOwner(id);
+    assert_eq!(
+        store.agent_reply(id, OTHER, "x", now()),
+        Err(foreign.clone())
+    );
+    assert_eq!(store.agent_close(id, OTHER, now()), Err(foreign.clone()));
+    assert_eq!(store.get_owned(id, OTHER).err(), Some(foreign));
+    assert_eq!(store.get_owned(id, OWNER).expect("owned").id, id);
+    assert_eq!(store.agent_reply(id, OWNER, "x", now()), Ok(()));
+    assert_eq!(store.agent_close(id, OWNER, now()), Ok(()));
+}
+
+#[test]
+fn closed_questions_reject_writes_and_open_ones_reject_reopen() {
+    let (_dir, store) = fixture();
+    let id = post(&store, false);
+    assert_eq!(store.reopen(id), Err(wrong_state(id, "open")));
+    store.agent_close(id, OWNER, now()).expect("close");
+    let closed = wrong_state(id, "closed-by-agent");
+    assert_eq!(
+        store.agent_reply(id, OWNER, "x", now()),
+        Err(closed.clone())
+    );
+    assert_eq!(store.agent_close(id, OWNER, now()), Err(closed.clone()));
+    assert_eq!(
+        store.user_answer(id, &picks(&["yes"]), "", now()).err(),
+        Some(closed.clone())
+    );
+    assert_eq!(store.user_close(id, now()).err(), Some(closed));
+}
+
+#[test]
+fn user_answer_rejects_two_picks_on_single_choice_and_empty_answers() {
+    let (_dir, store) = fixture();
+    let id = post(&store, false);
+    let two = store.user_answer(id, &picks(&["yes", "no"]), "", now());
+    assert!(
+        matches!(two, Err(QuestionBoardError::Invalid(_))),
+        "{two:?}"
+    );
+    let empty = store.user_answer(id, &[], "  ", now());
+    let expected = "choose an option or write a text".to_string();
+    assert_eq!(empty.err(), Some(QuestionBoardError::Invalid(expected)));
+    let reply = store.agent_reply(id, OWNER, " \n", now());
+    assert_eq!(
+        reply,
+        Err(QuestionBoardError::Invalid(
+            "reply text is empty".to_string()
+        ))
+    );
+}
+
+#[test]
+fn user_answer_accepts_a_pick_only_and_a_text_only_answer() {
+    let (_dir, store) = fixture();
+    let pick_only = post(&store, false);
+    let answer = store.user_answer(pick_only, &picks(&["yes"]), "", now());
+    assert!(answer.is_ok(), "{answer:?}");
+    let text_only = post(&store, false);
+    let answer = store.user_answer(text_only, &[], "my own answer", now());
+    assert!(answer.is_ok(), "{answer:?}");
+}
+
+#[test]
+fn user_close_then_reopen() {
+    let (_dir, store) = fixture();
+    let id = post(&store, false);
+    let target = store.user_close(id, now()).expect("user close");
+    assert_eq!(target.owner_fqn, OWNER);
+    assert_eq!(target.owner_root, "/roots/a");
+    assert_eq!(target.agent, "a");
+    let closed = store.get_owned(id, OWNER).expect("owned");
+    assert_eq!(closed.state, QuestionState::ClosedByUser);
+    assert_eq!(closed.closed_at.as_deref(), Some("2026-12-08T10:00:00Z"));
+    assert_eq!(closed.turn, None);
+    store.reopen(id).expect("reopen");
+    let reopened = store.get_owned(id, OWNER).expect("owned");
+    assert_eq!(reopened.state, QuestionState::Open);
+    assert_eq!(reopened.closed_at, None);
+}
+
+#[test]
+fn add_system_on_a_closed_question_keeps_the_turn() {
+    let (_dir, store) = fixture();
+    let id = post(&store, false);
+    store.agent_close(id, OWNER, now()).expect("close");
+    store
+        .add_system(id, "delivery failed", now())
+        .expect("system");
+    let question = store.get_owned(id, OWNER).expect("owned");
+    assert_eq!(question.turn, None);
+    assert_eq!(question.messages.len(), 1);
+    assert_eq!(question.messages[0].author, Author::System);
+    assert_eq!(question.messages[0].text, "delivery failed");
+}
+
+#[test]
+fn the_thread_and_the_open_count_follow_answers_and_replies() {
+    let (_dir, store) = fixture();
+    assert_eq!(store.open_count(), Ok(0));
+    let id = post(&store, true);
+    let other = post(&store, false);
+    assert_eq!(store.open_count(), Ok(2));
+    let target = store
+        .user_answer(id, &picks(&["yes", "no"]), " why ", now())
+        .expect("answer");
+    assert_eq!(target.agent, "a");
+    let answered = store.get_owned(id, OWNER).expect("owned");
+    assert_eq!(answered.turn, Some(Turn::Agent));
+    store.add_system(id, "notice sent", now()).expect("system");
+    store
+        .agent_reply(id, OWNER, " thanks ", now())
+        .expect("reply");
+    let thread = store.get_owned(id, OWNER).expect("owned");
+    assert_eq!(thread.turn, Some(Turn::User));
+    let authors: Vec<Author> = thread
+        .messages
+        .iter()
+        .map(|message| message.author)
+        .collect();
+    assert_eq!(authors, [Author::User, Author::System, Author::Agent]);
+    assert_eq!(thread.messages[0].picked, picks(&["yes", "no"]));
+    assert_eq!(thread.messages[0].text, "why");
+    assert_eq!(thread.messages[2].text, "thanks");
+    store.user_close(other, now()).expect("close");
+    assert_eq!(store.open_count(), Ok(1));
+    let ids: Vec<i64> = store
+        .list()
+        .expect("list")
+        .iter()
+        .map(|question| question.id)
+        .collect();
+    assert_eq!(ids, [other, id]);
+}
+
+#[test]
+fn two_posts_get_two_distinct_increasing_ids() {
+    let (_dir, store) = fixture();
+    let first = post(&store, false);
+    let mut second_question = new_question(false);
+    second_question.question = "Second question?".to_string();
+    let second = store.post(&owner(), &second_question, now()).expect("post");
+    assert!(first > 0 && second > first, "{first} then {second}");
+    assert_eq!(
+        store.get_owned(first, OWNER).expect("first").question,
+        "Which one?"
+    );
+    assert_eq!(
+        store.get_owned(second, OWNER).expect("second").question,
+        "Second question?"
+    );
+}
+
+#[test]
+fn the_managed_state_exposes_the_store_or_its_error() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let store = QuestionStore::open(dir.path().join("q.sqlite3")).expect("open");
+    let state = QuestionBoardState {
+        store: Ok(Arc::new(store)),
+    };
+    assert_eq!(
+        state
+            .store
+            .as_ref()
+            .expect("store")
+            .open_count()
+            .expect("count"),
+        0
+    );
+    let state = QuestionBoardState {
+        store: Err("x".to_string()),
+    };
+    assert!(state.store.is_err());
+}

@@ -1,0 +1,35 @@
+/* Question board sidebar row (#5886). */
+.question-board-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 4px var(--spacing-sm);
+  border: none;
+  background: transparent;
+  color: var(--sidebar-fg);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.question-board-row:hover {
+  background: var(--sidebar-hover);
+}
+
+.question-board-count {
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--status-pending);
+  color: #000;
+  font-weight: 600;
+  text-align: center;
+}
+
+.question-board-row-error {
+  padding: 2px var(--spacing-sm);
+  color: var(--status-exited);
+  font-size: var(--font-size-sm);
+}

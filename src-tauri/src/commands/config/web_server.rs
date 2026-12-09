@@ -204,7 +204,17 @@ pub(crate) fn build_web_server_owned_status(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn web_remote_url(bind: &str, port: u16, token: &str) -> Result<String, String> {
+    web_page_url(bind, port, token, "browser")
+}
+
+pub(crate) fn web_page_url(
+    bind: &str,
+    port: u16,
+    token: &str,
+    window: &str,
+) -> Result<String, String> {
     let destination_ip = match bind
         .parse::<IpAddr>()
         .map_err(|error| format!("Invalid web server bind address '{bind}': {error}"))?
@@ -216,14 +226,18 @@ pub(crate) fn web_remote_url(bind: &str, port: u16, token: &str) -> Result<Strin
     let socket_addr = SocketAddr::new(destination_ip, port);
 
     Ok(format!(
-        "http://{socket_addr}/?window=browser&remoteToken={token}"
+        "http://{socket_addr}/?window={window}&remoteToken={token}"
     ))
 }
 
-#[tauri::command]
-pub async fn open_web_remote(ws_handle: State<'_, WebServerHandle>) -> Result<(), String> {
+/// URL of the web page `window` with the persisted web token, only while this app process
+/// owns the running web server (checked before and after building the URL).
+pub(crate) fn authorized_web_page_url(
+    ws_handle: &WebServerHandle,
+    window: &str,
+) -> Result<String, String> {
     let settings = load_settings();
-    let authorized = ensure_web_remote_open_allowed(&settings, &ws_handle)?;
+    let authorized = ensure_web_remote_open_allowed(&settings, ws_handle)?;
 
     let token = crate::web::auth::read_persisted_web_token(crate::config::config_dir().as_deref())?;
 
@@ -231,14 +245,19 @@ pub async fn open_web_remote(ws_handle: State<'_, WebServerHandle>) -> Result<()
         .endpoint
         .as_ref()
         .ok_or("Web server is not owned by this app process")?;
-    let url = web_remote_url(bind, *port, token.trim())?;
+    let url = web_page_url(bind, *port, token.trim(), window)?;
 
     let current_settings = load_settings();
-    let revalidated = ensure_web_remote_open_allowed(&current_settings, &ws_handle)?;
+    let revalidated = ensure_web_remote_open_allowed(&current_settings, ws_handle)?;
     if revalidated != authorized {
         return Err("Web server is not owned by this app process".into());
     }
+    Ok(url)
+}
 
+#[tauri::command]
+pub async fn open_web_remote(ws_handle: State<'_, WebServerHandle>) -> Result<(), String> {
+    let url = authorized_web_page_url(&ws_handle, "browser")?;
     open::that(&url).map_err(|e| format!("Failed to open browser: {e}"))?;
     Ok(())
 }

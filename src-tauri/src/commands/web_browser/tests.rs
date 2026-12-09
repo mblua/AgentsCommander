@@ -274,3 +274,49 @@ fn a_remote_capability_flips_the_rejection() {
     let error = invoke(&browser, "acl_probe", "https://example.com/").unwrap_err();
     assert!(error.to_string().contains("not allowed"), "{error}");
 }
+
+#[test]
+fn redact_remote_token_drops_only_the_token() {
+    let token = uuid::Uuid::new_v4();
+    assert_eq!(
+        redact_remote_token(&format!(
+            "http://127.0.0.1:7777/?window=questions&remoteToken={token}"
+        )),
+        "http://127.0.0.1:7777/?window=questions"
+    );
+    assert_eq!(
+        redact_remote_token("http://127.0.0.1:7777/?remoteToken=x"),
+        "http://127.0.0.1:7777/"
+    );
+    assert_eq!(
+        redact_remote_token("https://example.com/p?a=1&b=2"),
+        "https://example.com/p?a=1&b=2"
+    );
+}
+
+fn token_snapshot() -> WebBrowserSnapshot {
+    let token = uuid::Uuid::new_v4();
+    BrowserModel {
+        url: Some(format!(
+            "http://127.0.0.1:7777/?window=questions&remoteToken={token}"
+        )),
+        ..Default::default()
+    }
+    .snapshot()
+}
+
+#[test]
+fn the_snapshot_url_carries_no_remote_token() {
+    assert_eq!(
+        token_snapshot().url,
+        "http://127.0.0.1:7777/?window=questions"
+    );
+}
+
+#[test]
+fn the_agent_visible_status_reply_carries_no_remote_token() {
+    let reply =
+        crate::phone::mailbox::browser::response_json("web-browser-status", &token_snapshot());
+    let url = reply["url"].as_str().expect("url is a string");
+    assert!(!url.contains("remoteToken"), "{url}");
+}

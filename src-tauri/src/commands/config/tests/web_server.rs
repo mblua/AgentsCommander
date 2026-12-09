@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::config::web_server::web_page_url;
 
 #[test]
 fn web_remote_url_maps_wildcards_and_preserves_concrete_ips() {
@@ -47,6 +48,18 @@ fn web_remote_url_rejects_invalid_bind() {
     let error = web_remote_url("not-an-ip", 8888, "test-token").unwrap_err();
 
     assert!(error.starts_with("Invalid web server bind address 'not-an-ip':"));
+}
+
+#[test]
+fn web_page_url_names_the_window_and_maps_wildcards() {
+    assert_eq!(
+        web_page_url("0.0.0.0", 7777, "t", "questions").unwrap(),
+        "http://127.0.0.1:7777/?window=questions&remoteToken=t"
+    );
+    assert_eq!(
+        web_page_url("::", 7777, "t", "questions").unwrap(),
+        "http://[::1]:7777/?window=questions&remoteToken=t"
+    );
 }
 
 #[test]

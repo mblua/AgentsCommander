@@ -30,6 +30,7 @@ pub mod phone;
 pub(crate) mod process;
 pub mod pty;
 pub(crate) mod pty_input;
+pub(crate) mod question_board;
 pub(crate) mod repos;
 pub mod resource_monitor;
 pub mod screenshot;
@@ -415,7 +416,9 @@ fn invoke_handler(
         c::voice::voice_mark_recording, c::voice::voice_had_typing, c::config::save_debug_logs,
         c::config::append_rail_diagnostic, c::config::drain_error_logs,
         c::config::get_error_popup_mutes, c::config::set_error_popup_muted,
-        c::config::open_web_remote, c::config::start_api_server, c::config::stop_api_server,
+        c::config::open_web_remote, c::question_board::question_board_status,
+        c::question_board::question_board_open, c::config::start_api_server,
+        c::config::stop_api_server,
         c::config::api_server_status, c::config::mint_api_client, c::config::start_web_server,
         c::config::stop_web_server, c::config::get_web_server_status,
         c::config::get_web_server_owned_status, c::config::list_web_server_interfaces,

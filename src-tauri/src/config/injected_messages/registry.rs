@@ -22,13 +22,15 @@ pub(crate) const INJECTED_MESSAGES_STATE_FILENAME: &str =
 /// default; content is versioned per entry by sha256.
 pub(crate) const SCHEMA_VERSION: u32 = 1;
 /// Versions the SET of covered ids.
-pub(crate) const COVERAGE_VERSION: u32 = 2;
+pub(crate) const COVERAGE_VERSION: u32 = 3;
 
 pub(crate) const CONTEXT_ALERT_MESSAGE_ID: &str = "context-alert";
 pub(crate) const CI_STARTED_MESSAGE_ID: &str = "ci-started";
 pub(crate) const CI_FINISHED_MESSAGE_ID: &str = "ci-finished";
 pub(crate) const BRANCH_STALE_MESSAGE_ID: &str = "branch-stale";
 pub(crate) const NOTICE_BLIND_GAP_MESSAGE_ID: &str = "notice-blind-gap";
+pub(crate) const QUESTION_ANSWERED_MESSAGE_ID: &str = "question-answered";
+pub(crate) const QUESTION_CLOSED_BY_USER_MESSAGE_ID: &str = "question-closed-by-user";
 
 pub(crate) const TOKEN_MEMBER: &str = "%MEMBER%";
 pub(crate) const TOKEN_WORKGROUP: &str = "%WORKGROUP%";
@@ -42,6 +44,7 @@ pub(crate) const TOKEN_BASE: &str = "%BASE%";
 pub(crate) const TOKEN_BEHIND: &str = "%BEHIND%";
 pub(crate) const TOKEN_GAP: &str = "%GAP%";
 pub(crate) const TOKEN_SINCE: &str = "%SINCE%";
+pub(crate) const TOKEN_QUESTION: &str = "%QUESTION%";
 
 /// The only embedded copy of the context-alert wording. 125 characters, 125
 /// UTF-8 bytes, sha256 `e672581d47e7e4a4749b510f23eff72982ff3fa5261109122b3bdf8fdfda153f`.
@@ -74,6 +77,16 @@ pub(crate) const DEFAULT_BRANCH_STALE_TEMPLATE: &str = "[AgentsCommander] %REPO%
 /// who edits one and forgets the other gets two silently diverging texts.
 pub(crate) const DEFAULT_NOTICE_BLIND_GAP_TEMPLATE: &str = " AgentsCommander could not reach \
     GitHub for %GAP%; the previous confirmed state is from %SINCE%.";
+
+/// sha256 `f2843daa42e91e1939c280edae9a5c8cda5a0d93ecefd41ab61dba0a38973780`.
+pub(crate) const DEFAULT_QUESTION_ANSWERED_TEMPLATE: &str = "[AgentsCommander question board] \
+    The user answered your question #%QUESTION%. Read it with `question get --id %QUESTION%`, \
+    then reply with `question reply` or close it with `question close`.";
+
+/// sha256 `ac05a478c9d102a132c07cb67933e445ec73870197e39e2808ac6f7afabcaaaa`.
+pub(crate) const DEFAULT_QUESTION_CLOSED_BY_USER_TEMPLATE: &str = "[AgentsCommander question \
+    board] The user closed your question #%QUESTION% (closed-by-user). Read it with `question \
+    get --id %QUESTION%`; no reply is needed.";
 
 /// The only bound between an operator's template and the coordinator's PTY.
 /// `PTY_INPUT_MAX_BYTES` is enforced inside `validate_pty_input_text`, which the
@@ -138,7 +151,19 @@ const NOTICE_BLIND_GAP_DOC_COMMENT: &str = "\
 #   %GAP%    how long GitHub was unreachable, e.g. 47 minutes
 #   %SINCE%  time of the previous confirmed state, local with a numeric UTC offset";
 
-pub(super) const KNOWN_MESSAGES: [MessageSpec; 5] = [
+const QUESTION_ANSWERED_DOC_COMMENT: &str = "\
+# Injected into the terminal of the agent that posted a question board question
+# when the user answers it.
+# Placeholders:
+#   %QUESTION%  question number, e.g. 41";
+
+const QUESTION_CLOSED_BY_USER_DOC_COMMENT: &str = "\
+# Injected into the terminal of the agent that posted a question board question
+# when the user closes it from the board.
+# Placeholders:
+#   %QUESTION%  question number, e.g. 41";
+
+pub(super) const KNOWN_MESSAGES: [MessageSpec; 7] = [
     MessageSpec {
         id: CONTEXT_ALERT_MESSAGE_ID,
         default_template: DEFAULT_CONTEXT_ALERT_TEMPLATE,
@@ -185,6 +210,20 @@ pub(super) const KNOWN_MESSAGES: [MessageSpec; 5] = [
         known_default_sha256: &["e895fefbd3e482568d4e21ac22f3826d10d8a7911b3303239726a2b8ade49aff"],
         tokens: &[TOKEN_GAP, TOKEN_SINCE],
         doc_comment: NOTICE_BLIND_GAP_DOC_COMMENT,
+    },
+    MessageSpec {
+        id: QUESTION_ANSWERED_MESSAGE_ID,
+        default_template: DEFAULT_QUESTION_ANSWERED_TEMPLATE,
+        known_default_sha256: &["f2843daa42e91e1939c280edae9a5c8cda5a0d93ecefd41ab61dba0a38973780"],
+        tokens: &[TOKEN_QUESTION],
+        doc_comment: QUESTION_ANSWERED_DOC_COMMENT,
+    },
+    MessageSpec {
+        id: QUESTION_CLOSED_BY_USER_MESSAGE_ID,
+        default_template: DEFAULT_QUESTION_CLOSED_BY_USER_TEMPLATE,
+        known_default_sha256: &["ac05a478c9d102a132c07cb67933e445ec73870197e39e2808ac6f7afabcaaaa"],
+        tokens: &[TOKEN_QUESTION],
+        doc_comment: QUESTION_CLOSED_BY_USER_DOC_COMMENT,
     },
 ];
 

@@ -15,8 +15,19 @@ import {
   type Sources,
 } from "./testing/ipc-contract-scan";
 
-const WS_ONLY_COMMANDS = ["broadcast_event", "get_pty_size", "subscribe_session"];
-const FORWARDER_SITES: Record<string, number> = { "src/shared/ipc.ts": 1 };
+const WS_ONLY_COMMANDS = [
+  "broadcast_event",
+  "get_pty_size",
+  "subscribe_session",
+  "question_board_list",
+  "question_board_answer",
+  "question_board_close",
+  "question_board_reopen",
+];
+const FORWARDER_SITES: Record<string, number> = {
+  "src/shared/ipc.ts": 1,
+  "src/shared/question-board.ts": 1,
+};
 const OPTS: ContractOptions = { wsOnly: WS_ONLY_COMMANDS, forwarders: FORWARDER_SITES };
 
 const ROOT = new URL("../../", import.meta.url);

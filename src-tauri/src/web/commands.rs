@@ -40,6 +40,7 @@ mod agent_update_dispatch;
 mod args;
 mod coding_agent_dispatch;
 mod protocol;
+mod question_board_dispatch;
 mod session_dispatch;
 mod settings_dispatch;
 
@@ -47,6 +48,9 @@ use agent_update_dispatch::dispatch_agent_update_command;
 #[cfg(test)]
 use args::terminal_dimension;
 use args::{require_json, require_str};
+pub(crate) use question_board_dispatch::{
+    BoxResult as QuestionBoardResult, QuestionBoardOperations,
+};
 
 use protocol::{
     route_web_command, validate_client_broadcast, BrowserProjectCommand, WebCommandRoute,
@@ -76,7 +80,9 @@ pub(crate) struct WebSessionCreate {
 
 pub(crate) use agent_update_dispatch::AgentUpdateOperations;
 
-pub(crate) trait WebOperations: AgentUpdateOperations + Send + Sync {
+pub(crate) trait WebOperations:
+    AgentUpdateOperations + QuestionBoardOperations + Send + Sync
+{
     fn selection(&self) -> &crate::session::selection::SelectionCoordinator;
     fn warnings(&self) -> &crate::session::warnings::SessionWarningState;
     fn purge_guard(&self) -> Option<&Arc<crate::session::purge_guard::PurgeGuard>>;
@@ -193,6 +199,11 @@ async fn dispatch_inner(state: &WsState, cmd: &str, args: &Value) -> Result<Valu
     let operations = state.operations.as_ref();
     if let Some(result) =
         dispatch_agent_update_command(operations, &state.settings, cmd, args).await
+    {
+        return result;
+    }
+    if let Some(result) =
+        question_board_dispatch::dispatch_question_board_command(operations, cmd, args).await
     {
         return result;
     }

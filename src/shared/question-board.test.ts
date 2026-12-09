@@ -1,0 +1,99 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const platform = vi.hoisted(() => ({ isTauri: true }));
+vi.mock("./platform", () => ({
+  get isTauri() {
+    return platform.isTauri;
+  },
+  isBrowser: false,
+}));
+
+import { createQuestionBoardAPI, type QuestionBoardStatus } from "./question-board";
+
+type Call = { cmd: string; args?: Record<string, unknown> };
+
+function fakeTransport() {
+  const calls: Call[] = [];
+  const listens: string[] = [];
+  const unlisten = vi.fn();
+  return {
+    calls,
+    listens,
+    unlisten,
+    transport: {
+      invoke: async <T>(cmd: string, args?: Record<string, unknown>) => {
+        calls.push(args === undefined ? { cmd } : { cmd, args });
+        return undefined as T;
+      },
+      listen: async <T>(event: string, _cb: (payload: T) => void) => {
+        listens.push(event);
+        return unlisten;
+      },
+    },
+  };
+}
+
+afterEach(() => {
+  platform.isTauri = true;
+  vi.restoreAllMocks();
+  sessionStorage.clear();
+});
+
+describe("createQuestionBoardAPI", () => {
+  it("sends each command name with its exact args", async () => {
+    const fake = fakeTransport();
+    const api = createQuestionBoardAPI(fake.transport);
+    await api.status();
+    await api.open();
+    await api.list();
+    await api.answer(7, ["A", "B"], "note");
+    await api.close(8);
+    await api.reopen(9);
+    expect(fake.calls).toEqual([
+      { cmd: "question_board_status" },
+      { cmd: "question_board_open" },
+      { cmd: "question_board_list" },
+      { cmd: "question_board_answer", args: { id: 7, picked: ["A", "B"], text: "note" } },
+      { cmd: "question_board_close", args: { id: 8 } },
+      { cmd: "question_board_reopen", args: { id: 9 } },
+    ]);
+  });
+
+  it("onChanged listens to question_board_changed", async () => {
+    const fake = fakeTransport();
+    const api = createQuestionBoardAPI(fake.transport);
+    const unlisten = await api.onChanged((_s: QuestionBoardStatus) => {});
+    expect(fake.listens).toEqual(["question_board_changed"]);
+    expect(unlisten).toBe(fake.unlisten);
+  });
+
+  it("open() in browser mode opens ?window=questions in a new tab with the token", async () => {
+    platform.isTauri = false;
+    const token = "0123abcd-0123-4abc-8def-0123456789ab";
+    sessionStorage.setItem("remoteToken", token);
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const fake = fakeTransport();
+    await expect(createQuestionBoardAPI(fake.transport).open()).resolves.toBeUndefined();
+    expect(open).toHaveBeenCalledWith(
+      "/?window=questions&remoteToken=" + encodeURIComponent(token),
+      "_blank",
+      "noopener",
+    );
+    expect(fake.calls).toEqual([]);
+  });
+});
+
+describe("QuestionBoardAPI", () => {
+  it("imports without throwing when ./ipc has no transport; status() rejects", async () => {
+    vi.resetModules();
+    vi.doMock("./ipc", () => ({}));
+    try {
+      const mod = await import("./question-board");
+      await expect(mod.QuestionBoardAPI.status()).rejects.toBeDefined();
+    } finally {
+      vi.doUnmock("./ipc");
+      vi.resetModules();
+    }
+  });
+});

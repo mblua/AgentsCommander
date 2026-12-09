@@ -25,6 +25,7 @@ mod open_project;
 pub(crate) mod outbox_delivery;
 mod plain_clear;
 mod purge_wg;
+mod question;
 mod raise_hand;
 mod role_experiment;
 pub(crate) mod self_clear;
@@ -155,6 +156,9 @@ pub enum Commands {
     /// Drive the web browser shown over the terminal pane: navigate, reload, status
     #[command(name = "web-browser")]
     WebBrowser(web_browser::WebBrowserArgs),
+    /// Post a question for the user on the question board, and reply, close or get it
+    #[command(name = "question")]
+    Question(question::QuestionArgs),
     /// List reachable peers (returns JSON array with name, status, role, teams)
     ListPeers(list_peers::ListPeersArgs),
     /// List reachable peers (lean JSON — name, working, sessionStatus, reachable, teams)
@@ -461,6 +465,7 @@ pub fn handle_cli(
         Commands::SelfRestart(args) => self_restart::execute(args),
         Commands::RaiseHand(args) => raise_hand::execute(args),
         Commands::WebBrowser(args) => web_browser::execute(args),
+        Commands::Question(args) => question::execute(args),
         Commands::ListPeers(args) => list_peers::execute(args),
         Commands::ListPeersLean(args) => list_peers::execute_lean(args),
         Commands::ListSessions(args) => list_sessions::execute(args),

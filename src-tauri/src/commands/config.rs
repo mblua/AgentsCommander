@@ -104,6 +104,7 @@ pub(crate) use profile_selection::{
 };
 
 mod web_server;
+pub(crate) use self::web_server::authorized_web_page_url;
 pub(crate) use self::web_server::begin_web_server_start;
 pub use self::web_server::{
     __cmd__api_server_status, __cmd__get_web_server_owned_status, __cmd__get_web_server_status,

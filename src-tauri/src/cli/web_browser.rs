@@ -125,7 +125,11 @@ fn outbox_dir(ac_dir: &Path, is_root: bool) -> PathBuf {
     )
 }
 
-fn request(session: SessionArgs, action: &str, body: String) -> Result<String, (i32, String)> {
+pub(super) fn request(
+    session: SessionArgs,
+    action: &str,
+    body: String,
+) -> Result<String, (i32, String)> {
     let root = session.root.ok_or((1, "--root is required.".to_string()))?;
     let (_, is_root) = crate::cli::validate_cli_token(&session.token).map_err(|m| (1, m))?;
     let ac_dir = PathBuf::from(&root).join(crate::config::agent_local_dir_name());

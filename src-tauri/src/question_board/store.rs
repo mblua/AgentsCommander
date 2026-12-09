@@ -1,0 +1,503 @@
+//! Question board store: sole owner of `question-board.sqlite3`, its schema and its SQL.
+//!
+//! Includes opening, migration, every read and write, and the managed app state. Does not
+//! include directory creation (setup creates the config directory) or any notice delivery.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
+
+use super::{
+    split_fqn, turn, validate_new, validate_pick, validate_text, Author, MessageView, NewQuestion,
+    NoticeTarget, Owner, QuestionBoardError, QuestionState, QuestionView,
+};
+
+const DB_FILENAME: &str = "question-board.sqlite3";
+const SCHEMA_VERSION: i64 = 1;
+
+const SCHEMA_V1: &str = "
+CREATE TABLE questions(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, owner_fqn TEXT NOT NULL, owner_root TEXT NOT NULL,
+  project TEXT NOT NULL, room TEXT, agent TEXT NOT NULL, question TEXT NOT NULL,
+  level1 TEXT NOT NULL, level2 TEXT NOT NULL, options_json TEXT NOT NULL,
+  multiple INTEGER NOT NULL, blocking INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK (state IN ('open','closed-by-agent','closed-by-user')),
+  created_at TEXT NOT NULL, closed_at TEXT);
+CREATE TABLE question_messages(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_id INTEGER NOT NULL REFERENCES questions(id),
+  author TEXT NOT NULL CHECK (author IN ('agent','user','system')),
+  text TEXT NOT NULL, picked_json TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE INDEX question_messages_by_question ON question_messages(question_id, id);
+";
+
+const QUESTION_COLUMNS: &str = "id, owner_fqn, project, room, agent, question, level1, \
+     level2, options_json, multiple, blocking, state, created_at, closed_at";
+
+impl From<rusqlite::Error> for QuestionBoardError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Storage(error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for QuestionBoardError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Storage(error.to_string())
+    }
+}
+
+fn timestamp(now: DateTime<Utc>) -> String {
+    now.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+fn parse_state(text: &str) -> Result<QuestionState, QuestionBoardError> {
+    QuestionState::parse(text)
+        .ok_or_else(|| QuestionBoardError::Storage(format!("unknown question state {text}")))
+}
+
+/// The columns every check and notice needs, read inside the caller's transaction.
+struct Head {
+    owner_fqn: String,
+    owner_root: String,
+    agent: String,
+    state: QuestionState,
+    options: Vec<String>,
+    multiple: bool,
+}
+
+impl Head {
+    fn read(tx: &Transaction<'_>, id: i64) -> Result<Self, QuestionBoardError> {
+        let row = tx
+            .query_row(
+                "SELECT owner_fqn, owner_root, agent, state, options_json, multiple \
+                 FROM questions WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, bool>(5)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let (owner_fqn, owner_root, agent, state, options, multiple) =
+            row.ok_or(QuestionBoardError::NotFound(id))?;
+        Ok(Self {
+            owner_fqn,
+            owner_root,
+            agent,
+            state: parse_state(&state)?,
+            options: serde_json::from_str(&options)?,
+            multiple,
+        })
+    }
+
+    fn require_owner(&self, id: i64, owner_fqn: &str) -> Result<(), QuestionBoardError> {
+        if self.owner_fqn == owner_fqn {
+            Ok(())
+        } else {
+            Err(QuestionBoardError::NotOwner(id))
+        }
+    }
+
+    fn require_state(&self, id: i64, allowed: &[QuestionState]) -> Result<(), QuestionBoardError> {
+        if allowed.contains(&self.state) {
+            Ok(())
+        } else {
+            Err(QuestionBoardError::WrongState {
+                id,
+                state: self.state.as_str(),
+            })
+        }
+    }
+
+    fn notice_target(self) -> NoticeTarget {
+        NoticeTarget {
+            owner_fqn: self.owner_fqn,
+            owner_root: self.owner_root,
+            agent: self.agent,
+        }
+    }
+}
+
+fn insert_message(
+    tx: &Transaction<'_>,
+    id: i64,
+    author: Author,
+    text: &str,
+    picked: &[String],
+    now: DateTime<Utc>,
+) -> Result<(), QuestionBoardError> {
+    tx.execute(
+        "INSERT INTO question_messages(question_id, author, text, picked_json, created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![
+            id,
+            author.as_str(),
+            text,
+            serde_json::to_string(picked)?,
+            timestamp(now)
+        ],
+    )?;
+    Ok(())
+}
+
+fn set_state(
+    tx: &Transaction<'_>,
+    id: i64,
+    state: QuestionState,
+    closed_at: Option<String>,
+) -> Result<(), QuestionBoardError> {
+    tx.execute(
+        "UPDATE questions SET state = ?2, closed_at = ?3 WHERE id = ?1",
+        params![id, state.as_str(), closed_at],
+    )?;
+    Ok(())
+}
+
+fn read_messages(tx: &Transaction<'_>, id: i64) -> Result<Vec<MessageView>, QuestionBoardError> {
+    let mut statement = tx.prepare(
+        "SELECT id, author, text, picked_json, created_at FROM question_messages \
+         WHERE question_id = ?1 ORDER BY id",
+    )?;
+    let rows = statement.query_map(params![id], |row| {
+        Ok((
+            row.get::<_, i64>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, String>(3)?,
+            row.get::<_, String>(4)?,
+        ))
+    })?;
+    let mut messages = Vec::new();
+    for row in rows {
+        let (message_id, author, text, picked, created_at) = row?;
+        let author = Author::parse(&author).ok_or_else(|| {
+            QuestionBoardError::Storage(format!("unknown message author {author}"))
+        })?;
+        messages.push(MessageView {
+            id: message_id,
+            author,
+            text,
+            picked: serde_json::from_str(&picked)?,
+            created_at,
+        });
+    }
+    Ok(messages)
+}
+
+/// A `questions` row before its messages are attached.
+type QuestionRow = (
+    (i64, String, String, Option<String>, String, String),
+    (String, String, String, bool, bool, String),
+    (String, Option<String>),
+);
+
+fn question_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<QuestionRow> {
+    Ok((
+        (
+            row.get(0)?,
+            row.get(1)?,
+            row.get(2)?,
+            row.get(3)?,
+            row.get(4)?,
+            row.get(5)?,
+        ),
+        (
+            row.get(6)?,
+            row.get(7)?,
+            row.get(8)?,
+            row.get(9)?,
+            row.get(10)?,
+            row.get(11)?,
+        ),
+        (row.get(12)?, row.get(13)?),
+    ))
+}
+
+fn view(tx: &Transaction<'_>, row: QuestionRow) -> Result<QuestionView, QuestionBoardError> {
+    let ((id, owner_fqn, project, room, agent, question), rest, (created_at, closed_at)) = row;
+    let (level1, level2, options, multiple, blocking, state) = rest;
+    let state = parse_state(&state)?;
+    let messages = read_messages(tx, id)?;
+    Ok(QuestionView {
+        id,
+        owner_fqn,
+        project,
+        room,
+        agent,
+        question,
+        level1,
+        level2,
+        options: serde_json::from_str(&options)?,
+        multiple,
+        blocking,
+        state,
+        turn: turn(state, &messages),
+        created_at,
+        closed_at,
+        messages,
+    })
+}
+
+fn read_view(tx: &Transaction<'_>, id: i64) -> Result<QuestionView, QuestionBoardError> {
+    let sql = format!("SELECT {QUESTION_COLUMNS} FROM questions WHERE id = ?1");
+    let row = tx.query_row(&sql, params![id], question_row)?;
+    view(tx, row)
+}
+
+fn migrate(conn: &Connection) -> Result<(), QuestionBoardError> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute_batch("CREATE TABLE IF NOT EXISTS question_board_schema(version INTEGER NOT NULL)")?;
+    let version: Option<i64> = tx
+        .query_row(
+            "SELECT version FROM question_board_schema LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    match version {
+        None => {
+            tx.execute_batch(SCHEMA_V1)?;
+            tx.execute(
+                "INSERT INTO question_board_schema(version) VALUES (?1)",
+                params![SCHEMA_VERSION],
+            )?;
+        }
+        Some(SCHEMA_VERSION) => {}
+        Some(other) => {
+            return Err(QuestionBoardError::Storage(format!(
+                "unsupported question board schema version {other}"
+            )));
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+pub(crate) struct QuestionStore {
+    conn: Mutex<Connection>,
+}
+
+impl QuestionStore {
+    pub(crate) fn at_config_dir() -> Result<Self, QuestionBoardError> {
+        let dir = crate::config::config_dir()
+            .ok_or_else(|| QuestionBoardError::Storage("no config directory".to_string()))?;
+        Self::open(dir.join(DB_FILENAME))
+    }
+
+    /// Opens or creates the database file. The parent directory must already exist.
+    pub(crate) fn open(path: PathBuf) -> Result<Self, QuestionBoardError> {
+        let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
+            | rusqlite::OpenFlags::SQLITE_OPEN_CREATE
+            | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX
+            | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let conn = Connection::open_with_flags(&path, flags)?;
+        conn.busy_timeout(Duration::from_millis(5000))?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        migrate(&conn)?;
+        Ok(Self {
+            conn: Mutex::new(conn),
+        })
+    }
+
+    /// Locks once and runs `work` in one transaction, committed only on success.
+    fn write<T>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, QuestionBoardError>,
+    ) -> Result<T, QuestionBoardError> {
+        let conn = self
+            .conn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let tx = conn.unchecked_transaction()?;
+        let value = work(&tx)?;
+        tx.commit()?;
+        Ok(value)
+    }
+
+    pub(crate) fn post(
+        &self,
+        owner: &Owner,
+        new: &NewQuestion,
+        now: DateTime<Utc>,
+    ) -> Result<i64, QuestionBoardError> {
+        validate_new(new)?;
+        let options: Vec<&str> = new.options.iter().map(|option| option.trim()).collect();
+        let (project, room, agent) = split_fqn(&owner.fqn);
+        self.write(|tx| {
+            tx.execute(
+                "INSERT INTO questions(owner_fqn, owner_root, project, room, agent, question, \
+                 level1, level2, options_json, multiple, blocking, state, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                params![
+                    owner.fqn,
+                    owner.root,
+                    project,
+                    room,
+                    agent,
+                    new.question.trim(),
+                    new.level1.trim(),
+                    new.level2.trim(),
+                    serde_json::to_string(&options)?,
+                    new.multiple,
+                    new.blocking,
+                    QuestionState::Open.as_str(),
+                    timestamp(now),
+                ],
+            )?;
+            Ok(tx.last_insert_rowid())
+        })
+    }
+
+    pub(crate) fn agent_reply(
+        &self,
+        id: i64,
+        owner_fqn: &str,
+        text: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(), QuestionBoardError> {
+        self.write(|tx| {
+            let head = Head::read(tx, id)?;
+            head.require_owner(id, owner_fqn)?;
+            head.require_state(id, &[QuestionState::Open])?;
+            let text = validate_text(text)?;
+            if text.is_empty() {
+                return Err(QuestionBoardError::Invalid(
+                    "reply text is empty".to_string(),
+                ));
+            }
+            insert_message(tx, id, Author::Agent, &text, &[], now)
+        })
+    }
+
+    pub(crate) fn agent_close(
+        &self,
+        id: i64,
+        owner_fqn: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(), QuestionBoardError> {
+        self.write(|tx| {
+            let head = Head::read(tx, id)?;
+            head.require_owner(id, owner_fqn)?;
+            head.require_state(id, &[QuestionState::Open])?;
+            set_state(tx, id, QuestionState::ClosedByAgent, Some(timestamp(now)))
+        })
+    }
+
+    pub(crate) fn get_owned(
+        &self,
+        id: i64,
+        owner_fqn: &str,
+    ) -> Result<QuestionView, QuestionBoardError> {
+        self.write(|tx| {
+            Head::read(tx, id)?.require_owner(id, owner_fqn)?;
+            read_view(tx, id)
+        })
+    }
+
+    pub(crate) fn user_answer(
+        &self,
+        id: i64,
+        picked: &[String],
+        text: &str,
+        now: DateTime<Utc>,
+    ) -> Result<NoticeTarget, QuestionBoardError> {
+        self.write(|tx| {
+            let head = Head::read(tx, id)?;
+            head.require_state(id, &[QuestionState::Open])?;
+            validate_pick(&head.options, head.multiple, picked)?;
+            let text = validate_text(text)?;
+            if picked.is_empty() && text.is_empty() {
+                let message = "choose an option or write a text".to_string();
+                return Err(QuestionBoardError::Invalid(message));
+            }
+            insert_message(tx, id, Author::User, &text, picked, now)?;
+            Ok(head.notice_target())
+        })
+    }
+
+    pub(crate) fn user_close(
+        &self,
+        id: i64,
+        now: DateTime<Utc>,
+    ) -> Result<NoticeTarget, QuestionBoardError> {
+        self.write(|tx| {
+            let head = Head::read(tx, id)?;
+            head.require_state(id, &[QuestionState::Open])?;
+            set_state(tx, id, QuestionState::ClosedByUser, Some(timestamp(now)))?;
+            Ok(head.notice_target())
+        })
+    }
+
+    pub(crate) fn reopen(&self, id: i64) -> Result<(), QuestionBoardError> {
+        self.write(|tx| {
+            let closed = [QuestionState::ClosedByAgent, QuestionState::ClosedByUser];
+            Head::read(tx, id)?.require_state(id, &closed)?;
+            set_state(tx, id, QuestionState::Open, None)
+        })
+    }
+
+    pub(crate) fn add_system(
+        &self,
+        id: i64,
+        text: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(), QuestionBoardError> {
+        self.write(|tx| {
+            Head::read(tx, id)?;
+            insert_message(tx, id, Author::System, text, &[], now)
+        })
+    }
+
+    pub(crate) fn list(&self) -> Result<Vec<QuestionView>, QuestionBoardError> {
+        self.write(|tx| {
+            let sql = format!("SELECT {QUESTION_COLUMNS} FROM questions ORDER BY id DESC");
+            let mut statement = tx.prepare(&sql)?;
+            let rows = statement
+                .query_map([], question_row)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows.into_iter().map(|row| view(tx, row)).collect()
+        })
+    }
+
+    pub(crate) fn open_count(&self) -> Result<u64, QuestionBoardError> {
+        self.write(|tx| {
+            let count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM questions WHERE state = ?1",
+                params![QuestionState::Open.as_str()],
+                |row| row.get(0),
+            )?;
+            u64::try_from(count).map_err(|error| QuestionBoardError::Storage(error.to_string()))
+        })
+    }
+}
+
+/// Managed app state. An open or migration failure is kept as text so the app keeps running
+/// and every later caller gets the same error.
+pub(crate) struct QuestionBoardState {
+    pub(crate) store: Result<Arc<QuestionStore>, String>,
+}
+
+impl QuestionBoardState {
+    pub(crate) fn initialize() -> Self {
+        let store = QuestionStore::at_config_dir()
+            .map(Arc::new)
+            .map_err(|error| {
+                log::error!("[question-board] store unavailable: {error}");
+                error.to_string()
+            });
+        Self { store }
+    }
+}
+
+#[cfg(test)]
+mod tests;
