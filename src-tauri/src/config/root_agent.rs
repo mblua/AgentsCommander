@@ -126,6 +126,27 @@ pub(crate) fn ensure_project_self_handoff_skill_at(ac_root: &Path) -> Result<(),
     provisioning::ensure_default_root_skill_file(ac_root, &skills_root, &SELF_HANDOFF_DEFAULT_SKILL)
 }
 
+pub(crate) const QUESTION_BOARD_SKILL_CONTENT: &str =
+    include_str!("default_skills/question-board/SKILL.md");
+
+const QUESTION_BOARD_DEFAULT_SKILL: DefaultRootSkill = DefaultRootSkill {
+    dir_name: "question-board",
+    file_name: SKILL_MD_FILENAME,
+    content: QUESTION_BOARD_SKILL_CONTENT,
+    // First shipped version: future versions freeze their predecessors here.
+    legacy_snapshots: &[],
+};
+
+/// Same create-only publisher and pristine-version repair as the self-handoff skill.
+pub(crate) fn ensure_project_question_board_skill_at(ac_root: &Path) -> Result<(), String> {
+    let skills_root = ac_root.join(crate::config::shared_locations::PROJECT_SKILLS_DIR);
+    provisioning::ensure_default_root_skill_file(
+        ac_root,
+        &skills_root,
+        &QUESTION_BOARD_DEFAULT_SKILL,
+    )
+}
+
 const DEFAULT_ROOT_SKILLS: &[DefaultRootSkill] = &[
     DefaultRootSkill {
         dir_name: "role-skill-boundary-audit",
