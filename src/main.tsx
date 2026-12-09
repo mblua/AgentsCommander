@@ -12,6 +12,7 @@ import ResourceMonitorApp from "./resource-monitor/App";
 import WatchersApp from "./watchers/App";
 import ScreenshotOverlayApp from "./screenshot-overlay/App";
 import MainApp from "./main/App";
+import QuestionsApp from "./questions/App";
 import { initAutomationBridge } from "./shared/automation-bridge";
 import { initLogLevelForWindow } from "./shared/log-level";
 import { harvestIpcBlackBox, installIpcBlackBox } from "./shared/ipc-blackbox";
@@ -42,7 +43,16 @@ void installIpcBlackBox(BlackBoxAPI.enabled);
 const isLegacyDetached =
   windowType === "terminal" && params.get("detached") === "true";
 
-if (!isTauri) {
+if (windowType === "questions") {
+  render(
+    () => (
+      <WindowErrorBoundary label="questions">
+        <QuestionsApp />
+      </WindowErrorBoundary>
+    ),
+    root
+  );
+} else if (!isTauri) {
   render(
     () => (
       <WindowErrorBoundary label="browser">

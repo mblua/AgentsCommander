@@ -1,0 +1,125 @@
+import { describe, expect, it } from "vitest";
+import type { QuestionView } from "../shared/question-board";
+import {
+  DEFAULT_FILTERS,
+  matches,
+  mergeOrder,
+  nextWaiting,
+  relativeTime,
+  sortedIds,
+  type BoardFilters,
+} from "./board";
+
+function question(id: number, over: Partial<QuestionView> = {}): QuestionView {
+  return {
+    id,
+    ownerFqn: "p:room-1/agent",
+    project: "p",
+    room: "room-1",
+    agent: "agent",
+    question: `Question ${id}?`,
+    level1: "",
+    level2: "",
+    options: ["Yes", "No"],
+    multiple: false,
+    blocking: false,
+    state: "open",
+    turn: "user",
+    createdAt: "2026-12-08T10:00:00Z",
+    closedAt: null,
+    messages: [],
+    ...over,
+  };
+}
+
+const ALL: BoardFilters = { ...DEFAULT_FILTERS, state: "all" };
+
+describe("matches", () => {
+  it("searches message text, case-insensitive", () => {
+    const q = question(1, {
+      messages: [{ id: 1, author: "agent", text: "Hidden Word", picked: [], createdAt: "" }],
+    });
+    expect(matches(q, { ...ALL, text: "hidden word" })).toBe(true);
+    expect(matches(q, { ...ALL, text: "absent" })).toBe(false);
+  });
+
+  it("filters by project", () => {
+    expect(matches(question(1), { ...ALL, project: "p" })).toBe(true);
+    expect(matches(question(1), { ...ALL, project: "other" })).toBe(false);
+  });
+
+  it("a null room matches only all rooms", () => {
+    const q = question(1, { room: null });
+    expect(matches(q, { ...ALL, room: "" })).toBe(true);
+    expect(matches(q, { ...ALL, room: "room-1" })).toBe(false);
+  });
+
+  it("filters by state", () => {
+    const closed = question(1, { state: "closed-by-user", turn: null });
+    expect(matches(closed, DEFAULT_FILTERS)).toBe(false);
+    expect(matches(closed, { ...ALL, state: "closed" })).toBe(true);
+    expect(matches(question(2), { ...ALL, state: "closed" })).toBe(false);
+    expect(matches(closed, ALL)).toBe(true);
+  });
+});
+
+describe("sortedIds", () => {
+  it("orders group 0, then 1, then 2; blocking first only in group 0; then id", () => {
+    const qs = [
+      question(1, { state: "closed-by-agent", turn: null, blocking: true }),
+      question(2, { turn: "agent", blocking: true }),
+      question(3, { turn: "agent" }),
+      question(4),
+      question(5, { blocking: true }),
+      question(6),
+      question(7, { state: "closed-by-user", turn: null }),
+    ];
+    expect(sortedIds(qs, ALL)).toEqual([5, 6, 4, 3, 2, 7, 1]);
+  });
+});
+
+describe("mergeOrder", () => {
+  it("keeps existing ids in place and drops removed ones", () => {
+    const qs = [question(1), question(3, { state: "closed-by-user", turn: null })];
+    expect(mergeOrder([3, 2, 1], qs, DEFAULT_FILTERS)).toEqual([3, 1]);
+  });
+
+  it("a state change does not move an id", () => {
+    const qs = [question(2), question(1, { turn: "agent" })];
+    expect(mergeOrder([1, 2], qs, DEFAULT_FILTERS)).toEqual([1, 2]);
+  });
+
+  it("inserts a new id before the first existing id it sorts before, else appends", () => {
+    const qs = [
+      question(3, { turn: "agent" }),
+      question(2),
+      question(1, { turn: "agent" }),
+      question(4, { blocking: true }),
+      question(0, { state: "closed-by-agent", turn: null }),
+    ];
+    expect(mergeOrder([3, 2, 1], qs, ALL)).toEqual([4, 3, 2, 1, 0]);
+    expect(mergeOrder([2], [question(2), question(9, { turn: "agent" })], ALL)).toEqual([2, 9]);
+  });
+});
+
+describe("nextWaiting", () => {
+  it("returns the first other open question waiting for the user", () => {
+    const qs = [question(1), question(2, { turn: "agent" }), question(3)];
+    const byId = new Map(qs.map((q) => [q.id, q]));
+    expect(nextWaiting([1, 2, 3], byId, 1)).toBe(3);
+    expect(nextWaiting([1, 2], byId, 1)).toBeUndefined();
+  });
+});
+
+describe("relativeTime", () => {
+  const now = Date.parse("2026-12-08T12:00:00Z");
+  it.each([
+    ["2026-12-08T11:59:30Z", "just now"],
+    ["2026-12-08T11:45:00Z", "15 min ago"],
+    ["2026-12-08T09:00:00Z", "3 h ago"],
+    ["2026-12-07T10:00:00Z", "yesterday"],
+    ["2026-12-04T12:00:00Z", "4 days ago"],
+  ])("%s -> %s", (iso, expected) => {
+    expect(relativeTime(iso, now)).toBe(expected);
+  });
+});
