@@ -20,6 +20,7 @@
 //! CLI does not clobber the GUI, but the reverse remains. Run `--launch` (or
 //! re-`show`) right after `add` so consumption happens before a Modal Save.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -28,6 +29,9 @@ use clap::{Args, Subcommand, ValueEnum};
 use crate::config::coding_agent_mutations::{
     self as ops, AgentPatch, CodingAgentOp, CodingAgentOpOutcome, CodingAgentRequest,
     CodingAgentResult, DEFAULT_CUSTOM_COLOR,
+};
+use crate::config::coding_agent_profiles::{
+    agent_profiles_view, profile_letter, ProfileOutcome, ProfilePatch,
 };
 use crate::config::coding_agents_catalog::{
     load_catalog_report_for_settings, CodingAgentDefinition,
@@ -48,7 +52,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 #[command(after_help = "\
 PURPOSE: Scriptable management of Coding Agent configs (settings.agents) without \
 the GUI. `create-agent` / `create-agent-matrix --launch` consume agents created \
-here.\n\n\
+here. `profile` reads and edits the per-agent profile cells \
+(`codingAgentProfiles`).\n\n\
 OUTPUT: JSON on stdout, diagnostics on stderr, exit 0 on success, 1 on error.\n\n\
 GUI ROUTING: while the GUI runs, mutations are routed through it (safe against \
 clobber). While it is closed, they write settings.json directly.\n\n\
@@ -76,6 +81,8 @@ pub enum CodingAgentCmd {
     Update(UpdateArgs),
     /// Remove a coding agent by exact id (profile entries are left as orphans)
     Remove(RemoveArgs),
+    /// Read and edit coding-agent profiles (letters A-Z)
+    Profile(ProfileArgs),
 }
 
 #[derive(Args)]
@@ -199,6 +206,85 @@ pub struct RemoveArgs {
     pub confirm_timeout: u64,
 }
 
+#[derive(Args)]
+pub struct ProfileArgs {
+    #[command(subcommand)]
+    cmd: ProfileCmd,
+}
+
+#[derive(Subcommand)]
+enum ProfileCmd {
+    /// Show one agent's profiles (letter, label, inUse, cell) as JSON
+    List(ProfileListArgs),
+    /// Create the profile cell <id>:<letter> (the letter slot is created if missing)
+    Add(ProfileEditArgs),
+    /// Patch the existing profile cell <id>:<letter> (only given flags change)
+    Update(ProfileEditArgs),
+    /// Remove this agent's cell and label for a letter (the slot stays)
+    Clear(ProfileCellArgs),
+    /// Delete a profile letter for every agent (refused while an agent uses it)
+    Remove(ProfileRemoveArgs),
+}
+
+#[derive(Args)]
+struct ProfileListArgs {
+    /// Exact agent id
+    #[arg(long)]
+    id: String,
+}
+
+#[derive(Args)]
+struct ProfileEditArgs {
+    /// Exact agent id
+    #[arg(long)]
+    id: String,
+    /// Profile letter A-Z (lowercase is accepted)
+    #[arg(long)]
+    letter: String,
+    /// Additional arguments for the agent command, e.g. --args "--model x"
+    #[arg(long = "args", value_name = "TEXT", allow_hyphen_values = true)]
+    args: Option<String>,
+    /// Env entry KEY=VALUE (repeatable). Any --env replaces the whole env map.
+    #[arg(long = "env", value_name = "KEY=VALUE")]
+    env: Vec<String>,
+    /// Empty the env map (update only)
+    #[arg(long = "clear-env")]
+    clear_env: bool,
+    /// Free-text notes
+    #[arg(long, value_name = "TEXT")]
+    notes: Option<String>,
+    /// This agent's label for the letter ("" removes it)
+    #[arg(long, value_name = "TEXT")]
+    label: Option<String>,
+    /// Enable or disable the cell
+    #[arg(long, value_name = "true|false", action = clap::ArgAction::Set)]
+    enabled: Option<bool>,
+    /// Seconds to wait for the GUI to process the request (daemon path only)
+    #[arg(long = "confirm-timeout", default_value_t = DEFAULT_CONFIRM_TIMEOUT_SECS)]
+    confirm_timeout: u64,
+}
+
+#[derive(Args)]
+struct ProfileCellArgs {
+    /// Exact agent id
+    #[arg(long)]
+    id: String,
+    /// Profile letter A-Z (lowercase is accepted)
+    #[arg(long)]
+    letter: String,
+    #[arg(long = "confirm-timeout", default_value_t = DEFAULT_CONFIRM_TIMEOUT_SECS)]
+    confirm_timeout: u64,
+}
+
+#[derive(Args)]
+struct ProfileRemoveArgs {
+    /// Profile letter A-Z (lowercase is accepted)
+    #[arg(long)]
+    letter: String,
+    #[arg(long = "confirm-timeout", default_value_t = DEFAULT_CONFIRM_TIMEOUT_SECS)]
+    confirm_timeout: u64,
+}
+
 pub fn execute(args: CodingAgentArgs) -> i32 {
     run(args, crate::config::profile::gui_instance_running())
 }
@@ -213,6 +299,7 @@ fn run(args: CodingAgentArgs, gui_running: bool) -> i32 {
         CodingAgentCmd::Add(a) => cmd_add(a, gui_running),
         CodingAgentCmd::Update(a) => cmd_update(a, gui_running),
         CodingAgentCmd::Remove(a) => cmd_remove(a, gui_running),
+        CodingAgentCmd::Profile(a) => cmd_profile(a, gui_running),
     };
     match result {
         Ok(()) => 0,
@@ -436,6 +523,102 @@ fn cmd_remove(a: RemoveArgs, gui_running: bool) -> Result<(), String> {
     )
 }
 
+// ---- profile verbs ---------------------------------------------------------
+
+fn cmd_profile(a: ProfileArgs, gui_running: bool) -> Result<(), String> {
+    match a.cmd {
+        ProfileCmd::List(a) => cmd_profile_list(a),
+        ProfileCmd::Add(a) => cmd_profile_edit_with(a, true, gui_running, dispatch_mutation),
+        ProfileCmd::Update(a) => cmd_profile_edit_with(a, false, gui_running, dispatch_mutation),
+        ProfileCmd::Clear(a) => cmd_profile_clear_with(a, gui_running, dispatch_mutation),
+        ProfileCmd::Remove(a) => cmd_profile_remove_with(a, gui_running, dispatch_mutation),
+    }
+}
+
+/// Same strict read path as `show`, so a GUI-created profile is visible.
+fn cmd_profile_list(a: ProfileListArgs) -> Result<(), String> {
+    let settings = load_settings_for_cli_strict()?;
+    refuse_unreadable_agents_layer(&settings)?;
+    print_json(&profiles_view_or_err(&settings, &a.id)?)
+}
+
+fn profiles_view_or_err(s: &AppSettings, id: &str) -> Result<serde_json::Value, String> {
+    agent_profiles_view(s, id).ok_or_else(|| ops::unknown_agent_id_error(id, &s.agents))
+}
+
+/// `profile add` (`is_add`) or `profile update`. All flag checks run before routing.
+fn cmd_profile_edit_with(
+    a: ProfileEditArgs,
+    is_add: bool,
+    gui_running: bool,
+    dispatch: impl FnOnce(CodingAgentOp, bool, u64) -> Result<(), String>,
+) -> Result<(), String> {
+    let letter = profile_letter(&a.letter)?;
+    if is_add && a.clear_env {
+        return Err("--clear-env is only valid for update".to_string());
+    }
+    if a.clear_env && !a.env.is_empty() {
+        return Err("--clear-env conflicts with --env".to_string());
+    }
+    let mut env = a.clear_env.then(BTreeMap::new);
+    for row in parse_env_flags(&a.env)? {
+        let map = env.get_or_insert_with(BTreeMap::new);
+        if map.insert(row.key.clone(), row.value).is_some() {
+            return Err(format!("--env key '{}' given more than once", row.key));
+        }
+    }
+    let patch = ProfilePatch {
+        additional_arguments: a.args,
+        env,
+        notes: a.notes,
+        enabled: a.enabled,
+        label: a.label,
+    };
+    let (agent_id, timeout) = (a.id, a.confirm_timeout);
+    let op = if is_add {
+        CodingAgentOp::ProfileAdd {
+            agent_id,
+            letter,
+            patch,
+        }
+    } else if patch == ProfilePatch::default() {
+        return Err("profile update needs at least one change".to_string());
+    } else {
+        CodingAgentOp::ProfileUpdate {
+            agent_id,
+            letter,
+            patch,
+        }
+    };
+    dispatch(op, gui_running, timeout)
+}
+
+fn cmd_profile_clear_with(
+    a: ProfileCellArgs,
+    gui_running: bool,
+    dispatch: impl FnOnce(CodingAgentOp, bool, u64) -> Result<(), String>,
+) -> Result<(), String> {
+    let letter = profile_letter(&a.letter)?;
+    let op = CodingAgentOp::ProfileClear {
+        agent_id: a.id,
+        letter,
+    };
+    dispatch(op, gui_running, a.confirm_timeout)
+}
+
+fn cmd_profile_remove_with(
+    a: ProfileRemoveArgs,
+    gui_running: bool,
+    dispatch: impl FnOnce(CodingAgentOp, bool, u64) -> Result<(), String>,
+) -> Result<(), String> {
+    let letter = profile_letter(&a.letter)?;
+    dispatch(
+        CodingAgentOp::ProfileRemove { letter },
+        gui_running,
+        a.confirm_timeout,
+    )
+}
+
 // ---- routing ---------------------------------------------------------------
 
 fn dispatch_mutation(
@@ -537,13 +720,20 @@ fn take_result(results_dir: &Path, request_id: &str) -> Option<CodingAgentResult
 }
 
 fn finish_daemon_result(result: CodingAgentResult) -> Result<(), String> {
+    print_json(&daemon_result_json(result)?)
+}
+
+/// The stdout value of a daemon-path result; matches `outcome_json` of the direct path.
+fn daemon_result_json(result: CodingAgentResult) -> Result<serde_json::Value, String> {
     if result.ok {
-        let json = if let Some(id) = result.removed_id {
+        let json = if let Some(p) = &result.profile {
+            profile_result_json(result.op.as_deref().unwrap_or_default(), p)
+        } else if let Some(id) = result.removed_id {
             serde_json::json!({ "ok": true, "op": "remove", "id": id })
         } else {
             serde_json::json!({ "ok": true, "op": result.op, "agent": result.agent })
         };
-        print_json(&json)
+        Ok(json)
     } else {
         Err(result.error.unwrap_or_else(|| "request failed".to_string()))
     }
@@ -552,11 +742,17 @@ fn finish_daemon_result(result: CodingAgentResult) -> Result<(), String> {
 // ---- helpers ---------------------------------------------------------------
 
 fn outcome_json(outcome: &CodingAgentOpOutcome) -> serde_json::Value {
-    if outcome.op == "remove" {
+    if let Some(p) = &outcome.profile {
+        profile_result_json(outcome.op, p)
+    } else if outcome.op == "remove" {
         serde_json::json!({ "ok": true, "op": "remove", "id": outcome.removed_id })
     } else {
         serde_json::json!({ "ok": true, "op": outcome.op, "agent": outcome.agent })
     }
+}
+
+fn profile_result_json(op: &str, p: &ProfileOutcome) -> serde_json::Value {
+    serde_json::json!({ "ok": true, "op": op, "profile": p })
 }
 
 fn print_outcome(outcome: &CodingAgentOpOutcome) -> Result<(), String> {

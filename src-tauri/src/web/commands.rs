@@ -11,10 +11,6 @@ use serde_json::{json, Value};
 use tauri::Manager;
 use uuid::Uuid;
 
-use crate::agent_update::{
-    AgentUpdateCancelAllResponse, AgentUpdateCancelResponse, AgentUpdateOverviewRow,
-    AgentUpdateStatus,
-};
 use crate::commands::ac_discovery::AcDiscoveryResult;
 use crate::commands::config::{
     ApplyCodingAgentProfileSelectionRequest, ApplyCodingAgentProfileSelectionResult,
@@ -82,31 +78,7 @@ pub(crate) struct WebSessionCreate {
     pub(crate) resolved_agent_host_shell: Option<crate::pty::backend::ResolvedAgentHostShell>,
 }
 
-pub(crate) trait AgentUpdateOperations: Send + Sync {
-    fn agent_update_status(&self) -> Result<AgentUpdateStatus, String>;
-    fn agent_update_answer<'a>(
-        &'a self,
-        settings: &'a SettingsState,
-        command: String,
-        enabled: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'a>>;
-    fn agent_update_cancel<'a>(
-        &'a self,
-        command: String,
-    ) -> Pin<Box<dyn Future<Output = Result<AgentUpdateCancelResponse, String>> + Send + 'a>>;
-    fn agent_updates_cancel_all<'a>(
-        &'a self,
-    ) -> Pin<Box<dyn Future<Output = Result<AgentUpdateCancelAllResponse, String>> + Send + 'a>>;
-    fn agent_update_overview<'a>(
-        &'a self,
-        settings: &'a SettingsState,
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<AgentUpdateOverviewRow>, String>> + Send + 'a>>;
-    fn install_coding_agent<'a>(
-        &'a self,
-        settings: &'a SettingsState,
-        key: String,
-    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
-}
+pub(crate) use agent_update_dispatch::AgentUpdateOperations;
 
 pub(crate) trait WebOperations:
     AgentUpdateOperations + QuestionBoardOperations + Send + Sync
@@ -225,7 +197,9 @@ pub async fn dispatch(state: &WsState, id: u64, cmd: &str, args: &Value) -> Valu
 
 async fn dispatch_inner(state: &WsState, cmd: &str, args: &Value) -> Result<Value, String> {
     let operations = state.operations.as_ref();
-    if let Some(result) = dispatch_agent_update_command(state, cmd, args).await {
+    if let Some(result) =
+        dispatch_agent_update_command(operations, &state.settings, cmd, args).await
+    {
         return result;
     }
     if let Some(result) =

@@ -19,6 +19,8 @@ pub(crate) use process::TerminalSnapshotHost;
 use publish::{path_is_absent, protocol_cleanup_name, publish_response_bytes, safe_remove};
 pub(crate) use request::confirmation_tag;
 pub(crate) use request::HostTerminalSnapshotRequest;
+#[cfg(test)]
+use request::{REQUEST_KIND, REQUEST_VERSION};
 pub(crate) use scanner::verified_requester_root_from_discovered_path;
 pub(crate) use scanner::SnapshotMailboxScanner;
 pub(crate) use shutdown::SnapshotScannerDrainResult;
@@ -26,8 +28,6 @@ pub(crate) use shutdown::SnapshotScannerShutdownOwner;
 #[cfg(test)]
 pub(crate) use shutdown::SnapshotScannerTaskStartControl;
 
-const REQUEST_KIND: &str = "terminal-snapshot";
-const REQUEST_VERSION: u32 = 1;
 const REQUEST_DIRECTORY: &str = "terminal-snapshot-requests";
 const RESPONSE_DIRECTORY: &str = "terminal-snapshot-responses";
 const RESPONSE_TTL: Duration = Duration::from_secs(60);

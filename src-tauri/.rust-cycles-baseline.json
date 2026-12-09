@@ -8,7 +8,7 @@
   },
   "moduleCycles": [
     {
-      "id": "1a136a90a5045b02",
+      "id": "9f8cc052568eb79f",
       "members": [
         "agentscommander_lib",
         "agentscommander_lib::agent_update",
@@ -119,7 +119,6 @@
         "agentscommander_lib::config::projects",
         "agentscommander_lib::config::role_templates",
         "agentscommander_lib::config::root_agent",
-        "agentscommander_lib::config::root_agent::context_snapshots",
         "agentscommander_lib::config::root_agent::file_io",
         "agentscommander_lib::config::root_agent::provisioning",
         "agentscommander_lib::config::root_agent::skill_files",
@@ -223,7 +222,6 @@
         "agentscommander_lib::phone::terminal_snapshot::failure",
         "agentscommander_lib::phone::terminal_snapshot::process",
         "agentscommander_lib::phone::terminal_snapshot::publish",
-        "agentscommander_lib::phone::terminal_snapshot::request",
         "agentscommander_lib::phone::terminal_snapshot::scanner",
         "agentscommander_lib::phone::terminal_snapshot::shutdown",
         "agentscommander_lib::pty::backend",
@@ -292,13 +290,6 @@
         "agentscommander_lib::telegram::bridge::poll",
         "agentscommander_lib::telegram::manager",
         "agentscommander_lib::window"
-      ]
-    },
-    {
-      "id": "efc8ada7783d5728",
-      "members": [
-        "agentscommander_lib::web::commands",
-        "agentscommander_lib::web::commands::agent_update_dispatch"
       ]
     }
   ],
