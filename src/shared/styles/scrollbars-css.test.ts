@@ -39,7 +39,7 @@ describe("global Noir scrollbars", () => {
     expect(declValue(thumb, "border-radius")).toBe("2px");
   });
 
-  it("G2 exclusivity: no standard scrollbar property in any of the 24 sheets", () => {
+  it("G2 exclusivity: no standard scrollbar property in any of the 25 sheets", () => {
     // The list is pinned so a new or renamed sheet cannot slip past G2/G3.
     expect(SHEETS).toEqual([
       "src/browser/styles/browser.css",
@@ -56,6 +56,7 @@ describe("global Noir scrollbars", () => {
       "src/sidebar/styles/context-history.css",
       "src/sidebar/styles/entity-wizard-modals.css",
       "src/sidebar/styles/onboarding-modal.css",
+      "src/sidebar/styles/question-board.css",
       "src/sidebar/styles/role-template-picker.css",
       "src/sidebar/styles/settings-modal.css",
       "src/sidebar/styles/sidebar-all.css",

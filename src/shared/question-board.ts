@@ -1,0 +1,73 @@
+// The question-board IPC contract (#5886). Mirrors the Rust question_board commands.
+import { transport as ipcTransport } from "./ipc";
+import { isTauri } from "./platform";
+import { resolveRemoteToken } from "./remote-token";
+import type { Transport } from "./transport";
+
+export type QuestionState = "open" | "closed-by-agent" | "closed-by-user";
+export type QuestionTurn = "user" | "agent" | null;
+
+export interface QuestionMessage {
+  id: number;
+  author: "agent" | "user" | "system";
+  text: string;
+  picked: string[];
+  createdAt: string;
+}
+
+export interface QuestionView {
+  id: number;
+  ownerFqn: string;
+  project: string;
+  room: string | null;
+  agent: string;
+  question: string;
+  level1: string;
+  level2: string;
+  options: string[];
+  multiple: boolean;
+  blocking: boolean;
+  state: QuestionState;
+  turn: QuestionTurn;
+  createdAt: string;
+  closedAt: string | null;
+  messages: QuestionMessage[];
+}
+
+export interface QuestionBoardStatus {
+  openCount: number;
+}
+
+/** Browser mode: open the board page in a new tab with the remote token. */
+async function openInNewTab(): Promise<void> {
+  const token = resolveRemoteToken(new URLSearchParams(window.location.search), sessionStorage);
+  window.open(
+    "/?window=questions&remoteToken=" + encodeURIComponent(token),
+    "_blank",
+    "noopener",
+  );
+}
+
+/** Question-board commands over an injected transport (Tauri or WS). */
+export function createQuestionBoardAPI(transport: Pick<Transport, "invoke" | "listen">) {
+  return {
+    status: () => transport.invoke<QuestionBoardStatus>("question_board_status"),
+    open: () => (isTauri ? transport.invoke<void>("question_board_open") : openInNewTab()),
+    list: () => transport.invoke<{ questions: QuestionView[] }>("question_board_list"),
+    answer: (id: number, picked: string[], text: string) =>
+      transport.invoke<{ ok: true }>("question_board_answer", { id, picked, text }),
+    close: (id: number) => transport.invoke<{ ok: true }>("question_board_close", { id }),
+    reopen: (id: number) => transport.invoke<{ ok: true }>("question_board_reopen", { id }),
+    onChanged: (cb: (s: QuestionBoardStatus) => void) =>
+      transport.listen<QuestionBoardStatus>("question_board_changed", cb),
+  };
+}
+
+// Lazy and async: a test that mocks "./ipc" without `transport` gets a rejected promise,
+// never a throw at import time. This `invoke` is the file's single forwarder site.
+export const QuestionBoardAPI = createQuestionBoardAPI({
+  invoke: async <T>(cmd: string, args?: Record<string, unknown>) =>
+    ipcTransport.invoke<T>(cmd, args),
+  listen: async <T>(event: string, cb: (payload: T) => void) =>
+    ipcTransport.listen<T>(event, cb),
+});

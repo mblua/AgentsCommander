@@ -19,6 +19,7 @@ import { sidebarCompact } from "../../shared/sidebar-compact";
 import { homeStore } from "../../main/stores/home";
 import { centralViewStore } from "../../main/stores/centralView";
 import SettingsModal from "./SettingsModal";
+import QuestionBoardRow from "./QuestionBoardRow";
 
 const SELECTED_WORKGROUP_VISIBILITY_LABEL = "Always keep selected room visible";
 
@@ -557,6 +558,7 @@ const ActionBar: Component = () => {
       <Show when={toastMsg()?.message}>
         <div class={`toast-${toastMsg()?.kind}`}>{toastMsg()?.message}</div>
       </Show>
+      <QuestionBoardRow />
     </>
   );
 };
