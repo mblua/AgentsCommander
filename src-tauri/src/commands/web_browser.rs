@@ -20,7 +20,7 @@ use tauri::{
 use tauri::{PhysicalPosition, PhysicalSize};
 
 #[cfg(target_os = "linux")]
-use gtk::prelude::*;
+use gtk::prelude::{BinExt, Cast, ContainerExt, GtkWindowExt, ObjectExt, OverlayExt, WidgetExt};
 
 use crate::commands::window::webview_data::InstanceDataDir;
 
