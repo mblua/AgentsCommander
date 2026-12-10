@@ -32,10 +32,24 @@ vi.hoisted(() => {
   });
 });
 
-import { applySelectionToSessionList, isRuntimeStringStatus, preserveVisibleOrder, reconcileVisibleOrderKeys, upsertSessionList } from "./sessions-helpers";
+import {
+  applySelectionToSessionList,
+  isRuntimeStringStatus,
+  preserveVisibleOrder,
+  reconcileVisibleOrderKeys,
+  upsertSessionList
+} from "./sessions-helpers";
 import { sessionsStore } from "./sessions";
 import { rootAgentCodingAgentAction } from "../components/root-agent-action";
-import { dormantSelection, liveSelection, noneSelection, SESSION_A, SESSION_B, TEST_EPOCH, TEST_EPOCH_2 } from "../../shared/testing/session-selection";
+import {
+  dormantSelection,
+  liveSelection,
+  noneSelection,
+  SESSION_A,
+  SESSION_B,
+  TEST_EPOCH,
+  TEST_EPOCH_2
+} from "../../shared/testing/session-selection";
 
 function mkSession(id: string, status: SessionStatus, overrides: Partial<Session> = {}): Session {
   return {
@@ -222,7 +236,9 @@ describe("sessionsStore authoritative ordering", () => {
     expect(sessionsStore.applySelection(liveSelection(SESSION_A, 2), 1, true)).toBe(false);
   });
 
-  it("does not reproject the previous generation from a row update before reconnect hydration", () => {
+  it(
+    "does not reproject the previous generation from a row update before reconnect hydration",
+    () => {
     connect();
     expect(sessionsStore.applySelection(liveSelection(SESSION_A, 2), 0)).toBe(true);
     sessionsStore.observeConnection({ state: "disconnected", generation: 0 });
@@ -277,8 +293,15 @@ describe("preserveVisibleOrder", () => {
 });
 
 describe("reconcileVisibleOrderKeys", () => {
-  it("keeps existing frozen keys in place while removing disappeared keys and appending new keys", () => {
-    expect(reconcileVisibleOrderKeys(["coord-d", "coord-c", "coord-a"], ["coord-a", "coord-b", "coord-c"])).toEqual([
+  it(
+    "keeps existing frozen keys in place while removing disappeared keys and appending new keys",
+    () => {
+    expect(
+      reconcileVisibleOrderKeys(
+        ["coord-d", "coord-c", "coord-a"],
+        ["coord-a", "coord-b", "coord-c"]
+      )
+    ).toEqual([
       "coord-a",
       "coord-c",
       "coord-d",
@@ -294,35 +317,45 @@ describe("sidebar coordinator hover freeze", () => {
     sessionsStore.recordCoordinatorVisibleOrder(projectPath, ["coord-a", "coord-b", "coord-c"]);
 
     sessionsStore.setSidebarPointerInside(true);
-    expect(sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])).toEqual([
+    expect(
+      sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])
+    ).toEqual([
       "coord-a",
       "coord-b",
       "coord-c",
     ]);
 
     // Simulates project/workgroup object replacement recreating ProjectPanel memos.
-    expect(sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])).toEqual([
+    expect(
+      sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])
+    ).toEqual([
       "coord-a",
       "coord-b",
       "coord-c",
     ]);
 
     sessionsStore.setSidebarPointerInside(false);
-    expect(sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])).toEqual([
+    expect(
+      sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])
+    ).toEqual([
       "coord-c",
       "coord-a",
       "coord-b",
     ]);
   });
 
-  it("removes disappeared coordinators and appends newly visible coordinators while hovered", () => {
+  it(
+    "removes disappeared coordinators and appends newly visible coordinators while hovered",
+    () => {
     const projectPath = "test-project-hover-structural-change";
 
     sessionsStore.setSidebarPointerInside(false);
     sessionsStore.recordCoordinatorVisibleOrder(projectPath, ["coord-a", "coord-b", "coord-c"]);
 
     sessionsStore.setSidebarPointerInside(true);
-    expect(sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-d", "coord-c", "coord-a"])).toEqual([
+    expect(
+      sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-d", "coord-c", "coord-a"])
+    ).toEqual([
       "coord-a",
       "coord-c",
       "coord-d",
@@ -340,7 +373,9 @@ describe("sidebar menu-open order lock", () => {
     sessionsStore.recordCoordinatorVisibleOrder(projectPath, ["coord-a", "coord-b", "coord-c"]);
 
     sessionsStore.setSidebarMenuOpen(true);
-    expect(sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])).toEqual([
+    expect(
+      sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])
+    ).toEqual([
       "coord-a",
       "coord-b",
       "coord-c",
@@ -356,14 +391,18 @@ describe("sidebar menu-open order lock", () => {
     sessionsStore.recordCoordinatorVisibleOrder(projectPath, ["coord-a", "coord-b", "coord-c"]);
 
     sessionsStore.setSidebarMenuOpen(true);
-    expect(sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])).toEqual([
+    expect(
+      sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])
+    ).toEqual([
       "coord-a",
       "coord-b",
       "coord-c",
     ]);
 
     sessionsStore.setSidebarMenuOpen(false);
-    expect(sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])).toEqual([
+    expect(
+      sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])
+    ).toEqual([
       "coord-c",
       "coord-a",
       "coord-b",
@@ -378,14 +417,18 @@ describe("sidebar menu-open order lock", () => {
     sessionsStore.setSidebarPointerInside(true);
     sessionsStore.setSidebarMenuOpen(true);
     sessionsStore.setSidebarPointerInside(false);
-    expect(sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])).toEqual([
+    expect(
+      sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])
+    ).toEqual([
       "coord-a",
       "coord-b",
       "coord-c",
     ]);
 
     sessionsStore.setSidebarMenuOpen(false);
-    expect(sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])).toEqual([
+    expect(
+      sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])
+    ).toEqual([
       "coord-c",
       "coord-a",
       "coord-b",
@@ -399,7 +442,9 @@ describe("sidebar menu-open order lock", () => {
     sessionsStore.recordCoordinatorVisibleOrder(projectPath, ["coord-a", "coord-b", "coord-c"]);
 
     sessionsStore.setSidebarMenuOpen(true);
-    expect(sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-d", "coord-c", "coord-a"])).toEqual([
+    expect(
+      sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-d", "coord-c", "coord-a"])
+    ).toEqual([
       "coord-a",
       "coord-c",
       "coord-d",
@@ -414,7 +459,9 @@ describe("sidebar menu-open order lock", () => {
     sessionsStore.setSidebarMenuOpen(false);
     sessionsStore.recordCoordinatorVisibleOrder(projectPath, ["coord-a", "coord-b", "coord-c"]);
     sessionsStore.setSidebarMenuOpen(true);
-    expect(sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])).toEqual([
+    expect(
+      sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"])
+    ).toEqual([
       "coord-a",
       "coord-b",
       "coord-c",
@@ -424,7 +471,9 @@ describe("sidebar menu-open order lock", () => {
     // order once the lock is off; without it, "last" still holds [a,b,c].
     sessionsStore.recordCoordinatorVisibleOrder(projectPath, ["coord-c", "coord-a", "coord-b"]);
     sessionsStore.setSidebarMenuOpen(true);
-    expect(sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-b", "coord-c", "coord-a"])).toEqual([
+    expect(
+      sessionsStore.coordinatorVisibleOrder(projectPath, ["coord-b", "coord-c", "coord-a"])
+    ).toEqual([
       "coord-c",
       "coord-a",
       "coord-b",
