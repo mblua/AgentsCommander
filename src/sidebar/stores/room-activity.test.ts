@@ -10,20 +10,41 @@ import { sessionsStore } from "./sessions";
 import { tempRoomsStore, tempRoomWorkgroup } from "./temp-rooms";
 import { remoteActivityStore } from "./remote-activity";
 import { isRoomSessionBusy, roomIsRawActive } from "../components/room-session-source";
-import { acquireRoomActivityObserver, confirmedRoomIsActive, roomActivityKey } from "./room-activity";
+import {
+  acquireRoomActivityObserver,
+  confirmedRoomIsActive,
+  roomActivityKey
+} from "./room-activity";
 
-const preference = vi.hoisted(() => ({ current: null as { roomIdleConfirmationSeconds?: number } | null }));
-vi.mock("../../shared/stores/settings", () => ({ settingsStore: { get current() { return preference.current; } } }));
+const preference = vi.hoisted(() => ({
+  current: null as { roomIdleConfirmationSeconds?: number } | null
+}));
+vi.mock("../../shared/stores/settings", () => ({
+  settingsStore: { get current() { return preference.current; } }
+}));
 
 const project = "C:/Project";
 function room(path = `${project}/.ac/room-1`): AcWorkgroup {
   return { name: "room-1", path, task: null, agents: [
-    { name: "coord", path: `${path}/__agent_coord`, repoPaths: [`${path}/repo-main`], isCoordinator: true },
-    { name: "member", path: `${path}/__agent_member`, repoPaths: [`${path}/repo-member`], isCoordinator: false },
+    {
+      name: "coord", path: `${path}/__agent_coord`,
+      repoPaths: [`${path}/repo-main`], isCoordinator: true
+    },
+    {
+      name: "member", path: `${path}/__agent_member`,
+      repoPaths: [`${path}/repo-member`], isCoordinator: false
+    },
   ] };
 }
-function live(group: AcWorkgroup, status: SessionStatus = "running", overrides: Partial<Session> = {}): Session {
-  return session({ id: group.path, name: `${group.name}/coord`, workingDirectory: group.agents[0].path, status, ...overrides });
+function live(
+  group: AcWorkgroup,
+  status: SessionStatus = "running",
+  overrides: Partial<Session> = {}
+): Session {
+  return session({
+    id: group.path, name: `${group.name}/coord`,
+    workingDirectory: group.agents[0].path, status, ...overrides
+  });
 }
 const flush = async () => { await Promise.resolve(); };
 
@@ -90,7 +111,9 @@ describe("room activity observer actual Solid lifecycle", () => {
     vi.advanceTimersByTime(1); expect(active()).toBe(false);
   });
 
-  it.each([[30, 1], [1, 30]])("keeps captured %s seconds after preference becomes %s", (initial, next) => {
+  it.each([[30, 1], [1, 30]])(
+    "keeps captured %s seconds after preference becomes %s",
+    (initial, next) => {
     preference.current = { roomIdleConfirmationSeconds: initial };
     set("running"); owner(); const values = observe();
     set("idle");
@@ -122,7 +145,8 @@ describe("room activity observer actual Solid lifecycle", () => {
     vi.advanceTimersByTime(1);
     await flush();
     expect(values[values.length - 1]).toBe(false);
-    expect(values.filter((value, index) => index === 0 || value !== values[index - 1])).toEqual([false, true, false]);
+    expect(values.filter((value, index) => index === 0 || value !== values[index - 1]))
+      .toEqual([false, true, false]);
   });
 
   it("initial active confirms; repeated false/keepalive does not extend its first deadline", () => {
@@ -137,7 +161,9 @@ describe("room activity observer actual Solid lifecycle", () => {
     expect(values[values.length - 1]).toBe(false);
   });
 
-  it("resume at 14000 cancels even a queued stale callback; a later fall gets a full interval", () => {
+  it(
+    "resume at 14000 cancels even a queued stale callback; a later fall gets a full interval",
+    () => {
     set("running"); owner(); const values = observe();
     const timer = vi.spyOn(globalThis, "setTimeout");
     set("idle");
@@ -158,7 +184,9 @@ describe("room activity observer actual Solid lifecycle", () => {
   it("early callbacks reschedule remaining monotonic time", () => {
     set("running"); owner(); const values = observe();
     const native = globalThis.setTimeout;
-    vi.spyOn(globalThis, "setTimeout").mockImplementationOnce(((callback: () => void) => native(callback, 1000)) as typeof setTimeout);
+    vi.spyOn(globalThis, "setTimeout").mockImplementationOnce(
+      ((callback: () => void) => native(callback, 1000)) as typeof setTimeout
+    );
     set("idle");
     vi.advanceTimersByTime(1000);
     expect(active()).toBe(true);
@@ -193,7 +221,9 @@ describe("room activity observer actual Solid lifecycle", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it.each([false, true])("two independent roots survive either release order (reverse=%s)", (reverse) => {
+  it.each([false, true])(
+    "two independent roots survive either release order (reverse=%s)",
+    (reverse) => {
     set("running");
     const a = owner(), b = owner();
     const values = observe();
@@ -228,7 +258,9 @@ describe("room activity observer actual Solid lifecycle", () => {
     expect(confirmedRoomIsActive(" ", group)).toBe(false);
   });
 
-  it("same-name rooms across projects remain isolated and matching requires both path and name", async () => {
+  it(
+    "same-name rooms across projects remain isolated and matching requires both path and name",
+    async () => {
     const otherPath = "C:/Other";
     const other = room(`${otherPath}/.ac/room-1`);
     fake.resolve("new_project", { path: otherPath, registered: true, created: false });
@@ -249,7 +281,9 @@ describe("room activity observer actual Solid lifecycle", () => {
   });
 
   it("raw policy reacts to Co-managed flags and distinguishes ordinary waiting/exited", () => {
-    sessionsStore.setSessions([live(group, "running", { waitingForInput: true, pendingReview: true })]);
+    sessionsStore.setSessions([
+      live(group, "running", { waitingForInput: true, pendingReview: true })
+    ]);
     owner(); const values = observe();
     expect(active()).toBe(false);
     sessionsStore.setSessionComanaged(group.path, true);
@@ -262,7 +296,9 @@ describe("room activity observer actual Solid lifecycle", () => {
         for (const waitingForInput of [false, true]) {
           const current = live(group, status, { pendingReview, waitingForInput });
           expect(isRoomSessionBusy(current, true)).toBe(typeof status === "string");
-          expect(isRoomSessionBusy(current, false)).toBe((status === "active" || status === "running") && !pendingReview && !waitingForInput);
+          expect(isRoomSessionBusy(current, false)).toBe(
+            (status === "active" || status === "running") && !pendingReview && !waitingForInput
+          );
         }
       }
     }
@@ -284,7 +320,8 @@ describe("room activity observer actual Solid lifecycle", () => {
 
   it("normalizes Windows aliases, preserves POSIX case and uses tuple identity", () => {
     const windows = (path: string) => path.replaceAll("/", String.fromCharCode(92));
-    expect(roomActivityKey(windows("C:/Project/"), windows("C:/Project/.ac/Room"))).toBe(roomActivityKey("c:/project", "c:/project/.ac/room"));
+    expect(roomActivityKey(windows("C:/Project/"), windows("C:/Project/.ac/Room")))
+      .toBe(roomActivityKey("c:/project", "c:/project/.ac/room"));
     expect(roomActivityKey("/Project", "/Room")).not.toBe(roomActivityKey("/project", "/Room"));
     expect(roomActivityKey("/a|/b", "/c")).not.toBe(roomActivityKey("/a", "/b|/c"));
     expect(roomActivityKey("", group.path)).toBeNull();
