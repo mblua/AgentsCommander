@@ -74,67 +74,77 @@ describe("SettingsModal API client mint UI", () => {
     vi.restoreAllMocks();
   });
 
-  it("sources selectable roots from discovered workgroup replicas and shows the one-time token", async () => {
-    const fake = new FakeTransport();
-    prepareFake(fake);
-    fake.resolve("mint_api_client", {
-      clientId: "client-123",
-      token: "secret-once",
-      boundFqn: `${WORKGROUP_NAME}/dev-webpage-ui`,
-      boundRoot: REPLICA_PATH,
-      scopes: ["send", "list-peers-lean"],
-      expiresAt: "2026-07-08T21:00:00Z",
-      note: "Store this token now.",
-    });
-    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-    const rendered = renderWithFakeTransport(() => <SettingsModal onClose={() => {}} />, fake);
-    try {
-      await waitFor(() => expect(target(rendered.root, "settings.apiClientMint.surface")).toBeTruthy());
-      await loadReplicaRoot();
-
-      await waitFor(() => {
-        const rootSelect = target<HTMLSelectElement>(rendered.root, "settings.apiClientMint.root");
-        expect(rootSelect.tagName).toBe("SELECT");
-        expect(rootSelect.value).toBe(REPLICA_PATH);
-        expect(rootSelect.options).toHaveLength(1);
-        expect(rootSelect.options[0].textContent).toContain("dev-webpage-ui");
-      });
-
-      click(target(rendered.root, "settings.apiClientMint.submit"));
-
-      await waitFor(() =>
-        expect(target<HTMLInputElement>(rendered.root, "settings.apiClientMint.token").value).toBe(
-          "secret-once",
-        ),
-      );
-      expect(target(rendered.root, "settings.apiClientMint.clientId").textContent).toContain(
-        "client-123",
-      );
-      expect(target(rendered.root, "settings.apiClientMint.boundFqn").textContent).toContain(
-        `${WORKGROUP_NAME}/dev-webpage-ui`,
-      );
-      expect(target(rendered.root, "settings.apiClientMint.expiresAt").textContent).toContain(
-        "2026-07-08T21:00:00Z",
-      );
-
-      expect(fake.callsFor("mint_api_client")[0]?.args).toEqual({
-        root: REPLICA_PATH,
+  it(
+    "sources selectable roots from discovered workgroup replicas and shows the one-time token",
+    async () => {
+      const fake = new FakeTransport();
+      prepareFake(fake);
+      fake.resolve("mint_api_client", {
+        clientId: "client-123",
+        token: "secret-once",
+        boundFqn: `${WORKGROUP_NAME}/dev-webpage-ui`,
+        boundRoot: REPLICA_PATH,
         scopes: ["send", "list-peers-lean"],
-        label: null,
-        expires: null,
+        expiresAt: "2026-07-08T21:00:00Z",
+        note: "Store this token now.",
       });
+      const writeText = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+      const rendered = renderWithFakeTransport(() => <SettingsModal onClose={() => {}} />, fake);
+      try {
+        await waitFor(() =>
+          expect(target(rendered.root, "settings.apiClientMint.surface")).toBeTruthy()
+        );
+        await loadReplicaRoot();
 
-      click(target(rendered.root, "settings.apiClientMint.copy"));
-      await waitFor(() => expect(writeText).toHaveBeenCalledWith("secret-once"));
+        await waitFor(() => {
+          const rootSelect =
+            target<HTMLSelectElement>(rendered.root, "settings.apiClientMint.root");
+          expect(rootSelect.tagName).toBe("SELECT");
+          expect(rootSelect.value).toBe(REPLICA_PATH);
+          expect(rootSelect.options).toHaveLength(1);
+          expect(rootSelect.options[0].textContent).toContain("dev-webpage-ui");
+        });
 
-      click(target(rendered.root, "settings.apiClientMint.clear"));
-      await waitFor(() =>
-        expect(rendered.root.querySelector('[data-ac-testid="settings.apiClientMint.token"]')).toBeNull(),
-      );
-    } finally {
-      rendered.cleanup();
+        click(target(rendered.root, "settings.apiClientMint.submit"));
+
+        await waitFor(() =>
+          expect(
+            target<HTMLInputElement>(rendered.root, "settings.apiClientMint.token").value
+          ).toBe(
+            "secret-once",
+          ),
+        );
+        expect(target(rendered.root, "settings.apiClientMint.clientId").textContent).toContain(
+          "client-123",
+        );
+        expect(target(rendered.root, "settings.apiClientMint.boundFqn").textContent).toContain(
+          `${WORKGROUP_NAME}/dev-webpage-ui`,
+        );
+        expect(target(rendered.root, "settings.apiClientMint.expiresAt").textContent).toContain(
+          "2026-07-08T21:00:00Z",
+        );
+
+        expect(fake.callsFor("mint_api_client")[0]?.args).toEqual({
+          root: REPLICA_PATH,
+          scopes: ["send", "list-peers-lean"],
+          label: null,
+          expires: null,
+        });
+
+        click(target(rendered.root, "settings.apiClientMint.copy"));
+        await waitFor(() => expect(writeText).toHaveBeenCalledWith("secret-once"));
+
+        click(target(rendered.root, "settings.apiClientMint.clear"));
+        await waitFor(() =>
+          expect(
+            rendered.root.querySelector('[data-ac-testid="settings.apiClientMint.token"]')
+          ).toBeNull(),
+        );
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("surfaces backend mint errors verbatim", async () => {
     const fake = new FakeTransport();
@@ -142,7 +152,9 @@ describe("SettingsModal API client mint UI", () => {
     fake.reject("mint_api_client", `unknown or invalid root: ${REPLICA_PATH}`);
     const rendered = renderWithFakeTransport(() => <SettingsModal onClose={() => {}} />, fake);
     try {
-      await waitFor(() => expect(target(rendered.root, "settings.apiClientMint.surface")).toBeTruthy());
+      await waitFor(() =>
+        expect(target(rendered.root, "settings.apiClientMint.surface")).toBeTruthy()
+      );
       await loadReplicaRoot();
       await waitFor(() =>
         expect(target<HTMLSelectElement>(rendered.root, "settings.apiClientMint.root").value).toBe(
@@ -157,7 +169,9 @@ describe("SettingsModal API client mint UI", () => {
           `unknown or invalid root: ${REPLICA_PATH}`,
         ),
       );
-      expect(rendered.root.querySelector('[data-ac-testid="settings.apiClientMint.token"]')).toBeNull();
+      expect(
+        rendered.root.querySelector('[data-ac-testid="settings.apiClientMint.token"]')
+      ).toBeNull();
     } finally {
       rendered.cleanup();
     }
