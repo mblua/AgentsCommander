@@ -24,7 +24,6 @@ use crate::commands::config::{
 use crate::config::projects::ProjectRegistration;
 use crate::config::settings::SettingsState;
 use crate::phone::mailbox::host::QuestionHost;
-use crate::phone::mailbox::QuestionNoticeKind;
 use crate::pty::manager::PtyManager;
 use crate::question_board::store::QuestionStore;
 use crate::question_board::QuestionBoardError;
@@ -123,6 +122,39 @@ where
         .map_err(|e: QuestionBoardError| e.to_string())
 }
 
+/// Startup pick-up of board notices left pending by an earlier run (#5904). Reads them now,
+/// before any page can answer, and delivers them in the background after restore.
+pub(crate) fn resume_pending_notices(app: tauri::AppHandle) {
+    let store = match QuestionHost::question_store(&app) {
+        Ok(store) => store,
+        Err(error) => {
+            log::warn!("[question-board] pending notices not resumed: {error}");
+            return;
+        }
+    };
+    let pending = match store.pending_notices() {
+        Ok(pending) => pending,
+        Err(error) => {
+            log::warn!("[question-board] failed to read pending notices: {error}");
+            return;
+        }
+    };
+    if pending.is_empty() {
+        return;
+    }
+    let warnings = crate::api::ApiMessageWarnings::message_warnings(&app);
+    let flag = app
+        .try_state::<Arc<crate::app_state::RestoreInProgress>>()
+        .map(|state| Arc::clone(&state));
+    let restoring = move || {
+        flag.as_ref()
+            .is_some_and(|flag| flag.0.load(std::sync::atomic::Ordering::SeqCst))
+    };
+    tauri::async_runtime::spawn(question_notice::resume(
+        app, warnings, store, pending, restoring,
+    ));
+}
+
 impl QuestionBoardOperations for tauri::AppHandle {
     fn question_board_list(&self) -> QuestionBoardResult<'_> {
         Box::pin(async move {
@@ -140,7 +172,7 @@ impl QuestionBoardOperations for tauri::AppHandle {
         Box::pin(async move {
             let store = QuestionHost::question_store(self)?;
             let now = chrono::Utc::now();
-            let (target, count) = question_board_call(self, move |store| {
+            let (pending, count) = question_board_call(self, move |store| {
                 store.user_answer(id, &picked, &text, now)
             })
             .await?;
@@ -149,9 +181,7 @@ impl QuestionBoardOperations for tauri::AppHandle {
                 self.clone(),
                 crate::api::ApiMessageWarnings::message_warnings(self),
                 store,
-                id,
-                target,
-                QuestionNoticeKind::Answered,
+                pending,
             ));
             Ok(json!({ "ok": true }))
         })
@@ -161,16 +191,14 @@ impl QuestionBoardOperations for tauri::AppHandle {
         Box::pin(async move {
             let store = QuestionHost::question_store(self)?;
             let now = chrono::Utc::now();
-            let (target, count) =
+            let (pending, count) =
                 question_board_call(self, move |store| store.user_close(id, now)).await?;
             self.question_board_changed(count);
             tauri::async_runtime::spawn(question_notice::notify_owner(
                 self.clone(),
                 crate::api::ApiMessageWarnings::message_warnings(self),
                 store,
-                id,
-                target,
-                QuestionNoticeKind::ClosedByUser,
+                pending,
             ));
             Ok(json!({ "ok": true }))
         })
