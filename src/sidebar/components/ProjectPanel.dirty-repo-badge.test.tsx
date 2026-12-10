@@ -111,36 +111,43 @@ describe("ProjectPanel dirty repo badge", () => {
     document.body.replaceChildren();
   });
 
-  it("adds the dirty class to a DORMANT coordinator's badge when the repo is dirty (AC 4)", async () => {
-    const fake = new FakeTransport();
-    const rendered = await renderDormantRepoRow(fake, [REPO_A]);
-    try {
-      // Before any event lands: no dirty class, and the tooltip says why.
-      await waitFor(() =>
-        expect(badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")).not.toBeNull()
-      );
-      const before = badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")!;
-      expect(before.classList.contains("dirty")).toBe(false);
-      expect(before.title).toBe(`${REPO_A} (status unknown)`);
+  it(
+    "adds the dirty class to a DORMANT coordinator's badge when the repo is dirty (AC 4)",
+    async () => {
+      const fake = new FakeTransport();
+      const rendered = await renderDormantRepoRow(fake, [REPO_A]);
+      try {
+        // Before any event lands: no dirty class, and the tooltip says why.
+        await waitFor(() =>
+          expect(
+            badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")
+          ).not.toBeNull()
+        );
+        const before = badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")!;
+        expect(before.classList.contains("dirty")).toBe(false);
+        expect(before.title).toBe(`${REPO_A} (status unknown)`);
 
-      // A Gate A tick for a replica with NO session: the badge still goes red.
-      replicaVolatileStore.applyDiscoveryBranchUpdate(coordPath, "main", [REPO_A], ["main"], [
-        true,
-      ]);
+        // A Gate A tick for a replica with NO session: the badge still goes red.
+        replicaVolatileStore.applyDiscoveryBranchUpdate(coordPath, "main", [REPO_A], ["main"], [
+          true,
+        ]);
 
-      await waitFor(() => {
-        const badge = badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")!;
-        expect(badge.classList.contains("dirty")).toBe(true);
-        // ADDITIVE variant: `.branch` must survive alongside it, or the badge loses
-        // its background and the `.branch.dirty` rule stops matching at all.
-        expect(badge.className).toBe("ac-discovery-badge branch dirty");
-        expect(badge.title).toBe(`${REPO_A} (local work not confirmed by cached origin tracking)`);
-        expect(badge.textContent).toBe("AgentsCommander/main");
-      });
-    } finally {
-      rendered.cleanup();
+        await waitFor(() => {
+          const badge = badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")!;
+          expect(badge.classList.contains("dirty")).toBe(true);
+          // ADDITIVE variant: `.branch` must survive alongside it, or the badge loses
+          // its background and the `.branch.dirty` rule stops matching at all.
+          expect(badge.className).toBe("ac-discovery-badge branch dirty");
+          expect(badge.title).toBe(
+            `${REPO_A} (local work not confirmed by cached origin tracking)`
+          );
+          expect(badge.textContent).toBe("AgentsCommander/main");
+        });
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("reddens the coordinator's quick-access copy from the same event", async () => {
     // The coordinator row renders in two places off one code path. Pinned so a future
