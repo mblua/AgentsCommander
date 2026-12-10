@@ -299,7 +299,9 @@ describe("workgroup group validation helpers", () => {
     expect(removeExactGroupToken("^(wg-1-dev-team|wg-2-dev-team)$", "wg-1-dev-team")).toBe(
       exactGroupRegexForWorkgroup("wg-2-dev-team")
     );
-    expect(removeExactGroupToken(exactGroupRegexForWorkgroup("wg-1-dev-team"), "wg-1-dev-team")).toBe(
+    expect(
+      removeExactGroupToken(exactGroupRegexForWorkgroup("wg-1-dev-team"), "wg-1-dev-team"),
+    ).toBe(
       "(?!)"
     );
   });
@@ -334,11 +336,15 @@ describe("Non-stop group", () => {
     agents: [],
   });
 
-  it("nonStopMatchesWorkgroup matches by regex; no-match / invalid / oversize -> false (no throw)", () => {
+  it(
+    "nonStopMatchesWorkgroup matches by regex; no-match / invalid / oversize -> false (no throw)",
+    () => {
     const cfg = { ...defaultNonStop(), regex: "^wg-1-" };
     expect(nonStopMatchesWorkgroup(cfg, wg("wg-1-dev-team"))).toBe(true);
     expect(nonStopMatchesWorkgroup(cfg, wg("wg-2-dev-team"))).toBe(false);
-    expect(nonStopMatchesWorkgroup({ ...defaultNonStop(), regex: "(" }, wg("wg-1-dev-team"))).toBe(false);
+    expect(
+      nonStopMatchesWorkgroup({ ...defaultNonStop(), regex: "(" }, wg("wg-1-dev-team")),
+    ).toBe(false);
     expect(nonStopMatchesWorkgroup(cfg, wg("w".repeat(200)))).toBe(false);
   });
 
@@ -365,7 +371,9 @@ describe("Non-stop group", () => {
 
     // Alert me!-only: grouped whether the button is shown or hidden.
     expect(isUngroupedWorkgroup(compiled, nonStop, wg("wg-2-rust-team"))).toBe(false);
-    expect(isUngroupedWorkgroup(compiled, { ...nonStop, show: false }, wg("wg-2-rust-team"))).toBe(false);
+    expect(
+      isUngroupedWorkgroup(compiled, { ...nonStop, show: false }, wg("wg-2-rust-team")),
+    ).toBe(false);
     // Regular-group match, and a room matched by both, stay grouped.
     expect(isUngroupedWorkgroup(compiled, nonStop, wg("wg-1-dev-team"))).toBe(false);
     expect(
@@ -387,7 +395,9 @@ describe("Non-stop group", () => {
         wg("wg-1-dev-team")
       )
     ).toBe(true);
-    expect(isUngroupedWorkgroup(compiled, { ...nonStop, regex: "(" }, wg("wg-2-rust-team"))).toBe(true);
+    expect(
+      isUngroupedWorkgroup(compiled, { ...nonStop, regex: "(" }, wg("wg-2-rust-team")),
+    ).toBe(true);
   });
 
   it("groupMatchesWorkgroup and isUngroupedWorkgroup cap at 160 CODE POINTS", () => {
@@ -439,7 +449,9 @@ describe("Non-stop group", () => {
     expect(normalizeNonStop(undefined)).toBeUndefined();
   });
 
-  it("clamps a bad persisted nonStop on load and NEVER wipes the user's groups (dev-webpage-ui #4)", async () => {
+  it(
+    "clamps a bad persisted nonStop on load and NEVER wipes the user's groups (dev-webpage-ui #4)",
+    async () => {
     const fake = new FakeTransport();
     restoreTransport?.();
     restoreTransport = __setTransportForTests(fake);
@@ -450,7 +462,12 @@ describe("Non-stop group", () => {
           { id: "a", name: "Alpha", regex: "^wg-1-" },
           { id: "b", name: "Beta", regex: "^wg-2-" },
         ],
-        nonStop: { ...defaultNonStop(), show: true, toleranceSeconds: 0, sound: { enabled: false, seconds: 999 } },
+        nonStop: {
+          ...defaultNonStop(),
+          show: true,
+          toleranceSeconds: 0,
+          sound: { enabled: false, seconds: 999 },
+        },
       })
     );
     await workgroupGroupsStore.ensureLoaded(projectPath);
@@ -489,12 +506,18 @@ describe("Non-stop group", () => {
     });
 
     await workgroupGroupsStore.addWorkgroupToNonStop(projectPath, "wg-2-dev-team");
-    expect((fake.lastCall("update_project_groups")?.args.config as WorkgroupGroupsConfig).nonStop?.regex).toBe(
+    expect(
+      (fake.lastCall("update_project_groups")?.args.config as WorkgroupGroupsConfig).nonStop
+        ?.regex,
+    ).toBe(
       "^(wg-1-dev-team|wg-2-dev-team)$"
     );
 
     await workgroupGroupsStore.removeWorkgroupFromNonStop(projectPath, "wg-1-dev-team");
-    expect((fake.lastCall("update_project_groups")?.args.config as WorkgroupGroupsConfig).nonStop?.regex).toBe(
+    expect(
+      (fake.lastCall("update_project_groups")?.args.config as WorkgroupGroupsConfig).nonStop
+        ?.regex,
+    ).toBe(
       exactGroupRegexForWorkgroup("wg-2-dev-team")
     );
   });
@@ -524,7 +547,9 @@ describe("Non-stop group", () => {
     expect(normalizeNonStop({ ...defaultNonStop() })?.favorite).toBe(false);
   });
 
-  it("setNonStopFavorite writes the flag, no-ops when unchanged, and refuses an absent nonStop", async () => {
+  it(
+    "setNonStopFavorite writes the flag, no-ops when unchanged, and refuses an absent nonStop",
+    async () => {
     const fake = new FakeTransport();
     restoreTransport?.();
     restoreTransport = __setTransportForTests(fake);
