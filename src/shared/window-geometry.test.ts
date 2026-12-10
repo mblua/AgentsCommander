@@ -136,18 +136,21 @@ afterEach(async () => {
 });
 
 describe("main window placement observation", () => {
-  it("persists the persisted seed with maximized state on a start-maximized first observation", async () => {
-    setWindowState({ isMaximized: true, geometry: MAXED });
-    await mountMain();
+  it(
+    "persists the persisted seed with maximized state on a start-maximized first observation",
+    async () => {
+      setWindowState({ isMaximized: true, geometry: MAXED });
+      await mountMain();
 
-    await moveAndSettle();
+      await moveAndSettle();
 
-    expect(placementCalls()).toHaveLength(1);
-    expect(placementCalls()[0].args).toEqual({
-      geometry: SEED,
-      displayState: "maximized",
-    });
-  });
+      expect(placementCalls()).toHaveLength(1);
+      expect(placementCalls()[0].args).toEqual({
+        geometry: SEED,
+        displayState: "maximized",
+      });
+    }
+  );
 
   it("persists the startup sample on a first-run maximize with no seed", async () => {
     fake.resolve("get_settings", { mainGeometry: null });
