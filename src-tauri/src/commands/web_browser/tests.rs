@@ -71,6 +71,7 @@ fn rejects_scripts_blanks_and_unknown_input() {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn screen_rect_offsets_by_the_client_origin_and_never_collapses() {
     let bounds = PaneBounds {
@@ -80,6 +81,19 @@ fn screen_rect_offsets_by_the_client_origin_and_never_collapses() {
         height: 0.0,
     };
     assert_eq!(screen_rect((100, -50), bounds), (110, -29, 300, 1));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn logical_rect_divides_by_scale_and_never_collapses() {
+    let bounds = PaneBounds {
+        x: 21.0,
+        y: 41.0,
+        width: 600.0,
+        height: 0.0,
+    };
+    assert_eq!(logical_rect(bounds, 2.0), (11, 21, 300, 1));
+    assert_eq!(logical_rect(bounds, 0.0), (21, 41, 600, 1));
 }
 
 #[test]

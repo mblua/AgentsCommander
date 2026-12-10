@@ -91,6 +91,8 @@ webkit2gtk = "=2.0.2"
 gio = "=0.18.4"
 glib = "=0.18.5"
 cairo-rs = { version = "=0.18.5", features = ["png"] }
+# #5899 embed the browser page in main; version already locked via tauri/wry
+gtk = "=0.18.2"
 
 # #2817 The reentrancy harness needs a real tao window on its own HWND. The
 # default-features and the feature set are the same as what

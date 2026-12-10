@@ -13,9 +13,14 @@ use std::sync::Mutex;
 use serde::Deserialize;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, Runtime, Url, WebviewUrl,
-    WebviewWindow, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    WindowEvent,
 };
+#[cfg(not(target_os = "linux"))]
+use tauri::{PhysicalPosition, PhysicalSize};
+
+#[cfg(target_os = "linux")]
+use gtk::prelude::*;
 
 use crate::commands::window::webview_data::InstanceDataDir;
 
@@ -174,6 +179,7 @@ fn browser_url<R: Runtime>(app: &AppHandle<R>, input: &str) -> Result<Url, Strin
 }
 
 /// Physical screen rectangle of the pane given the main client-area origin.
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn screen_rect(origin: (i32, i32), bounds: PaneBounds) -> (i32, i32, u32, u32) {
     let x = origin.0 + bounds.x.round() as i32;
     let y = origin.1 + bounds.y.round() as i32;
@@ -205,6 +211,7 @@ fn browser_window<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
     app.get_webview_window(WEB_BROWSER_WINDOW_LABEL)
 }
 
+#[cfg(not(target_os = "linux"))]
 fn place<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>) -> Result<(), String> {
     let Some(bounds) = state(app).with(|model| model.bounds) else {
         return Ok(());
@@ -220,6 +227,126 @@ fn place<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>) -> Result<()
     window
         .set_size(PhysicalSize::new(width, height))
         .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "linux")]
+type EmbedDone = tokio::sync::oneshot::Receiver<Result<(), String>>;
+
+/// Pane rect in GTK logical pixels: `bounds` are physical (CSS x `devicePixelRatio`).
+#[cfg(target_os = "linux")]
+pub(crate) fn logical_rect(bounds: PaneBounds, scale: f64) -> (i32, i32, i32, i32) {
+    let scale = if scale > 0.0 { scale } else { 1.0 };
+    let x = (bounds.x / scale).round() as i32;
+    let y = (bounds.y / scale).round() as i32;
+    let width = ((bounds.width / scale).round() as i32).max(1);
+    let height = ((bounds.height / scale).round() as i32).max(1);
+    (x, y, width, height)
+}
+
+/// Wayland cannot position a toplevel, so on Linux the page is laid over
+/// the pane inside `main`'s own `GtkWindow` (see `embed_in_main`).
+#[cfg(target_os = "linux")]
+fn place<R: Runtime>(
+    app: &AppHandle<R>,
+    window: &WebviewWindow<R>,
+) -> Result<Option<EmbedDone>, String> {
+    let Some(bounds) = state(app).with(|model| model.bounds) else {
+        return Ok(None);
+    };
+    let main = app
+        .get_webview_window(MAIN_WINDOW_LABEL)
+        .ok_or_else(|| "Main window is not available".to_string())?;
+    let scale = main.scale_factor().map_err(|e| e.to_string())?;
+    Ok(Some(embed(
+        &main,
+        window,
+        Some(logical_rect(bounds, scale)),
+    )?))
+}
+
+/// Runs `embed_in_main` on the GTK main thread; `rect` `None` hides the page.
+#[cfg(target_os = "linux")]
+fn embed<R: Runtime>(
+    main: &WebviewWindow<R>,
+    window: &WebviewWindow<R>,
+    rect: Option<(i32, i32, i32, i32)>,
+) -> Result<EmbedDone, String> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let main = main.clone();
+    window
+        .with_webview(move |platform| {
+            let result = embed_in_main(&main, &platform.inner(), rect);
+            if let Err(e) = &result {
+                log::warn!("[web-browser] embed failed: {e}");
+            }
+            let _ = tx.send(result);
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(rx)
+}
+
+/// Wraps `main`'s vbox in a `GtkOverlay` (once) and lays the page's
+/// `WebKitWebView` over it at `rect`, in logical pixels relative to `main`.
+#[cfg(target_os = "linux")]
+fn embed_in_main<R: Runtime>(
+    main: &WebviewWindow<R>,
+    page: &webkit2gtk::WebView,
+    rect: Option<(i32, i32, i32, i32)>,
+) -> Result<(), String> {
+    let Some((x, y, width, height)) = rect else {
+        if !page.parent().is_some_and(|p| p.is::<gtk::Overlay>()) {
+            return Ok(());
+        }
+        let gw = main.gtk_window().map_err(|e| e.to_string())?;
+        if gw.focused_widget().as_ref() == Some(page.upcast_ref::<gtk::Widget>()) {
+            // Hiding the focused widget would leave the window without focus.
+            let main_view = main.default_vbox().ok().and_then(|vbox| {
+                vbox.children()
+                    .into_iter()
+                    .find_map(|child| child.downcast::<webkit2gtk::WebView>().ok())
+            });
+            match main_view {
+                Some(view) => view.grab_focus(),
+                None => log::warn!("[web-browser] main webview not found for focus"),
+            }
+        }
+        page.hide();
+        return Ok(());
+    };
+    let gw = main.gtk_window().map_err(|e| e.to_string())?;
+    let overlay = match gw.child().and_then(|c| c.downcast::<gtk::Overlay>().ok()) {
+        Some(overlay) => overlay,
+        None => {
+            let saved = gw.focused_widget();
+            let vbox = main.default_vbox().map_err(|e| e.to_string())?;
+            gw.remove(&vbox);
+            let overlay = gtk::Overlay::new();
+            overlay.add(&vbox);
+            gw.add(&overlay);
+            overlay.show();
+            if let Some(widget) = saved {
+                widget.grab_focus();
+            }
+            overlay
+        }
+    };
+    if page.parent().as_ref() != Some(overlay.upcast_ref::<gtk::Widget>()) {
+        if let Some(parent) = page.parent() {
+            if let Ok(container) = parent.downcast::<gtk::Container>() {
+                container.remove(page);
+            }
+        }
+        overlay.add_overlay(page);
+        page.set_halign(gtk::Align::Start);
+        page.set_valign(gtk::Align::Start);
+        page.set_no_show_all(true);
+        page.set_direction(gtk::TextDirection::Ltr);
+    }
+    page.set_margin_start(x);
+    page.set_margin_top(y);
+    page.set_size_request(width, height);
+    page.show();
+    Ok(())
 }
 
 /// Follows the main window: the owned browser window does not move with it.
@@ -360,7 +487,25 @@ pub async fn web_browser_show(
         Some(window) => window,
         None => create_window(&app)?,
     };
+    #[cfg(not(target_os = "linux"))]
     place(&app, &window)?;
+    #[cfg(target_os = "linux")]
+    {
+        let _ = was_visible; // Linux never shows the browser toplevel.
+        let outcome = match place(&app, &window) {
+            Ok(Some(done)) => done
+                .await
+                .unwrap_or_else(|_| Err("embed callback dropped".into())),
+            Ok(None) => Ok(()),
+            Err(e) => Err(e),
+        };
+        if let Err(e) = outcome {
+            state(&app).with(|model| model.visible = false);
+            publish(&app);
+            return Err(e);
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
     if !was_visible {
         // Windows activates a window on show; keep the keyboard in the app
         // when it had it (e.g. reappearing after a menu or modal closes).
@@ -380,8 +525,17 @@ pub async fn web_browser_show(
 #[tauri::command]
 pub fn web_browser_hide(app: AppHandle) -> Result<WebBrowserSnapshot, String> {
     state(&app).with(|model| model.visible = false);
+    #[cfg(not(target_os = "linux"))]
     if let Some(window) = browser_window(&app) {
         window.hide().map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    if let (Some(window), Some(main)) = (
+        browser_window(&app),
+        app.get_webview_window(MAIN_WINDOW_LABEL),
+    ) {
+        // Not awaited: a failure is logged by `embed`.
+        drop(embed(&main, &window, None)?);
     }
     Ok(publish(&app))
 }
