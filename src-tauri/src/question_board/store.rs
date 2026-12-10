@@ -491,10 +491,6 @@ impl QuestionStore {
     }
 
     /// Every notice whose final outcome is not recorded yet, oldest first.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "#5904 P01: first non-test caller lands in P02")
-    )]
     pub(crate) fn pending_notices(&self) -> Result<Vec<PendingNotice>, QuestionBoardError> {
         self.write(|tx| {
             let mut statement = tx.prepare(
@@ -533,10 +529,6 @@ impl QuestionStore {
 
     /// Removes the pending row and writes the final thread message in one transaction.
     /// A row that is already gone is not an error.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "#5904 P01: first non-test caller lands in P02")
-    )]
     pub(crate) fn finish_notice(
         &self,
         notice_id: i64,
