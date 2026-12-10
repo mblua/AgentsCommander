@@ -71,23 +71,26 @@ describe("projectStore archive operations", () => {
     expect(projectStore.archivedPaths).toEqual([]);
   });
 
-  it("unarchives via the backend registration path, discovers, appends, and clears archivedPaths", async () => {
-    await projectStore.initFromSettings([], null, [PROJECT_PATH]);
-    expect(projectStore.archivedPaths).toEqual([PROJECT_PATH]);
-    m.unarchive.mockResolvedValueOnce({
-      path: "C:\\Users\\Maria\\Project",
-      registered: true,
-      created: false,
-    });
+  it(
+    "unarchives via the backend registration path, discovers, appends, and clears archivedPaths",
+    async () => {
+      await projectStore.initFromSettings([], null, [PROJECT_PATH]);
+      expect(projectStore.archivedPaths).toEqual([PROJECT_PATH]);
+      m.unarchive.mockResolvedValueOnce({
+        path: "C:\\Users\\Maria\\Project",
+        registered: true,
+        created: false,
+      });
 
-    await projectStore.unarchiveProject("c:/users/maria/project");
+      await projectStore.unarchiveProject("c:/users/maria/project");
 
-    expect(m.unarchive).toHaveBeenCalledWith("c:/users/maria/project");
-    expect(m.discover).toHaveBeenCalledWith(PROJECT_PATH);
-    expect(projectStore.archivedPaths).toEqual([]);
-    expect(projectStore.projects).toHaveLength(1);
-    expect(projectStore.projects[0].path).toBe(PROJECT_PATH);
-  });
+      expect(m.unarchive).toHaveBeenCalledWith("c:/users/maria/project");
+      expect(m.discover).toHaveBeenCalledWith(PROJECT_PATH);
+      expect(projectStore.archivedPaths).toEqual([]);
+      expect(projectStore.projects).toHaveLength(1);
+      expect(projectStore.projects[0].path).toBe(PROJECT_PATH);
+    }
+  );
 
   it("initFromSettings seeds archivedPaths", async () => {
     await projectStore.initFromSettings([], null, ["C:\\Archived"]);
