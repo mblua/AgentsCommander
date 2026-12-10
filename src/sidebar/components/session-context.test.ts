@@ -22,9 +22,12 @@ describe("contextBadgeText", () => {
   // The highest-value test in this file: it is the only thing that stays red if
   // anyone writes `percent ? ... : "CTX N/A"`. A true 0% is a reading, and turning
   // it into N/A keeps every other case working and is invisible on screen.
-  it("renders a real reading of zero as CTX 0%, never N/A (zero_is_a_reading_not_an_absence)", () => {
-    expect(contextBadgeText(0)).toBe("CTX 0%");
-  });
+  it(
+    "renders a real reading of zero as CTX 0%, never N/A (zero_is_a_reading_not_an_absence)",
+    () => {
+      expect(contextBadgeText(0)).toBe("CTX 0%");
+    }
+  );
 
   it("renders both null and undefined as one unavailable state (null_and_undefined_both_render_unavailable)", () => {
     // Pins that unavailable is exactly one thing: an explicit null from the engine
@@ -52,9 +55,12 @@ describe("contextBadgeConfigured", () => {
 
   // The hand-edited-file case: without this, such an agent shows a permanent N/A.
   // This trim is a visibility test only; it never reaches a stored value.
-  it("hides the badge for a whitespace-only pattern (a_whitespace_only_regex_is_not_visible)", () => {
-    expect(contextBadgeConfigured([agent({ id: "a", contextRegex: "   " })], "a")).toBe(false);
-  });
+  it(
+    "hides the badge for a whitespace-only pattern (a_whitespace_only_regex_is_not_visible)",
+    () => {
+      expect(contextBadgeConfigured([agent({ id: "a", contextRegex: "   " })], "a")).toBe(false);
+    }
+  );
 
   it("hides the badge for a plain shell (a_null_agentId_is_not_visible)", () => {
     const agents = [agent({ id: "a", contextRegex: "x" })];
@@ -62,11 +68,14 @@ describe("contextBadgeConfigured", () => {
     expect(contextBadgeConfigured(agents, undefined)).toBe(false);
   });
 
-  it("hides the badge for an unknown agent id without throwing (an_unknown_agentId_is_not_visible)", () => {
-    expect(contextBadgeConfigured([agent({ id: "a", contextRegex: "x" })], "ghost")).toBe(false);
-    expect(contextBadgeConfigured(undefined, "a")).toBe(false);
-    expect(contextBadgeConfigured([], "a")).toBe(false);
-  });
+  it(
+    "hides the badge for an unknown agent id without throwing (an_unknown_agentId_is_not_visible)",
+    () => {
+      expect(contextBadgeConfigured([agent({ id: "a", contextRegex: "x" })], "ghost")).toBe(false);
+      expect(contextBadgeConfigured(undefined, "a")).toBe(false);
+      expect(contextBadgeConfigured([], "a")).toBe(false);
+    }
+  );
 
   // Pins the hard rule at the only place the badge could break it: two agents may
   // share a command while only one configures a pattern, so the gate must key by id.
