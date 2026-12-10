@@ -25,7 +25,8 @@ if (-not $IsWindows -and $env:OS -ne "Windows_NT") {
         reason = "not-windows"
         logDir = $LogDir
         invocations = @()
-    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $LogDir "summary.json") -Encoding UTF8
+    } | ConvertTo-Json -Depth 5 |
+        Set-Content -LiteralPath (Join-Path $LogDir "summary.json") -Encoding UTF8
     exit 0
 }
 
@@ -77,8 +78,10 @@ function Get-Issue1577TreeSnapshot {
             foreach ($entryPath in [System.IO.Directory]::EnumerateFileSystemEntries($directory)) {
                 $item = Get-Item -Force -LiteralPath $entryPath -ErrorAction Stop
                 $fullPath = [System.IO.Path]::GetFullPath($item.FullName)
-                $relative = $fullPath.Substring($rootPath.Length).TrimStart([char[]]"\/") -replace '\\', '/'
-                $isReparse = (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+                $relative = $fullPath.Substring($rootPath.Length).TrimStart([char[]]"\/") -replace
+                    '\\', '/'
+                $isReparse = (($item.Attributes -band
+                    [System.IO.FileAttributes]::ReparsePoint) -ne 0)
                 if ($isReparse) {
                     $target = @($item.Target) -join '|'
                     $records.Add([pscustomobject]@{
@@ -159,7 +162,8 @@ function Add-Issue1577OutputErrors {
     if ($stderr -cne $expectedStderr) {
         $errors.Add("stderr did not match the exact adjacent-refusal startup message") | Out-Null
     }
-    foreach ($forbidden in @("[log] file logging to", "[instance-gitignore]", "panicked at", "stack backtrace:", '"ok":', '"peers":')) {
+    foreach ($forbidden in @("[log] file logging to", "[instance-gitignore]",
+        "panicked at", "stack backtrace:", '"ok":', '"peers":')) {
         if ($stderr.Contains($forbidden)) {
             $errors.Add("stderr contained forbidden startup residue: $forbidden") | Out-Null
         }
@@ -174,7 +178,8 @@ function Add-Issue1577ResidueErrors {
         [string]$CliRoot
     )
 
-    $criticalNames = @("app.log", ".gitignore", "master-token.txt", "web-token.txt", "daemon.pid", "settings.json", "app-outbox-path.txt")
+    $criticalNames = @("app.log", ".gitignore", "master-token.txt",
+        "web-token.txt", "daemon.pid", "settings.json", "app-outbox-path.txt")
     foreach ($criticalName in $criticalNames) {
         if (@(Get-ChildItem -Force -Recurse -LiteralPath $binDir, $cliRoot -ErrorAction SilentlyContinue | Where-Object { $_.Name -ceq $criticalName }).Count -gt 0) {
             $errors.Add("critical startup artifact appeared: $criticalName") | Out-Null
@@ -221,9 +226,11 @@ function Invoke-Issue1577Child {
 
     if (-not $process.WaitForExit(15000)) {
         $State.timedOut = $true
-        try { $process.Kill() } catch { $Errors.Add("timeout kill failed: $($_.Exception.Message)") | Out-Null }
+        try { $process.Kill() } catch {
+            $Errors.Add("timeout kill failed: $($_.Exception.Message)") | Out-Null }
         if (-not $process.WaitForExit(5000)) {
-            $Errors.Add("timed-out child did not reap within 5 seconds: pid=$($process.Id)") | Out-Null
+            $Errors.Add("timed-out child did not reap within 5 seconds: pid=$($process.Id)") |
+                Out-Null
         }
     }
 
@@ -257,7 +264,8 @@ function Invoke-Issue1577AdjacentRefusalGate {
     New-Item -ItemType Directory -Force -Path $caseLogDir | Out-Null
     $fixtureRoot = Join-Path $Root "issue-1577-adjacent-$([guid]::NewGuid().ToString('N'))"
     $fixtureFull = [System.IO.Path]::GetFullPath($fixtureRoot)
-    $allowedRoot = [System.IO.Path]::GetFullPath($Root).TrimEnd([char[]]"\/") + [System.IO.Path]::DirectorySeparatorChar
+    $allowedRoot = [System.IO.Path]::GetFullPath($Root).TrimEnd([char[]]"\/") +
+        [System.IO.Path]::DirectorySeparatorChar
     if (-not $fixtureFull.StartsWith($allowedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "refusing fixture outside smoke root: fixture=$fixtureFull root=$allowedRoot"
     }
@@ -325,7 +333,8 @@ function Invoke-Issue1577AdjacentRefusalGate {
             try {
                 Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction Stop
             } catch {
-                $errors.Add("fixture cleanup failed for ${fixtureRoot}: $($_.Exception.Message)") | Out-Null
+                $errors.Add("fixture cleanup failed for ${fixtureRoot}: $($_.Exception.Message)") |
+                    Out-Null
             }
         }
     }
@@ -379,7 +388,8 @@ if ($missingBinaries.Count -gt 0) {
         failed = $missingBinaries.Count
         logDir = $LogDir
         invocations = @($results.ToArray())
-    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $LogDir "summary.json") -Encoding UTF8
+    } | ConvertTo-Json -Depth 6 |
+        Set-Content -LiteralPath (Join-Path $LogDir "summary.json") -Encoding UTF8
     exit 1
 }
 
@@ -387,7 +397,8 @@ foreach ($binary in $binaries) {
     $binaryStem = Convert-ToSafeName -Name ([System.IO.Path]::GetFileNameWithoutExtension($binary))
     foreach ($shell in $shells) {
         $shellCmd = Get-Command $shell -ErrorAction SilentlyContinue
-        $shellStem = Convert-ToSafeName -Name ([System.IO.Path]::GetFileNameWithoutExtension($shell))
+        $shellStem = Convert-ToSafeName -Name (
+            [System.IO.Path]::GetFileNameWithoutExtension($shell))
         $caseLogDir = Join-Path $LogDir (Join-Path $binaryStem $shellStem)
         $caseRoot = Join-Path $Root (Join-Path $binaryStem $shellStem)
         New-Item -ItemType Directory -Force -Path $caseLogDir | Out-Null
@@ -425,7 +436,8 @@ foreach ($binary in $binaries) {
 
         $publicConfig = Join-Path $caseRoot "public-config"
         $debugCanary = Join-Path $caseRoot "debug-canary"
-        $adjacentCandidate = Join-Path (Split-Path -Parent $binary) ".$([System.IO.Path]::GetFileNameWithoutExtension($binary))"
+        $adjacentCandidate = Join-Path (
+            Split-Path -Parent $binary) ".$([System.IO.Path]::GetFileNameWithoutExtension($binary))"
         $assertionFailures = New-Object System.Collections.Generic.List[string]
         foreach ($freshPath in @($publicConfig, $debugCanary, $adjacentCandidate)) {
             if (Test-Path -LiteralPath $freshPath) {
@@ -434,14 +446,18 @@ foreach ($binary in $binaries) {
         }
 
         $publicWasPresent = Test-Path Env:AGENTSCOMMANDER_CONFIG_DIR
-        $publicPrevious = [System.Environment]::GetEnvironmentVariable("AGENTSCOMMANDER_CONFIG_DIR", "Process")
+        $publicPrevious = [System.Environment]::GetEnvironmentVariable(
+            "AGENTSCOMMANDER_CONFIG_DIR", "Process")
         $debugWasPresent = Test-Path Env:AGENTSCOMMANDER_TEST_CONFIG_DIR
-        $debugPrevious = [System.Environment]::GetEnvironmentVariable("AGENTSCOMMANDER_TEST_CONFIG_DIR", "Process")
+        $debugPrevious = [System.Environment]::GetEnvironmentVariable(
+            "AGENTSCOMMANDER_TEST_CONFIG_DIR", "Process")
         $exitCode = $null
         if ($assertionFailures.Count -eq 0) {
             try {
-                [System.Environment]::SetEnvironmentVariable("AGENTSCOMMANDER_CONFIG_DIR", $publicConfig, "Process")
-                [System.Environment]::SetEnvironmentVariable("AGENTSCOMMANDER_TEST_CONFIG_DIR", $debugCanary, "Process")
+                [System.Environment]::SetEnvironmentVariable(
+                    "AGENTSCOMMANDER_CONFIG_DIR", $publicConfig, "Process")
+                [System.Environment]::SetEnvironmentVariable(
+                    "AGENTSCOMMANDER_TEST_CONFIG_DIR", $debugCanary, "Process")
                 & (Join-Path $scriptDir "smoke-cli-powershell.ps1") `
                     -BinaryPath $binary `
                     -Shell $shell `
@@ -451,34 +467,43 @@ foreach ($binary in $binaries) {
                 $exitCode = $LASTEXITCODE
             } finally {
                 if ($publicWasPresent) {
-                    [System.Environment]::SetEnvironmentVariable("AGENTSCOMMANDER_CONFIG_DIR", $publicPrevious, "Process")
+                    [System.Environment]::SetEnvironmentVariable(
+                        "AGENTSCOMMANDER_CONFIG_DIR", $publicPrevious, "Process")
                 } else {
-                    [System.Environment]::SetEnvironmentVariable("AGENTSCOMMANDER_CONFIG_DIR", $null, "Process")
+                    [System.Environment]::SetEnvironmentVariable(
+                        "AGENTSCOMMANDER_CONFIG_DIR", $null, "Process")
                 }
                 if ($debugWasPresent) {
-                    [System.Environment]::SetEnvironmentVariable("AGENTSCOMMANDER_TEST_CONFIG_DIR", $debugPrevious, "Process")
+                    [System.Environment]::SetEnvironmentVariable(
+                        "AGENTSCOMMANDER_TEST_CONFIG_DIR", $debugPrevious, "Process")
                 } else {
-                    [System.Environment]::SetEnvironmentVariable("AGENTSCOMMANDER_TEST_CONFIG_DIR", $null, "Process")
+                    [System.Environment]::SetEnvironmentVariable(
+                        "AGENTSCOMMANDER_TEST_CONFIG_DIR", $null, "Process")
                 }
             }
         }
 
         $publicRestored = Test-Path Env:AGENTSCOMMANDER_CONFIG_DIR
         $debugRestored = Test-Path Env:AGENTSCOMMANDER_TEST_CONFIG_DIR
-        if ($publicRestored -ne $publicWasPresent -or ($publicWasPresent -and $env:AGENTSCOMMANDER_CONFIG_DIR -cne $publicPrevious)) {
+        if ($publicRestored -ne $publicWasPresent -or
+            ($publicWasPresent -and $env:AGENTSCOMMANDER_CONFIG_DIR -cne $publicPrevious)) {
             $assertionFailures.Add("AGENTSCOMMANDER_CONFIG_DIR was not restored exactly") | Out-Null
         }
-        if ($debugRestored -ne $debugWasPresent -or ($debugWasPresent -and $env:AGENTSCOMMANDER_TEST_CONFIG_DIR -cne $debugPrevious)) {
-            $assertionFailures.Add("AGENTSCOMMANDER_TEST_CONFIG_DIR was not restored exactly") | Out-Null
+        if ($debugRestored -ne $debugWasPresent -or
+            ($debugWasPresent -and $env:AGENTSCOMMANDER_TEST_CONFIG_DIR -cne $debugPrevious)) {
+            $assertionFailures.Add("AGENTSCOMMANDER_TEST_CONFIG_DIR was not restored exactly") |
+                Out-Null
         }
         if (-not (Test-Path -LiteralPath (Join-Path $publicConfig "app.log") -PathType Leaf)) {
-            $assertionFailures.Add("public override app.log was not created: $publicConfig") | Out-Null
+            $assertionFailures.Add("public override app.log was not created: $publicConfig") |
+                Out-Null
         }
         if (Test-Path -LiteralPath $debugCanary) {
             $assertionFailures.Add("debug override canary was created: $debugCanary") | Out-Null
         }
         if (Test-Path -LiteralPath $adjacentCandidate) {
-            $assertionFailures.Add("executable-adjacent canary was created: $adjacentCandidate") | Out-Null
+            $assertionFailures.Add("executable-adjacent canary was created: $adjacentCandidate") |
+                Out-Null
         }
         if ($exitCode -ne 0) {
             $assertionFailures.Add("existing CLI smoke exited $exitCode") | Out-Null
@@ -488,7 +513,8 @@ foreach ($binary in $binaries) {
             publicAppLog = Join-Path $publicConfig "app.log"
             debugCanary = $debugCanary
             adjacentCandidate = $adjacentCandidate
-            environmentRestored = ($publicRestored -eq $publicWasPresent -and $debugRestored -eq $debugWasPresent)
+            environmentRestored = ($publicRestored -eq $publicWasPresent -and
+                $debugRestored -eq $debugWasPresent)
             failures = @($assertionFailures.ToArray())
         }
         $assertionRecord | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $caseLogDir "issue-1577-public-override.json") -Encoding UTF8
@@ -511,7 +537,8 @@ foreach ($binary in $binaries) {
             exitCode = $exitCode
             root = $caseRoot
             logDir = $caseLogDir
-            reason = $(if ($assertionFailures.Count -eq 0) { $null } else { $assertionFailures -join " | " })
+            reason = $(if ($assertionFailures.Count -eq 0) { $null } else {
+                $assertionFailures -join " | " })
             publicConfig = $publicConfig
             debugCanary = $debugCanary
             adjacentCandidate = $adjacentCandidate
