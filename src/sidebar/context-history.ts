@@ -15,13 +15,13 @@ import {
 } from "../shared/context-history";
 
 export const MAX_ACTIVE_KEYS = 4096;
-export const MAX_IDS_PER_REQUEST = 100;
+const MAX_IDS_PER_REQUEST = 100;
 export const REFRESH_INTERVAL_MS = 30_000;
 /** Backend deadline is 5s; past this the frontend frees the slot and drops the reply. */
 export const REQUEST_WATCHDOG_MS = 10_000;
 export const FOCUS_DEBOUNCE_MS = 1_000;
 
-export interface SidebarHistoryScope {
+interface SidebarHistoryScope {
   projectPath: string;
   runtimeSessionId: string | null | undefined;
   /** Root rows never carry a context history. */
@@ -41,7 +41,7 @@ export type SidebarHistoryState =
       generatedAtUtcMs: number;
     };
 
-export interface ContextHistoryHandle {
+interface ContextHistoryHandle {
   state: Accessor<SidebarHistoryState>;
   /** Idempotent. */
   release: () => void;
