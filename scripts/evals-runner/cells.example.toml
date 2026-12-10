@@ -12,6 +12,20 @@ coordinator = "eval-empty-coordinator"     # the subject
 member = "eval-empty-agent"
 sender = "root"                            # prompt file name: <UTC>-root-to-room<N>-...
 outbox_rel = ".agentscommander/outbox"     # subject outbox, relative to its replica dir
+responses_rel = ".agentscommander/responses"   # raise-hand responses (copied before/after)
+
+# Pilot runs never mix with results: `pilot` always writes here (default <evidence_root>-pilot).
+pilot_evidence_root = "/path/to/MyProject/.ac/room-1-evals/room-shared/evals-pilot"
+pilot_cells = [1, 2]
+pilot_runs = [1, 2]
+
+# pilot-check: phrases the subject's CLAUDE.md copy must contain.
+claude_md_phrases = ["Integrity Rules", "Inter-Agent Messaging"]
+
+order = "file"            # or "random" (shuffled per block with seed)
+seed = 0
+rotate_rooms = false      # Latin square: cell i uses room (i + block - 1) mod n
+stop_on_input_change = true
 
 # Launch proof (M2): read --model/--effort/--session-id of the subject from /proc.
 # Set false if the operator may not read /proc; the profile check, the send receipt and

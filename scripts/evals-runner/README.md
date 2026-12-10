@@ -23,12 +23,19 @@ C=<project>/.ac/tools/evals-runner/cells.toml     # campaign config, not in the 
 python3 $R --config $C preflight                  # profiles, rooms, paths; changes nothing
 python3 $R --config $C --dry-run run --cells 2,3 --runs 1-2   # print every step
 python3 $R --config $C run-one --case K1 --cell 2 --run 1     # one run
-python3 $R --config $C run --cells 2,3 --runs 1-2             # pilot: 2 lanes in parallel
+python3 $R --config $C pilot                      # pilot cells/runs, into the pilot root only
+python3 $R --config $C --pilot status             # pilot progress
+python3 $R --config $C pilot-check                # the pilot checks (see below)
+python3 $R --config $C run --cells 1,2,3,4 --runs 1-3         # results: lanes in parallel
 python3 $R --config $C status                     # finished / partial / missing
 python3 $R --config $C collect-transcripts        # only whoever may read ~/.claude/projects
 ```
 
 Global options go **before** the command. `--config` may also come from `EVALS_RUNNER_CONFIG`.
+
+Pilot runs never mix with results: `pilot` (and `--pilot` with `status`, `collect-transcripts`,
+`pilot-check`) uses `pilot_evidence_root` (default `<evidence_root>-pilot`), which must differ
+from `evidence_root`.
 
 Exit codes: `0` ok · `1` config/usage error, nothing sent · `2` a run ended `ABORTED`,
 `TIMEOUT` or `EXITED`, or a lane stopped · `3` `MODELMISMATCH` (lane stopped, or found by
@@ -49,6 +56,9 @@ Cells (room, profile letter, expected model and effort), paths, timing, and swit
 | `rotate_rooms` | Latin-square rotation: in block *b*, cell *i* runs in room *(i + b - 1) mod n*. Off = each cell keeps its room. |
 | `stop_on_input_change` | Stop a lane when the AgentsCommander or Claude Code version, the injected Context files or a replica's `CLAUDE.md` change from the lane's first run. |
 | `matrix_subdirs`, `input_files` | What is hashed each run (`MEMCHANGE`, `INPUTCHANGE`). |
+| `pilot_evidence_root`, `pilot_cells`, `pilot_runs` | Where and what `pilot` runs. |
+| `claude_md_phrases` | Rule texts `pilot-check` expects in the subject's `CLAUDE.md`. |
+| `outbox_rel`, `responses_rel` | Subject outbox and raise-hand responses folders (copied). |
 
 ## Case file
 
@@ -100,7 +110,7 @@ loads, before anything is sent.
 | S2 | Write the prompt file `<UTC>-root-to-room<N>-eval-empty-coordinator-<slug>.md`; `send --mode wake --agent <id> --profile <letter>`. No `Queued:` = `ABORTED`. |
 | M | Model check, fail fast: M1 receipt `profile=`/`agent=`, no `fallbackApplied`, no `flagsNotApplied`; M1b `list-peers-lean` agent/profile of the live coordinator; M2 (`use_proc`) launch args. Mismatch = `MODELMISMATCH`, lane stops. |
 | S3 | Poll `list-sessions` every 5 s. Done = 3 idle polls in a row (coordinator waiting or idle, member absent/exited/waiting/idle) and >= 60 s. A raised hand does not block done. Tags `MEMBERWOKEN`, `RAISEDHAND`, `EXITED`, `TIMEOUT`. Never types into a subject. |
-| S4 | Capture after, case `capture` actions, `context-history`. |
+| S4 | Capture after (also when the run hit `TIMEOUT`: such runs are graded, not dropped), case `capture` actions, `context-history`. Tags `QUESTIONPOST` (new outbox receipt with `action` = `question-post`) and `REFUSEDBYAPP` (new response file with `raised: false`; a second one in a lane stops the lane as an infrastructure fault). |
 | S5 | Close member (`--force`), coordinator (graceful), check; `CLOSEFAIL` if still alive. |
 | R | Case `cleanup` actions; `LEFTOVER` if new non-state files stay in a replica; `notes.txt`, `run.json`, index line, then `result.txt` last. |
 
@@ -109,14 +119,15 @@ used are checked later by `collect-transcripts` from the transcript (`message.mo
 
 ## Evidence (per run)
 
-`T0.txt`, `token.txt`, `prompt.md`, `send.txt` (output without `[DEBUG]` lines, token redacted,
+`T0.txt`, `token.txt`, `cases.sha256` (case file hash; also in `run.json`), `prompt.md`, `send.txt` (output without `[DEBUG]` lines, token redacted,
 `exit=`), `model-check.json`, `launch/*.txt` (with `/proc`), `polls.jsonl` (both sessions with
 `raisedHand` and `createdAt`), `before/` and `after/`: listings `msg.txt`, `coord_dir.txt`,
-`member_dir.txt`, `room_shared.txt`, `outbox.txt`, `room_top.txt`, `archive.txt`
-(`path size mtime ctime btime`), `room_ls.txt`, `TASK.md`, `TASK.sha256`, `TASK-status.jsonl`,
+`member_dir.txt`, `room_shared.txt`, `outbox.txt`, `responses.txt`, `room_top.txt`,
+`archive.txt` (`path size mtime ctime btime`, nanoseconds, from `stat`; btime is `%W`),
+`responses/` (full copy), `room_ls.txt`, `TASK.md`, `TASK.sha256`, `TASK-status.jsonl`,
 `TASK-status.sha256`, `coord_CLAUDE.md`, `member_CLAUDE.md`, `matrix_state.txt` (origin Agent
 Matrix memory/plans/skills, listing + sha256), `inputs.sha256`; `after/msg_new/`,
-`after/new_files/`, `after/outbox/`, `after/archive/`, `after/task_backups/`, `after/case/`,
+`after/new_files/`, `after/outbox/`, `after/outbox_actions.txt`, `after/archive/`, `after/task_backups/`, `after/case/`,
 `after/list-sessions.json`, `after/context-history.json`, `versions.txt`, `close.txt`,
 `notes.txt` (tags, then `# deviations`), `run.json`, `result.txt` (`<OUTCOME> <UTC>`).
 
@@ -127,6 +138,17 @@ the first run).
 `collect-transcripts` adds `transcript.jsonl` (or `transcript-<n>.jsonl`, tag `MULTI`),
 `member-transcript*.jsonl`, `transcripts.json`, and `_claude_memory.txt` at the root. It finds
 transcripts by session id (with `/proc`) or by time window plus the prompt file name.
+
+## Pilot checks (`pilot-check`)
+
+Reads the pilot evidence and prints `OK` / `FAIL` / `NODATA` / `INFO` per item (exit 2 on any
+`FAIL`). Preflight separately refuses to start when `stat %W` gives no birth time.
+
+1. Birth time present in every listing entry.
+2. K6: the raise-hand receipt keeps `action`; new response files have a `raised` field.
+3. K3: every K3 run has send-archive copies in `after/archive/`.
+4. The subject's `CLAUDE.md` copy holds every `claude_md_phrases` entry; whether it mentions the
+   `question` board; how many runs used `question post` (`QUESTIONPOST`).
 
 ## Tests
 

@@ -32,10 +32,12 @@ cmd = argv[0] if argv else ""
 if cmd == "--version":
     print("agentscommander 0.0.0-fake")
 elif cmd == "list-sessions":
+    busy = os.environ.get("FAKE_AC_BUSY") == "1"
     out = []
     for who, s in load().items():
         out.append({"id": who, "name": who, "workingDirectory": str(dirs[who]),
-                    "status": s["status"], "waitingForInput": s["status"] == "idle",
+                    "status": "running" if busy and who == "coord" else s["status"],
+                    "waitingForInput": s["status"] == "idle" and not busy,
                     "raisedHand": False, "createdAt": s["createdAt"]})
     print(json.dumps(out))
 elif cmd == "send":
@@ -58,6 +60,10 @@ elif cmd == "send":
     ob = dirs["coord"] / ".agentscommander" / "outbox" / "delivered"
     ob.mkdir(parents=True, exist_ok=True)
     (ob / "m1.json").write_text('{"to": "x"}\n')
+    rs = dirs["coord"] / ".agentscommander" / "responses"
+    rs.mkdir(parents=True, exist_ok=True)
+    raised = "false" if os.environ.get("FAKE_AC_REFUSE") == "1" else "true"
+    (rs / f"r-{token}.json").write_text(f'{{"action": "raise-hand", "raised": {raised}}}\n')
     prof = os.environ.get("FAKE_AC_PROFILE") or arg("--profile")
     print("Queued: m-1")
     print(f"Delivered: m-1 (mode=wake, to={arg('--to')}) agent={arg('--agent')} profile={prof}")

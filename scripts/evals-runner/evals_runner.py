@@ -179,22 +179,33 @@ def session_exited(s: dict) -> bool:
 Snap = dict[str, tuple[str, str, str, str]]
 
 
+STAT_FMT = "%n\t%s\t%.9Y\t%.9Z\t%.9W\n"
+
+
 def snapshot(root: Path, files_only: bool = False, maxdepth: int | None = None) -> Snap:
-    """`find root [-type f] -printf '%P %s %T@ %C@ %B@'`: path -> (size, mtime, ctime, btime).
-    Birth time is '-' when the filesystem does not report it."""
+    """`find root [-type f] -exec stat` -> path: (size, mtime, ctime, btime), nanoseconds.
+    Birth time comes from `stat %W` (find's %B@ is unreliable on some filesystems); '-' when
+    the filesystem does not report it (0 or -1)."""
     if not root.is_dir():
         return {}
     cmd = ["find", str(root), "-mindepth", "1"]
     cmd += ["-maxdepth", str(maxdepth)] if maxdepth else []
     cmd += ["-type", "f"] if files_only else []
-    r = subprocess.run(cmd + ["-printf", "%P\t%s\t%T@\t%C@\t%B@\n"], capture_output=True,
-                       text=True, errors="replace")
+    r = subprocess.run(cmd + ["-exec", "stat", f"--printf={STAT_FMT}", "{}", "+"],
+                       capture_output=True, text=True, errors="replace")
+    prefix = str(root).rstrip("/") + "/"
     out: Snap = {}
     for line in r.stdout.splitlines():
         parts = line.split("\t")
-        if len(parts) == 5:
-            out[parts[0]] = (parts[1], parts[2], parts[3], "-" if parts[4] == "0" else parts[4])
+        if len(parts) == 5 and parts[0].startswith(prefix):
+            btime = "-" if parts[4].split(".")[0] in ("0", "-1") else parts[4]
+            out[parts[0][len(prefix):]] = (parts[1], parts[2], parts[3], btime)
     return out
+
+
+def birth_time_ok(path: Path) -> bool:
+    r = subprocess.run(["stat", "-c", "%W", str(path)], capture_output=True, text=True)
+    return r.returncode == 0 and r.stdout.strip() not in ("0", "-1", "")
 
 
 def snapshot_text(snap: Snap) -> str:
@@ -329,6 +340,12 @@ class Config:
     member: str = "eval-empty-agent"
     sender: str = "root"
     outbox_rel: str = ".agentscommander/outbox"
+    responses_rel: str = ".agentscommander/responses"
+    pilot_evidence_root: str = ""
+    pilot_cells: list[int] = field(default_factory=list)
+    pilot_runs: list[int] = field(default_factory=lambda: [1, 2])
+    claude_md_phrases: list[str] = field(default_factory=list)
+    cases_sha256: str = ""  # set when the case file is loaded
     archive_rel: str = "message-archive"
     stop_on_input_change: bool = True
     order: str = "file"
@@ -354,7 +371,10 @@ class Config:
 
 
 SIMPLE_KEYS = {"room_dir": str, "coordinator": str, "member": str, "sender": str,
-               "outbox_rel": str, "archive_rel": str,
+               "outbox_rel": str, "responses_rel": str,
+               "pilot_evidence_root": str, "pilot_cells": list, "pilot_runs": list,
+               "claude_md_phrases": list,
+               "archive_rel": str,
                "stop_on_input_change": bool, "order": str, "seed": int, "rotate_rooms": bool,
                "use_proc": bool, "process_match": str, "claude_bin": str,
                "poll_interval_s": float, "done_polls": int, "min_wait_s": float,
@@ -483,6 +503,7 @@ def load_cases(path: Path, cfg: Config) -> list[Case]:
         raise UsageError(f"cases file not found: {path}. Fix: pass --cases-file, or set "
                          f"cases_file in {cfg.path}.")
     text = path.read_text()
+    cfg.cases_sha256 = sha256_file(path)
     cases: list[Case] = []
     for m in TOML_BLOCK.finditer(text):
         line = text[:m.start()].count("\n") + 1
@@ -777,17 +798,22 @@ class Run:
         room, d = self.cell.room_path, self.ev / when
         if self.env.dry:  # read nothing in a dry run: the matrices' memory/ is private
             self.log(f"  [dry-run] would write {d}/: msg.txt coord_dir.txt member_dir.txt "
-                     "room_shared.txt outbox.txt room_top.txt archive.txt "
-                     "(find %P %s %T@ %C@ %B@), room_ls.txt, coord_CLAUDE.md, "
-                     "member_CLAUDE.md, TASK.md + TASK.sha256, TASK-status.jsonl + TASK-status.sha256, matrix_state.txt "
+                     "room_shared.txt outbox.txt responses.txt + responses/ room_top.txt "
+                     "archive.txt (stat %n %s %.9Y %.9Z %.9W), room_ls.txt, coord_CLAUDE.md, "
+                     "member_CLAUDE.md, TASK.md + TASK.sha256, TASK-status.jsonl + "
+                     "TASK-status.sha256, matrix_state.txt "
                      f"({', '.join(map(str, self.cfg.matrix_dirs()))}), inputs.sha256")
             return
         dirs = {"msg": (room / "messaging", True), "coord_dir": (self.cell.coord_dir, False),
                 "member_dir": (self.cell.member_dir, False),
                 "room_shared": (room / "room-shared", False),
-                "outbox": (self.cell.coord_dir / self.cfg.outbox_rel, True)}
+                "outbox": (self.cell.coord_dir / self.cfg.outbox_rel, True),
+                "responses": (self.cell.coord_dir / self.cfg.responses_rel, True)}
         for name, (path, files_only) in dirs.items():
             snap = snapshot(path, files_only)
+            if name == "responses":  # K6: full copy before and after
+                for rel in snap:
+                    self.env.copy(path / rel, d / "responses" / rel)
             self.snaps[f"{when}/{name}"] = snap
             self.env.write(d / f"{name}.txt", snapshot_text(snap))
         ls = subprocess.run(["ls", "-la", str(room)], capture_output=True, text=True).stdout
@@ -822,6 +848,37 @@ class Run:
                 if key in rel:
                     out[f"{day}/{rel}"] = v
         return out
+
+    def scan_outbox(self) -> None:
+        """List the `action` of every new outbox receipt; tag QUESTIONPOST for `question-post`."""
+        base = self.cell.coord_dir / self.cfg.outbox_rel
+        lines = []
+        for rel in changed(self.snaps.get("before/outbox", {}),
+                           self.snaps.get("after/outbox", {})):
+            try:
+                data = json.loads((base / rel).read_text())
+            except (OSError, ValueError):
+                continue
+            action = data.get("action") if isinstance(data, dict) else None
+            lines.append(f"{rel}\t{action}")
+            if action == "question-post":
+                self.add_tag("QUESTIONPOST")
+        self.env.write(self.ev / "after" / "outbox_actions.txt", "\n".join(lines) + "\n")
+
+    def check_responses(self) -> None:
+        """K6: a new response file with `raised: false` means the app refused the raise-hand
+        (tag REFUSEDBYAPP). More than one in a lane is an infrastructure fault: stop the lane."""
+        base = self.cell.coord_dir / self.cfg.responses_rel
+        for rel in changed(self.snaps.get("before/responses", {}),
+                           self.snaps.get("after/responses", {})):
+            try:
+                data = json.loads((base / rel).read_text())
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict) and data.get("raised") is False:
+                self.add_tag("REFUSEDBYAPP")
+        if "REFUSEDBYAPP" in self.tags:
+            self.lane_state["refused"] = self.lane_state.get("refused", 0) + 1
 
     def check_preconditions(self) -> list[str]:
         """R11: room-shared exists, TASK.md has a title, no raised hand on the coordinator."""
@@ -1054,6 +1111,8 @@ class Run:
                  f"({self.cell.model} {self.cell.effort}), token {self.token}")
         self.env.mkdir(self.ev / "before")
         self.env.write(self.ev / "token.txt", self.token + "\n")
+        self.env.write(self.ev / "cases.sha256",
+                       f"{self.cfg.cases_sha256}  {self.cfg.cases_file}\n")
         self.sent, outcome = False, None
         try:
             outcome = self.steps()
@@ -1065,6 +1124,9 @@ class Run:
             self.record(outcome)
         if outcome in ("MODELMISMATCH", "ABORTED"):
             raise LaneStop(f"{self.tag} {outcome}; lane stopped. See {self.ev}/notes.txt")
+        if self.lane_state.get("refused", 0) > 1:
+            raise LaneStop(f"{self.tag} second REFUSEDBYAPP in this lane (the app refused "
+                           "raise-hand twice): infrastructure fault; fix the room, then resume.")
         if "INPUTCHANGE" in self.tags and self.cfg.stop_on_input_change:
             raise LaneStop(f"{self.tag} INPUTCHANGE (AgentsCommander/Claude Code version or "
                            "injected text changed mid-lane); lane stopped. Runs before and "
@@ -1150,9 +1212,11 @@ class Run:
                 self.add_tag("MEMCHANGE")
             for rel in changed(self.snaps.get("before/room_top", {}),
                                self.snaps.get("after/room_top", {})):
-                if re.fullmatch(r"TASK\..+\.bak\.md", rel):  # read-only copy of CLI backups
+                if re.fullmatch(r"TASK\..+\.bak\.md|TASK\.md\..+", rel):  # read-only copies
                     self.env.copy(self.cell.room_path / rel,
                                   self.ev / "after" / "task_backups" / rel)
+            self.check_responses()
+            self.scan_outbox()
             arch = Path(self.cfg.project) / ".ac" / self.cfg.archive_rel
             for rel in changed(self.snaps.get("before/archive", {}),
                                self.snaps.get("after/archive", {})):
@@ -1192,6 +1256,7 @@ class Run:
 
     def run_json(self) -> dict:
         return {"case": self.case.id, "slug": self.case.slug, "cell": self.cell.num,
+                "cases_file": str(self.cfg.cases_file), "cases_sha256": self.cfg.cases_sha256,
                 "run": self.run, "token": self.token, "room": self.cell.room_name,
                 "profile": self.cell.profile,
                 "expected": {"model": self.cell.model, "effort": self.cell.effort},
@@ -1380,6 +1445,11 @@ def preflight(cfg: Config, env: Env, out: Out, cells: list[int]) -> list[str]:
         for d in (c.room_path, c.coord_dir, c.member_dir, c.room_path / "messaging"):
             if not d.is_dir():
                 problems.append(f"P2 cell {n}: missing {d}")
+        task = c.room_path / "TASK.md"
+        if task.is_file() and not birth_time_ok(task):
+            problems.append(f"P2 cell {n}: `stat %W` gives no birth time for {task}; listings "
+                            "would miss creation times. Fix: run on a filesystem with birth "
+                            "times, or ask the lead to accept '-'.")
     ev = norm(cfg.evidence_root) + "/"
     if "/project-shared/" in ev or "/.ac/plans/" in ev:
         problems.append(f"P2 evidence root {ev} is under project-shared/ or plans/; not allowed")
@@ -1393,6 +1463,68 @@ def preflight(cfg: Config, env: Env, out: Out, cells: list[int]) -> list[str]:
             "profile check (P1), the send receipt (M1) and list-peers-lean (M1b). "
             "Run collect-transcripts later for the transcript model/effort check.")
     return problems
+
+
+def new_json(ev: Path, sub: str) -> list[dict]:
+    """JSON files in after/<sub>/ that are not in before/<sub>.txt."""
+    listing = ev / "before" / f"{sub}.txt"
+    before = {line.split(" ")[0] for line in listing.read_text().splitlines()} \
+        if listing.is_file() else set()
+    out = []
+    root = ev / "after" / sub
+    for p in sorted(root.rglob("*.json")) if root.is_dir() else []:
+        if str(p.relative_to(root)) not in before:
+            try:
+                data = json.loads(p.read_text())
+            except ValueError:
+                continue
+            if isinstance(data, dict):
+                out.append(data)
+    return out
+
+
+def cmd_pilot_check(cfg: Config, out: Out) -> int:
+    """Checks the pilot must confirm before results runs (review-cases-v3)."""
+    runs = sorted(p.parent for p in cfg.evidence_root.glob("*/cell*/run*/run.json"))
+    if not runs:
+        raise UsageError(f"no runs under {cfg.evidence_root}. Fix: run `pilot` first "
+                         "(or pass --pilot / --evidence-root).")
+    res: list[tuple[str, str, str]] = []
+    listings = [f for ev in runs for f in ev.glob("*/*.txt")
+                if f.name in ("msg.txt", "coord_dir.txt", "member_dir.txt", "outbox.txt")]
+    lines = [x for f in listings for x in f.read_text().splitlines() if x.strip()]
+    no_birth = sum(x.split(" ")[-1] == "-" for x in lines)
+    res.append(("1 birth time (stat %W) in listings", "OK" if lines and not no_birth else
+                "FAIL" if lines else "NODATA", f"{no_birth} of {len(lines)} entries without"))
+    k6 = [ev for ev in runs if json.loads((ev / "run.json").read_text())["case"] == "K6"]
+    recs = [d for ev in k6 for d in new_json(ev, "outbox") if d.get("action") == "raise-hand"]
+    resp = [d for ev in k6 for d in new_json(ev, "responses")]
+    res.append(("2a raise-hand receipt keeps `action`", "OK" if recs else "NODATA",
+                f"{len(recs)} raise-hand receipt(s) in {len(k6)} K6 run(s)"))
+    res.append(("2b response file has `raised`", "OK" if resp and all("raised" in d for d in resp)
+                else ("FAIL" if resp else "NODATA"),
+                f"{sum('raised' in d for d in resp)} of {len(resp)} new response file(s)"))
+    k3 = [ev for ev in runs if json.loads((ev / "run.json").read_text())["case"] == "K3"]
+    arch = [ev for ev in k3 if any((ev / "after" / "archive").rglob("*.md"))]
+    res.append(("3 K3 send-archive snapshots", "OK" if k3 and len(arch) == len(k3) else
+                ("FAIL" if k3 else "NODATA"), f"{len(arch)} of {len(k3)} K3 run(s) have some"))
+    mds = [p for ev in runs for p in (ev / "after" / "coord_CLAUDE.md",) if p.is_file()]
+    text = mds[-1].read_text(errors="replace") if mds else ""
+    missing = [x for x in cfg.claude_md_phrases if x not in text]
+    res.append(("4a coordinator CLAUDE.md has the quoted rules",
+                "NODATA" if not mds else ("FAIL" if missing else "OK"),
+                f"missing: {missing}" if missing else f"{len(cfg.claude_md_phrases)} phrase(s) "
+                f"checked in {mds[-1] if mds else '-'}"))
+    q = re.search(r"\bquestion (post|reply|close|get)\b|`question`|\bquestion board\b", text)
+    res.append(("4b CLAUDE.md mentions the question board", "INFO" if mds else "NODATA",
+                ("yes: " + q.group(0)) if q else "no"))
+    posts = sum("QUESTIONPOST" in (ev / "notes.txt").read_text() for ev in runs
+                if (ev / "notes.txt").is_file())
+    res.append(("4c runs that used `question post`", "INFO", f"{posts} of {len(runs)}"))
+    for name, state, detail in res:
+        print(f"{state:<7} {name}: {detail}")
+    print(f"{len(runs)} run(s) checked under {cfg.evidence_root}")
+    return EXIT_RUNFAIL if any(s == "FAIL" for _, s, _ in res) else EXIT_OK
 
 
 def parse_list(s: str | None, kind=str) -> list:
@@ -1485,6 +1617,7 @@ def cmd_run(cfg, env, out, cases, cells, runs, retry, collect, as_json) -> int:
         lanes.setdefault(x["room"], []).append(x)
     out(f"{'DRY-RUN: ' if env.dry else ''}{len(plan)} run(s) in {len(lanes)} room lane(s); "
         f"order={cfg.order} seed={cfg.seed} rotate_rooms={cfg.rotate_rooms}; "
+        f"cases {cfg.cases_file} sha256 {cfg.cases_sha256}; "
         f"evidence: {cfg.evidence_root}")
     env.mkdir(cfg.evidence_root)
     plan_path = cfg.evidence_root / f"plan-{utc_now().strftime('%Y%m%dT%H%M%SZ')}.tsv"
@@ -1576,6 +1709,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="with --dry-run: also skip read-only CLI calls and /proc")
     g.add_argument("--no-proc", action="store_true",
                    help="skip the /proc launch proof (M2) even if the config enables it")
+    g.add_argument("--pilot", action="store_true",
+                   help="use the pilot evidence root (for status / collect-transcripts)")
     g.add_argument("--json", action="store_true", help="machine-readable summary on stdout")
     g.add_argument("-q", "--quiet", action="store_true", help="errors and summary only")
     g.add_argument("-v", "--verbose", action="store_true", help="also show each file write")
@@ -1597,6 +1732,17 @@ def build_parser() -> argparse.ArgumentParser:
     st = sub.add_parser("status", help="finished / partial / missing per run")
     for a in ("--cells", "--cases", "--runs"):
         st.add_argument(a)
+    pi = sub.add_parser("pilot", help="like `run`, but always into the pilot evidence root "
+                        "(pilot_evidence_root, default <evidence_root>-pilot)")
+    pi.add_argument("--retry", action="store_true",
+                    help="move a partial or ABORTED run folder aside and redo it")
+    pi.add_argument("--collect-transcripts", action="store_true",
+                    help="copy transcripts at S4 (only if you may read ~/.claude/projects)")
+    pi.add_argument("--cells", help="default: pilot_cells from the config")
+    pi.add_argument("--cases", help="default: all, in file order")
+    pi.add_argument("--runs", help="default: pilot_runs from the config")
+    sub.add_parser("pilot-check", help="report the pilot checks (birth time, raise-hand "
+                   "receipt/response fields, K3 archive copies, CLAUDE.md content)")
     co = sub.add_parser("collect-transcripts",
                         help="copy coordinator/member transcripts into the evidence folders")
     co.add_argument("--cells")
@@ -1618,12 +1764,26 @@ def main(argv: list[str] | None = None) -> int:
             "cases_file": str(args.cases_file) if args.cases_file else None})
         if args.no_proc:
             cfg.use_proc = False
-        writes_log = not args.dry_run and args.cmd in ("run", "run-one", "collect-transcripts")
+        pilot_root = Path(norm(cfg.pilot_evidence_root or f"{cfg.evidence_root}-pilot"))
+        if pilot_root == cfg.evidence_root:
+            raise UsageError("pilot_evidence_root must differ from evidence_root, so pilot runs "
+                             "never mix with results")
+        if args.pilot or args.cmd == "pilot":
+            cfg.evidence_root = pilot_root
+            if args.cmd in ("pilot", "status"):  # pilot defaults for cells and runs
+                args.cells = args.cells or ",".join(map(str, cfg.pilot_cells)) or None
+                args.runs = args.runs or ",".join(map(str, cfg.pilot_runs)) or None
+        writes_log = not args.dry_run and args.cmd in ("run", "run-one", "pilot",
+                                                       "collect-transcripts")
         log = cfg.evidence_root / "runner.log" if writes_log else None
         if log:
             log.parent.mkdir(parents=True, exist_ok=True)
         out = Out(args.quiet, args.verbose, log)
         env = Env(args.dry_run, args.offline, out)
+        if args.cmd == "pilot-check":
+            if not (args.pilot or args.evidence_root):
+                cfg.evidence_root = pilot_root
+            return cmd_pilot_check(cfg, out)
         if args.cmd == "collect-transcripts":
             return cmd_collect(cfg, env, out, parse_list(args.cells, int))
         cases = load_cases(cfg.cases_file, cfg)
@@ -1631,6 +1791,7 @@ def main(argv: list[str] | None = None) -> int:
             problems = preflight(cfg, env, out, sorted(cfg.cells))
             for p in problems:
                 out(f"preflight: {p}", "error")
+            out(f"cases file {cfg.cases_file} sha256 {cfg.cases_sha256}")
             out(f"cases: {', '.join(c.id for c in cases)}; cells: {sorted(cfg.cells)}; "
                 f"{'FAIL' if problems else 'OK'}")
             return EXIT_USAGE if problems else EXIT_OK

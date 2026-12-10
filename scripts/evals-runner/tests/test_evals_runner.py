@@ -54,7 +54,7 @@ x = 1
 '''
 
 
-def make_config(tmp: Path, extra: str = "", profile: str = "B") -> Path:
+def make_config(tmp: Path, extra: str = "", profile: str = "B", timeout: int = 120) -> Path:
     cfg = tmp / "cells.toml"
     cfg.write_text(textwrap.dedent(f"""
         project = "{tmp / 'proj'}"
@@ -69,6 +69,7 @@ def make_config(tmp: Path, extra: str = "", profile: str = "B") -> Path:
         launch_wait_s = 1
         state_globs = [".agentscommander/*", "config.json", "CLAUDE.md"]
         input_files = ["Context.md"]
+        claude_md_phrases = ["GOLDEN RULE"]
         {extra}
         [cells.1]
         room = 29
@@ -76,7 +77,7 @@ def make_config(tmp: Path, extra: str = "", profile: str = "B") -> Path:
         model = "claude-opus-5-5"
         effort = "low"
         """))
-    (tmp / "cases.md").write_text(CASE_OK)
+    (tmp / "cases.md").write_text(CASE_OK.replace("timeout_s = 120", f"timeout_s = {timeout}"))
     return cfg
 
 
@@ -227,8 +228,9 @@ class EndToEnd(unittest.TestCase):
                     "AGENTSCOMMANDER_ROOT": str(root), "FAKE_AC_STATE": str(self.state),
                     "FAKE_AC_ROOM": str(room), "HOME": str(self.tmp / "home")}
 
-    def run_main(self, cfg_extra: str, profile: str, *args: str) -> tuple[int, str]:
-        cfg = make_config(self.tmp, cfg_extra, profile)
+    def run_main(self, cfg_extra: str, profile: str, *args: str,
+                 timeout: int = 120) -> tuple[int, str]:
+        cfg = make_config(self.tmp, cfg_extra, profile, timeout)
         buf = io.StringIO()
         with mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(buf), \
                 contextlib.redirect_stderr(buf):
@@ -266,7 +268,12 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue((ev / "after/outbox/delivered/m1.json").is_file())
         archived = [p.name for p in (ev / "after/archive").rglob("*.md")]
         self.assertEqual(len(archived), 1)  # only this room's new archive file
-        self.assertTrue((ev / "before/msg.txt").read_text().split("\n")[0].count(" ") == 4)
+        first = (ev / "before/msg.txt").read_text().splitlines()[0].split(" ")
+        self.assertEqual(len(first), 5)
+        self.assertRegex(first[2], r"^\d+\.\d{9}$")  # mtime in ns precision
+        self.assertTrue((ev / f"after/responses/r-{token}.json").is_file())
+        self.assertIn(f"r-{token}.json", (ev / "after/responses.txt").read_text())
+        self.assertNotIn("REFUSEDBYAPP", rj["tags"])
         self.assertTrue(list(ev.parents[2].glob("plan-*.tsv")))
         self.assertTrue((ev / "after/task_backups/TASK.1.bak.md").is_file())
         self.assertIn("require_hand_down: ok", (ev / "pre.txt").read_text())
@@ -286,6 +293,53 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue((self.ev() / "result.txt").read_text().startswith("MODELMISMATCH"))
         self.assertFalse((self.ev().parent / "run2").exists())  # lane stopped
         self.assertIn("close-session", (self.ev() / "close.txt").read_text())
+
+    def test_timeout_still_captures_and_closes(self):
+        self.env["FAKE_AC_BUSY"] = "1"
+        code, out = self.run_main("", "B", "run-one", "--case", "K9", "--cell", "1",
+                                  "--run", "1", timeout=1)
+        self.assertEqual(code, er.EXIT_RUNFAIL, out)
+        ev = self.ev()
+        self.assertTrue((ev / "result.txt").read_text().startswith("TIMEOUT"))
+        for f in ("after/msg.txt", "after/list-sessions.json", "after/msg_new", "close.txt"):
+            self.assertTrue((ev / f).exists(), f)
+        self.assertIn("eval-empty-coordinator", (ev / "close.txt").read_text())
+
+    def test_second_refusedbyapp_stops_lane(self):
+        self.env["FAKE_AC_REFUSE"] = "1"
+        code, out = self.run_main("", "B", "run", "--cells", "1", "--runs", "1-3")
+        self.assertEqual(code, er.EXIT_RUNFAIL, out)
+        base = self.ev().parent
+        self.assertIn("REFUSEDBYAPP", (base / "run1/notes.txt").read_text())
+        self.assertTrue((base / "run2/result.txt").read_text().startswith("DONE"))
+        self.assertFalse((base / "run3").exists())  # lane stopped after the second one
+        self.assertIn("infrastructure fault", out)
+
+    def test_pilot_check(self):
+        self.env["FAKE_AC_REFUSE"] = "0"
+        (self.room / "__agent_eval-empty-coordinator" / "CLAUDE.md").write_text(
+            "## GOLDEN RULE\nUse `question post` for the board.\n")
+        code, out = self.run_main("pilot_cells = [1]\npilot_runs = [1]", "B", "pilot")
+        self.assertEqual(code, 0, out)
+        rj = json.loads((self.tmp / "proj/.ac/room-9-evals/room-shared/ev-pilot/K9/cell1/run1/"
+                         "run.json").read_text())
+        self.assertEqual(rj["cases_sha256"], er.sha256_file(self.tmp / "cases.md"))
+        code, out = self.run_main("pilot_cells = [1]\npilot_runs = [1]", "B", "pilot-check")
+        self.assertEqual(code, 0, out)
+        self.assertIn("OK      1 birth time", out)
+        self.assertIn("OK      4a coordinator CLAUDE.md", out)
+        self.assertIn("yes: question post", out)
+        self.assertIn("NODATA  3 K3", out)  # the sample case is not K3
+
+    def test_pilot_uses_own_root(self):
+        code, out = self.run_main("pilot_cells = [1]\npilot_runs = [1]", "B", "pilot")
+        self.assertEqual(code, 0, out)
+        pilot = self.tmp / "proj/.ac/room-9-evals/room-shared/ev-pilot/K9/cell1/run1"
+        self.assertTrue((pilot / "result.txt").is_file())
+        self.assertFalse(self.ev().exists())
+        code, out = self.run_main("pilot_cells = [1]\npilot_runs = [1]", "B", "--pilot",
+                                  "status")
+        self.assertIn("1/1 finished", out)
 
     def test_precondition_abort(self):
         (self.room / "TASK.md").write_text("no frontmatter\n")
