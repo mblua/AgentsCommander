@@ -220,7 +220,9 @@ describe("SpecBoardApp quit gate", () => {
     expect(board.querySelector(".spec-board-gate-status")).toBeNull();
   });
 
-  it("keeps the board inert while registration is unresolved and contains only the mutating controls", async () => {
+  it(
+    "keeps the board inert while registration is unresolved and contains only the mutating controls",
+    async () => {
     const gate = deferred<unknown>();
     fake.onInvoke("quit_gate_register", () => gate.promise);
     setSpecBoardStore({
@@ -284,7 +286,9 @@ describe("SpecBoardApp quit gate", () => {
     expect(editor().disabled).toBe(false);
   });
 
-  it("shows the failed/retry state after a rejected registration and recovers on a bounded retry", async () => {
+  it(
+    "shows the failed/retry state after a rejected registration and recovers on a bounded retry",
+    async () => {
     let registrations = 0;
     fake.onInvoke("quit_gate_register", () => {
       registrations += 1;
@@ -319,7 +323,9 @@ describe("SpecBoardApp quit gate", () => {
     expect(closeModal()).toBeNull();
   });
 
-  it("filters foreign labels and stale epochs, and a newer request replaces the epoch", async () => {
+  it(
+    "filters foreign labels and stale epochs, and a newer request replaces the epoch",
+    async () => {
     setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.mmd", content: "x" });
     await mountBoard();
 
@@ -352,7 +358,9 @@ describe("SpecBoardApp quit gate", () => {
     });
   });
 
-  it("saves, reports progress and consents without destroying the board during a round", async () => {
+  it(
+    "saves, reports progress and consents without destroying the board during a round",
+    async () => {
     setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.mmd", content: "x" });
     fake.resolve("spec_board_save", { docId: "doc-1", path: "/tmp/a.mmd" });
     await mountBoard();
@@ -598,7 +606,9 @@ describe("SpecBoardApp quit gate", () => {
     expect(controls(board).hasAttribute("inert")).toBe(false);
   });
 
-  it("does not destroy a dirty board when the window close arrives during a pending round", async () => {
+  it(
+    "does not destroy a dirty board when the window close arrives during a pending round",
+    async () => {
     setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.mmd", content: "x" });
     await mountBoard();
     requestQuit(14);
