@@ -94,7 +94,8 @@ const blockedReplica = "dev-rust";
 const handWg = "room-hand";
 const handReplica = "orchestrator";
 const handTaskTitle = "Coordinate";
-const blockedSlotSelector = `[data-ac-testid="${rowSlotTestId(blockedWg, blockedReplica, "workgroups")}"]`;
+const blockedSlotSelector =
+  `[data-ac-testid="${rowSlotTestId(blockedWg, blockedReplica, "workgroups")}"]`;
 const handSlotSelector = `[data-ac-testid="${rowSlotTestId(handWg, handReplica)}"]`;
 
 function raiseHandSession(wgName: string, replicaName: string): Session {
@@ -233,7 +234,9 @@ describe("ProjectPanel blocked-menu communication slot", () => {
     expect(blockedPath).not.toBe(handPath);
   });
 
-  it("gives the blocked-menu chip its own modifier class and leaves the raise-hand chip alone", async () => {
+  it(
+    "gives the blocked-menu chip its own modifier class and leaves the raise-hand chip alone",
+    async () => {
     rendered = await mountProject(
       [
         workgroup(blockedWg, blockedReplica, null, false),
@@ -407,7 +410,9 @@ describe("ProjectPanel blocked-menu rollup badges", () => {
     expect(badgePresence()).toEqual([true, true, true]);
   });
 
-  it("shows no badge anywhere with nothing blocked, then lights all three when one blocks", async () => {
+  it(
+    "shows no badge anywhere with nothing blocked, then lights all three when one blocks",
+    async () => {
     rendered = await mountProject(
       [rollupWorkgroup()],
       [
@@ -487,7 +492,9 @@ describe("ProjectPanel blocked-menu chip and toast action stylesheets", () => {
   const variablesCss = readSource("src/sidebar/styles/variables.css");
   const toastCss = readSource("src/shared/styles/toast.css");
 
-  it("defines the blocked-menu chip rule and a --status-blocked that is not the raise-hand amber", () => {
+  it(
+    "defines the blocked-menu chip rule and a --status-blocked that is not the raise-hand amber",
+    () => {
     expect(sidebarCss).toContain(".coord-communication-slot--blocked-menu {");
 
     const lightIndex = variablesCss.indexOf("html.light-theme {");
