@@ -10,7 +10,11 @@ import {
 } from "../../shared/testing/ui-harness";
 import { sessionsStore } from "../stores/sessions";
 import RoomGroupRail from "./RoomGroupRail";
-import { createRailProject as project, createIndicatorGroupsConfig as groupsConfig, defaultIndicatorRooms } from "./room-group-rail-fixtures";
+import {
+  createRailProject as project,
+  createIndicatorGroupsConfig as groupsConfig,
+  defaultIndicatorRooms
+} from "./room-group-rail-fixtures";
 
 // The rail is the outermost level that can hide a blocked menu: a
 // collapsed project rail tab shows no rows at all. This file mirrors
