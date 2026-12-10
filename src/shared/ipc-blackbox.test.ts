@@ -270,7 +270,16 @@ describe("ipc black box", () => {
   // The `window` URL param is untrusted: known values are kept, any
   // other value (or an empty one) is recorded as "main".
   it.each([
-    ...["main", "browser", "detached", "resource-monitor", "screenshot-overlay", "spec-board", "watchers", "terminal"].map(
+    ...[
+      "main",
+      "browser",
+      "detached",
+      "resource-monitor",
+      "screenshot-overlay",
+      "spec-board",
+      "watchers",
+      "terminal"
+    ].map(
       (value) => [value, value] as const,
     ),
     ["evil", "main"],
