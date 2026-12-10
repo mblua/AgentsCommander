@@ -1,7 +1,7 @@
 // WebKitGTK uses fontconfig's substitute (e.g. Liberation Sans) for a
 // missing first family and never tries the rest, so keep only families that
 // really measure as monospace here.
-export const PREFERRED_TERMINAL_FONTS = ["Cascadia Code", "JetBrains Mono", "Fira Code"] as const;
+const PREFERRED_TERMINAL_FONTS = ["Cascadia Code", "JetBrains Mono", "Fira Code"] as const;
 export const DEFAULT_TERMINAL_FONT_FAMILY =
   "'Cascadia Code', 'JetBrains Mono', 'Fira Code', monospace";
 
