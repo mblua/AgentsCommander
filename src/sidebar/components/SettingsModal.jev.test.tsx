@@ -105,7 +105,9 @@ describe("SettingsModal Jev group", () => {
     document.body.replaceChildren();
   });
 
-  it("1. renders all six fields outside the Voice to Text Show, round-trips them and saves", async () => {
+  it(
+    "1. renders all six fields outside the Voice to Text Show, round-trips them and saves",
+    async () => {
     const r = renderIntegrations({ voiceToTextEnabled: false });
     try {
       await waitFor(() => expect(byTestId(r.root, FIELD.key)).toBeTruthy());
@@ -207,7 +209,9 @@ describe("SettingsModal Jev group", () => {
     }
   });
 
-  it("14. an absent jev* key is inert: every control shows its compiled default and nothing throws", async () => {
+  it(
+    "14. an absent jev* key is inert: every control shows its compiled default and nothing throws",
+    async () => {
     // `settingsSnapshot()` has none of the six keys: that is the decision section
     // 4.2 pins, and this is its executable form.
     const r = renderIntegrations();
