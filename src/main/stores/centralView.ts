@@ -8,7 +8,7 @@ import { SettingsAPI } from "../../shared/ipc";
 // The embedded web browser is a third view; only the Resource
 // Monitor choice is persisted. The desktop context history is a
 // fourth view; like the browser it is never persisted.
-export type CentralView = "terminal" | "resourceMonitor" | "browser" | "contextHistory";
+type CentralView = "terminal" | "resourceMonitor" | "browser" | "contextHistory";
 
 const [view, setView] = createSignal<CentralView>("terminal");
 
