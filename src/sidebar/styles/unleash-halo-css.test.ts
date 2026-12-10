@@ -77,7 +77,9 @@ describe("unleash halo CSS bytes", () => {
     );
   });
 
-  it("5. no .session-item selector and no rule beyond the halo and the unleash-confirm dialog", () => {
+  it(
+    "5. no .session-item selector and no rule beyond the halo and the unleash-confirm dialog",
+    () => {
     expect(CSS).not.toContain(".session-item");
     const allowed = [BASE, ACTIVE, "0%", "100%", "50%", DIALOG, TITLE, CONFIRM, HOVER];
     for (const r of RULES) {
