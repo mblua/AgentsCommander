@@ -3,7 +3,11 @@ import { NonStopAPI, onNonStopAlarm } from "../../shared/ipc";
 import { playNonStopAlarm, stopNonStopAlarm, stopAllNonStopAlarms } from "../../shared/sound";
 import type { UnlistenFn } from "../../shared/transport";
 import type { NonStopReport } from "../../shared/types";
-import { workgroupGroupsStore, nonStopDisplayName, nonStopMatchesWorkgroup } from "../stores/workgroup-groups";
+import {
+  workgroupGroupsStore,
+  nonStopDisplayName,
+  nonStopMatchesWorkgroup
+} from "../stores/workgroup-groups";
 import { splitRoomsByActive } from "../components/room-session";
 import { projectStore } from "../stores/project";
 import { tempRoomsStore } from "../stores/temp-rooms";
@@ -19,7 +23,8 @@ export function buildSnapshot(): NonStopReport[] {
     const ns = workgroupGroupsStore.config(project.path).nonStop;
     if (!ns?.show) continue;
     const measuresOn = ns.telegram.enabled || ns.sound.enabled;
-    if (!measuresOn) continue; // nothing to fire, do not report (show-on-zero-measures is silent by design)
+    if (!measuresOn)
+      continue; // nothing to fire, do not report (show-on-zero-measures is silent by design)
     const members = project.workgroups.filter((wg) => nonStopMatchesWorkgroup(ns, wg));
     const total = members.length;
     if (total === 0) continue; // empty group, no disparity possible
