@@ -1,6 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { SessionSelection } from "../shared/types";
-import { liveSelection, SESSION_A, userLiveSelection, userNoneSelection } from "../shared/testing/session-selection";
+import {
+  liveSelection,
+  SESSION_A,
+  userLiveSelection,
+  userNoneSelection
+} from "../shared/testing/session-selection";
 
 type SwitchedPayload = SessionSelection;
 type ViewRequestedPayload = { id: string };
@@ -93,7 +98,8 @@ describe("wireCentralViewListeners", () => {
     expect(m.setAttached).toHaveBeenCalledWith(true);
   });
 
-  it("onSessionViewRequested reveals the terminal after a non-user switch leaves RM in place", async () => {
+  it("onSessionViewRequested reveals the terminal after a non-user switch leaves RM in place",
+    async () => {
     centralViewStore.setInitialView("resourceMonitor");
     await wireCentralViewListeners();
 
