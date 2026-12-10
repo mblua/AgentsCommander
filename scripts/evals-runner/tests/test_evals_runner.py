@@ -70,6 +70,7 @@ def make_config(tmp: Path, extra: str = "", profile: str = "B", timeout: int = 1
         state_globs = [".agentscommander/*", "config.json", "CLAUDE.md"]
         input_files = ["Context.md"]
         claude_md_phrases = ["GOLDEN RULE"]
+        outbox_settle_s = 1
         {extra}
         [cells.1]
         room = 29
@@ -432,6 +433,28 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(code, er.EXIT_RUNFAIL, out)
         self.assertIn("TASK.md has no title", (self.ev() / "notes.txt").read_text())
         self.assertFalse((self.ev() / "send.txt").exists())  # nothing was sent
+
+    def test_retry_redoes_modelmismatch(self):
+        self.env["FAKE_AC_PROFILE"] = "D fallbackApplied"
+        code, _ = self.run_main("", "B", "run-one", "--case", "K9", "--cell", "1", "--run", "1")
+        self.assertEqual(code, er.EXIT_MISMATCH)
+        del self.env["FAKE_AC_PROFILE"]
+        code, out = self.run_main("", "B", "run-one", "--case", "K9", "--cell", "1",
+                                  "--run", "1")
+        self.assertIn("skip: already MODELMISMATCH", out)  # no --retry: kept as is
+        code, out = self.run_main("", "B", "run-one", "--retry", "--case", "K9", "--cell", "1",
+                                  "--run", "1")
+        self.assertEqual(code, 0, out)
+        self.assertTrue((self.ev() / "result.txt").read_text().startswith("DONE"))
+        self.assertTrue(list(self.ev().parent.glob("run1.attempt-*")))
+
+    def test_pending_outbox_request_is_tagged(self):
+        self.env["FAKE_AC_PENDING"] = "1"
+        code, out = self.run_main("", "B", "run-one", "--case", "K9", "--cell", "1",
+                                  "--run", "1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("OUTBOXPENDING", (self.ev() / "notes.txt").read_text())
+        self.assertTrue((self.ev() / "after/outbox/rh-1.json").is_file())
 
     def test_preflight_profile_mismatch(self):
         code, out = self.run_main("", "Z", "preflight")

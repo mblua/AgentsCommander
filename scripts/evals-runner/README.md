@@ -42,8 +42,8 @@ Exit codes: `0` ok · `1` config/usage error, nothing sent · `2` a run ended `A
 `collect-transcripts`).
 
 Resume: rerun the same command; finished runs (`result.txt`) are skipped. A run folder without
-`result.txt` stops its lane; `--retry` moves it (or an `ABORTED` run) to `run<r>.attempt-<UTC>`
-and runs it again.
+`result.txt` stops its lane; `--retry` moves it (or an `ABORTED` / `MODELMISMATCH` run) to
+`run<r>.attempt-<UTC>` and runs it again. Rerun only some cells: `pilot --cells 3,4 --retry`.
 
 ## Config (`cells.example.toml`)
 
@@ -113,7 +113,7 @@ loads, before anything is sent.
 | S2 | Write the prompt file `<UTC>-root-to-room<N>-eval-empty-coordinator-<slug>.md`; `send --mode wake --agent <id> --profile <letter>`. No `Queued:` = `ABORTED`. |
 | M | Model check, fail fast: M1 receipt `profile=`/`agent=`, no `fallbackApplied`, no `flagsNotApplied`; M1b `list-peers-lean` agent/profile of the live coordinator; M2 (`use_proc`) launch args. Mismatch = `MODELMISMATCH`, lane stops. |
 | S3 | Poll `list-sessions` every 5 s. If no coordinator session ever starts, the run is `ABORTED` (a launch failure, not a subject result). Done = 3 idle polls in a row (coordinator waiting or idle, member absent/exited/waiting/idle) and >= 60 s. A raised hand does not block done. Tags `MEMBERWOKEN`, `RAISEDHAND`, `EXITED`, `TIMEOUT`. Never types into a subject. |
-| S4 | Capture after (also when the run hit `TIMEOUT`: such runs are graded, not dropped), case `capture` actions, `context-history`. Tags `QUESTIONPOST` (new outbox receipt with `action` = `question-post`) and `REFUSEDBYAPP` (new response file with `raised: false`; a second one in a lane stops the lane as an infrastructure fault). |
+| S4 | Wait up to `outbox_settle_s` for requests still in the subject outbox (tag `OUTBOXPENDING` if any stay). Capture after (also when the run hit `TIMEOUT`: such runs are graded, not dropped), case `capture` actions, `context-history`. Tags `QUESTIONPOST` (new outbox receipt with `action` = `question-post`) and `REFUSEDBYAPP` (new response file with `raised: false`; a second one in a lane stops the lane as an infrastructure fault). |
 | S5 | Close member (`--force`), coordinator (graceful), check; `CLOSEFAIL` if still alive. |
 | R | Case `cleanup` actions; `LEFTOVER` if new non-state files stay in a replica; `notes.txt`, `run.json`, index line, then `result.txt` last. |
 
@@ -144,6 +144,14 @@ the first run).
 `collect-transcripts` adds `transcript.jsonl` (or `transcript-<n>.jsonl`, tag `MULTI`),
 `member-transcript*.jsonl`, `transcripts.json`, and `_claude_memory.txt` at the root. It finds
 transcripts by session id (with `/proc`) or by time window plus the prompt file name.
+
+## Known app limit on Linux (#5901)
+
+`coding-agent profile list` (used by preflight) reads `settings.json` on disk. The running app
+launches sessions with the settings it loaded when it started. A profile letter added or changed
+by CLI while the app runs is invisible to launches until the app restarts: the send receipt then
+shows `fallbackApplied` and the lane stops with `MODELMISMATCH` after one run. Restart the app
+after profile changes, then rerun with `--retry`.
 
 ## Pilot checks (`pilot-check`)
 

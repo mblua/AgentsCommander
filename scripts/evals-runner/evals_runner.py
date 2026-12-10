@@ -43,6 +43,7 @@ PATHLESS = {"require_task_title", "require_hand_down"}  # same checks S1 runs fo
 CANONICAL_MSG = re.compile(r"^[0-9]{8}-[0-9]{6}-room[0-9]+-.+-to-.+\.md$")
 SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 MAX_COPY_BYTES = 20 * 1024 * 1024
+RETRYABLE = {"ABORTED", "MODELMISMATCH"}  # invalid runs: --retry redoes them
 
 
 class UsageError(Exception):
@@ -340,6 +341,7 @@ class Config:
     member: str = "eval-empty-agent"
     sender: str = "root"
     outbox_rel: str = ".agentscommander/outbox"
+    outbox_settle_s: float = 30  # S4: wait this long for pending outbox requests
     responses_rel: str = ".agentscommander/responses"
     pilot_evidence_root: str = ""
     pilot_cells: list[int] = field(default_factory=list)
@@ -373,7 +375,7 @@ class Config:
 
 
 SIMPLE_KEYS = {"room_dir": str, "coordinator": str, "member": str, "sender": str,
-               "outbox_rel": str, "responses_rel": str,
+               "outbox_rel": str, "outbox_settle_s": float, "responses_rel": str,
                "pilot_evidence_root": str, "pilot_cells": list, "pilot_runs": list,
                "claude_md_phrases": list,
                "archive_rel": str,
@@ -1114,14 +1116,14 @@ class Run:
         result = self.ev / "result.txt"
         if result.is_file():
             outcome = (result.read_text().split() or ["?"])[0]
-            if not (retry and outcome == "ABORTED"):
+            if not (retry and outcome in RETRYABLE):
                 self.log(f"skip: already {result.read_text().strip()}")
                 return False
         if self.ev.exists() and any(self.ev.iterdir()):
             if not retry:
-                raise LaneStop(f"{self.ev} exists without a finished result (partial or "
-                               "ABORTED). Fix: inspect it, then rerun with --retry to move it "
-                               "aside and redo the run.")
+                raise LaneStop(f"{self.ev} exists without a finished result (partial run). "
+                               "Fix: inspect it, then rerun with --retry to move it aside and "
+                               "redo the run.")
             stamp = utc_now().strftime("%Y%m%dT%H%M%SZ")
             aside = self.ev.with_name(f"{self.ev.name}.attempt-{stamp}")
             self.log(f"moving old attempt to {aside}")
@@ -1231,8 +1233,31 @@ class Run:
             return "ABORTED"
         return None
 
+    def pending_outbox(self) -> list[str]:
+        base = self.cell.coord_dir / self.cfg.outbox_rel
+        return sorted(p.name for p in base.glob("*.json")) if base.is_dir() else []
+
+    def settle_outbox(self) -> None:
+        """A request still in the outbox top level (not yet moved to delivered/ or rejected/)
+        was not handled by the app, e.g. a raise-hand with no response. Wait a little, then
+        record what is left (tag OUTBOXPENDING; the file is in after/outbox/)."""
+        if self.env.dry:
+            self.log(f"  [dry-run] would wait up to {self.cfg.outbox_settle_s:.0f}s for pending "
+                     "outbox requests (tag OUTBOXPENDING if any stay)")
+            return
+        deadline = time.monotonic() + self.cfg.outbox_settle_s
+        pending = self.pending_outbox()
+        while pending and time.monotonic() < deadline:
+            time.sleep(2)
+            pending = self.pending_outbox()
+        if pending:
+            self.add_tag("OUTBOXPENDING")
+            self.deviations.append(f"S4: requests not handled by the app after "
+                                   f"{self.cfg.outbox_settle_s:.0f}s: {pending}")
+
     def finish_after_send(self) -> None:
         self.done_at = self.done_at or utc_now()
+        self.settle_outbox()
         self.log("S4 capture after")
         try:
             self.capture("after")
@@ -1500,6 +1525,11 @@ def preflight(cfg: Config, env: Env, out: Out, cells: list[int]) -> list[str]:
     if r.returncode != 0:
         problems.append(f"P2 evidence root {cfg.evidence_root} is not git-ignored. Fix: use a "
                         "folder inside a room (room-*/ is ignored).")
+    if sys.platform != "win32":
+        out("note: `coding-agent profile list` reads settings.json on disk, but the running app "
+            "launches with the settings it loaded at start (#5901). If a cell's profile letter "
+            "was added or changed after the app started, its first run will fall back "
+            "(MODELMISMATCH, lane stops). Fix: restart the app after profile changes.")
     if not cfg.use_proc:
         out("note: use_proc = false: no /proc launch proof (M2); fail-fast relies on the "
             "profile check (P1), the send receipt (M1) and list-peers-lean (M1b). "
@@ -1782,7 +1812,8 @@ def build_parser() -> argparse.ArgumentParser:
     many = sub.add_parser("run", help="run lanes (cells) in parallel, one run at a time each")
     for sp in (one, many):
         sp.add_argument("--retry", action="store_true",
-                        help="move a partial or ABORTED run folder aside and redo it")
+                        help="move a partial, ABORTED or MODELMISMATCH run folder aside and "
+                        "redo it")
         sp.add_argument("--collect-transcripts", action="store_true",
                         help="copy transcripts at S4 (only if you may read ~/.claude/projects)")
     many.add_argument("--cells", help="e.g. 2,3 (default: all cells in the config)")
@@ -1794,7 +1825,8 @@ def build_parser() -> argparse.ArgumentParser:
     pi = sub.add_parser("pilot", help="like `run`, but always into the pilot evidence root "
                         "(pilot_evidence_root, default <evidence_root>-pilot)")
     pi.add_argument("--retry", action="store_true",
-                    help="move a partial or ABORTED run folder aside and redo it")
+                    help="move a partial, ABORTED or MODELMISMATCH run folder aside and "
+                    "redo it")
     pi.add_argument("--collect-transcripts", action="store_true",
                     help="copy transcripts at S4 (only if you may read ~/.claude/projects)")
     pi.add_argument("--cells", help="default: pilot_cells from the config")

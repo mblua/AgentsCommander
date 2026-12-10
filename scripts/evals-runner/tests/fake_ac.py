@@ -71,6 +71,9 @@ elif cmd == "send":
     rs.mkdir(parents=True, exist_ok=True)
     raised = "false" if os.environ.get("FAKE_AC_REFUSE") == "1" else "true"
     (rs / f"r-{token}.json").write_text(f'{{"action": "raise-hand", "raised": {raised}}}\n')
+    if os.environ.get("FAKE_AC_PENDING") == "1":  # a request the app never handles
+        (dirs["coord"] / ".agentscommander" / "outbox" / "rh-1.json").write_text(
+            '{"action": "raise-hand"}\n')
     prof = os.environ.get("FAKE_AC_PROFILE") or arg("--profile")
     print("Queued: m-1")
     if os.environ.get("FAKE_AC_LEGACY") == "1":  # older daemon: no annotation
