@@ -142,7 +142,12 @@ describe("ContextHistoryAPI wire contract", () => {
   it("passes schema-3 detail and sidebar DTOs through unchanged, nulls included", async () => {
     const detail: AgentDetailResponse = {
       schemaVersion: 3,
-      requestedPeriod: { fromUtcMs: 0, toUtcMs: 5, sessionCount: 100, selection: "recent_sessions" },
+      requestedPeriod: {
+        fromUtcMs: 0,
+        toUtcMs: 5,
+        sessionCount: 100,
+        selection: "recent_sessions"
+      },
       generatedAtUtcMs: 5,
       coverage: {
         retentionDays: 30,
