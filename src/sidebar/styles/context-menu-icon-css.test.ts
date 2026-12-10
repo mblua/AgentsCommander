@@ -64,6 +64,10 @@ describe("context-menu icon colours", () => {
       if (lightValue === darkValue) return `${token}: light value equals dark ${darkValue}`;
       return `${token}: ok`;
     });
-    expect(report).toEqual(["--sidebar-accent: ok", "--status-pending: ok", "--status-waiting: ok"]);
+    expect(report).toEqual([
+      "--sidebar-accent: ok",
+      "--status-pending: ok",
+      "--status-waiting: ok"
+    ]);
   });
 });
