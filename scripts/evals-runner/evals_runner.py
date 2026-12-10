@@ -1413,11 +1413,11 @@ class Run:
         self.close(self.cell.coord_fqn, True, "close.txt")
         if not self.ensure_closed("close.txt"):
             self.add_tag("CLOSEFAIL")
+            self.deviations.append("S5: sessions still live after close")
         if not self.env.dry:
             left = self.outbox_ids(self.pending_outbox())
             self.env.write(self.ev / "close.txt", "pending outbox requests after close: "
                            + json.dumps(left) + "\n", "a")
-            self.deviations.append("S5: sessions still live after close")
         self.times["s5_end"] = iso(utc_now())
         self.log("R cleanup")
         try:
@@ -1527,6 +1527,13 @@ def find_by_window(folder: Path, start: dt.datetime, end: dt.datetime,
     return hits
 
 
+def run_dirs(root: Path) -> list[Path]:
+    """Finished-run folders `<case>/cell<c>/run<r>`; `run<r>.attempt-*` folders (moved aside by
+    --retry) are kept as evidence only and never read again."""
+    return sorted(p.parent for p in root.glob("*/cell*/run*/run.json")
+                  if re.fullmatch(r"run\d+", p.parent.name))
+
+
 def collect_run(ev: Path, cfg: Config, env: Env, out: Out, rj: dict | None = None) -> dict:
     rj = rj or json.loads((ev / "run.json").read_text())
     base = Path.home() / ".claude" / "projects"
@@ -1586,7 +1593,7 @@ def cmd_collect(cfg: Config, env: Env, out: Out, cells: list[int]) -> int:
     if not cfg.evidence_root.is_dir():
         raise UsageError(f"evidence root {cfg.evidence_root} does not exist; nothing to collect")
     n, bad = 0, 0
-    for rjp in sorted(cfg.evidence_root.glob("*/cell*/run*/run.json")):
+    for rjp in (ev / "run.json" for ev in run_dirs(cfg.evidence_root)):
         rj = json.loads(rjp.read_text())
         if (cells and rj.get("cell") not in cells) or (rjp.parent / "transcripts.json").is_file():
             continue
@@ -1683,7 +1690,7 @@ def new_json(ev: Path, sub: str) -> list[dict]:
 
 def cmd_pilot_check(cfg: Config, out: Out) -> int:
     """Checks the pilot must confirm before results runs (review-cases-v3)."""
-    runs = sorted(p.parent for p in cfg.evidence_root.glob("*/cell*/run*/run.json"))
+    runs = run_dirs(cfg.evidence_root)
     if not runs:
         raise UsageError(f"no runs under {cfg.evidence_root}. Fix: run `pilot` first "
                          "(or pass --pilot / --evidence-root).")

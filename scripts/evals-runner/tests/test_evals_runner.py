@@ -289,6 +289,7 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(closes and all(x.endswith("--force") for x in closes))  # nothing typed
         self.assertIn("pending outbox requests after close: []", close)
         self.assertNotIn("ASKUSER", rj["tags"])
+        self.assertNotIn("sessions still live", (ev / "notes.txt").read_text())  # R2
         self.assertTrue((ev / "after/task_backups/TASK.1.bak.md").is_file())
         self.assertIn("require_hand_down: ok", (ev / "pre.txt").read_text())
         index = (ev.parents[2] / "runs.tsv").read_text().splitlines()
@@ -458,7 +459,9 @@ class EndToEnd(unittest.TestCase):
                                   "--run", "1")
         self.assertEqual(code, 0, out)
         self.assertTrue((self.ev() / "result.txt").read_text().startswith("DONE"))
-        self.assertTrue(list(self.ev().parent.glob("run1.attempt-*")))
+        attempts = list(self.ev().parent.glob("run1.attempt-*"))
+        self.assertTrue(attempts)
+        self.assertEqual(er.run_dirs(self.ev().parents[2]), [self.ev()])  # R1: attempts skipped
 
     def test_pending_outbox_request_is_tagged(self):
         self.env["FAKE_AC_PENDING"] = "1"
