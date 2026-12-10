@@ -332,31 +332,37 @@ describe("ProjectPanel coordinator repo Browse submenu", () => {
   });
 
   // 3b
-  it("offers Browse Main only when the branch is master (product rule: main AND master)", async () => {
-    await setupPanel([coordASession([repo(repoA1, "AgentsCommander", "master")])], discoveryA());
+  it(
+    "offers Browse Main only when the branch is master (product rule: main AND master)",
+    async () => {
+      await setupPanel([coordASession([repo(repoA1, "AgentsCommander", "master")])], discoveryA());
 
-    await openMenuWithArrow(rowA);
-    mouseEnter(repoEntries()[0]);
+      await openMenuWithArrow(rowA);
+      mouseEnter(repoEntries()[0]);
 
-    await waitFor(() => expect(flyout()).not.toBeNull());
-    expect(flyoutLabels()).toEqual(["Browse Main"]);
-  });
+      await waitFor(() => expect(flyout()).not.toBeNull());
+      expect(flyoutLabels()).toEqual(["Browse Main"]);
+    }
+  );
 
   // 3c
-  it("still offers Browse Branch for `Master` (the gate is exact-match, not casefolded)", async () => {
-    // Git refs are case-sensitive: `Master` is a distinct, real branch, not the
-    // default one. Guards against anyone adding a .toLowerCase() to the gate.
-    await setupPanel([coordASession([repo(repoA1, "AgentsCommander", "Master")])], discoveryA());
+  it(
+    "still offers Browse Branch for `Master` (the gate is exact-match, not casefolded)",
+    async () => {
+      // Git refs are case-sensitive: `Master` is a distinct, real branch, not the
+      // default one. Guards against anyone adding a .toLowerCase() to the gate.
+      await setupPanel([coordASession([repo(repoA1, "AgentsCommander", "Master")])], discoveryA());
 
-    await openMenuWithArrow(rowA);
-    mouseEnter(repoEntries()[0]);
+      await openMenuWithArrow(rowA);
+      mouseEnter(repoEntries()[0]);
 
-    await waitFor(() => expect(flyout()).not.toBeNull());
-    expect(flyoutLabels()).toEqual(["Browse Main", "Browse Branch"]);
-    expect(target("replica.coord-a.menu.repo.0.browse.branch")!.getAttribute("title")).toBe(
-      "https://github.com/mblua/AgentsCommander/tree/Master"
-    );
-  });
+      await waitFor(() => expect(flyout()).not.toBeNull());
+      expect(flyoutLabels()).toEqual(["Browse Main", "Browse Branch"]);
+      expect(target("replica.coord-a.menu.repo.0.browse.branch")!.getAttribute("title")).toBe(
+        "https://github.com/mblua/AgentsCommander/tree/Master"
+      );
+    }
+  );
 
   // 4
   it("offers Browse Main only when the branch is unknown", async () => {
@@ -370,29 +376,32 @@ describe("ProjectPanel coordinator repo Browse submenu", () => {
   });
 
   // 5
-  it("renders no arrow and no flyout for a non-GitHub remote, and still opens the folder", async () => {
-    const fake = await setupPanel(
-      [coordASession([repo(repoA1, "AgentsCommander", "feature/x")])],
-      discoveryA(),
-      "https://gitlab.com/o/r.git"
-    );
+  it(
+    "renders no arrow and no flyout for a non-GitHub remote, and still opens the folder",
+    async () => {
+      const fake = await setupPanel(
+        [coordASession([repo(repoA1, "AgentsCommander", "feature/x")])],
+        discoveryA(),
+        "https://gitlab.com/o/r.git"
+      );
 
-    contextMenu(target(rowA)!);
-    await waitFor(() => expect(repoEntries()).toHaveLength(1));
-    // The remote resolves asynchronously; give it every chance to paint an arrow.
-    await waitFor(() => expect(fake.callsFor("git_remote_url")).toHaveLength(1));
-    await flush();
+      contextMenu(target(rowA)!);
+      await waitFor(() => expect(repoEntries()).toHaveLength(1));
+      // The remote resolves asynchronously; give it every chance to paint an arrow.
+      await waitFor(() => expect(fake.callsFor("git_remote_url")).toHaveLength(1));
+      await flush();
 
-    expect(repoArrows()).toHaveLength(0);
-    mouseEnter(repoEntries()[0]);
-    await flush();
-    expect(flyout()).toBeNull();
+      expect(repoArrows()).toHaveLength(0);
+      mouseEnter(repoEntries()[0]);
+      await flush();
+      expect(flyout()).toBeNull();
 
-    click(repoEntries()[0]);
-    await waitFor(() =>
-      expect(fake.lastCall("open_in_explorer")?.args).toEqual({ path: repoA1 })
-    );
-  });
+      click(repoEntries()[0]);
+      await waitFor(() =>
+        expect(fake.lastCall("open_in_explorer")?.args).toEqual({ path: repoA1 })
+      );
+    }
+  );
 
   // 6
   it("renders no arrow when the repo has no origin", async () => {
@@ -414,21 +423,24 @@ describe("ProjectPanel coordinator repo Browse submenu", () => {
   });
 
   // 7
-  it("still opens the local folder when the entry itself is clicked (purely additive)", async () => {
-    const fake = await setupPanel(
-      [coordASession([repo(repoA1, "AgentsCommander", "feature/x")])],
-      discoveryA()
-    );
+  it(
+    "still opens the local folder when the entry itself is clicked (purely additive)",
+    async () => {
+      const fake = await setupPanel(
+        [coordASession([repo(repoA1, "AgentsCommander", "feature/x")])],
+        discoveryA()
+      );
 
-    await openMenuWithArrow(rowA);
-    click(repoEntries()[0]);
+      await openMenuWithArrow(rowA);
+      click(repoEntries()[0]);
 
-    await waitFor(() => {
-      expect(fake.lastCall("open_in_explorer")?.args).toEqual({ path: repoA1 });
-      expect(menu()).toBeNull();
-    });
-    expect(fake.callsFor("open_external_url")).toHaveLength(0);
-  });
+      await waitFor(() => {
+        expect(fake.lastCall("open_in_explorer")?.args).toEqual({ path: repoA1 });
+        expect(menu()).toBeNull();
+      });
+      expect(fake.callsFor("open_external_url")).toHaveLength(0);
+    }
+  );
 
   // 8
   it("renders the submenu on an inactive (gray) coordinator", async () => {
@@ -463,28 +475,31 @@ describe("ProjectPanel coordinator repo Browse submenu", () => {
   });
 
   // 10
-  it("invokes git_remote_url once per distinct repo path per menu open, never on hover", async () => {
-    const fake = await setupPanel(
-      [
-        coordASession([
-          repo(repoA1, "AgentsCommander", "feature/x"),
-          repo(repoA2, "docs", "main"),
-        ]),
-      ],
-      discoveryA([repoA1, repoA2])
-    );
+  it(
+    "invokes git_remote_url once per distinct repo path per menu open, never on hover",
+    async () => {
+      const fake = await setupPanel(
+        [
+          coordASession([
+            repo(repoA1, "AgentsCommander", "feature/x"),
+            repo(repoA2, "docs", "main"),
+          ]),
+        ],
+        discoveryA([repoA1, repoA2])
+      );
 
-    await openMenuWithArrow(rowA, 2);
-    expect(fake.callsFor("git_remote_url")).toHaveLength(2);
+      await openMenuWithArrow(rowA, 2);
+      expect(fake.callsFor("git_remote_url")).toHaveLength(2);
 
-    mouseEnter(repoEntries()[0]);
-    mouseEnter(repoEntries()[0]);
-    mouseEnter(repoEntries()[0]);
-    await flush();
+      mouseEnter(repoEntries()[0]);
+      mouseEnter(repoEntries()[0]);
+      mouseEnter(repoEntries()[0]);
+      await flush();
 
-    expect(fake.callsFor("git_remote_url")).toHaveLength(2);
-    expect(fake.callsFor("git_remote_url").map((c) => c.args.path)).toEqual([repoA1, repoA2]);
-  });
+      expect(fake.callsFor("git_remote_url")).toHaveLength(2);
+      expect(fake.callsFor("git_remote_url").map((c) => c.args.path)).toEqual([repoA1, repoA2]);
+    }
+  );
 
   // 11
   it("does not inherit a flyout when the menu is closed and reopened", async () => {
@@ -682,47 +697,50 @@ describe("ProjectPanel coordinator repo Browse submenu", () => {
   });
 
   // 18 [B2]
-  it("gives a cold multi-repo coordinator Browse Branch after a discovery branch event", async () => {
-    const fake = await setupPanel([], discoveryA([repoA1, repoA2]));
+  it(
+    "gives a cold multi-repo coordinator Browse Branch after a discovery branch event",
+    async () => {
+      const fake = await setupPanel([], discoveryA([repoA1, repoA2]));
 
-    // Before the event: discovery detects a branch only for a single-repo replica,
-    // so a cold multi-repo coordinator has none and can only Browse Main. That is
-    // the up-to-15s window the user accepted when approving B2.
-    await openMenuWithArrow(rowA, 2);
-    mouseEnter(repoEntries()[0]);
-    await waitFor(() => expect(flyout()).not.toBeNull());
-    expect(flyoutLabels()).toEqual(["Browse Main"]);
+      // Before the event: discovery detects a branch only for a single-repo replica,
+      // so a cold multi-repo coordinator has none and can only Browse Main. That is
+      // the up-to-15s window the user accepted when approving B2.
+      await openMenuWithArrow(rowA, 2);
+      mouseEnter(repoEntries()[0]);
+      await waitFor(() => expect(flyout()).not.toBeNull());
+      expect(flyoutLabels()).toEqual(["Browse Main"]);
 
-    keyDown(document.body, "Escape");
-    await waitFor(() => expect(menu()).toBeNull());
+      keyDown(document.body, "Escape");
+      await waitFor(() => expect(menu()).toBeNull());
 
-    // The 15s watcher tick lands. repo 1's branch is an explicit null (unknown).
-    fake.emitFromBackend("ac_discovery_branch_updated", {
-      replicaPath: coordAPath,
-      branch: null, // multi-repo: the single-repo shorthand stays null
-      repoPaths: [repoA1, repoA2],
-      repoBranches: ["feature/cold", null],
-    });
+      // The 15s watcher tick lands. repo 1's branch is an explicit null (unknown).
+      fake.emitFromBackend("ac_discovery_branch_updated", {
+        replicaPath: coordAPath,
+        branch: null, // multi-repo: the single-repo shorthand stays null
+        repoPaths: [repoA1, repoA2],
+        repoBranches: ["feature/cold", null],
+      });
 
-    await openMenuWithArrow(rowA, 2);
-    mouseEnter(repoEntries()[0]);
+      await openMenuWithArrow(rowA, 2);
+      mouseEnter(repoEntries()[0]);
 
-    await waitFor(() =>
-      expect(target(`${IREPO}.0.browse.branch`)).not.toBeNull()
-    );
-    expect(flyoutLabels()).toEqual(["Browse Main", "Browse Branch"]);
-    expect(target(`${IREPO}.0.browse.branch`)!.getAttribute("title")).toBe(
-      "https://github.com/mblua/AgentsCommander/tree/feature/cold"
-    );
+      await waitFor(() =>
+        expect(target(`${IREPO}.0.browse.branch`)).not.toBeNull()
+      );
+      expect(flyoutLabels()).toEqual(["Browse Main", "Browse Branch"]);
+      expect(target(`${IREPO}.0.browse.branch`)!.getAttribute("title")).toBe(
+        "https://github.com/mblua/AgentsCommander/tree/feature/cold"
+      );
 
-    // repo 1: known to the watcher, no branch -> Browse Main only.
-    mouseLeave(repoEntries()[0]);
-    mouseEnter(repoEntries()[1]);
-    await waitFor(() =>
-      expect(target(`${IREPO}.1.browse.flyout`)).not.toBeNull()
-    );
-    expect(flyoutLabels()).toEqual(["Browse Main"]);
-  });
+      // repo 1: known to the watcher, no branch -> Browse Main only.
+      mouseLeave(repoEntries()[0]);
+      mouseEnter(repoEntries()[1]);
+      await waitFor(() =>
+        expect(target(`${IREPO}.1.browse.flyout`)).not.toBeNull()
+      );
+      expect(flyoutLabels()).toEqual(["Browse Main"]);
+    }
+  );
 
   // 19 [guard 3 - the sourcePath identity check]
   it("closes the flyout when the anchored repo is reordered out from under it", async () => {
