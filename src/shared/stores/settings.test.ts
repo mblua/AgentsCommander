@@ -14,7 +14,10 @@ function deferred<T>() {
 // Drain only promise continuations: these tests need no transport timers.
 async function settle() { for (let i = 0; i < 20; i++) await Promise.resolve(); }
 
-const value = (seconds: number, soundsEnabled = true) => ({ roomIdleConfirmationSeconds: seconds, soundsEnabled });
+const value = (seconds: number, soundsEnabled = true) => ({
+  roomIdleConfirmationSeconds: seconds,
+  soundsEnabled
+});
 
 describe("settingsStore realm recovery", () => {
   let restore: (() => void) | undefined;
@@ -50,7 +53,11 @@ describe("settingsStore realm recovery", () => {
       return off;
     });
     const connection = vi.spyOn(fake, "onConnectionState");
-    const loads = [store.settingsStore.load(), store.settingsStore.load(), store.__subscribeCodingAgentSettingsUpdates()];
+    const loads = [
+      store.settingsStore.load(),
+      store.settingsStore.load(),
+      store.__subscribeCodingAgentSettingsUpdates()
+    ];
     await settle();
     expect(fake.callsFor("get_settings")).toHaveLength(0);
     gate.resolve(() => undefined);
@@ -149,7 +156,10 @@ describe("settingsStore realm recovery", () => {
     if (mode === "snapshot") {
       vi.spyOn(fake, "connectionState").mockReturnValue({ state: "connected", generation: 1 });
     } else {
-      fake.setConnectionState({ state: mode === "disconnect" ? "disconnected" : "connected", generation: 1 });
+      fake.setConnectionState({
+        state: mode === "disconnect" ? "disconnected" : "connected",
+        generation: 1
+      });
     }
     pending.resolve(value(1, false));
     await load;
@@ -290,7 +300,9 @@ describe("settingsStore bootstrap failures", () => {
     const store = await import("./settings");
     store.__disposeSettingsSubscriptionsForTests();
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    vi.spyOn(fake, "onConnectionState").mockImplementation(() => { throw new Error("connection registration failed"); });
+    vi.spyOn(fake, "onConnectionState").mockImplementation(() => {
+      throw new Error("connection registration failed");
+    });
     try {
       await expect(store.settingsStore.load()).rejects.toThrow("connection registration failed");
       fake.emitFromBackend("coding_agent_settings_updated", {});
