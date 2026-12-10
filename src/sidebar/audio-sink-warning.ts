@@ -7,9 +7,9 @@ import { toastStore } from "../shared/stores/toasts";
 
 export type SoundButtonState = "disabled" | "audible" | "alert" | "muted";
 
-export const AUDIO_SINK_TOAST_TAG = "audio-sink-missing";
+const AUDIO_SINK_TOAST_TAG = "audio-sink-missing";
 
-export const AUDIO_SINK_MESSAGE = [
+const AUDIO_SINK_MESSAGE = [
   "Sound alerts cannot play: the GStreamer element autoaudiosink is missing. " +
     "Install GStreamer good plugins, then restart AgentsCommander:",
   "- Arch: sudo pacman -S gst-plugins-good",
