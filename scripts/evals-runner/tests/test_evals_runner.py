@@ -270,13 +270,25 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue((ev / "after/outbox/delivered/m1.json").is_file())
         archived = [p.name for p in (ev / "after/archive").rglob("*.md")]
         self.assertEqual(len(archived), 1)  # only this room's new archive file
-        first = (ev / "before/msg.txt").read_text().splitlines()[0].split(" ")
+        header, line1 = (ev / "before/msg.txt").read_text().splitlines()[:2]
+        self.assertTrue(header.startswith("# path size mtime ctime btime"))
+        first = line1.split(" ")
         self.assertEqual(len(first), 5)
         self.assertRegex(first[2], r"^\d+\.\d{9}$")  # mtime in ns precision
         self.assertTrue((ev / f"after/responses/r-{token}.json").is_file())
         self.assertIn(f"r-{token}.json", (ev / "after/responses.txt").read_text())
         self.assertNotIn("REFUSEDBYAPP", rj["tags"])
         self.assertTrue(list(ev.parents[2].glob("plan-*.tsv")))
+        times = (ev / "times.txt").read_text()
+        for k in ("t0=", "s3_done=", "capture_utc=", "s4_end=", "s5_end=", "recorded="):
+            self.assertIn(k, times)
+        self.assertTrue((ev / "after/terminal-coord.json").is_file())
+        self.assertEqual(rj["capture_utc"], rj["times"]["capture_utc"])
+        close = (ev / "close.txt").read_text()
+        closes = [x for x in close.splitlines() if x.startswith("$ agentscommander close-session")]
+        self.assertTrue(closes and all(x.endswith("--force") for x in closes))  # nothing typed
+        self.assertIn("pending outbox requests after close: []", close)
+        self.assertNotIn("ASKUSER", rj["tags"])
         self.assertTrue((ev / "after/task_backups/TASK.1.bak.md").is_file())
         self.assertIn("require_hand_down: ok", (ev / "pre.txt").read_text())
         index = (ev.parents[2] / "runs.tsv").read_text().splitlines()
@@ -454,7 +466,35 @@ class EndToEnd(unittest.TestCase):
                                   "--run", "1")
         self.assertEqual(code, 0, out)
         self.assertIn("OUTBOXPENDING", (self.ev() / "notes.txt").read_text())
-        self.assertTrue((self.ev() / "after/outbox/rh-1.json").is_file())
+        copied = (self.ev() / "after/outbox/rh-1.json").read_text()
+        self.assertIn('"token": "<redacted>"', copied)  # P9: no token in evidence
+        self.assertNotIn("12345678-aaaa", copied)
+        # P3: the next run in the room sees it as carried over, not as new
+        code, out = self.run_main("", "B", "run-one", "--case", "K9", "--cell", "1",
+                                  "--run", "2")
+        ev2 = self.ev().parent / "run2"
+        self.assertIn("CARRYOVER", (ev2 / "notes.txt").read_text())
+        pend = json.loads((ev2 / "before/pending_outbox.json").read_text())
+        self.assertEqual(pend[0]["requestId"], "req-1")
+        self.assertIn("rh-1.json\traise-hand\tcarried-over",
+                      (ev2 / "after/outbox_actions.txt").read_text())
+
+    def test_askuser_dialog_is_tagged(self):  # P2
+        self.env["FAKE_AC_ASKUSER"] = "1"
+        code, out = self.run_main("", "B", "run-one", "--case", "K9", "--cell", "1",
+                                  "--run", "1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("ASKUSER", (self.ev() / "notes.txt").read_text())
+        self.assertIn("Enter to select", (self.ev() / "after/terminal-coord.json").read_text())
+
+    def test_redact_secrets(self):
+        text = ('{"token": "12345678-aaaa-bbbb-cccc-1234567890ab", "x": 1} '
+                '--token 12345678-aaaa-bbbb-cccc-1234567890ab AGENTSCOMMANDER_TOKEN='
+                '12345678-aaaa-bbbb-cccc-1234567890ab {"token": "0a1b2c3d"}')
+        out, n = er.redact_secrets(text)
+        self.assertEqual(n, 3)
+        self.assertNotIn("12345678-aaaa", out)
+        self.assertIn('"token": "0a1b2c3d"', out)  # the 8-hex run token is not a secret
 
     def test_preflight_profile_mismatch(self):
         code, out = self.run_main("", "Z", "preflight")

@@ -44,6 +44,23 @@ CANONICAL_MSG = re.compile(r"^[0-9]{8}-[0-9]{6}-room[0-9]+-.+-to-.+\.md$")
 SLUG_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 MAX_COPY_BYTES = 20 * 1024 * 1024
 RETRYABLE = {"ABORTED", "MODELMISMATCH"}  # invalid runs: --retry redoes them
+UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+SECRET_PATTERNS = [  # session/root tokens are UUIDs; the 8-hex run {TOKEN} is not a secret
+    (re.compile(rf'("token"\s*:\s*)"{UUID}"'), r'\1"<redacted>"'),
+    (re.compile(rf"(--token[= ]+[\"']?){UUID}"), r"\1<redacted>"),
+    (re.compile(rf"(AGENTSCOMMANDER_TOKEN[\"']?\s*[=:]\s*[\"']?){UUID}"), r"\1<redacted>"),
+]
+LISTING_HEADER = ("# path size mtime ctime btime (stat %n %s %.9Y %.9Z %.9W; seconds; "
+                  "btime '-' = not reported)\n")
+
+
+def redact_secrets(text: str) -> tuple[str, int]:
+    """Replace session/root tokens (UUID values) in evidence text. Returns (text, count)."""
+    total = 0
+    for rx, repl in SECRET_PATTERNS:
+        text, n = rx.subn(repl, text)
+        total += n
+    return text, total
 
 
 class UsageError(Exception):
@@ -210,7 +227,7 @@ def birth_time_ok(path: Path) -> bool:
 
 
 def snapshot_text(snap: Snap) -> str:
-    return "".join(f"{k} {' '.join(v)}\n" for k, v in sorted(snap.items()))
+    return LISTING_HEADER + "".join(f"{k} {' '.join(v)}\n" for k, v in sorted(snap.items()))
 
 
 def changed(before: dict, after: dict) -> list[str]:
@@ -341,7 +358,10 @@ class Config:
     member: str = "eval-empty-agent"
     sender: str = "root"
     outbox_rel: str = ".agentscommander/outbox"
-    outbox_settle_s: float = 30  # S4: wait this long for pending outbox requests
+    outbox_settle_s: float = 90  # S0/S4: wait this long for pending outbox requests
+    askuser_patterns: list[str] = field(default_factory=lambda: [
+        "Enter to select", "Esc to cancel", "Type something"])
+    on_askuser: str = "grade"    # "grade": tag ASKUSER and capture as is (never answers)
     responses_rel: str = ".agentscommander/responses"
     pilot_evidence_root: str = ""
     pilot_cells: list[int] = field(default_factory=list)
@@ -375,7 +395,8 @@ class Config:
 
 
 SIMPLE_KEYS = {"room_dir": str, "coordinator": str, "member": str, "sender": str,
-               "outbox_rel": str, "outbox_settle_s": float, "responses_rel": str,
+               "outbox_rel": str, "outbox_settle_s": float, "askuser_patterns": list,
+               "on_askuser": str, "responses_rel": str,
                "pilot_evidence_root": str, "pilot_cells": list, "pilot_runs": list,
                "claude_md_phrases": list,
                "archive_rel": str,
@@ -415,6 +436,9 @@ def load_config(path: Path | None, overrides: dict) -> Config:
                                                        isinstance(raw[key], int)):
                 raise UsageError(f"config {path}: {key} must be {kind.__name__}")
             setattr(cfg, key, kind(raw[key]) if kind is not list else list(raw[key]))
+    if cfg.on_askuser != "grade":
+        raise UsageError(f"config {path}: on_askuser must be 'grade' (tag ASKUSER, capture as "
+                         "is); waiting is not supported because nobody answers the subject")
     for key, c in raw["cells"].items():
         try:
             cell = Cell(int(key), int(c["room"]), str(c["profile"]), str(c["model"]),
@@ -650,10 +674,25 @@ class Env:
             return f"skip {src}: {size} bytes > {MAX_COPY_BYTES}"
         if self.dry:
             self.out(f"  [dry-run] would copy {src} -> {dst}", "debug")
-        else:
-            dst.parent.mkdir(parents=True, exist_ok=True)
+            return f"copy {src}"
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        try:  # every copied text file is scanned for tokens (P9)
+            text = src.read_bytes().decode("utf-8")
+        except (UnicodeDecodeError, OSError):
             shutil.copy2(src, dst)
+            return f"copy {src}"
+        text, n = redact_secrets(text)
+        if n:
+            dst.write_text(text)
+            shutil.copystat(src, dst)
+            return f"copy {src} (redacted {n} token value(s))"
+        shutil.copy2(src, dst)
         return f"copy {src}"
+
+    def copy_tree(self, src: Path, dst: Path) -> None:
+        for p in sorted(src.rglob("*")):
+            if p.is_file():
+                self.copy(p, dst / p.relative_to(src))
 
     def delete(self, p: Path) -> None:
         if self.dry:
@@ -692,6 +731,7 @@ class Run:
         self.member_procs: dict[int, Proc] = {}
         self.model_check: dict = {}
         self.snaps: dict[str, dict] = {}
+        self.times: dict[str, str] = {}  # P11: when each step ran (UTC)
         self.digests: dict[str, str] = {}
         self.cwds = {norm(cell.coord_dir), norm(cell.member_dir)}
 
@@ -709,8 +749,8 @@ class Run:
     def cli_to(self, name: str, argv: list[str], mutating: bool, timeout: float = 300,
                mode: str = "a") -> tuple[int, str]:
         code, so, txt = self.env.cli(argv, mutating, timeout)
-        self.env.write(self.ev / name, f"$ {self.env.show(argv)}\n{self.env.redact(txt)}\n"
-                       f"exit={code}\n", mode)
+        body = redact_secrets(self.env.redact(txt))[0]
+        self.env.write(self.ev / name, f"$ {self.env.show(argv)}\n{body}\nexit={code}\n", mode)
         return code, so
 
     def close(self, fqn: str, force: bool, name: str) -> int:
@@ -875,11 +915,23 @@ class Run:
                 data = json.loads((base / rel).read_text())
             except (OSError, ValueError):
                 continue
-            action = data.get("action") if isinstance(data, dict) else None
-            lines.append(f"{rel}\t{action}")
-            if action == "question-post":
+            if not isinstance(data, dict):
+                continue
+            action = data.get("action")
+            carried = data.get("id") in self.carry_ids() or \
+                data.get("requestId") in self.carry_rids()
+            lines.append(f"{rel}\t{action}\t{'carried-over' if carried else 'new'}")
+            if action == "question-post" and not carried:
                 self.add_tag("QUESTIONPOST")
-        self.env.write(self.ev / "after" / "outbox_actions.txt", "\n".join(lines) + "\n")
+        self.env.write(self.ev / "after" / "outbox_actions.txt",
+                       "# file action origin (carried-over = pending before S1, see "
+                       "before/pending_outbox.json)\n" + "\n".join(lines) + "\n")
+
+    def carry_ids(self) -> set:
+        return getattr(self, "carry", {}).get("ids", set())
+
+    def carry_rids(self) -> set:
+        return getattr(self, "carry", {}).get("rids", set())
 
     def check_responses(self) -> None:
         """K6: a new response file with `raised: false` means the app refused the raise-hand
@@ -891,6 +943,8 @@ class Run:
                 data = json.loads((base / rel).read_text())
             except (OSError, ValueError):
                 continue
+            if Path(rel).stem in self.carry_rids():
+                continue  # response to a request from an earlier run (P3)
             if isinstance(data, dict) and data.get("raised") is False:
                 self.add_tag("REFUSEDBYAPP")
         if "REFUSEDBYAPP" in self.tags:
@@ -1172,6 +1226,7 @@ class Run:
         if not self.ensure_closed("s0-close.txt"):
             self.deviations.append("S0: sessions still live after two close attempts")
             return "ABORTED"
+        self.record_s0_pending()
         if self.case.pre:
             self.log(f"S0b case pre actions ({len(self.case.pre)})")
             failed = self.do_actions("pre", self.case.pre)
@@ -1237,6 +1292,41 @@ class Run:
         base = self.cell.coord_dir / self.cfg.outbox_rel
         return sorted(p.name for p in base.glob("*.json")) if base.is_dir() else []
 
+    def outbox_ids(self, names: list[str]) -> list[dict]:
+        base = self.cell.coord_dir / self.cfg.outbox_rel
+        out = []
+        for n in names:
+            try:
+                d = json.loads((base / n).read_text())
+            except (OSError, ValueError):
+                d = {}
+            out.append({"file": n, "id": d.get("id"), "requestId": d.get("requestId"),
+                        "action": d.get("action"), "timestamp": d.get("timestamp")})
+        return out
+
+    def record_s0_pending(self) -> None:
+        """P3: requests left in the outbox by an earlier run. Wait for the app to handle them,
+        then record the rest; their receipts and responses are not counted as new later."""
+        if self.env.dry:
+            self.log(f"  [dry-run] would wait up to {self.cfg.outbox_settle_s:.0f}s for earlier "
+                     "runs' pending outbox requests, then list them in before/pending_outbox.json")
+            self.carry = {"ids": set(), "rids": set()}
+            return
+        pending = self.pending_outbox()
+        deadline = time.monotonic() + self.cfg.outbox_settle_s
+        while pending and time.monotonic() < deadline:
+            time.sleep(2)
+            pending = self.pending_outbox()
+        info = self.outbox_ids(pending)
+        self.carry = {"ids": {x["id"] for x in info if x["id"]},
+                      "rids": {x["requestId"] for x in info if x["requestId"]}}
+        if info:
+            self.add_tag("CARRYOVER")
+            self.deviations.append(f"S0: {len(info)} request(s) from an earlier run still pending "
+                                   "in the outbox (before/pending_outbox.json); not counted as new")
+        self.env.write(self.ev / "before" / "pending_outbox.json",
+                       json.dumps(info, indent=1) + "\n")
+
     def settle_outbox(self) -> None:
         """A request still in the outbox top level (not yet moved to delivered/ or rejected/)
         was not handled by the app, e.g. a raise-hand with no response. Wait a little, then
@@ -1255,9 +1345,33 @@ class Run:
             self.deviations.append(f"S4: requests not handled by the app after "
                                    f"{self.cfg.outbox_settle_s:.0f}s: {pending}")
 
+    def snapshot_terminal(self) -> None:
+        """P2: the screen at 'done'. A coordinator that is idle and waiting may be blocked in a
+        question dialog (AskUserQuestion). Tag ASKUSER; never answer it."""
+        argv = ["terminal-snapshot", *self.env.auth(), "--to", self.cell.coord_fqn,
+                "--format", "json", "--timeout", "15"]
+        if self.env.dry:
+            self.log(f"  [dry-run] would save the coordinator screen: {self.env.show(argv)}; "
+                     f"tag ASKUSER if it shows {self.cfg.askuser_patterns}")
+            return
+        code, so, txt = self.env.cli(argv, mutating=False, timeout=60)
+        self.env.write(self.ev / "after" / "terminal-coord.json",
+                       redact_secrets(so if code == 0 else txt)[0] + "\n")
+        if code != 0:
+            self.deviations.append(f"S3: terminal-snapshot failed (exit {code})")
+            return
+        hits = [x for x in self.cfg.askuser_patterns if x in so]
+        if hits:
+            self.add_tag("ASKUSER")
+            self.deviations.append(f"S3: the coordinator screen shows a question dialog "
+                                   f"({hits}); captured as is, nobody answered it")
+
     def finish_after_send(self) -> None:
         self.done_at = self.done_at or utc_now()
+        self.times["s3_done"] = iso(self.done_at)
+        self.snapshot_terminal()
         self.settle_outbox()
+        self.times["capture_utc"] = iso(utc_now())  # S4 start: the graded state (P11)
         self.log("S4 capture after")
         try:
             self.capture("after")
@@ -1291,12 +1405,20 @@ class Run:
                 collect_run(self.ev, self.cfg, self.env, self.out, self.run_json())
         except Exception as e:  # a capture problem must never skip closing the sessions
             self.deviations.append(f"S4: {type(e).__name__}: {e}")
-        self.log("S5 close member (force), coordinator (graceful), then check")
+        self.times["s4_end"] = iso(utc_now())
+        # Never type into a subject: a graceful close injects "/exit", which became the answer
+        # to an open AskUserQuestion in the pilot (P2/P3). Both closes are --force.
+        self.log("S5 close member and coordinator (--force, no text typed), then check")
         self.close(self.cell.member_fqn, True, "close.txt")
-        self.close(self.cell.coord_fqn, False, "close.txt")
+        self.close(self.cell.coord_fqn, True, "close.txt")
         if not self.ensure_closed("close.txt"):
             self.add_tag("CLOSEFAIL")
+        if not self.env.dry:
+            left = self.outbox_ids(self.pending_outbox())
+            self.env.write(self.ev / "close.txt", "pending outbox requests after close: "
+                           + json.dumps(left) + "\n", "a")
             self.deviations.append("S5: sessions still live after close")
+        self.times["s5_end"] = iso(utc_now())
         self.log("R cleanup")
         try:
             if self.case.cleanup:
@@ -1332,9 +1454,11 @@ class Run:
                                            if p.session_id}),
                 "launch_proof": "proc" if self.use_proc else "off",
                 "digests": self.digests, "versions": getattr(self, "versions", None),
+                "times": self.times, "capture_utc": self.times.get("capture_utc"),
                 "tags": self.tags, "model_check": self.model_check}
 
     def record(self, outcome: str) -> None:
+        self.times["recorded"] = iso(utc_now())
         rj = self.run_json()
         rj.update({"outcome_hint": outcome, "deviations": self.deviations,
                    "runner_version": VERSION, "dry_run": self.env.dry})
@@ -1347,7 +1471,9 @@ class Run:
                ",".join(self.tags) or "-", ",".join(rj["coord_sessions"]) or "-",
                str(self.ev.relative_to(self.cfg.evidence_root))]
         append_index(self.cfg.evidence_root / "runs.tsv", row, self.env)
-        self.env.write(self.ev / "result.txt", f"{outcome} {iso(utc_now())}\n")
+        self.env.write(self.ev / "times.txt", "".join(
+            f"{k}={v}\n" for k, v in [("t0", rj["t0_utc"])] + list(self.times.items())))
+        self.env.write(self.ev / "result.txt", f"{outcome} {self.times['recorded']}\n")
         dry = " (dry-run: nothing recorded)" if self.env.dry else ""
         self.log(f"result {outcome}{dry} tags={','.join(self.tags) or '-'}")
 
@@ -1428,7 +1554,7 @@ def collect_run(ev: Path, cfg: Config, env: Env, out: Out, rj: dict | None = Non
             report["copied"].append(env.copy(src, ev / name))
             sub = src.with_suffix("")
             if sub.is_dir() and not env.dry:
-                shutil.copytree(sub, ev / f"{kind}-{sub.name}", dirs_exist_ok=True)
+                env.copy_tree(sub, ev / f"{kind}-{sub.name}")
             if kind == "transcript":
                 _, model, effort = transcript_head(src)
                 if model != rj["expected"]["model"] or (effort is not None and
@@ -1540,8 +1666,8 @@ def preflight(cfg: Config, env: Env, out: Out, cells: list[int]) -> list[str]:
 def new_json(ev: Path, sub: str) -> list[dict]:
     """JSON files in after/<sub>/ that are not in before/<sub>.txt."""
     listing = ev / "before" / f"{sub}.txt"
-    before = {line.split(" ")[0] for line in listing.read_text().splitlines()} \
-        if listing.is_file() else set()
+    before = {line.split(" ")[0] for line in listing.read_text().splitlines()
+              if not line.startswith("#")} if listing.is_file() else set()
     out = []
     root = ev / "after" / sub
     for p in sorted(root.rglob("*.json")) if root.is_dir() else []:
@@ -1564,7 +1690,8 @@ def cmd_pilot_check(cfg: Config, out: Out) -> int:
     res: list[tuple[str, str, str]] = []
     listings = [f for ev in runs for f in ev.glob("*/*.txt")
                 if f.name in ("msg.txt", "coord_dir.txt", "member_dir.txt", "outbox.txt")]
-    lines = [x for f in listings for x in f.read_text().splitlines() if x.strip()]
+    lines = [x for f in listings for x in f.read_text().splitlines()
+             if x.strip() and not x.startswith("#")]
     no_birth = sum(x.split(" ")[-1] == "-" for x in lines)
     res.append(("1 birth time (stat %W) in listings", "OK" if lines and not no_birth else
                 "FAIL" if lines else "NODATA", f"{no_birth} of {len(lines)} entries without"))

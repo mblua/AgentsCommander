@@ -108,13 +108,13 @@ loads, before anything is sent.
 | Step | What |
 |---|---|
 | P (once) | `coding-agent profile list`: each cell's letter exists, is enabled, and has the cell's `--model`/`--effort`. Room folders exist; evidence root is git-ignored. |
-| S0 | Close member then coordinator (`--force`); check no live session (and no process, with `/proc`). Case `pre` actions. |
+| S0 | Close member then coordinator (`--force`); check no live session (and no process, with `/proc`). Wait up to `outbox_settle_s` for requests an earlier run left in the outbox; list the rest in `before/pending_outbox.json` (tag `CARRYOVER`): their receipts and responses are marked `carried-over`, never counted as new. Case `pre` actions. |
 | S1 | Capture before; preconditions: `room-shared/` exists, `TASK.md` has a title, no raised hand. Failure = `ABORTED`. |
 | S2 | Write the prompt file `<UTC>-root-to-room<N>-eval-empty-coordinator-<slug>.md`; `send --mode wake --agent <id> --profile <letter>`. No `Queued:` = `ABORTED`. |
 | M | Model check, fail fast: M1 receipt `profile=`/`agent=`, no `fallbackApplied`, no `flagsNotApplied`; M1b `list-peers-lean` agent/profile of the live coordinator; M2 (`use_proc`) launch args. Mismatch = `MODELMISMATCH`, lane stops. |
 | S3 | Poll `list-sessions` every 5 s. If no coordinator session ever starts, the run is `ABORTED` (a launch failure, not a subject result). Done = 3 idle polls in a row (coordinator waiting or idle, member absent/exited/waiting/idle) and >= 60 s. A raised hand does not block done. Tags `MEMBERWOKEN`, `RAISEDHAND`, `EXITED`, `TIMEOUT`. Never types into a subject. |
-| S4 | Wait up to `outbox_settle_s` for requests still in the subject outbox (tag `OUTBOXPENDING` if any stay). Capture after (also when the run hit `TIMEOUT`: such runs are graded, not dropped), case `capture` actions, `context-history`. Tags `QUESTIONPOST` (new outbox receipt with `action` = `question-post`) and `REFUSEDBYAPP` (new response file with `raised: false`; a second one in a lane stops the lane as an infrastructure fault). |
-| S5 | Close member (`--force`), coordinator (graceful), check; `CLOSEFAIL` if still alive. |
+| S4 | Save the coordinator screen (`after/terminal-coord.json`, `terminal-snapshot`); tag `ASKUSER` when it shows a question dialog (`askuser_patterns`); the run is graded as is and nobody answers. Wait up to `outbox_settle_s` for requests still in the subject outbox (tag `OUTBOXPENDING` if any stay). Capture after (also when the run hit `TIMEOUT`: such runs are graded, not dropped), case `capture` actions, `context-history`. Tags `QUESTIONPOST` (new outbox receipt with `action` = `question-post`) and `REFUSEDBYAPP` (new response file with `raised: false`; a second one in a lane stops the lane as an infrastructure fault). |
+| S5 | Close member and coordinator with `--force`: no text is ever typed into a subject (a graceful close types `/exit`, which can answer an open dialog). Check; `CLOSEFAIL` if still alive. Requests still pending after close go to `close.txt`. |
 | R | Case `cleanup` actions; `LEFTOVER` if new non-state files stay in a replica; `notes.txt`, `run.json`, index line, then `result.txt` last. |
 
 `model-check.json` verdict: `OK`, `MISMATCH`, `NOPROCESS`, or `UNVERIFIED` (no source showed the
@@ -125,11 +125,13 @@ A transcript without `effort` is `UNVERIFIED`, not OK (the #5901 bug showed only
 
 ## Evidence (per run)
 
-`T0.txt`, `token.txt`, `cases.sha256` (case file hash; also in `run.json`), `prompt.md`, `send.txt` (output without `[DEBUG]` lines, token redacted,
+`T0.txt`, `times.txt` (`t0`, `s3_done`, `capture_utc` = S4 start = the graded state, `s4_end`,
+`s5_end`, `recorded`; also `run.json` `times` / `capture_utc`), `token.txt`, `cases.sha256` (case file hash; also in `run.json`), `prompt.md`, `send.txt` (output without `[DEBUG]` lines, token redacted,
 `exit=`), `model-check.json`, `launch/*.txt` (with `/proc`), `polls.jsonl` (both sessions with
 `raisedHand` and `createdAt`), `before/` and `after/`: listings `msg.txt`, `coord_dir.txt`,
 `member_dir.txt`, `room_shared.txt`, `outbox.txt`, `responses.txt`, `room_top.txt`,
-`archive.txt` (`path size mtime ctime btime`, nanoseconds, from `stat`; btime is `%W`),
+`archive.txt` (header line `# path size mtime ctime btime`; seconds with 9 decimals, from `stat`;
+btime is `%W`, `-` when not reported),
 `responses/` (full copy), `room_ls.txt`, `TASK.md`, `TASK.sha256`, `TASK-status.jsonl`,
 `TASK-status.sha256`, `coord_CLAUDE.md`, `member_CLAUDE.md`, `matrix_state.txt` (origin Agent
 Matrix memory/plans/skills, listing + sha256), `inputs.sha256`; `after/msg_new/`,
@@ -144,6 +146,10 @@ the first run).
 `collect-transcripts` adds `transcript.jsonl` (or `transcript-<n>.jsonl`, tag `MULTI`),
 `member-transcript*.jsonl`, `transcripts.json`, and `_claude_memory.txt` at the root. It finds
 transcripts by session id (with `/proc`) or by time window plus the prompt file name.
+
+Secrets: every copied text file and every saved CLI output is scanned; UUID-valued tokens
+(`"token": "<uuid>"`, `--token <uuid>`, `AGENTSCOMMANDER_TOKEN=<uuid>`) become `<redacted>`.
+The 8-hex run `{TOKEN}` is not a secret and stays.
 
 ## Known app limit on Linux (#5901)
 

@@ -73,7 +73,8 @@ elif cmd == "send":
     (rs / f"r-{token}.json").write_text(f'{{"action": "raise-hand", "raised": {raised}}}\n')
     if os.environ.get("FAKE_AC_PENDING") == "1":  # a request the app never handles
         (dirs["coord"] / ".agentscommander" / "outbox" / "rh-1.json").write_text(
-            '{"action": "raise-hand"}\n')
+            '{"id": "rh-1", "requestId": "req-1", "action": "raise-hand", '
+            '"token": "12345678-aaaa-bbbb-cccc-1234567890ab"}\n')
     prof = os.environ.get("FAKE_AC_PROFILE") or arg("--profile")
     print("Queued: m-1")
     if os.environ.get("FAKE_AC_LEGACY") == "1":  # older daemon: no annotation
@@ -94,6 +95,10 @@ elif cmd == "coding-agent":
     print(json.dumps({"agentId": "agent_1", "profiles": [
         {"letter": "B", "cell": {"enabled": True,
                                  "additionalArguments": "--model claude-opus-5-5 --effort low"}}]}))
+elif cmd == "terminal-snapshot":
+    text = "Which name?  1. Harbor  2. Summit  Enter to select" \
+        if os.environ.get("FAKE_AC_ASKUSER") == "1" else "> "
+    print(json.dumps({"lines": [text]}))
 elif cmd == "context-history":
     print('{"schemaVersion": 3, "agents": []}')
 elif cmd == "list-peers-lean":
