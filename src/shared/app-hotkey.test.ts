@@ -64,6 +64,8 @@ describe("app-hotkey", () => {
 
   it("ignores repeat and composition", () => {
     expect(matchesHotkeyEvent(keydown("E", "KeyE", { repeat: true }), "Ctrl+Shift+E")).toBe(false);
-    expect(matchesHotkeyEvent(keydown("E", "KeyE", { isComposing: true }), "Ctrl+Shift+E")).toBe(false);
+    expect(
+      matchesHotkeyEvent(keydown("E", "KeyE", { isComposing: true }), "Ctrl+Shift+E")
+    ).toBe(false);
   });
 });
