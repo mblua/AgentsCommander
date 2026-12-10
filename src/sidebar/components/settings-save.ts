@@ -112,20 +112,25 @@ export function mergeSettingsForSavePreservingProjects(
     ...webServerFields(draft, fresh, modalSeed),
     ...apiServerFields(draft, fresh, modalSeed),
     ...outside.picked,
-    responseCloseEnabled: modalSeed && (draft.responseCloseEnabled ?? true) === (modalSeed.responseCloseEnabled ?? true)
+    responseCloseEnabled: modalSeed && (draft.responseCloseEnabled ?? true)
+        === (modalSeed.responseCloseEnabled ?? true)
       ? (fresh.responseCloseEnabled ?? true)
       : (draft.responseCloseEnabled ?? true),
-    responseCloseIdleSeconds: modalSeed && (draft.responseCloseIdleSeconds ?? 30) === (modalSeed.responseCloseIdleSeconds ?? 30)
+    responseCloseIdleSeconds: modalSeed && (draft.responseCloseIdleSeconds ?? 30)
+        === (modalSeed.responseCloseIdleSeconds ?? 30)
       ? (fresh.responseCloseIdleSeconds ?? 30)
       : (draft.responseCloseIdleSeconds ?? 30),
-    roomIdleConfirmationSeconds: modalSeed && (draft.roomIdleConfirmationSeconds ?? 15) === (modalSeed.roomIdleConfirmationSeconds ?? 15)
+    roomIdleConfirmationSeconds: modalSeed && (draft.roomIdleConfirmationSeconds ?? 15)
+        === (modalSeed.roomIdleConfirmationSeconds ?? 15)
       ? (fresh.roomIdleConfirmationSeconds ?? 15)
       : (draft.roomIdleConfirmationSeconds ?? 15),
     agents: draft.agents
       .map(normalizeAgentInstructionsFilename)
       .map(normalizeAgentConfigSeed)
       .map(normalizeAgentContextRegex)
-      .map((agent) => draft.containerOptionsEnabled === true ? normalizeAgentBackend(agent) : agent),
+      .map((agent) => draft.containerOptionsEnabled === true
+        ? normalizeAgentBackend(agent)
+        : agent),
     projectPaths: fresh.projectPaths ?? [],
     projectPath: fresh.projectPath ?? null,
     archivedProjectPaths: fresh.archivedProjectPaths ?? [],
