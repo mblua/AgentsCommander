@@ -26,7 +26,7 @@
 //!     `redact()`'s inline note and the
 //!     `redacts_short_query_key_values_intentionally` test.
 //!
-//! * **AgentsCommander credentials**:
+//! * **`AgentsCommander` credentials**:
 //!   - container API tokens `ac-container-<uuid>-<uuid>` are always masked
 //!     (`pty/container_tokens.rs` mints them with that prefix);
 //!   - a bare UUID is masked only right after a secret context:
@@ -241,7 +241,7 @@ const SECRET_CONTEXTS: [(&str, bool); 5] = [
     ("Bearer", true),
 ];
 
-/// If an AgentsCommander credential starts at `i`, return
+/// If an `AgentsCommander` credential starts at `i`, return
 /// `(keep_end, secret_end)`: bytes `i..keep_end` stay verbatim and
 /// `keep_end..secret_end` is the secret to mask.
 fn match_ac_credential(bytes: &[u8], i: usize) -> Option<(usize, usize)> {

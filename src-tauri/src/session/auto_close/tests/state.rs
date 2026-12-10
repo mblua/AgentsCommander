@@ -1,5 +1,5 @@
 //! Missing managed state in a pure tick: `tick` returns the absent type's name and keeps
-//! dedup, sessions, markers and PTY; the AppHandle cases live in `events::session::tests`.
+//! dedup, sessions, markers and PTY; the `AppHandle` cases live in `events::session::tests`.
 
 use super::*;
 

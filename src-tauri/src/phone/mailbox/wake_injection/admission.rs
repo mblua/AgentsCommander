@@ -184,7 +184,7 @@ pub(crate) fn checked_peer_payload(payload: String) -> Result<String, String> {
         .map_err(|reason| format!("{ERR_INVALID_PEER_TEXT}: {reason}"))
 }
 /// True when the written body depends on the recipient backend: only a
-/// container recipient inlines a FilesystemPoller file notification.
+/// container recipient inlines a `FilesystemPoller` file notification.
 pub(crate) fn body_depends_on_backend(msg: &OutboxMessage, origin: WakeDeliveryOrigin) -> bool {
     msg.command.is_none()
         && origin == WakeDeliveryOrigin::FilesystemPoller

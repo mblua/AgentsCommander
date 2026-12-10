@@ -441,7 +441,7 @@ fn read_only_json_commands_missing_config_contracts() {
     }
 }
 
-/// RaisedHand contract with negative cases; a later change flipped the exited row:
+/// `RaisedHand` contract with negative cases; a later change flipped the exited row:
 /// a coordinator row with `{"exited":0}` + visible raise-hand is EXACTLY the
 /// dormant-restored shape (every real-exit path clears communication in
 /// `mark_exited`, so it can only be produced by the restore) and now

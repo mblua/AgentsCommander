@@ -107,7 +107,7 @@ pub(super) enum SweepProbe {
     EpochOpened,
 }
 
-/// First idle decision a real worker takes in a GlobalSweep epoch, sent once per epoch.
+/// First idle decision a real worker takes in a `GlobalSweep` epoch, sent once per epoch.
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SweepIdleAck {
