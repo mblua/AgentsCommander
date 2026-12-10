@@ -257,8 +257,14 @@ function parseColour(text: string): Rgba {
   if (colour === "transparent") return { rgb: [0, 0, 0], alpha: 0 };
   const hex = colour.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
   if (hex) return { rgb: [1, 2, 3].map((i) => parseInt(hex[i], 16)) as Rgb, alpha: 1 };
-  const rgba = colour.match(/^rgba\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)$/);
-  if (rgba) return { rgb: [Number(rgba[1]), Number(rgba[2]), Number(rgba[3])], alpha: Number(rgba[4]) };
+  const rgba = colour.match(
+    /^rgba\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)$/
+  );
+  if (rgba)
+    return {
+      rgb: [Number(rgba[1]), Number(rgba[2]), Number(rgba[3])],
+      alpha: Number(rgba[4])
+    };
   throw new Error(`unparsed colour: ${colour}`);
 }
 
@@ -364,14 +370,19 @@ function quotaStops(): { remaining: Rgba; used: Rgba } {
 
 function baseChip(): { tint: Rgba; text: Rgb } {
   const body = ruleBody(".ac-discovery-badge.agent");
-  return { tint: parseColour(declValue(body, "background")), text: parseColour(declValue(body, "color")).rgb };
+  return {
+    tint: parseColour(declValue(body, "background")),
+    text: parseColour(declValue(body, "color")).rgb
+  };
 }
 
 const round2 = (ratio: number) => Number(ratio.toFixed(2));
 
 describe("weekly-quota fill on the agent chip", () => {
   it("the_quota_rule_declares_only_background_image", () => {
-    expect(declProps(ruleBody(".ac-discovery-badge.agent.quota-fill"))).toEqual(["background-image"]);
+    expect(declProps(ruleBody(".ac-discovery-badge.agent.quota-fill"))).toEqual([
+      "background-image"
+    ]);
   });
 
   it("the_remaining_stop_is_transparent_and_not_a_green_tint", () => {
@@ -382,7 +393,9 @@ describe("weekly-quota fill on the agent chip", () => {
   });
 
   it("the_base_agent_rule_still_sets_the_green_tint_through_the_background_shorthand", () => {
-    expect(declValue(ruleBody(".ac-discovery-badge.agent"), "background")).toBe("rgba(16, 185, 129, 0.45)");
+    expect(declValue(ruleBody(".ac-discovery-badge.agent"), "background")).toBe(
+      "rgba(16, 185, 129, 0.45)"
+    );
   });
 
   it("the_gradient_stops_meet_at_the_shared_quota_boundary", () => {
@@ -447,7 +460,11 @@ function lightChip(): { tint: Rgba; text: Rgb; used: Rgba } {
 
 describe("light-theme agent chip", () => {
   it("the_light_rule_sets_only_the_colour_longhands_and_the_used_tint", () => {
-    expect(declProps(ruleBody(LIGHT_RULE))).toEqual(["background-color", "color", "--ac-quota-used-tint"]);
+    expect(declProps(ruleBody(LIGHT_RULE))).toEqual([
+      "background-color",
+      "color",
+      "--ac-quota-used-tint"
+    ]);
     expect(lightChip().used.alpha).toBe(0.22);
   });
 
@@ -457,7 +474,8 @@ describe("light-theme agent chip", () => {
     const usedRatios = LIGHT_ROWS.map((row) => contrastRatio(text, stack(row, [tint, used])));
     expect(unfilled.map(round2)).toEqual([7.24, 6.54, 5.94, 6.9, 6.56]);
     expect(usedRatios.map(round2)).toEqual([5.58, 5.12, 4.71, 5.35, 5.12]);
-    for (const ratio of [...unfilled, ...usedRatios]) expect(ratio).toBeGreaterThanOrEqual(CONTRAST_FLOOR);
+    for (const ratio of [...unfilled, ...usedRatios])
+      expect(ratio).toBeGreaterThanOrEqual(CONTRAST_FLOOR);
   });
 
   // Negative control: the dark fallback red (0.60) on the light active row drops
