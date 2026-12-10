@@ -199,9 +199,12 @@ describe("BrowserApp workflow", () => {
         expect(rendered.root.querySelector(".browser-sidebar")).not.toBeNull();
         expect(rendered.root.querySelector(".browser-terminal")).not.toBeNull();
         // Web defaults to the sidebar on the right (mirrors desktop).
-        expect(rendered.root.querySelector(".sidebar-body")?.getAttribute("data-rail-side")).toBe("right");
         expect(
-          rendered.root.querySelector(".browser-layout")?.classList.contains("browser-sidebar-right")
+          rendered.root.querySelector(".sidebar-body")?.getAttribute("data-rail-side")
+        ).toBe("right");
+        expect(
+          rendered.root.querySelector(".browser-layout")
+            ?.classList.contains("browser-sidebar-right")
         ).toBe(true);
         expect(rendered.root.querySelector(".workgroup-group-rail")).not.toBeNull();
         expect(rendered.root.textContent).toContain("wg-1-dev-team");
@@ -290,35 +293,39 @@ describe("BrowserApp workflow", () => {
     }
   });
 
-  it("updates sidebar width with mirrored math when the divider is dragged (right sidebar)", async () => {
-    const fake = new FakeTransport();
-    setupBrowserTransport(fake); // default: right
+  it(
+    "updates sidebar width with mirrored math when the divider is dragged (right sidebar)",
+    async () => {
+      const fake = new FakeTransport();
+      setupBrowserTransport(fake); // default: right
 
-    const rendered = renderWithFakeTransport(() => <BrowserApp />, fake);
-    try {
-      await waitFor(() =>
-        expect(
-          rendered.root.querySelector(".browser-layout")?.classList.contains("browser-sidebar-right")
-        ).toBe(true)
-      );
+      const rendered = renderWithFakeTransport(() => <BrowserApp />, fake);
+      try {
+        await waitFor(() =>
+          expect(
+            rendered.root.querySelector(".browser-layout")
+              ?.classList.contains("browser-sidebar-right")
+          ).toBe(true)
+        );
 
-      const sidebar = rendered.root.querySelector(".browser-sidebar") as HTMLElement;
-      const divider = rendered.root.querySelector(".browser-divider") as HTMLElement;
-      expect(sidebar.style.width).toBe("300px");
+        const sidebar = rendered.root.querySelector(".browser-sidebar") as HTMLElement;
+        const divider = rendered.root.querySelector(".browser-divider") as HTMLElement;
+        expect(sidebar.style.width).toBe("300px");
 
-      divider.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
-      document.dispatchEvent(
-        new MouseEvent("mousemove", { bubbles: true, cancelable: true, clientX: 480 })
-      );
-      document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
+        divider.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+        document.dispatchEvent(
+          new MouseEvent("mousemove", { bubbles: true, cancelable: true, clientX: 480 })
+        );
+        document.dispatchEvent(new MouseEvent("mouseup", { bubbles: true, cancelable: true }));
 
-      // Right sidebar grows as the pointer moves toward it: innerWidth - clientX.
-      const expected = window.innerWidth - 480;
-      expect(sidebar.style.width).toBe(`${expected}px`);
-    } finally {
-      rendered.cleanup();
+        // Right sidebar grows as the pointer moves toward it: innerWidth - clientX.
+        const expected = window.innerWidth - 480;
+        expect(sidebar.style.width).toBe(`${expected}px`);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("toggles the sidebar side from the web control and persists mainSidebarSide", async () => {
     const fake = new FakeTransport();
@@ -329,7 +336,8 @@ describe("BrowserApp workflow", () => {
       // Starts on the right by default.
       await waitFor(() =>
         expect(
-          rendered.root.querySelector(".browser-layout")?.classList.contains("browser-sidebar-right")
+          rendered.root.querySelector(".browser-layout")
+            ?.classList.contains("browser-sidebar-right")
         ).toBe(true)
       );
 
@@ -344,7 +352,8 @@ describe("BrowserApp workflow", () => {
       // Layout + inner rail flip to the left.
       await waitFor(() => {
         expect(
-          rendered.root.querySelector(".browser-layout")?.classList.contains("browser-sidebar-right")
+          rendered.root.querySelector(".browser-layout")
+            ?.classList.contains("browser-sidebar-right")
         ).toBe(false);
         expect(
           rendered.root.querySelector(".sidebar-body")?.getAttribute("data-rail-side")
