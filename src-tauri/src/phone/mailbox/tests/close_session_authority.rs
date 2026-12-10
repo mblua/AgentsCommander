@@ -175,8 +175,7 @@ impl World {
     async fn manager(&self) -> SessionManager {
         let app = self.fixture.app.handle();
         let sessions = app.state::<Arc<tokio::sync::RwLock<SessionManager>>>();
-        let manager = sessions.read().await.clone();
-        manager
+        sessions.read().await.clone()
     }
 
     async fn seed(&self, cwd: &Path) -> (Uuid, String) {
