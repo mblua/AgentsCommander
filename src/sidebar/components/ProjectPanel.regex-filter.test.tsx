@@ -18,132 +18,19 @@ import {
 import { projectStore } from "../stores/project";
 import { sessionsStore } from "../stores/sessions";
 import { settingsStore } from "../../shared/stores/settings";
-import type { AcLoopSummary, AgentConfig } from "../../shared/types";
 import { loopSummaryFixture as loop } from "./loop-summary-fixture";
-
-const projectPath = "C:\\Project";
-const workgroupPath = `${projectPath}\\.ac\\wg-2-dev-team`;
-
-function projectDiscovery() {
-  return discovery({
-    agents: [],
-    teams: [
-      {
-        name: "frontend-team",
-        agents: ["AgentsCommander_ac/__agent_dev-webpage-ui"],
-        coordinator: "AgentsCommander_ac/__agent_dev-webpage-ui",
-      },
-    ],
-    workgroups: [
-      {
-        name: "wg-2-dev-team",
-        path: workgroupPath,
-        task: null,
-        taskTitle: "Sidebar regex filter",
-        agents: [
-          {
-            name: "dev-webpage-ui",
-            path: `${workgroupPath}\\__agent_dev-webpage-ui`,
-            repoPaths: [],
-            isCoordinator: true,
-          },
-          {
-            name: "dev-rust",
-            path: `${workgroupPath}\\__agent_dev-rust`,
-            repoPaths: [],
-            isCoordinator: false,
-          },
-        ],
-      },
-    ],
-  });
-}
-
-function discoveryWithLoops(loops: AcLoopSummary[]) {
-  return { ...projectDiscovery(), loops };
-}
-
-function twoWorkgroupDiscovery() {
-  return discovery({
-    agents: [],
-    teams: [],
-    workgroups: [
-      {
-        name: "wg-2-dev-team",
-        path: workgroupPath,
-        task: null,
-        taskTitle: "Sidebar regex filter",
-        agents: [
-          {
-            name: "dev-webpage-ui",
-            path: `${workgroupPath}\\__agent_dev-webpage-ui`,
-            repoPaths: [],
-            isCoordinator: true,
-          },
-        ],
-      },
-      {
-        name: "wg-3-ops-team",
-        path: `${projectPath}\\.ac\\wg-3-ops-team`,
-        task: null,
-        taskTitle: "Ops rotation",
-        agents: [
-          {
-            name: "ops-lead",
-            path: `${projectPath}\\.ac\\wg-3-ops-team\\__agent_ops-lead`,
-            repoPaths: [],
-            isCoordinator: true,
-          },
-        ],
-      },
-    ],
-  });
-}
-
-function findByTestId<T extends Element>(root: ParentNode, testId: string): T {
-  const element = root.querySelector(`[data-ac-testid="${testId}"]`);
-  if (!element) {
-    throw new Error(`Element not found: ${testId}`);
-  }
-  return element as T;
-}
-
-/** The shared filter controls (row, magnifier, input), mounted in `beforeEach`. */
-function filterControls(root: ParentNode = document) {
-  return {
-    row: findByTestId<HTMLDivElement>(root, "sidebar.regexFilter.row"),
-    toggle: findByTestId<HTMLButtonElement>(root, "sidebar.regexFilter.toggle"),
-    filterInput: findByTestId<HTMLInputElement>(root, "sidebar.regexFilter.input"),
-  };
-}
-
-/** Transport that loads the default test project. */
-function projectFake() {
-  const fake = new FakeTransport();
-  fake.resolve("new_project", { path: projectPath, registered: true, created: false });
-  fake.resolve("discover_project", projectDiscovery());
-  return fake;
-}
-
-/** Opens the shared filter with the magnifier and returns its controls. */
-function openFilter() {
-  const controls = filterControls();
-  click(controls.toggle);
-  return controls;
-}
-
-/** Minimal valid coding-agent config so a session's `agentId` resolves to a
- *  badge label via settings (the `agent_label: None` runtime path). */
-function agentConfig(
-  fields: Pick<AgentConfig, "id" | "label" | "command">
-): AgentConfig {
-  return {
-    color: "#888888",
-    envs: [],
-    isolatedHome: false,
-    ...fields,
-  };
-}
+import {
+  agentConfig,
+  discoveryWithLoops,
+  filterControls,
+  findByTestId,
+  openFilter,
+  projectDiscovery,
+  projectFake,
+  projectPath,
+  twoWorkgroupDiscovery,
+  workgroupPath,
+} from "./ProjectPanel.regex-filter.testkit";
 
 describe("ProjectPanel regex filter", () => {
   let cleanupDom: (() => void) | null = null;
