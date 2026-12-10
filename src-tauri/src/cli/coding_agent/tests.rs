@@ -849,3 +849,112 @@ fn profile_list_unknown_agent_uses_unknown_agent_id_error() {
         agent_profiles_view(&s, "a1").unwrap()
     );
 }
+
+// ---- #5907: free-text flags accept values that start with `-` ------------
+
+fn try_parse(argv: &[&str]) -> Result<CodingAgentCmd, clap::Error> {
+    use clap::Parser;
+    let full = std::iter::once("coding-agent").chain(argv.iter().copied());
+    ProfileTestCli::try_parse_from(full).map(|cli| cli.cmd)
+}
+
+fn profile_update_argv<'a>(rest: &[&'a str]) -> Vec<&'a str> {
+    let mut argv = vec!["profile", "update", "--id", "a1", "--letter", "B"];
+    argv.extend_from_slice(rest);
+    argv
+}
+
+fn assert_unknown_argument(argv: &[&str]) {
+    match try_parse(argv) {
+        Err(e) => assert_eq!(
+            e.kind(),
+            clap::error::ErrorKind::UnknownArgument,
+            "{argv:?}"
+        ),
+        Ok(_) => panic!("expected a parse error for {argv:?}"),
+    }
+}
+
+#[test]
+fn profile_text_flags_accept_leading_dash() {
+    for (verb, add) in [("add", true), ("update", false)] {
+        for v in ["-x", "--x"] {
+            let argv = [
+                verb, "--id", "a1", "--letter", "B", "--notes", v, "--label", v,
+            ];
+            let (result, seen) = run_profile(&argv, false);
+            result.unwrap();
+            let patch = dispatched_patch(seen, add);
+            assert_eq!(patch.notes.as_deref(), Some(v), "{argv:?}");
+            assert_eq!(patch.label.as_deref(), Some(v), "{argv:?}");
+        }
+    }
+}
+
+#[test]
+fn agent_label_accepts_leading_dash() {
+    for v in ["-x", "--x"] {
+        let Ok(CodingAgentCmd::Update(a)) = try_parse(&["update", "--id", "a1", "--label", v])
+        else {
+            panic!("update --label {v} did not parse");
+        };
+        assert_eq!(a.label.as_deref(), Some(v));
+
+        let Ok(CodingAgentCmd::Add(a)) = try_parse(&["add", "--label", v, "--command", "c"]) else {
+            panic!("add --label {v} did not parse");
+        };
+        let mut label = None;
+        cmd_add_with_io(
+            a,
+            false,
+            || Ok(vec![]),
+            |op, _, _| {
+                match op {
+                    CodingAgentOp::Add { agent } => label = Some(agent.label),
+                    _ => unreachable!(),
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(label.as_deref(), Some(v));
+    }
+}
+
+#[test]
+fn hyphen_text_flags_take_next_token() {
+    let (result, seen) = run_profile(
+        &[
+            "update",
+            "--id",
+            "a1",
+            "--letter",
+            "B",
+            "--notes",
+            "--clear-env",
+        ],
+        false,
+    );
+    result.unwrap();
+    let patch = dispatched_patch(seen, false);
+    assert_eq!(patch.notes.as_deref(), Some("--clear-env"));
+    assert_eq!(patch.env, None);
+
+    let Ok(CodingAgentCmd::Update(a)) =
+        try_parse(&["update", "--id", "a1", "--label", "--clear-envs"])
+    else {
+        panic!("update --label --clear-envs did not parse");
+    };
+    assert_eq!(a.label.as_deref(), Some("--clear-envs"));
+    assert!(!a.clear_envs);
+
+    assert_unknown_argument(&profile_update_argv(&["--label", "--enabled", "false"]));
+}
+
+#[test]
+fn env_and_command_keep_dash_rejection() {
+    assert_unknown_argument(&profile_update_argv(&["--env", "-FOO=x"]));
+    assert_unknown_argument(&["add", "--label", "L", "--command", "-x"]);
+    assert_unknown_argument(&["update", "--id", "a1", "--command", "-x"]);
+    assert_unknown_argument(&["add", "--env", "-FOO=x"]);
+}
