@@ -155,20 +155,23 @@ describe("TemporaryRoomsPanel groups and TASK title", () => {
     groups: [{ id: "g", name: "G", regex }],
   });
 
-  it("Add to Group lists Alert me! then the groups; toggling adds and removes the token", async () => {
-    const { fake } = track(setup({ config: withGroup() }));
-    const flyout = await openGroups();
-    const names = Array.from(flyout.querySelectorAll("button")).map((b) => b.textContent ?? "");
-    expect(names[0]).toContain("Alert me!");
-    expect(names[1]).toContain("G");
-    click(byId(`${P}.groups.g`)!);
-    await waitFor(() => expect(fake.callsFor("update_temp_room_groups")).toHaveLength(1));
-    expect(lastGroups(fake).groups[0]!.regex).toBe(TOKEN);
-    await waitFor(() => expect(byId(`${P}.groups.g`)!.textContent).toContain("✓"));
-    click(byId(`${P}.groups.g`)!);
-    await waitFor(() => expect(fake.callsFor("update_temp_room_groups")).toHaveLength(2));
-    expect(lastGroups(fake).groups[0]!.regex).not.toContain(ROOM_1.name);
-  });
+  it(
+    "Add to Group lists Alert me! then the groups; toggling adds and removes the token",
+    async () => {
+      const { fake } = track(setup({ config: withGroup() }));
+      const flyout = await openGroups();
+      const names = Array.from(flyout.querySelectorAll("button")).map((b) => b.textContent ?? "");
+      expect(names[0]).toContain("Alert me!");
+      expect(names[1]).toContain("G");
+      click(byId(`${P}.groups.g`)!);
+      await waitFor(() => expect(fake.callsFor("update_temp_room_groups")).toHaveLength(1));
+      expect(lastGroups(fake).groups[0]!.regex).toBe(TOKEN);
+      await waitFor(() => expect(byId(`${P}.groups.g`)!.textContent).toContain("✓"));
+      click(byId(`${P}.groups.g`)!);
+      await waitFor(() => expect(fake.callsFor("update_temp_room_groups")).toHaveLength(2));
+      expect(lastGroups(fake).groups[0]!.regex).not.toContain(ROOM_1.name);
+    }
+  );
 
   it("Alert me! adds the room to a shown Non-stop group", async () => {
     const { fake } = track(setup());
@@ -232,27 +235,32 @@ describe("TemporaryRoomsPanel groups and TASK title", () => {
     expect(lastGroups(fake).groups[0]).toMatchObject({ name: "Mine", regex: TOKEN });
   });
 
-  it("Edit TASK title saves T, lists again and shows it in the header; blank is refused", async () => {
-    const { fake } = track(setup());
-    await openAgentMenu();
-    click(byId(`${P}.menu.editTaskTitle`)!);
-    const field = () => document.querySelector<HTMLInputElement>(".session-context-title-input")!;
-    await waitFor(() => expect(field()).not.toBeNull());
-    enter(field());
-    await waitFor(() =>
-      expect(document.body.textContent).toContain("Title cannot be empty."),
-    );
-    expect(fake.callsFor("task_set_title_at")).toHaveLength(0);
-    input(field(), "T");
-    enter(field());
-    await waitFor(() => expect(byId(`${P}.taskTitle`)?.textContent).toBe("T"));
-    expect(fake.lastCall("task_set_title_at")!.args).toEqual({
-      workgroupRoot: ROOM_1.path,
-      title: "T",
-    });
-    const cmds = order(fake);
-    expect(cmds.lastIndexOf("list_temp_rooms")).toBeGreaterThan(cmds.indexOf("task_set_title_at"));
-  });
+  it(
+    "Edit TASK title saves T, lists again and shows it in the header; blank is refused",
+    async () => {
+      const { fake } = track(setup());
+      await openAgentMenu();
+      click(byId(`${P}.menu.editTaskTitle`)!);
+      const field = () => document.querySelector<HTMLInputElement>(".session-context-title-input")!;
+      await waitFor(() => expect(field()).not.toBeNull());
+      enter(field());
+      await waitFor(() =>
+        expect(document.body.textContent).toContain("Title cannot be empty."),
+      );
+      expect(fake.callsFor("task_set_title_at")).toHaveLength(0);
+      input(field(), "T");
+      enter(field());
+      await waitFor(() => expect(byId(`${P}.taskTitle`)?.textContent).toBe("T"));
+      expect(fake.lastCall("task_set_title_at")!.args).toEqual({
+        workgroupRoot: ROOM_1.path,
+        title: "T",
+      });
+      const cmds = order(fake);
+      expect(cmds.lastIndexOf("list_temp_rooms")).toBeGreaterThan(
+        cmds.indexOf("task_set_title_at")
+      );
+    }
+  );
 
   it("Clear task title sends task_clean_at, lists again and shows Clean", async () => {
     const { fake } = track(setup());
@@ -278,7 +286,9 @@ describe("TemporaryRoomsPanel groups and TASK title", () => {
     expect(saved.groups[0]!.regex).not.toContain(ROOM_1.name);
     expect(saved.nonStop!.regex).not.toContain(ROOM_1.name);
     const cmds = order(fake);
-    expect(cmds.indexOf("update_temp_room_groups")).toBeGreaterThan(cmds.indexOf("delete_temp_room"));
+    expect(cmds.indexOf("update_temp_room_groups")).toBeGreaterThan(
+      cmds.indexOf("delete_temp_room")
+    );
   });
 
   it("delete of a room in no group sends no update", async () => {
