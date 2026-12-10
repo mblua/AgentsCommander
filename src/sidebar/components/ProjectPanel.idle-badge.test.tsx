@@ -77,47 +77,50 @@ describe("ProjectPanel coordinator idle badge (XOR gate + conditional tooltip)",
     document.body.replaceChildren();
   });
 
-  it("shows only the AUTO-CLOSED pill when auto-closed, then restores the red 90m counter on reopen", async () => {
-    const fake = new FakeTransport();
-    fake.resolve("new_project", { path: projectPath, registered: true, created: false });
-    fake.resolve("get_settings", baseSettings({ coordinatorAutoCloseEnabled: true }));
-    // The coordinator has BOTH a 90-min idle anchor AND an auto-closed marker:
-    // the XOR gate must suppress the counter while the marker is present.
-    fake.resolve(
-      "discover_project",
-      coordDiscovery({ lastUserMessageAt: isoMinutesAgo(90), autoClosedAt: isoMinutesAgo(5) })
-    );
+  it(
+    "shows only the AUTO-CLOSED pill when auto-closed, then restores the red 90m counter on reopen",
+    async () => {
+      const fake = new FakeTransport();
+      fake.resolve("new_project", { path: projectPath, registered: true, created: false });
+      fake.resolve("get_settings", baseSettings({ coordinatorAutoCloseEnabled: true }));
+      // The coordinator has BOTH a 90-min idle anchor AND an auto-closed marker:
+      // the XOR gate must suppress the counter while the marker is present.
+      fake.resolve(
+        "discover_project",
+        coordDiscovery({ lastUserMessageAt: isoMinutesAgo(90), autoClosedAt: isoMinutesAgo(5) })
+      );
 
-    const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
-    try {
-      await settingsStore.load();
-      await projectStore.createAndLoad(projectPath);
-      await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
+      const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
+      try {
+        await settingsStore.load();
+        await projectStore.createAndLoad(projectPath);
+        await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
 
-      // Auto-closed → the gray pill renders and the minutes counter is gated off.
-      await waitFor(() => {
-        expect(rendered.root.querySelector(".coord-autoclosed")).not.toBeNull();
-        expect(rendered.root.querySelector(".coord-idle")).toBeNull();
-      });
-      expect(rendered.root.querySelector(".coord-autoclosed")?.textContent).toBe("AUTO-CLOSED");
-      expect(rendered.root.textContent).not.toContain("90m");
+        // Auto-closed → the gray pill renders and the minutes counter is gated off.
+        await waitFor(() => {
+          expect(rendered.root.querySelector(".coord-autoclosed")).not.toBeNull();
+          expect(rendered.root.querySelector(".coord-idle")).toBeNull();
+        });
+        expect(rendered.root.querySelector(".coord-autoclosed")?.textContent).toBe("AUTO-CLOSED");
+        expect(rendered.root.textContent).not.toContain("90m");
 
-      // Reopen (clear the marker, as the auto-close event does) → the pill
-      // disappears and the red 90m counter returns from the same anchor.
-      // The clear lands in the volatile store; the pill memo must react
-      // WITHOUT the row being re-created (row identity is stable now).
-      replicaVolatileStore.setAutoClosedAt(coordPath, null);
-      await waitFor(() => {
-        expect(rendered.root.querySelector(".coord-autoclosed")).toBeNull();
-        const counter = rendered.root.querySelector(".coord-idle");
-        expect(counter).not.toBeNull();
-        expect(counter?.classList.contains("red")).toBe(true);
-        expect(counter?.textContent).toBe("90m");
-      });
-    } finally {
-      rendered.cleanup();
+        // Reopen (clear the marker, as the auto-close event does) → the pill
+        // disappears and the red 90m counter returns from the same anchor.
+        // The clear lands in the volatile store; the pill memo must react
+        // WITHOUT the row being re-created (row identity is stable now).
+        replicaVolatileStore.setAutoClosedAt(coordPath, null);
+        await waitFor(() => {
+          expect(rendered.root.querySelector(".coord-autoclosed")).toBeNull();
+          const counter = rendered.root.querySelector(".coord-idle");
+          expect(counter).not.toBeNull();
+          expect(counter?.classList.contains("red")).toBe(true);
+          expect(counter?.textContent).toBe("90m");
+        });
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("#589: hides the AUTO-CLOSED pill once the coordinator has a live session, restoring the counter — even with a stale autoClosedAt", async () => {
     const fake = new FakeTransport();
@@ -175,25 +178,28 @@ describe("ProjectPanel coordinator idle badge (XOR gate + conditional tooltip)",
     }
   });
 
-  it("appends the auto-close clause to the idle tooltip when coordinatorAutoCloseEnabled is true", async () => {
-    const fake = new FakeTransport();
-    fake.resolve("new_project", { path: projectPath, registered: true, created: false });
-    fake.resolve("get_settings", baseSettings({ coordinatorAutoCloseEnabled: true }));
-    fake.resolve("discover_project", coordDiscovery({ lastUserMessageAt: isoMinutesAgo(90) }));
+  it(
+    "appends the auto-close clause to the idle tooltip when coordinatorAutoCloseEnabled is true",
+    async () => {
+      const fake = new FakeTransport();
+      fake.resolve("new_project", { path: projectPath, registered: true, created: false });
+      fake.resolve("get_settings", baseSettings({ coordinatorAutoCloseEnabled: true }));
+      fake.resolve("discover_project", coordDiscovery({ lastUserMessageAt: isoMinutesAgo(90) }));
 
-    const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
-    try {
-      await settingsStore.load();
-      await projectStore.createAndLoad(projectPath);
-      await waitFor(() => expect(rendered.root.querySelector(".coord-idle")).not.toBeNull());
+      const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
+      try {
+        await settingsStore.load();
+        await projectStore.createAndLoad(projectPath);
+        await waitFor(() => expect(rendered.root.querySelector(".coord-idle")).not.toBeNull());
 
-      const title = rendered.root.querySelector(".coord-idle")?.getAttribute("title") ?? "";
-      expect(title).toContain(IDLE_TOOLTIP_BASE);
-      expect(title).toContain(IDLE_TOOLTIP_AUTOCLOSE);
-    } finally {
-      rendered.cleanup();
+        const title = rendered.root.querySelector(".coord-idle")?.getAttribute("title") ?? "";
+        expect(title).toContain(IDLE_TOOLTIP_BASE);
+        expect(title).toContain(IDLE_TOOLTIP_AUTOCLOSE);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("omits the auto-close clause from the idle tooltip when coordinatorAutoCloseEnabled is false (badge still shown)", async () => {
     const fake = new FakeTransport();
