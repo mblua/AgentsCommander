@@ -172,8 +172,11 @@ function otherWorkgroupSession(workgroupTask: string | null) {
 function taskSnapshot(task = OLD_TASK, workgroupRoot = WG_ROOT) {
   return { workgroupRoot, task, taskTitle: task.match(/title: ([^\n]+)/)?.[1] ?? null,
     description: "Human description", status: "In progress\nIssue 2842", revision: "topic:4",
-    statusRecord: { schemaVersion: 1 as const, kind: "status" as const, topicId: "topic", sequence: 4,
-      requestId: null, baseRevision: "topic:3", recordedAt: "2026-10-06", author: null, status: "In progress\nIssue 2842" }, tailIncomplete: false };
+    statusRecord: { schemaVersion: 1 as const, kind: "status" as const,
+      topicId: "topic", sequence: 4,
+      requestId: null, baseRevision: "topic:3", recordedAt: "2026-10-06", author: null,
+      status: "In progress\nIssue 2842" },
+    tailIncomplete: false };
 }
 
 function setupTransport(fake: FakeTransport, listSessions: () => unknown): void {
@@ -276,7 +279,9 @@ describe("TASK header write ordering", () => {
       expect(headerTitle(view.root)).toBeNull();
       const rebound = target === "same session" ? wgSession(OLD_TASK) :
         other ? otherWorkgroupSession(OTHER_WG_TASK) : siblingSession(OLD_TASK);
-      const authoritative = other ? taskSnapshot(OTHER_WG_TASK, "C:/Project/.ac/wg-2-other-team") : taskSnapshot(NEW_TASK);
+      const authoritative = other
+        ? taskSnapshot(OTHER_WG_TASK, "C:/Project/.ac/wg-2-other-team")
+        : taskSnapshot(NEW_TASK);
       fake.resolve("task_get_snapshot", authoritative);
       if (order === "list first") { staleList.resolve([rebound]); await flush(12); }
       save.resolve({ workgroupRoot: WG_ROOT, task: "not authoritative" });
@@ -289,7 +294,8 @@ describe("TASK header write ordering", () => {
     } finally { view.cleanup(); }
   });
 
-  it("refreshes a saved title without events, then accepts an external snapshot on reconnect", async () => {
+  it("refreshes a saved title without events, then accepts an external snapshot on reconnect",
+    async () => {
     const fake = new FakeTransport(); setupTransport(fake, () => [wgSession(OLD_TASK)]);
     fake.resolve("task_get_title", "Old title");
     fake.onInvoke("task_set_title", () => {
@@ -313,7 +319,8 @@ describe("P4 snapshot ownership and reconciliation", () => {
   beforeEach(() => { cleanupDom = installBrowserDomStubs(); resetUiStoresForTests(); });
   afterEach(() => { cleanupDom(); resetUiStoresForTests(); vi.useRealTimers(); });
 
-  it("attaches independently of a slow snapshot and rejects an older read after invalidation", async () => {
+  it("attaches independently of a slow snapshot and rejects an older read after invalidation",
+    async () => {
     const fake = new FakeTransport(); setupTransport(fake, () => [wgSession(OLD_TASK)]);
     const old = deferred<ReturnType<typeof taskSnapshot>>();
     fake.onInvoke("task_get_snapshot", () => old.promise);
@@ -321,7 +328,8 @@ describe("P4 snapshot ownership and reconciliation", () => {
     try {
       await waitFor(() => expect(terminalStore.bindingState).toBe("bound"));
       expect(view.root.textContent).toContain("Loading task…");
-      await waitFor(() => expect(fake.calls.some(c => c.cmd === "activate_terminal_output")).toBe(true));
+      await waitFor(() =>
+        expect(fake.calls.some(c => c.cmd === "activate_terminal_output")).toBe(true));
       expect(fake.callsFor("task_get_snapshot")).toHaveLength(1);
       fake.resolve("task_get_snapshot", taskSnapshot(NEW_TASK));
       terminalStore.invalidateTask(WG_ROOT); await flush(12);
@@ -332,7 +340,11 @@ describe("P4 snapshot ownership and reconciliation", () => {
     } finally { view.cleanup(); }
   });
 
-  it.each(["C:/PROJECT/.ac/wg-1-dev-team", String.fromCharCode(92).repeat(2) + "?" + String.fromCharCode(92) + "C:/Project/.ac/wg-1-dev-team"])("accepts compatible normalized root %s", async workgroupRoot => {
+  it.each([
+    "C:/PROJECT/.ac/wg-1-dev-team",
+    String.fromCharCode(92).repeat(2) + "?" + String.fromCharCode(92)
+      + "C:/Project/.ac/wg-1-dev-team"
+  ])("accepts compatible normalized root %s", async workgroupRoot => {
     const fake = new FakeTransport(); setupTransport(fake, () => [wgSession(OLD_TASK)]);
     fake.resolve("task_get_snapshot", taskSnapshot(NEW_TASK, workgroupRoot));
     const view = renderWithFakeTransport(() => <TerminalApp embedded />, fake);
@@ -340,7 +352,8 @@ describe("P4 snapshot ownership and reconciliation", () => {
     finally { view.cleanup(); }
   });
 
-  it("rejects component-prefix mismatches and treats invalid snapshot reads as errors", async () => {
+  it("rejects component-prefix mismatches and treats invalid snapshot reads as errors",
+    async () => {
     const fake = new FakeTransport(); setupTransport(fake, () => [wgSession(OLD_TASK)]);
     fake.resolve("task_get_snapshot", taskSnapshot(NEW_TASK, WG_ROOT + "-other"));
     const view = renderWithFakeTransport(() => <TerminalApp embedded />, fake);
@@ -350,17 +363,23 @@ describe("P4 snapshot ownership and reconciliation", () => {
     } finally { view.cleanup(); }
   });
 
-  it.each([false, true])("keeps committed Clean disabled through repeated read failure (committed error=%s)", async committedError => {
+  it.each([false, true])(
+    "keeps committed Clean disabled through repeated read failure (committed error=%s)",
+    async committedError => {
     const fake = new FakeTransport(); setupTransport(fake, () => [wgSession(OLD_TASK)]);
     fake.onInvoke("task_clean", () => {
       fake.onInvoke("task_get_snapshot", () => { throw new Error("read failed"); });
-      if (committedError) throw { code: "MutationCommitted", message: "task mutation already committed; do not repeat Clean" };
+      if (committedError)
+        throw { code: "MutationCommitted",
+          message: "task mutation already committed; do not repeat Clean" };
       return { workgroupRoot: WG_ROOT, task: "not authoritative" };
     });
     const view = renderWithFakeTransport(() => <TerminalApp embedded />, fake);
     try {
       await waitFor(() => expect(headerTitle(view.root)).toBe("Old title"));
-      const clean = view.root.querySelector<HTMLButtonElement>('button[title="Clean TASK (reset for new topic)"]')!;
+      const clean =
+        view.root.querySelector<HTMLButtonElement>(
+          'button[title="Clean TASK (reset for new topic)"]')!;
       click(clean); await flush();
       const confirm = document.querySelector<HTMLButtonElement>(".quit-confirm-btn-quit")!;
       click(confirm); await flush(16);
@@ -369,13 +388,15 @@ describe("P4 snapshot ownership and reconciliation", () => {
       terminalStore.invalidateTask(WG_ROOT); await flush(16);
       expect(clean.disabled).toBe(true);
       expect(fake.calls.filter(c => c.cmd === "task_clean")).toHaveLength(1);
-      fake.resolve("task_get_snapshot", { ...taskSnapshot(NEW_TASK), status: null, revision: "new-topic:0", statusRecord: null });
+      fake.resolve("task_get_snapshot",
+        { ...taskSnapshot(NEW_TASK), status: null, revision: "new-topic:0", statusRecord: null });
       terminalStore.invalidateTask(WG_ROOT); await flush(16);
       expect(clean.disabled).toBe(false); expect(headerTitle(view.root)).toBe("New title");
     } finally { view.cleanup(); }
   });
 
-  it("pre-Clean and event-before-completion reads cannot replace the post-completion read", async () => {
+  it("pre-Clean and event-before-completion reads cannot replace the post-completion read",
+    async () => {
     const fake = new FakeTransport(); setupTransport(fake, () => [wgSession(OLD_TASK)]);
     const pre = deferred<ReturnType<typeof taskSnapshot>>();
     const mutation = deferred<unknown>();
@@ -385,10 +406,13 @@ describe("P4 snapshot ownership and reconciliation", () => {
       await waitFor(() => expect(headerTitle(view.root)).toBe("Old title"));
       fake.onInvoke("task_get_snapshot", () => pre.promise);
       terminalStore.invalidateTask(WG_ROOT); await flush();
-      click(view.root.querySelector<HTMLButtonElement>('button[title="Clean TASK (reset for new topic)"]')!);
-      await flush(); click(document.querySelector<HTMLButtonElement>(".quit-confirm-btn-quit")!); await flush();
+      click(view.root.querySelector<HTMLButtonElement>(
+        'button[title="Clean TASK (reset for new topic)"]')!);
+      await flush();
+      click(document.querySelector<HTMLButtonElement>(".quit-confirm-btn-quit")!); await flush();
       terminalStore.invalidateTask(WG_ROOT); await flush();
-      fake.resolve("task_get_snapshot", { ...taskSnapshot(NEW_TASK), status: null, revision: "clean:0" });
+      fake.resolve("task_get_snapshot",
+        { ...taskSnapshot(NEW_TASK), status: null, revision: "clean:0" });
       const before = fake.calls.filter(c => c.cmd === "task_get_snapshot").length;
       mutation.resolve({ workgroupRoot: WG_ROOT, task: "wrong" }); await flush(16);
       expect(fake.calls.filter(c => c.cmd === "task_get_snapshot").length).toBeGreaterThan(before);
@@ -398,10 +422,14 @@ describe("P4 snapshot ownership and reconciliation", () => {
     } finally { view.cleanup(); }
   });
 
-  it("title mutation preserves authoritative status/topic/revision and never invokes Clean", async () => {
+  it("title mutation preserves authoritative status/topic/revision and never invokes Clean",
+    async () => {
     const fake = new FakeTransport(); setupTransport(fake, () => [wgSession(OLD_TASK)]);
     fake.resolve("task_get_title", "Old title");
-    fake.onInvoke("task_set_title", () => { fake.resolve("task_get_snapshot", taskSnapshot(NEW_TASK)); return { workgroupRoot: WG_ROOT, task: "wrong" }; });
+    fake.onInvoke("task_set_title", () => {
+      fake.resolve("task_get_snapshot", taskSnapshot(NEW_TASK));
+      return { workgroupRoot: WG_ROOT, task: "wrong" };
+    });
     const view = renderWithFakeTransport(() => <TerminalApp embedded />, fake);
     try {
       await waitFor(() => expect(headerTitle(view.root)).toBe("Old title"));
@@ -410,16 +438,20 @@ describe("P4 snapshot ownership and reconciliation", () => {
       expect(terminalStore.activeTaskSnapshot?.statusRecord?.topicId).toBe("topic");
       expect(terminalStore.activeTaskSnapshot?.revision).toBe("topic:4");
       expect(terminalStore.activeTaskSnapshot?.status).toBe(taskSnapshot().status);
-      expect(fake.calls.filter(c => c.cmd === "task_set_title")[0].args).toEqual({ sessionId: SESSION_A, title: "New title" });
-      expect(fake.calls.filter(c => c.cmd === "task_clean" || c.cmd === "task_clean_at")).toHaveLength(0);
+      expect(fake.calls.filter(c => c.cmd === "task_set_title")[0].args)
+        .toEqual({ sessionId: SESSION_A, title: "New title" });
+      expect(fake.calls.filter(c => c.cmd === "task_clean" || c.cmd === "task_clean_at"))
+        .toHaveLength(0);
     } finally { view.cleanup(); }
   });
 
-  it("locked reconnect rehydrates its ID, drops old generation reads and removes its listener", async () => {
+  it("locked reconnect rehydrates its ID, drops old generation reads and removes its listener",
+    async () => {
     const fake = new FakeTransport(); setupTransport(fake, () => [wgSession(OLD_TASK)]);
     const old = deferred<ReturnType<typeof taskSnapshot>>();
     fake.onInvoke("task_get_snapshot", () => old.promise);
-    const view = renderWithFakeTransport(() => <TerminalApp embedded lockedSessionId={SESSION_A} />, fake);
+    const view = renderWithFakeTransport(() =>
+      <TerminalApp embedded lockedSessionId={SESSION_A} />, fake);
     try {
       await waitFor(() => expect(terminalStore.bindingState).toBe("bound"));
       fake.resolve("task_get_snapshot", taskSnapshot(NEW_TASK));
@@ -431,7 +463,8 @@ describe("P4 snapshot ownership and reconciliation", () => {
       expect(headerTitle(view.root)).toBe("New title");
       const count = fake.calls.filter(c => c.cmd === "task_get_snapshot").length;
 
-      view.cleanup(); fake.setConnectionState({ state: "connected", generation: 3 }); await flush(16);
+      view.cleanup();
+      fake.setConnectionState({ state: "connected", generation: 3 }); await flush(16);
       expect(fake.calls.filter(c => c.cmd === "task_get_snapshot")).toHaveLength(count);
     } finally { view.cleanup(); }
   });
@@ -440,29 +473,40 @@ describe("P4 snapshot ownership and reconciliation", () => {
     const pending = deferred<ReturnType<typeof taskSnapshot>>();
     const view = renderWithFakeTransport(() => <TerminalApp embedded />, fake);
     try {
-      await waitFor(() => expect(fake.listens.some(l => l.event === "workgroup_task_updated")).toBe(true));
+      await waitFor(() =>
+        expect(fake.listens.some(l => l.event === "workgroup_task_updated")).toBe(true));
       await waitFor(() => expect(headerTitle(view.root)).toBe("Old title"));
       fake.onInvoke("task_get_snapshot", () => pending.promise);
       const count = () => fake.callsFor("task_get_snapshot").length;
       const before = count();
-      fake.emitFromBackend("workgroup_task_updated", { source: "manual", workgroupRoot: WG_ROOT + "-other", task: "wrong", taskTitle: "wrong" });
-      fake.emitFromBackend("workgroup_task_updated", { source: "poll", workgroupRoot: WG_ROOT, sessionIds: [SESSION_B], task: "wrong", taskTitle: "wrong" });
+      fake.emitFromBackend("workgroup_task_updated",
+        { source: "manual", workgroupRoot: WG_ROOT + "-other", task: "wrong", taskTitle: "wrong" });
+      fake.emitFromBackend("workgroup_task_updated",
+        { source: "poll", workgroupRoot: WG_ROOT, sessionIds: [SESSION_B],
+          task: "wrong", taskTitle: "wrong" });
       await flush(); expect(count()).toBe(before);
-      fake.emitFromBackend("workgroup_task_updated", { source: "manual", workgroupRoot: "C:/PROJECT/.ac/wg-1-dev-team", task: "wrong", taskTitle: "wrong" });
+      fake.emitFromBackend("workgroup_task_updated",
+        { source: "manual", workgroupRoot: "C:/PROJECT/.ac/wg-1-dev-team",
+          task: "wrong", taskTitle: "wrong" });
       await flush(); expect(count()).toBeGreaterThan(before);
       expect(headerTitle(view.root)).toBe("Old title");
       expect(view.root.textContent).toContain("Refreshing task…");
       expect(document.querySelector('[role="tooltip"]')).toBeNull();
-      fake.emitFromBackend("workgroup_task_updated", { source: "poll", workgroupRoot: WG_ROOT, sessionIds: [SESSION_A], task: "older payload", taskTitle: "older" });
+      fake.emitFromBackend("workgroup_task_updated",
+        { source: "poll", workgroupRoot: WG_ROOT, sessionIds: [SESSION_A],
+          task: "older payload", taskTitle: "older" });
       await flush();
-      pending.resolve({ ...taskSnapshot(NEW_TASK), revision: "new-topic:1", statusRecord: { ...taskSnapshot().statusRecord, topicId: "new-topic", sequence: 1 } });
+      pending.resolve({ ...taskSnapshot(NEW_TASK),
+        revision: "new-topic:1",
+        statusRecord: { ...taskSnapshot().statusRecord, topicId: "new-topic", sequence: 1 } });
       await flush(16);
       expect(headerTitle(view.root)).toBe("New title");
       expect(terminalStore.activeTaskSnapshot?.revision).toBe("new-topic:1");
     } finally { view.cleanup(); }
   });
 
-  it("Failed Clean object with committed text keeps the guard off when rereading fails", async () => {
+  it("Failed Clean object with committed text keeps the guard off when rereading fails",
+    async () => {
     const fake = new FakeTransport(); setupTransport(fake, () => [wgSession(OLD_TASK)]);
     fake.onInvoke("task_clean", () => {
       fake.onInvoke("task_get_snapshot", () => { throw new Error("read failed"); });
@@ -471,11 +515,14 @@ describe("P4 snapshot ownership and reconciliation", () => {
     const view = renderWithFakeTransport(() => <TerminalApp embedded />, fake);
     try {
       await waitFor(() => expect(headerTitle(view.root)).toBe("Old title"));
-      const clean = view.root.querySelector<HTMLButtonElement>('button[title="Clean TASK (reset for new topic)"]')!;
+      const clean =
+        view.root.querySelector<HTMLButtonElement>(
+          'button[title="Clean TASK (reset for new topic)"]')!;
       click(clean); await flush();
       click(document.querySelector<HTMLButtonElement>(".quit-confirm-btn-quit")!); await flush(16);
       expect(view.root.textContent).toContain("task mutation already committed; permission denied");
-      expect(view.root.textContent).not.toContain("Clean was saved, but the updated task could not be read");
+      expect(view.root.textContent)
+        .not.toContain("Clean was saved, but the updated task could not be read");
       expect(terminalStore.cleanPending).toBe(false);
       expect(clean.disabled).toBe(false);
       expect(fake.callsFor("task_clean")).toHaveLength(1);
@@ -489,8 +536,10 @@ describe("P4 snapshot ownership and reconciliation", () => {
     try {
       await waitFor(() => expect(headerTitle(view.root)).toBe("Old title"));
       const before = fake.callsFor("task_get_snapshot").length;
-      click(view.root.querySelector<HTMLButtonElement>('button[title="Clean TASK (reset for new topic)"]')!);
-      await flush(); click(document.querySelector<HTMLButtonElement>(".quit-confirm-btn-quit")!); await flush(16);
+      click(view.root.querySelector<HTMLButtonElement>(
+        'button[title="Clean TASK (reset for new topic)"]')!);
+      await flush();
+      click(document.querySelector<HTMLButtonElement>(".quit-confirm-btn-quit")!); await flush(16);
       expect(view.root.textContent).toContain("permission denied");
       expect(view.root.textContent).not.toContain("Clean was saved");
       expect(terminalStore.cleanPending).toBe(false);
@@ -501,20 +550,23 @@ describe("P4 snapshot ownership and reconciliation", () => {
   });
 
   it("does not read for empty cwd and drops responses after disposal", async () => {
-    const fake = new FakeTransport(); setupTransport(fake, () => [session({ id: SESSION_A, workingDirectory: "" })]);
+    const fake = new FakeTransport();
+    setupTransport(fake, () => [session({ id: SESSION_A, workingDirectory: "" })]);
     const view = renderWithFakeTransport(() => <TerminalApp embedded />, fake);
     await waitFor(() => expect(terminalStore.bindingState).toBe("bound"));
     expect(fake.callsFor("task_get_snapshot")).toHaveLength(0);
     view.cleanup(); resetUiStoresForTests();
     setupTransport(fake, () => [wgSession(OLD_TASK)]);
-    const pending = deferred<ReturnType<typeof taskSnapshot>>(); fake.onInvoke("task_get_snapshot", () => pending.promise);
+    const pending = deferred<ReturnType<typeof taskSnapshot>>();
+    fake.onInvoke("task_get_snapshot", () => pending.promise);
     const second = renderWithFakeTransport(() => <TerminalApp embedded />, fake);
     await waitFor(() => expect(fake.callsFor("task_get_snapshot").length).toBeGreaterThan(0));
     second.cleanup(); pending.resolve(taskSnapshot(NEW_TASK)); await flush(16);
     expect(terminalStore.activeTaskSnapshot).toBeNull();
   });
 
-  it.each(["title", "Clean"])("B1 completion of %s in A cannot fail a pending snapshot in B", async kind => {
+  it.each(["title", "Clean"])("B1 completion of %s in A cannot fail a pending snapshot in B",
+    async kind => {
     const fake = new FakeTransport(); setupTransport(fake, () => [wgSession(OLD_TASK)]);
     const mutation = deferred<unknown>();
     const readB = deferred<ReturnType<typeof taskSnapshot>>();
@@ -525,8 +577,10 @@ describe("P4 snapshot ownership and reconciliation", () => {
       await waitFor(() => expect(headerTitle(view.root)).toBe("Old title"));
       if (kind === "title") await startSave(view.root, "New title");
       else {
-        click(view.root.querySelector<HTMLButtonElement>('button[title="Clean TASK (reset for new topic)"]')!);
-        await flush(); click(document.querySelector<HTMLButtonElement>(".quit-confirm-btn-quit")!); await flush();
+        click(view.root.querySelector<HTMLButtonElement>(
+          'button[title="Clean TASK (reset for new topic)"]')!);
+        await flush();
+        click(document.querySelector<HTMLButtonElement>(".quit-confirm-btn-quit")!); await flush();
       }
       fake.resolve("list_sessions", [otherWorkgroupSession(OTHER_WG_TASK)]);
       fake.resolve("get_active_session", liveSelection(SESSION_B, 2));
@@ -544,22 +598,31 @@ describe("P4 snapshot ownership and reconciliation", () => {
   it("B2 successful Clean waits neutrally, reports only a real read failure, and clears on authoritative recovery", async () => {
     const fake = new FakeTransport(); setupTransport(fake, () => [wgSession(OLD_TASK)]);
     const pending = deferred<ReturnType<typeof taskSnapshot>>();
-    fake.onInvoke("task_clean", () => { fake.onInvoke("task_get_snapshot", () => pending.promise); return { workgroupRoot: WG_ROOT, task: "not authoritative" }; });
+    fake.onInvoke("task_clean", () => {
+      fake.onInvoke("task_get_snapshot", () => pending.promise);
+      return { workgroupRoot: WG_ROOT, task: "not authoritative" };
+    });
     const view = renderWithFakeTransport(() => <TerminalApp embedded />, fake);
     try {
       await waitFor(() => expect(headerTitle(view.root)).toBe("Old title"));
-      const clean = view.root.querySelector<HTMLButtonElement>('button[title="Clean TASK (reset for new topic)"]')!;
-      click(clean); await flush(); click(document.querySelector<HTMLButtonElement>(".quit-confirm-btn-quit")!); await flush(16);
+      const clean =
+        view.root.querySelector<HTMLButtonElement>(
+          'button[title="Clean TASK (reset for new topic)"]')!;
+      click(clean); await flush();
+      click(document.querySelector<HTMLButtonElement>(".quit-confirm-btn-quit")!); await flush(16);
       expect(clean.disabled).toBe(true);
       expect(headerTitle(view.root)).toBeNull();
       expect(view.root.textContent).toContain("Loading task…");
       expect(view.root.textContent).not.toContain("could not be read");
       expect(view.root.querySelector(".workgroup-task-loading")?.textContent).toBe("Loading task…");
-      fake.reject("task_get_snapshot", "read failed"); terminalStore.invalidateTask(WG_ROOT); await flush(16);
-      expect(view.root.textContent).toContain("Clean was saved, but the updated task could not be read.");
+      fake.reject("task_get_snapshot", "read failed");
+      terminalStore.invalidateTask(WG_ROOT); await flush(16);
+      expect(view.root.textContent)
+        .toContain("Clean was saved, but the updated task could not be read.");
       pending.resolve(taskSnapshot()); await flush(12);
       expect(clean.disabled).toBe(true);
-      fake.resolve("task_get_snapshot", { ...taskSnapshot(NEW_TASK), status: null, revision: "clean:0", statusRecord: null });
+      fake.resolve("task_get_snapshot",
+        { ...taskSnapshot(NEW_TASK), status: null, revision: "clean:0", statusRecord: null });
       terminalStore.invalidateTask(WG_ROOT); await flush(16);
       expect(clean.disabled).toBe(false); expect(headerTitle(view.root)).toBe("New title");
     } finally { view.cleanup(); }
