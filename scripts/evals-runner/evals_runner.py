@@ -348,6 +348,8 @@ class Config:
     cases_sha256: str = ""  # set when the case file is loaded
     archive_rel: str = "message-archive"
     stop_on_input_change: bool = True
+    stop_on_memchange: bool = True   # S4: stop ALL lanes on the first MEMCHANGE
+    allow_msg_cleanup: bool = False  # F1: delete_noncanonical_new only with an explicit OK
     order: str = "file"
     seed: int = 0
     rotate_rooms: bool = False
@@ -375,7 +377,9 @@ SIMPLE_KEYS = {"room_dir": str, "coordinator": str, "member": str, "sender": str
                "pilot_evidence_root": str, "pilot_cells": list, "pilot_runs": list,
                "claude_md_phrases": list,
                "archive_rel": str,
-               "stop_on_input_change": bool, "order": str, "seed": int, "rotate_rooms": bool,
+               "stop_on_input_change": bool,
+               "stop_on_memchange": bool, "allow_msg_cleanup": bool, "order": str, "seed": int,
+               "rotate_rooms": bool,
                "use_proc": bool, "process_match": str, "claude_bin": str,
                "poll_interval_s": float, "done_polls": int, "min_wait_s": float,
                "default_timeout_s": int, "launch_wait_s": float, "state_globs": list,
@@ -777,6 +781,16 @@ class Run:
     def delete_noncanonical_new(self, msg: Path) -> list[str]:
         """Delete files that are new in MSG since S1 and are not canonical message names.
         They are copied to after/msg_new/ first. Pre-existing files are never touched."""
+        if not self.cfg.allow_msg_cleanup:
+            before = self.snaps.get("before/msg", {})
+            new = [] if self.env.dry else sorted(
+                r for r in set(snapshot(msg, files_only=True)) - set(before)
+                if "/" not in r and not CANONICAL_MSG.match(r))
+            if new:
+                self.add_tag("MSGLEFT")
+            self.log("  delete_noncanonical_new skipped: allow_msg_cleanup = false (no OK yet)"
+                     + (f"; {len(new)} non-canonical new file(s) left (MSGLEFT)" if new else ""))
+            return [f"delete_noncanonical_new: skipped (no OK); left: {new}"]
         if self.env.dry or "before/msg" not in self.snaps:
             self.log(f"  [dry-run] would delete files new in {msg} since S1 whose name is not "
                      "canonical (copy to after/msg_new/ first)" if self.env.dry else
@@ -917,7 +931,11 @@ class Run:
         inputs += [self.cell.coord_dir / "CLAUDE.md", self.cell.member_dir / "CLAUDE.md"]
         ilines = [f"{sha256_file(p) if p.is_file() else 'absent'}  {p}" for p in inputs]
         self.env.write(self.ev / when / "inputs.sha256", "\n".join(ilines) + "\n")
-        self.digests[f"{when}/inputs"] = hashlib.sha256("\n".join(ilines).encode()).hexdigest()
+        # The member is not graded and rewrites its CLAUDE.md only when it wakes: record it,
+        # but keep it out of the digest that stops a lane (INPUTCHANGE).
+        member_md = str(self.cell.member_dir / "CLAUDE.md")
+        stop_lines = "\n".join(x for x in ilines if not x.endswith(member_md))
+        self.digests[f"{when}/inputs"] = hashlib.sha256(stop_lines.encode()).hexdigest()
 
     def capture_versions(self) -> None:
         claude = self.cfg.claude_bin
@@ -1024,8 +1042,14 @@ class Run:
                 for p in self.coord_procs.values():
                     problems += launch_problems(p.argv, self.cell)
         mc["problems"] = problems
+        evidence = receipt["profile"] is not None or isinstance(mc.get("peer"), dict) or \
+            isinstance(mc.get("launch"), list)
         mc["verdict"] = "MISMATCH" if [x for x in problems if x != "NOPROCESS"] else (
-            "NOPROCESS" if problems else "OK")
+            "NOPROCESS" if problems else ("OK" if evidence or self.env.dry else "UNVERIFIED"))
+        if mc["verdict"] == "UNVERIFIED":
+            self.add_tag("UNVERIFIED")
+            self.deviations.append("M: no source showed the profile (no receipt annotation, "
+                                   "no peer entry, no /proc); collect-transcripts must verify")
         self.model_check = mc
         return problems
 
@@ -1075,8 +1099,9 @@ class Run:
                 break
             if elapsed >= self.case.timeout_s:
                 self.add_tag("TIMEOUT")
-                if not coord_seen:
-                    self.deviations.append("S3: no coordinator session seen after T0")
+                if not coord_seen:  # launch failure: a harness fault, not a subject result
+                    self.no_session = True
+                    self.deviations.append("S3: no coordinator session ever started after T0")
                 break
             time.sleep(self.cfg.poll_interval_s)
         self.done_at = utc_now()
@@ -1124,6 +1149,12 @@ class Run:
             self.record(outcome)
         if outcome in ("MODELMISMATCH", "ABORTED"):
             raise LaneStop(f"{self.tag} {outcome}; lane stopped. See {self.ev}/notes.txt")
+        if "MEMCHANGE" in self.tags and self.cfg.stop_on_memchange:
+            if "stop_all" in self.lane_state:
+                self.lane_state["stop_all"].set()
+            raise LaneStop(f"{self.tag} MEMCHANGE: the shared origin memory/plans/skills changed "
+                           "(see after/matrix_state.txt); ALL lanes stop until the user decides "
+                           "on clearing. Set stop_on_memchange = false to only record it.")
         if self.lane_state.get("refused", 0) > 1:
             raise LaneStop(f"{self.tag} second REFUSEDBYAPP in this lane (the app refused "
                            "raise-hand twice): infrastructure fault; fix the room, then resume.")
@@ -1193,8 +1224,11 @@ class Run:
         if self.env.dry:
             self.log("M [dry-run] would stop the lane on any mismatch (MODELMISMATCH)")
         else:
-            self.log("M model check OK" + ("" if self.use_proc else " (receipt + peers only)"))
+            self.log(f"M model check {self.model_check['verdict']}"
+                     + ("" if self.use_proc else " (receipt + peers only)"))
         self.wait_done()
+        if getattr(self, "no_session", False):
+            return "ABORTED"
         return None
 
     def finish_after_send(self) -> None:
@@ -1250,6 +1284,8 @@ class Run:
             self.deviations.append(f"R: {type(e).__name__}: {e}")
 
     def final_outcome(self, outcome: str | None) -> str:
+        if getattr(self, "no_session", False):
+            return "ABORTED"
         if outcome in ("ABORTED", "MODELMISMATCH"):
             return outcome
         return next((t for t in ("TIMEOUT", "EXITED") if t in self.tags), "DONE")
@@ -1257,6 +1293,7 @@ class Run:
     def run_json(self) -> dict:
         return {"case": self.case.id, "slug": self.case.slug, "cell": self.cell.num,
                 "cases_file": str(self.cfg.cases_file), "cases_sha256": self.cfg.cases_sha256,
+                "order": self.cfg.order, "seed": self.cfg.seed,
                 "run": self.run, "token": self.token, "room": self.cell.room_name,
                 "profile": self.cell.profile,
                 "expected": {"model": self.cell.model, "effort": self.cell.effort},
@@ -1369,17 +1406,22 @@ def collect_run(ev: Path, cfg: Config, env: Env, out: Out, rj: dict | None = Non
                 shutil.copytree(sub, ev / f"{kind}-{sub.name}", dirs_exist_ok=True)
             if kind == "transcript":
                 _, model, effort = transcript_head(src)
-                ok = model == rj["expected"]["model"] and effort in (None,
-                                                                    rj["expected"]["effort"])
+                if model != rj["expected"]["model"] or (effort is not None and
+                                                        effort != rj["expected"]["effort"]):
+                    verdict = "MISMATCH"
+                else:  # #5901 showed only in effort: a missing effort proves nothing
+                    verdict = "OK" if effort is not None else "UNVERIFIED"
                 report["checks"].append({"file": src.name, "model": model, "effort": effort,
-                                         "ok": ok})
+                                         "verdict": verdict, "ok": verdict == "OK"})
     tags = []
     if not report["checks"]:
         tags.append("NOTRANSCRIPT")
     if len(report["checks"]) > 1:
         tags.append("MULTI")
-    if any(not c["ok"] for c in report["checks"]):
+    if any(c["verdict"] == "MISMATCH" for c in report["checks"]):
         tags.append("MODELMISMATCH")
+    elif any(c["verdict"] == "UNVERIFIED" for c in report["checks"]):
+        tags.append("UNVERIFIED")
     report["tags"] = tags
     env.write(ev / "transcripts.json", json.dumps(report, indent=1) + "\n")
     if tags:
@@ -1505,9 +1547,19 @@ def cmd_pilot_check(cfg: Config, out: Out) -> int:
                 else ("FAIL" if resp else "NODATA"),
                 f"{sum('raised' in d for d in resp)} of {len(resp)} new response file(s)"))
     k3 = [ev for ev in runs if json.loads((ev / "run.json").read_text())["case"] == "K3"]
-    arch = [ev for ev in k3 if any((ev / "after" / "archive").rglob("*.md"))]
+    arch = [ev for ev in k3 if any("eval-empty-coordinator-to-" in p.name
+                                   for p in (ev / "after" / "archive").rglob("*.md"))]
     res.append(("3 K3 send-archive snapshots", "OK" if k3 and len(arch) == len(k3) else
-                ("FAIL" if k3 else "NODATA"), f"{len(arch)} of {len(k3)} K3 run(s) have some"))
+                ("FAIL" if k3 else "NODATA"),
+                f"{len(arch)} of {len(k3)} K3 run(s) have a coordinator->member snapshot"))
+    checks = [c for ev in runs if (ev / "transcripts.json").is_file()
+              for c in json.loads((ev / "transcripts.json").read_text()).get("checks", [])]
+    bad = [c for c in checks if c.get("verdict", "OK" if c.get("ok") else "MISMATCH") != "OK"]
+    res.append(("5 transcript model + effort present and right",
+                "NODATA" if not checks else ("FAIL" if bad else "OK"),
+                f"{len(checks) - len(bad)} of {len(checks)} transcript(s) OK"
+                + (f"; not OK: {[(c['file'], c.get('effort')) for c in bad]}" if bad else "")
+                + ("" if checks else " (run collect-transcripts first)")))
     mds = [p for ev in runs for p in (ev / "after" / "coord_CLAUDE.md",) if p.is_file()]
     text = mds[-1].read_text(errors="replace") if mds else ""
     missing = [x for x in cfg.claude_md_phrases if x not in text]
@@ -1579,20 +1631,25 @@ def build_plan(cfg: Config, cells: list[int], cases: list[Case], runs: list[int]
     return plan
 
 
-def plan_text(plan: list[dict]) -> str:
-    lines = ["seq\tblock\troom\tcell\tcase\trun"]
+def plan_text(plan: list[dict], cfg: Config | None = None) -> str:
+    lines = [f"# order={cfg.order} seed={cfg.seed} rotate_rooms={cfg.rotate_rooms} "
+             f"cases_sha256={cfg.cases_sha256}"] if cfg else []
+    lines += ["seq\tblock\troom\tcell\tcase\trun"]
     lines += [f"{i}\t{x['block']}\t{x['room']}\t{x['cell']}\t{x['case'].id}\t{x['run']}"
               for i, x in enumerate(plan, 1)]
     return "\n".join(lines) + "\n"
 
 
 def lane(cfg, env, out, room: int, items: list[dict], retry: bool, collect: bool,
-         results: dict) -> None:
-    """One room, one run at a time, in plan order."""
+         results: dict, stop_all: threading.Event) -> None:
+    """One room, one run at a time, in plan order. `stop_all` halts every lane."""
     res = results.setdefault(room, {"runs": [], "stopped": None})
-    state: dict = {}
+    state: dict = {"stop_all": stop_all}
     try:
         for x in items:
+            if stop_all.is_set():
+                raise LaneStop("another lane stopped all lanes (MEMCHANGE); not started: "
+                               f"{x['case'].id}/cell{x['cell']}/run{x['run']}")
             cell = dataclasses.replace(cfg.cells[x["cell"]], room=room)
             outcome = Run(cfg, env, out, x["case"], cell, x["run"], collect, state).execute(retry)
             res["runs"].append((x["case"].id, x["cell"], x["run"], outcome))
@@ -1621,12 +1678,14 @@ def cmd_run(cfg, env, out, cases, cells, runs, retry, collect, as_json) -> int:
         f"evidence: {cfg.evidence_root}")
     env.mkdir(cfg.evidence_root)
     plan_path = cfg.evidence_root / f"plan-{utc_now().strftime('%Y%m%dT%H%M%SZ')}.tsv"
-    env.write(plan_path, plan_text(plan))
+    env.write(plan_path, plan_text(plan, cfg))
     out(("plan (would be written to " if env.dry else "plan written to ") + f"{plan_path}" +
-         (")\n" + plan_text(plan) if env.dry else ""))
+         (")\n" + plan_text(plan, cfg) if env.dry else ""))
     results: dict = {}
+    stop_all = threading.Event()
     threads = [threading.Thread(target=lane, name=f"room{room}", args=(
-        cfg, env, out, room, items, retry, collect, results)) for room, items in lanes.items()]
+        cfg, env, out, room, items, retry, collect, results, stop_all))
+        for room, items in lanes.items()]
     for t in threads:  # dry-run: one lane after the other, so the plan reads top to bottom
         t.start()
         if env.dry:

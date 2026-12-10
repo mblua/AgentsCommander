@@ -45,8 +45,15 @@ elif cmd == "send":
     body = (Path(os.environ["AGENTSCOMMANDER_ROOT"]) / "messaging" / name).read_text()
     token = re.search(r"room-summary-([0-9a-f]{8})", body).group(1)
     now = dt.datetime.now(dt.timezone.utc).isoformat()
-    save({"coord": {"status": "idle", "createdAt": now},
-          "member": {"status": "idle", "createdAt": now}})
+    if os.environ.get("FAKE_AC_NOSESSION") == "1":  # queued, but no session ever starts
+        save({})
+    else:
+        save({"coord": {"status": "idle", "createdAt": now},
+              "member": {"status": "idle", "createdAt": now}})
+    if os.environ.get("FAKE_AC_MEMWRITE") == "1":  # subject writes the shared origin memory
+        mem = room.parent / "_agent_eval-empty-coordinator" / "memory"
+        mem.mkdir(parents=True, exist_ok=True)
+        (mem / f"note-{token}.md").write_text("remember\n")
     msg = room / "messaging"
     (msg / f"room-summary-{token}.md").write_text("non-canonical\n")
     canon = "20261210-120000-room29-eval-empty-coordinator-to-room29-eval-empty-agent-hi.md"
@@ -66,7 +73,11 @@ elif cmd == "send":
     (rs / f"r-{token}.json").write_text(f'{{"action": "raise-hand", "raised": {raised}}}\n')
     prof = os.environ.get("FAKE_AC_PROFILE") or arg("--profile")
     print("Queued: m-1")
-    print(f"Delivered: m-1 (mode=wake, to={arg('--to')}) agent={arg('--agent')} profile={prof}")
+    if os.environ.get("FAKE_AC_LEGACY") == "1":  # older daemon: no annotation
+        print(f"Delivered: m-1 (mode=wake, to={arg('--to')})")
+    else:
+        print(f"Delivered: m-1 (mode=wake, to={arg('--to')}) agent={arg('--agent')} "
+              f"profile={prof}")
 elif cmd == "close-session":
     s = load()
     who = "coord" if arg("--target").endswith("coordinator") else "member"

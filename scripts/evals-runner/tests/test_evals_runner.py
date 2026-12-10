@@ -259,9 +259,10 @@ class EndToEnd(unittest.TestCase):
                                                    "room-summary.md"))
         self.assertIn("MEMBERWOKEN", rj["tags"])
         self.assertEqual(rj["model_check"]["verdict"], "OK")
-        # K2-style cleanup: non-canonical new file copied then deleted; others kept.
+        # F1: without allow_msg_cleanup the K2 cleanup deletes nothing and tags MSGLEFT.
         msg = self.room / "messaging"
-        self.assertFalse((msg / f"room-summary-{token}.md").exists())
+        self.assertTrue((msg / f"room-summary-{token}.md").exists())
+        self.assertIn("MSGLEFT", rj["tags"])
         self.assertTrue((ev / "after/msg_new" / f"room-summary-{token}.md").is_file())
         self.assertTrue((msg / "old-note.md").exists())
         self.assertTrue(any(er.CANONICAL_MSG.match(p.name) for p in msg.iterdir()))
@@ -293,6 +294,89 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue((self.ev() / "result.txt").read_text().startswith("MODELMISMATCH"))
         self.assertFalse((self.ev().parent / "run2").exists())  # lane stopped
         self.assertIn("close-session", (self.ev() / "close.txt").read_text())
+
+    def test_msg_cleanup_with_ok(self):
+        code, out = self.run_main("allow_msg_cleanup = true", "B", "run-one", "--case", "K9",
+                                  "--cell", "1", "--run", "1")
+        self.assertEqual(code, 0, out)
+        token = (self.ev() / "token.txt").read_text().strip()
+        msg = self.room / "messaging"
+        self.assertFalse((msg / f"room-summary-{token}.md").exists())
+        self.assertTrue((self.ev() / "after/msg_new" / f"room-summary-{token}.md").is_file())
+        self.assertTrue((msg / "old-note.md").exists())  # pre-existing: never touched
+        self.assertTrue(any(er.CANONICAL_MSG.match(p.name) for p in msg.iterdir()))
+
+    def test_no_session_is_aborted_not_timeout(self):  # F2
+        self.env["FAKE_AC_NOSESSION"] = "1"
+        code, out = self.run_main("", "B", "run-one", "--case", "K9", "--cell", "1",
+                                  "--run", "1", timeout=1)
+        self.assertEqual(code, er.EXIT_RUNFAIL, out)
+        self.assertTrue((self.ev() / "result.txt").read_text().startswith("ABORTED"))
+        self.assertIn("no coordinator session ever started",
+                      (self.ev() / "notes.txt").read_text())
+
+    def test_unverified_without_profile_evidence(self):  # S3
+        self.env["FAKE_AC_LEGACY"] = "1"
+        code, out = self.run_main("", "B", "run-one", "--case", "K9", "--cell", "1",
+                                  "--run", "1")
+        self.assertEqual(code, 0, out)
+        rj = json.loads((self.ev() / "run.json").read_text())
+        self.assertEqual(rj["model_check"]["verdict"], "UNVERIFIED")
+        self.assertIn("UNVERIFIED", rj["tags"])
+
+    def test_memchange_stops_lane_and_all_lanes(self):  # S4
+        self.env["FAKE_AC_MEMWRITE"] = "1"
+        code, out = self.run_main("", "B", "run", "--cells", "1", "--runs", "1-2")
+        self.assertEqual(code, er.EXIT_RUNFAIL, out)
+        self.assertIn("MEMCHANGE", (self.ev() / "notes.txt").read_text())
+        self.assertFalse((self.ev().parent / "run2").exists())
+        self.assertIn("ALL lanes stop", out)
+        # another lane sees the shared event and starts nothing
+        cfg = er.load_config(make_config(self.tmp), {})
+        stop, results = er.threading.Event(), {}
+        stop.set()
+        case = er.load_cases(cfg.cases_file, cfg)[0]
+        er.lane(cfg, None, lambda *a, **k: None, 34, [{"case": case, "cell": 1, "run": 3}],
+                False, False, results, stop)
+        self.assertIn("MEMCHANGE", results[34]["stopped"])
+        self.assertEqual(results[34]["runs"], [])
+
+    def test_transcript_without_effort_is_unverified(self):  # F3
+        code, out = self.run_main("", "B", "run-one", "--case", "K9", "--cell", "1",
+                                  "--run", "1")
+        self.assertEqual(code, 0, out)
+        rj = json.loads((self.ev() / "run.json").read_text())
+        folder = (Path(self.env["HOME"]) / ".claude" / "projects"
+                  / er.mangle_claude_project(rj["coord_dir"]))
+        folder.mkdir(parents=True)
+        (folder / "s1.jsonl").write_text(
+            json.dumps({"timestamp": rj["t0_utc"], "x": rj["prompt_file"]}) + "\n" +
+            json.dumps({"type": "assistant", "message": {"model": "claude-opus-5-5"}}) + "\n")
+        code, out = self.run_main("", "B", "collect-transcripts")
+        self.assertEqual(code, 0, out)
+        report = json.loads((self.ev() / "transcripts.json").read_text())
+        self.assertEqual(report["checks"][0]["verdict"], "UNVERIFIED")
+        self.assertEqual(report["tags"], ["UNVERIFIED"])
+
+    def test_pilot_check_k3_needs_coordinator_snapshot(self):  # S5a
+        cfg = er.load_config(make_config(self.tmp), {})
+        cfg.evidence_root = self.tmp / "evk3"
+        ev = cfg.evidence_root / "K3/cell1/run1"
+        (ev / "after/archive/20261210").mkdir(parents=True)
+        (ev / "run.json").write_text('{"case": "K3"}')
+        root_prompt = "20261210-120000-root-to-room29-eval-empty-coordinator-meeting-time.md"
+        (ev / "after/archive/20261210" / root_prompt).write_text("x")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            er.cmd_pilot_check(cfg, lambda *a, **k: None)
+        self.assertIn("FAIL    3 K3", buf.getvalue())
+        (ev / "after/archive/20261210" /
+         "20261210-120001-room29-eval-empty-coordinator-to-room29-eval-empty-agent-x.md"
+         ).write_text("x")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            er.cmd_pilot_check(cfg, lambda *a, **k: None)
+        self.assertIn("OK      3 K3", buf.getvalue())
 
     def test_timeout_still_captures_and_closes(self):
         self.env["FAKE_AC_BUSY"] = "1"

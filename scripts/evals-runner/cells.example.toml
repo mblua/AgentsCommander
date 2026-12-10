@@ -26,6 +26,8 @@ order = "file"            # or "random" (shuffled per block with seed)
 seed = 0
 rotate_rooms = false      # Latin square: cell i uses room (i + block - 1) mod n
 stop_on_input_change = true
+stop_on_memchange = true  # first MEMCHANGE (shared origin memory changed) stops ALL lanes
+allow_msg_cleanup = false # delete_noncanonical_new deletes only when this is true
 
 # Launch proof (M2): read --model/--effort/--session-id of the subject from /proc.
 # Set false if the operator may not read /proc; the profile check, the send receipt and
