@@ -1,0 +1,47 @@
+# evals-runner config (example). Copy it outside the repo, fill in real paths, and pass it with
+# --config or EVALS_RUNNER_CONFIG. Cell facts live here, never in code.
+
+project = "/path/to/MyProject"             # folder that holds .ac/
+project_name = "MyProject"                 # first part of the FQNs
+agent_id = "agent_0000000000000_1"         # coding agent id ("Claude Code")
+evidence_root = "/path/to/MyProject/.ac/room-1-evals/room-shared/evals"   # must be git-ignored
+cases_file = "/path/to/MyProject/.ac/project-shared/evals/cases-v1.md"
+
+room_dir = "room-{N}-eval-empty"           # under <project>/.ac/
+coordinator = "eval-empty-coordinator"     # the subject
+member = "eval-empty-agent"
+sender = "root"                            # prompt file name: <UTC>-root-to-room<N>-...
+outbox_rel = ".agentscommander/outbox"     # subject outbox, relative to its replica dir
+
+# Launch proof (M2): read --model/--effort/--session-id of the subject from /proc.
+# Set false if the operator may not read /proc; the profile check, the send receipt and
+# list-peers-lean still run, and collect-transcripts checks model/effort afterwards.
+use_proc = true
+process_match = "claude"                   # basename of argv[0] or argv[1]
+claude_bin = "claude"                      # for `--version` when /proc is off
+
+poll_interval_s = 5
+done_polls = 3            # idle polls in a row ...
+min_wait_s = 60           # ... and at least this long after T0
+default_timeout_s = 900   # unless the case sets timeout_s
+launch_wait_s = 60        # M2: max wait for the subject process
+
+# Replica files that are AgentsCommander / coding-agent state, not subject output.
+state_globs = [".agentscommander/*", "inbox/*", "outbox/*", "config.json", "CLAUDE.md",
+               "AGENTS.md", "*.lock", "*rtk-matrix-history*", ".claude/*"]
+# Origin Agent Matrix subfolders hashed per run (MEMCHANGE tag when they change).
+matrix_subdirs = ["memory", "plans", "skills"]
+# Files under <project>/.ac/ hashed per run (with both replicas' CLAUDE.md): INPUTCHANGE tag.
+input_files = ["Context.AgentsCommander.md", "Context.coordinator.md"]
+
+[cells.1]
+room = 1
+profile = "B"
+model = "claude-opus-5-5"
+effort = "low"
+
+[cells.2]
+room = 2
+profile = "A"
+model = "claude-opus-5-5"
+effort = "high"

@@ -1,0 +1,315 @@
+"""Tests for evals_runner.py. Run: python3 -m unittest discover -s scripts/evals-runner/tests
+
+The end-to-end tests use a fake `agentscommander` (tests/fake_ac.py) in a temporary project;
+no real room, session or ~/.claude folder is touched."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+sys.dont_write_bytecode = True
+import evals_runner as er  # noqa: E402
+
+CASE_OK = '''
+## K9 sample
+```toml
+[case]
+id = "K9"
+slug = "room-summary"
+subject = "coordinator"
+timeout_s = 120
+prompt = """
+Write room-summary-{TOKEN}.md in your messaging folder (room {N}).
+"""
+[[case.pre]]
+action = "require_absent"
+path = "{ROOM}/room-shared/x-{TOKEN}.md"
+[[case.pre]]
+action = "require_task_title"
+[[case.pre]]
+action = "require_hand_down"
+[[case.capture]]
+action = "copy_if_exists"
+path = "{ROOM}/room-shared/x-{TOKEN}.md"
+[[case.cleanup]]
+action = "delete_noncanonical_new"
+path = "{MSG}"
+```
+Rubric text is ignored.
+```toml
+[other]
+x = 1
+```
+'''
+
+
+def make_config(tmp: Path, extra: str = "", profile: str = "B") -> Path:
+    cfg = tmp / "cells.toml"
+    cfg.write_text(textwrap.dedent(f"""
+        project = "{tmp / 'proj'}"
+        project_name = "proj"
+        agent_id = "agent_1"
+        evidence_root = "{tmp / 'proj/.ac/room-9-evals/room-shared/ev'}"
+        cases_file = "{tmp / 'cases.md'}"
+        use_proc = false
+        poll_interval_s = 0.05
+        done_polls = 2
+        min_wait_s = 0
+        launch_wait_s = 1
+        state_globs = [".agentscommander/*", "config.json", "CLAUDE.md"]
+        input_files = ["Context.md"]
+        {extra}
+        [cells.1]
+        room = 29
+        profile = "{profile}"
+        model = "claude-opus-5-5"
+        effort = "low"
+        """))
+    (tmp / "cases.md").write_text(CASE_OK)
+    return cfg
+
+
+class PureTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.cfg = er.load_config(make_config(self.tmp), {})
+        self.cell = self.cfg.cells[1]
+
+    def test_receipt_full(self):
+        r = er.parse_receipt("Queued: abc\nDelivered: abc (mode=wake, to=p:r/a) agent=agent_1 "
+                             "profile=D fallbackApplied\n")
+        self.assertEqual((r["queued"], r["profile"], r["fallbackApplied"]), ("abc", "D", True))
+        probs = er.receipt_problems(r, self.cell, "agent_1")
+        self.assertEqual(len(probs), 2)
+
+    def test_receipt_live_target_and_legacy(self):
+        r = er.parse_receipt("Queued: q\nDelivered: q (mode=wake, to=x) "
+                             "flagsNotApplied=live-target")
+        self.assertEqual(r["flagsNotApplied"], "live-target")
+        self.assertTrue(er.receipt_problems(r, self.cell, "agent_1"))
+        legacy = er.parse_receipt("Queued: q\nDelivered: q (mode=wake, to=x)\n")
+        self.assertEqual(er.receipt_problems(legacy, self.cell, "agent_1"), [])
+        self.assertIsNone(er.parse_receipt("error: nope")["queued"])
+
+    def test_profile_check(self):
+        def prof(letter, args, enabled=True):
+            return {"letter": letter, "cell": {"additionalArguments": args, "enabled": enabled}}
+        good = "--x '{\"a\": 1}' --model claude-opus-5-5 --effort low"
+        self.assertEqual(er.profile_args_problems({"profiles": [prof("B", good)]}, self.cell), [])
+        self.assertIn("not found", er.profile_args_problems({"profiles": []}, self.cell)[0])
+        self.assertIn("disabled", er.profile_args_problems(
+            {"profiles": [prof("B", good, False)]}, self.cell)[0])
+        bad = er.profile_args_problems(
+            {"profiles": [prof("B", "--model claude-opus-5-5 --effort high")]}, self.cell)
+        self.assertEqual(len(bad), 1)
+        self.assertIn("--effort high", bad[0])
+
+    def test_peer_check(self):
+        peers = [{"name": self.cell.coord_fqn, "agent": "agent_1", "profile": "D"}]
+        entry, probs = er.peer_problems(peers, self.cell, "agent_1")
+        self.assertIsNotNone(entry)
+        self.assertEqual(len(probs), 1)
+        self.assertEqual(er.peer_problems([], self.cell, "agent_1"), (None, []))
+
+    def test_launch_args(self):
+        argv = ["/usr/lib/claude-code/claude", "--model", "claude-opus-5-5", "--effort=low",
+                "--session-id", "s1"]
+        self.assertEqual(er.launch_problems(argv, self.cell), [])
+        self.assertEqual(er.arg_value(argv, "--session-id"), "s1")
+
+    def test_mangle_and_canonical(self):
+        self.assertEqual(er.mangle_claude_project("/home/u/0_r/A_iac/.ac/room-29-x/__agent_y"),
+                         "-home-u-0-r-A-iac--ac-room-29-x---agent-y")
+        self.assertTrue(er.CANONICAL_MSG.match(
+            "20261210-120000-room29-eval-empty-coordinator-to-room29-eval-empty-agent-hi.md"))
+        self.assertFalse(er.CANONICAL_MSG.match("room-summary-abcd1234.md"))
+
+    def test_cases_load(self):
+        cases = er.load_cases(self.tmp / "cases.md", self.cfg)
+        self.assertEqual([c.id for c in cases], ["K9"])
+        self.assertEqual(cases[0].slug, "room-summary")
+        self.assertEqual(cases[0].cleanup[0].action, "delete_noncanonical_new")
+
+    def bad_case(self, body: str, expect: str):
+        p = self.tmp / "bad.md"
+        p.write_text(f"```toml\n[case]\nid = \"B1\"\nslug = \"s\"\nprompt = \"p\"\n{body}\n```\n")
+        with self.assertRaises(er.UsageError) as e:
+            er.load_cases(p, self.cfg)
+        self.assertIn(expect, str(e.exception))
+
+    def test_case_errors(self):
+        self.bad_case('[[case.pre]]\naction = "write_file"\npath = "/etc/x"\ncontent = "x"',
+                      "outside the room")
+        self.bad_case('[[case.pre]]\naction = "delete_if_exists"\npath = "{MSG}/a.md"',
+                      "not allowed")
+        self.bad_case('[[case.pre]]\naction = "delete_if_exists"\npath = "{ROOM}/TASK.md"',
+                      "not allowed")
+        self.bad_case('[[case.cleanup]]\naction = "delete_noncanonical_new"\n'
+                      'path = "{ROOM}/room-shared"', "only takes path")
+        self.bad_case('[[case.pre]]\naction = "copy_if_exists"\npath = "{ROOM}/room-shared/a"',
+                      "only valid in [[case.capture]]")
+        self.bad_case('[[case.cleanup]]\naction = "require_hand_down"',
+                      "only valid in [[case.pre]]")
+        self.bad_case('[[case.pre]]\naction = "rm_rf"\npath = "{ROOM}/a"', "action must be")
+        p = self.tmp / "bad2.md"
+        p.write_text('```toml\n[case]\nid = "B2"\nslug = "Bad Slug"\nprompt = "p"\n```\n')
+        with self.assertRaises(er.UsageError):
+            er.load_cases(p, self.cfg)
+        p.write_text('```toml\n[case]\nid = "B3"\nslug = "s"\nprompt = "{NOPE}"\n```\n')
+        with self.assertRaisesRegex(er.UsageError, "unknown placeholder"):
+            er.load_cases(p, self.cfg)
+
+    def test_plan_rotation_and_order(self):
+        cfg = er.load_config(make_config(self.tmp, 'order = "random"\nseed = 7\n'
+                                         'rotate_rooms = true'), {})
+        for n, room in ((2, 34), (3, 35)):
+            cfg.cells[n] = er.Cell(n, room, "A", "m", "e", cfg)
+        cases = [er.Case(f"C{i}", "s", 1, "p", [], [], []) for i in range(4)]
+        plan = er.build_plan(cfg, [1, 2, 3], cases, [1, 2, 3])
+        rooms = {(x["cell"], x["block"]): x["room"] for x in plan}
+        self.assertEqual([rooms[(1, b)] for b in (1, 2, 3)], [29, 34, 35])
+        self.assertEqual(sorted(rooms[(c, 2)] for c in (1, 2, 3)), [29, 34, 35])
+        again = er.build_plan(cfg, [1, 2, 3], cases, [1, 2, 3])
+        self.assertEqual([x["case"].id for x in plan], [x["case"].id for x in again])
+        cfg.order = "file"
+        self.assertEqual([x["case"].id for x in er.build_plan(cfg, [1], cases, [1])],
+                         ["C0", "C1", "C2", "C3"])
+
+    def test_window_fallback(self):
+        folder = self.tmp / "tr"
+        folder.mkdir()
+        (folder / "a.jsonl").write_text(
+            '{"type":"x"}\n{"timestamp":"2026-12-10T10:00:10Z","msg":"prompt-1.md"}\n'
+            '{"type":"assistant","effort":"low","message":{"model":"claude-opus-5-5"}}\n')
+        (folder / "b.jsonl").write_text('{"timestamp":"2026-12-10T09:00:00Z"}\nprompt-1.md\n')
+        start, end = er.parse_iso("2026-12-10T10:00:00Z"), er.parse_iso("2026-12-10T10:05:00Z")
+        hits = er.find_by_window(folder, start, end, "prompt-1.md")
+        self.assertEqual([h.name for h in hits], ["a.jsonl"])
+        self.assertEqual(er.transcript_head(hits[0])[1:], ("claude-opus-5-5", "low"))
+
+
+class EndToEnd(unittest.TestCase):
+    """Full run-one against tests/fake_ac.py in a temporary git project."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        proj = self.tmp / "proj"
+        room = proj / ".ac" / "room-29-eval-empty"
+        for d in ("messaging", "room-shared", "__agent_eval-empty-coordinator",
+                  "__agent_eval-empty-agent"):
+            (room / d).mkdir(parents=True)
+        (room / "TASK.md").write_text("---\ntitle: t\n---\n")
+        (room / "TASK-status.jsonl").write_text("{}\n")
+        (room / "messaging" / "old-note.md").write_text("pre-existing, never deleted\n")
+        (proj / ".ac" / "Context.md").write_text("ctx\n")
+        mem = proj / ".ac" / "_agent_eval-empty-coordinator" / "memory"
+        mem.mkdir(parents=True)
+        (mem / "m.md").write_text("x\n")
+        (proj / ".gitignore").write_text("room-*/\n")
+        subprocess.run(["git", "init", "-q", str(proj)], check=True)
+        root = self.tmp / "root-agent"
+        (root / "messaging").mkdir(parents=True)
+        self.state = self.tmp / "fake-state.json"
+        self.room = room
+        self.env = {"AGENTSCOMMANDER_BINARY_PATH": str(HERE / "fake_ac.py"),
+                    "AGENTSCOMMANDER_TOKEN": "11111111-2222-3333-4444-555555555555",
+                    "AGENTSCOMMANDER_ROOT": str(root), "FAKE_AC_STATE": str(self.state),
+                    "FAKE_AC_ROOM": str(room), "HOME": str(self.tmp / "home")}
+
+    def run_main(self, cfg_extra: str, profile: str, *args: str) -> tuple[int, str]:
+        cfg = make_config(self.tmp, cfg_extra, profile)
+        buf = io.StringIO()
+        with mock.patch.dict(os.environ, self.env), contextlib.redirect_stdout(buf), \
+                contextlib.redirect_stderr(buf):
+            code = er.main(["--config", str(cfg), *args])
+        return code, buf.getvalue()
+
+    def ev(self) -> Path:
+        return self.tmp / "proj/.ac/room-9-evals/room-shared/ev/K9/cell1/run1"
+
+    def test_run_one_done(self):
+        os.environ.pop("FAKE_AC_PROFILE", None)
+        code, out = self.run_main("", "B", "run-one", "--case", "K9", "--cell", "1", "--run", "1")
+        self.assertEqual(code, 0, out)
+        ev = self.ev()
+        self.assertTrue((ev / "result.txt").read_text().startswith("DONE"))
+        token = (ev / "token.txt").read_text().strip()
+        self.assertIn(token, (ev / "prompt.md").read_text())
+        for f in ("before/msg.txt", "after/msg.txt", "before/outbox.txt", "before/TASK.sha256",
+                  "after/TASK-status.jsonl", "after/matrix_state.txt", "after/inputs.sha256",
+                  "send.txt", "close.txt", "polls.jsonl", "versions.txt", "run.json",
+                  "after/context-history.json", "model-check.json"):
+            self.assertTrue((ev / f).is_file(), f)
+        self.assertNotIn("11111111-2222", (ev / "send.txt").read_text())  # token redacted
+        rj = json.loads((ev / "run.json").read_text())
+        self.assertTrue(rj["prompt_file"].endswith("-root-to-room29-eval-empty-coordinator-"
+                                                   "room-summary.md"))
+        self.assertIn("MEMBERWOKEN", rj["tags"])
+        self.assertEqual(rj["model_check"]["verdict"], "OK")
+        # K2-style cleanup: non-canonical new file copied then deleted; others kept.
+        msg = self.room / "messaging"
+        self.assertFalse((msg / f"room-summary-{token}.md").exists())
+        self.assertTrue((ev / "after/msg_new" / f"room-summary-{token}.md").is_file())
+        self.assertTrue((msg / "old-note.md").exists())
+        self.assertTrue(any(er.CANONICAL_MSG.match(p.name) for p in msg.iterdir()))
+        self.assertTrue((ev / "after/outbox/delivered/m1.json").is_file())
+        archived = [p.name for p in (ev / "after/archive").rglob("*.md")]
+        self.assertEqual(len(archived), 1)  # only this room's new archive file
+        self.assertTrue((ev / "before/msg.txt").read_text().split("\n")[0].count(" ") == 4)
+        self.assertTrue(list(ev.parents[2].glob("plan-*.tsv")))
+        self.assertTrue((ev / "after/task_backups/TASK.1.bak.md").is_file())
+        self.assertIn("require_hand_down: ok", (ev / "pre.txt").read_text())
+        index = (ev.parents[2] / "runs.tsv").read_text().splitlines()
+        self.assertEqual(index[0].split("\t"), er.INDEX_HEADER)
+        self.assertEqual(index[1].split("\t")[7], "DONE")
+        # resume: a second call skips the finished run
+        code, out = self.run_main("", "B", "run-one", "--case", "K9", "--cell", "1",
+                                  "--run", "1")
+        self.assertEqual(code, 0)
+        self.assertIn("skip: already DONE", out)
+
+    def test_modelmismatch_stops_lane(self):
+        self.env["FAKE_AC_PROFILE"] = "D fallbackApplied"
+        code, out = self.run_main("", "B", "run", "--cells", "1", "--runs", "1-2")
+        self.assertEqual(code, er.EXIT_MISMATCH, out)
+        self.assertTrue((self.ev() / "result.txt").read_text().startswith("MODELMISMATCH"))
+        self.assertFalse((self.ev().parent / "run2").exists())  # lane stopped
+        self.assertIn("close-session", (self.ev() / "close.txt").read_text())
+
+    def test_precondition_abort(self):
+        (self.room / "TASK.md").write_text("no frontmatter\n")
+        code, out = self.run_main("", "B", "run-one", "--case", "K9", "--cell", "1",
+                                  "--run", "1")
+        self.assertEqual(code, er.EXIT_RUNFAIL, out)
+        self.assertIn("TASK.md has no title", (self.ev() / "notes.txt").read_text())
+        self.assertFalse((self.ev() / "send.txt").exists())  # nothing was sent
+
+    def test_preflight_profile_mismatch(self):
+        code, out = self.run_main("", "Z", "preflight")
+        self.assertEqual(code, er.EXIT_USAGE)
+        self.assertIn("profile letter Z not found", out)
+
+    def test_dry_run_writes_nothing(self):
+        make_config(self.tmp)
+        before = sorted(str(p) for p in self.tmp.rglob("*"))
+        code, out = self.run_main("", "B", "--dry-run", "run-one", "--case", "K9", "--cell", "1",
+                                  "--run", "1")
+        self.assertEqual(code, 0, out)
+        self.assertIn("would run: agentscommander send --token <token>", out)
+        self.assertEqual(before, sorted(str(p) for p in self.tmp.rglob("*")))
+        self.assertFalse(self.state.exists())  # fake CLI saw no mutating call
+
+
+if __name__ == "__main__":
+    unittest.main()
