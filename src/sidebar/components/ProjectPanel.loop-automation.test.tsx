@@ -146,7 +146,9 @@ async function actionFinished(root: HTMLElement, loopId: string) {
   });
   await waitFor(() => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(document.body.querySelector(`[data-ac-testid="loop.action.delete.${suffix}"]`)).toBeNull();
+    expect(
+      document.body.querySelector(`[data-ac-testid="loop.action.delete.${suffix}"]`)
+    ).toBeNull();
   });
 }
 
@@ -169,7 +171,12 @@ async function openLoopDeleteDialog({ root, rowSelector, deleteActionSelector }:
   click(deleteAction);
 }
 
-async function openLoopDeleteConfirmation({ root, rowSelector, deleteActionSelector, confirmSelector }: {
+async function openLoopDeleteConfirmation({
+  root,
+  rowSelector,
+  deleteActionSelector,
+  confirmSelector
+}: {
   root: HTMLElement;
   rowSelector: string;
   deleteActionSelector: string;
@@ -438,8 +445,10 @@ describe("ProjectPanel loop automation hooks", () => {
       const primaryRowSelector = `[data-ac-testid="loop.row.${projectId}.${primaryLoopId}"]`;
       const unrelatedRowSelector = `[data-ac-testid="loop.row.${projectId}.${unrelatedLoopId}"]`;
       const runSelector = `[data-ac-testid="loop.action.runNow.${projectId}.${primaryLoopId}"]`;
-      const deleteActionSelector = `[data-ac-testid="loop.action.delete.${projectId}.${unrelatedLoopId}"]`;
-      const deleteDialogSelector = `[data-ac-testid="loop.delete.dialog.${projectId}.${unrelatedLoopId}"]`;
+      const deleteActionSelector =
+        `[data-ac-testid="loop.action.delete.${projectId}.${unrelatedLoopId}"]`;
+      const deleteDialogSelector =
+        `[data-ac-testid="loop.delete.dialog.${projectId}.${unrelatedLoopId}"]`;
 
       await waitFor(() => expect(rendered.root.querySelector(primaryRowSelector)).toBeTruthy());
       await waitFor(() => expect(rendered.root.querySelector(unrelatedRowSelector)).toBeTruthy());
@@ -520,7 +529,8 @@ describe("ProjectPanel loop automation hooks", () => {
     const unrelatedLoopId = automationIdPart(unrelatedLoop.id);
     const primaryRowSelector = `[data-ac-testid="loop.row.${projectId}.${primaryLoopId}"]`;
     const unrelatedRowSelector = `[data-ac-testid="loop.row.${projectId}.${unrelatedLoopId}"]`;
-    const deleteActionSelector = `[data-ac-testid="loop.action.delete.${projectId}.${primaryLoopId}"]`;
+    const deleteActionSelector =
+      `[data-ac-testid="loop.action.delete.${projectId}.${primaryLoopId}"]`;
     const runSelector = `[data-ac-testid="loop.action.runNow.${projectId}.${unrelatedLoopId}"]`;
     const dialogSelector = `[data-ac-testid="loop.delete.dialog.${projectId}.${primaryLoopId}"]`;
     const cancelSelector = `[data-ac-testid="loop.delete.cancel.${projectId}.${primaryLoopId}"]`;
@@ -570,7 +580,10 @@ describe("ProjectPanel loop automation hooks", () => {
 
       const cancelAction = document.body.querySelector(cancelSelector);
       const confirmAction = document.body.querySelector(confirmSelector);
-      if (!(cancelAction instanceof HTMLButtonElement) || !(confirmAction instanceof HTMLButtonElement)) {
+      if (
+        !(cancelAction instanceof HTMLButtonElement) ||
+        !(confirmAction instanceof HTMLButtonElement)
+      ) {
         throw new Error("Loop delete modal actions not found");
       }
       expect(cancelAction.disabled).toBe(false);
@@ -605,149 +618,165 @@ describe("ProjectPanel loop automation hooks", () => {
     }
   });
 
-  it("keeps loop delete cancel and Escape guarded while the current delete is in progress", async () => {
-    const fake = new FakeTransport();
-    const snapshots = taskFixture(fake);
-    const deletePending = deferred();
-    const primaryLoop = disabledLoop();
-    const unrelatedLoop = dailyReportLoop();
-    let deleted = false;
+  it(
+    "keeps loop delete cancel and Escape guarded while the current delete is in progress",
+    async () => {
+      const fake = new FakeTransport();
+      const snapshots = taskFixture(fake);
+      const deletePending = deferred();
+      const primaryLoop = disabledLoop();
+      const unrelatedLoop = dailyReportLoop();
+      let deleted = false;
 
-    fake.resolve("new_project", {
-      path: projectPath,
-      registered: true,
-      created: false,
-    });
-    fake.onInvoke("discover_project", () =>
-      deleted ? discoveryWithLoops([unrelatedLoop]) : discoveryWithLoops([primaryLoop, unrelatedLoop])
-    );
-    fake.onInvoke("delete_loop", async (args) => {
-      expect(args).toEqual({
-        projectPath,
-        id: primaryLoop.id,
+      fake.resolve("new_project", {
+        path: projectPath,
+        registered: true,
+        created: false,
       });
-      await deletePending.promise;
-      deleted = true;
-    });
-
-    const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
-    try {
-      await projectStore.createAndLoad(projectPath);
-      await snapshots.applied();
-
-      const projectId = automationIdPart(projectPath);
-      const primaryLoopId = automationIdPart(primaryLoop.id);
-      const rowSelector = `[data-ac-testid="loop.row.${projectId}.${primaryLoopId}"]`;
-      const deleteActionSelector = `[data-ac-testid="loop.action.delete.${projectId}.${primaryLoopId}"]`;
-      const dialogSelector = `[data-ac-testid="loop.delete.dialog.${projectId}.${primaryLoopId}"]`;
-      const cancelSelector = `[data-ac-testid="loop.delete.cancel.${projectId}.${primaryLoopId}"]`;
-      const confirmSelector = `[data-ac-testid="loop.delete.confirm.${projectId}.${primaryLoopId}"]`;
-
-      await waitFor(() => expect(rendered.root.querySelector(rowSelector)).toBeTruthy());
-      const confirmAction = await openLoopDeleteConfirmation({
-        root: rendered.root, rowSelector, deleteActionSelector, confirmSelector,
-      });
-      click(confirmAction);
-      await waitFor(() => expect(fake.callsFor("delete_loop")).toHaveLength(1));
-
-      const cancelAction = document.body.querySelector(cancelSelector);
-      if (!(cancelAction instanceof HTMLButtonElement)) {
-        throw new Error("Loop delete cancel action not found");
-      }
-      expect(cancelAction.disabled).toBe(true);
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      expect(document.body.querySelector(dialogSelector)).toBeTruthy();
-      click(cancelAction);
-      expect(document.body.querySelector(dialogSelector)).toBeTruthy();
-
-      const beforeDelete = snapshots.current();
-      deletePending.resolve();
-      await waitFor(() => expect(document.body.querySelector(dialogSelector)).toBeNull());
-      await waitFor(() => expect(rendered.root.querySelector(rowSelector)).toBeNull());
-      await snapshots.applied(beforeDelete);
-    } finally {
-      deletePending.resolve();
-      try {
-        projectStore.invalidateTaskSnapshots();
-      } finally {
-        rendered.cleanup();
-      }
-    }
-  });
-
-  it("does not regress enabled loop row while a queued reload follows a stale response", async () => {
-    const fake = new FakeTransport();
-    const snapshots = taskFixture(fake);
-    const staleReload = deferred<void>();
-    const queuedReload = deferred<void>();
-
-    async function* responses() {
-      yield discoveryWithLoop(disabledLoop());
-      await staleReload.promise;
-      yield discoveryWithLoop(disabledLoop());
-      await queuedReload.promise;
-      yield discoveryWithLoop(enabledLoop());
-    }
-    const discoveryCounter = installDiscoverySequence({ fake, responses: responses() });
-    fake.onInvoke("toggle_loop", (args) => {
-      expect(args).toEqual({
-        projectPath,
-        id: "weekday-standup",
-        enabled: true,
-      });
-      return {
-        summary: enabledLoop(),
-        promptBody: "Short preview",
-      };
-    });
-
-    const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
-    try {
-      await projectStore.createAndLoad(projectPath);
-      await snapshots.applied();
-
-      const { rowSelector, toggleSelector, staleReloadPromise } = await enableLoopDuringStaleReload({
-        root: rendered.root, fake, loopId: "weekday-standup", discoveryCounter,
-      });
-      const beforeQueuedReload = snapshots.current();
-      staleReload.resolve();
-      await waitFor(() => expect(discoveryCounter.calls).toBe(3));
-
-      expect(rendered.root.querySelector(rowSelector)?.getAttribute("data-ac-state")).toBe(
-        "enabled",
+      fake.onInvoke("discover_project", () =>
+        deleted
+          ? discoveryWithLoops([unrelatedLoop])
+          : discoveryWithLoops([primaryLoop, unrelatedLoop])
       );
+      fake.onInvoke("delete_loop", async (args) => {
+        expect(args).toEqual({
+          projectPath,
+          id: primaryLoop.id,
+        });
+        await deletePending.promise;
+        deleted = true;
+      });
 
-      queuedReload.resolve();
-      await staleReloadPromise;
-      await snapshots.applied(beforeQueuedReload);
-      await actionFinished(rendered.root, "weekday-standup");
+      const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
+      try {
+        await projectStore.createAndLoad(projectPath);
+        await snapshots.applied();
 
-      await waitFor(() => {
-        expect(discoveryCounter.calls).toBeGreaterThanOrEqual(3);
+        const projectId = automationIdPart(projectPath);
+        const primaryLoopId = automationIdPart(primaryLoop.id);
+        const rowSelector = `[data-ac-testid="loop.row.${projectId}.${primaryLoopId}"]`;
+        const deleteActionSelector =
+          `[data-ac-testid="loop.action.delete.${projectId}.${primaryLoopId}"]`;
+        const dialogSelector =
+          `[data-ac-testid="loop.delete.dialog.${projectId}.${primaryLoopId}"]`;
+        const cancelSelector =
+          `[data-ac-testid="loop.delete.cancel.${projectId}.${primaryLoopId}"]`;
+        const confirmSelector =
+          `[data-ac-testid="loop.delete.confirm.${projectId}.${primaryLoopId}"]`;
+
+        await waitFor(() => expect(rendered.root.querySelector(rowSelector)).toBeTruthy());
+        const confirmAction = await openLoopDeleteConfirmation({
+          root: rendered.root, rowSelector, deleteActionSelector, confirmSelector,
+        });
+        click(confirmAction);
+        await waitFor(() => expect(fake.callsFor("delete_loop")).toHaveLength(1));
+
+        const cancelAction = document.body.querySelector(cancelSelector);
+        if (!(cancelAction instanceof HTMLButtonElement)) {
+          throw new Error("Loop delete cancel action not found");
+        }
+        expect(cancelAction.disabled).toBe(true);
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        expect(document.body.querySelector(dialogSelector)).toBeTruthy();
+        click(cancelAction);
+        expect(document.body.querySelector(dialogSelector)).toBeTruthy();
+
+        const beforeDelete = snapshots.current();
+        deletePending.resolve();
+        await waitFor(() => expect(document.body.querySelector(dialogSelector)).toBeNull());
+        await waitFor(() => expect(rendered.root.querySelector(rowSelector)).toBeNull());
+        await snapshots.applied(beforeDelete);
+      } finally {
+        deletePending.resolve();
+        try {
+          projectStore.invalidateTaskSnapshots();
+        } finally {
+          rendered.cleanup();
+        }
+      }
+    }
+  );
+
+  it(
+    "does not regress enabled loop row while a queued reload follows a stale response",
+    async () => {
+      const fake = new FakeTransport();
+      const snapshots = taskFixture(fake);
+      const staleReload = deferred<void>();
+      const queuedReload = deferred<void>();
+
+      async function* responses() {
+        yield discoveryWithLoop(disabledLoop());
+        await staleReload.promise;
+        yield discoveryWithLoop(disabledLoop());
+        await queuedReload.promise;
+        yield discoveryWithLoop(enabledLoop());
+      }
+      const discoveryCounter = installDiscoverySequence({ fake, responses: responses() });
+      fake.onInvoke("toggle_loop", (args) => {
+        expect(args).toEqual({
+          projectPath,
+          id: "weekday-standup",
+          enabled: true,
+        });
+        return {
+          summary: enabledLoop(),
+          promptBody: "Short preview",
+        };
+      });
+
+      const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
+      try {
+        await projectStore.createAndLoad(projectPath);
+        await snapshots.applied();
+
+        const {
+          rowSelector,
+          toggleSelector,
+          staleReloadPromise
+        } = await enableLoopDuringStaleReload({
+          root: rendered.root, fake, loopId: "weekday-standup", discoveryCounter,
+        });
+        const beforeQueuedReload = snapshots.current();
+        staleReload.resolve();
+        await waitFor(() => expect(discoveryCounter.calls).toBe(3));
+
         expect(rendered.root.querySelector(rowSelector)?.getAttribute("data-ac-state")).toBe(
           "enabled",
         );
-      });
 
-      const refreshedRow = rendered.root.querySelector(rowSelector);
-      if (!(refreshedRow instanceof HTMLElement)) {
-        throw new Error("Refreshed Loop row not found");
-      }
-      contextMenu(refreshedRow);
+        queuedReload.resolve();
+        await staleReloadPromise;
+        await snapshots.applied(beforeQueuedReload);
+        await actionFinished(rendered.root, "weekday-standup");
 
-      await waitFor(() => {
-        expect(document.body.querySelector(toggleSelector)?.textContent?.trim()).toBe("Disable");
-      });
-    } finally {
-      staleReload.resolve();
-      queuedReload.resolve();
-      try {
-        projectStore.invalidateTaskSnapshots();
+        await waitFor(() => {
+          expect(discoveryCounter.calls).toBeGreaterThanOrEqual(3);
+          expect(rendered.root.querySelector(rowSelector)?.getAttribute("data-ac-state")).toBe(
+            "enabled",
+          );
+        });
+
+        const refreshedRow = rendered.root.querySelector(rowSelector);
+        if (!(refreshedRow instanceof HTMLElement)) {
+          throw new Error("Refreshed Loop row not found");
+        }
+        contextMenu(refreshedRow);
+
+        await waitFor(() => {
+          expect(document.body.querySelector(toggleSelector)?.textContent?.trim()).toBe("Disable");
+        });
       } finally {
-        rendered.cleanup();
+        staleReload.resolve();
+        queuedReload.resolve();
+        try {
+          projectStore.invalidateTaskSnapshots();
+        } finally {
+          rendered.cleanup();
+        }
       }
     }
-  });
+  );
 
   it("keeps the enabled loop summary visible when the queued follow-up reload fails", async () => {
     const fake = new FakeTransport();
