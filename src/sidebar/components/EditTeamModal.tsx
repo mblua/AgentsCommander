@@ -421,7 +421,10 @@ const EditTeamModal: Component<{
                 }}
               />
 
-              <section class="team-settings-section" aria-labelledby="edit-team-repositories-heading">
+              <section
+                class="team-settings-section"
+                aria-labelledby="edit-team-repositories-heading"
+              >
                 <h3 id="edit-team-repositories-heading" class="team-settings-heading">
                   Repositories (optional)
                 </h3>
