@@ -724,7 +724,7 @@ Subcommands:
 |---|---|
 | `--from-catalog <key>` | (add) Seed label/command/color/envs/isolatedHome (and optional instructions/seed) from a catalog entry; explicit flags below override. Without it, `--label` and `--command` are required. The final label must still be non-empty: a catalog entry with an empty label requires `--label`. An unavailable catalog aborts the add before any settings change; an unknown key keeps the not-found error. |
 | `--id <id>` | (add) Custom id, `^[a-z0-9][a-z0-9_-]{0,63}$`. Default: a minted `agent_<ms>_<hex>` id. Ids are unique case-insensitively. |
-| `--label <s>` | Display label (non-empty, trimmed). |
+| `--label <s>` | Display label (non-empty, trimmed). May start with `-` (`--label "-x"`). Always takes the next token as its value, so `--label --clear-envs` stores `"--clear-envs"`. |
 | `--command <s>` | Launch command. Banned for AC-managed providers: Claude `--continue`/`-c`, Codex `resume`/`--last`, and Antigravity `--continue`/`-c`. Pi is the intentional exception: canonical Pi commands may contain `-c`, `-r`, `--continue`, `--resume`, `--session`, `--session-id`, `--fork`, or `--no-session`, including long `--name=value` forms. These user-authored controls remain configured and veto AC injection. See [Pi resume behavior](../integrations/coding-agents.md#pi-resume-behavior). |
 | `--color <#rrggbb>` | Strict 6-digit hex (only enforced for the explicit flag; catalog-seeded colors are accepted as-is). Default `#6366f1` for custom agents. |
 | `--env KEY=VALUE` | Repeatable. Split on the first `=` (`FOO=a=b` -> value `a=b`). All CLI envs are `source=user`, `enabled=true`. On `update`, any `--env` REPLACES the whole env list (including `source=system` rows). |
@@ -781,6 +781,8 @@ agentscommander coding-agent profile remove --letter B
 | `--label <TEXT>` | This agent's label for the letter. `--label ""` removes it. |
 | `--enabled <true\|false>` | Enable or disable the cell. A disabled cell makes launch fall back (see [Step 2](../features/coding-agent-profiles.md#step-2-walk-down-to-the-nearest-enabled-cell)). |
 | `--confirm-timeout <secs>` | Seconds to wait for the GUI to process the request (daemon path only). Default 30. Also on `clear` and `remove`. |
+
+`--args`, `--notes` and `--label` accept values that start with `-`. Each always takes the next token as its value: `--notes --clear-env` stores the text `"--clear-env"` and does not clear the env map.
 
 **In use.** `L` is in use when at least one configured coding agent still holds it: its cell is enabled, or has arguments, env or notes, or the agent has a non-empty label for `L` (the GUI #2057/#2061 guard). Then `remove` changes nothing and fails with:
 

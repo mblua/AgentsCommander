@@ -117,7 +117,7 @@ pub struct AddArgs {
     #[arg(long)]
     pub id: Option<String>,
     /// Display label (required unless --from-catalog supplies a non-empty one)
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     pub label: Option<String>,
     /// Launch command (required unless --from-catalog supplies it)
     #[arg(long)]
@@ -156,7 +156,7 @@ pub struct UpdateArgs {
     /// Exact agent id to update
     #[arg(long)]
     pub id: String,
-    #[arg(long)]
+    #[arg(long, allow_hyphen_values = true)]
     pub label: Option<String>,
     #[arg(long)]
     pub command: Option<String>,
@@ -251,10 +251,10 @@ struct ProfileEditArgs {
     #[arg(long = "clear-env")]
     clear_env: bool,
     /// Free-text notes
-    #[arg(long, value_name = "TEXT")]
+    #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
     notes: Option<String>,
     /// This agent's label for the letter ("" removes it)
-    #[arg(long, value_name = "TEXT")]
+    #[arg(long, value_name = "TEXT", allow_hyphen_values = true)]
     label: Option<String>,
     /// Enable or disable the cell
     #[arg(long, value_name = "true|false", action = clap::ArgAction::Set)]

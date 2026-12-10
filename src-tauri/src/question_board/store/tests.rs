@@ -211,10 +211,10 @@ fn user_answer_accepts_a_pick_only_and_a_text_only_answer() {
 fn user_close_then_reopen() {
     let (_dir, store) = fixture();
     let id = post(&store, false);
-    let target = store.user_close(id, now()).expect("user close");
-    assert_eq!(target.owner_fqn, OWNER);
-    assert_eq!(target.owner_root, "/roots/a");
-    assert_eq!(target.agent, "a");
+    let pending = store.user_close(id, now()).expect("user close");
+    assert_eq!(pending.target.owner_fqn, OWNER);
+    assert_eq!(pending.target.owner_root, "/roots/a");
+    assert_eq!(pending.target.agent, "a");
     let closed = store.get_owned(id, OWNER).expect("owned");
     assert_eq!(closed.state, QuestionState::ClosedByUser);
     assert_eq!(closed.closed_at.as_deref(), Some("2026-12-08T10:00:00Z"));
@@ -247,10 +247,10 @@ fn the_thread_and_the_open_count_follow_answers_and_replies() {
     let id = post(&store, true);
     let other = post(&store, false);
     assert_eq!(store.open_count(), Ok(2));
-    let target = store
+    let pending = store
         .user_answer(id, &picks(&["yes", "no"]), " why ", now())
         .expect("answer");
-    assert_eq!(target.agent, "a");
+    assert_eq!(pending.target.agent, "a");
     let answered = store.get_owned(id, OWNER).expect("owned");
     assert_eq!(answered.turn, Some(Turn::Agent));
     store.add_system(id, "notice sent", now()).expect("system");
@@ -317,4 +317,109 @@ fn the_managed_state_exposes_the_store_or_its_error() {
         store: Err("x".to_string()),
     };
     assert!(state.store.is_err());
+}
+
+fn only_pending(store: &QuestionStore) -> PendingNotice {
+    let mut notices = store.pending_notices().expect("pending");
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    notices.remove(0)
+}
+
+fn assert_pending(pending: &PendingNotice, id: i64, kind: NoticeKind) {
+    assert_eq!(pending.question_id, id);
+    assert_eq!(pending.kind, kind);
+    assert_eq!(pending.target.owner_fqn, OWNER);
+    assert_eq!(pending.target.agent, "a");
+}
+
+#[test]
+fn user_answer_records_one_pending_answered_notice() {
+    let (_dir, store) = fixture();
+    let id = post(&store, false);
+    let returned = store
+        .user_answer(id, &picks(&["yes"]), "", now())
+        .expect("answer");
+    let stored = only_pending(&store);
+    assert_pending(&stored, id, NoticeKind::Answered);
+    assert_eq!(returned, stored);
+}
+
+#[test]
+fn user_close_records_one_pending_closed_notice() {
+    let (_dir, store) = fixture();
+    let id = post(&store, false);
+    let returned = store.user_close(id, now()).expect("user close");
+    let stored = only_pending(&store);
+    assert_pending(&stored, id, NoticeKind::ClosedByUser);
+    assert_eq!(returned, stored);
+}
+
+#[test]
+fn finish_notice_removes_the_row_and_adds_the_system_message() {
+    let (_dir, store) = fixture();
+    let id = post(&store, false);
+    let pending = store
+        .user_answer(id, &picks(&["yes"]), "", now())
+        .expect("answer");
+    store
+        .finish_notice(pending.id, id, "final", now())
+        .expect("finish");
+    assert_eq!(store.pending_notices(), Ok(Vec::new()));
+    let thread = store.get_owned(id, OWNER).expect("owned");
+    let last = thread.messages.last().expect("last message");
+    assert_eq!(last.author, Author::System);
+    assert_eq!(last.text, "final");
+    store
+        .finish_notice(pending.id, id, "final", now())
+        .expect("finish again");
+    let thread = store.get_owned(id, OWNER).expect("owned");
+    let system = thread
+        .messages
+        .iter()
+        .filter(|message| message.author == Author::System)
+        .count();
+    assert_eq!(system, 2);
+    assert_eq!(store.pending_notices(), Ok(Vec::new()));
+}
+
+#[test]
+fn pending_notices_survive_reopening_the_store() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("q.sqlite3");
+    let store = QuestionStore::open(path.clone()).expect("open store");
+    let id = post(&store, false);
+    let pending = store
+        .user_answer(id, &picks(&["yes"]), "", now())
+        .expect("answer");
+    drop(store);
+    let reopened = QuestionStore::open(path).expect("reopen store");
+    assert_eq!(reopened.pending_notices(), Ok(vec![pending]));
+}
+
+#[test]
+fn existing_v1_file_gains_the_pending_table() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("q.sqlite3");
+    let store = QuestionStore::open(path.clone()).expect("open store");
+    let id = post(&store, false);
+    drop(store);
+    let conn = Connection::open(&path).expect("raw open");
+    conn.execute_batch("DROP TABLE question_pending_notices")
+        .expect("drop table");
+    drop(conn);
+    let store = QuestionStore::open(path.clone()).expect("reopen store");
+    store
+        .user_answer(id, &picks(&["yes"]), "", now())
+        .expect("answer");
+    assert_eq!(store.pending_notices().expect("pending").len(), 1);
+    assert_eq!(schema_version(&path), 1);
+}
+
+#[test]
+fn rejected_answer_records_no_pending_notice() {
+    let (_dir, store) = fixture();
+    let id = post(&store, false);
+    let answer = store.user_answer(id, &picks(&["yes", "no"]), "", now());
+    assert!(answer.is_err(), "{answer:?}");
+    assert_eq!(store.pending_notices(), Ok(Vec::new()));
 }

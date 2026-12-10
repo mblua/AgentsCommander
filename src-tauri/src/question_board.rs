@@ -142,6 +142,41 @@ pub(crate) struct NoticeTarget {
     pub(crate) agent: String,
 }
 
+/// The user action a pending notice reports (#5904). Stored as kebab-case text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoticeKind {
+    Answered,
+    ClosedByUser,
+}
+
+impl NoticeKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Answered => "answered",
+            Self::ClosedByUser => "closed-by-user",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        match text {
+            "answered" => Some(Self::Answered),
+            "closed-by-user" => Some(Self::ClosedByUser),
+            _ => None,
+        }
+    }
+}
+
+/// A notice whose final outcome is not recorded yet (#5904). Kept in the store, so it
+/// survives an app restart.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PendingNotice {
+    /// Row id in `question_pending_notices`.
+    pub(crate) id: i64,
+    pub(crate) question_id: i64,
+    pub(crate) kind: NoticeKind,
+    pub(crate) target: NoticeTarget,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum QuestionBoardError {
     #[error("question #{0} does not exist")]
