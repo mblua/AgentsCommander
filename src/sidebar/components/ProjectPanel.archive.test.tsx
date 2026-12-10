@@ -64,34 +64,41 @@ describe("ProjectPanel project menu actions", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders Archive Project above Remove Project without danger styling and routes clicks to archive_project", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
-    fake.resolve("archive_project", undefined);
+  it(
+    "renders Archive Project above Remove Project without danger styling and routes clicks to archive_project",
+    async () => {
+      const fake = new FakeTransport();
+      setupTransport(fake);
+      fake.resolve("archive_project", undefined);
 
-    const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
-    try {
-      await projectStore.createAndLoad(projectPath);
-      await waitFor(() => expect(projectHeader()).toBeTruthy());
+      const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
+      try {
+        await projectStore.createAndLoad(projectPath);
+        await waitFor(() => expect(projectHeader()).toBeTruthy());
 
-      contextMenu(projectHeader());
-      await waitFor(() => expect(buttonByText("Archive Project")).toBeTruthy());
+        contextMenu(projectHeader());
+        await waitFor(() => expect(buttonByText("Archive Project")).toBeTruthy());
 
-      const labels = menuButtons().map((button) => button.textContent?.trim());
-      expect(labels.indexOf("Archive Project")).toBeGreaterThan(-1);
-      expect(labels.indexOf("Archive Project")).toBeLessThan(labels.indexOf("Remove Project"));
-      expect(buttonByText("Archive Project").classList.contains("context-option-danger")).toBe(false);
-      expect(buttonByText("Remove Project").classList.contains("context-option-danger")).toBe(true);
+        const labels = menuButtons().map((button) => button.textContent?.trim());
+        expect(labels.indexOf("Archive Project")).toBeGreaterThan(-1);
+        expect(labels.indexOf("Archive Project")).toBeLessThan(labels.indexOf("Remove Project"));
+        expect(
+          buttonByText("Archive Project").classList.contains("context-option-danger")
+        ).toBe(false);
+        expect(
+          buttonByText("Remove Project").classList.contains("context-option-danger")
+        ).toBe(true);
 
-      click(byTestId(`project.action.archive.${automationIdPart(projectPath)}`));
+        click(byTestId(`project.action.archive.${automationIdPart(projectPath)}`));
 
-      await waitFor(() => expect(fake.callsFor("archive_project")).toHaveLength(1));
-      expect(fake.callsFor("archive_project")[0].args.path).toBe(projectPath);
-      expect(projectStore.projects).toHaveLength(0);
-    } finally {
-      rendered.cleanup();
+        await waitFor(() => expect(fake.callsFor("archive_project")).toHaveLength(1));
+        expect(fake.callsFor("archive_project")[0].args.path).toBe(projectPath);
+        expect(projectStore.projects).toHaveLength(0);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("shows the backend rejection and leaves the project rendered", async () => {
     const fake = new FakeTransport();
