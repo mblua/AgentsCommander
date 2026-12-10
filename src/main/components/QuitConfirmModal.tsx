@@ -12,7 +12,7 @@ interface QuitConfirmCommonProps {
 }
 
 /** The existing pre-quit confirmation shown when detached sessions are open. */
-export interface DetachedQuitConfirmModalProps extends QuitConfirmCommonProps {
+interface DetachedQuitConfirmModalProps extends QuitConfirmCommonProps {
   mode?: "detached";
   detachedCount: number;
   onCancel: () => void;
@@ -20,13 +20,13 @@ export interface DetachedQuitConfirmModalProps extends QuitConfirmCommonProps {
 }
 
 /** The separate possible-loss warning shown behind a bound live epoch. */
-export interface ForceQuitConfirmModalProps extends QuitConfirmCommonProps {
+interface ForceQuitConfirmModalProps extends QuitConfirmCommonProps {
   mode: "force";
   onKeepWaiting: () => void;
   onForceQuit: () => void;
 }
 
-export type QuitConfirmModalProps =
+type QuitConfirmModalProps =
   | DetachedQuitConfirmModalProps
   | ForceQuitConfirmModalProps;
 
