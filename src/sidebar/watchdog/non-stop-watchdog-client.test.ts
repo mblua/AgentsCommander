@@ -12,12 +12,21 @@ import { createRoot, onCleanup } from "solid-js";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import { acquireRoomActivityObserver } from "../stores/room-activity";
 import { NonStopAPI, __setTransportForTests } from "../../shared/ipc";
-import { baseSettings, discovery, resetUiStoresForTests, session } from "../../shared/testing/ui-harness";
+import {
+  baseSettings,
+  discovery,
+  resetUiStoresForTests,
+  session
+} from "../../shared/testing/ui-harness";
 import { projectStore } from "../stores/project";
 import { sessionsStore } from "../stores/sessions";
 import { tempRoomsStore } from "../stores/temp-rooms";
 import { settingsStore } from "../../shared/stores/settings";
-import { defaultGroupsConfig, defaultNonStop, workgroupGroupsStore } from "../stores/workgroup-groups";
+import {
+  defaultGroupsConfig,
+  defaultNonStop,
+  workgroupGroupsStore
+} from "../stores/workgroup-groups";
 import type { CiState, NonStopGroupConfig } from "../../shared/types";
 import { remoteActivityStore } from "../stores/remote-activity";
 import { playNonStopAlarm, stopNonStopAlarm, stopAllNonStopAlarms } from "../../shared/sound";
@@ -49,7 +58,12 @@ function wgDiscovery(names: string[] = ["wg-1-dev-team", "wg-2-dev-team"]) {
       path: wgPath(name),
       task: null,
       agents: [
-        { name: "dev-webpage-ui", path: agentPath(name), repoPaths: [ciRepoPath(name)], isCoordinator: true },
+        {
+          name: "dev-webpage-ui",
+          path: agentPath(name),
+          repoPaths: [ciRepoPath(name)],
+          isCoordinator: true
+        },
       ],
     })),
   });
@@ -117,12 +131,22 @@ describe("nonStopWatchdogClient buildSnapshot", () => {
     sessionsStore.setSessions([workingSession("wg-1-dev-team"), workingSession("wg-2-dev-team")]);
     let snap = buildSnapshot();
     expect(snap).toHaveLength(1);
-    expect(snap[0]).toMatchObject({ disparity: false, working: 2, total: 2, notWorkingWorkgroups: [] });
+    expect(snap[0]).toMatchObject({
+      disparity: false,
+      working: 2,
+      total: 2,
+      notWorkingWorkgroups: []
+    });
 
     // wg-2 goes not-working (session removed) -> disparity, counter 1/2.
     sessionsStore.setSessions([workingSession("wg-1-dev-team")]);
     snap = buildSnapshot();
-    expect(snap[0]).toMatchObject({ disparity: true, working: 1, total: 2, notWorkingWorkgroups: ["wg-2-dev-team"] });
+    expect(snap[0]).toMatchObject({
+      disparity: true,
+      working: 1,
+      total: 2,
+      notWorkingWorkgroups: ["wg-2-dev-team"]
+    });
 
     // Recovery -> disparity clears.
     sessionsStore.setSessions([workingSession("wg-1-dev-team"), workingSession("wg-2-dev-team")]);
@@ -283,28 +307,31 @@ describe("nonStopWatchdogClient alarm listener", () => {
   it.each([
     ["before the listener registers", false],
     ["after the listener registered", true],
-  ] as const)("cleanup stops every alarm and detaches the listener %s", async (_label, registered) => {
-    const fake = await seedClient();
-    const dispose = startInRoot();
-    if (registered) await Promise.resolve();
+  ] as const)(
+    "cleanup stops every alarm and detaches the listener %s",
+    async (_label, registered) => {
+      const fake = await seedClient();
+      const dispose = startInRoot();
+      if (registered) await Promise.resolve();
 
-    dispose();
-    expect(vi.mocked(stopAllNonStopAlarms)).toHaveBeenCalledTimes(1);
+      dispose();
+      expect(vi.mocked(stopAllNonStopAlarms)).toHaveBeenCalledTimes(1);
 
-    // Before registration the unlisten lands one microtask after dispose() via
-    // the disposed latch; after it, onCleanup calls the stored unlisten directly.
-    // advanceTimersByTime would not settle either because no timer is involved.
-    await Promise.resolve();
-    fake.emitFromBackend("non_stop_alarm", {
-      projectPath: "C:\\P",
-      groupName: "Alert me!",
-      seconds: 7,
-      action: "start",
-    });
+      // Before registration the unlisten lands one microtask after dispose() via
+      // the disposed latch; after it, onCleanup calls the stored unlisten directly.
+      // advanceTimersByTime would not settle either because no timer is involved.
+      await Promise.resolve();
+      fake.emitFromBackend("non_stop_alarm", {
+        projectPath: "C:\\P",
+        groupName: "Alert me!",
+        seconds: 7,
+        action: "start",
+      });
 
-    expect(vi.mocked(playNonStopAlarm)).not.toHaveBeenCalled();
-    expect(vi.mocked(stopNonStopAlarm)).not.toHaveBeenCalled();
-  });
+      expect(vi.mocked(playNonStopAlarm)).not.toHaveBeenCalled();
+      expect(vi.mocked(stopNonStopAlarm)).not.toHaveBeenCalled();
+    }
+  );
 
   it("does not play anything before an event arrives", async () => {
     await seedClient();
@@ -319,18 +346,29 @@ describe("nonStopWatchdogClient alarm listener", () => {
 describe("confirmed activity report effect", () => {
   let restore: () => void;
   let dispose: () => void;
-  beforeEach(() => { resetUiStoresForTests(); workgroupGroupsStore.resetForTests(); });
+  beforeEach(() => {
+    resetUiStoresForTests();
+    workgroupGroupsStore.resetForTests();
+  });
   afterEach(() => {
-    dispose?.(); restore?.(); resetUiStoresForTests(); workgroupGroupsStore.resetForTests();
-    vi.restoreAllMocks(); vi.useRealTimers();
+    dispose?.();
+    restore?.();
+    resetUiStoresForTests();
+    workgroupGroupsStore.resetForTests();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
   });
   it("reports at expiry, keepalive cannot reset it, removal omits the group and cleanup stops reports", async () => {
     restore = await seed(activeNonStop(), ["wg-1-dev-team"]);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"]
+    });
     sessionsStore.setSessions([workingSession("wg-1-dev-team")]);
     const report = vi.spyOn(NonStopAPI, "report");
     dispose = createRoot((d) => {
-      onCleanup(acquireRoomActivityObserver()); startNonStopWatchdogClient(); return d;
+      onCleanup(acquireRoomActivityObserver());
+      startNonStopWatchdogClient();
+      return d;
     });
     const last = () => report.mock.calls[report.mock.calls.length - 1][0];
     expect(last()[0]).toMatchObject({ working: 1, disparity: false });
@@ -343,11 +381,19 @@ describe("confirmed activity report effect", () => {
     expect(last()[0].working).toBe(1);
     vi.advanceTimersByTime(1);
     expect(report).toHaveBeenCalledTimes(initial + 2);
-    expect(last()[0]).toMatchObject({ working: 0, disparity: true, notWorkingWorkgroups: ["wg-1-dev-team"] });
-    projectStore.clear(); expect(last()).toEqual([]);
-    vi.advanceTimersByTime(10000); expect(last()).toEqual([]);
-    dispose(); const count = report.mock.calls.length;
-    vi.advanceTimersByTime(30000); expect(report).toHaveBeenCalledTimes(count);
+    expect(last()[0]).toMatchObject({
+      working: 0,
+      disparity: true,
+      notWorkingWorkgroups: ["wg-1-dev-team"]
+    });
+    projectStore.clear();
+    expect(last()).toEqual([]);
+    vi.advanceTimersByTime(10000);
+    expect(last()).toEqual([]);
+    dispose();
+    const count = report.mock.calls.length;
+    vi.advanceTimersByTime(30000);
+    expect(report).toHaveBeenCalledTimes(count);
   });
 });
 
