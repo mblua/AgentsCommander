@@ -36,7 +36,7 @@ pub(super) fn status_of(
                 history::WatcherActivityCounter {
                     watcher_id: watcher.id.clone(),
                     mode: watcher.mode,
-                    count: state.map(|state| state.count).unwrap_or(0),
+                    count: state.map_or(0, |state| state.count),
                     degraded: state.is_some_and(|state| state.degraded),
                 }
             })

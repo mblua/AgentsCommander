@@ -61,11 +61,10 @@ pub fn display_env_snapshot() -> DisplayEnvSnapshot {
         .and_then(|dir| {
             crate::filesystem::processes::wayland_socket_metadata(&dir.join("wayland-0")).ok()
         })
-        .map(|meta| {
+        .is_some_and(|meta| {
             use std::os::unix::fs::FileTypeExt;
             meta.file_type().is_socket()
-        })
-        .unwrap_or(false);
+        });
     DisplayEnvSnapshot {
         xdg_session_type: crate::config::environment::xdg_session_type().ok(),
         wayland_display: crate::config::environment::wayland_display().ok(),
