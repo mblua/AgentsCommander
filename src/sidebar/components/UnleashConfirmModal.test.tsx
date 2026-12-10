@@ -47,7 +47,9 @@ describe("UnleashConfirmModal", () => {
     expect(dialog.getAttribute("aria-modal")).toBe("true");
     const text = dialog.textContent!.replace(/\s+/g, " ");
     expect(text).toContain("Unleash dev-rust?");
-    expect(text).toContain("remove the workspace restrictions from the context it gives this agent");
+    expect(text).toContain(
+      "remove the workspace restrictions from the context it gives this agent"
+    );
     expect(text).toContain("The Git brakes are removed too");
     expect(text).toContain("The session will be restarted now.");
   });
