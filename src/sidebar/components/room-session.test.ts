@@ -31,7 +31,8 @@ function replica(roomName: string): AcAgentReplica {
 
 // The CI half. `repoPaths` carries the EXACT string the remote-activity
 // payload is keyed by, because the map applies no normalization.
-const ciRepoPath = (roomName: string): string => `${projectPath}\\.ac\\${roomName}\\repo-AgentsCommander`;
+const ciRepoPath = (roomName: string): string =>
+  `${projectPath}\\.ac\\${roomName}\\repo-AgentsCommander`;
 
 function ciReplica(roomName: string, overrides: Partial<AcAgentReplica> = {}): AcAgentReplica {
   return { ...replica(roomName), repoPaths: [ciRepoPath(roomName)], ...overrides };
