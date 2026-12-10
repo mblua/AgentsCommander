@@ -140,7 +140,7 @@ impl QuestionBoardOperations for tauri::AppHandle {
         Box::pin(async move {
             let store = QuestionHost::question_store(self)?;
             let now = chrono::Utc::now();
-            let (target, count) = question_board_call(self, move |store| {
+            let (pending, count) = question_board_call(self, move |store| {
                 store.user_answer(id, &picked, &text, now)
             })
             .await?;
@@ -150,7 +150,7 @@ impl QuestionBoardOperations for tauri::AppHandle {
                 crate::api::ApiMessageWarnings::message_warnings(self),
                 store,
                 id,
-                target,
+                pending.target,
                 QuestionNoticeKind::Answered,
             ));
             Ok(json!({ "ok": true }))
@@ -161,7 +161,7 @@ impl QuestionBoardOperations for tauri::AppHandle {
         Box::pin(async move {
             let store = QuestionHost::question_store(self)?;
             let now = chrono::Utc::now();
-            let (target, count) =
+            let (pending, count) =
                 question_board_call(self, move |store| store.user_close(id, now)).await?;
             self.question_board_changed(count);
             tauri::async_runtime::spawn(question_notice::notify_owner(
@@ -169,7 +169,7 @@ impl QuestionBoardOperations for tauri::AppHandle {
                 crate::api::ApiMessageWarnings::message_warnings(self),
                 store,
                 id,
-                target,
+                pending.target,
                 QuestionNoticeKind::ClosedByUser,
             ));
             Ok(json!({ "ok": true }))

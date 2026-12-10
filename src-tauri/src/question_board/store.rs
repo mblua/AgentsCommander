@@ -12,7 +12,8 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use super::{
     split_fqn, turn, validate_new, validate_pick, validate_text, Author, MessageView, NewQuestion,
-    NoticeTarget, Owner, QuestionBoardError, QuestionState, QuestionView,
+    NoticeKind, NoticeTarget, Owner, PendingNotice, QuestionBoardError, QuestionState,
+    QuestionView,
 };
 
 const DB_FILENAME: &str = "question-board.sqlite3";
@@ -32,6 +33,15 @@ CREATE TABLE question_messages(
   author TEXT NOT NULL CHECK (author IN ('agent','user','system')),
   text TEXT NOT NULL, picked_json TEXT NOT NULL, created_at TEXT NOT NULL);
 CREATE INDEX question_messages_by_question ON question_messages(question_id, id);
+";
+
+/// Added without a version bump (#5904): an older build ignores the table and keeps working.
+const PENDING_NOTICES: &str = "
+CREATE TABLE IF NOT EXISTS question_pending_notices(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_id INTEGER NOT NULL REFERENCES questions(id),
+  kind TEXT NOT NULL CHECK (kind IN ('answered','closed-by-user')),
+  created_at TEXT NOT NULL);
 ";
 
 const QUESTION_COLUMNS: &str = "id, owner_fqn, project, room, agent, question, level1, \
@@ -162,6 +172,27 @@ fn set_state(
     Ok(())
 }
 
+/// Records a notice as pending; used only inside a `write` transaction.
+fn insert_pending(
+    tx: &Transaction<'_>,
+    id: i64,
+    kind: NoticeKind,
+    target: NoticeTarget,
+    now: DateTime<Utc>,
+) -> Result<PendingNotice, QuestionBoardError> {
+    tx.execute(
+        "INSERT INTO question_pending_notices(question_id, kind, created_at) \
+         VALUES (?1, ?2, ?3)",
+        params![id, kind.as_str(), timestamp(now)],
+    )?;
+    Ok(PendingNotice {
+        id: tx.last_insert_rowid(),
+        question_id: id,
+        kind,
+        target,
+    })
+}
+
 fn read_messages(tx: &Transaction<'_>, id: i64) -> Result<Vec<MessageView>, QuestionBoardError> {
     let mut statement = tx.prepare(
         "SELECT id, author, text, picked_json, created_at FROM question_messages \
@@ -278,6 +309,7 @@ fn migrate(conn: &Connection) -> Result<(), QuestionBoardError> {
             )));
         }
     }
+    tx.execute_batch(PENDING_NOTICES)?;
     tx.commit()?;
     Ok(())
 }
@@ -410,7 +442,7 @@ impl QuestionStore {
         picked: &[String],
         text: &str,
         now: DateTime<Utc>,
-    ) -> Result<NoticeTarget, QuestionBoardError> {
+    ) -> Result<PendingNotice, QuestionBoardError> {
         self.write(|tx| {
             let head = Head::read(tx, id)?;
             head.require_state(id, &[QuestionState::Open])?;
@@ -421,7 +453,7 @@ impl QuestionStore {
                 return Err(QuestionBoardError::Invalid(message));
             }
             insert_message(tx, id, Author::User, &text, picked, now)?;
-            Ok(head.notice_target())
+            insert_pending(tx, id, NoticeKind::Answered, head.notice_target(), now)
         })
     }
 
@@ -429,12 +461,12 @@ impl QuestionStore {
         &self,
         id: i64,
         now: DateTime<Utc>,
-    ) -> Result<NoticeTarget, QuestionBoardError> {
+    ) -> Result<PendingNotice, QuestionBoardError> {
         self.write(|tx| {
             let head = Head::read(tx, id)?;
             head.require_state(id, &[QuestionState::Open])?;
             set_state(tx, id, QuestionState::ClosedByUser, Some(timestamp(now)))?;
-            Ok(head.notice_target())
+            insert_pending(tx, id, NoticeKind::ClosedByUser, head.notice_target(), now)
         })
     }
 
@@ -455,6 +487,70 @@ impl QuestionStore {
         self.write(|tx| {
             Head::read(tx, id)?;
             insert_message(tx, id, Author::System, text, &[], now)
+        })
+    }
+
+    /// Every notice whose final outcome is not recorded yet, oldest first.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "#5904 P01: first non-test caller lands in P02")
+    )]
+    pub(crate) fn pending_notices(&self) -> Result<Vec<PendingNotice>, QuestionBoardError> {
+        self.write(|tx| {
+            let mut statement = tx.prepare(
+                "SELECT p.id, p.question_id, p.kind, q.owner_fqn, q.owner_root, q.agent \
+                 FROM question_pending_notices p JOIN questions q ON q.id = p.question_id \
+                 ORDER BY p.id",
+            )?;
+            let rows = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                    NoticeTarget {
+                        owner_fqn: row.get(3)?,
+                        owner_root: row.get(4)?,
+                        agent: row.get(5)?,
+                    },
+                ))
+            })?;
+            let mut notices = Vec::new();
+            for row in rows {
+                let (id, question_id, kind, target) = row?;
+                let kind = NoticeKind::parse(&kind).ok_or_else(|| {
+                    QuestionBoardError::Storage(format!("unknown notice kind {kind}"))
+                })?;
+                notices.push(PendingNotice {
+                    id,
+                    question_id,
+                    kind,
+                    target,
+                });
+            }
+            Ok(notices)
+        })
+    }
+
+    /// Removes the pending row and writes the final thread message in one transaction.
+    /// A row that is already gone is not an error.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "#5904 P01: first non-test caller lands in P02")
+    )]
+    pub(crate) fn finish_notice(
+        &self,
+        notice_id: i64,
+        question_id: i64,
+        text: &str,
+        now: DateTime<Utc>,
+    ) -> Result<(), QuestionBoardError> {
+        self.write(|tx| {
+            Head::read(tx, question_id)?;
+            tx.execute(
+                "DELETE FROM question_pending_notices WHERE id = ?1",
+                params![notice_id],
+            )?;
+            insert_message(tx, question_id, Author::System, text, &[], now)
         })
     }
 
