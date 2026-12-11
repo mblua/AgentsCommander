@@ -31,6 +31,8 @@ const QuestionsApp: Component = () => {
   const byId = createMemo(() => new Map(data.list.map((q) => [q.id, q])));
   const projects = createMemo(() => distinct(data.list.map((q) => q.project)));
   const rooms = createMemo(() => distinct(data.list.map((q) => q.room)));
+  const pendingSends = new Set<number>();
+  let page!: HTMLDivElement;
   let bar!: HTMLDivElement;
   let list!: HTMLDivElement;
 
@@ -100,23 +102,29 @@ const QuestionsApp: Component = () => {
   };
 
   const send = async (id: number) => {
+    if (pendingSends.has(id)) return;
     const u = uiOf(id);
     const text = u.draft.trim();
     if (u.picks.length === 0 && !text) return;
+    pendingSends.add(id);
     try {
-      await QuestionBoardAPI.answer(id, [...u.picks], text);
-    } catch (error) {
-      patch(id, { error: errorText(error) });
-      return;
+      try {
+        await QuestionBoardAPI.answer(id, [...u.picks], text);
+      } catch (error) {
+        patch(id, { error: errorText(error) });
+        return;
+      }
+      const index = data.list.findIndex((q) => q.id === id);
+      if (index >= 0) setData("list", index, "turn", "agent");
+      patch(id, { picks: [], draft: "", open: false, formOpen: false, error: null });
+      resort();
+      const next = nextWaiting(order(), byId(), id);
+      if (next === undefined) return;
+      patch(next, { open: true, formOpen: true });
+      list.querySelector(`[data-question-id="${next}"]`)?.scrollIntoView({ block: "nearest" });
+    } finally {
+      pendingSends.delete(id);
     }
-    const index = data.list.findIndex((q) => q.id === id);
-    if (index >= 0) setData("list", index, "turn", "agent");
-    patch(id, { picks: [], draft: "", open: false, formOpen: false, error: null });
-    resort();
-    const next = nextWaiting(order(), byId(), id);
-    if (next === undefined) return;
-    patch(next, { open: true, formOpen: true });
-    list.querySelector(`[data-question-id="${next}"]`)?.scrollIntoView({ block: "nearest" });
   };
 
   const changeState = async (id: number, action: "close" | "reopen") => {
@@ -148,6 +156,68 @@ const QuestionsApp: Component = () => {
         if (s.state === "connected") void refresh();
       }),
     ];
+    let gesture: {
+      id: number;
+      x: number;
+      y: number;
+      distance: number;
+      actionLabel: boolean;
+      nativeControl: HTMLInputElement | HTMLTextAreaElement | null;
+    } | undefined;
+    const pointerDown = (e: PointerEvent) => {
+      gesture = undefined;
+      const target = e.target;
+      if (e.pointerType !== "mouse" || !e.isPrimary || e.button !== 0 ||
+          !(target instanceof Element) || !page.contains(target)) return;
+      gesture = {
+        id: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        distance: 0,
+        actionLabel: target.closest(".qb-action-label") !== null,
+        nativeControl:
+          target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement
+            ? target : null,
+      };
+    };
+    const displacement = (e: MouseEvent, origin: { x: number; y: number }) =>
+      Math.max(Math.abs(e.clientX - origin.x), Math.abs(e.clientY - origin.y));
+    const pointerMove = (e: PointerEvent) => {
+      if (!gesture || e.pointerId !== gesture.id || !(e.buttons & 1)) return;
+      gesture.distance = Math.max(gesture.distance, displacement(e, gesture));
+    };
+    const pointerCancel = (e: PointerEvent) => {
+      if (e.pointerId === gesture?.id) gesture = undefined;
+    };
+    const hasPageSelection = (control: HTMLInputElement | HTMLTextAreaElement | null) => {
+      if (control && page.contains(control)) {
+        const { selectionStart, selectionEnd } = control;
+        if (typeof selectionStart === "number" && typeof selectionEnd === "number" &&
+            selectionStart < selectionEnd) return true;
+      }
+      const selection = document.getSelection();
+      if (!selection || selection.isCollapsed) return false;
+      for (let i = 0; i < selection.rangeCount; i++) {
+        const range = selection.getRangeAt(i);
+        if (!range.collapsed && range.intersectsNode(page)) return true;
+      }
+      return false;
+    };
+    const guardSelectionClick = (e: MouseEvent) => {
+      const down = gesture;
+      gesture = undefined;
+      if (!down || e.detail <= 0) return;
+      const distance = Math.max(down.distance, displacement(e, down));
+      if (distance === 0) return;
+      if ((down.actionLabel && distance >= 4) || hasPageSelection(down.nativeControl)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    };
+    document.addEventListener("pointerdown", pointerDown, true);
+    document.addEventListener("pointermove", pointerMove, true);
+    document.addEventListener("pointercancel", pointerCancel, true);
+    document.addEventListener("click", guardSelectionClick, true);
     document.addEventListener("click", closeMenus);
     let observer: ResizeObserver | undefined;
     if (typeof ResizeObserver !== "undefined") {
@@ -159,6 +229,10 @@ const QuestionsApp: Component = () => {
     void refresh();
     onCleanup(() => {
       disposed = true;
+      document.removeEventListener("pointerdown", pointerDown, true);
+      document.removeEventListener("pointermove", pointerMove, true);
+      document.removeEventListener("pointercancel", pointerCancel, true);
+      document.removeEventListener("click", guardSelectionClick, true);
       document.removeEventListener("click", closeMenus);
       observer?.disconnect();
       for (const p of unlistens) void p.then((off) => off()).catch(() => undefined);
@@ -166,7 +240,7 @@ const QuestionsApp: Component = () => {
   });
 
   return (
-    <div class="qb-page">
+    <div class="qb-page" ref={page}>
       <div class="qb-bar" ref={bar}>
         <input
           type="search"

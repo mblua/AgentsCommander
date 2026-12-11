@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import type { QuestionView } from "../shared/question-board";
@@ -56,12 +57,50 @@ const ids = () =>
 const head = (id: number) => card(id).querySelector(".qb-head") as HTMLElement;
 const textarea = (id: number) => card(id).querySelector("textarea") as HTMLTextAreaElement;
 const sendButton = (id: number) => card(id).querySelector(".qb-send") as HTMLButtonElement;
-const buttonText = (id: number, text: string) =>
-  [...card(id).querySelectorAll("button")].find((b) => b.textContent?.includes(text)) as
-    HTMLButtonElement;
-const type = (el: HTMLTextAreaElement, value: string) => {
+const actionLabel = (id: number, text: string) =>
+  [...card(id).querySelectorAll<HTMLLabelElement>(".qb-action-label")].find((label) =>
+    label.textContent?.includes(text),
+  )!;
+const buttonText = (id: number, text: string) => actionLabel(id, text).control as HTMLButtonElement;
+const type = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
   el.value = value;
   el.dispatchEvent(new Event("input", { bubbles: true }));
+};
+
+const pressEnter = (el: HTMLTextAreaElement, init: KeyboardEventInit = {}) =>
+  el.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Enter",
+    bubbles: true,
+    cancelable: true,
+    ...init,
+  }));
+
+const mousePointer = (el: Element, name: "pointerdown" | "pointermove", x: number) => {
+  // jsdom 25 exposes MouseEvent, so add the pointer fields the page reads.
+  const event = new MouseEvent(name, {
+    bubbles: true,
+    cancelable: true,
+    clientX: x,
+    buttons: 1,
+  });
+  el.dispatchEvent(Object.assign(event, { pointerId: 1, pointerType: "mouse", isPrimary: true }));
+};
+
+const mouseClick = (el: Element, x: number, detail = 1) =>
+  el.dispatchEvent(new MouseEvent("click", {
+    bubbles: true,
+    cancelable: true,
+    clientX: x,
+    detail,
+  }));
+
+const selectContents = (el: Element) => {
+  const range = document.createRange();
+  range.selectNodeContents(el);
+  const selection = document.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return selection;
 };
 
 async function emitChange(questions: QuestionView[]) {
@@ -101,6 +140,8 @@ beforeEach(() => {
 afterEach(() => {
   dispose?.();
   dispose = undefined;
+  document.getSelection()?.removeAllRanges();
+  delete document.documentElement.dataset.window;
   root.remove();
   vi.restoreAllMocks();
 });
@@ -150,7 +191,8 @@ describe("QuestionsApp", () => {
 
   it("menu close and reopen call the API", async () => {
     await mount([question(1), question(2, { state: "closed-by-user", turn: null })]);
-    buttonText(1, "⋯").click();
+    actionLabel(1, "⋯").click();
+    expect(card(1).querySelector(".qb-body")).toBeNull();
     buttonText(1, "Mark as closed (closed-by-user)").click();
     await flush();
     expect(h.api.close).toHaveBeenCalledWith(1);
@@ -181,6 +223,215 @@ describe("QuestionsApp", () => {
     expect(card(3).querySelector(".qb-body")).toBeNull();
     expect(card(2).querySelector("textarea")).not.toBeNull();
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
+  it("Shift+Enter sends the picks and trimmed draft and opens the next card", async () => {
+    await mount([question(3), question(2)]);
+    head(3).click();
+    card(3).querySelector<HTMLInputElement>("input[type=radio]")!.click();
+    type(textarea(3), "  because  ");
+
+    expect(pressEnter(textarea(3), { shiftKey: true })).toBe(false);
+    await flush();
+
+    expect(h.api.answer).toHaveBeenCalledExactlyOnceWith(3, ["Yes"], "because");
+    expect(card(3).textContent).toContain("Waiting for the agent");
+    expect(card(3).querySelector(".qb-body")).toBeNull();
+    expect(textarea(2)).not.toBeNull();
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
+  });
+
+  it("preserves native Enter and ignores ineligible or modified Shift+Enter", async () => {
+    await mount([question(1)]);
+    head(1).click();
+    const answer = textarea(1);
+
+    expect(pressEnter(answer, { shiftKey: true })).toBe(true);
+    type(answer, "  \n  ");
+    expect(pressEnter(answer, { shiftKey: true })).toBe(true);
+    type(answer, "draft");
+    expect(pressEnter(answer)).toBe(true);
+    for (const modifier of ["ctrlKey", "altKey", "metaKey", "isComposing"]) {
+      expect(pressEnter(answer, { shiftKey: true, [modifier]: true })).toBe(true);
+    }
+    expect(h.api.answer).not.toHaveBeenCalled();
+
+    type(answer, "");
+    card(1).querySelector<HTMLInputElement>("input[type=radio]")!.click();
+    expect(pressEnter(answer, { shiftKey: true })).toBe(false);
+    expect(h.api.answer).toHaveBeenCalledExactlyOnceWith(1, ["Yes"], "");
+    await flush();
+  });
+
+  it("shares a pending send across controls and retries only on a fresh press", async () => {
+    await mount([question(1)]);
+    head(1).click();
+    const answer = textarea(1);
+    const radio = card(1).querySelector<HTMLInputElement>("input[type=radio]")!;
+    radio.click();
+    type(answer, "  retry me  ");
+    let reject!: Deferred<never>["reject"];
+    h.api.answer.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail; }));
+
+    expect(pressEnter(answer, { shiftKey: true })).toBe(false);
+    expect(pressEnter(answer, { shiftKey: true })).toBe(false);
+    sendButton(1).click();
+    expect(h.api.answer).toHaveBeenCalledExactlyOnceWith(1, ["Yes"], "retry me");
+
+    reject(new Error("Try again"));
+    await flush();
+    expect(card(1).querySelector('[role="alert"]')?.textContent).toBe("Try again");
+    expect(textarea(1)).toBe(answer);
+    expect(answer.value).toBe("  retry me  ");
+    expect(radio.checked).toBe(true);
+    expect(pressEnter(answer, { shiftKey: true, repeat: true })).toBe(false);
+    expect(h.api.answer).toHaveBeenCalledTimes(1);
+    expect(pressEnter(answer, { shiftKey: true })).toBe(false);
+    expect(h.api.answer).toHaveBeenCalledTimes(2);
+    expect(h.api.answer).toHaveBeenLastCalledWith(1, ["Yes"], "retry me");
+    await flush();
+  });
+
+  it("preserves selected titles and option labels while ordinary clicks still work", async () => {
+    await mount([question(1), question(2, { multiple: true })]);
+    const title = card(1).querySelector(".qb-title")!;
+    mousePointer(title, "pointerdown", 10);
+    mousePointer(title, "pointermove", 12);
+    const selection = selectContents(title);
+    expect(mouseClick(title, 12)).toBe(false);
+    expect(selection.toString()).toBe("Question 1?");
+    expect(card(1).querySelector(".qb-body")).toBeNull();
+    mousePointer(title, "pointerdown", 10);
+    expect(mouseClick(title, 10)).toBe(true);
+    expect(card(1).querySelector(".qb-body")).not.toBeNull();
+    head(2).click();
+
+    for (const [id, kind] of [[1, "radio"], [2, "checkbox"]] as const) {
+      const input = card(id).querySelector<HTMLInputElement>(`input[type=${kind}]`)!;
+      const label = input.closest("label")!;
+      const text = label.querySelector("span")!;
+      mousePointer(text, "pointerdown", 10);
+      mousePointer(text, "pointermove", 12);
+      selectContents(text);
+      expect(mouseClick(text, 12)).toBe(false);
+      expect(selection.toString()).toBe("Yes");
+      expect(input.checked).toBe(false);
+      mousePointer(text, "pointerdown", 10);
+      expect(mouseClick(text, 10)).toBe(true);
+      expect(input.checked).toBe(true);
+    }
+  });
+
+  it("keeps action labels selectable and forwards stationary or keyboard clicks once", async () => {
+    await mount([question(1)]);
+    head(1).click();
+    const explanation = actionLabel(1, "Explanation (5 lines)");
+    const send = actionLabel(1, "Send");
+    for (const label of [explanation, send]) {
+      expect(label.control).toBeInstanceOf(HTMLButtonElement);
+      expect(label.previousElementSibling).toBe(label.control);
+      expect(label.control?.getAttribute("aria-labelledby")).toBe(label.id);
+      expect(getComputedStyle(label).display).not.toBe("none");
+      expect(label.tabIndex).toBe(-1);
+    }
+    expect(sendButton(1).disabled).toBe(true);
+    mousePointer(send, "pointerdown", 10);
+    const selection = selectContents(send);
+    expect(mouseClick(send, 12)).toBe(false);
+    expect(selection.toString()).toBe("Send");
+    mousePointer(send, "pointerdown", 10);
+    expect(mouseClick(send, 10)).toBe(true);
+    sendButton(1).click();
+    expect(h.api.answer).not.toHaveBeenCalled();
+
+    selection.removeAllRanges();
+    mousePointer(explanation, "pointerdown", 10);
+    mousePointer(explanation, "pointermove", 14);
+    expect(mouseClick(explanation, 10)).toBe(false);
+    expect(card(1).querySelector(".qb-level-text")).toBeNull();
+    mousePointer(explanation, "pointerdown", 10);
+    selectContents(explanation);
+    expect(mouseClick(explanation, 12)).toBe(false);
+    expect(selection.toString()).toContain("Explanation (5 lines)");
+    expect(card(1).querySelector(".qb-level-text")).toBeNull();
+    mousePointer(explanation, "pointerdown", 10);
+    expect(mouseClick(explanation, 10)).toBe(true);
+    expect(card(1).querySelector(".qb-level-text")?.textContent).toBe("Level one 1");
+    const explanationButton = buttonText(1, "Explanation (5 lines)");
+    explanationButton.focus();
+    expect(document.activeElement).toBe(explanationButton);
+    mousePointer(explanation, "pointerdown", 10);
+    mousePointer(explanation, "pointermove", 14);
+    expect(mouseClick(explanationButton, 14, 0)).toBe(true);
+    expect(card(1).querySelector(".qb-level-text")).toBeNull();
+
+    type(textarea(1), "draft");
+    expect(sendButton(1).disabled).toBe(false);
+    selection.removeAllRanges();
+    mousePointer(send, "pointerdown", 10);
+    expect(mouseClick(send, 14)).toBe(false);
+    mousePointer(send, "pointerdown", 10);
+    selectContents(send);
+    expect(mouseClick(send, 12)).toBe(false);
+    expect(selection.toString()).toBe("Send");
+    expect(h.api.answer).not.toHaveBeenCalled();
+    mousePointer(send, "pointerdown", 10);
+    expect(mouseClick(send, 10)).toBe(true);
+    expect(h.api.answer).toHaveBeenCalledExactlyOnceWith(1, [], "draft");
+    await flush();
+  });
+
+  it("keeps menus open when selecting native answer and search text", async () => {
+    await mount([question(1)]);
+    head(1).click();
+    const answer = textarea(1);
+    const search = root.querySelector<HTMLInputElement>('input[type="search"]')!;
+    type(answer, "draft answer");
+    type(search, "Question");
+
+    for (const control of [answer, search]) {
+      buttonText(1, "⋯").click();
+      expect(card(1).querySelector(".qb-menu")).not.toBeNull();
+      control.focus();
+      document.getSelection()?.removeAllRanges();
+      mousePointer(control, "pointerdown", 10);
+      mousePointer(control, "pointermove", 12);
+      control.setSelectionRange(0, 5);
+      expect(document.getSelection()?.isCollapsed).toBe(true);
+      expect(mouseClick(control, 12)).toBe(false);
+      expect([control.selectionStart, control.selectionEnd]).toEqual([0, 5]);
+      expect(card(1).querySelector(".qb-menu")).not.toBeNull();
+      mousePointer(control, "pointerdown", 10);
+      expect(mouseClick(control, 10)).toBe(true);
+      expect(card(1).querySelector(".qb-menu")).toBeNull();
+    }
+  });
+
+  it("scopes selection to Questions and keeps the answer hint in the placeholder", async () => {
+    await mount([question(1)]);
+    head(1).click();
+    const moduleUrl = import.meta.url;
+    const css = readFileSync(new URL("./styles/questions.css", moduleUrl), "utf8");
+    const rules = [...css.matchAll(/([^{}]+)\{([^{}]+)\}/g)]
+      .filter(([, , declarations]) => declarations.includes("user-select"));
+    expect(rules).toHaveLength(1);
+    const [, selector, declarations] = rules[0];
+    const page = 'html[data-window="questions"] .qb-page';
+    expect(selector.split(",").map((part) => part.trim())).toEqual([
+      page,
+      page + " .qb-options label",
+      page + " .qb-action-label",
+    ]);
+    expect(declarations).toMatch(/-webkit-user-select:\s*text;/);
+    expect(declarations).toMatch(/\suser-select:\s*text;/);
+    expect(root.querySelectorAll(selector).length).toBeGreaterThan(1);
+    document.documentElement.dataset.window = "sidebar";
+    expect(root.querySelector(selector)).toBeNull();
+
+    const hint = "Write an answer or a counter-question...";
+    expect(textarea(1).placeholder).toBe(hint);
+    expect(textarea(1).value).toBe("");
+    expect(root.textContent).not.toContain(hint);
   });
 
   it("(a) failed Send keeps the draft and shows the error; pending Send changes nothing",

@@ -23,6 +23,13 @@ html[data-window="questions"] body {
   padding: 0 16px 48px;
 }
 
+html[data-window="questions"] .qb-page,
+html[data-window="questions"] .qb-page .qb-options label,
+html[data-window="questions"] .qb-page .qb-action-label {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .qb-page button,
 .qb-page input,
 .qb-page select,
@@ -172,19 +179,45 @@ html[data-window="questions"] body {
   position: relative;
 }
 
+.qb-action {
+  display: inline-grid;
+}
+
+.qb-action > button,
+.qb-action-label {
+  grid-area: 1 / 1;
+}
+
+.qb-action > button {
+  min-width: 0;
+  padding: 0;
+  cursor: pointer;
+}
+
+.qb-action-label {
+  position: relative;
+  cursor: pointer;
+  text-align: center;
+}
+
 .qb-dots-button {
   background: transparent;
   border: 0;
-  cursor: pointer;
+  border-radius: 4px;
+}
+
+.qb-dots-button + .qb-action-label {
   padding: 0 6px;
   font-size: 18px;
   line-height: 1;
   color: var(--sidebar-fg-dim);
-  border-radius: 4px;
 }
 
-.qb-dots-button:hover {
+.qb-action:hover > .qb-dots-button {
   background: var(--sidebar-active);
+}
+
+.qb-action:hover > .qb-dots-button + .qb-action-label {
   color: var(--sidebar-fg);
 }
 
@@ -200,17 +233,21 @@ html[data-window="questions"] body {
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
 }
 
-.qb-menu button {
-  display: block;
-  width: 100%;
-  text-align: left;
-  background: transparent;
-  border: 0;
-  padding: 8px 10px;
-  cursor: pointer;
+.qb-menu .qb-action {
+  display: grid;
 }
 
-.qb-menu button:hover {
+.qb-menu button {
+  background: transparent;
+  border: 0;
+}
+
+.qb-menu .qb-action-label {
+  padding: 8px 10px;
+  text-align: left;
+}
+
+.qb-menu .qb-action:hover > button {
   background: var(--sidebar-hover);
 }
 
@@ -223,11 +260,13 @@ html[data-window="questions"] body {
   margin-top: 8px;
 }
 
-.qb-level > button {
+.qb-level .qb-action > button {
   background: transparent;
   border: 0;
+}
+
+.qb-level .qb-action-label {
   padding: 2px 0;
-  cursor: pointer;
   color: var(--sidebar-accent);
 }
 
@@ -325,15 +364,18 @@ html[data-window="questions"] body {
 
 .qb-send {
   background: var(--sidebar-active);
-  color: var(--sidebar-accent);
   border: 0;
   border-radius: 6px;
+}
+
+.qb-send + .qb-action-label {
   padding: 8px 14px;
-  cursor: pointer;
+  color: var(--sidebar-accent);
   font-weight: 600;
 }
 
-.qb-send:disabled {
+.qb-send:disabled,
+.qb-send:disabled + .qb-action-label {
   cursor: default;
   opacity: 0.5;
 }

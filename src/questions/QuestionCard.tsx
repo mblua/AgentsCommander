@@ -62,6 +62,46 @@ const Message: Component<{ m: QuestionMessage; agent: string }> = (props) => (
   </div>
 );
 
+const QuestionAction: Component<{
+  questionId: number;
+  name: "actions" | "state" | "send" | "level1" | "level2";
+  text: string;
+  class?: string;
+  title?: string;
+  expanded?: boolean;
+  role?: "menuitem";
+  disabled?: boolean;
+  onClick: (e: MouseEvent) => void;
+}> = (props) => {
+  const id = () => `qb-${props.questionId}-${props.name}`;
+  const labelId = () => `${id()}-label`;
+
+  return (
+    <span class="qb-action">
+      <button
+        type="button"
+        id={id()}
+        class={props.class}
+        title={props.title}
+        aria-label={props.title}
+        aria-labelledby={props.title ? undefined : labelId()}
+        aria-expanded={props.expanded}
+        role={props.role}
+        disabled={props.disabled}
+        onClick={props.onClick}
+      />
+      <label
+        class="qb-action-label"
+        id={labelId()}
+        for={id()}
+        on:click={(e) => e.stopPropagation()}
+      >
+        {props.text}
+      </label>
+    </span>
+  );
+};
+
 const QuestionCard: Component<QuestionCardProps> = (props) => {
   const isOpen = () => props.q.state === "open";
   const canSend = () => props.ui.picks.length > 0 || props.ui.draft.trim() !== "";
@@ -114,32 +154,31 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
         </div>
       </div>
       <div class="qb-dots">
-        <button
-          type="button"
+        <QuestionAction
+          questionId={props.q.id}
+          name="actions"
           class="qb-dots-button"
           title="More actions"
-          aria-label="More actions"
-          aria-expanded={props.ui.menu}
+          expanded={props.ui.menu}
+          text="⋯"
           onClick={(e) => {
             e.stopPropagation();
             props.patch({ menu: !props.ui.menu });
           }}
-        >
-          ⋯
-        </button>
+        />
         <Show when={props.ui.menu}>
           <div class="qb-menu" role="menu">
-            <button
-              type="button"
+            <QuestionAction
+              questionId={props.q.id}
+              name="state"
               role="menuitem"
+              text={isOpen() ? "Mark as closed (closed-by-user)" : "Reopen question"}
               onClick={(e) => {
                 e.stopPropagation();
                 if (isOpen()) props.onClose();
                 else props.onReopen();
               }}
-            >
-              {isOpen() ? "Mark as closed (closed-by-user)" : "Reopen question"}
-            </button>
+            />
           </div>
         </Show>
       </div>
@@ -169,10 +208,21 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
           placeholder="Write an answer or a counter-question..."
           value={props.ui.draft}
           onInput={(e) => props.patch({ draft: e.currentTarget.value })}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter" || !e.shiftKey || e.ctrlKey || e.altKey ||
+                e.metaKey || e.isComposing || !canSend()) return;
+            e.preventDefault();
+            if (!e.repeat) props.onSend();
+          }}
         />
-        <button type="button" class="qb-send" disabled={!canSend()} onClick={() => props.onSend()}>
-          Send
-        </button>
+        <QuestionAction
+          questionId={props.q.id}
+          name="send"
+          class="qb-send"
+          text="Send"
+          disabled={!canSend()}
+          onClick={() => props.onSend()}
+        />
       </div>
     </>
   );
@@ -190,21 +240,24 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
       <Show when={props.ui.open}>
         <div class="qb-body">
           <div class="qb-level">
-            <button
-              type="button"
+            <QuestionAction
+              questionId={props.q.id}
+              name="level1"
+              text={(props.ui.level1 ? "▾ " : "▸ ") + "Explanation (5 lines)"}
               onClick={() => props.patch({ level1: !props.ui.level1, level2: false })}
-            >
-              {(props.ui.level1 ? "▾ " : "▸ ") + "Explanation (5 lines)"}
-            </button>
+            />
             <Show when={props.ui.level1}>
               <div class="qb-level-text">{props.q.level1}</div>
             </Show>
           </div>
           <Show when={props.ui.level1}>
             <div class="qb-level">
-              <button type="button" onClick={() => props.patch({ level2: !props.ui.level2 })}>
-                {(props.ui.level2 ? "▾ " : "▸ ") + "More detail (10 more lines)"}
-              </button>
+              <QuestionAction
+                questionId={props.q.id}
+                name="level2"
+                text={(props.ui.level2 ? "▾ " : "▸ ") + "More detail (10 more lines)"}
+                onClick={() => props.patch({ level2: !props.ui.level2 })}
+              />
               <Show when={props.ui.level2}>
                 <div class="qb-level-text">{props.q.level2}</div>
               </Show>
