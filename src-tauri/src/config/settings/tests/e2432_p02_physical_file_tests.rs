@@ -73,14 +73,14 @@ fn e2432_p02_registered_scoped_save_raw_alias_and_fresh_revision() {
         raw["agents"][0]["extension"],
         source()["agents"][0]["extension"]
     );
-    assert_eq!(
-        raw["codingAgentProfiles"]["profilesByBaseHash"][&hash]["B"]["opaque"],
-        json!({"keep":true})
-    );
+    // #5910: the only row left `hash`, so its set moved with the row.
+    assert!(raw["codingAgentProfiles"]["profilesByBaseHash"]
+        .get(&hash)
+        .is_none());
     let new_hash = configuration_identity("tool --new", &[]);
     assert_eq!(
-        raw["codingAgentProfiles"]["profilesByBaseHash"][&new_hash],
-        raw["codingAgentProfiles"]["profilesByBaseHash"][&hash]
+        raw["codingAgentProfiles"]["profilesByBaseHash"][&new_hash]["B"]["opaque"],
+        json!({"keep":true})
     );
     assert!(raw["codingAgentProfiles"].get("profilesByAgent").is_none());
     assert_eq!(std::fs::read(&path).unwrap(), main);
@@ -349,9 +349,10 @@ fn e2432_p02_profile_edits_preserve_unknowns_and_reject_duplicate_or_orphan_targ
         edits(json!({"rows":[{"entryHint":"same","action":"delete","patch":{}}],"profileSets":[]}));
     let removed = prepare_agent_file_edits(&after, true, &deletion).unwrap();
     assert!(removed["agents"].as_array().unwrap().is_empty());
+    // #5910: deleting the last row releases its set.
     assert_eq!(
         removed["codingAgentProfiles"]["profilesByBaseHash"],
-        after["codingAgentProfiles"]["profilesByBaseHash"]
+        json!({})
     );
 }
 

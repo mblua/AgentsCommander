@@ -6,11 +6,11 @@ use super::super::{
     captured_registered_profile_object, coding_agent_identity_with_physical_overlay,
     ensure_project_paths_migrated_at_locked_path, identity_violation_message,
     legacy_profiles_shape_present, physical_identity_violations, physical_profile_rows,
-    prepare_registered_profile_owner, production_instance_base, project_physical_profiles,
-    read_agents_instance_file, recheck_registered_profile_gate, refresh_agent_id_hashes,
-    refresh_pair_id_hashes, registered_profiles_for_read, repair_loaded_response_close_settings,
-    repair_loaded_room_idle_confirmation_settings, replace_project_projection,
-    restore_agents_groups_for_redecode, restore_codex_home_carrier,
+    physical_profile_sets, prepare_registered_profile_owner, production_instance_base,
+    project_physical_profiles, read_agents_instance_file, recheck_registered_profile_gate,
+    refresh_agent_id_hashes, refresh_pair_id_hashes, registered_profiles_for_read,
+    repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
+    replace_project_projection, restore_agents_groups_for_redecode, restore_codex_home_carrier,
     restrict_split_profile_mutation_rows, retain_selected_legacy_profile_aliases,
     retain_unknown_registered_agent_fields, rotate_settings_backups, save_agents_instance_file,
     select_project_source_at_locked_path, selected_registered_profile_owner,
@@ -27,7 +27,7 @@ use super::{
 };
 use crate::config::settings::project_path as projects;
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -580,12 +580,48 @@ fn prepare_save_profiles(
             validate_directional_prepared_identity(profile_before, prepared)?;
         }
     }
+    if directional_split && let Some(prepared) = prepared_profiles.as_mut() {
+        keep_directional_row_sets(profile_before, prepared)?;
+    }
     if (directional_split || settings.local_overlay_state.owns_top_level("agents"))
         && let Some(prepared) = prepared_profiles.as_mut().and_then(Value::as_object_mut)
     {
         prepared.remove("agents");
     }
     Ok(prepared_profiles)
+}
+
+/// #5910: in the directional split the sidecar (sets) is written before
+/// settings.json (rows). A set a saved row is on stays until that row is
+/// gone from disk, so a failed settings.json write loses no profiles.
+fn keep_directional_row_sets(before: &Value, prepared: &mut Value) -> Result<(), String> {
+    let old = physical_profile_sets(before, true)?;
+    let next = physical_profile_sets(prepared, true)?;
+    for hash in old.rows.values().collect::<BTreeSet<_>>() {
+        let Some(cells) = old.cells.get(hash) else {
+            continue;
+        };
+        if old
+            .rows
+            .iter()
+            .any(|(id, on)| on == hash && next.rows.get(id) == Some(hash))
+        {
+            continue;
+        }
+        let labels = old.labels.get(hash);
+        match next.cells.get(hash) {
+            None => {
+                let profiles = &mut prepared["codingAgentProfiles"];
+                profiles["profilesByBaseHash"][hash] = cells.clone();
+                if let Some(labels) = labels {
+                    profiles["profileLabelsByBaseHash"][hash] = labels.clone();
+                }
+            }
+            Some(now) if now == cells && next.labels.get(hash) == labels => {}
+            Some(_) => return Err(format!("sourceProfileConflict: {hash}")),
+        }
+    }
+    Ok(())
 }
 
 fn serialize_settings_object(

@@ -34,7 +34,7 @@ pub(crate) use registered::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -455,6 +455,7 @@ pub(crate) fn canonical_profile_source(
     }
     let mut sets = physical_profile_sets(before, registered)?;
     let next_rows = physical_profile_rows(incoming, registered)?;
+    release_unheld_profile_sets(&mut sets, &next_rows);
     let empty = serde_json::json!({});
     let incoming_profiles = profile_container(incoming, registered).unwrap_or(&empty);
     let compatible_draft =
@@ -544,6 +545,33 @@ pub(crate) fn canonical_profile_source(
         sets,
         [cells_key, labels_key],
     )
+}
+
+/// #5910: a set is released when a row leaves or lands on its hash and no
+/// saved row stays on it. The landing row then writes its own cells.
+fn release_unheld_profile_sets(sets: &mut PhysicalProfileSets, next: &BTreeMap<String, String>) {
+    let held: BTreeSet<&String> = next
+        .iter()
+        .filter(|(id, hash)| sets.rows.get(*id) == Some(*hash))
+        .map(|(_, hash)| hash)
+        .collect();
+    let left = sets
+        .rows
+        .iter()
+        .filter(|(id, hash)| next.get(*id) != Some(*hash));
+    let landed = next
+        .iter()
+        .filter(|(id, hash)| sets.rows.get(*id) != Some(*hash));
+    let released: Vec<String> = left
+        .chain(landed)
+        .map(|(_, hash)| hash)
+        .filter(|hash| !held.contains(hash))
+        .cloned()
+        .collect();
+    for hash in released {
+        sets.cells.remove(&hash);
+        sets.labels.remove(&hash);
+    }
 }
 
 /// Write the regrouped physical profile sets into a copy of `before`.
