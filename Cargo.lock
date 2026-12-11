@@ -27,6 +27,7 @@ dependencies = [
  "getrandom 0.3.4",
  "gio",
  "glib",
+ "gtk",
  "if-addrs",
  "image",
  "libc",

@@ -71,6 +71,7 @@ fn rejects_scripts_blanks_and_unknown_input() {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn screen_rect_offsets_by_the_client_origin_and_never_collapses() {
     let bounds = PaneBounds {
@@ -80,6 +81,27 @@ fn screen_rect_offsets_by_the_client_origin_and_never_collapses() {
         height: 0.0,
     };
     assert_eq!(screen_rect((100, -50), bounds), (110, -29, 300, 1));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn logical_rect_divides_by_scale_and_never_collapses() {
+    let bounds = PaneBounds {
+        x: 21.0,
+        y: 41.0,
+        width: 600.0,
+        height: 0.0,
+    };
+    assert_eq!(logical_rect(bounds, 2.0), (11, 21, 300, 1));
+    assert_eq!(logical_rect(bounds, 0.0), (21, 41, 600, 1));
+    // AC-5899-001 at 130 % zoom: CSS rect x devicePixelRatio 1.3, monitor scale 1.
+    let measured = PaneBounds {
+        x: 0.0,
+        y: 89.362,
+        width: 2010.814,
+        height: 1300.637,
+    };
+    assert_eq!(logical_rect(measured, 1.0), (0, 89, 2011, 1301));
 }
 
 #[test]
