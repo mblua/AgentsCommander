@@ -20,7 +20,9 @@ use tauri::{
 use tauri::{PhysicalPosition, PhysicalSize};
 
 #[cfg(target_os = "linux")]
-use gtk::prelude::{BinExt, Cast, ContainerExt, GtkWindowExt, ObjectExt, OverlayExt, WidgetExt};
+use gtk::prelude::{
+    BinExt, Cast, ContainerExt, GtkWindowExt, ObjectExt, OverlayExt, OverlaySignals, WidgetExt,
+};
 
 use crate::commands::window::webview_data::InstanceDataDir;
 
@@ -285,8 +287,9 @@ fn embed<R: Runtime>(
     Ok(rx)
 }
 
-/// Wraps `main`'s vbox in a `GtkOverlay` (once) and lays the page's
-/// `WebKitWebView` over it at `rect`, in logical pixels relative to `main`.
+/// Wraps `main`'s vbox in a `GtkOverlay` (once); the overlay places the page's
+/// `WebKitWebView` at `rect` (logical pixels relative to `main`) through its
+/// `get-child-position` signal.
 #[cfg(target_os = "linux")]
 fn embed_in_main<R: Runtime>(
     main: &WebviewWindow<R>,
@@ -322,6 +325,20 @@ fn embed_in_main<R: Runtime>(
             gw.remove(&vbox);
             let overlay = gtk::Overlay::new();
             overlay.add(&vbox);
+            // GTK keeps an overlay child's margins outside its window
+            // (gtkoverlay.c, gtk_overlay_compute_child_allocation), so the page
+            // lands at (margin_start, margin_top) with its size request.
+            overlay.connect_get_child_position(|_, child| {
+                if !child.is::<webkit2gtk::WebView>() {
+                    return None;
+                }
+                Some(gtk::gdk::Rectangle::new(
+                    0,
+                    0,
+                    child.margin_start().saturating_add(child.width_request()),
+                    child.margin_top().saturating_add(child.height_request()),
+                ))
+            });
             gw.add(&overlay);
             overlay.show();
             if let Some(widget) = saved {
@@ -337,14 +354,15 @@ fn embed_in_main<R: Runtime>(
             }
         }
         overlay.add_overlay(page);
-        page.set_halign(gtk::Align::Start);
-        page.set_valign(gtk::Align::Start);
+        page.set_halign(gtk::Align::Fill);
+        page.set_valign(gtk::Align::Fill);
         page.set_no_show_all(true);
         page.set_direction(gtk::TextDirection::Ltr);
     }
     page.set_margin_start(x);
     page.set_margin_top(y);
     page.set_size_request(width, height);
+    page.queue_resize();
     page.show();
     Ok(())
 }
