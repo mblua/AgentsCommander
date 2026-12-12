@@ -196,3 +196,56 @@ Shared by New Team (`X` = `newTeam.contextAlerts`) and Edit Team (`X` = `editTea
 | Target-window evidence | HWND-surface screenshot support; for non-reserved monitors, foreground/unobscured assertion before screen-rectangle capture |
 | Terminal internals | xterm buffer inspection is out of DOM-selector scope for #497 |
 | Drag/hold gestures | Future pointer actions for splitters and hold-to-record. `hover` shipped in #944 and deliberately dispatches no `pointermove` |
+
+## Questions Page (#5921)
+
+The Questions board runs in the in-app browser as automation window `questions` (`--window questions`).
+Start the testable binary `agentscommander_testeable.exe` (same name on Linux) with `--ui-automation`.
+The window is available only with this flag, while the browser shows the app's own board page
+from the running web server and after the page signals that it is ready.
+
+Open the board with `ui-click --window main --selector sidebar.questionBoard`.
+Run `ui-wait --window questions --selector questions.root`. If it returns `window_unavailable`,
+wait one second and try again. Make at most 30 attempts including the first. This error ends
+`ui-wait` during preflight. The command retries only failed queries and the startup errors
+`automation_not_enabled` and `automation_session_missing`.
+
+Expand a card with `questions.card.<id>.header` before using its levels, options, answer field
+or Send button. Open `.level1` before `.level2` and click `.actions` before querying `.menu`.
+Only one card menu can be open at a time.
+
+Target action buttons and options through their labels. A disabled action has
+`data-ac-state="disabled"`. For that action, `ui-query` reports it as disabled and
+`ui-click` returns `target_disabled`.
+
+Labels and plain blocks (level text, closed line and card error) report a lowercase `tag`
+and an empty `text` field. Use `ui-query` to detect their presence. It cannot read their words.
+
+Keep one board page open per run. Only the board connection that most recently signaled
+readiness receives requests. Navigating away or reloading makes the window unavailable until
+the page signals readiness again. If the WebSocket connection drops, reopen or reload the board.
+
+| Behavior | Selector | Action |
+|---|---|---|
+| Detect board root | `questions.root` | `query`, `wait` |
+| Search text | `questions.search` | `setValue` |
+| Filter by project | `questions.filter.project` | `setValue` |
+| Filter by room | `questions.filter.room` | `setValue` |
+| Filter by state | `questions.filter.state` | `setValue` |
+| Detect refresh error | `questions.refreshError` | `query` |
+| Detect card list | `questions.list` | `query` |
+| Detect empty list | `questions.empty` | `query` |
+| Detect a card | `questions.card.<id>` | `query`, `wait` |
+| Expand or collapse a card | `questions.card.<id>.header` | `click` |
+| Open card menu | `questions.card.<id>.actions` | `click` |
+| Detect card menu | `questions.card.<id>.menu` | `query` |
+| Close or reopen from menu | `questions.card.<id>.menu.state` | `click` |
+| Toggle explanation | `questions.card.<id>.level1` | `click` |
+| Detect explanation shown | `questions.card.<id>.level1.text` | `query` |
+| Toggle more detail | `questions.card.<id>.level2` | `click` |
+| Detect more detail shown | `questions.card.<id>.level2.text` | `query` |
+| Pick an option (label) | `questions.card.<id>.option.<i>` | `query`, `click` |
+| Write the answer | `questions.card.<id>.answer` | `setValue`, `typeText` |
+| Send the answer | `questions.card.<id>.send` | `query`, `click` |
+| Detect card error | `questions.card.<id>.error` | `query` |
+| Detect closed line | `questions.card.<id>.closedLine` | `query` |
