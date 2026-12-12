@@ -413,7 +413,7 @@ describe("mergeSettingsForSavePreservingProjects (restart-resume fields)", () =>
 describe("response close preference rebasing", () => {
   it("normalizes old snapshots and preserves unedited concurrent preferences and projects", () => {
     const seed = settings();
-    const draft = settings({ responseCloseEnabled: true, responseCloseIdleSeconds: 30 });
+    const draft = settings({ responseCloseEnabled: true, responseCloseIdleSeconds: 60 });
     const fresh = settings({ responseCloseEnabled: false, responseCloseIdleSeconds: 120,
       projectPath: "C:/fresh", projectPaths: ["C:/fresh"], archivedProjectPaths: ["C:/archive"] });
     const merged = mergeSettingsForSavePreservingProjects(draft, fresh, seed);
@@ -424,7 +424,7 @@ describe("response close preference rebasing", () => {
     expect(merged.archivedProjectPaths).toEqual(["C:/archive"]);
     const defaults = mergeSettingsForSavePreservingProjects(settings(), settings(), seed);
     expect(defaults.responseCloseEnabled).toBe(true);
-    expect(defaults.responseCloseIdleSeconds).toBe(30);
+    expect(defaults.responseCloseIdleSeconds).toBe(60);
   });
 
   it("preserves explicit edits independently and normalizes absent fresh values", () => {
@@ -435,7 +435,7 @@ describe("response close preference rebasing", () => {
     expect(edited.responseCloseIdleSeconds).toBe(3600);
     const unedited = mergeSettingsForSavePreservingProjects(seed, settings(), seed);
     expect(unedited.responseCloseEnabled).toBe(true);
-    expect(unedited.responseCloseIdleSeconds).toBe(30);
+    expect(unedited.responseCloseIdleSeconds).toBe(60);
     const mixed = mergeSettingsForSavePreservingProjects(
       settings({ responseCloseEnabled: false, responseCloseIdleSeconds: 120 }),
       settings({ responseCloseEnabled: true, responseCloseIdleSeconds: 90 }), seed);

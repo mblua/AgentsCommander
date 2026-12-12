@@ -35,19 +35,19 @@ describe("SettingsModal response close", () => {
       () => <SettingsModal section="general" onClose={() => { closed++; }} />, fake);
     await waitFor(() => expect(rendered.root.querySelector(FIELD)).toBeTruthy());
     const input = rendered.root.querySelector<HTMLInputElement>(FIELD)!;
-    await waitFor(() => expect(input.value).toBe(String(overrides.responseCloseIdleSeconds ?? 30)));
+    await waitFor(() => expect(input.value).toBe(String(overrides.responseCloseIdleSeconds ?? 60)));
     const toggle = rendered.root.querySelector<HTMLInputElement>(TOGGLE)!;
     const save = rendered.root.querySelector<HTMLButtonElement>(SAVE)!;
     return { fake, rendered, input, toggle, save, closed: () => closed };
   }
 
-  it("defaults old snapshots to true/30 and exposes searchable labelled controls", async () => {
+  it("defaults old snapshots to true/60 and exposes searchable labelled controls", async () => {
     const m = await renderModal();
     try {
       expect(m.toggle.checked).toBe(true);
       expect(m.toggle.closest("label")?.textContent).toContain("Close terminal after response");
       expect(m.input.closest("label")?.textContent).toContain("Idle seconds after response");
-      expect([m.input.min, m.input.max, m.input.step]).toEqual(["1", "3600", "1"]);
+      expect([m.input.min, m.input.max, m.input.step]).toEqual(["60", "3600", "1"]);
       const search = m.rendered.root.querySelector<HTMLInputElement>(tid("general.search"))!;
       type(search, "idle seconds after response");
       await waitFor(() => expect(m.rendered.root.querySelector(".settings-general-result")).toBeTruthy());
@@ -59,11 +59,11 @@ describe("SettingsModal response close", () => {
       await waitFor(() => expect(m.fake.lastCall("save_settings_draft")).toBeTruthy());
       const saved = (m.fake.lastCall("save_settings_draft")!.args as { draft: AppSettings }).draft;
       expect(saved.responseCloseEnabled).toBe(true);
-      expect(saved.responseCloseIdleSeconds).toBe(30);
+      expect(saved.responseCloseIdleSeconds).toBe(60);
     } finally { m.rendered.cleanup(); }
   });
 
-  it.each([1, 3600])("persists false and editable seconds %i, then reopens saved preferences", async (seconds) => {
+  it.each([60, 3600])("saves and reopens false with %i idle seconds", async (seconds) => {
     const m = await renderModal({ responseCloseIdleSeconds: 120 });
     let saved: AppSettings;
     try {
@@ -85,9 +85,11 @@ describe("SettingsModal response close", () => {
   it("blocks invalid text, marks the terminal category and never sends the last valid number", async () => {
     const m = await renderModal({ responseCloseIdleSeconds: 120 });
     try {
-      for (const invalid of ["", "12.5", "-1", "0", "3601", "text", "9007199254740992"]) {
+      for (const invalid of ["", "12.5", "-1", "0", "59", "3601", "text", "9007199254740992"]) {
         type(m.input, invalid);
-        expect(m.rendered.root.querySelector(ERROR)).toBeTruthy();
+        expect(m.rendered.root.querySelector(ERROR)?.textContent).toBe(
+          "Idle seconds after response: seconds must be a whole number from 60 to 3600"
+        );
         expect(m.save.disabled).toBe(true);
         expect(m.rendered.root.querySelector(tid("general.category.terminal"))?.getAttribute("data-ac-state")).toBe("invalid");
         m.save.click();

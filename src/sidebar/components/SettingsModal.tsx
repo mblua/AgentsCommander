@@ -313,8 +313,8 @@ const appSettingsOnly = (snapshot: AppSettings | null): AppSettings | null => {
 const ROOM_IDLE_CONFIRMATION_SECONDS_DEFAULT = 15;
 const ROOM_IDLE_CONFIRMATION_SECONDS_MIN = 1;
 const ROOM_IDLE_CONFIRMATION_SECONDS_MAX = 3600;
-const RESPONSE_CLOSE_IDLE_SECONDS_DEFAULT = 30;
-const RESPONSE_CLOSE_IDLE_SECONDS_MIN = 1;
+const RESPONSE_CLOSE_IDLE_SECONDS_DEFAULT = 60;
+const RESPONSE_CLOSE_IDLE_SECONDS_MIN = 60;
 const RESPONSE_CLOSE_IDLE_SECONDS_MAX = 3600;
 const TYPING_HOLD_SECONDS_DEFAULT = 30;
 const TYPING_HOLD_SECONDS_MIN = 1;
@@ -2198,7 +2198,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   const validateResponseCloseIdleSeconds = (): string | null => {
     if (!settings.data) return null;
     return parseResponseCloseIdleSeconds(responseCloseIdleSecondsText()) === null
-      ? "Idle seconds after response: seconds must be a whole number from 1 to 3600"
+      ? "Idle seconds after response: seconds must be a whole number from 60 to 3600"
       : null;
   };
 
