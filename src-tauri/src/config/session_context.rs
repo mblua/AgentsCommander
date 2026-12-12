@@ -104,8 +104,9 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 pub use templates::create_default_context_templates;
 pub(crate) use templates::{
-    atomically_replace_context_template, create_default_context_templates_with_publications,
-    strip_yaml_frontmatter, write_template_if_missing_with_clock,
+    atomically_replace_context_template, create_default_context_templates_under_settings,
+    create_default_context_templates_with_publications, strip_yaml_frontmatter,
+    write_template_if_missing_with_clock,
 };
 #[cfg(test)]
 use templates::{

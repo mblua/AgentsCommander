@@ -35,9 +35,12 @@ async fn check_project_path_rejects_non_ac_root() {
 async fn create_ac_project_creates_ac() {
     let tmp = tempfile::tempdir().expect("tempdir");
 
-    create_ac_project(tmp.path().to_string_lossy().to_string())
-        .await
-        .expect("create project");
+    create_ac_project_with_settings(
+        &crate::config::settings::new_settings_state(AppSettings::default()),
+        tmp.path().to_string_lossy().to_string(),
+    )
+    .await
+    .expect("create project");
 
     assert!(tmp.path().join(".ac").is_dir());
     assert!(tmp.path().join(".ac").join(".gitignore").is_file());
@@ -69,6 +72,7 @@ fn create_ac_project_fresh_root_records_context_templates() {
         |ac_root, on_publication| {
             crate::config::session_context::create_default_context_templates_with_publications(
                 ac_root,
+                Some(&crate::config::settings::ProjectSkillSeeding::default()),
                 on_publication,
             )
         },
@@ -150,9 +154,12 @@ async fn create_ac_project_preserves_partial_root_for_registration_repair() {
         "fresh partial .ac directory must remain after seed failure"
     );
 
-    create_ac_project(path.clone())
-        .await
-        .expect("bare retry keeps the existing project");
+    create_ac_project_with_settings(
+        &crate::config::settings::new_settings_state(AppSettings::default()),
+        path.clone(),
+    )
+    .await
+    .expect("bare retry keeps the existing project");
 
     assert!(tmp
         .path()
@@ -181,9 +188,12 @@ async fn create_ac_project_does_not_backfill_existing_ac_contexts() {
     let ac_root = tmp.path().join(".ac");
     std::fs::create_dir(&ac_root).expect("create .ac");
 
-    create_ac_project(tmp.path().to_string_lossy().to_string())
-        .await
-        .expect("create project");
+    create_ac_project_with_settings(
+        &crate::config::settings::new_settings_state(AppSettings::default()),
+        tmp.path().to_string_lossy().to_string(),
+    )
+    .await
+    .expect("create project");
 
     assert!(!ac_root
         .join(crate::config::session_context::GLOBAL_CONTEXT_TEMPLATE_FILENAME)
@@ -645,4 +655,218 @@ async fn new_project_rejects_duplicate_name_before_creating_files() {
     assert!(err.contains("already used"), "{err}");
     assert!(!duplicate.exists());
     assert!(!settings_path.exists());
+}
+
+use crate::config::seed_manifest::ProjectSeedManifestGuard;
+use crate::config::session_context::{
+    create_default_context_templates_under_settings, GLOBAL_CONTEXT_TEMPLATE_FILENAME,
+};
+use crate::config::settings::{new_settings_state, ProjectSkillSeeding};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::{sleep, timeout};
+
+fn state(qb: bool, sh: bool) -> SettingsState {
+    new_settings_state(AppSettings {
+        project_skill_seeding: ProjectSkillSeeding::new(qb, sh),
+        ..AppSettings::default()
+    })
+}
+
+fn skill(ac: &Path, name: &str) -> PathBuf {
+    ac.join("project-skills").join(name).join("SKILL.md")
+}
+
+async fn register(s: &SettingsState, p: &Path) -> Result<(), String> {
+    let settings_path = p.parent().unwrap().join("settings.json");
+    new_project_inner_with_settings_path(
+        s,
+        &p.to_string_lossy(),
+        Some(SettingsFileTarget::for_test_path(&settings_path)),
+    )
+    .await
+    .map(|_| ())
+}
+
+#[tokio::test]
+async fn create_follows_saved_skill_opt_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ac = tmp.path().join(".ac");
+    create_ac_project_with_settings(
+        &state(false, true),
+        tmp.path().to_string_lossy().into_owned(),
+    )
+    .await
+    .unwrap();
+    assert!(ac.join("project-skills").is_dir());
+    assert!(ac.join(GLOBAL_CONTEXT_TEMPLATE_FILENAME).is_file());
+    assert!(!ac.join("project-skills/question-board").exists());
+    assert_eq!(
+        std::fs::read_to_string(skill(&ac, "self-handoff")).unwrap(),
+        crate::config::root_agent::SELF_HANDOFF_SKILL_CONTENT
+    );
+}
+
+#[tokio::test]
+async fn register_follows_saved_skill_opt_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("project");
+    register(&state(true, false), &p).await.unwrap();
+    let ac = p.join(".ac");
+    assert!(skill(&ac, "question-board").is_file());
+    assert!(!ac.join("project-skills/self-handoff").exists());
+}
+
+#[test]
+fn settings_guard_is_held_at_skill_publication() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let tmp = tempfile::tempdir().unwrap();
+    let ac = tmp.path().join(".ac");
+    std::fs::create_dir(&ac).unwrap();
+    let s = state(true, true);
+    let probes = ["question-board", "self-handoff"].map(|name| {
+        let path = skill(&ac, name);
+        let s2 = Arc::clone(&s);
+        let held = Arc::new(AtomicBool::new(false));
+        let fired = Arc::new(AtomicBool::new(false));
+        let flags = (held.clone(), fired.clone());
+        let hook = crate::config::root_agent::ArmedHook::new(
+            &path,
+            Box::new(move |_| {
+                held.store(s2.try_write().is_err(), SeqCst);
+                fired.store(true, SeqCst);
+                Ok(())
+            }),
+        );
+        (hook, path, flags)
+    });
+    create_default_context_templates_under_settings(&s, &ac, &mut |_, _| {}).unwrap();
+    for (_hook, path, (held, fired)) in probes {
+        assert!(fired.load(SeqCst));
+        assert!(held.load(SeqCst));
+        assert!(path.is_file());
+    }
+    s.blocking_write().project_skill_seeding.question_board = false;
+    let second = tmp.path().join("second/.ac");
+    std::fs::create_dir_all(&second).unwrap();
+    create_default_context_templates_under_settings(&s, &second, &mut |_, _| {}).unwrap();
+    assert!(!skill(&second, "question-board").exists());
+}
+
+async fn until_waiters(p: &Path, n: usize) {
+    let canon = std::fs::canonicalize(p).unwrap();
+    timeout(Duration::from_secs(5), async {
+        while ProjectSeedManifestGuard::gate_waiters_under(&canon) < n {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("registrations did not reach the held gate");
+}
+
+fn spawn_registration(s: &SettingsState, p: &Path) -> tokio::task::JoinHandle<Result<(), String>> {
+    let s = Arc::clone(s);
+    let p = p.to_owned();
+    tokio::spawn(async move { register(&s, &p).await })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn registration_waits_at_the_gate_without_a_settings_guard() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("project");
+    std::fs::create_dir_all(p.join(".ac")).unwrap();
+    let s = state(true, true);
+    let gate = ProjectSeedManifestGuard::acquire(&p).unwrap();
+    let task = spawn_registration(&s, &p);
+    until_waiters(&p, 1).await;
+    let mut probes = 0;
+    let err = timeout(Duration::from_secs(20), async {
+        while !task.is_finished() {
+            assert!(s.try_write().is_ok());
+            probes += 1;
+            sleep(Duration::from_millis(50)).await;
+        }
+        task.await.unwrap().unwrap_err()
+    })
+    .await
+    .unwrap();
+    assert!(err.contains("seed-manifest lock remained busy"), "{err}");
+    assert!(probes >= 80);
+    assert!(!p
+        .join(".ac")
+        .join(GLOBAL_CONTEXT_TEMPLATE_FILENAME)
+        .exists());
+    drop(gate);
+    register(&s, &p).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn overlapping_same_root_registrations_contend_and_finish() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("project");
+    std::fs::create_dir_all(p.join(".ac")).unwrap();
+    let s = state(true, true);
+    let gate = ProjectSeedManifestGuard::acquire(&p).unwrap();
+    let first = spawn_registration(&s, &p);
+    let second = spawn_registration(&s, &p);
+    until_waiters(&p, 2).await;
+    assert!(!first.is_finished() && !second.is_finished());
+    assert!(!p
+        .join(".ac")
+        .join(GLOBAL_CONTEXT_TEMPLATE_FILENAME)
+        .exists());
+    drop(gate);
+    let results = timeout(Duration::from_secs(15), async {
+        [first.await.unwrap(), second.await.unwrap()]
+    })
+    .await
+    .unwrap();
+    assert!(results.iter().any(Result::is_ok), "{results:?}");
+    for err in results.into_iter().filter_map(Result::err) {
+        assert!(!err.contains("seed-manifest lock remained busy"), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn unknown_saved_switch_skips_skills_on_create_and_register() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("input.json");
+    let json = concat!(
+        r#"{"defaultShell":"bash","defaultShellArgs":5,"agents":[],"#,
+        r#""projectSkillSeeding":{"questionBoard":false}}"#
+    );
+    std::fs::write(&file, json).unwrap();
+    let loaded = crate::config::settings::load_settings_from_path(&file);
+    assert!(loaded.project_skill_seeding.saved().is_none());
+    let s = new_settings_state(loaded);
+    let created = tmp.path().join("created");
+    let registered = tmp.path().join("registered");
+    create_ac_project_with_settings(&s, created.to_string_lossy().into_owned())
+        .await
+        .unwrap();
+    register(&s, &registered).await.unwrap();
+    for p in [created, registered] {
+        let ac = p.join(".ac");
+        assert!(ac.join("project-skills").is_dir());
+        assert!(ac.join(GLOBAL_CONTEXT_TEMPLATE_FILENAME).is_file());
+        assert!(!skill(&ac, "question-board").exists());
+        assert!(!skill(&ac, "self-handoff").exists());
+    }
+    std::fs::write(&file, json.replace(":5,", ":[],")).unwrap();
+    let loaded = crate::config::settings::load_settings_from_path(&file);
+    assert_eq!(
+        loaded.project_skill_seeding.saved(),
+        Some(&ProjectSkillSeeding::new(false, true))
+    );
+    let control = tmp.path().join("control");
+    create_ac_project_with_settings(
+        &new_settings_state(loaded),
+        control.to_string_lossy().into_owned(),
+    )
+    .await
+    .unwrap();
+    let ac = control.join(".ac");
+    assert!(!skill(&ac, "question-board").exists());
+    assert!(skill(&ac, "self-handoff").is_file());
 }

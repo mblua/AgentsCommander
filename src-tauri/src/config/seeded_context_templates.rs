@@ -179,15 +179,22 @@ pub struct ContextTemplateReplacement {
 
 pub fn ensure_project_context_templates(ac_root: &Path) -> Result<(), String> {
     let mut on_publication = |_: &'static str, _: ContextPublication| {};
-    ensure_project_context_templates_with_publications(ac_root, &mut on_publication)
+    ensure_project_context_templates_with_publications(
+        ac_root,
+        Some(&crate::config::settings::ProjectSkillSeeding::default()),
+        &mut on_publication,
+    )
 }
 
 pub(crate) fn ensure_project_context_templates_with_publications(
     ac_root: &Path,
+    seeding: Option<&crate::config::settings::ProjectSkillSeeding>,
     on_publication: &mut dyn FnMut(&'static str, ContextPublication),
 ) -> Result<(), String> {
     let mut clock = chrono::Utc::now;
-    ensure_project_context_templates_with_clock(ac_root, &mut clock, on_publication)
+    ensure_project_context_templates_with_clock(ac_root, &mut clock, on_publication)?;
+    crate::config::root_agent::ensure_default_project_skills(ac_root, seeding);
+    Ok(())
 }
 
 fn ensure_project_context_templates_with_clock(
@@ -214,11 +221,7 @@ fn ensure_project_context_templates_with_clock(
             e
         )
     })?;
-    let skills_result = crate::config::shared_locations::ensure_project_skills_dir(ac_root)
-        .map_err(|error| error.to_string())
-        .and_then(|()| crate::config::root_agent::ensure_project_self_handoff_skill_at(ac_root))
-        .and_then(|()| crate::config::root_agent::ensure_project_question_board_skill_at(ac_root));
-    if let Err(error) = skills_result {
+    if let Err(error) = crate::config::shared_locations::ensure_project_skills_dir(ac_root) {
         log::warn!(
             "[project-skills] unavailable at {}: {}; continuing without default project skills",
             ac_root

@@ -78,6 +78,7 @@ pub(crate) use project_create::check_project_path_inner;
 pub use project_create::{
     __cmd__check_project_path, __cmd__create_ac_project, __tauri_command_name_check_project_path,
     __tauri_command_name_create_ac_project, check_project_path, create_ac_project,
+    create_ac_project_with_settings,
 };
 #[cfg(test)]
 use project_create::{create_ac_project_impl, create_ac_project_impl_with_hook};
