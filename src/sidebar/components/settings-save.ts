@@ -2,6 +2,58 @@ import type { AgentConfig, AppSettings } from "../../shared/types";
 import type { TempRoomAgentChoice } from "../../shared/temp-rooms";
 import { readTutorialFlags } from "../../shared/tutorial-settings";
 
+type ProjectSkillSeeding = NonNullable<AppSettings["projectSkillSeeding"]>;
+type SkillFlag = keyof ProjectSkillSeeding;
+const SKILL_FLAGS: SkillFlag[] = ["questionBoard", "selfHandoff"];
+
+/** #5914 Save payload: the backend applies only the flags named in `saveChanges`. */
+export type SkillSeedingSavePayload = AppSettings & {
+  projectSkillSeeding: ProjectSkillSeeding & { saveChanges: Partial<ProjectSkillSeeding> };
+};
+
+/** #5914 Effective switch; a missing object or flag means on. */
+export function projectSkillSeedingOf(s: AppSettings | null | undefined): ProjectSkillSeeding {
+  return {
+    questionBoard: s?.projectSkillSeeding?.questionBoard ?? true,
+    selfHandoff: s?.projectSkillSeeding?.selfHandoff ?? true,
+  };
+}
+
+/**
+ * #5914 IPC payload only: names the flags the user changed in this modal (every flag when there
+ * is no modal seed). Never keep the result as modal or store state.
+ */
+export function withSkillSeedingChanges(
+  payload: AppSettings, draft: AppSettings | null | undefined, modalSeed: AppSettings | null,
+): SkillSeedingSavePayload {
+  const d = projectSkillSeedingOf(draft);
+  const s = modalSeed ? projectSkillSeedingOf(modalSeed) : null;
+  const saveChanges: Partial<ProjectSkillSeeding> = {};
+  for (const flag of SKILL_FLAGS) if (!s || d[flag] !== s[flag]) saveChanges[flag] = d[flag];
+  return { ...payload, projectSkillSeeding: { ...projectSkillSeedingOf(payload), saveChanges } };
+}
+
+/**
+ * #5914 Saves `next` with only this modal's changed skill flags, then sets `next`'s flags to the
+ * backend's saved value (the settings file decides; another window may have changed it). A failed
+ * save rejects. Once the save is committed, a failed re-read does not fail the Save: `next` takes
+ * the draft's flags (the flags this save wrote, plus the modal's view of the rest), so the modal
+ * seed advances and the rest of the Save (snapshots, API server, close) still runs.
+ */
+export async function saveSkillAwareDraft(
+  next: AppSettings, draft: AppSettings | null | undefined, modalSeed: AppSettings | null,
+  api: { saveDraft(s: AppSettings): Promise<void>; get(): Promise<AppSettings> },
+): Promise<void> {
+  await api.saveDraft(withSkillSeedingChanges(next, draft, modalSeed));
+  let saved: AppSettings | null | undefined = draft;
+  try {
+    saved = await api.get();
+  } catch {
+    // Committed save, unreadable refresh: keep the draft's flags (see above).
+  }
+  next.projectSkillSeeding = projectSkillSeedingOf(saved);
+}
+
 function normalizeAgentInstructionsFilename(agent: AgentConfig): AgentConfig {
   const trimmed = agent.instructionsFilename?.trim();
   if (trimmed) return { ...agent, instructionsFilename: trimmed };

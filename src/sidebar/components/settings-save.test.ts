@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AgentConfig, AppSettings } from "../../shared/types";
-import { mergeSettingsForSavePreservingProjects } from "./settings-save";
+import {
+  mergeSettingsForSavePreservingProjects,
+  saveSkillAwareDraft,
+  withSkillSeedingChanges,
+} from "./settings-save";
 import { baseSettings } from "../../shared/testing/base-settings";
 import type { TempRoomAgentChoice } from "../../shared/temp-rooms";
 import type { TutorialSettings } from "../../shared/tutorial-settings";
@@ -634,5 +638,88 @@ describe("mergeSettingsForSavePreservingProjects outside-writer keys", () => {
 
     expect(merged.agents.map((a) => a.id)).toEqual(["new"]);
     expect(merged.responseCloseEnabled).toBe(false);
+  });
+});
+
+describe("project skill seeding save", () => {
+  const both = { questionBoard: true, selfHandoff: true };
+  const boardOff = { questionBoard: false, selfHandoff: true };
+
+  it("names no flags when the draft matches the effective defaults", () => {
+    const draft = settings({ projectSkillSeeding: both });
+    const payload = withSkillSeedingChanges(settings(), draft, settings());
+    expect(payload.projectSkillSeeding.saveChanges).toStrictEqual({});
+  });
+
+  it("names only the changed self-handoff flag", () => {
+    const draft = settings({ projectSkillSeeding: { ...both, selfHandoff: false } });
+    const payload = withSkillSeedingChanges(draft, draft, settings());
+    expect(payload.projectSkillSeeding.saveChanges).toStrictEqual({ selfHandoff: false });
+  });
+
+  it("sends the user's question-board change in either direction", () => {
+    const on = settings({ projectSkillSeeding: both });
+    const off = settings({ projectSkillSeeding: boardOff });
+    const disable = withSkillSeedingChanges(on, off, on);
+    const enable = withSkillSeedingChanges(off, on, off);
+    expect(disable.projectSkillSeeding.saveChanges).toStrictEqual({ questionBoard: false });
+    expect(enable.projectSkillSeeding.saveChanges).toStrictEqual({ questionBoard: true });
+  });
+
+  it("names both effective draft flags without a modal seed", () => {
+    const draft = settings({ projectSkillSeeding: boardOff });
+    const explicit = withSkillSeedingChanges(settings(), draft, null);
+    const missing = withSkillSeedingChanges(settings(), undefined, null);
+    expect(explicit.projectSkillSeeding.saveChanges).toStrictEqual(boardOff);
+    expect(missing.projectSkillSeeding.saveChanges).toStrictEqual(both);
+  });
+
+  it("adds saveChanges to the IPC copy only", () => {
+    const next = settings({ projectSkillSeeding: { ...boardOff } });
+    const before = structuredClone(next);
+    const payload = withSkillSeedingChanges(next, next, settings());
+    expect(payload.projectSkillSeeding.saveChanges).toStrictEqual({ questionBoard: false });
+    expect(next).toStrictEqual(before);
+  });
+
+  it("adopts the backend's flags after saving without retaining saveChanges", async () => {
+    const next = settings({ projectSkillSeeding: both });
+    const api = {
+      saveDraft: vi.fn<(s: AppSettings) => Promise<void>>().mockResolvedValue(undefined),
+      get: vi.fn(async () => settings({ projectSkillSeeding: boardOff })),
+    };
+    await saveSkillAwareDraft(next, settings(), settings(), api);
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+    expect(api.saveDraft).toHaveBeenCalledBefore(api.get);
+    expect(api.saveDraft.mock.calls[0][0].projectSkillSeeding).toStrictEqual({
+      ...both, saveChanges: {},
+    });
+    expect(next.projectSkillSeeding).toStrictEqual(boardOff);
+  });
+
+  it("rejects without refreshing or changing next when the save fails", async () => {
+    const next = settings({ projectSkillSeeding: { ...both } });
+    const before = structuredClone(next);
+    const api = {
+      saveDraft: vi.fn().mockRejectedValue(new Error("save failed")),
+      get: vi.fn(),
+    };
+    await expect(saveSkillAwareDraft(next, next, settings(), api)).rejects.toThrow("save failed");
+    expect(api.get).not.toHaveBeenCalled();
+    expect(next).toStrictEqual(before);
+  });
+
+  it("uses the committed draft as the next seed if refresh fails", async () => {
+    const next = settings({ projectSkillSeeding: both });
+    const draft = settings({ projectSkillSeeding: boardOff });
+    const api = {
+      saveDraft: vi.fn().mockResolvedValue(undefined),
+      get: vi.fn().mockRejectedValue(new Error("refresh failed")),
+    };
+    await saveSkillAwareDraft(next, draft, settings(), api);
+    expect(api.get).toHaveBeenCalledTimes(1);
+    expect(next.projectSkillSeeding).toStrictEqual(boardOff);
+    const retry = withSkillSeedingChanges(settings(), settings(), next);
+    expect(retry.projectSkillSeeding.saveChanges).toStrictEqual({ questionBoard: true });
   });
 });

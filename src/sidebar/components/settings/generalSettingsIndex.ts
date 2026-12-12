@@ -59,6 +59,16 @@ export const GENERAL_SETTINGS_INDEX: GeneralSettingEntry[] = [
   { key: "coordinatorAutoCloseSkipTelegramAssigned", category: "agents", section: "Orchestrator idle", label: "Skip Telegram-assigned sessions during auto-close", keywords: "exclude bot" },
   { key: "coordinatorCascadeCloseEnabled", category: "agents", section: "Orchestrator idle", label: "Always close team members when manually closing Orchestrator", keywords: "cascade shutdown" },
   { key: "autoSelfClearEnabled", category: "agents", section: "Orchestrator idle", label: "Auto-clear and hand off context after 3 closed topics (on for orchestrators and Root; other agents opt in per agent)", keywords: "self clear handoff" },
+  {
+    key: "projectSkillSeedingQuestionBoard", category: "agents",
+    section: "AgentsCommander skills", label: "Seed the question-board skill into projects",
+    keywords: "project skills default seed",
+  },
+  {
+    key: "projectSkillSeedingSelfHandoff", category: "agents",
+    section: "AgentsCommander skills", label: "Seed the self-handoff skill into projects",
+    keywords: "project skills default seed",
+  },
   { key: "containerCredentialsFromHost", category: "agents", section: "Container Coding Agents", label: "Reuse host login for container coding agents", keywords: "credentials docker sign in token" },
   // Network & remote access
   { key: "apiServerEnabled", category: "network", section: "Control Plane API", label: "Enable API server", keywords: "http rest" },

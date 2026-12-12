@@ -773,7 +773,6 @@ export interface ApiClientMintResponse {
   note: string;
 }
 
-
 export interface AppSettings {
   defaultShell: string;
   defaultShellArgs: string[];
@@ -789,6 +788,7 @@ export interface AppSettings {
   raiseTerminalOnClick: boolean;
   soundsEnabled: boolean;
   teamIdleBeepEnabled: boolean;
+  projectSkillSeeding?: { questionBoard: boolean; selfHandoff: boolean };
   roomIdleConfirmationSeconds?: number;
   /** Record context history (desktop); omitted resolves to false. */
   contextHistoryEnabled?: boolean;

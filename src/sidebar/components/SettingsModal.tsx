@@ -45,6 +45,7 @@ import WatchersSettings, { WATCHER_PREVIEW_DEBOUNCE_MS } from "./settings/Watche
 import ContextHistorySettings, * as ctxHistory from "./settings/ContextHistorySettings";
 import ScreenshotSettings from "./settings/ScreenshotSettings";
 import IpcBlackBoxSetting from "./settings/IpcBlackBoxSetting";
+import Skills from "./settings/ProjectSkillSeedingSettings";
 import LanguageSetting from "./settings/LanguageSetting";
 import { selectSessionWindow } from "../../shared/context-history";
 import {
@@ -58,7 +59,7 @@ import {
   resolveAgentHelpEntry, resolveAgentHelpGeneral, type AgentHelpOverlay,
 } from "../../shared/agent-help";
 import { SharedIdentityWarning } from "./settings/SharedIdentityWarning";
-import { mergeSettingsForSavePreservingProjects } from "./settings-save";
+import { mergeSettingsForSavePreservingProjects, saveSkillAwareDraft } from "./settings-save";
 import {
   GENERAL_CATEGORIES,
   countByCategory,
@@ -536,7 +537,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       await SettingsAPI.get(),
       modalSeed(),
     );
-    await SettingsAPI.saveDraft(nextSettings);
+    await saveSkillAwareDraft(nextSettings, settings.data, modalSeed(), SettingsAPI);
     const nextModalSeed = cloneSettings(nextSettings);
     const nextDraft = cloneSettings({
       ...nextSettings,
@@ -3052,9 +3053,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                   type="checkbox"
                   class="settings-checkbox"
                   checked={settings.data!.autoSelfClearEnabled}
-                  onChange={(e) =>
-                    updateField("autoSelfClearEnabled", e.currentTarget.checked)
-                  }
+                  onChange={(e) => updateField("autoSelfClearEnabled", e.currentTarget.checked)}
                   data-ac-testid="settings.general.autoSelfClearEnabled"
                 />
                 <span>
@@ -3064,6 +3063,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
               </label>
             </div>
 
+            <Skills data={settings.data!} busy={saving() || apiServerBusy()} set={updateField} />
             <Show when={containerOptionsEnabled()}>
               <div class="settings-section">
                 <div class="settings-section-title">Container Coding Agents</div>
