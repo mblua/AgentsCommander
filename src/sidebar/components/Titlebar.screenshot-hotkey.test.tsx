@@ -8,6 +8,9 @@ const mocks = vi.hoisted(() => ({
   onStatusChanged: vi.fn(),
   unlistenStatus: vi.fn(),
   statusCallback: null as ((status: unknown) => void) | null,
+  emitThemeChanged: vi.fn(),
+  setThemeLight: vi.fn(),
+  refresh: vi.fn(),
   getSettings: vi.fn(),
   updateSettings: vi.fn(),
   getLabel: vi.fn(),
@@ -34,13 +37,19 @@ vi.mock("../../shared/ipc", () => ({
     startCapture: mocks.startCapture,
   },
   onScreenshotHotkeyStatusChanged: mocks.onStatusChanged,
+  emitThemeChanged: mocks.emitThemeChanged,
   SettingsAPI: {
+    setThemeLight: mocks.setThemeLight,
     get: mocks.getSettings,
     update: mocks.updateSettings,
   },
   InstanceAPI: {
     getLabel: mocks.getLabel,
   },
+}));
+
+vi.mock("../../shared/stores/settings", () => ({
+  settingsStore: { current: { themeLight: false }, refresh: mocks.refresh },
 }));
 
 vi.mock("./WebServerMenu", () => ({
@@ -122,6 +131,14 @@ const mountTitlebar = async ({
 const getChip = (root: Element): HTMLElement | null =>
   root.querySelector<HTMLElement>("[data-ac-testid='screenshot-hotkey-status']");
 
+const themeSelector = '[data-ac-testid="actionBar.theme"]';
+
+function getThemeButton(root: Element): HTMLButtonElement {
+  const buttons = root.querySelectorAll<HTMLButtonElement>(themeSelector);
+  expect(buttons).toHaveLength(1);
+  return buttons[0]!;
+}
+
 describe("Titlebar screenshot hotkey status", () => {
   beforeEach(() => {
     mocks.getHotkeyStatus.mockReset();
@@ -134,6 +151,9 @@ describe("Titlebar screenshot hotkey status", () => {
       mocks.statusCallback = cb;
       return Promise.resolve(mocks.unlistenStatus);
     });
+    mocks.emitThemeChanged.mockReset().mockResolvedValue(undefined);
+    mocks.setThemeLight.mockReset().mockResolvedValue(undefined);
+    mocks.refresh.mockReset();
     mocks.getSettings.mockReset();
     mocks.updateSettings.mockReset();
     mocks.getLabel.mockReset();
@@ -142,6 +162,7 @@ describe("Titlebar screenshot hotkey status", () => {
 
   afterEach(() => {
     while (cleanups.length > 0) cleanups.pop()?.();
+    document.documentElement.classList.remove("light-theme");
     setNativeRuntime(false);
     vi.clearAllMocks();
     vi.useRealTimers();
@@ -166,6 +187,88 @@ describe("Titlebar screenshot hotkey status", () => {
     expect(zoomStepper?.parentElement).toBe(controls);
     expect(webServerMenu?.previousElementSibling).toBe(chip);
     expect(zoomStepper?.previousElementSibling).toBe(webServerMenu);
+  });
+
+  it("switches themes once from the button immediately before the camera", async () => {
+    const { root } = await mountTitlebar();
+    const theme = getThemeButton(root);
+    expect(getChip(root)?.previousElementSibling).toBe(theme);
+    expect(theme.className).toBe("titlebar-btn");
+    expect(theme.hasAttribute("data-tauri-drag-region")).toBe(false);
+    expect(theme.type).toBe("button");
+    expect(theme.title).toBe("Toggle theme");
+    expect(theme.getAttribute("aria-label")).toBe("Toggle theme");
+    expect(theme.dataset.acRole).toBe("button");
+    expect(theme.dataset.acState).toBe("dark");
+    expect(theme.textContent).toContain("🌙");
+    expect(theme.tabIndex).toBe(0);
+    theme.focus();
+    expect(document.activeElement).toBe(theme);
+
+    theme.click();
+    expect(theme.dataset.acState).toBe("light");
+    expect(theme.textContent).toContain("☀");
+    expect(document.documentElement.classList.contains("light-theme")).toBe(true);
+    await flushAsyncWork();
+    expect(mocks.emitThemeChanged.mock.calls).toEqual([[true]]);
+    expect(mocks.setThemeLight.mock.calls).toEqual([[true]]);
+    expect(mocks.refresh).toHaveBeenCalledOnce();
+    expect(mocks.startCapture).not.toHaveBeenCalled();
+  });
+
+  it("rolls back locally for 3 seconds without evicting a screenshot error", async () => {
+    vi.useFakeTimers();
+    const { root } = await mountTitlebar();
+    const { toastStore } = await import("../../shared/stores/toasts");
+    cleanups.push(() => toastStore.clear());
+    for (const message of ["Screenshot failed", "Error 2", "Error 3", "Error 4"]) {
+      toastStore.error(message, { pinned: false, durationMs: null });
+    }
+    const before = toastStore.items.map((item) => ({ ...item }));
+    expect(before).toHaveLength(4);
+    expect(before[0]?.message).toBe("Screenshot failed");
+
+    mocks.setThemeLight.mockRejectedValueOnce(new Error("boom"));
+    const theme = getThemeButton(root);
+    theme.click();
+    expect(theme.dataset.acState).toBe("light");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(theme.dataset.acState).toBe("dark");
+    expect(theme.textContent).toContain("🌙");
+    expect(document.documentElement.classList.contains("light-theme")).toBe(false);
+    expect(mocks.emitThemeChanged.mock.calls).toEqual([[true], [false]]);
+    expect(mocks.setThemeLight.mock.calls).toEqual([[true]]);
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    expect(mocks.startCapture).not.toHaveBeenCalled();
+    expect(toastStore.items).toEqual(before);
+
+    const error = root.querySelector(".toast-error");
+    expect(root.querySelectorAll(".toast-error")).toHaveLength(1);
+    expect(error?.textContent).toBe("Failed to switch to light theme: boom");
+    expect(root.querySelector(".titlebar")?.nextElementSibling).toBe(error);
+    await vi.advanceTimersByTimeAsync(2999);
+    expect(root.querySelector(".toast-error")).toBe(error);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(root.querySelector(".toast-error")).toBeNull();
+    expect(toastStore.items).toEqual(before);
+    expect(getChip(root)?.previousElementSibling).toBe(theme);
+  });
+
+  it("restarts the local notice on repeated failures and cancels it on cleanup", async () => {
+    vi.useFakeTimers();
+    const { root, cleanup } = await mountTitlebar();
+    mocks.setThemeLight.mockRejectedValue(new Error("boom"));
+    const theme = getThemeButton(root);
+    theme.click();
+    await vi.advanceTimersByTimeAsync(1000);
+    const first = root.querySelector(".toast-error");
+    expect(first).not.toBeNull();
+    theme.click();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(root.querySelectorAll(".toast-error")).toHaveLength(1);
+    expect(root.querySelector(".toast-error")).not.toBe(first);
+    cleanup();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("formats multipart combinations without changing token order or spelling", async () => {
@@ -204,6 +307,10 @@ describe("Titlebar screenshot hotkey status", () => {
     expect(chip).not.toBeNull();
     expect(chip?.querySelector(".screenshot-hotkey-status-text")).toBeNull();
     expect(chip?.getAttribute("aria-label")).toBe("Take a screenshot");
+    expect(chip?.previousElementSibling).toBe(getThemeButton(root));
+    chip?.click();
+    expect(mocks.startCapture).toHaveBeenCalledOnce();
+    expect(mocks.setThemeLight).not.toHaveBeenCalled();
   });
 
   it("shows the camera without a key for a rejected status request and no error", async () => {
@@ -221,6 +328,7 @@ describe("Titlebar screenshot hotkey status", () => {
     const { root } = await mountTitlebar({ native: false });
 
     expect(getChip(root)).toBeNull();
+    expect(root.querySelector(themeSelector)).toBeNull();
     expect(mocks.getHotkeyStatus).not.toHaveBeenCalled();
   });
 

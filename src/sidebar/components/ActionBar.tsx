@@ -3,7 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { projectStore } from "../stores/project";
 import { sessionsStore } from "../stores/sessions";
 import type { UnlistenFn } from "../../shared/transport";
-import { ProjectAPI, SettingsAPI, SpecBoardAPI, emitThemeChanged, onOpenSettings } from "../../shared/ipc";
+import { ProjectAPI, SettingsAPI, SpecBoardAPI, onOpenSettings } from "../../shared/ipc";
 import { settingsStore } from "../../shared/stores/settings";
 import { resourceMonitorStore } from "../../shared/stores/resourceMonitor";
 import { setSoundsEnabled } from "../../shared/sound";
@@ -18,6 +18,7 @@ import {
 import { sidebarCompact } from "../../shared/sidebar-compact";
 import { homeStore } from "../../main/stores/home";
 import { centralViewStore } from "../../main/stores/centralView";
+import ThemeButton from "./ThemeButton";
 import SettingsModal from "./SettingsModal";
 import QuestionBoardRow from "./QuestionBoardRow";
 
@@ -80,14 +81,6 @@ const ActionBar: Component = () => {
   const [toastMsg, setToastMsg] = createSignal<{ message: string; kind: ToastKind } | null>(null);
   const [isPendingDialog, setIsPendingDialog] = createSignal(false);
   const [showBrowserCreateProjectNotice, setShowBrowserCreateProjectNotice] = createSignal(false);
-  const [localThemeLight, setLocalThemeLight] = createSignal(
-    settingsStore.current?.themeLight ?? false,
-  );
-  createEffect(() => {
-    const t = settingsStore.current?.themeLight;
-    if (t !== undefined) setLocalThemeLight(t);
-  });
-  const isLight = (): boolean => localThemeLight();
   let dropdownRef: HTMLDivElement | undefined;
 
   const onClickAway = (e: MouseEvent) => {
@@ -220,27 +213,6 @@ const ActionBar: Component = () => {
       setSoundsEnabled(previousValue);
       const msg = err instanceof Error ? err.message : String(err);
       showToast(`Failed to ${newValue ? "unmute" : "mute"} sounds: ${msg}`, "error");
-    }
-  };
-
-  const applyThemeClass = (light: boolean) => {
-    document.documentElement.classList.toggle("light-theme", light);
-  };
-  const handleToggleTheme = async () => {
-    const previousValue = isLight();
-    const newValue = !previousValue;
-    setLocalThemeLight(newValue);
-    applyThemeClass(newValue);
-    emitThemeChanged(newValue).catch(console.error);
-    try {
-      await SettingsAPI.setThemeLight(newValue);
-      settingsStore.refresh();
-    } catch (err) {
-      setLocalThemeLight(previousValue);
-      applyThemeClass(previousValue);
-      emitThemeChanged(previousValue).catch(console.error);
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(`Failed to switch to ${newValue ? "light" : "dark"} theme: ${msg}`, "error");
     }
   };
 
@@ -441,17 +413,9 @@ const ActionBar: Component = () => {
             <span class="resource-monitor-glyph" aria-hidden="true">&#x25A6;</span>
           </button>
           </Show>
-          <button
-            class="toolbar-gear-btn"
-            disabled={!settingsStore.current}
-            onClick={handleToggleTheme}
-            title="Toggle theme"
-            data-ac-testid="actionBar.theme"
-            data-ac-role="button"
-            data-ac-state={triState(!settingsStore.current, () => isLight(), ["disabled", "light", "dark"])}
-          >
-            {isLight() ? "\u2600\uFE0F" : "\uD83C\uDF19"}
-          </button>
+          <Show when={isBrowser}>
+            <ThemeButton class="toolbar-gear-btn" onError={(msg) => showToast(msg, "error")} />
+          </Show>
           <button
             class="toolbar-gear-btn"
             onClick={() => { setPendingSection(undefined); setShowSettings(true); }}
