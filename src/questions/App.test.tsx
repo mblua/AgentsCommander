@@ -215,6 +215,7 @@ describe("QuestionsApp", () => {
     head(3).click();
     (card(3).querySelector("input[type=radio]") as HTMLInputElement).click();
     type(textarea(3), "  because  ");
+    sendButton(3).focus();
     sendButton(3).click();
     await flush();
     expect(listCalls()).toBe(1);
@@ -222,6 +223,7 @@ describe("QuestionsApp", () => {
     expect(card(3).textContent).toContain("Waiting for the agent");
     expect(card(3).querySelector(".qb-body")).toBeNull();
     expect(card(2).querySelector("textarea")).not.toBeNull();
+    expect(document.activeElement).toBe(textarea(2));
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: "nearest" });
   });
 
@@ -230,6 +232,7 @@ describe("QuestionsApp", () => {
     head(3).click();
     card(3).querySelector<HTMLInputElement>("input[type=radio]")!.click();
     type(textarea(3), "  because  ");
+    textarea(3).focus();
 
     expect(pressEnter(textarea(3), { shiftKey: true })).toBe(false);
     await flush();
@@ -238,6 +241,7 @@ describe("QuestionsApp", () => {
     expect(card(3).textContent).toContain("Waiting for the agent");
     expect(card(3).querySelector(".qb-body")).toBeNull();
     expect(textarea(2)).not.toBeNull();
+    expect(document.activeElement).toBe(textarea(2));
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
   });
 
@@ -440,18 +444,47 @@ describe("QuestionsApp", () => {
       head(2).click();
       type(textarea(2), "draft");
       h.api.answer.mockRejectedValueOnce("nope");
-      sendButton(2).click();
+      const send = sendButton(2);
+      send.focus();
+      send.click();
       await flush();
       expect(textarea(2).value).toBe("draft");
       expect(card(2).textContent).toContain("nope");
       expect(card(2).textContent).toContain("Waiting for you");
+      expect(document.activeElement).toBe(send);
+      expect(card(1).querySelector(".qb-body")).toBeNull();
+      expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
       h.api.answer.mockImplementationOnce(() => new Promise(() => undefined));
-      sendButton(2).click();
+      send.click();
       await flush();
       expect(textarea(2).value).toBe("draft");
       expect(card(2).textContent).toContain("Waiting for you");
+      expect(document.activeElement).toBe(send);
       expect(card(1).querySelector(".qb-body")).toBeNull();
+      expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
     });
+
+  it("keeps focus on search when no other question is waiting for the user", async () => {
+    await mount([question(2), question(1, { turn: "agent" })]);
+    head(1).click();
+    head(2).click();
+    expect(textarea(1)).not.toBeNull();
+    const answer = textarea(2);
+    const search = root.querySelector<HTMLInputElement>('input[type="search"]')!;
+    let resolve!: Deferred<{ ok: boolean }>["resolve"];
+    h.api.answer.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
+
+    answer.focus();
+    type(answer, "draft");
+    expect(pressEnter(answer, { shiftKey: true })).toBe(false);
+    search.focus();
+    resolve({ ok: true });
+    await flush();
+
+    expect(card(2).querySelector(".qb-body")).toBeNull();
+    expect(document.activeElement).toBe(search);
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+  });
 
   it("(b) live updates keep focus, draft and card nodes", async () => {
     const base = [question(3), question(2), question(1)];

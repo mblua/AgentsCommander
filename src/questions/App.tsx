@@ -121,7 +121,9 @@ const QuestionsApp: Component = () => {
       const next = nextWaiting(order(), byId(), id);
       if (next === undefined) return;
       patch(next, { open: true, formOpen: true });
-      list.querySelector(`[data-question-id="${next}"]`)?.scrollIntoView({ block: "nearest" });
+      const card = list.querySelector(`[data-question-id="${next}"]`);
+      card?.scrollIntoView({ block: "nearest" });
+      card?.querySelector("textarea")?.focus({ preventScroll: true });
     } finally {
       pendingSends.delete(id);
     }
