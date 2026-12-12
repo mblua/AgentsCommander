@@ -339,3 +339,207 @@ fn unknown_path_is_unknown_absent_file_is_known() {
         serde_json::to_value(AppSettings::default()).unwrap()
     );
 }
+
+fn payload(mut base: AppSettings, value: Value) -> AppSettings {
+    base.project_skill_seeding = serde_json::from_value(value).unwrap();
+    base.project_skill_seeding.accept_save_changes();
+    base
+}
+
+fn disk(path: &Path) -> Value {
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+fn save_skills(settings: &AppSettings, path: &Path) -> AppSettings {
+    use crate::config::settings::{save_settings_value, ProjectWriteMode};
+    save_settings_value(settings, path, ProjectWriteMode::Preserve).unwrap()
+}
+
+fn assert_skills(path: &Path, board: bool, handoff: bool) {
+    assert_eq!(
+        disk(path)["projectSkillSeeding"],
+        json!({"questionBoard": board, "selfHandoff": handoff})
+    );
+    for saved in each_loader(path) {
+        assert_eq!(saved, Some(ProjectSkillSeeding::new(board, handoff)));
+    }
+}
+
+#[test]
+fn save_changes_is_input_only() {
+    let switch: ProjectSkillSeeding = serde_json::from_value(json!({
+        "questionBoard": true, "selfHandoff": true, "saveChanges": {"questionBoard": false}
+    }))
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(&switch).unwrap(),
+        json!({"questionBoard": true, "selfHandoff": true})
+    );
+}
+
+#[test]
+fn value_for_save_uses_disk_plus_named_flags() {
+    let mut switch = ProjectSkillSeeding::new(true, true);
+    switch.accept_save_changes();
+    let saved = json!({"questionBoard": false});
+    assert_eq!(
+        switch.value_for_save(None),
+        json!({"questionBoard": true, "selfHandoff": true})
+    );
+    assert_eq!(
+        switch.value_for_save(Some(&saved)),
+        json!({"questionBoard": false, "selfHandoff": true})
+    );
+    let edit = payload(
+        AppSettings::default(),
+        json!({"saveChanges": {"selfHandoff": false}}),
+    )
+    .project_skill_seeding;
+    assert_eq!(
+        edit.value_for_save(Some(&saved)),
+        json!({"questionBoard": false, "selfHandoff": false})
+    );
+    let invalid = json!({"questionBoard": "no"});
+    assert_eq!(edit.value_for_save(Some(&invalid)), invalid);
+}
+
+#[test]
+fn stale_payload_cannot_undo_a_saved_opt_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let mut file = valid();
+    file["projectSkillSeeding"] = json!({"questionBoard": false});
+    std::fs::write(&path, file.to_string()).unwrap();
+    let mut input = json!({"questionBoard": true, "selfHandoff": true});
+    let stale = payload(load_settings_from_path(&path), input.clone());
+    let written = save_skills(&stale, &path);
+    assert_eq!(
+        written.project_skill_seeding.saved(),
+        Some(&ProjectSkillSeeding::new(false, true))
+    );
+    assert_skills(&path, false, true);
+    input["saveChanges"] = json!({"selfHandoff": false});
+    save_skills(&payload(written, input), &path);
+    assert_skills(&path, false, false);
+}
+
+#[test]
+fn two_windows_keep_each_others_flags() {
+    for order in ["BA", "AB", "concurrent"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, valid().to_string()).unwrap();
+        let base = load_settings_from_path(&path);
+        let mut input = json!({"questionBoard": true, "selfHandoff": true});
+        input["saveChanges"] = json!({"selfHandoff": false});
+        let mut a = payload(base.clone(), input.clone());
+        a.team_idle_beep_enabled = !a.team_idle_beep_enabled;
+        input["saveChanges"] = json!({"questionBoard": false});
+        let b = payload(base, input);
+        match order {
+            "BA" => {
+                save_skills(&b, &path);
+                save_skills(&a, &path);
+                assert_eq!(disk(&path)["teamIdleBeepEnabled"], a.team_idle_beep_enabled);
+            }
+            "AB" => {
+                save_skills(&a, &path);
+                save_skills(&b, &path);
+            }
+            _ => {
+                let start = std::sync::Barrier::new(2);
+                std::thread::scope(|scope| {
+                    for window in [&a, &b] {
+                        let (start, path) = (&start, &path);
+                        scope.spawn(move || {
+                            start.wait();
+                            save_skills(window, path);
+                        });
+                    }
+                });
+            }
+        }
+        assert_skills(&path, false, false);
+    }
+}
+
+#[test]
+fn overlay_cannot_make_save_lie() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let overlay = dir.path().join("settings.50.personal.no-git.json");
+    std::fs::write(&path, valid().to_string()).unwrap();
+    let bytes = br#"{"projectSkillSeeding":{"selfHandoff":false}}"#;
+    std::fs::write(&overlay, bytes).unwrap();
+    let edit = payload(
+        load_settings_from_path(&path),
+        json!({"saveChanges":{"questionBoard":false}}),
+    );
+    save_skills(&edit, &path);
+    assert_eq!(std::fs::read(&overlay).unwrap(), bytes);
+    assert_skills(&path, false, true);
+
+    std::fs::write(
+        &overlay,
+        br#"{"projectSkillSeeding":{"questionBoard":true}}"#,
+    )
+    .unwrap();
+    let mut base = load_settings_from_path(&path);
+    base.team_idle_beep_enabled = !base.team_idle_beep_enabled;
+    save_skills(&base, &path);
+    assert_skills(&path, false, true);
+}
+
+#[test]
+fn unknown_preference_after_fallback_and_recovery() {
+    use crate::config::settings::{save_settings_value, ProjectWriteMode};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let mut file = valid();
+    file["projectSkillSeeding"] = json!({"questionBoard": false});
+    file["defaultShellArgs"] = json!(5);
+    let bytes = file.to_string();
+    std::fs::write(&path, &bytes).unwrap();
+    let mut base = load_settings_from_path(&path);
+    assert!(base.project_skill_seeding.saved().is_none());
+    assert!(save_settings_value(&base, &path, ProjectWriteMode::Preserve).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
+    file["defaultShellArgs"] = json!([]);
+    std::fs::write(&path, file.to_string()).unwrap();
+    base.team_idle_beep_enabled = !base.team_idle_beep_enabled;
+    let written = save_skills(&base, &path);
+    assert_eq!(
+        written.project_skill_seeding.saved(),
+        Some(&ProjectSkillSeeding::new(false, true))
+    );
+    assert_skills(&path, false, true);
+}
+
+#[test]
+fn disk_save_changes_is_never_an_edit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let mut file = valid();
+    assert!(file.get("rootToken").is_none());
+    file["projectSkillSeeding"] = json!({
+        "questionBoard": false, "saveChanges": {"questionBoard": true}
+    });
+    let bytes = file.to_string();
+    std::fs::write(&path, &bytes).unwrap();
+    let loaded = load_settings_from_path(&path);
+    assert!(disk(&path)["rootToken"].is_string());
+    assert_eq!(
+        loaded.project_skill_seeding.saved(),
+        Some(&ProjectSkillSeeding::new(false, true))
+    );
+    assert_skills(&path, false, true);
+
+    std::fs::write(&path, &bytes).unwrap();
+    let mut base: AppSettings = serde_json::from_value(file).unwrap();
+    save_skills(&base, &path);
+    assert_skills(&path, false, true);
+    std::fs::write(&path, bytes).unwrap();
+    base.project_skill_seeding.accept_save_changes();
+    save_skills(&base, &path);
+    assert_skills(&path, true, true);
+}

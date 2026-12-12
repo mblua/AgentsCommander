@@ -235,7 +235,8 @@ pub(crate) async fn persist_protected_settings_update_with_saver_and_publication
 ) -> Result<(AppSettings, bool), String> {
     let mut s = settings.write().await;
     let current = s.clone();
-    let candidate = build_protected_settings_candidate(&current, new_settings)?;
+    let mut candidate = build_protected_settings_candidate(&current, new_settings)?;
+    candidate.project_skill_seeding.accept_save_changes();
     let written = save(&candidate)?;
     let changed = current.room_idle_confirmation_seconds != written.room_idle_confirmation_seconds;
     publish(&written);
@@ -368,6 +369,7 @@ pub(crate) async fn persist_settings_draft_update_with_saver_and_publication(
 ) -> Result<(AppSettings, SettingsDraftUpdateEvents), String> {
     let mut s = settings.write().await;
     let current = s.clone();
+    draft.project_skill_seeding.accept_save_changes();
     draft.root_token = current.root_token.clone();
     // #881 A7 / R2-G1: same protected-list restore as the whole settings
     // publisher above. This is an in-memory copy from the held settings guard,
