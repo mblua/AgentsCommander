@@ -132,11 +132,11 @@ fn one_failing_project_or_skill_does_not_stop_the_rest() {
 
 #[test]
 fn relative_and_missing_roots_are_skipped() -> std::io::Result<()> {
+    let cwd = std::env::current_dir()?;
     let tmp = tempfile::Builder::new()
         .prefix("5914-rel-")
-        .tempdir_in("target")?;
+        .tempdir_in(&cwd)?;
     fs::create_dir_all(tmp.path().join("proj/.ac"))?;
-    let cwd = std::env::current_dir()?;
     let rel = tmp
         .path()
         .strip_prefix(&cwd)
