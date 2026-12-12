@@ -30,7 +30,7 @@ use crate::session::manager::SessionManager;
 use crate::web_server::ServerTask;
 
 use self::auth::WebAccessToken;
-use self::broadcast::WsBroadcaster;
+use self::broadcast::{WsBroadcaster, WsClient};
 use self::command_port::WebCommandDispatcher;
 
 /// Shared state for the axum server.
@@ -215,12 +215,11 @@ async fn ws_handler(
     Query(params): Query<HashMap<String, String>>,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    // In dev mode, skip token validation for easier testing
-    if !cfg!(debug_assertions) {
-        let token = params.get("token").cloned().unwrap_or_default();
-        if !state.web_token.matches(&token) {
-            return (axum::http::StatusCode::UNAUTHORIZED, "Invalid token").into_response();
-        }
+    let authenticated = state
+        .web_token
+        .matches(params.get("token").map_or("", String::as_str));
+    if !cfg!(debug_assertions) && !authenticated {
+        return (axum::http::StatusCode::UNAUTHORIZED, "Invalid token").into_response();
     }
 
     let connection_guard = match acquire_websocket_upgrade_guard(&state.admission) {
@@ -234,7 +233,9 @@ async fn ws_handler(
         generation_token: state.generation_token,
     };
 
-    ws.on_upgrade(move |socket| handle_ws_connection(socket, context, connection_guard))
+    ws.on_upgrade(move |socket| {
+        handle_ws_connection(socket, context, connection_guard, authenticated)
+    })
 }
 
 /// Public session view for the HTTP API, omits sensitive fields like `token`.
@@ -322,12 +323,13 @@ async fn handle_ws_connection(
     socket: WebSocket,
     context: WebSocketConnectionContext,
     connection_guard: WebSocketAdmissionGuard,
+    authenticated: bool,
 ) {
     let (mut ws_sender, mut ws_receiver) = socket.split();
     let connection_token = context.generation_token.child_token();
 
     // Subscribe to broadcasts
-    let mut broadcast_rx = context.broadcaster.subscribe();
+    let (client, mut broadcast_rx) = context.broadcaster.subscribe_client(authenticated);
 
     // Forward broadcasts to this client
     let send_token = connection_token.clone();
@@ -369,7 +371,7 @@ async fn handle_ws_connection(
             let Some(Ok(msg)) = next else {
                 break;
             };
-            if !handle_ws_frame(&recv_context, msg).await {
+            if !handle_ws_frame(&recv_context, &client, msg).await {
                 break;
             }
         }
@@ -378,11 +380,17 @@ async fn handle_ws_connection(
     reap_websocket_halves(send_task, recv_task, connection_token, connection_guard).await;
 }
 
-async fn handle_ws_frame(context: &WebSocketConnectionContext, msg: Message) -> bool {
+async fn handle_ws_frame(
+    context: &WebSocketConnectionContext,
+    client: &WsClient,
+    msg: Message,
+) -> bool {
     match msg {
         Message::Text(text) => {
-            run_admitted_websocket_frame(&context.admission, || handle_text_message(context, &text))
-                .await
+            run_admitted_websocket_frame(&context.admission, || {
+                handle_text_message(context, client, &text)
+            })
+            .await
         }
         Message::Binary(data) => {
             run_admitted_websocket_frame(&context.admission, || context.dispatcher.binary(&data))
@@ -430,7 +438,7 @@ where
 }
 
 /// Handle a JSON text command from a WS client.
-async fn handle_text_message(state: &WebSocketConnectionContext, text: &str) {
+async fn handle_text_message(state: &WebSocketConnectionContext, client: &WsClient, text: &str) {
     let parsed: serde_json::Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(_) => return,
@@ -446,24 +454,15 @@ async fn handle_text_message(state: &WebSocketConnectionContext, text: &str) {
     };
     let args = parsed.get("args").cloned().unwrap_or(serde_json::json!({}));
 
-    let response = state.dispatcher.dispatch(id, cmd, &args).await;
+    let response = state.dispatcher.dispatch(client, id, cmd, &args).await;
 
-    // Send response back to this specific client via broadcast
-    // (We use the broadcaster's text broadcast, which goes to all clients.
-    //  For command responses, we include the id so the client matches it.)
-    let response_text = response.to_string();
-    state.broadcaster.broadcast_event(
+    // Replies go only to the requesting connection (#5921). A reply that does not fit
+    // drops the connection (WsClient::send_event); the client rejects its pending calls
+    // when the socket closes.
+    let _ = client.send_event(
         "__cmd_response",
-        &serde_json::json!({
-            "id": id,
-            "data": response,
-        }),
+        &serde_json::json!({"id":id,"data":response}),
     );
-
-    // Actually, command responses should go to the requesting client only.
-    // Since we don't have a per-client sender here, we broadcast with the id.
-    // The client filters by id. This is acceptable for low client counts.
-    let _ = response_text; // suppress warning
 }
 
 #[cfg(has_embedded_dist)]

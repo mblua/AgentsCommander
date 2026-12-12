@@ -34,7 +34,7 @@ pub use crate::web::event_broadcast::broadcast_all_r;
 // dispatcher's own path and let the deleted arc come back as an import.
 use crate::web::event_broadcast::{broadcast_all, DesktopBroadcastEvents};
 
-use super::broadcast::WsBroadcaster;
+use super::broadcast::{WsBroadcaster, WsClient};
 
 mod agent_update_dispatch;
 mod args;
@@ -83,6 +83,10 @@ pub(crate) use agent_update_dispatch::AgentUpdateOperations;
 pub(crate) trait WebOperations:
     AgentUpdateOperations + QuestionBoardOperations + Send + Sync
 {
+    /// `None`: automation is off for web clients.
+    fn ui_automation_page(&self) -> Option<&dyn UiAutomationPageOperations> {
+        None
+    }
     fn selection(&self) -> &crate::session::selection::SelectionCoordinator;
     fn warnings(&self) -> &crate::session::warnings::SessionWarningState;
     fn purge_guard(&self) -> Option<&Arc<crate::session::purge_guard::PurgeGuard>>;
@@ -173,11 +177,22 @@ impl WebCommandsDispatcher {
 impl super::command_port::WebCommandDispatcher for WebCommandsDispatcher {
     fn dispatch<'a>(
         &'a self,
+        client: &'a WsClient,
         id: u64,
         cmd: &'a str,
         args: &'a Value,
     ) -> Pin<Box<dyn Future<Output = Value> + Send + 'a>> {
-        Box::pin(dispatch(&self.state, id, cmd, args))
+        Box::pin(async move {
+            if let Some(result) = dispatch_ui_automation_command(
+                self.state.operations.ui_automation_page(),
+                client,
+                cmd,
+                args,
+            ) {
+                return command_reply(id, result);
+            }
+            dispatch(&self.state, id, cmd, args).await
+        })
     }
 
     fn binary<'a>(&'a self, data: &'a [u8]) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
@@ -185,11 +200,60 @@ impl super::command_port::WebCommandDispatcher for WebCommandsDispatcher {
     }
 }
 
+pub(crate) const UI_AUTOMATION_NOT_ENABLED: &str = "automation_not_enabled";
+
+/// The Questions page side of UI automation (#5921), answered by the host's page slot.
+pub(crate) trait UiAutomationPageOperations: Send + Sync {
+    fn ui_automation_enabled(&self) -> bool;
+    fn ui_automation_page_ready(&self, page: &WsClient, window: Option<&str>)
+        -> Result<(), String>;
+    fn ui_automation_page_complete(&self, page: &WsClient, result: Value) -> Result<(), String>;
+}
+
+pub(crate) fn dispatch_ui_automation_command(
+    page: Option<&dyn UiAutomationPageOperations>,
+    client: &WsClient,
+    cmd: &str,
+    args: &Value,
+) -> Option<Result<Value, String>> {
+    if !matches!(
+        cmd,
+        "ui_automation_enabled" | "ui_automation_frontend_ready" | "ui_automation_complete"
+    ) {
+        return None;
+    }
+    let page = page.filter(|p| client.authenticated() && p.ui_automation_enabled());
+    if cmd == "ui_automation_enabled" {
+        return Some(Ok(Value::Bool(page.is_some())));
+    }
+    let Some(page) = page else {
+        return Some(Err(UI_AUTOMATION_NOT_ENABLED.into()));
+    };
+    let outcome = if cmd == "ui_automation_frontend_ready" {
+        let window = match args.get("window") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(window)) => Some(window.as_str()),
+            _ => return Some(Err("invalid_window".into())),
+        };
+        page.ui_automation_page_ready(client, window)
+    } else {
+        let Some(result @ Value::Object(_)) = args.get("result") else {
+            return Some(Err("invalid_result".into()));
+        };
+        page.ui_automation_page_complete(client, result.clone())
+    };
+    Some(outcome.map(|()| Value::Null))
+}
+
 /// Dispatch a WebSocket JSON command and return the result as JSON.
 /// Format: { "id": N, "cmd": "`command_name`", "args": { ... } }
 /// Returns: { "id": N, "result": ... } or { "id": N, "error": "..." }
 pub async fn dispatch(state: &WsState, id: u64, cmd: &str, args: &Value) -> Value {
-    match dispatch_inner(state, cmd, args).await {
+    command_reply(id, dispatch_inner(state, cmd, args).await)
+}
+
+fn command_reply(id: u64, result: Result<Value, String>) -> Value {
+    match result {
         Ok(result) => json!({ "id": id, "result": result }),
         Err(e) => json!({ "id": id, "error": e }),
     }

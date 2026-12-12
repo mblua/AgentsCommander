@@ -23,6 +23,30 @@ pub struct WsBroadcaster {
     senders: Arc<Mutex<Vec<mpsc::Sender<WsOutMsg>>>>,
 }
 
+/// One WebSocket connection: a weak handle on the queue the broadcaster holds, and whether
+/// it showed the web token at upgrade (computed in every build). Holding it never keeps
+/// the queue open.
+#[derive(Clone)]
+pub(crate) struct WsClient {
+    sender: mpsc::WeakSender<WsOutMsg>,
+    authenticated: bool,
+    owner: WsBroadcaster,
+}
+
+impl WsClient {
+    pub(crate) fn authenticated(&self) -> bool {
+        self.authenticated
+    }
+    pub(crate) fn send_event(&self, event: &str, payload: &serde_json::Value) -> bool {
+        self.owner
+            .send_to(&self.sender, event_frame(event, payload))
+    }
+}
+
+fn event_frame(event: &str, payload: &serde_json::Value) -> WsOutMsg {
+    WsOutMsg::Text(serde_json::json!({"event":event,"payload":payload}).to_string())
+}
+
 impl Default for WsBroadcaster {
     fn default() -> Self {
         Self {
@@ -38,21 +62,54 @@ impl WsBroadcaster {
 
     /// Register a new client's sender. Returns the receiver for the WS write loop.
     pub fn subscribe(&self) -> mpsc::Receiver<WsOutMsg> {
+        self.subscribe_client(false).1
+    }
+
+    pub(crate) fn subscribe_client(
+        &self,
+        authenticated: bool,
+    ) -> (WsClient, mpsc::Receiver<WsOutMsg>) {
         let (tx, rx) = mpsc::channel(WS_CLIENT_QUEUE_CAP);
         let mut senders = self
             .senders
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sender = tx.downgrade();
         senders.push(tx);
-        rx
+        (
+            WsClient {
+                sender,
+                authenticated,
+                owner: self.clone(),
+            },
+            rx,
+        )
+    }
+
+    /// A full or closed queue is dropped like in fan-out: the channel closes
+    /// and the connection ends.
+    fn send_to(&self, target: &mpsc::WeakSender<WsOutMsg>, out: WsOutMsg) -> bool {
+        let mut senders = self
+            .senders
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(strong) = target.upgrade() else {
+            return false;
+        };
+        let index = senders.iter().position(|tx| tx.same_channel(&strong));
+        drop(strong);
+        let Some(index) = index else { return false };
+        if senders[index].try_send(out).is_ok() {
+            return true;
+        }
+        senders.remove(index);
+        false
     }
 
     /// Broadcast a JSON event to all connected WS clients.
     /// Dead senders are automatically cleaned up via `retain()`.
     pub fn broadcast_event(&self, event: &str, payload: &serde_json::Value) {
-        let msg = serde_json::json!({ "event": event, "payload": payload });
-        let text = msg.to_string();
-        let out = WsOutMsg::Text(text);
+        let out = event_frame(event, payload);
 
         let mut senders = self
             .senders
