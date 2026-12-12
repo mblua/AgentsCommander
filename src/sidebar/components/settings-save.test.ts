@@ -413,7 +413,7 @@ describe("mergeSettingsForSavePreservingProjects (restart-resume fields)", () =>
 describe("response close preference rebasing", () => {
   it("normalizes old snapshots and preserves unedited concurrent preferences and projects", () => {
     const seed = settings();
-    const draft = settings({ responseCloseEnabled: true, responseCloseIdleSeconds: 30 });
+    const draft = settings({ responseCloseEnabled: true, responseCloseIdleSeconds: 60 });
     const fresh = settings({ responseCloseEnabled: false, responseCloseIdleSeconds: 120,
       projectPath: "C:/fresh", projectPaths: ["C:/fresh"], archivedProjectPaths: ["C:/archive"] });
     const merged = mergeSettingsForSavePreservingProjects(draft, fresh, seed);
@@ -424,7 +424,7 @@ describe("response close preference rebasing", () => {
     expect(merged.archivedProjectPaths).toEqual(["C:/archive"]);
     const defaults = mergeSettingsForSavePreservingProjects(settings(), settings(), seed);
     expect(defaults.responseCloseEnabled).toBe(true);
-    expect(defaults.responseCloseIdleSeconds).toBe(30);
+    expect(defaults.responseCloseIdleSeconds).toBe(60);
   });
 
   it("preserves explicit edits independently and normalizes absent fresh values", () => {
@@ -435,7 +435,7 @@ describe("response close preference rebasing", () => {
     expect(edited.responseCloseIdleSeconds).toBe(3600);
     const unedited = mergeSettingsForSavePreservingProjects(seed, settings(), seed);
     expect(unedited.responseCloseEnabled).toBe(true);
-    expect(unedited.responseCloseIdleSeconds).toBe(30);
+    expect(unedited.responseCloseIdleSeconds).toBe(60);
     const mixed = mergeSettingsForSavePreservingProjects(
       settings({ responseCloseEnabled: false, responseCloseIdleSeconds: 120 }),
       settings({ responseCloseEnabled: true, responseCloseIdleSeconds: 90 }), seed);
@@ -445,7 +445,50 @@ describe("response close preference rebasing", () => {
 });
 
 
-describe("manual container visibility save ownership", () => {
+describe.each([
+  ["menuGuardEnabled", true],
+  ["remoteAgentHelpEnabled", true],
+  ["autoGenerateTaskTitle", true],
+  ["ciActivityEnabled", true],
+  ["ciActivityNotifyOrchestrator", true],
+  ["branchStalenessEnabled", true],
+  ["branchStalenessNotifyOrchestrator", true],
+  ["coManagedEnabled", false],
+  ["containerOptionsEnabled", false],
+  ["codingAgentInstallEnabled", false],
+  ["specBoardEnabled", false],
+  ["webBrowserEnabled", false],
+] as const)("feature flag %s", (key, fallback) => {
+  function snapshot(value?: boolean) {
+    const result: Partial<AppSettings> = settings({ [key]: value });
+    if (value === undefined) delete result[key];
+    return result as AppSettings;
+  }
+
+  const merge = mergeSettingsForSavePreservingProjects;
+  it.each([false, true])("saves an edit from %s", (initial) => {
+    const seed = snapshot(initial);
+    expect(merge(snapshot(!initial), seed, seed)[key]).toBe(!initial);
+    expect(merge(snapshot(!initial), snapshot(initial), null)[key]).toBe(!initial);
+  });
+
+  it.each([false, true])("preserves a concurrent change from %s", (initial) => {
+    const fresh = snapshot(!initial);
+    expect(merge(snapshot(initial), fresh, snapshot(initial))[key]).toBe(!initial);
+    expect(merge(snapshot(), fresh, null)[key]).toBe(!initial);
+  });
+
+  it("compares defaults on reversion and omits absent fresh values", () => {
+    const fresh = snapshot(!fallback);
+    expect(merge(snapshot(fallback), fresh, snapshot())[key]).toBe(!fallback);
+    expect(merge(snapshot(), fresh, snapshot(fallback))[key]).toBe(!fallback);
+    expect(merge(snapshot(!fallback), snapshot(fallback), snapshot())[key]).toBe(!fallback);
+    const unchanged = merge(snapshot(!fallback), snapshot(), snapshot(!fallback));
+    expect(JSON.parse(JSON.stringify(unchanged))).not.toHaveProperty(key);
+  });
+});
+
+describe("container visibility save ownership", () => {
   for (const flag of [undefined, false, true]) {
     for (const image of ["", "   ", "image:latest", "  image:latest  "]) {
       it("preserves backend/flag ownership: " + flag + "/" + JSON.stringify(image), () => {
@@ -468,7 +511,9 @@ describe("manual container visibility save ownership", () => {
     const backend = { kind: "localProcess" as const, image: "  keep  " };
     const fresh = settings();
     delete fresh.containerOptionsEnabled;
-    const merged = mergeSettingsForSavePreservingProjects(settings({ agents: [agent({ backend })] }), fresh);
+    const draft = settings({ agents: [agent({ backend })] });
+    delete draft.containerOptionsEnabled;
+    const merged = mergeSettingsForSavePreservingProjects(draft, fresh);
     expect(merged.containerOptionsEnabled).toBeUndefined();
     expect(merged.agents[0]?.backend).toBe(backend);
   });

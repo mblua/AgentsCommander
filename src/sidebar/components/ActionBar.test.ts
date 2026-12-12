@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 
 const mockState = vi.hoisted(() => ({
@@ -80,10 +81,12 @@ vi.mock("../../shared/ipc", () => ({
   onOpenSettings: vi.fn(() => Promise.resolve(() => undefined)),
 }));
 
+let settingsOverride: (() => typeof mockState.settings) | undefined;
+
 vi.mock("../../shared/stores/settings", () => ({
   settingsStore: {
     get current() {
-      return mockState.settings;
+      return settingsOverride ? settingsOverride() : mockState.settings;
     },
     refresh: vi.fn(),
   },
@@ -152,6 +155,7 @@ describe("ActionBar selected workgroup visibility toggle", () => {
     mockState.sessions.toggleInFlight = false;
     mockState.sessions.coordSortByActivity = false;
     mockState.isBrowser = false;
+    settingsOverride = undefined;
     mockState.settings = {
       soundsEnabled: true,
       themeLight: true,
@@ -224,26 +228,34 @@ describe("ActionBar selected workgroup visibility toggle", () => {
     dispose();
   });
 
-  // Dark-default — before settings load, settingsStore.current is null,
-  // so the theme glyph falls back to AppSettings::default. That default is now
-  // dark (themeLight: false), so the pre-load glyph must be the moon, not the
-  // legacy sun.
-  it("falls back to the dark theme glyph before settings load", () => {
+  it.each([
+    { themeLight: true, state: "light", icon: "🌙" },
+    { themeLight: false, state: "dark", icon: "☀️" },
+  ])("shows the destination on the same button as $state settings load", ({
+    themeLight, state, icon,
+  }) => {
     mockState.isBrowser = true;
-    mockState.settings = null;
+    const [settings, setSettings] = createSignal<typeof mockState.settings>(null);
+    settingsOverride = settings;
     const { dispose } = renderActionBar();
-    const themeButton = document.body.querySelector<HTMLButtonElement>(
-      '[data-ac-testid="actionBar.theme"]'
-    );
-    if (!themeButton) throw new Error("theme button not rendered");
+    try {
+      const selector = '[data-ac-testid="actionBar.theme"]';
+      const themeButton = document.body.querySelector<HTMLButtonElement>(selector);
+      if (!themeButton) throw new Error("theme button not rendered");
 
-    // 🌙 = moon (dark glyph); ☀ = sun (legacy light glyph).
-    expect(themeButton.disabled).toBe(true);
-    expect(themeButton.textContent).toContain("🌙");
-    expect(themeButton.textContent).not.toContain("☀");
-    expect(themeButton.getAttribute("data-ac-state")).toBe("disabled");
+      // While settings load, the dark fallback shows the sun for light mode.
+      expect(themeButton.disabled).toBe(true);
+      expect(themeButton.dataset.acState).toBe("disabled");
+      expect(themeButton.textContent).toBe("☀️");
 
-    dispose();
+      setSettings({ soundsEnabled: true, themeLight, specBoardEnabled: false });
+      expect(document.body.querySelector(selector)).toBe(themeButton);
+      expect(themeButton.disabled).toBe(false);
+      expect(themeButton.dataset.acState).toBe(state);
+      expect(themeButton.textContent).toBe(icon);
+    } finally {
+      dispose();
+    }
   });
 
   it("shows the browser create-project notice without invoking the folder picker flow", () => {
@@ -345,6 +357,7 @@ describe("ActionBar selected workgroup visibility toggle", () => {
       "pinned",
     ]);
     expect(buttonAttrs("actionBar.theme")).toEqual(["toolbar-gear-btn", "light"]);
+    expect(document.querySelector('[data-ac-testid="actionBar.theme"]')?.textContent).toBe("🌙");
     expect(buttonAttrs("actionBar.resourceMonitor")[0]).toBe(
       "toolbar-gear-btn resource-monitor-btn state-unknown ",
     );
@@ -378,6 +391,7 @@ describe("ActionBar selected workgroup visibility toggle", () => {
       "default",
     ]);
     expect(buttonAttrs("actionBar.theme")[1]).toBe("dark");
+    expect(document.querySelector('[data-ac-testid="actionBar.theme"]')?.textContent).toBe("☀️");
     dispose();
   });
 
@@ -507,15 +521,18 @@ describe("ActionBar theme toggle document class", () => {
     expect(classes.contains("light-theme")).toBe(false);
     themeButton.click();
     expect(classes.contains("light-theme")).toBe(true);
+    expect(themeButton.textContent).toBe("🌙");
     await Promise.resolve();
     themeButton.click();
     expect(classes.contains("light-theme")).toBe(false);
+    expect(themeButton.textContent).toBe("☀️");
     await Promise.resolve();
 
     vi.mocked(SettingsAPI.setThemeLight).mockRejectedValueOnce(new Error("boom"));
     themeButton.click();
     expect(classes.contains("light-theme")).toBe(true);
     await vi.waitFor(() => expect(classes.contains("light-theme")).toBe(false));
+    expect(themeButton.textContent).toBe("☀️");
     expect(document.body.querySelector(".toast-error")?.textContent).toContain(
       "Failed to switch to",
     );
