@@ -87,7 +87,7 @@
   "resourceMonitorEnabled": true,
   "resourceWatchdogAction": "warn",
   "responseCloseEnabled": true,
-  "responseCloseIdleSeconds": 30,
+  "responseCloseIdleSeconds": 60,
   "restartResumeAgentPrompt": ".",
   "restartResumeOrchestratorPrompt": "AgentsCommander was restarted. Continue with the work that was in flight.",
   "restartResumeWakeWorkingAgents": true,

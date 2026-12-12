@@ -14,6 +14,14 @@ import {
 import { settingsStore } from "../../shared/stores/settings";
 import { setSidebarCompactMode, sidebarCompact } from "../../shared/sidebar-compact";
 
+const platform = vi.hoisted(() => ({ isBrowser: true }));
+
+vi.mock("../../shared/platform", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../shared/platform")>(),
+  get isBrowser() { return platform.isBrowser; },
+  get isTauri() { return !platform.isBrowser; },
+}));
+
 // Compact composition. D11 makes a mode change a no-op without
 // a registered host, so every compact arm installs one through the phase-2
 // harness first. No prop is passed to ActionBar: the component reads the
@@ -57,6 +65,7 @@ describe("ActionBar compact composition", () => {
   });
 
   afterEach(() => {
+    platform.isBrowser = true;
     cleanupDom?.();
     cleanupDom = null;
     resetUiStoresForTests();
@@ -83,6 +92,35 @@ describe("ActionBar compact composition", () => {
       for (const testId of EXPANDED_ONLY_TEST_IDS) {
         expect(rendered.root.querySelector(`[data-ac-testid="${testId}"]`)).toBeNull();
       }
+    } finally {
+      rendered.cleanup();
+    }
+  });
+
+  it("keeps only Settings on compact desktop and restores the other controls", async () => {
+    platform.isBrowser = false;
+    const fake = setup({ specBoardEnabled: true });
+    const rendered = renderWithFakeTransport(() => <ActionBar />, fake);
+    const ids = () => gearButtons(rendered.root).map((button) => button.dataset.acTestid);
+    const expanded = [
+      "actionBar.specBoard",
+      "actionBar.home",
+      "actionBar.contextHistory",
+      "actionBar.sortCoordinators",
+      "actionBar.sounds",
+      "actionBar.categories",
+      "actionBar.pinSelectedWorkgroup",
+      "actionBar.resourceMonitor",
+      "actionBar.settings",
+    ];
+    try {
+      await settingsStore.load();
+      await waitFor(() => expect(ids()).toEqual(expanded));
+      registerCompactHostForTests();
+      setSidebarCompactMode(true);
+      await waitFor(() => expect(ids()).toEqual(["actionBar.settings"]));
+      setSidebarCompactMode(false);
+      await waitFor(() => expect(ids()).toEqual(expanded));
     } finally {
       rendered.cleanup();
     }
