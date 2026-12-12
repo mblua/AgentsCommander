@@ -47,7 +47,7 @@ const ThemeButton: Component<ThemeButtonProps> = (props) => {
       data-ac-role="button"
       data-ac-state={!settingsStore.current ? "disabled" : isLight() ? "light" : "dark"}
     >
-      {isLight() ? "\u2600\uFE0F" : "\uD83C\uDF19"}
+      {isLight() ? "\uD83C\uDF19" : "\u2600\uFE0F"}
     </button>
   );
 };
