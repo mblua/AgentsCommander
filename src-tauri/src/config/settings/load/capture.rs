@@ -102,6 +102,8 @@ pub(crate) fn capture_project_settings_with_startup(
             16 * 1024 * 1024,
         ),
     };
+    // #5914 The selector saw no base file: a later NotFound read agrees with that absence.
+    let base_confirmed_absent = matches!(&selected, Ok(selected) if selected.legacy.is_none());
     let captured = if has_lenient_duplicate(
         &raw_profile_capture,
         selected.as_ref().err(),
@@ -114,6 +116,7 @@ pub(crate) fn capture_project_settings_with_startup(
             &transaction.path,
             selected.as_ref().ok().map(|selected| &selected.projection),
             startup.as_deref_mut(),
+            base_confirmed_absent,
         )
     } else {
         match selected {
@@ -214,10 +217,16 @@ fn capture_lenient_source(
     transaction_path: &Path,
     selected_projection: Option<&Map<String, Value>>,
     startup: Option<&mut Option<StartupAgentRows>>,
+    base_confirmed_absent: bool,
 ) -> Result<(AppSettings, bool, Option<String>), String> {
-    let contents = settings_file::read_settings_text(transaction_path).unwrap_or_else(|_| {
-        serde_json::to_string(&AppSettings::default()).expect("default settings")
-    });
+    let (contents, switch_unknown) = match settings_file::read_settings_text(transaction_path) {
+        Ok(contents) => (contents, false),
+        Err(error) => (
+            serde_json::to_string(&AppSettings::default()).expect("default settings"),
+            // Unknown unless the selector also found no file (confirmed absence).
+            !(base_confirmed_absent && error.kind() == std::io::ErrorKind::NotFound),
+        ),
+    };
     let legacy: Value = serde_json::from_str(&contents).unwrap_or_else(|_| serde_json::json!({}));
     let mut probe = legacy.clone();
     apply_project_decode_to_value(
@@ -236,7 +245,12 @@ fn capture_lenient_source(
         Some(&projection),
         startup,
     );
-    parsed.map(|(settings, legacy)| (settings, legacy, Some(contents)))
+    parsed.map(|(mut settings, legacy)| {
+        if switch_unknown {
+            settings.project_skill_seeding.mark_unreadable();
+        }
+        (settings, legacy, Some(contents))
+    })
 }
 
 fn probe_projection(probe: &Value) -> Map<String, Value> {

@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::config::settings::context_history::DEFAULT_SESSION_WINDOWS;
-use crate::config::settings::load::unavailable_project_settings;
+use crate::config::settings::load::{unavailable_project_settings, unknown_path_defaults};
 use crate::config::settings::{
     load_settings_for_cli_from_path, load_settings_for_cli_strict_from_path,
     load_settings_from_path, ProjectSkillSeeding,
@@ -281,4 +281,61 @@ fn overlay_never_owns_the_switch() {
     std::fs::remove_file(&path).unwrap();
     std::fs::write(&overlay, json!({"defaultShellArgs": 5}).to_string()).unwrap();
     assert_missing_base_loads_all_on(&path);
+}
+
+#[test]
+fn lenient_source_marks_only_unknown_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let duplicate = dir.path().join("agents.30.instance.no-git.json");
+    std::fs::write(&duplicate, br#"{"agents":[],"agents":[]}"#).unwrap();
+    let check = |expected: Option<ProjectSkillSeeding>| {
+        assert_eq!(
+            each_loader(&path),
+            std::array::from_fn(|_| expected.clone())
+        );
+        let strict = load_settings_for_cli_strict_from_path(Some(&path)).expect("strict Ok");
+        assert_eq!(strict.project_skill_seeding.saved(), expected.as_ref());
+    };
+
+    std::fs::write(&path, [0xff]).unwrap();
+    check(None);
+
+    std::fs::remove_file(&path).unwrap();
+    check(Some(ProjectSkillSeeding::default()));
+
+    let mut document = valid();
+    std::fs::write(&path, document.to_string()).unwrap();
+    check(Some(ProjectSkillSeeding::default()));
+
+    document["projectSkillSeeding"] = json!({"questionBoard": false});
+    std::fs::write(&path, document.to_string()).unwrap();
+    check(Some(ProjectSkillSeeding::new(false, true)));
+
+    std::fs::remove_file(duplicate).unwrap();
+    std::fs::write(&path, [0xff]).unwrap();
+    assert!(load_settings_for_cli_strict_from_path(Some(&path)).is_err());
+    assert_eq!(each_loader(&path), [None, None, None]);
+}
+
+#[test]
+fn unknown_path_is_unknown_absent_file_is_known() {
+    let unknown = load_settings_for_cli_strict_from_path(None).expect("strict Ok");
+    assert_eq!(unknown.project_skill_seeding.saved(), None);
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let absent = load_settings_for_cli_strict_from_path(Some(&path)).expect("strict Ok");
+    assert_eq!(
+        absent.project_skill_seeding.saved(),
+        Some(&ProjectSkillSeeding::default())
+    );
+    assert_missing_base_loads_all_on(&path);
+
+    let defaults = unknown_path_defaults();
+    assert_eq!(defaults.project_skill_seeding.saved(), None);
+    assert_eq!(
+        serde_json::to_value(defaults).unwrap(),
+        serde_json::to_value(AppSettings::default()).unwrap()
+    );
 }
