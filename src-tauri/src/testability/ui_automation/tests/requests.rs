@@ -750,3 +750,194 @@ fn stale_frontend_ready_cannot_overwrite_a_newer_poll() {
 fn stale_poll_cannot_overwrite_a_newer_frontend_ready() {
     check_publication_order("poll", "ready");
 }
+
+use crate::web::automation_page::AutomationPage;
+use crate::web::broadcast::WsClient;
+
+#[derive(Clone)]
+struct PageHost {
+    page: Arc<AutomationPage>,
+}
+
+impl UiAutomationEvents for PageHost {
+    fn automation_request(&self, _: &str, request: &UiAutomationRequest) -> Result<(), String> {
+        self.page
+            .send_request(serde_json::to_value(request).unwrap())
+    }
+}
+
+impl UiAutomationHost for PageHost {
+    fn available_windows(&self) -> Vec<String> {
+        vec![]
+    }
+    fn spawn_background(&self, _: BoxFuture<'static, ()>) {}
+    fn backend_request<'a>(
+        &'a self,
+        _: &'a UiAutomationRequest,
+    ) -> BoxFuture<'a, UiAutomationResponse> {
+        Box::pin(async { unreachable!() })
+    }
+}
+
+fn board_state() -> (tempfile::TempDir, UiAutomationState, PageHost) {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = UiAutomationState::new(true, tmp.path().into());
+    state.initialize_files().unwrap();
+    let page = Arc::new(AutomationPage::new(state.clone()));
+    (tmp, state, PageHost { page })
+}
+
+fn bind_page(page: &AutomationPage, a: &WsClient) {
+    page.page_load(false, Some("127.0.0.1:4111".parse().unwrap()));
+    page.ready(a, None).unwrap();
+    assert!(page.is_live(Some(("127.0.0.1", 4111))));
+}
+
+fn pending_for(state: &UiAutomationState, window: &str, expired: bool) -> UiAutomationRequest {
+    let id = Uuid::new_v4().to_string();
+    let mut request = sample_request(id.clone(), "expected");
+    request.window = window.into();
+    request.expires_at_unix_ms = expired.then(|| now_unix_ms() - 1);
+    let inflight_path = state.inflight_path(&id);
+    fs::write(&inflight_path, "{}").unwrap();
+    state.inner.pending.lock().unwrap().insert(
+        id.clone(),
+        PendingRequest {
+            request: request.clone(),
+            response_path: state.response_path(&id),
+            inflight_path,
+        },
+    );
+    request
+}
+
+fn matching(request: &UiAutomationRequest) -> UiAutomationResponse {
+    UiAutomationResponse {
+        ok: true,
+        request_id: request.request_id.clone(),
+        window: request.window.clone(),
+        action: UiAutomationAction::Query,
+        selector: request.selector.clone(),
+        target: Some(json!({"testId":"expected"})),
+        error: None,
+        message: None,
+        available: None,
+        diagnostics: None,
+        available_windows: None,
+        timeout_ms: None,
+        phase: None,
+    }
+}
+
+fn written(state: &UiAutomationState, request: &UiAutomationRequest) -> UiAutomationResponse {
+    serde_json::from_slice(&fs::read(state.response_path(&request.request_id)).unwrap()).unwrap()
+}
+
+fn finish_main(state: &UiAutomationState, main: &UiAutomationRequest) {
+    assert!(state.is_pending(&main.request_id));
+    assert!(!state.response_path(&main.request_id).exists());
+    state.complete("main", matching(main)).unwrap();
+    assert!(written(state, main).ok);
+}
+
+#[test]
+fn page_completes_only_requests_delivered_to_it() {
+    let (_tmp, state, host) = board_state();
+    let main = pending_for(&state, "main", false);
+    let q = pending_for(&state, "questions", false);
+    let (a, _rx) = WsBroadcaster::new().subscribe_client(true);
+    bind_page(&host.page, &a);
+    host.automation_request("questions", &q).unwrap();
+    assert_eq!(
+        host.page.complete(&a, json!(matching(&main))).unwrap_err(),
+        "questions_request_not_delivered"
+    );
+    assert!(state.is_pending(&main.request_id));
+    assert!(!state.response_path(&main.request_id).exists());
+    host.page.complete(&a, json!(matching(&q))).unwrap();
+    assert!(written(&state, &q).ok);
+    finish_main(&state, &main);
+}
+
+#[test]
+fn stale_completion_after_navigation_is_refused() {
+    let (_tmp, state, host) = board_state();
+    let q = pending_for(&state, "questions", false);
+    let (a, _rx) = WsBroadcaster::new().subscribe_client(true);
+    bind_page(&host.page, &a);
+    host.automation_request("questions", &q).unwrap();
+    host.page.page_load(true, None);
+    host.page
+        .page_load(false, Some("127.0.0.1:4111".parse().unwrap()));
+    host.page.ready(&a, None).unwrap();
+    assert_eq!(
+        host.page.complete(&a, json!(matching(&q))).unwrap_err(),
+        "questions_request_not_delivered"
+    );
+    assert!(state.is_pending(&q.request_id));
+    assert!(!state.response_path(&q.request_id).exists());
+}
+
+#[test]
+fn page_completion_is_checked_as_questions_not_as_its_window_field() {
+    let (_tmp, state, host) = board_state();
+    let main = pending_for(&state, "main", false);
+    let q = pending_for(&state, "questions", false);
+    let (a, _rx) = WsBroadcaster::new().subscribe_client(true);
+    bind_page(&host.page, &a);
+    host.automation_request("questions", &q).unwrap();
+    let mut result = matching(&q);
+    result.window = "main".into();
+    host.page.complete(&a, json!(result)).unwrap();
+    let response = written(&state, &q);
+    assert!(!response.ok);
+    assert_eq!(response.error.as_deref(), Some("completion_mismatch"));
+    finish_main(&state, &main);
+}
+
+#[test]
+fn delivered_record_is_pruned_after_repeated_timeouts() {
+    let (_tmp, state, host) = board_state();
+    let (a, _rx) = WsBroadcaster::new().subscribe_client(true);
+    bind_page(&host.page, &a);
+    for _ in 0..5 {
+        let q = pending_for(&state, "questions", true);
+        host.automation_request("questions", &q).unwrap();
+        state.expire_pending_requests();
+        assert_eq!(written(&state, &q).error.as_deref(), Some("timeout"));
+        assert!(host.page.delivered_len() <= 1);
+    }
+    let q = pending_for(&state, "questions", false);
+    host.automation_request("questions", &q).unwrap();
+    host.page.complete(&a, json!(matching(&q))).unwrap();
+    assert!(written(&state, &q).ok);
+}
+
+#[tokio::test]
+async fn questions_send_failure_writes_webview_unavailable_at_once() {
+    let (_tmp, state, host) = board_state();
+    let assert_failure = || {
+        let mut q = sample_request(Uuid::new_v4().to_string(), "expected");
+        q.window = "questions".into();
+        let path = state.inflight_path(&q.request_id);
+        fs::write(&path, "{}").unwrap();
+        state.emit_frontend_request(&host, q.clone(), path);
+        assert_eq!(
+            written(&state, &q).error.as_deref(),
+            Some("webview_unavailable")
+        );
+        assert!(!state.is_pending(&q.request_id));
+    };
+    assert_failure();
+    let ws = WsBroadcaster::new();
+    let (a, mut rx) = ws.subscribe_client(true);
+    bind_page(&host.page, &a);
+    for _ in 0..1024 {
+        ws.broadcast_event("fill", &json!(1));
+    }
+    assert_failure();
+    for _ in 0..1024 {
+        assert!(rx.try_recv().is_ok());
+    }
+    assert!(rx.recv().await.is_none());
+}

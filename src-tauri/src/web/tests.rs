@@ -8,6 +8,7 @@ use tauri::Manager;
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Semaphore};
 
+mod automation_page;
 // §1453 D2: Display preserva byte a byte los strings historicos de app.log,
 // incluida la forma IPv6 bracketed que solo el SocketAddr produce bien.
 #[test]
