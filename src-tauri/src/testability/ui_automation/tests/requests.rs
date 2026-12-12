@@ -1,4 +1,8 @@
 use super::*;
+use std::collections::HashMap;
+use std::sync::{mpsc, Mutex, TryLockError};
+use std::thread;
+use std::time::Duration;
 
 #[test]
 fn request_file_parses_ready_and_inflight_names() {
@@ -618,4 +622,131 @@ fn questions_readiness_follows_the_live_snapshot() {
             assert!(session.ready_window_labels.is_empty());
         }
     }
+}
+
+const GATE_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct Gate {
+    _hook: ReplaceHookGuard,
+    arrivals: mpsc::Receiver<String>,
+    releases: HashMap<String, mpsc::Sender<()>>,
+}
+
+impl Gate {
+    fn new(state: &UiAutomationState, paused: &[&str]) -> Self {
+        let (send, arrivals) = mpsc::channel();
+        let mut releases = HashMap::new();
+        let mut waits = HashMap::new();
+        for &name in paused {
+            let (release, wait) = mpsc::channel();
+            releases.insert(name.to_owned(), release);
+            waits.insert(name.to_owned(), wait);
+        }
+        let waits = Mutex::new(waits);
+        let path = state.inner.session_path.clone();
+        let hook = ReplaceHookGuard::install(path, move || {
+            let current = thread::current();
+            let name = current.name().unwrap();
+            send.send(name.to_owned()).unwrap();
+            let wait = waits.lock().unwrap().remove(name);
+            if let Some(wait) = wait {
+                wait.recv_timeout(GATE_TIMEOUT).unwrap();
+            }
+        });
+        Self {
+            _hook: hook,
+            arrivals,
+            releases,
+        }
+    }
+
+    fn release(&self, name: &str) {
+        self.releases[name].send(()).unwrap();
+    }
+}
+
+fn writer(state: &UiAutomationState, name: &'static str) -> thread::JoinHandle<()> {
+    let state = state.clone();
+    thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || match name {
+            "ready" => state.mark_frontend_ready("main", None).unwrap(),
+            "poll" => state
+                .sync_live_window_labels(vec!["main".into(), "questions".into()])
+                .unwrap(),
+            _ => unreachable!(),
+        })
+        .unwrap()
+}
+
+#[test]
+fn session_writer_holds_publication_lock_while_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = UiAutomationState::new(true, tmp.path().into());
+    state.initialize_files().unwrap();
+    let gate = Gate::new(&state, &["ready", "poll"]);
+    for name in ["ready", "poll"] {
+        let handle = writer(&state, name);
+        assert_eq!(gate.arrivals.recv_timeout(GATE_TIMEOUT).unwrap(), name);
+        let held = matches!(
+            state.inner.publication.try_lock(),
+            Err(TryLockError::WouldBlock)
+        );
+        gate.release(name);
+        handle.join().unwrap();
+        assert!(held, "{name} did not hold the publication lock");
+    }
+}
+
+fn read(state: &UiAutomationState) -> UiAutomationSession {
+    serde_json::from_slice(&fs::read(&state.inner.session_path).unwrap()).unwrap()
+}
+
+fn check_publication_order(first: &'static str, second: &'static str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = UiAutomationState::new(true, tmp.path().into());
+    state.initialize_files().unwrap();
+    if first == "ready" {
+        state.sync_live_window_labels(vec!["main".into()]).unwrap();
+    }
+    let gate = Gate::new(&state, &[first]);
+    let paused = writer(&state, first);
+    assert_eq!(gate.arrivals.recv_timeout(GATE_TIMEOUT).unwrap(), first);
+    let serialized = match state.inner.publication.try_lock() {
+        Ok(_) => false,
+        Err(TryLockError::WouldBlock) => true,
+        Err(TryLockError::Poisoned(_)) => panic!("publication lock poisoned"),
+    };
+    let other = writer(&state, second);
+    if serialized {
+        gate.release(first);
+        paused.join().unwrap();
+        other.join().unwrap();
+    } else {
+        // Negative control: make the older snapshot land last.
+        let arrived = gate
+            .arrivals
+            .recv_timeout(GATE_TIMEOUT)
+            .expect("inconclusive: second writer did not arrive; repeat");
+        assert_eq!(arrived, second);
+        other.join().unwrap();
+        gate.release(first);
+        paused.join().unwrap();
+    }
+    state
+        .sync_live_window_labels(vec!["main".into(), "questions".into()])
+        .unwrap();
+    let session = read(&state);
+    assert_eq!(session.window_labels, ["main", "questions"]);
+    assert_eq!(session.ready_window_labels, ["main", "questions"]);
+}
+
+#[test]
+fn stale_frontend_ready_cannot_overwrite_a_newer_poll() {
+    check_publication_order("ready", "poll");
+}
+
+#[test]
+fn stale_poll_cannot_overwrite_a_newer_frontend_ready() {
+    check_publication_order("poll", "ready");
 }

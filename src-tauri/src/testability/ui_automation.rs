@@ -46,12 +46,12 @@ use cli_run::{
 };
 #[cfg(test)]
 use files::read_session_file_with_retry;
-#[cfg(test)]
-use files::SessionReadHookGuard;
 use files::{
     cleanup_stale_automation_files, retry_remove_file, retry_rename, write_json_atomic_new,
     write_json_atomic_replace,
 };
+#[cfg(test)]
+use files::{ReplaceHookGuard, SessionReadHookGuard};
 use futures::future::BoxFuture;
 pub use liveness::pid_is_alive;
 use liveness::{current_exe_path_string, now_unix_ms, sorted_labels};
@@ -62,7 +62,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
@@ -105,6 +105,8 @@ struct UiAutomationInner {
     session_path: PathBuf,
     window_labels: Mutex<HashSet<String>>,
     ready_window_labels: Mutex<HashSet<String>>,
+    /// Held from a label-set change until its session write ends (AC-5921-003).
+    publication: Mutex<()>,
     pending: Mutex<HashMap<String, PendingRequest>>,
     available: AtomicBool,
     exe_path: String,
@@ -132,6 +134,7 @@ impl UiAutomationState {
                 session_path,
                 window_labels: Mutex::new(window_labels),
                 ready_window_labels: Mutex::new(HashSet::new()),
+                publication: Mutex::new(()),
                 pending: Mutex::new(HashMap::new()),
                 available: AtomicBool::new(enabled),
                 exe_path,
@@ -199,6 +202,7 @@ impl UiAutomationState {
                 return Err("frontend_ready_window_mismatch".to_string());
             }
         }
+        let publication = self.lock_publication();
         {
             let mut labels = self
                 .inner
@@ -215,7 +219,8 @@ impl UiAutomationState {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             ready.insert(caller_label.to_string());
         }
-        self.write_session_snapshot().map_err(|e| e.to_string())
+        self.write_session_snapshot(&publication)
+            .map_err(|e| e.to_string())
     }
 
     /// A caller completes only its own window's requests; another window's id looks
@@ -264,14 +269,22 @@ impl UiAutomationState {
         cleanup_stale_automation_files(&self.inner.automation_dir)?;
         crate::filesystem::directories::ensure_ui_automation_directory(&self.requests_dir())?;
         crate::filesystem::directories::ensure_ui_automation_directory(&self.responses_dir())?;
-        self.write_session_snapshot()
+        let publication = self.lock_publication();
+        self.write_session_snapshot(&publication)
     }
 
     fn mark_unavailable(&self) {
         self.inner.available.store(false, Ordering::SeqCst);
     }
 
-    fn write_session_snapshot(&self) -> io::Result<()> {
+    fn lock_publication(&self) -> MutexGuard<'_, ()> {
+        self.inner
+            .publication
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn write_session_snapshot(&self, _publication: &MutexGuard<'_, ()>) -> io::Result<()> {
         let window_labels = sorted_labels(
             &self
                 .inner
@@ -327,6 +340,7 @@ impl UiAutomationState {
     }
 
     fn sync_live_window_labels(&self, live_labels: Vec<String>) -> io::Result<()> {
+        let publication = self.lock_publication();
         let live_labels = live_labels.into_iter().collect::<HashSet<_>>();
         let mut changed = false;
 
@@ -363,7 +377,7 @@ impl UiAutomationState {
         }
 
         if changed {
-            self.write_session_snapshot()?;
+            self.write_session_snapshot(&publication)?;
         }
         Ok(())
     }
