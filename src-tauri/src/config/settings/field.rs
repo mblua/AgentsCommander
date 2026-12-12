@@ -546,10 +546,6 @@ pub struct ProjectSkillSeeding {
     /// Save input only (`saveChanges`); never serialized.
     #[serde(default, skip_serializing)]
     save_changes: ProjectSkillSeedingChanges,
-    /// Runtime only (AC-5914-005): set solely by an IPC Settings save. Never read from JSON, so a
-    /// `saveChanges` decoded from disk or kept in memory is never an edit.
-    #[serde(skip)]
-    save_changes_accepted: bool,
 }
 
 /// Save input only: the flags one settings save sets. An absent flag keeps the saved value.
@@ -558,6 +554,10 @@ pub struct ProjectSkillSeeding {
 pub struct ProjectSkillSeedingChanges {
     pub question_board: Option<bool>,
     pub self_handoff: Option<bool>,
+    /// Runtime only (AC-5914-005): set solely by an IPC Settings save. Never read from JSON, so a
+    /// `saveChanges` decoded from disk or kept in memory is never an edit.
+    #[serde(skip)]
+    accepted: bool,
 }
 
 impl Default for ProjectSkillSeeding {
@@ -573,14 +573,13 @@ impl ProjectSkillSeeding {
             self_handoff,
             unreadable: false,
             save_changes: ProjectSkillSeedingChanges::default(),
-            save_changes_accepted: false,
         }
     }
 
     /// IPC Settings saves only (`commands/config/settings_update.rs`): this payload's
     /// `saveChanges` is an explicit edit.
     pub(crate) fn accept_save_changes(&mut self) {
-        self.save_changes_accepted = true;
+        self.save_changes.accepted = true;
     }
 
     /// The value a settings save writes: the base file's switch (`disk`, the authority) with only
@@ -595,7 +594,7 @@ impl ProjectSkillSeeding {
                 Err(_) => return raw.clone(),
             },
         };
-        if self.save_changes_accepted {
+        if self.save_changes.accepted {
             if let Some(enabled) = self.save_changes.question_board {
                 next.question_board = enabled;
             }
