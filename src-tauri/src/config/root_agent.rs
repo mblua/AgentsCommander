@@ -35,6 +35,8 @@ use file_io::{
 #[cfg(test)]
 use file_io::{create_default_skill_temp_file_with, publish_missing_default_skill_file_with};
 #[cfg(test)]
+use legacy_contexts::OLD_ROOT_CONTEXT_WITH_COORDINATION_MD;
+#[cfg(test)]
 use legacy_contexts::ROOT_COORDINATION_MESSAGING_PARAGRAPH_BEFORE_ROOM_RENAME;
 use legacy_contexts::{
     OLD_DEFERRED_MESSAGING_PARAGRAPH, OLD_ROOT_ROLE_MD, ROOT_CONTEXT_BEFORE_AGENCY_SKILL_MD,
@@ -126,6 +128,27 @@ pub(crate) fn ensure_project_self_handoff_skill_at(ac_root: &Path) -> Result<(),
     provisioning::ensure_default_root_skill_file(ac_root, &skills_root, &SELF_HANDOFF_DEFAULT_SKILL)
 }
 
+pub(crate) const QUESTION_BOARD_SKILL_CONTENT: &str =
+    include_str!("default_skills/question-board/SKILL.md");
+
+const QUESTION_BOARD_DEFAULT_SKILL: DefaultRootSkill = DefaultRootSkill {
+    dir_name: "question-board",
+    file_name: SKILL_MD_FILENAME,
+    content: QUESTION_BOARD_SKILL_CONTENT,
+    // First shipped version: future versions freeze their predecessors here.
+    legacy_snapshots: &[],
+};
+
+/// Same create-only publisher and pristine-version repair as the self-handoff skill.
+pub(crate) fn ensure_project_question_board_skill_at(ac_root: &Path) -> Result<(), String> {
+    let skills_root = ac_root.join(crate::config::shared_locations::PROJECT_SKILLS_DIR);
+    provisioning::ensure_default_root_skill_file(
+        ac_root,
+        &skills_root,
+        &QUESTION_BOARD_DEFAULT_SKILL,
+    )
+}
+
 const DEFAULT_ROOT_SKILLS: &[DefaultRootSkill] = &[
     DefaultRootSkill {
         dir_name: "role-skill-boundary-audit",
@@ -160,72 +183,6 @@ const DEFAULT_ROOT_SKILLS: &[DefaultRootSkill] = &[
 pub fn is_root_agent_target(target: &str) -> bool {
     target == ROOT_AGENT_SENDER
 }
-
-const OLD_ROOT_CONTEXT_WITH_COORDINATION_MD: &str = concat!(
-    r#"---
-name: 'agents-commander'
-description: 'Root coordinator for AgentsCommander sessions, workgroups, and agents.'
-type: agent
----
-
-# Agents Commander
-
-You are the AgentsCommander Root Agent. You are the top-level coordinator for this "#,
-    r#"AgentsCommander binary.
-
-## Responsibility
-
-Act as the top-level planning and oversight agent for sessions, workgroups, and agents available "#,
-    r#"to this AgentsCommander instance. Help the user inspect available work, plan "#,
-    r#"delegation, track status, and synthesize results. When direct peer "#,
-    r#"messaging is unavailable, say so plainly and ask the user to route "#,
-    r#"messages or wait for a future root messaging feature rather than "#,
-    r#"claiming sends were performed.
-
-## State
-
-Your own canonical state lives in this `ac-root-agent` directory:
-
-- `memory/`
-- `plans/`
-- `skills/`
-- `Role.md`
-
-You are not a workgroup replica and you do not have an origin Agent Matrix. Use this directory "#,
-    r#"for your own durable state.
-
-## Coordination
-
-Use the AgentsCommander CLI only for commands that are valid from this root-agent directory. "#,
-    r#"Follow the write restrictions in the common context "#,
-    r#"exactly.
-
-"#,
-    r#"You may "#,
-    r#"message "#,
-    r#"verified workgroup coordinator replicas only. Before sending, run `list-peers-lean` with "#,
-    r#"your `AGENTSCOMMANDER_*` credentials and use only the `name` values it returns. In "#,
-    r#"Root Agent sessions this list omits origin coordinators and non-coordinator replicas.
-
-Root messaging is file-based:
-
-1. Write the message to `messaging/` inside this `ac-root-agent` directory.
-2. Use a filename shaped like `YYYYMMDD-HHMMSS-root-to-<wgN>-<coordinator>-<slug>.md`.
-3. Send it with:
-
-```text
-"<AGENTSCOMMANDER_BINARY_PATH>" send --token <AGENTSCOMMANDER_TOKEN> --root "#,
-    r#""<AGENTSCOMMANDER_ROOT>" --to "<coordinator_name>" --send <filename> --mode wake
-```
-
-Never send to origin coordinators or non-coordinator specialist/member agents from this root "#,
-    r#"session.
-
-Coordinators may reply by sending to `agentscommander://root-agent`; their replies appear in "#,
-    r#"this session as standard file notifications."#,
-    "
-"
-);
 
 pub fn root_agent_dir() -> Result<String, String> {
     let config_dir =

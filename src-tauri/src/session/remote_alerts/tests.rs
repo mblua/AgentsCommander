@@ -147,6 +147,7 @@ fn delivery_of(target: &InternalSystemTarget, notice: &InternalSystemNotice) -> 
             blind_gap: blind_gap.clone(),
         },
         InternalSystemNotice::ContextAlert { .. } => panic!("a remote activity notice"),
+        InternalSystemNotice::QuestionBoard(_) => panic!("unexpected question board notice"),
     }
 }
 
@@ -825,6 +826,7 @@ fn issue_2129_branch_stale_qualifies_the_unresolved_sentinel() {
             assert_ne!(base_branch, "main");
         }
         InternalSystemNotice::ContextAlert { .. } => panic!("a remote activity notice"),
+        InternalSystemNotice::QuestionBoard(_) => panic!("unexpected question board notice"),
     }
 }
 /// T1: a resolved base is named and qualified.
@@ -837,6 +839,7 @@ fn issue_2129_branch_stale_qualifies_a_resolved_base() {
             assert_eq!(base_branch, "main on GitHub");
         }
         InternalSystemNotice::ContextAlert { .. } => panic!("a remote activity notice"),
+        InternalSystemNotice::QuestionBoard(_) => panic!("unexpected question board notice"),
     }
 }
 
@@ -855,6 +858,7 @@ fn issue_2129_branch_stale_names_a_base_equal_to_the_branch_by_relation() {
             assert!(!base_branch.contains("main"));
         }
         InternalSystemNotice::ContextAlert { .. } => panic!("a remote activity notice"),
+        InternalSystemNotice::QuestionBoard(_) => panic!("unexpected question board notice"),
     }
 }
 
@@ -873,6 +877,7 @@ fn issue_2129_ci_kinds_keep_an_empty_base_branch() {
                 );
             }
             InternalSystemNotice::ContextAlert { .. } => panic!("a remote activity notice"),
+            InternalSystemNotice::QuestionBoard(_) => panic!("unexpected question board notice"),
         }
     }
 }

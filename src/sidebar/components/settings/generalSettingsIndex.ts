@@ -23,6 +23,10 @@ export interface GeneralSettingEntry {
 
 export const GENERAL_SETTINGS_INDEX: GeneralSettingEntry[] = [
   // Appearance
+  {
+    key: "language", category: "appearance", section: "Window", label: "Language (Preview)",
+    keywords: "english spanish translation idioma español espanol",
+  },
   { key: "sidebarStyle", category: "appearance", section: "Window", label: "App Theme", keywords: "color colour dark light style skin" },
   { key: "selectedRowRailWidth", category: "appearance", section: "Window", label: "Selected Row Bar Width", keywords: "rail pixels px selection" },
   { key: "selectedRowRailColor", category: "appearance", section: "Window", label: "Selected Row Bar Color", keywords: "rail colour hex selection" },

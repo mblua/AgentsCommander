@@ -102,7 +102,7 @@ const EXPECTED_SEED: &str = concat!(
 #
 # See injected-messages.default.toml for the current canonical set.
 schema_version = 1
-coverage_version = 2
+coverage_version = 3
 
 [messages.context-alert]
 # Injected into the orchestrator's terminal when a member crosses a configured
@@ -166,6 +166,27 @@ template = '''
 template = '''
  AgentsCommander could not reach GitHub for %GAP%; the previous confirmed state is from %SINCE%.
 '''
+
+[messages.question-answered]
+# Injected into the terminal of the agent that posted a question board question
+# when the user answers it.
+# Placeholders:
+#   %QUESTION%  question number, e.g. 41
+template = '''
+[AgentsCommander question board] The user answered your question #%QUESTION%. Read it with "##,
+    r##"`question get --id %QUESTION%`, then reply with `question reply` or close it with "##,
+    r##"`question close`.
+'''
+
+[messages.question-closed-by-user]
+# Injected into the terminal of the agent that posted a question board question
+# when the user closes it from the board.
+# Placeholders:
+#   %QUESTION%  question number, e.g. 41
+template = '''
+[AgentsCommander question board] The user closed your question #%QUESTION% (closed-by-user). "##,
+    r##"Read it with `question get --id %QUESTION%`; no reply is needed.
+'''
 "##
 );
 
@@ -180,7 +201,7 @@ const EXPECTED_REFERENCE: &str = concat!(
 #
 # To change what AgentsCommander injects, edit injected-messages.toml instead.
 schema_version = 1
-coverage_version = 2
+coverage_version = 3
 
 [messages.context-alert]
 # Supported placeholders: %MEMBER%, %WORKGROUP%, %THRESHOLDS%, %OBSERVED%
@@ -248,6 +269,29 @@ template = '''
 #   %SINCE%  time of the previous confirmed state, local with a numeric UTC offset
 template = '''
  AgentsCommander could not reach GitHub for %GAP%; the previous confirmed state is from %SINCE%.
+'''
+
+[messages.question-answered]
+# Supported placeholders: %QUESTION%
+# Injected into the terminal of the agent that posted a question board question
+# when the user answers it.
+# Placeholders:
+#   %QUESTION%  question number, e.g. 41
+template = '''
+[AgentsCommander question board] The user answered your question #%QUESTION%. Read it with "##,
+    r##"`question get --id %QUESTION%`, then reply with `question reply` or close it with "##,
+    r##"`question close`.
+'''
+
+[messages.question-closed-by-user]
+# Supported placeholders: %QUESTION%
+# Injected into the terminal of the agent that posted a question board question
+# when the user closes it from the board.
+# Placeholders:
+#   %QUESTION%  question number, e.g. 41
+template = '''
+[AgentsCommander question board] The user closed your question #%QUESTION% (closed-by-user). "##,
+    r##"Read it with `question get --id %QUESTION%`; no reply is needed.
 '''
 "##
 );
@@ -397,7 +441,7 @@ fn stop_counting(dir: &Path) -> Vec<PathBuf> {
 /// version leaves `writer_disabled` at `None` and the fixture stops
 /// exercising the downgrade branch. Naming it here is what makes that
 /// invariant assertable instead of a literal nobody re-checks.
-const NEWER_COVERAGE_VERSION: u32 = 3;
+const NEWER_COVERAGE_VERSION: u32 = 4;
 
 /// The `[messages.<id>]` headers of an appended tail, in file order. Both
 /// append tests assert against [`expected_appended_headers`] rather than a

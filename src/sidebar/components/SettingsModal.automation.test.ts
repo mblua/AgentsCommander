@@ -4536,8 +4536,8 @@ describe("SettingsModal compact hotkey capture", () => {
     dispose();
     document.body.innerHTML = "";
 
-    dispose = await mountModal({ roomNumberMask: "##" });
-    expect(exampleText()).toContain("room-01-my-team");
+    dispose = await mountModal({ roomNumberMask: "#" });
+    expect(exampleText()).toContain("room-1-my-team");
     dispose();
     document.body.innerHTML = "";
 
@@ -4547,8 +4547,8 @@ describe("SettingsModal compact hotkey capture", () => {
     expect("roomNumberMask" in fixture).toBe(false);
     vi.mocked(SettingsAPI.get).mockResolvedValueOnce(fixture);
     dispose = await mountModal();
-    expect(exampleText()).toContain("room-1-my-team");
-    expect(byTestId<HTMLInputElement>("settings.general.roomNumberMask").value).toBe("#");
+    expect(exampleText()).toContain("room-01-my-team");
+    expect(byTestId<HTMLInputElement>("settings.general.roomNumberMask").value).toBe("##");
     dispose();
   });
 

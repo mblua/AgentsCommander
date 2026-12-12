@@ -1,5 +1,6 @@
 //! Glue between the web server and the desktop app: builds `WsState` and implements
-//! `WebOperations` and `AgentUpdateOperations` for `tauri::AppHandle`.
+//! `WebOperations`, `AgentUpdateOperations` and `QuestionBoardOperations` for
+//! `tauri::AppHandle`.
 //! Exposes no Tauri commands and owns no state; operations delegate to desktop command code
 //! (`commands::session`, `commands::config`, `commands::ac_discovery`, `commands::pty`)
 //! and agency template ops to `crate::cli::agency_templates`.
@@ -8,7 +9,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use tauri::Manager;
 use uuid::Uuid;
 
@@ -22,10 +23,18 @@ use crate::commands::config::{
 };
 use crate::config::projects::ProjectRegistration;
 use crate::config::settings::SettingsState;
+use crate::phone::mailbox::host::QuestionHost;
 use crate::pty::manager::PtyManager;
+use crate::question_board::store::QuestionStore;
+use crate::question_board::QuestionBoardError;
 use crate::session::manager::SessionManager;
 use crate::session::session::SessionInfo;
-use crate::web::commands::{AgentUpdateOperations, WebOperations, WebSessionCreate};
+use crate::web::commands::{
+    AgentUpdateOperations, QuestionBoardOperations, QuestionBoardResult, WebOperations,
+    WebSessionCreate,
+};
+
+mod question_notice;
 
 impl crate::web::commands::WsState {
     pub(crate) fn new(
@@ -96,6 +105,117 @@ impl AgentUpdateOperations for tauri::AppHandle {
     ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
         Box::pin(async move {
             crate::commands::config::install_coding_agent_inner(self, settings, key).await
+        })
+    }
+}
+
+/// Runs `call` and `open_count()` on the question store in one blocking task.
+async fn question_board_call<T, F>(app: &tauri::AppHandle, call: F) -> Result<(T, u64), String>
+where
+    T: Send + 'static,
+    F: FnOnce(&QuestionStore) -> Result<T, QuestionBoardError> + Send + 'static,
+{
+    let store = QuestionHost::question_store(app)?;
+    tokio::task::spawn_blocking(move || Ok((call(&store)?, store.open_count()?)))
+        .await
+        .map_err(|e| format!("question board task failed: {e}"))?
+        .map_err(|e: QuestionBoardError| e.to_string())
+}
+
+/// Startup pick-up of board notices left pending by an earlier run (#5904). Reads them now,
+/// before any page can answer, and delivers them in the background after restore.
+pub(crate) fn resume_pending_notices(app: tauri::AppHandle) {
+    let store = match QuestionHost::question_store(&app) {
+        Ok(store) => store,
+        Err(error) => {
+            log::warn!("[question-board] pending notices not resumed: {error}");
+            return;
+        }
+    };
+    let pending = match store.pending_notices() {
+        Ok(pending) => pending,
+        Err(error) => {
+            log::warn!("[question-board] failed to read pending notices: {error}");
+            return;
+        }
+    };
+    if pending.is_empty() {
+        return;
+    }
+    let warnings = crate::api::ApiMessageWarnings::message_warnings(&app);
+    let flag = app
+        .try_state::<Arc<crate::app_state::RestoreInProgress>>()
+        .map(|state| Arc::clone(&state));
+    let restoring = move || {
+        flag.as_ref()
+            .is_some_and(|flag| flag.0.load(std::sync::atomic::Ordering::SeqCst))
+    };
+    tauri::async_runtime::spawn(question_notice::resume(
+        app, warnings, store, pending, restoring,
+    ));
+}
+
+impl QuestionBoardOperations for tauri::AppHandle {
+    fn question_board_list(&self) -> QuestionBoardResult<'_> {
+        Box::pin(async move {
+            let (list, _count) = question_board_call(self, QuestionStore::list).await?;
+            Ok(json!({ "questions": list }))
+        })
+    }
+
+    fn question_board_answer(
+        &self,
+        id: i64,
+        picked: Vec<String>,
+        text: String,
+    ) -> QuestionBoardResult<'_> {
+        Box::pin(async move {
+            let store = QuestionHost::question_store(self)?;
+            let now = chrono::Utc::now();
+            let (pending, count) = question_board_call(self, move |store| {
+                store.user_answer(id, &picked, &text, now)
+            })
+            .await?;
+            self.question_board_changed(count);
+            tauri::async_runtime::spawn(question_notice::notify_owner(
+                self.clone(),
+                crate::api::ApiMessageWarnings::message_warnings(self),
+                store,
+                pending,
+            ));
+            Ok(json!({ "ok": true }))
+        })
+    }
+
+    fn question_board_close(&self, id: i64) -> QuestionBoardResult<'_> {
+        Box::pin(async move {
+            let store = QuestionHost::question_store(self)?;
+            let now = chrono::Utc::now();
+            let (pending, count) =
+                question_board_call(self, move |store| store.user_close(id, now)).await?;
+            self.question_board_changed(count);
+            tauri::async_runtime::spawn(question_notice::notify_owner(
+                self.clone(),
+                crate::api::ApiMessageWarnings::message_warnings(self),
+                store,
+                pending,
+            ));
+            Ok(json!({ "ok": true }))
+        })
+    }
+
+    fn question_board_reopen(&self, id: i64) -> QuestionBoardResult<'_> {
+        Box::pin(async move {
+            let ((), count) = question_board_call(self, move |store| store.reopen(id)).await?;
+            self.question_board_changed(count);
+            Ok(json!({ "ok": true }))
+        })
+    }
+
+    fn question_board_status(&self) -> QuestionBoardResult<'_> {
+        Box::pin(async move {
+            let ((), count) = question_board_call(self, |_| Ok(())).await?;
+            Ok(json!({ "openCount": count }))
         })
     }
 }

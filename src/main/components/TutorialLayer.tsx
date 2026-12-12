@@ -12,13 +12,15 @@ import TutorialOverlay from "./TutorialOverlay";
 
 // #5228 - mounted once in the main window. Watches the DOM only while a run is
 // active or the hint can show; every trigger coalesces into one frame.
-const find = (id: string) => document.querySelector(`[data-ac-testid="${id}"]`);
+const find = (id: string) => document.querySelector<HTMLElement>(`[data-ac-testid="${id}"]`);
 
 const probe: Probe = {
   has: (id) => find(id) !== null,
-  state: (id) => find(id)?.getAttribute("data-ac-state") ?? null,
-  value: (id) => find(id)?.getAttribute("data-ac-value") ?? null,
+  state: (id) => find(id)?.dataset.acState ?? null,
+  value: (id) => find(id)?.dataset.acValue ?? null,
   matches: (selector) => document.querySelector(selector) !== null,
+  visible: (selector) =>
+    [...document.querySelectorAll(selector)].some((e) => e.getClientRects().length > 0),
   get projects() { return projectStore.projects; },
   get outcome() { return projectStore.newProjectOutcome; },
 };

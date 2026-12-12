@@ -893,7 +893,7 @@ export interface AppSettings {
   /** Sidebar compact toggle hotkey, e.g. "Ctrl+Shift+E"; an invalid value blocks the save. */
   sidebarCompactHotkey?: string;
   /** Mask for numbering NEW room directories: one `#` per zero-padded digit.
-   * Optional so a snapshot saved before the field reads as the backend default ("#"). */
+   * Optional so a snapshot saved before the field reads as the backend default ("##"). */
   roomNumberMask?: string;
   /**
    * Root-level watcher patterns, keyed by watcher id. Optional because the Rust

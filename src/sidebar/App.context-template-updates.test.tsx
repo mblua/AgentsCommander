@@ -136,10 +136,10 @@ describe("SidebarApp context-template update flow", () => {
         currentDefaultSha256: "default-2",
       });
       expect(projectStore.current?.contextTemplateUpdates).toEqual([]);
-      // Sticky info toast carries the backup path so the user can find the .bak.
+      // Sticky success toast carries the backup path so the user can find the .bak.
       await waitFor(() =>
         expect(
-          toastStore.items.some((t) => t.message.includes(backupPath)),
+          toastStore.items.some((t) => t.kind === "success" && t.message.includes(backupPath)),
         ).toBe(true),
       );
     } finally {

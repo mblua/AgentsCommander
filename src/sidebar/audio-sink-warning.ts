@@ -56,7 +56,7 @@ export function soundButtonLabel(state: SoundButtonState): string {
 
 /** Sticky, deduplicated by tag. */
 export function showAudioSinkToast(): void {
-  toastStore.error(AUDIO_SINK_MESSAGE, { durationMs: null, tag: AUDIO_SINK_TOAST_TAG });
+  toastStore.warning(AUDIO_SINK_MESSAGE, { durationMs: null, tag: AUDIO_SINK_TOAST_TAG });
 }
 
 export function __setAudioSinkStatusForTests(next: AudioSinkStatus): void {

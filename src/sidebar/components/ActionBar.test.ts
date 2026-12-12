@@ -281,6 +281,7 @@ describe("ActionBar selected workgroup visibility toggle", () => {
     vi.mocked(projectStore.pickAndCheck).mockResolvedValue({
       picked: "C:\\Projects\\Example",
       hasWorkspace: false,
+      loadError: null,
     });
 
     const { dispose } = renderActionBar();
@@ -501,6 +502,9 @@ describe("ActionBar theme toggle document class", () => {
     themeButton.click();
     expect(classes.contains("light-theme")).toBe(true);
     await vi.waitFor(() => expect(classes.contains("light-theme")).toBe(false));
+    expect(document.body.querySelector(".toast-error")?.textContent).toContain(
+      "Failed to switch to",
+    );
 
     dispose();
   });
@@ -602,7 +606,7 @@ describe("ActionBar sound sink alert", () => {
   const expectOneSinkToast = () => {
     expect(toastStore.items).toHaveLength(1);
     expect(toastStore.items[0]?.tag).toBe("audio-sink-missing");
-    expect(toastStore.items[0]?.kind).toBe("error");
+    expect(toastStore.items[0]?.kind).toBe("warning");
     expect(toastStore.items[0]?.message).toBe(MESSAGE);
   };
 
@@ -636,7 +640,7 @@ describe("ActionBar sound sink alert", () => {
 
   it("a click in alert shows the sticky toast before it mutes", async () => {
     __setAudioSinkStatusForTests("missing");
-    const spy = vi.spyOn(toastStore, "error");
+    const spy = vi.spyOn(toastStore, "warning");
     const { dispose } = renderActionBar();
     soundButton().click();
     await flush();
@@ -690,6 +694,7 @@ describe("ActionBar sound sink alert", () => {
     expect(vi.mocked(setSoundsEnabled).mock.calls).toEqual([[false], [true]]);
     expect(soundButton().getAttribute("data-ac-state")).toBe("alert");
     expect(document.body.textContent).toContain("Failed to mute sounds: boom");
+    expect(document.body.querySelector(".toast-error")?.textContent).toContain("mute sounds");
     expectOneSinkToast();
     dispose();
   });
@@ -752,6 +757,7 @@ describe("ActionBar #5061 P06 new-project dialog parity", () => {
     vi.mocked(projectStore.pickAndCheck).mockResolvedValue({
       picked: "C:\\Projects\\P06",
       hasWorkspace: false,
+      loadError: null,
     });
     const { dispose } = renderActionBar();
     openNewProject();
@@ -761,6 +767,75 @@ describe("ActionBar #5061 P06 new-project dialog parity", () => {
     expect(count(notice)).toBe(0);
     expect(count(noticeDialog)).toBe(0);
     expect(count(confirmOverlay) + count(confirmDialog)).toBe(0);
+    dispose();
+  });
+});
+
+describe("ActionBar #5339 project open/new errors", () => {
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.clearAllMocks();
+  });
+
+  function clickMenu(item: string) {
+    document.body.querySelector<HTMLButtonElement>('[data-ac-testid="actionBar.newOpen"]')?.click();
+    const el = document.body.querySelector<HTMLButtonElement>(`[data-ac-testid="${item}"]`);
+    if (!el) throw new Error(`${item} not rendered`);
+    el.click();
+  }
+  const toastText = () => document.body.querySelector(".toast-error")?.textContent;
+
+  it("10a open: shows the load error", async () => {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const { ProjectAPI } = await import("../../shared/ipc");
+    vi.mocked(open).mockResolvedValue("C:\\Projects\\Dup");
+    vi.mocked(ProjectAPI.checkPath).mockResolvedValue(true);
+    vi.mocked(projectStore.loadProject).mockResolvedValue("dup error");
+    const { dispose } = renderActionBar();
+    clickMenu("actionBar.menu.openProject");
+    await vi.waitFor(() => expect(toastText()).toBe("dup error"));
+    dispose();
+  });
+
+  it("10d open: a folder without .ac/ shows a warning", async () => {
+    const { open } = await import("@tauri-apps/plugin-dialog");
+    const { ProjectAPI } = await import("../../shared/ipc");
+    vi.mocked(open).mockResolvedValue("C:\\Projects\\Empty");
+    vi.mocked(ProjectAPI.checkPath).mockResolvedValue(false);
+    const { dispose } = renderActionBar();
+    clickMenu("actionBar.menu.openProject");
+    await vi.waitFor(() =>
+      expect(document.body.querySelector(".toast-warning")?.textContent).toBe(
+        "No AC project found in this folder (.ac/ not found)",
+      ),
+    );
+    expect(toastText()).toBeUndefined();
+    dispose();
+  });
+
+  it("10b new on existing workspace: shows the load error, no creation", async () => {
+    vi.mocked(projectStore.pickAndCheck).mockResolvedValue({
+      picked: "C:\\Projects\\Dup",
+      hasWorkspace: true,
+      loadError: "dup error",
+    });
+    const { dispose } = renderActionBar();
+    clickMenu("actionBar.menu.newProject");
+    await vi.waitFor(() => expect(toastText()).toBe("dup error"));
+    expect(projectStore.createAndLoad).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("10c new: shows the createAndLoad rejection", async () => {
+    vi.mocked(projectStore.pickAndCheck).mockResolvedValue({
+      picked: "C:\\Projects\\Dup",
+      hasWorkspace: false,
+      loadError: null,
+    });
+    vi.mocked(projectStore.createAndLoad).mockRejectedValue("dup error");
+    const { dispose } = renderActionBar();
+    clickMenu("actionBar.menu.newProject");
+    await vi.waitFor(() => expect(toastText()).toBe("dup error"));
     dispose();
   });
 });

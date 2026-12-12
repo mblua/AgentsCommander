@@ -68,6 +68,8 @@ import AgentPickerModal, { type AgentPickerScopeContext, LockIcon } from "./Agen
 import RestartPromptModal from "./RestartPromptModal";
 import AgentMatrixNoticeModal from "./AgentMatrixNoticeModal";
 import ReplicaSessionActions, { UnleashPromptHost } from "./ReplicaSessionActions";
+import { UnleashInitHost, UnleashInitItem } from "./UnleashInit";
+import { buildGitRepos, replicaScopeContext, showSessionTerminal } from "./replica-launch";
 import EditTeamModal from "./EditTeamModal";
 import { TelegramIcon } from "./TelegramIcon";
 import DetachIcon from "./DetachIcon";
@@ -78,7 +80,6 @@ import {
   automationIdPart,
   formatReplicaRepoBadgeLabel,
   formatReplicaRepoBadgeTitle,
-  repoLabelFromPath,
 } from "./replica-repo-badges";
 import { sessionDotClass } from "./session-status";
 import { replicaDotClass } from "./replica-dot";
@@ -185,30 +186,8 @@ function coManagedErrorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function buildGitRepos(replica: AcAgentReplica): SessionRepoInput[] {
-  return (replica.repoPaths ?? []).map((p) => {
-    return { label: repoLabelFromPath(p), sourcePath: p };
-  });
-}
-
 function hasValidRepoSourcePath(repo: Pick<SessionRepo, "sourcePath">): boolean {
   return typeof repo.sourcePath === "string" && repo.sourcePath.trim().length > 0;
-}
-
-function replicaScopeContext(wg: AcWorkgroup, replica: AcAgentReplica): AgentPickerScopeContext {
-  return {
-    workgroupPath: wg.path,
-    workgroupName: wg.name,
-    targetReplicaPath: replica.path,
-    targetReplicaName: replica.name,
-    currentCodingAgentId: replica.currentCodingAgentId ?? null,
-    currentProfile: replica.currentProfile ?? null,
-    // The persisted protection snapshot, so the picker's lock bar starts
-    // from the stored state instead of waiting for its own first preview.
-    savedPair: replica.savedPair,
-    selectionState: replica.selectionState,
-    selectionError: replica.selectionError,
-  };
 }
 
 /** Lock chip label: the tooltip and, since the chip became
@@ -696,15 +675,7 @@ const ProjectPanel: Component = () => {
         }
         return;
       }
-      await SessionAPI.switch(existing.id);
-      if (isTauri) {
-        const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
-        const detachedLabel = `terminal-${existing.id.replaceAll("-", "")}`;
-        const detachedWin = await WebviewWindow.getByLabel(detachedLabel);
-        if (!detachedWin) {
-          await WindowAPI.focusMain();
-        }
-      }
+      await showSessionTerminal(existing.id);
       return;
     }
 
@@ -2668,10 +2639,10 @@ const ProjectPanel: Component = () => {
           void projectStore.removeProject(proj.path);
         };
 
-        const handleArchiveProject = async () => {
+        const runProjectAction = async (action: (path: string) => Promise<void>) => {
           setShowCtxMenu(false);
           try {
-            await projectStore.archiveProject(proj.path);
+            await action(proj.path);
           } catch (error) {
             toastStore.error(typeof error === "string" ? error : String(error));
           }
@@ -3307,22 +3278,19 @@ const ProjectPanel: Component = () => {
                   style={{ left: `${ctxMenuPos().x}px`, top: `${ctxMenuPos().y}px` }}
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <button
+                  <button class="session-context-option"
                     data-ac-testid={`project.action.newAgent.${projectAutomationId()}.projectMenu`}
-                    class="session-context-option"
                     onClick={() => { setShowCtxMenu(false); setNewAgentTarget({ projectPath: proj.path }); }}
                   >
                     New Agent
                   </button>
-                  <button
+                  <button class="session-context-option"
                     data-ac-testid={`project.action.newTeam.${projectAutomationId()}.projectMenu`}
-                    class="session-context-option"
                     onClick={() => { setShowCtxMenu(false); setNewTeamTarget({ projectPath: proj.path }); }}
                   >
                     New Team
                   </button>
-                  <button
-                    class="session-context-option"
+                  <button class="session-context-option"
                     data-ac-testid={`project.action.newRoom.${projectAutomationId()}.projectMenu`}
                     classList={{ "context-option-disabled": !hasTeams() }}
                     disabled={!hasTeams()}
@@ -3334,8 +3302,7 @@ const ProjectPanel: Component = () => {
                   >
                     New Room
                   </button>
-                  <button
-                    class="session-context-option"
+                  <button class="session-context-option"
                     classList={{ "context-option-disabled": !hasLoopTargets() }}
                     disabled={!hasLoopTargets()}
                     onClick={() => {
@@ -3348,17 +3315,21 @@ const ProjectPanel: Component = () => {
                     New Loop
                   </button>
                   <div class="context-separator" />
-                  <button
-                    class="session-context-option"
-                    onClick={() => void handleArchiveProject()}
+                  <button class="session-context-option"
+                    onClick={() => void runProjectAction(WindowAPI.openInExplorer)}
+                    data-ac-testid={`project.action.openFolder.${projectAutomationId()}`}
+                  >
+                    Open Project Folder
+                  </button>
+                  <button class="session-context-option"
+                    onClick={() => void runProjectAction(projectStore.archiveProject)}
                     data-ac-testid={`project.action.archive.${projectAutomationId()}`}
                   >
                     Archive Project
                   </button>
                   <div class="context-separator" />
-                  <button
+                  <button class="session-context-option context-option-danger"
                     data-ac-testid={`project.action.remove.${projectAutomationId()}`}
-                    class="session-context-option context-option-danger"
                     onClick={handleRemoveProject}
                   >
                     Remove Project
@@ -3910,7 +3881,7 @@ const ProjectPanel: Component = () => {
                                     console.error("delete_agent_matrix failed:", e);
                                     const msg = typeof e === "string" ? e : (e as Error | null | undefined)?.message ?? "Failed to delete agent";
                                     if (msg.startsWith(AGENT_DELETE_PARTIAL_REMOVAL_PREFIX)) {
-                                      toastStore.info(formatAgentDeletePartialRemovalWarning(msg), { durationMs: null });
+                                      toastStore.warning(formatAgentDeletePartialRemovalWarning(msg), { durationMs: null });
                                       closeAgentDeleteModal();
                                       await projectStore.reloadProject(proj.path);
                                       return;
@@ -4564,6 +4535,8 @@ const ProjectPanel: Component = () => {
                             <span class="session-context-option-icon" aria-hidden="true">&#x1F9F9;</span> Clear task title
                           </button>
                           {renderCoManagedMenuItem("inactive", menu)}
+                          <UnleashInitItem projectPath={proj.path} roomPath={menu().wg.path}
+                            replica={menu().replica} close={closeReplicaCtxMenu} />
                         </>
                       );
                     }}
@@ -5067,15 +5040,7 @@ const ProjectPanel: Component = () => {
               gitRepos: pending.gitRepos,
               skipAutoResume: pending.resumeOnLaunch ? false : undefined,
             });
-            await SessionAPI.switch(newSession.id);
-            if (isTauri) {
-              const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
-              const detachedLabel = `terminal-${newSession.id.replaceAll("-", "")}`;
-              const detachedWin = await WebviewWindow.getByLabel(detachedLabel);
-              if (!detachedWin) {
-                await WindowAPI.focusMain();
-              }
-            }
+            await showSessionTerminal(newSession.id);
             setPendingLaunch(null);
           }}
           onClose={() => setPendingLaunch(null)}
@@ -5097,6 +5062,7 @@ const ProjectPanel: Component = () => {
       </Portal>
     )}
     <UnleashPromptHost restart={restartReplicaSessionCore} />
+    <UnleashInitHost />
 
     {/* Post-assign "Restart now?" prompt, rendered here at the stable
         ProjectPanel root (outside the projects <For>) so a background discovery

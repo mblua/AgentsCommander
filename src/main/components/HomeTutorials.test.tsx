@@ -137,7 +137,7 @@ describe("HomeTutorials", () => {
   it("two cards; the #5228 card keeps its testids and state", () => {
     mount(() => <HomeTutorials />);
     const cards = document.querySelectorAll(".home-tutorial-cards > .home-tutorial-card");
-    expect(cards.length).toBe(2);
+    expect(cards).toHaveLength(2);
     expect(must("home.tutorial.team").dataset.acState).toBe("new");
     expect(startBtn().disabled).toBe(false);
     expect(must("home.tutorial.rootMessage").textContent)

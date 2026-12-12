@@ -37,7 +37,6 @@ pub(crate) use discovery::{
 pub use membership::can_communicate;
 pub use membership::is_any_coordinator;
 pub use membership::is_coordinator_for_cwd;
-pub use membership::is_coordinator_of;
 pub use membership::is_in_team;
 pub use membership::resolve_agent_target;
 #[cfg(test)]
@@ -319,6 +318,85 @@ fn enumerate_project_dirs(project_paths: &[String]) -> Vec<(String, PathBuf)> {
         });
     }
     out
+}
+
+/// Decides close-session authority for an authenticated sender and a resolved target.
+/// `project_paths` is the caller's active registered list. `session_cwds` are the working
+/// directories of every session the caller can see, in any status; the CLI sees none.
+pub(crate) fn authorize_close_session(
+    sender: &str,
+    target: &str,
+    project_paths: &[String],
+    session_cwds: &[String],
+) -> Result<(), String> {
+    let mut teams = Vec::new();
+    if let (Some(project), local) = split_project_prefix(target)
+        && is_valid_wg_local_shape(local)
+        && let Some(dir) = unique_close_project(project, target, project_paths, session_cwds)?
+    {
+        discover_teams_in_project_filtered(&dir, &mut teams, |_| true);
+    }
+    membership::check_close_session_role(sender, target, &teams).map_err(str::to_string)
+}
+
+/// Returns the registered directory named `project`, if any. Rejects when two different
+/// directories are found, or when a counted session's project directory cannot be identified.
+fn unique_close_project(
+    project: &str,
+    target: &str,
+    project_paths: &[String],
+    session_cwds: &[String],
+) -> Result<Option<PathBuf>, String> {
+    use crate::filesystem::projects::canonical_project_path;
+    let mut identities = std::collections::HashSet::new();
+    let mut registered = None;
+    // Same scan as team discovery; it skips what it cannot read, as discovery does.
+    for (name, dir) in enumerate_project_dirs(project_paths) {
+        if name == project
+            && let Ok(identity) = canonical_project_path(&dir)
+        {
+            identities.insert(identity);
+            registered = registered.or(Some(dir));
+        }
+    }
+    let mut unverifiable = None;
+    for cwd in session_cwds {
+        let project_dir = crate::config::ac_root::find_ac_root_ancestor(Path::new(cwd))
+            .and_then(|ac_root| ac_root.parent().map(Path::to_path_buf));
+        let fqn = agent_fqn_from_path(cwd);
+        let in_project = project_dir.as_deref().is_some_and(|dir| {
+            dir.file_name().and_then(std::ffi::OsStr::to_str) == Some(project)
+                && fqn
+                    .strip_prefix(project)
+                    .and_then(|rest| rest.strip_prefix(':'))
+                    .is_some_and(is_valid_wg_local_shape)
+        });
+        if fqn != target && !in_project {
+            continue;
+        }
+        match project_dir
+            .filter(|dir| has_ac_root(dir))
+            .map(|d| canonical_project_path(&d))
+        {
+            Some(Ok(identity)) => {
+                identities.insert(identity);
+            }
+            _ => unverifiable = unverifiable.or(Some(cwd.as_str())),
+        }
+    }
+    if identities.len() > 1 {
+        return Err(format!(
+            "close-session rejected: project name '{project}' is ambiguous because more than \
+             one known project uses it; no session was closed"
+        ));
+    }
+    if let Some(cwd) = unverifiable {
+        return Err(format!(
+            "close-session rejected: cannot find the project of the listed session at '{cwd}', \
+             which counts for project name '{project}'; no session was closed"
+        ));
+    }
+    Ok(registered)
 }
 
 fn strict_project_ac_root(project: &Path) -> Result<Option<PathBuf>, String> {

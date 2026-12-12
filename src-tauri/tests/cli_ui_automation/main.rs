@@ -1,22 +1,14 @@
 mod pointer_and_query;
 
+use cli_test_fixture::{self as cli_binary, spawn_lock, Fixture as Tmp};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
-
-/// Each test has its own temp dir, binary copy and config dir, so tests run in
-/// parallel. Only copying a binary and spawning one is serialized: `spawn` forks,
-/// and the child inherits a write descriptor another thread still holds on *its*
-/// copy; exec'ing a binary that any process holds open for writing fails with
-/// `ETXTBSY`. The lock is released before output is collected, so the runs overlap.
-static SPAWN_LOCK: Mutex<()> = Mutex::new(());
-static TMP_SEQ: AtomicUsize = AtomicUsize::new(0);
 
 fn command_for_binary(bin: &Path) -> Command {
     let mut command = Command::new(bin);
@@ -27,51 +19,10 @@ fn command_for_binary(bin: &Path) -> Command {
     command
 }
 
-fn spawn_lock() -> MutexGuard<'static, ()> {
-    // A test that panics elsewhere must not disable the guard for the rest.
-    SPAWN_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 /// Spawns under [`spawn_lock`] and releases it before the caller waits.
 fn spawn_child(command: &mut Command) -> std::process::Child {
     let _guard = spawn_lock();
     command.spawn().expect("spawn binary")
-}
-
-struct Tmp(PathBuf);
-
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-impl Tmp {
-    fn new(prefix: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "ac-{}-{}-{}-{}",
-            prefix,
-            std::process::id(),
-            TMP_SEQ.fetch_add(1, Ordering::Relaxed),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos())
-        ));
-        std::fs::create_dir_all(&path).expect("create tmp dir");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-fn copy_binary_as(tmp: &Path, name: &str) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let dst = tmp.join(name);
-    let _guard = spawn_lock();
-    std::fs::copy(src, &dst).expect("copy binary");
-    dst
 }
 
 #[test]
@@ -882,4 +833,9 @@ fn fake_response_makes_ui_context_click_succeed() {
     let parsed = first_json(&stdout);
     assert_eq!(parsed["ok"], true);
     assert_eq!(parsed["target"]["testId"], "project.loops.header.test");
+}
+
+fn copy_binary_as(tmp: &Path, name: &str) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    cli_binary::place_binary(src, tmp, name)
 }

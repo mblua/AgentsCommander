@@ -736,7 +736,7 @@ describe("projectStore", () => {
 
       expect(m.pickFolder).toHaveBeenCalledTimes(1);
       expect(m.pickFolder).toHaveBeenCalledWith(undefined, "Select a folder for your project");
-      expect(result).toEqual({ picked: null, hasWorkspace: false });
+      expect(result).toEqual({ picked: null, hasWorkspace: false, loadError: null });
       expect(projectStore.newProjectOutcome)
         .toEqual({ seq: before + 1, path: null, created: false });
     });
@@ -751,6 +751,16 @@ describe("projectStore", () => {
       expect(projectStore.newProjectOutcome).toEqual({
         seq: before + 1, path: normalizeProjectPathForCompare(PROJECT_PATH), created: false,
       });
+    });
+
+    it("pickAndCheck reports the load error of an existing workspace (#5339)", async () => {
+      m.pickFolder.mockResolvedValueOnce(PROJECT_PATH);
+      m.checkPath.mockResolvedValueOnce(true);
+      m.open.mockRejectedValueOnce("dup error");
+
+      const result = await projectStore.pickAndCheck();
+
+      expect(result).toEqual({ picked: PROJECT_PATH, hasWorkspace: true, loadError: "dup error" });
     });
 
     it("createAndLoad success records a created project", async () => {

@@ -628,7 +628,7 @@ fn sidebar_compact_hotkey_call_site_rejects_an_invalid_value() {
 
 #[test]
 fn room_number_mask_defaults_when_absent() {
-    // An old settings file without the key deserializes to "#".
+    // An old settings file without the key deserializes to "##".
     let mut value = serde_json::to_value(AppSettings::default()).unwrap();
     assert!(value
         .as_object_mut()
@@ -636,16 +636,16 @@ fn room_number_mask_defaults_when_absent() {
         .remove("roomNumberMask")
         .is_some());
     let parsed: AppSettings = serde_json::from_value(value).unwrap();
-    assert_eq!(parsed.room_number_mask, "#");
+    assert_eq!(parsed.room_number_mask, "##");
 }
 
 #[test]
 fn room_number_mask_round_trips_camel_case() {
     let mut value = serde_json::to_value(AppSettings::default()).unwrap();
-    value["roomNumberMask"] = serde_json::json!("####");
+    value["roomNumberMask"] = serde_json::json!("#");
     let parsed: AppSettings = serde_json::from_value(value).unwrap();
     let back = serde_json::to_value(&parsed).unwrap();
-    assert_eq!(back["roomNumberMask"], serde_json::json!("####"));
+    assert_eq!(back["roomNumberMask"], serde_json::json!("#"));
 }
 
 #[test]

@@ -11,10 +11,6 @@ use serde_json::{json, Value};
 use tauri::Manager;
 use uuid::Uuid;
 
-use crate::agent_update::{
-    AgentUpdateCancelAllResponse, AgentUpdateCancelResponse, AgentUpdateOverviewRow,
-    AgentUpdateStatus,
-};
 use crate::commands::ac_discovery::AcDiscoveryResult;
 use crate::commands::config::{
     ApplyCodingAgentProfileSelectionRequest, ApplyCodingAgentProfileSelectionResult,
@@ -29,9 +25,14 @@ use crate::config::settings::SettingsState;
 use crate::pty::manager::PtyManager;
 use crate::session::manager::SessionManager;
 use crate::session::session::SessionInfo;
+#[cfg_attr(
+    not(test),
+    expect(unused_imports, reason = "preserve the broadcast entry point")
+)]
+pub use crate::web::event_broadcast::broadcast_all_r;
 // #1265: keep private. A `pub use` here would re-expose the emitter under the
 // dispatcher's own path and let the deleted arc come back as an import.
-use crate::web::event_broadcast::{broadcast_all, DesktopBroadcastEvents, ManagedBroadcastEvents};
+use crate::web::event_broadcast::{broadcast_all, DesktopBroadcastEvents};
 
 use super::broadcast::WsBroadcaster;
 
@@ -39,6 +40,7 @@ mod agent_update_dispatch;
 mod args;
 mod coding_agent_dispatch;
 mod protocol;
+mod question_board_dispatch;
 mod session_dispatch;
 mod settings_dispatch;
 
@@ -46,6 +48,9 @@ use agent_update_dispatch::dispatch_agent_update_command;
 #[cfg(test)]
 use args::terminal_dimension;
 use args::{require_json, require_str};
+pub(crate) use question_board_dispatch::{
+    BoxResult as QuestionBoardResult, QuestionBoardOperations,
+};
 
 use protocol::{
     route_web_command, validate_client_broadcast, BrowserProjectCommand, WebCommandRoute,
@@ -73,33 +78,11 @@ pub(crate) struct WebSessionCreate {
     pub(crate) resolved_agent_host_shell: Option<crate::pty::backend::ResolvedAgentHostShell>,
 }
 
-pub(crate) trait AgentUpdateOperations: Send + Sync {
-    fn agent_update_status(&self) -> Result<AgentUpdateStatus, String>;
-    fn agent_update_answer<'a>(
-        &'a self,
-        settings: &'a SettingsState,
-        command: String,
-        enabled: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'a>>;
-    fn agent_update_cancel<'a>(
-        &'a self,
-        command: String,
-    ) -> Pin<Box<dyn Future<Output = Result<AgentUpdateCancelResponse, String>> + Send + 'a>>;
-    fn agent_updates_cancel_all<'a>(
-        &'a self,
-    ) -> Pin<Box<dyn Future<Output = Result<AgentUpdateCancelAllResponse, String>> + Send + 'a>>;
-    fn agent_update_overview<'a>(
-        &'a self,
-        settings: &'a SettingsState,
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<AgentUpdateOverviewRow>, String>> + Send + 'a>>;
-    fn install_coding_agent<'a>(
-        &'a self,
-        settings: &'a SettingsState,
-        key: String,
-    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
-}
+pub(crate) use agent_update_dispatch::AgentUpdateOperations;
 
-pub(crate) trait WebOperations: AgentUpdateOperations + Send + Sync {
+pub(crate) trait WebOperations:
+    AgentUpdateOperations + QuestionBoardOperations + Send + Sync
+{
     fn selection(&self) -> &crate::session::selection::SelectionCoordinator;
     fn warnings(&self) -> &crate::session::warnings::SessionWarningState;
     fn purge_guard(&self) -> Option<&Arc<crate::session::purge_guard::PurgeGuard>>;
@@ -214,7 +197,14 @@ pub async fn dispatch(state: &WsState, id: u64, cmd: &str, args: &Value) -> Valu
 
 async fn dispatch_inner(state: &WsState, cmd: &str, args: &Value) -> Result<Value, String> {
     let operations = state.operations.as_ref();
-    if let Some(result) = dispatch_agent_update_command(state, cmd, args).await {
+    if let Some(result) =
+        dispatch_agent_update_command(operations, &state.settings, cmd, args).await
+    {
+        return result;
+    }
+    if let Some(result) =
+        question_board_dispatch::dispatch_question_board_command(operations, cmd, args).await
+    {
         return result;
     }
     if operations
@@ -567,19 +557,6 @@ async fn dispatch_browser_project_command(
             serde_json::to_value(result).map_err(|e| e.to_string())
         }
     }
-}
-
-fn broadcast_all_to_managed<E: ManagedBroadcastEvents + ?Sized>(
-    app: &E,
-    event: &str,
-    payload: &Value,
-) -> bool {
-    app.managed_event(event, payload)
-}
-
-/// Emit event to both Tauri windows and managed WebSocket clients.
-pub fn broadcast_all_r<E: ManagedBroadcastEvents + ?Sized>(app: &E, event: &str, payload: &Value) {
-    let _ = broadcast_all_to_managed(app, event, payload);
 }
 
 // --- Arg helpers ---

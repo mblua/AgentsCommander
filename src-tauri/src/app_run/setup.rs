@@ -879,6 +879,8 @@ pub(super) fn start_web_server(
     shutdown: &ShutdownSignal,
     web_access_token: &WebAccessToken,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    app.manage(crate::question_board::store::QuestionBoardState::initialize());
+    crate::commands::web::resume_pending_notices(app.handle().clone());
     // The authoritative scope of the activity window. `open_watchers_window` writes it
     // before every emit and the window pulls it after subscribing, so a re-scope that
     // races the window's own load is recovered instead of dropped in silence.

@@ -206,6 +206,30 @@ describe("pointer and key actions", () => {
     expect(seen[1]).toMatchObject({ key: " ", code: "Space" });
   });
 
+  it("T4b ui-key scrolls its focused target into view", async () => {
+    const proto = HTMLElement.prototype as any;
+    const original = proto.scrollIntoView;
+    const calls: { active: Element | null; arg: unknown }[] = [];
+    proto.scrollIntoView = vi.fn((arg: unknown) => {
+      calls.push({ active: document.activeElement, arg });
+    });
+    try {
+      const button = plainTarget("t.key");
+      const res = await send("key", "t.key", "End");
+      expect(res.ok).toBe(true);
+      expect(res.diagnostics.key.focused).toBe(true);
+      expect(proto.scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(proto.scrollIntoView.mock.contexts[0]).toBe(button);
+      expect(calls).toEqual([{ active: button, arg: { block: "nearest", inline: "nearest" } }]);
+
+      delete proto.scrollIntoView;
+      expect((await send("key", "t.key", "End")).ok).toBe(true);
+    } finally {
+      if (original === undefined) delete proto.scrollIntoView;
+      else proto.scrollIntoView = original;
+    }
+  });
+
   it("T5 reports pointer and key errors", async () => {
     const a = plainTarget("t.a");
     plainTarget("t.b");

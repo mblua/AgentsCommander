@@ -90,6 +90,9 @@ export const FINAL = "Done! You can talk to your personal assistant (orchestrato
 export const T_ORCH = "We recommend talking to it here, in Orchestrators: click " +
   "personal-assistant and ask it to talk to the accountant.";
 export const T_ORCH_OPEN = "Open the Orchestrators section of this project. ";
+export const ORCH_GROUP_SELECTOR = ".coord-quick-access-group";
+export const T_ORCH_ROOM = "Talk to it in the room: click personal-assistant there and ask " +
+  "it to talk to the accountant.";
 export const orchRowId = (replicaPath: string) =>
   `replica.row.quick.${automationIdPart(replicaPath)}`;
 // Same URL as DEFAULT_REPO (src-tauri/src/config/agency_cache.rs:45).
@@ -103,6 +106,7 @@ export type Probe = {
   state(testid: string): string | null;
   value(testid: string): string | null; // its data-ac-value, or null
   matches(selector: string): boolean; // document.querySelector(selector) !== null
+  visible(selector: string): boolean; // some match has a layout box (getClientRects().length > 0)
   projects: readonly ProjectState[];
   outcome: NewProjectOutcome;
 };
@@ -145,8 +149,8 @@ export function tail(ref: string): string {
 const pid = (p: ProjectState) => automationIdPart(p.path);
 const sel = (testid: string) => `[data-ac-testid="${testid}"]`;
 const hasAll = (refs: readonly string[]) => {
-  const tails = refs.map(tail);
-  return NAMES.every((n) => tails.includes(n));
+  const tails = new Set(refs.map(tail));
+  return NAMES.every((n) => tails.has(n));
 };
 
 function isTutorialTeam(t: Team): boolean {
@@ -159,8 +163,8 @@ function isTutorialRoom(wg: Workgroup): boolean {
 }
 
 function goal(p: ProjectState): Goal {
-  const tails = p.agents.map((a) => tail(a.name));
-  const index = AGENTS.findIndex((a) => !tails.includes(a.name));
+  const tails = new Set(p.agents.map((a) => tail(a.name)));
+  const index = AGENTS.findIndex((a) => !tails.has(a.name));
   const agent = AGENTS[index];
   if (agent) return { key: `agent:${index}`, kind: "agent", index, agent };
   const team = p.teams.find(isTutorialTeam);
@@ -210,7 +214,9 @@ function advanceMenuItem(ctx: RunCtx, p: ProjectState, probe: Probe): RunCtx {
   const g = goal(p);
   const k = kindOf(g);
   if (probe.has(k.dialog)) {
-    const count = g.kind === "agent" ? p.agents.length : g.kind === "team" ? p.teams.length : 0;
+    let count = 0;
+    if (g.kind === "agent") count = p.agents.length;
+    else if (g.kind === "team") count = p.teams.length;
     return next(ctx, { step: "dialog", goalKey: g.key, count, filled: null });
   }
   if (!probe.has(projectMenuId(k.menu, pid(p)))) return next(ctx, { step: "header" });
@@ -225,7 +231,7 @@ function closedNote(ctx: RunCtx, p: ProjectState, g: Goal): string | null {
 
 function trackFilled(ctx: RunCtx, probe: Probe): RunCtx {
   const auto = probe.state(IDS.agentName) !== NAME_TYPED ? probe.value(IDS.agentName) : null;
-  const filled = auto ? auto : ctx.filled;          // "" or null keeps the stored value
+  const filled = auto || ctx.filled;          // "" or null keeps the stored value
   if (filled !== ctx.filled) return next(ctx, { filled });
   return ctx;
 }
@@ -394,11 +400,14 @@ const MENU_TEXT: Record<Kind, string> =
 
 function orchView(g: Goal, probe: Probe): StepView {
   const coord = g.kind === "finished" ? g.room.agents.find((r) => tail(r.name) === COORD) : null;
-  const id = coord ? orchRowId(coord.path) : null;
-  if (id && probe.has(id)) {
-    return { target: sel(id), text: T_ORCH, warn: false, final: true, skip: false };
+  const rowSel = coord ? sel(orchRowId(coord.path)) : null;
+  const end = { warn: false, final: true, skip: false };
+  if (rowSel && probe.visible(rowSel)) return { target: rowSel, text: T_ORCH, ...end };
+  // #5278 - some sidebar styles hide the Orchestrators section; point at the room instead.
+  if (g.kind === "finished" && !probe.visible(ORCH_GROUP_SELECTOR)) {
+    return { target: roomHeaderSelector(g.room.path), text: T_ORCH_ROOM, ...end };
   }
-  return { target: null, text: T_ORCH_OPEN + T_ORCH, warn: false, final: true, skip: false };
+  return { target: null, text: T_ORCH_OPEN + T_ORCH, ...end };
 }
 
 function projectView(ctx: RunCtx, p: ProjectState, probe: Probe): StepView {

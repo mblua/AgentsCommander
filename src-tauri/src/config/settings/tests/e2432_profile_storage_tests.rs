@@ -2,6 +2,8 @@ use super::*;
 use serde_json::json;
 
 mod canonical_split;
+mod import_collision_5910;
+mod import_collision_5910_directional;
 
 fn registered() -> Value {
     json!({
@@ -113,9 +115,10 @@ fn e2432_alias_conflict_base_fork_deletion_recreation_and_source_isolation() {
     let mut removed = project_physical_profiles(&fork, true).unwrap();
     removed["agents"] = json!([]);
     let orphaned = canonical_profile_source(&fork, &removed, true).unwrap();
+    // #5910: deleting the last rows releases their sets.
     assert_eq!(
         orphaned["codingAgentProfiles"]["profilesByBaseHash"],
-        fork["codingAgentProfiles"]["profilesByBaseHash"]
+        json!({})
     );
     let recreated = canonical_profile_source(
         &orphaned,

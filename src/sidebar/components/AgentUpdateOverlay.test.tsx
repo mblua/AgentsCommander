@@ -208,7 +208,7 @@ describe("AgentUpdateOverlay", () => {
     expect(store.prompt).toBeNull();
     expect(fake.callsFor("get_agent_update_status")).toHaveLength(1);
     expect(toastStore.items).toHaveLength(1);
-    expect(toastStore.items[0].kind).toBe("info");
+    expect(toastStore.items[0].kind).toBe("success");
     expect(toastStore.items[0].message).toBe("This coding agent will be updated at the next startup.");
   });
 
@@ -221,7 +221,7 @@ describe("AgentUpdateOverlay", () => {
     await settle();
 
     expect(store.prompt).toBeNull();
-    expect(toastStore.items).toHaveLength(1);
+    expect(toastStore.items.map((t) => t.kind)).toEqual(["success"]);
     expect(toastStore.items[0].message).toBe("You will not be asked again.");
   });
 
@@ -631,7 +631,7 @@ describe("AgentUpdateOverlay", () => {
 
     expect(store.prompt).toBeNull();
     expect(query("agent-update.prompt.yes")).toBeNull();
-    expect(toastStore.items).toHaveLength(1);
+    expect(toastStore.items.map((t) => t.kind)).toEqual(["success"]);
     expect(toastStore.items[0].message).toBe("You will not be asked again.");
     expect(store.closedPrompts).toContain("claude");
   });

@@ -152,7 +152,7 @@ fn absent_identity_by_agent_changes_nothing() {
 
 // 5
 #[test]
-fn remove_then_add_through_the_real_ops_keeps_the_cells() {
+fn remove_then_add_through_the_real_ops_starts_with_default_cells() {
     let temp = tempfile::tempdir().unwrap();
     let path = seed(temp.path(), Some(&base_fixture()), None);
     let mut settings = load_settings_from_path(&path);
@@ -188,11 +188,11 @@ fn remove_then_add_through_the_real_ops_keeps_the_cells() {
 
     let object = disk_object(&crate::config::settings::agents_instance_path(&path));
     assert_eq!(object["agents"], json!([]));
-    assert_eq!(
-        object["codingAgentProfiles"]["profilesByBaseHash"][&configuration_identity("claude", &[])]
-            ["A"],
-        cell_value("--special")
-    );
+    // #5910: no row references the identity any more, so its set is gone.
+    assert!(!object["codingAgentProfiles"]["profilesByBaseHash"]
+        .as_object()
+        .unwrap()
+        .contains_key(&configuration_identity("claude", &[])));
     assert!(object["codingAgentProfiles"]
         .get("identityByAgent")
         .is_none());
@@ -200,20 +200,20 @@ fn remove_then_add_through_the_real_ops_keeps_the_cells() {
     let mut settings = load_settings_from_path(&path);
     apply_coding_agent_op(&mut settings, &add("agent_2_bbbbbb")).unwrap();
     let settings = save_settings_to_path_preserving_project_paths(&settings, &path).unwrap();
-    assert_eq!(
+    assert_ne!(
         a_command(&settings, "agent_2_bbbbbb").as_deref(),
         Some("--special"),
-        "the recreated agent holds the original cells, not a repaired empty A"
+        "the re-added agent starts with default cells"
     );
     save_settings_to_path_preserving_project_paths(&settings, &path).unwrap();
 
     let object = disk_object(&crate::config::settings::agents_instance_path(&path));
     let profiles = &object["codingAgentProfiles"];
-    assert_eq!(
+    assert_ne!(
         profiles["profilesByBaseHash"][&configuration_identity("claude", &[])]["A"],
         cell_value("--special")
     );
-    assert_eq!(
+    assert_ne!(
         profiles["profileLabelsByBaseHash"][&configuration_identity("claude", &[])],
         json!({"A": "Mine"})
     );

@@ -181,7 +181,7 @@ export function __setTransportForTests(next: Transport): () => void {
   };
 }
 
-const transport: Pick<Transport, "invoke" | "listen" | "emit"> = {
+export const transport: Pick<Transport, "invoke" | "listen" | "emit"> = {
   invoke: <T>(cmd: string, args?: Record<string, unknown>) =>
     currentTransport().invoke<T>(cmd, args),
   // `options` MUST be forwarded. A shim that declares fewer parameters than

@@ -40,6 +40,11 @@ pub use coding_agent_catalog::{
 };
 
 mod settings_update;
+#[allow(
+    unused_imports,
+    reason = "compatibility path for the type now owned by settings_update"
+)]
+pub(crate) use settings_update::SettingsDraftUpdateEvents;
 pub use settings_update::{
     __cmd__save_settings_draft, __cmd__set_terminal_snapshots_enabled, __cmd__update_settings,
     __tauri_command_name_save_settings_draft, __tauri_command_name_set_terminal_snapshots_enabled,
@@ -53,6 +58,11 @@ pub(crate) use settings_update::{
 };
 
 mod coding_agent_profile;
+#[allow(
+    unused_imports,
+    reason = "compatibility path for the type now owned by coding_agent_profile"
+)]
+pub use coding_agent_profile::CodingAgentProfileResolutionResult;
 pub use coding_agent_profile::{
     __cmd__resolve_coding_agent_profile, __cmd__set_agent_default_profile,
     __cmd__set_instance_profile_override, __cmd__update_coding_agent_env_settings,
@@ -94,6 +104,7 @@ pub(crate) use profile_selection::{
 };
 
 mod web_server;
+pub(crate) use self::web_server::authorized_web_page_url;
 pub(crate) use self::web_server::begin_web_server_start;
 pub use self::web_server::{
     __cmd__api_server_status, __cmd__get_web_server_owned_status, __cmd__get_web_server_status,
@@ -110,7 +121,6 @@ pub use self::web_server::{
 };
 
 mod preferences;
-use preferences::apply_and_broadcast_log_level;
 pub use preferences::{
     __cmd__get_instance_label, __cmd__move_coding_agent, __cmd__reorder_coding_agent,
     __cmd__set_log_level, __cmd__set_main_resource_monitor_attached, __cmd__set_rail_collapse,
@@ -272,27 +282,6 @@ pub(crate) fn agent_help_overlay_payload(
 #[tauri::command]
 pub fn get_agent_help() -> AgentHelpOverlayPayload {
     agent_help_overlay_payload(None)
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CodingAgentProfileResolutionResult {
-    pub requested_profile: String,
-    pub effective_profile: String,
-    pub fallback_chain: Vec<String>,
-    pub fallback_applied: bool,
-    pub requested_profile_input: Option<String>,
-    pub instance_profile_override: Option<String>,
-    pub origin_default_profile: Option<String>,
-    pub agent_default_profile: Option<String>,
-    pub warnings: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SettingsDraftUpdateEvents {
-    pub room_idle_confirmation_changed: bool,
-    pub profiles_changed: bool,
-    pub env_agent_ids: Vec<String>,
 }
 
 /// Fetch the Home screen Markdown source from the public docs URL.

@@ -1,7 +1,12 @@
 /// Runtime environment detection.
-/// True when running inside a Tauri WebView, false in a plain browser.
+/// True when this page may use Tauri IPC: inside a Tauri WebView and not the
+/// question board page (#5886), which always talks over the web server's `/ws`,
+/// also inside the in-app browser where Tauri IPC is denied for remote pages.
+const isQuestionsPage =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("window") === "questions";
 export const isTauri =
-  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && !isQuestionsPage;
 
 export const isBrowser = !isTauri;
 

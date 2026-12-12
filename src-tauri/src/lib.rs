@@ -30,6 +30,7 @@ pub mod phone;
 pub(crate) mod process;
 pub mod pty;
 pub(crate) mod pty_input;
+pub(crate) mod question_board;
 pub(crate) mod repos;
 pub mod resource_monitor;
 pub mod screenshot;
@@ -215,61 +216,12 @@ pub(crate) fn combined_shutdown_retained_diagnostics_with_scanner(
     )
 }
 
-fn remove_container_route_until(
-    weak_pty_mgr: &std::sync::Weak<Mutex<PtyManager>>,
-    session_id: uuid::Uuid,
-    deadline: std::time::Instant,
-) -> Result<(), crate::pty::container_backend::RouteRemovalError> {
-    let Some(pty_mgr) = weak_pty_mgr.upgrade() else {
-        return Ok(());
-    };
-    loop {
-        if std::time::Instant::now() >= deadline {
-            return Err(crate::pty::container_backend::RouteRemovalError::Deadline(
-                "ptyManager",
-            ));
-        }
-        match pty_mgr.try_lock() {
-            Ok(pty_manager) => match pty_manager.try_remove_route_if_kind(
-                session_id,
-                crate::pty::backend::SessionBackendKind::ContainerTransport,
-            ) {
-                Ok(()) => return Ok(()),
-                Err(crate::pty::manager::PtyRouteRemovalError::LockPoisoned) => {
-                    return Err(
-                        crate::pty::container_backend::RouteRemovalError::LockPoisoned(
-                            "ptyRouteRegistry",
-                        ),
-                    );
-                }
-                Err(crate::pty::manager::PtyRouteRemovalError::Busy) => {}
-            },
-            Err(std::sync::TryLockError::Poisoned(_)) => {
-                return Err(
-                    crate::pty::container_backend::RouteRemovalError::LockPoisoned("ptyManager"),
-                );
-            }
-            Err(std::sync::TryLockError::WouldBlock) => {}
-        }
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        if remaining.is_zero() {
-            return Err(crate::pty::container_backend::RouteRemovalError::Deadline(
-                "ptyManager",
-            ));
-        }
-        std::thread::sleep(std::time::Duration::from_millis(2).min(remaining));
-    }
-}
-
 pub(crate) fn install_container_route_remover(pty_mgr: &Arc<Mutex<PtyManager>>) {
-    let weak_pty_mgr = Arc::downgrade(pty_mgr);
-    let container_backend = pty_mgr
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .container_backend();
-    container_backend.set_route_remover(Arc::new(move |session_id, deadline| {
-        remove_container_route_until(&weak_pty_mgr, session_id, deadline)
-    }));
+    PtyManager::install_container_route_remover_with_clock(
+        pty_mgr,
+        std::time::Instant::now,
+        std::thread::sleep,
+    );
 }
 
 // Issue #609 - cached "npm update available" result. Set ONCE by the startup
@@ -464,7 +416,9 @@ fn invoke_handler(
         c::voice::voice_mark_recording, c::voice::voice_had_typing, c::config::save_debug_logs,
         c::config::append_rail_diagnostic, c::config::drain_error_logs,
         c::config::get_error_popup_mutes, c::config::set_error_popup_muted,
-        c::config::open_web_remote, c::config::start_api_server, c::config::stop_api_server,
+        c::config::open_web_remote, c::question_board::question_board_status,
+        c::question_board::question_board_open, c::config::start_api_server,
+        c::config::stop_api_server,
         c::config::api_server_status, c::config::mint_api_client, c::config::start_web_server,
         c::config::stop_web_server, c::config::get_web_server_status,
         c::config::get_web_server_owned_status, c::config::list_web_server_interfaces,

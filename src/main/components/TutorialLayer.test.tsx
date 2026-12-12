@@ -60,6 +60,10 @@ function target(id: string, rect = { top: 10, left: 20, width: 30, height: 40 })
   return el;
 }
 type R = { left: number; top: number; width: number; height: number };
+const laid = <E extends Element>(el: E): E => {
+  el.getClientRects = () => [el.getBoundingClientRect()] as unknown as DOMRectList;
+  return el;
+};
 /** Like target(), inside `parent`, with extra attributes. */
 function box(id: string | null, rect: R, parent: HTMLElement = document.body,
   attrs: Record<string, string> = {}) {
@@ -204,7 +208,7 @@ describe("TutorialOverlay", () => {
     window.dispatchEvent(new Event("resize"));
     await Promise.resolve();
     document.body.dispatchEvent(new Event("scroll"));
-    expect(frames.length).toBe(1);
+    expect(frames).toHaveLength(1);
     await flush();
     expect(spy).toHaveBeenCalledTimes(1);
   });
@@ -472,7 +476,7 @@ describe("P12: agency link and the two final bubbles", () => {
     click(must("tutorial.next"));
     expect(tutorialStore.ctx?.step).toBe("orch");
     expect(spy).not.toHaveBeenCalled();
-    target(ROW, { top: 200, left: 10, width: 100, height: 20 });
+    laid(target(ROW, { top: 200, left: 10, width: 100, height: 20 }));
     await flush();
     const ring = must("tutorial.ring");
     expect([ring.style.top, ring.style.left]).toEqual(["196px", "6px"]);
@@ -494,6 +498,8 @@ describe("P12: agency link and the two final bubbles", () => {
 
   it("F2 row missing at orch: corner text, no ring, no hidden swap", async () => {
     await toDone();
+    laid(box(null, { top: 0, left: 0, width: 100, height: 20 }, document.body,
+      { class: "coord-quick-access-group" }));
     click(must("tutorial.next"));
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     await flush();
@@ -503,6 +509,24 @@ describe("P12: agency link and the two final bubbles", () => {
     await flush();
     expect(text().startsWith(L_OPEN)).toBe(true);
     expect(q("tutorial.done")).not.toBeNull();
+  });
+
+  it("F4 real probe: row and group present but hidden by style -> room header", async () => {
+    const spy = vi.spyOn(tutorialProgressStore, "markCompleted");
+    await toDone();
+    click(must("tutorial.next"));
+    target(ROW, { top: 200, left: 10, width: 100, height: 20 });
+    box(null, { top: 190, left: 0, width: 100, height: 40 }, document.body,
+      { class: "coord-quick-access-group" });
+    laid(box(null, { top: 300, left: 10, width: 100, height: 20 }, document.body,
+      { class: "ac-wg-header", title: `${path}/.ac/room-1` }));
+    await flush();
+    const ring = must("tutorial.ring");
+    expect([ring.style.top, ring.style.left]).toEqual(["296px", "6px"]);
+    expect(text()).toBe("Talk to it in the room: click personal-assistant there and ask " +
+      "it to talk to the accountant.");
+    click(must("tutorial.done"));
+    expect(spy).toHaveBeenCalledTimes(1);
   });
 });
 

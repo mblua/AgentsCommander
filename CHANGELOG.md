@@ -6,6 +6,40 @@ This file follows a lightweight [Keep a Changelog](https://keepachangelog.com/en
 
 ## Unreleased
 
+## 0.50.0
+
+### Added
+
+- Home has a **Tutorials** section. **Build a team: personal assistant, accountant and social media expert** walks you through creating a project, three agents, a team and a room with the real controls. **Build the same team with one message to the Root Agent** gives you one message to copy to the Root Agent, which then creates them; the app never writes into a session. (#5228, #5270, #5287, #5289)
+- **Language (Preview)** in Settings > General > Appearance and in the Welcome dialog chooses English or Spanish. The choice applies at once, only to this app or browser, and is kept after a restart. During Preview only the terminal status bar and the Welcome dialog are translated. (#5329, #5337)
+- The project menu ("Project: <name>") has **Open Project Folder**, above Archive Project. (#5333, #5334)
+- An agent without a session offers **Unleash** in its menu: it opens the Coding Agent screen and starts the agent unleashed. An agent that is already unleashed offers **Leash**, which clears the flag without starting anything. (#5328, #5332)
+- On Linux and macOS, SIGTERM, SIGHUP and SIGINT are logged (`[signal] received ...`) and the app shuts down cleanly, so sessions are saved. If shutdown hangs for 60 s, the app exits. (#5275, #5276)
+- On Linux, when stderr would go nowhere (desktop launcher or background start), it is kept in `<config-dir>/stderr.log`, with the previous run in `stderr.prev.log`. Attach both to Linux crash reports. (#5279, #5284)
+- Published blocking-menu patterns pause Claude's "Quick safety check" and Grok's "Do you trust the contents of this directory?" folder-trust prompts. Installed apps download them. (#5283, #5285)
+
+### Changed
+
+- `close-session` is available to the Root Agent, which can close any room subagent or orchestrator, and to orchestrators, which can close only subagents of their own team and room. Nothing is closed when the target's project name is ambiguous. (#5335, #5345)
+- New installs default `roomNumberMask` to `"##"`, so new rooms are named `room-01-<team>`. Saved values and existing rooms are unchanged. (#5338, #5340)
+- Two Coding Agents can no longer have the same command and environment variables. Existing duplicates still load and work, and Settings > Coding Agents shows a warning on both rows. (#5288, #5291)
+- On Linux and Windows, each instance keeps its WebView data (localStorage, cache, cookies) in `<config-dir>/webview-data/`, so a room test build or another build cannot read or delete the installed app's IPC black-box record. macOS is unchanged. (#5279, #5284)
+
+### Fixed
+
+- In **Context by agent**, the Team, Coding agent, Model at launch and Effort at launch filters keep every option while a filter is active. (#5272, #5277)
+- Saving a coding agent whose profiles are identical shows a plain message instead of `DuplicateProfileIdentity`. (#5280, #5290)
+- CLI commands no longer panic when writing to stdout fails: a closed pipe exits 0 silently; other errors print `failed printing to stdout: <error>` and exit 1. AutoClose logs a warning and skips a tick instead of panicking when its state is missing. (#5206, #5238, #5248)
+
+### Security
+
+- `dompurify` 3.5.1 fixes GHSA-hrxw-jjj6-2g2j, a bypass of its `SAFE_FOR_TEMPLATES` option. AgentsCommander does not use that option. (#5351, #5352)
+
+### Notes
+
+- Spanish, Brazilian Portuguese and Simplified Chinese READMEs, and a guide recommending Codex Scrollback mode. (#5294, #5301, #5223, #5226)
+- Dependency updates: the yanked `pin-project-lite` 0.2.17 moves to 0.2.19, and development tooling clears npm audit advisories (`cross-spawn` 7.1.2, `minimatch` 11.0.10). (#5343, #5346, #5341, #5342)
+- About 20 behavior-preserving refactor, test and CI PRs: Sonar findings, cognitive-complexity and long-function splits, sidebar accessibility roles and labels, `data-ac-testid` hooks for New Agent and New Team, logical-clock and child-process tests, and release steps loaded from pinned scripts. (#5172, #5271, #5295, #5296, #3960, #5239, #5174, #5245, #5265, #5266)
 ## 0.49.0
 
 ### Added

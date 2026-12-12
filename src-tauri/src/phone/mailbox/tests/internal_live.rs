@@ -793,3 +793,94 @@ fn wake_agent_command_normalizes_last_coding_agent_command() {
     assert_eq!(resolved.shell_args, vec!["--yolo"]);
     assert!(resolved.source.contains("lastCodingAgent"));
 }
+
+/// #5886: `deliver_internal_system_notice_if_live` with a context-alert target and notice
+/// and a permissive guard.
+async fn deliver_if_live(
+    app: &tauri::AppHandle<tauri::test::MockRuntime>,
+    hooks: &MailboxTestHooks,
+    sender_cwd: &Path,
+) -> Result<bool, String> {
+    let guard: InternalNoticeGuard = Arc::new(|| Ok(()));
+    MailboxPoller::new_with_test_hooks(hooks.clone())
+        .deliver_internal_system_notice_if_live(
+            app,
+            InternalSystemTarget::for_context_alert(
+                CANONICAL_WAKE_FROM.to_string(),
+                sender_cwd.to_path_buf(),
+            )
+            .unwrap(),
+            InternalSystemNotice::for_context_alert(
+                "dev-rust".to_string(),
+                "wg-1-dev-team".to_string(),
+                50,
+                vec![50],
+            )
+            .unwrap(),
+            CancellationToken::new(),
+            guard,
+        )
+        .await
+}
+
+#[tokio::test]
+async fn internal_if_live_exited_session_sends_nothing_and_never_restarts() {
+    let fixture = make_mailbox_fixture();
+    let app = app_handle(&fixture.app);
+    let exited_id = add_mailbox_session(
+        &app,
+        &fixture.sender_cwd,
+        "exited",
+        SessionStatus::Exited(0),
+        None,
+    )
+    .await;
+    let hooks = MailboxTestHooks::default();
+
+    let outcome = deliver_if_live(&app, &hooks, &fixture.sender_cwd).await;
+
+    assert_eq!(outcome, Ok(false));
+    assert!(hooks.destroy_calls.lock().unwrap().is_empty());
+    assert!(hooks.spawn_calls.lock().unwrap().is_empty());
+    assert!(hooks.inject_calls.lock().unwrap().is_empty());
+    assert!(app
+        .state::<Arc<tokio::sync::RwLock<SessionManager>>>()
+        .read()
+        .await
+        .get_session(exited_id)
+        .await
+        .is_some());
+}
+
+#[tokio::test]
+async fn internal_if_live_without_session_sends_nothing_and_never_spawns() {
+    let fixture = make_mailbox_fixture();
+    let app = app_handle(&fixture.app);
+    let hooks = MailboxTestHooks::default();
+
+    let outcome = deliver_if_live(&app, &hooks, &fixture.sender_cwd).await;
+
+    assert_eq!(outcome, Ok(false));
+    assert!(hooks.spawn_calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn internal_if_live_running_session_is_injected() {
+    let fixture = make_mailbox_fixture();
+    let app = app_handle(&fixture.app);
+    let live_id = add_mailbox_session(
+        &app,
+        &fixture.sender_cwd,
+        "live",
+        SessionStatus::Running,
+        None,
+    )
+    .await;
+    let hooks = MailboxTestHooks::default();
+    hooks.pty_presence.lock().unwrap().insert(live_id, true);
+
+    let outcome = deliver_if_live(&app, &hooks, &fixture.sender_cwd).await;
+
+    assert_eq!(outcome, Ok(true));
+    assert_eq!(hooks.inject_calls.lock().unwrap().as_slice(), &[live_id]);
+}

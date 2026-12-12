@@ -1,0 +1,355 @@
+/* Question board page (#5886). Colors come from the app tokens (dark and light). */
+@import "../../sidebar/styles/variables.css";
+
+/* index.html locks html/body/#root scrolling for every window; this page scrolls the window.
+   Scoped by the data-window mark QuestionsApp sets, so other windows are unchanged. */
+html[data-window="questions"],
+html[data-window="questions"] body,
+html[data-window="questions"] #root {
+  height: auto;
+  min-height: 100%;
+  overflow: visible;
+}
+
+html[data-window="questions"] body {
+  background: var(--sidebar-bg);
+  color: var(--sidebar-fg);
+  font: 14px/1.5 "Geist", "Segoe UI", system-ui, sans-serif;
+}
+
+.qb-page {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 16px 48px;
+}
+
+.qb-page button,
+.qb-page input,
+.qb-page select,
+.qb-page textarea {
+  font: inherit;
+  color: inherit;
+}
+
+.qb-bar {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 0;
+  background: var(--sidebar-bg);
+  border-bottom: 1px solid var(--sidebar-border);
+}
+
+.qb-bar input[type="search"] {
+  flex: 1 1 180px;
+  min-width: 120px;
+}
+
+.qb-bar input,
+.qb-bar select,
+.qb-answer textarea {
+  background: var(--sidebar-surface);
+  border: 1px solid var(--sidebar-border);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+
+.qb-refresh-error,
+.qb-card-error {
+  color: var(--status-exited);
+  font-size: 12.5px;
+  padding: 6px 0;
+}
+
+.qb-card-error {
+  padding: 0 12px 10px;
+}
+
+.qb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+  overflow-anchor: none;
+}
+
+.qb-empty {
+  color: var(--sidebar-fg-dim);
+  padding: 24px;
+  text-align: center;
+}
+
+.qb-card {
+  background: var(--sidebar-bg);
+  border: 1px solid var(--sidebar-border);
+  border-radius: 8px;
+}
+
+.qb-card-blocking {
+  border-left: 3px solid var(--status-blocked);
+}
+
+.qb-card-waiting {
+  opacity: 0.5;
+}
+
+.qb-head {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 9px 10px;
+  cursor: pointer;
+  background: var(--sidebar-bg);
+  border-radius: 8px;
+}
+
+.qb-head:hover {
+  background: var(--sidebar-hover);
+}
+
+.qb-head-open {
+  position: sticky;
+  top: var(--qb-bar-h, 46px);
+  z-index: 4;
+  border-radius: 8px 8px 0 0;
+  box-shadow: 0 6px 12px -8px rgba(0, 0, 0, 0.6);
+}
+
+.qb-chevron {
+  color: var(--sidebar-fg-dim);
+  width: 14px;
+  flex-shrink: 0;
+}
+
+.qb-head-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.qb-title {
+  font-weight: 600;
+  white-space: pre-line;
+}
+
+.qb-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--sidebar-fg-dim);
+}
+
+.qb-chip {
+  border: 1px solid var(--sidebar-border);
+  border-radius: 10px;
+  padding: 0 7px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.qb-chip-open {
+  color: var(--status-waiting);
+  border-color: var(--status-waiting);
+}
+
+.qb-chip-blocking {
+  color: var(--status-blocked);
+  border-color: var(--status-blocked);
+}
+
+.qb-chip-your-turn {
+  color: var(--status-pending);
+  border-color: var(--status-pending);
+}
+
+.qb-dots {
+  position: relative;
+}
+
+.qb-dots-button {
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  padding: 0 6px;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--sidebar-fg-dim);
+  border-radius: 4px;
+}
+
+.qb-dots-button:hover {
+  background: var(--sidebar-active);
+  color: var(--sidebar-fg);
+}
+
+.qb-menu {
+  position: absolute;
+  right: 0;
+  top: 24px;
+  z-index: 5;
+  min-width: 250px;
+  background: var(--sidebar-surface);
+  border: 1px solid var(--sidebar-border);
+  border-radius: 6px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+
+.qb-menu button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.qb-menu button:hover {
+  background: var(--sidebar-hover);
+}
+
+.qb-body {
+  padding: 2px 12px 12px;
+  border-top: 1px solid var(--sidebar-border);
+}
+
+.qb-level {
+  margin-top: 8px;
+}
+
+.qb-level > button {
+  background: transparent;
+  border: 0;
+  padding: 2px 0;
+  cursor: pointer;
+  color: var(--sidebar-accent);
+}
+
+.qb-level-text {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  background: var(--sidebar-surface);
+  border-radius: 6px;
+  white-space: pre-line;
+  font-size: 13px;
+}
+
+.qb-kind {
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--sidebar-fg-dim);
+}
+
+.qb-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 0 0;
+}
+
+.qb-options label {
+  display: flex;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--sidebar-border);
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: pre-line;
+}
+
+.qb-options label:hover {
+  background: var(--sidebar-hover);
+}
+
+.qb-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.qb-msg {
+  max-width: 86%;
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 13px;
+  white-space: pre-line;
+}
+
+.qb-msg-who {
+  font-size: 11px;
+  color: var(--sidebar-fg-dim);
+  margin-bottom: 2px;
+}
+
+.qb-msg-picked {
+  font-weight: 600;
+}
+
+.qb-msg-agent {
+  align-self: flex-start;
+  background: var(--sidebar-surface);
+}
+
+.qb-msg-user {
+  align-self: flex-end;
+  background: var(--sidebar-active);
+}
+
+.qb-msg-system {
+  align-self: center;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  color: var(--sidebar-fg-dim);
+  background: transparent;
+}
+
+.qb-answer {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  margin-top: 10px;
+}
+
+.qb-answer textarea {
+  flex: 1;
+  min-height: 38px;
+  resize: vertical;
+}
+
+.qb-send {
+  background: var(--sidebar-active);
+  color: var(--sidebar-accent);
+  border: 0;
+  border-radius: 6px;
+  padding: 8px 14px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.qb-send:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.qb-closed-line {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--sidebar-fg-dim);
+}
+
+@media (max-width: 760px) {
+  .qb-page {
+    padding: 0 8px 32px;
+  }
+
+  .qb-msg {
+    max-width: 100%;
+  }
+}

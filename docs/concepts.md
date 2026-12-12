@@ -58,7 +58,9 @@ An orchestrator agent plus one or more worker agents working toward a shared goa
 The **orchestrator** is the only member that can:
 - send messages to any team member (members can only send to the orchestrator and to peers they share a team with),
 - edit the room `TASK.md` brief through the CLI,
-- close other members' sessions.
+- close subagents of its own team in its own room.
+
+The Root Agent, which is not a team member, can also close room subagents and orchestrators in registered projects. Neither the Root Agent nor an orchestrator can close an agent whose project name is ambiguous.
 
 ## Room
 

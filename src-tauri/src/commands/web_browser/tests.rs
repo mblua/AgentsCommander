@@ -71,6 +71,7 @@ fn rejects_scripts_blanks_and_unknown_input() {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn screen_rect_offsets_by_the_client_origin_and_never_collapses() {
     let bounds = PaneBounds {
@@ -80,6 +81,27 @@ fn screen_rect_offsets_by_the_client_origin_and_never_collapses() {
         height: 0.0,
     };
     assert_eq!(screen_rect((100, -50), bounds), (110, -29, 300, 1));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn logical_rect_divides_by_scale_and_never_collapses() {
+    let bounds = PaneBounds {
+        x: 21.0,
+        y: 41.0,
+        width: 600.0,
+        height: 0.0,
+    };
+    assert_eq!(logical_rect(bounds, 2.0), (11, 21, 300, 1));
+    assert_eq!(logical_rect(bounds, 0.0), (21, 41, 600, 1));
+    // AC-5899-001 at 130 % zoom: CSS rect x devicePixelRatio 1.3, monitor scale 1.
+    let measured = PaneBounds {
+        x: 0.0,
+        y: 89.362,
+        width: 2010.814,
+        height: 1300.637,
+    };
+    assert_eq!(logical_rect(measured, 1.0), (0, 89, 2011, 1301));
 }
 
 #[test]
@@ -273,4 +295,50 @@ fn a_remote_capability_flips_the_rejection() {
     // Without an app ACL manifest, no capability can grant app commands remotely.
     let error = invoke(&browser, "acl_probe", "https://example.com/").unwrap_err();
     assert!(error.to_string().contains("not allowed"), "{error}");
+}
+
+#[test]
+fn redact_remote_token_drops_only_the_token() {
+    let token = uuid::Uuid::new_v4();
+    assert_eq!(
+        redact_remote_token(&format!(
+            "http://127.0.0.1:7777/?window=questions&remoteToken={token}"
+        )),
+        "http://127.0.0.1:7777/?window=questions"
+    );
+    assert_eq!(
+        redact_remote_token("http://127.0.0.1:7777/?remoteToken=x"),
+        "http://127.0.0.1:7777/"
+    );
+    assert_eq!(
+        redact_remote_token("https://example.com/p?a=1&b=2"),
+        "https://example.com/p?a=1&b=2"
+    );
+}
+
+fn token_snapshot() -> WebBrowserSnapshot {
+    let token = uuid::Uuid::new_v4();
+    BrowserModel {
+        url: Some(format!(
+            "http://127.0.0.1:7777/?window=questions&remoteToken={token}"
+        )),
+        ..Default::default()
+    }
+    .snapshot()
+}
+
+#[test]
+fn the_snapshot_url_carries_no_remote_token() {
+    assert_eq!(
+        token_snapshot().url,
+        "http://127.0.0.1:7777/?window=questions"
+    );
+}
+
+#[test]
+fn the_agent_visible_status_reply_carries_no_remote_token() {
+    let reply =
+        crate::phone::mailbox::browser::response_json("web-browser-status", &token_snapshot());
+    let url = reply["url"].as_str().expect("url is a string");
+    assert!(!url.contains("remoteToken"), "{url}");
 }

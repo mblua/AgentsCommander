@@ -81,6 +81,28 @@ impl AgentUpdateOperations for TestOperations {
     }
 }
 
+impl QuestionBoardOperations for TestOperations {
+    fn question_board_list(&self) -> QuestionBoardResult<'_> {
+        Box::pin(async { Err("not used".to_string()) })
+    }
+
+    fn question_board_answer(&self, _: i64, _: Vec<String>, _: String) -> QuestionBoardResult<'_> {
+        Box::pin(async { Err("not used".to_string()) })
+    }
+
+    fn question_board_close(&self, _id: i64) -> QuestionBoardResult<'_> {
+        Box::pin(async { Err("not used".to_string()) })
+    }
+
+    fn question_board_reopen(&self, _id: i64) -> QuestionBoardResult<'_> {
+        Box::pin(async { Err("not used".to_string()) })
+    }
+
+    fn question_board_status(&self) -> QuestionBoardResult<'_> {
+        Box::pin(async { Err("not used".to_string()) })
+    }
+}
+
 impl WebOperations for TestOperations {
     fn selection(&self) -> &crate::session::selection::SelectionCoordinator {
         panic!("unexpected selection")
@@ -412,6 +434,13 @@ async fn recognized_updates_including_malformed_args_bypass_restore_lookup() {
         json!({"id": 10, "error": "selectionCoordinatorBusy"})
     );
     assert_eq!(take_log(&host), ["restore"]);
+}
+
+#[tokio::test]
+async fn question_board_commands_reach_their_dispatch() {
+    let (state, _, _, _) = fixture(None, None);
+    let status = dispatch(&state, 1, "question_board_status", &json!({})).await;
+    assert_eq!(status, json!({"id": 1, "error": "not used"}));
 }
 
 #[tokio::test]

@@ -4,7 +4,7 @@ import type { ProjectState } from "../../sidebar/stores/project-merge";
 import type { AcAgentReplica, AcTeam, AcWorkgroup } from "../../shared/types";
 import type { NewProjectOutcome } from "../../sidebar/stores/project";
 import {
-  advance, BOOKKEEPER_ID, NOTE_NAME, NOTE_NO_FOLDER, NOTE_NOT_EMPTY, NOTE_TEAM,
+  advance, BOOKKEEPER_ID, ORCH_GROUP_SELECTOR, NOTE_NAME, NOTE_NO_FOLDER, NOTE_NOT_EMPTY, NOTE_TEAM,
   startCtx, T_CREATE, T_DOWNLOAD, T_FAILED, T_INSTALL, T_LOADING,
   T_NAME_SKIP, T_PICK_BK, T_UNKNOWN,
   T_WRONG_BK, templateRowSelector, view, type Probe, type RunCtx, type StepView,
@@ -33,6 +33,8 @@ const L_FINAL = "Done! You can talk to your personal assistant (orchestrator) in
 const L_ORCH = "We recommend talking to it here, in Orchestrators: click personal-assistant " +
   "and ask it to talk to the accountant.";
 const L_ORCH_OPEN = "Open the Orchestrators section of this project. " + L_ORCH;
+const L_ORCH_ROOM = "Talk to it in the room: click personal-assistant there and ask it to " +
+  "talk to the accountant.";
 const L_WARN_AC =
   "The name must be exactly accountant. Name it accountant (no spaces), then click Create.";
 
@@ -59,12 +61,15 @@ class FakeProbe implements Probe {
   states = new Map<string, string>();
   values = new Map<string, string>();
   selectors = new Set<string>();
+  shown = new Set<string>();
   projects: ProjectState[] = [];
   outcome: NewProjectOutcome = { seq: 0, path: null, created: false };
   has(t: string) { return this.ids.has(t); }
   state(t: string) { return this.states.get(t) ?? null; }
   value(t: string) { return this.values.get(t) ?? null; }
   matches(s: string) { return this.selectors.has(s); }
+  visible(s: string) { return this.shown.has(s); }
+  reveal(...s: string[]) { s.forEach((x) => this.shown.add(x)); return this; }
   show(...t: string[]) { t.forEach((x) => this.ids.add(x)); return this; }
   hide(...t: string[]) { t.forEach((x) => this.ids.delete(x)); return this; }
   pick(path: string | null, created: boolean) {
@@ -639,7 +644,7 @@ describe("create-first-team rules", () => {
     }
     probe.hide("newAgent.modal");
     ctx = settle(ctx, probe);
-    expect(ctx.filled).toBe(null);
+    expect(ctx.filled).toBeNull();
   });
 
   it("W5b opening the dialog resets filled", () => {
@@ -654,7 +659,7 @@ describe("create-first-team rules", () => {
     dlg(h.probe, { name: "", agency: "ready" });
     ctx = settle(ctx, h.probe);
     expect(ctx.step).toBe("dialog");
-    expect(ctx.filled).toBe(null);
+    expect(ctx.filled).toBeNull();
   });
 
   it("W6 (extra) every W1-W3, search and suggest text names the button", () => {
@@ -687,12 +692,23 @@ describe("#5228 P12 final bubbles and agency link", () => {
   it("orch view: row present rings it; row missing shows the corner text", () => {
     const { probe, ctx: done } = finished();
     const ctx: RunCtx = { ...done, step: "orch" };
+    probe.reveal(ORCH_GROUP_SELECTOR);
     expect(view(ctx, probe)).toEqual({ target: null, text: L_ORCH_OPEN, warn: false,
       final: true, skip: false });
     probe.show(ROW);
+    expect(view(ctx, probe)).toMatchObject({ target: null, text: L_ORCH_OPEN });
+    probe.reveal('[data-ac-testid="replica.row.quick.r-__agent_personal-assistant"]');
     expect(view(ctx, probe)).toEqual({
       target: '[data-ac-testid="replica.row.quick.r-__agent_personal-assistant"]',
       text: L_ORCH, warn: false, final: true, skip: false });
+  });
+
+  it("orch view: present-but-hidden row (style hides section) rings the room header", () => {
+    const { probe, ctx: done } = finished();
+    const ctx: RunCtx = { ...done, step: "orch" };
+    probe.show(ROW);
+    expect(view(ctx, probe)).toEqual({ target: `.ac-wg-header[title="${ROOM}"]`,
+      text: L_ORCH_ROOM, warn: false, final: true, skip: false });
   });
 
   it("advance at orch stays; project gone resets; goal lost shows the corner text", () => {

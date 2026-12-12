@@ -695,6 +695,11 @@ impl MailboxPoller {
                 self.handle_web_browser(app, path, msg, is_app_outbox).await,
             ));
         }
+        if crate::phone::mailbox::question::is_question_action(msg.action.as_deref()) {
+            return Ok(std::ops::ControlFlow::Break(
+                self.handle_question(app, path, msg, is_app_outbox).await,
+            ));
+        }
 
         // (F-7) `purge-wg` dispatches pre-routing, after the anti-spoof block.
         // `msg.from` is anti-spoof-verified ONLY inside the `if !is_master` block
@@ -867,6 +872,14 @@ impl MailboxPoller {
             token_belongs_to_root_agent,
             saw_session_token,
         ) = authentication;
+        // close-session has its own authority check on `target` in the handler.
+        // Authentication matched this session token to `msg.from`.
+        if saw_session_token
+            && msg.action.as_deref() == Some("close-session")
+            && msg.command.is_none()
+        {
+            return Ok(std::ops::ControlFlow::Continue(()));
+        }
         if origin == OutboxOrigin::CoManaged {
             return self
                 .authorize_comanaged_outbox(app, path, msg, root_agent_recipient)

@@ -31,11 +31,12 @@ pub(crate) use assignment::{
 };
 
 mod target;
+#[cfg(all(test, windows))]
+pub(crate) use target::canonical_compare_key;
+#[cfg(test)]
 pub(crate) use target::{
-    canonical_compare_key, classify_restart_failure, enumerate_profile_assignment_targets,
-    normalize_profile_letter_for_assignment, prevalidate_profile_assignment_restarts,
-    profile_assignment_requires_explicit_confirmation, validate_assignment_decision_scope,
-    validate_profile_assignment_confirmation, validate_profile_assignment_request,
+    classify_restart_failure, enumerate_profile_assignment_targets,
+    profile_assignment_requires_explicit_confirmation, validate_profile_assignment_confirmation,
 };
 
 #[expect(
@@ -45,11 +46,8 @@ pub(crate) use target::{
 pub use wire::ScopeFault;
 
 mod fingerprint;
-pub(crate) use fingerprint::{
-    assignment_expected_fingerprint, assignment_snapshot, assignment_write_intent,
-    assignment_write_paths, refresh_locked_count, resolve_assignment_conflict_decision,
-    selection_error_code,
-};
+#[cfg(test)]
+pub(crate) use fingerprint::selection_error_code;
 
 mod lock_removal;
 pub use lock_removal::{

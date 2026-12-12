@@ -1,6 +1,6 @@
 [package]
 name = "agentscommander"
-version = "0.49.0"
+version = "0.50.0"
 edition = "2024"
 authors = ["AgentsCommander Contributors"]
 description = "AgentsCommander: Run multiple teams of AI coding agents"
@@ -91,6 +91,8 @@ webkit2gtk = "=2.0.2"
 gio = "=0.18.4"
 glib = "=0.18.5"
 cairo-rs = { version = "=0.18.5", features = ["png"] }
+# #5899 embed the browser page in main; version already locked via tauri/wry
+gtk = "=0.18.2"
 
 # #2817 The reentrancy harness needs a real tao window on its own HWND. The
 # default-features and the feature set are the same as what
@@ -104,6 +106,7 @@ tao = { version = "0.37.1", default-features = false, features = ["rwh_06"] }
 #4545 paused clock in tests; dev-only feature, not in the normal build (resolver 2)
 tokio = { version = "1", features = ["test-util"] }
 rust-source-scrub = { path = "../crates/rust-source-scrub" }
+cli-test-fixture = { path = "../crates/cli-test-fixture" }
 syn = { version = "=2.0.117", features = ["full", "visit"] }
 tempfile = "3"
 tauri = { version = "2.12.1", features = ["image-png", "test"] }
