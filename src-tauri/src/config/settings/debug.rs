@@ -35,6 +35,7 @@ fn fields_1(s: &AppSettings, d: &mut fmt::DebugStruct<'_, '_>) {
     d.field("team_idle_beep_enabled", &s.team_idle_beep_enabled);
     d.field("sounds_enabled", &s.sounds_enabled);
     d.field("raise_terminal_on_click", &s.raise_terminal_on_click);
+    d.field("project_skill_seeding", &s.project_skill_seeding);
     d.field("screenshot_capture_hotkey", &s.screenshot_capture_hotkey);
     d.field("screenshot_hyprland_bind", &s.screenshot_hyprland_bind);
     d.field("screenshot_copy_path", &s.screenshot_copy_path);
@@ -166,7 +167,8 @@ fn all_fields_listed(s: &AppSettings) {
         restore_coordinator_wake_state: _, legacy_start_only_coordinators: _,
         restart_resume_orchestrator_prompt: _, restart_resume_agent_prompt: _,
         restart_resume_wake_working_agents: _, sidebar_always_on_top: _, team_idle_beep_enabled: _,
-        sounds_enabled: _, raise_terminal_on_click: _, screenshot_capture_hotkey: _,
+        sounds_enabled: _, raise_terminal_on_click: _, project_skill_seeding: _,
+        screenshot_capture_hotkey: _,
         screenshot_hyprland_bind: _, sidebar_compact_hotkey: _, room_number_mask: _,
         screenshot_copy_path: _,
         voice_to_text_enabled: _, gemini_api_key: _, gemini_model: _, jev_api_key: _, jev_model: _,

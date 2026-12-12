@@ -600,6 +600,7 @@ pub(crate) fn unavailable_project_settings(
     settings.archived_project_paths.clear();
     settings.project_path_state = Arc::new(ProjectPathPersistenceState::default());
     settings.project_paths_persistence_error = Some(error);
+    settings.project_skill_seeding.mark_unreadable();
     settings
 }
 

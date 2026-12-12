@@ -98,6 +98,7 @@ pub(crate) const OVERLAY_INELIGIBLE_DISK_KEYS: &[&str] = &[
     FIELD_PROJECT_PATH_REL,
     FIELD_PROJECT_PATHS,
     FIELD_PROJECT_PATHS_REL,
+    "projectSkillSeeding",
     "rootToken",
     FIELD_TERMINAL_SNAPSHOTS_ENABLED,
 ];

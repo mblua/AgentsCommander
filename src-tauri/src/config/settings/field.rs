@@ -531,3 +531,59 @@ pub(crate) fn default_resource_keep_last_snapshot() -> bool {
 pub(crate) fn default_resource_backoff_polling() -> bool {
     true
 }
+
+/// #5914 Per-skill switch for seeding AgentsCommander's default project skills into projects.
+/// On: create a missing copy and repair a pristine stale one. Off: leave the skill alone.
+/// A missing field or object loads as on. Holds no IO; readers and writers live elsewhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProjectSkillSeeding {
+    pub question_board: bool,
+    pub self_handoff: bool,
+    /// Runtime only: the settings loader fell back, so the saved switch is unknown.
+    #[serde(skip)]
+    unreadable: bool,
+}
+
+impl Default for ProjectSkillSeeding {
+    fn default() -> Self {
+        Self::new(true, true)
+    }
+}
+
+impl ProjectSkillSeeding {
+    pub fn new(question_board: bool, self_handoff: bool) -> Self {
+        Self {
+            question_board,
+            self_handoff,
+            unreadable: false,
+        }
+    }
+
+    /// The saved switch, or `None` when the settings loader returned a fallback value. Every
+    /// default-skill writer must skip all writes on `None`.
+    pub fn saved(&self) -> Option<&Self> {
+        (!self.unreadable).then_some(self)
+    }
+
+    /// For the settings loader's fallback arms only.
+    pub(crate) fn mark_unreadable(&mut self) {
+        self.unreadable = true;
+    }
+}
+
+/// #1925 (D2) - the published file: one pinned value built with concat! of literals,
+/// source ref `main` and a
+/// `v1` segment that must equal `BLOCKING_MENUS_SCHEMA_VERSION`; a test pins both.
+pub(crate) const REMOTE_BLOCKING_MENUS_URL: &str = concat!(
+    "https://raw.githubusercontent.com/mblua/AgentsCommander/main/",
+    "remote-resources/blocking-menus/v1/settings-blocking-menus.json",
+);
+
+/// #2133 - the published file: one pinned value built with concat! of literals whose ref must equal
+/// `REMOTE_AGENT_HELP_SOURCE_REF` (P6's) and whose `v1` segment must equal
+/// `AGENT_HELP_SCHEMA_VERSION`; T1 pins both.
+pub(crate) const REMOTE_AGENT_HELP_URL: &str = concat!(
+    "https://raw.githubusercontent.com/mblua/AgentsCommander/main/",
+    "remote-resources/agent-help/v1/agent-help.json",
+);

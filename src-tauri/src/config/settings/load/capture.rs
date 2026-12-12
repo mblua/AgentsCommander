@@ -295,6 +295,7 @@ fn capture_legacy_source(
                 path,
                 agents_layer_state_at_labeled(transaction_path, path),
             );
+            settings.project_skill_seeding.mark_unreadable();
             Ok((settings, false, None))
         }
     }

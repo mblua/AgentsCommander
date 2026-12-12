@@ -3,7 +3,13 @@
 
 use super::*;
 use crate::config::settings::context_history::DEFAULT_SESSION_WINDOWS;
-use serde_json::Value;
+use crate::config::settings::load::unavailable_project_settings;
+use crate::config::settings::{
+    load_settings_for_cli_from_path, load_settings_for_cli_strict_from_path,
+    load_settings_from_path, ProjectSkillSeeding,
+};
+use serde_json::{json, Value};
+use std::path::Path;
 
 const EXPECTED_APP_SETTINGS_DEFAULT_JSON: &str =
     include_str!("fixtures/app_settings_default_4766.json");
@@ -114,4 +120,165 @@ fn app_settings_screenshot_copy_path_defaults_off_and_round_trips() {
     assert_eq!(value["screenshotCopyPath"], Value::Bool(true));
     let reloaded: AppSettings = serde_json::from_value(value).expect("reload copy-path mode");
     assert!(reloaded.screenshot_copy_path);
+}
+
+// #5914 projectSkillSeeding
+
+fn valid() -> Value {
+    json!({"defaultShell": "bash", "defaultShellArgs": [], "agents": []})
+}
+
+fn each_loader(path: &Path) -> [Option<ProjectSkillSeeding>; 3] {
+    [
+        load_settings_from_path(path)
+            .project_skill_seeding
+            .saved()
+            .cloned(),
+        load_settings_for_cli_from_path(path)
+            .project_skill_seeding
+            .saved()
+            .cloned(),
+        load_settings_for_cli_strict_from_path(Some(path))
+            .ok()
+            .and_then(|settings| settings.project_skill_seeding.saved().cloned()),
+    ]
+}
+
+fn assert_missing_base_loads_all_on(path: &Path) {
+    for settings in [
+        load_settings_from_path(path),
+        load_settings_for_cli_from_path(path),
+    ] {
+        assert_eq!(
+            settings.project_skill_seeding.saved(),
+            Some(&ProjectSkillSeeding::default())
+        );
+    }
+}
+
+#[test]
+fn missing_field_loads_all_on() {
+    let decoded: crate::config::settings::AppSettings = serde_json::from_value(valid()).unwrap();
+    for settings in [decoded, crate::config::settings::AppSettings::default()] {
+        assert_eq!(
+            settings.project_skill_seeding,
+            ProjectSkillSeeding::default()
+        );
+        assert!(settings.project_skill_seeding.question_board);
+        assert!(settings.project_skill_seeding.self_handoff);
+    }
+}
+
+#[test]
+fn partial_object_defaults_missing_skill_on() {
+    for (value, expected) in [
+        (
+            json!({"questionBoard": false}),
+            ProjectSkillSeeding::new(false, true),
+        ),
+        (json!({}), ProjectSkillSeeding::default()),
+    ] {
+        let mut document = valid();
+        document["projectSkillSeeding"] = value;
+        let settings: crate::config::settings::AppSettings =
+            serde_json::from_value(document).unwrap();
+        assert_eq!(settings.project_skill_seeding, expected);
+    }
+}
+
+#[test]
+fn round_trips_camel_case() {
+    let settings = crate::config::settings::AppSettings {
+        project_skill_seeding: ProjectSkillSeeding::new(true, false),
+        ..crate::config::settings::AppSettings::default()
+    };
+    let serialized = serde_json::to_value(&settings).unwrap();
+    assert_eq!(
+        serialized["projectSkillSeeding"],
+        json!({"questionBoard": true, "selfHandoff": false})
+    );
+    let decoded: crate::config::settings::AppSettings = serde_json::from_value(serialized).unwrap();
+    assert_eq!(
+        decoded.project_skill_seeding,
+        settings.project_skill_seeding
+    );
+}
+
+#[test]
+fn wrong_type_is_rejected() {
+    assert!(serde_json::from_value::<ProjectSkillSeeding>(json!({"questionBoard": "no"})).is_err());
+}
+
+#[test]
+fn decoded_files_give_a_known_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    assert_missing_base_loads_all_on(&path);
+
+    let mut document = valid();
+    document["projectSkillSeeding"] = json!({"questionBoard": false});
+    std::fs::write(&path, document.to_string()).unwrap();
+    assert_eq!(
+        each_loader(&path),
+        std::array::from_fn(|_| Some(ProjectSkillSeeding::new(false, true)))
+    );
+
+    std::fs::write(&path, valid().to_string()).unwrap();
+    assert_eq!(
+        each_loader(&path),
+        std::array::from_fn(|_| Some(ProjectSkillSeeding::default()))
+    );
+}
+
+#[test]
+fn fallback_loads_give_an_unknown_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let mut document = valid();
+    document["projectSkillSeeding"] = json!({"questionBoard": false});
+    document["defaultShellArgs"] = json!(5);
+    std::fs::write(&path, document.to_string()).unwrap();
+    assert_eq!(each_loader(&path), [None, None, None]);
+
+    let mut document = valid();
+    document["projectSkillSeeding"] = json!({"questionBoard": "no"});
+    std::fs::write(&path, document.to_string()).unwrap();
+    assert_eq!(each_loader(&path), [None, None, None]);
+
+    let settings =
+        unavailable_project_settings(crate::config::settings::AppSettings::default(), "x".into());
+    assert!(settings.project_skill_seeding.saved().is_none());
+}
+
+#[test]
+fn overlay_never_owns_the_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("settings.json");
+    let overlay = dir.path().join("settings.50.personal.no-git.json");
+    let mut document = valid();
+    document["projectSkillSeeding"] = json!({"questionBoard": false});
+    std::fs::write(&path, document.to_string()).unwrap();
+    let local = json!({"projectSkillSeeding": {"questionBoard": true, "selfHandoff": false}});
+    std::fs::write(&overlay, local.to_string()).unwrap();
+    assert_eq!(
+        each_loader(&path),
+        std::array::from_fn(|_| Some(ProjectSkillSeeding::new(false, true)))
+    );
+    assert!(load_settings_from_path(&path)
+        .local_overlay_state
+        .dropped_keys()
+        .iter()
+        .any(|key| key == "projectSkillSeeding"));
+
+    std::fs::write(&path, valid().to_string()).unwrap();
+    let local = json!({"projectSkillSeeding": {"questionBoard": false}, "defaultShellArgs": 5});
+    std::fs::write(&overlay, local.to_string()).unwrap();
+    assert_eq!(
+        each_loader(&path),
+        std::array::from_fn(|_| Some(ProjectSkillSeeding::default()))
+    );
+
+    std::fs::remove_file(&path).unwrap();
+    std::fs::write(&overlay, json!({"defaultShellArgs": 5}).to_string()).unwrap();
+    assert_missing_base_loads_all_on(&path);
 }
