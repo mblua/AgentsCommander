@@ -26,6 +26,7 @@ const FLOATING_SELECTOR = [
   ".screenshot-overlay",
   ".action-bar-menu",
   ".layout-dropdown",
+  ".webserver-dropdown",
   ".session-context-menu",
   ".session-context-flyout",
   ".ac-wg-header-blocked-menu",
