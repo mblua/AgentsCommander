@@ -92,13 +92,15 @@ pub use definition::{
 };
 #[cfg(test)]
 pub(crate) use initialization::ensure_seeded;
+pub(crate) use initialization::{
+    backfill_default_project_skills, ensure_seeded_for_project_with_token, ensure_seeded_instance,
+};
 #[cfg(test)]
 use initialization::{
     catalog_scope_key, ensure_seeded_for_project_in, ensure_seeded_instance_in,
     run_catalog_initialization, run_catalog_initialization_with_scope, InitScope,
     CATALOG_FAMILY_RENAMES, RETIRED_CATALOG_LOCK_FILENAME,
 };
-pub(crate) use initialization::{ensure_seeded_for_project_with_token, ensure_seeded_instance};
 use layer_local::{
     apply_support_gate, compose_local_layer, parse_local_layer, validate_update_command_string,
     ConfigSeedPatch, InstallCommandsPatch, LOCAL_IDLE_BURST_FIELDS,

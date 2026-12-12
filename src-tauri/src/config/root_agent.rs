@@ -149,6 +149,60 @@ pub(crate) fn ensure_project_question_board_skill_at(ac_root: &Path) -> Result<(
     )
 }
 
+/// #5914 Seeds each default project skill whose switch is on. `None` (saved switch unknown) and a
+/// skill switched off leave the skill exactly as it is: never created, repaired or deleted.
+pub(crate) fn ensure_default_project_skills(
+    ac_root: &Path,
+    seeding: Option<&crate::config::settings::ProjectSkillSeeding>,
+) {
+    let Some(seeding) = seeding else {
+        log::warn!(
+            "[project-skills] saved per-skill switch unknown (settings could not be read); \
+             default project skills left unchanged under {}",
+            ac_root.display()
+        );
+        return;
+    };
+    type Ensure = fn(&Path) -> Result<(), String>; // keeps clippy::type_complexity < 250
+    let skills: [(&str, bool, Ensure); 2] = [
+        (
+            "self-handoff",
+            seeding.self_handoff,
+            ensure_project_self_handoff_skill_at,
+        ),
+        (
+            "question-board",
+            seeding.question_board,
+            ensure_project_question_board_skill_at,
+        ),
+    ];
+    for (name, enabled, ensure) in skills {
+        if enabled {
+            if let Err(error) = ensure(ac_root) {
+                log::warn!(
+                    "[project-skills] default skill {name} unavailable under {}: {error}",
+                    ac_root.display()
+                );
+            }
+        }
+    }
+}
+
+/// #5914 Boot backfill for one project's `.ac`: ensures `project-skills/`, then runs the gate.
+pub(crate) fn backfill_default_project_skills(
+    ac_root: &Path,
+    seeding: &crate::config::settings::ProjectSkillSeeding,
+) {
+    if let Err(error) = crate::config::shared_locations::ensure_project_skills_dir(ac_root) {
+        log::warn!(
+            "[project-skills] unavailable under {}: {error}; skipping",
+            ac_root.display()
+        );
+        return;
+    }
+    ensure_default_project_skills(ac_root, Some(seeding));
+}
+
 const DEFAULT_ROOT_SKILLS: &[DefaultRootSkill] = &[
     DefaultRootSkill {
         dir_name: "role-skill-boundary-audit",
@@ -237,7 +291,7 @@ static SKILL_REPAIR_WARNED: LazyLock<Mutex<HashSet<PathBuf>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
 #[cfg(test)]
-type PrePublishHook = Box<dyn Fn(&Path) -> Result<(), String> + Send>;
+pub(crate) type PrePublishHook = Box<dyn Fn(&Path) -> Result<(), String> + Send>;
 
 /// A MAP keyed by path, not a single slot. `cargo test` runs tests as parallel threads in one
 /// process, so with one slot test B's arming overwrites test A's, A finds a path that does not
@@ -273,11 +327,11 @@ fn run_pre_publish_hook(path: &Path) -> Result<(), String> {
 
 /// RAII: a panicking test must not leave a closure armed for whatever test reuses the path.
 #[cfg(test)]
-struct ArmedHook(PathBuf);
+pub(crate) struct ArmedHook(PathBuf);
 
 #[cfg(test)]
 impl ArmedHook {
-    fn new(path: &Path, hook: PrePublishHook) -> Self {
+    pub(crate) fn new(path: &Path, hook: PrePublishHook) -> Self {
         PRE_PUBLISH_HOOKS
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
