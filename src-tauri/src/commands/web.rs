@@ -29,9 +29,11 @@ use crate::question_board::store::QuestionStore;
 use crate::question_board::QuestionBoardError;
 use crate::session::manager::SessionManager;
 use crate::session::session::SessionInfo;
+use crate::web::automation_page::AutomationPage;
+use crate::web::broadcast::WsClient;
 use crate::web::commands::{
-    AgentUpdateOperations, QuestionBoardOperations, QuestionBoardResult, WebOperations,
-    WebSessionCreate,
+    AgentUpdateOperations, QuestionBoardOperations, QuestionBoardResult,
+    UiAutomationPageOperations, WebOperations, WebSessionCreate,
 };
 
 mod question_notice;
@@ -220,7 +222,30 @@ impl QuestionBoardOperations for tauri::AppHandle {
     }
 }
 
+impl UiAutomationPageOperations for AutomationPage {
+    fn ui_automation_enabled(&self) -> bool {
+        self.enabled()
+    }
+
+    fn ui_automation_page_ready(
+        &self,
+        page: &WsClient,
+        window: Option<&str>,
+    ) -> Result<(), String> {
+        self.ready(page, window)
+    }
+
+    fn ui_automation_page_complete(&self, page: &WsClient, result: Value) -> Result<(), String> {
+        self.complete(page, result)
+    }
+}
+
 impl WebOperations for tauri::AppHandle {
+    fn ui_automation_page(&self) -> Option<&dyn UiAutomationPageOperations> {
+        self.try_state::<AutomationPage>()
+            .map(|page| page.inner() as &dyn UiAutomationPageOperations)
+    }
+
     fn selection(&self) -> &crate::session::selection::SelectionCoordinator {
         self.state::<crate::session::selection::SelectionCoordinator>()
             .inner()

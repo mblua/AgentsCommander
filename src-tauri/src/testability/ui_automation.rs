@@ -66,6 +66,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+/// Automation window of the Questions page, served over the web socket inside the in-app
+/// browser (#5921). It is ready whenever it is live: the host lists it only after the page
+/// said ready.
+pub const QUESTIONS_AUTOMATION_WINDOW: &str = "questions";
+
 pub trait UiAutomationEvents {
     fn automation_request(&self, window: &str, request: &UiAutomationRequest)
         -> Result<(), String>;
@@ -213,6 +218,8 @@ impl UiAutomationState {
         self.write_session_snapshot().map_err(|e| e.to_string())
     }
 
+    /// A caller completes only its own window's requests; another window's id looks
+    /// unknown and stays pending.
     pub fn complete(&self, caller_label: &str, result: UiAutomationResponse) -> Result<(), String> {
         if !self.enabled() {
             return Err("automation_not_enabled".to_string());
@@ -224,14 +231,18 @@ impl UiAutomationState {
                 .pending
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            pending.remove(&result.request_id)
+            match pending.get(&result.request_id) {
+                Some(entry) if entry.request.window == caller_label => {
+                    pending.remove(&result.request_id)
+                }
+                _ => None,
+            }
         };
         let Some(pending) = pending else {
             return Err("unknown_request_id".to_string());
         };
 
-        let response = if caller_label != pending.request.window
-            || result.window != pending.request.window
+        let response = if result.window != pending.request.window
             || result.action != pending.request.action
             || result.selector != pending.request.selector
         {
@@ -340,6 +351,13 @@ impl UiAutomationState {
             let before_len = ready.len();
             ready.retain(|label| live_labels.contains(label));
             if ready.len() != before_len {
+                changed = true;
+            }
+            // #5921: `questions` is ready exactly while live;
+            // both lists come from this one snapshot.
+            if live_labels.contains(QUESTIONS_AUTOMATION_WINDOW)
+                && ready.insert(QUESTIONS_AUTOMATION_WINDOW.to_string())
+            {
                 changed = true;
             }
         }
@@ -584,7 +602,7 @@ impl UiAutomationState {
         }));
     }
 
-    fn is_pending(&self, request_id: &str) -> bool {
+    pub(crate) fn is_pending(&self, request_id: &str) -> bool {
         self.inner
             .pending
             .lock()

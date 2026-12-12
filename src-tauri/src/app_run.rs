@@ -156,6 +156,9 @@ fn manage_launch(
         .manage(l.rs.update_check_state)
         .manage(l.rs.agent_update_gate)
         .manage(l.rs.agent_install_cache)
+        .manage(crate::web::automation_page::AutomationPage::new(
+            l.boot.ui_automation_state.clone(),
+        ))
         .manage(l.boot.ui_automation_state)
         .manage(l.terminal_snapshot_state)
         .manage(l.shutdown_signal)

@@ -2,6 +2,7 @@
 //! the command port for the browser client.
 
 pub mod auth;
+pub(crate) mod automation_page;
 pub mod broadcast;
 pub(crate) mod command_port;
 pub(crate) mod commands;

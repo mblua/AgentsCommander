@@ -540,3 +540,82 @@ fn ui_automation_request_debug_redacts_token() {
     assert!(out.contains("[REDACTED]"));
     assert!(out.contains("req-4637"));
 }
+
+#[test]
+fn complete_from_another_window_leaves_the_request_pending() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = UiAutomationState::new(true, tmp.path().into());
+    state.initialize_files().unwrap();
+    let insert = |window: &str| {
+        let request_id = Uuid::new_v4().to_string();
+        let mut request = sample_request(request_id.clone(), "expected");
+        request.window = window.into();
+        let response_path = state.response_path(&request_id);
+        let inflight_path = state.inflight_path(&request_id);
+        fs::write(&inflight_path, "{}").unwrap();
+        state.inner.pending.lock().unwrap().insert(
+            request_id.clone(),
+            PendingRequest {
+                request,
+                response_path,
+                inflight_path,
+            },
+        );
+        UiAutomationResponse {
+            ok: true,
+            request_id,
+            window: window.into(),
+            action: UiAutomationAction::Query,
+            selector: "expected".into(),
+            target: Some(json!({"testId":"expected"})),
+            error: None,
+            message: None,
+            available: None,
+            diagnostics: None,
+            available_windows: None,
+            timeout_ms: None,
+            phase: None,
+        }
+    };
+    let main = insert("main");
+    let questions = insert("questions");
+    assert_eq!(
+        state.complete("questions", main.clone()).unwrap_err(),
+        "unknown_request_id"
+    );
+    assert!(state.is_pending(&main.request_id));
+    assert!(!state.response_path(&main.request_id).exists());
+    for (caller, response) in [("main", main), ("questions", questions)] {
+        let path = state.response_path(&response.request_id);
+        state.complete(caller, response).unwrap();
+        let written: UiAutomationResponse =
+            serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert!(written.ok);
+    }
+}
+
+#[test]
+fn questions_readiness_follows_the_live_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = UiAutomationState::new(true, tmp.path().into());
+    state.initialize_files().unwrap();
+    for extra in [
+        None,
+        Some("questions"),
+        None,
+        Some("questions"),
+        Some("resource-monitor"),
+    ] {
+        let mut live = vec!["main".to_string()];
+        live.extend(extra.map(str::to_owned));
+        state.sync_live_window_labels(live.clone()).unwrap();
+        let raw = fs::read(&state.inner.session_path).unwrap();
+        let session: UiAutomationSession = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(session.window_labels, live);
+        if extra == Some("questions") {
+            assert_eq!(session.ready_window_labels, ["questions"]);
+        } else {
+            assert!(session.ready_window_labels.is_empty());
+        }
+    }
+}

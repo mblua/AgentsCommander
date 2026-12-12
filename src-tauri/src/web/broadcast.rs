@@ -34,6 +34,30 @@ pub(crate) struct WsClient {
 }
 
 impl WsClient {
+    pub(crate) fn same_connection(&self, other: &WsClient) -> bool {
+        let (Some(a), Some(b)) = (self.sender.upgrade(), other.sender.upgrade()) else {
+            return false;
+        };
+        a.same_channel(&b)
+    }
+
+    /// False once the connection ended (receiver dropped) or its queue was evicted.
+    pub(crate) fn is_connected(&self) -> bool {
+        let senders = self
+            .owner
+            .senders
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(strong) = self.sender.upgrade() else {
+            return false;
+        };
+        let connected = senders
+            .iter()
+            .any(|tx| tx.same_channel(&strong) && !tx.is_closed());
+        drop(strong);
+        connected
+    }
+
     pub(crate) fn authenticated(&self) -> bool {
         self.authenticated
     }
