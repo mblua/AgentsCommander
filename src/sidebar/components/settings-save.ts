@@ -1,6 +1,18 @@
 import type { AgentConfig, AppSettings } from "../../shared/types";
 import type { TempRoomAgentChoice } from "../../shared/temp-rooms";
 import { readTutorialFlags } from "../../shared/tutorial-settings";
+import { FEATURE_FLAGS, featureFlagValue } from "./settings/featureFlags";
+
+function featureFlagFields(draft: AppSettings, fresh: AppSettings, seed: AppSettings | null) {
+  return Object.fromEntries(FEATURE_FLAGS.map((flag) => {
+    const key = flag.key;
+    const edited = seed
+      ? featureFlagValue(draft, flag) !== featureFlagValue(seed, flag)
+      : typeof draft[key] === "boolean";
+    // An absent fresh value must also replace the draft entry before serialization.
+    return [key, edited ? featureFlagValue(draft, flag) : fresh[key]];
+  }));
+}
 
 function normalizeAgentInstructionsFilename(agent: AgentConfig): AgentConfig {
   const trimmed = agent.instructionsFilename?.trim();
@@ -131,6 +143,6 @@ export function mergeSettingsForSavePreservingProjects(
     projectPath: fresh.projectPath ?? null,
     archivedProjectPaths: fresh.archivedProjectPaths ?? [],
     terminalSnapshotsEnabled: fresh.terminalSnapshotsEnabled,
-    containerOptionsEnabled: fresh.containerOptionsEnabled,
+    ...featureFlagFields(draft, fresh, modalSeed),
   };
 }

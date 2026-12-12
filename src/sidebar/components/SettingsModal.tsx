@@ -44,6 +44,7 @@ import { CodingAgentsTransfer, type TransferImportHandler } from "./settings/Cod
 import WatchersSettings, { WATCHER_PREVIEW_DEBOUNCE_MS } from "./settings/WatchersSettings";
 import ContextHistorySettings, * as ctxHistory from "./settings/ContextHistorySettings";
 import ScreenshotSettings from "./settings/ScreenshotSettings";
+import FeatureFlagsSection from "./settings/FeatureFlagsSection";
 import IpcBlackBoxSetting from "./settings/IpcBlackBoxSetting";
 import LanguageSetting from "./settings/LanguageSetting";
 import { selectSessionWindow } from "../../shared/context-history";
@@ -60,12 +61,8 @@ import {
 import { SharedIdentityWarning } from "./settings/SharedIdentityWarning";
 import { mergeSettingsForSavePreservingProjects } from "./settings-save";
 import {
-  GENERAL_CATEGORIES,
-  countByCategory,
-  generalCategoryLabel,
-  searchGeneralSettings,
-  type GeneralCategoryId,
-  type GeneralSettingEntry,
+  GENERAL_CATEGORIES, countByCategory, generalCategoryLabel, searchGeneralSettings,
+  type GeneralCategoryId, type GeneralSettingEntry,
 } from "./settings/generalSettingsIndex";
 import { applySelectedRowRail, isValidRailColor, isValidRailWidth } from "../selected-row-rail";
 import { QuotaRemaining } from "./AgentQuotaRemaining";
@@ -2227,6 +2224,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     agents: !!(validateCoordinatorIdle() || validateRoomIdleConfirmationSeconds()),
     network: !!validateApiServerSettings(),
     system: false,
+    featureFlags: false,
   }));
 
   const currentValidationError = (): string | null =>
@@ -2422,8 +2420,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     </div>
   );
 
-  // #2704 - General tab categories + search. All five panes stay mounted (inactive ones
-  // get `hidden`) so field drafts, hints, mint results and testids survive switching.
+  // #2704 - Hide inactive panes to preserve drafts, hints, mint results and testids.
   const generalPane = (id: GeneralCategoryId, children: JSX.Element) => (
     <section
       class="settings-general-pane"
@@ -3435,6 +3432,9 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
               />
             </div>
           </>)}
+          {generalPane("featureFlags", <FeatureFlagsSection
+            settings={settings.data!} disabled={saving() || apiServerBusy()} onChange={updateField}
+          />)}
       </div>
     </div>
   );
