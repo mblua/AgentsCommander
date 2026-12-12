@@ -115,9 +115,10 @@ export function mergeSettingsForSavePreservingProjects(
     responseCloseEnabled: modalSeed && (draft.responseCloseEnabled ?? true) === (modalSeed.responseCloseEnabled ?? true)
       ? (fresh.responseCloseEnabled ?? true)
       : (draft.responseCloseEnabled ?? true),
-    responseCloseIdleSeconds: modalSeed && (draft.responseCloseIdleSeconds ?? 30) === (modalSeed.responseCloseIdleSeconds ?? 30)
-      ? (fresh.responseCloseIdleSeconds ?? 30)
-      : (draft.responseCloseIdleSeconds ?? 30),
+    responseCloseIdleSeconds: modalSeed &&
+      (draft.responseCloseIdleSeconds ?? 60) === (modalSeed.responseCloseIdleSeconds ?? 60)
+      ? (fresh.responseCloseIdleSeconds ?? 60)
+      : (draft.responseCloseIdleSeconds ?? 60),
     roomIdleConfirmationSeconds: modalSeed && (draft.roomIdleConfirmationSeconds ?? 15) === (modalSeed.roomIdleConfirmationSeconds ?? 15)
       ? (fresh.roomIdleConfirmationSeconds ?? 15)
       : (draft.roomIdleConfirmationSeconds ?? 15),

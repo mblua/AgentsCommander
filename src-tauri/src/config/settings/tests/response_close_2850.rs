@@ -72,7 +72,7 @@ fn disk_bytes(directory: &Path) -> BTreeMap<String, Vec<u8>> {
 
 fn assert_repaired(settings: &AppSettings) {
     assert!(!settings.response_close_enabled);
-    assert_eq!(settings.response_close_idle_seconds, 30);
+    assert_eq!(settings.response_close_idle_seconds, 60);
     assert_eq!(settings.typing_hold_seconds, 7);
 }
 
@@ -88,16 +88,16 @@ fn overlay(seconds: u32) -> Value {
 fn legacy_defaults_and_boundary_preferences_persist_and_reload() {
     let defaults = AppSettings::default();
     assert!(defaults.response_close_enabled);
-    assert_eq!(defaults.response_close_idle_seconds, 30);
+    assert_eq!(defaults.response_close_idle_seconds, 60);
     let temp = tempfile::tempdir().unwrap();
     let path = seed(temp.path(), Some(&base_fixture()), None);
     let before = disk_bytes(temp.path());
     let legacy = load_settings_for_cli_from_path(&path);
     assert!(legacy.response_close_enabled);
-    assert_eq!(legacy.response_close_idle_seconds, 30);
+    assert_eq!(legacy.response_close_idle_seconds, 60);
     assert_eq!(disk_bytes(temp.path()), before);
     for enabled in [true, false] {
-        for seconds in [1, 30, 3600] {
+        for seconds in [60, 120, 3600] {
             let mut candidate = legacy.clone();
             candidate.response_close_enabled = enabled;
             candidate.response_close_idle_seconds = seconds;
@@ -119,7 +119,7 @@ fn legacy_defaults_and_boundary_preferences_persist_and_reload() {
 
 #[test]
 fn f1_absent_base_cli_overlay_repairs_without_any_write() {
-    for seconds in [0, 999_999] {
+    for seconds in [0, 30, 999_999] {
         let temp = tempfile::tempdir().unwrap();
         let path = seed(temp.path(), None, Some(&overlay(seconds)));
         let before = disk_bytes(temp.path());
@@ -205,7 +205,7 @@ fn f3_malformed_base_cli_fallback_and_strict_refusal_preserve_bytes() {
 
 #[test]
 fn valid_base_disk_repair_and_cas_no_write_preserve_false_and_bytes() {
-    for seconds in [0, 999_999] {
+    for seconds in [0, 30, 59, 3601, 999_999] {
         for with_overlay in [false, true] {
             let temp = tempfile::tempdir().unwrap();
             let mut base = base_fixture();
@@ -304,7 +304,7 @@ async fn invalid_explicit_updates_reject_before_either_writer_and_keep_live_and_
     let original = load_settings_from_path(&path);
     let state: SettingsState = crate::config::settings::new_settings_state(original.clone());
     let before = disk_bytes(temp.path());
-    for seconds in [0, 3601, 999_999] {
+    for seconds in [0, 1, 30, 59, 3601, 999_999] {
         let mut invalid = original.clone();
         invalid.response_close_enabled = false;
         invalid.response_close_idle_seconds = seconds;
@@ -317,6 +317,7 @@ async fn invalid_explicit_updates_reject_before_either_writer_and_keep_live_and_
                 .unwrap_err(),
         ] {
             assert!(error.contains("responseCloseIdleSeconds"));
+            assert!(error.contains("between 60 and 3600 seconds"));
         }
         assert_eq!(
             serde_json::to_value(&*state.read().await).unwrap(),
