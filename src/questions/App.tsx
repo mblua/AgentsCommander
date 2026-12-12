@@ -242,10 +242,11 @@ const QuestionsApp: Component = () => {
   });
 
   return (
-    <div class="qb-page" ref={page}>
+    <div class="qb-page" data-ac-testid="questions.root" ref={page}>
       <div class="qb-bar" ref={bar}>
         <input
           type="search"
+          data-ac-testid="questions.search"
           placeholder="Search text..."
           aria-label="Search text"
           value={filters().text}
@@ -253,6 +254,7 @@ const QuestionsApp: Component = () => {
         />
         <select
           aria-label="Project"
+          data-ac-testid="questions.filter.project"
           value={filters().project}
           onChange={(e) => setFilter({ project: e.currentTarget.value })}
         >
@@ -261,6 +263,7 @@ const QuestionsApp: Component = () => {
         </select>
         <select
           aria-label="Room"
+          data-ac-testid="questions.filter.room"
           value={filters().room}
           onChange={(e) => setFilter({ room: e.currentTarget.value })}
         >
@@ -269,6 +272,7 @@ const QuestionsApp: Component = () => {
         </select>
         <select
           aria-label="State"
+          data-ac-testid="questions.filter.state"
           value={filters().state}
           onChange={(e) => setFilter({ state: e.currentTarget.value as StateFilter })}
         >
@@ -278,11 +282,15 @@ const QuestionsApp: Component = () => {
         </select>
       </div>
       <Show when={refreshError()}>
-        <div class="qb-refresh-error" role="alert">{refreshError()}</div>
+        <div
+          data-ac-testid="questions.refreshError"
+          class="qb-refresh-error" role="alert">{refreshError()}</div>
       </Show>
-      <div class="qb-list" ref={list}>
+      <div class="qb-list" data-ac-testid="questions.list" ref={list}>
         <Show when={loaded() && order().length === 0}>
-          <div class="qb-empty">No questions match these filters.</div>
+          <div
+            data-ac-testid="questions.empty"
+            class="qb-empty">No questions match these filters.</div>
         </Show>
         <For each={order()}>
           {(id) => (
