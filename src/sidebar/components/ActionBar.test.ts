@@ -217,11 +217,19 @@ describe("ActionBar selected workgroup visibility toggle", () => {
     dispose();
   });
 
+  it("keeps Settings without a second theme button on desktop", () => {
+    const { dispose } = renderActionBar();
+    expect(document.querySelector('[data-ac-testid="actionBar.theme"]')).toBeNull();
+    expect(buttonAttrs("actionBar.settings")[0]).toBe("toolbar-gear-btn");
+    dispose();
+  });
+
   // Dark-default — before settings load, settingsStore.current is null,
   // so the theme glyph falls back to AppSettings::default. That default is now
   // dark (themeLight: false), so the pre-load glyph must be the moon, not the
   // legacy sun.
   it("falls back to the dark theme glyph before settings load", () => {
+    mockState.isBrowser = true;
     mockState.settings = null;
     const { dispose } = renderActionBar();
     const themeButton = document.body.querySelector<HTMLButtonElement>(
@@ -230,6 +238,7 @@ describe("ActionBar selected workgroup visibility toggle", () => {
     if (!themeButton) throw new Error("theme button not rendered");
 
     // 🌙 = moon (dark glyph); ☀ = sun (legacy light glyph).
+    expect(themeButton.disabled).toBe(true);
     expect(themeButton.textContent).toContain("🌙");
     expect(themeButton.textContent).not.toContain("☀");
     expect(themeButton.getAttribute("data-ac-state")).toBe("disabled");
@@ -318,6 +327,7 @@ describe("ActionBar selected workgroup visibility toggle", () => {
   }
 
   it("renders the default toolbar class and state strings", () => {
+    mockState.isBrowser = true;
     const { dispose } = renderActionBar();
     expect(buttonAttrs("actionBar.newOpen")).toEqual(["action-bar-dropdown-btn", "closed"]);
     expect(buttonAttrs("actionBar.home")).toEqual(["toolbar-gear-btn ", "hidden"]);
@@ -342,6 +352,7 @@ describe("ActionBar selected workgroup visibility toggle", () => {
   });
 
   it("renders the toggled toolbar class and state strings", () => {
+    mockState.isBrowser = true;
     mockState.sessions.coordSortByActivity = true;
     mockState.sessions.showCategories = false;
     mockState.sessions.alwaysShowSelectedWorkgroup = false;
@@ -371,6 +382,7 @@ describe("ActionBar selected workgroup visibility toggle", () => {
   });
 
   it("renders disabled states when settings and sessions are not ready", () => {
+    mockState.isBrowser = true;
     mockState.sessions.hydrated = false;
     mockState.settings = null;
     const { dispose } = renderActionBar();
@@ -473,6 +485,7 @@ describe("ActionBar pending mount cleanup", () => {
 
 describe("ActionBar theme toggle document class", () => {
   afterEach(() => {
+    mockState.isBrowser = false;
     document.body.innerHTML = "";
     document.documentElement.classList.remove("light-theme");
     mockState.settings = { soundsEnabled: true, themeLight: true, specBoardEnabled: false };
@@ -480,6 +493,7 @@ describe("ActionBar theme toggle document class", () => {
   });
 
   it("adds, removes and restores the light-theme class on the document", async () => {
+    mockState.isBrowser = true;
     const { SettingsAPI } = await import("../../shared/ipc");
     mockState.settings = { soundsEnabled: true, themeLight: false, specBoardEnabled: false };
     document.documentElement.classList.remove("light-theme");
@@ -510,6 +524,7 @@ describe("ActionBar theme toggle document class", () => {
   });
 
   it("forces the light-theme class on instead of flipping a stale class", () => {
+    mockState.isBrowser = true;
     mockState.settings = { soundsEnabled: true, themeLight: false, specBoardEnabled: false };
     document.documentElement.classList.add("light-theme");
     const { dispose } = renderActionBar();
