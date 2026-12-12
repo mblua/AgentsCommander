@@ -200,14 +200,14 @@ describe("Titlebar screenshot hotkey status", () => {
     expect(theme.getAttribute("aria-label")).toBe("Toggle theme");
     expect(theme.dataset.acRole).toBe("button");
     expect(theme.dataset.acState).toBe("dark");
-    expect(theme.textContent).toContain("🌙");
+    expect(theme.textContent).toBe("☀️");
     expect(theme.tabIndex).toBe(0);
     theme.focus();
     expect(document.activeElement).toBe(theme);
 
     theme.click();
     expect(theme.dataset.acState).toBe("light");
-    expect(theme.textContent).toContain("☀");
+    expect(theme.textContent).toBe("🌙");
     expect(document.documentElement.classList.contains("light-theme")).toBe(true);
     await flushAsyncWork();
     expect(mocks.emitThemeChanged.mock.calls).toEqual([[true]]);
@@ -232,9 +232,10 @@ describe("Titlebar screenshot hotkey status", () => {
     const theme = getThemeButton(root);
     theme.click();
     expect(theme.dataset.acState).toBe("light");
+    expect(theme.textContent).toBe("🌙");
     await vi.advanceTimersByTimeAsync(0);
     expect(theme.dataset.acState).toBe("dark");
-    expect(theme.textContent).toContain("🌙");
+    expect(theme.textContent).toBe("☀️");
     expect(document.documentElement.classList.contains("light-theme")).toBe(false);
     expect(mocks.emitThemeChanged.mock.calls).toEqual([[true], [false]]);
     expect(mocks.setThemeLight.mock.calls).toEqual([[true]]);
