@@ -3,7 +3,10 @@
 // `data-ac-setting` attribute on the control's wrapper in SettingsModal.tsx or a settings
 // component it mounts; the general-nav test fails if the two drift apart.
 
-export type GeneralCategoryId = "appearance" | "terminal" | "agents" | "network" | "system";
+import { FEATURE_FLAG_GROUPS } from "./featureFlags";
+
+export type GeneralCategoryId =
+  "appearance" | "terminal" | "agents" | "network" | "system" | "featureFlags";
 
 export const GENERAL_CATEGORIES: { id: GeneralCategoryId; label: string }[] = [
   { id: "appearance", label: "Appearance" },
@@ -11,6 +14,7 @@ export const GENERAL_CATEGORIES: { id: GeneralCategoryId; label: string }[] = [
   { id: "agents", label: "Agents" },
   { id: "network", label: "Network & remote access" },
   { id: "system", label: "System" },
+  { id: "featureFlags", label: "Feature flags" },
 ];
 
 export interface GeneralSettingEntry {
@@ -79,6 +83,11 @@ export const GENERAL_SETTINGS_INDEX: GeneralSettingEntry[] = [
     label: "Record IPC black box (renderer freeze diagnostics)",
     keywords: "freeze hang diagnostic renderer ipc",
   },
+  ...FEATURE_FLAG_GROUPS.flatMap(({ title, flags }) =>
+    flags.map(({ key, label }): GeneralSettingEntry => ({
+      key, category: "featureFlags", section: title, label, keywords: key,
+    })),
+  ),
 ];
 
 const CATEGORY_LABEL: Record<GeneralCategoryId, string> = Object.fromEntries(
