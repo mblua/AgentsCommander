@@ -646,6 +646,10 @@ async fn start_ws_server(
 }
 
 async fn ws_connect(port: u16, token: Option<&str>) -> TcpStream {
+    ws_handshake(port, token, 101).await
+}
+
+async fn ws_handshake(port: u16, token: Option<&str>, expected_status: u16) -> TcpStream {
     let query = token
         .map(|token| format!("?token={token}"))
         .unwrap_or_default();
@@ -661,7 +665,11 @@ async fn ws_connect(port: u16, token: Option<&str>) -> TcpStream {
     while !response.ends_with(b"\r\n\r\n") {
         response.push(client.read_u8().await.unwrap());
     }
-    assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 101"));
+    let headers = String::from_utf8_lossy(&response);
+    assert!(
+        headers.starts_with(&format!("HTTP/1.1 {expected_status} ")),
+        "{headers}"
+    );
     client
 }
 
@@ -896,6 +904,10 @@ async fn command_replies_reach_only_the_requesting_connection() {
 async fn automation_commands_need_the_web_token() {
     let (port, stop) = start_ws_server(Arc::new(EchoPage), WsBroadcaster::new()).await;
     for token in [Some(TOKEN), None, Some("not-the-token")] {
+        if !cfg!(debug_assertions) && token != Some(TOKEN) {
+            ws_handshake(port, token, 401).await;
+            continue;
+        }
         let mut socket = ws_connect(port, token).await;
         ws_send_text(&mut socket, r#"{"id":1,"cmd":"ui_automation_enabled"}"#).await;
         let data = &ws_read_json(&mut socket).await["payload"]["data"];
