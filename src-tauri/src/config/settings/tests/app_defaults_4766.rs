@@ -145,10 +145,9 @@ fn each_loader(path: &Path) -> [Option<ProjectSkillSeeding>; 3] {
 }
 
 fn assert_missing_base_loads_all_on(path: &Path) {
-    for settings in [
-        load_settings_from_path(path),
-        load_settings_for_cli_from_path(path),
-    ] {
+    for load in [load_settings_for_cli_from_path, load_settings_from_path] {
+        assert!(!path.try_exists().unwrap());
+        let settings = load(path);
         assert_eq!(
             settings.project_skill_seeding.saved(),
             Some(&ProjectSkillSeeding::default())
@@ -325,6 +324,7 @@ fn unknown_path_is_unknown_absent_file_is_known() {
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.json");
+    assert!(!path.try_exists().unwrap());
     let absent = load_settings_for_cli_strict_from_path(Some(&path)).expect("strict Ok");
     assert_eq!(
         absent.project_skill_seeding.saved(),

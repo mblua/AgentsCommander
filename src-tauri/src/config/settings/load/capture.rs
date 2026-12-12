@@ -102,8 +102,6 @@ pub(crate) fn capture_project_settings_with_startup(
             16 * 1024 * 1024,
         ),
     };
-    // #5914 The selector saw no base file: a later NotFound read agrees with that absence.
-    let base_confirmed_absent = matches!(&selected, Ok(selected) if selected.legacy.is_none());
     let captured = if has_lenient_duplicate(
         &raw_profile_capture,
         selected.as_ref().err(),
@@ -116,7 +114,8 @@ pub(crate) fn capture_project_settings_with_startup(
             &transaction.path,
             selected.as_ref().ok().map(|selected| &selected.projection),
             startup.as_deref_mut(),
-            base_confirmed_absent,
+            // #5914 The selector saw no base file: a later NotFound read agrees with that absence.
+            matches!(&selected, Ok(selected) if selected.legacy.is_none()),
         )
     } else {
         match selected {
