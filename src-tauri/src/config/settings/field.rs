@@ -477,8 +477,8 @@ pub(crate) fn default_typing_hold_seconds() -> u32 {
     DEFAULT_TYPING_HOLD_SECONDS
 }
 
-pub(crate) const DEFAULT_RESPONSE_CLOSE_IDLE_SECONDS: u32 = 30;
-pub(crate) const RESPONSE_CLOSE_IDLE_SECONDS_MIN: u32 = 1;
+pub(crate) const DEFAULT_RESPONSE_CLOSE_IDLE_SECONDS: u32 = 60;
+pub(crate) const RESPONSE_CLOSE_IDLE_SECONDS_MIN: u32 = 60;
 pub(crate) const RESPONSE_CLOSE_IDLE_SECONDS_MAX: u32 = 3600;
 
 pub(crate) fn default_response_close_idle_seconds() -> u32 {
@@ -491,7 +491,7 @@ pub(crate) fn repair_loaded_response_close_settings(settings: &mut AppSettings, 
         .contains(&settings.response_close_idle_seconds)
     {
         log::warn!(
-            "Invalid responseCloseIdleSeconds={} from {source}: expected 1..=3600; using 30 in \
+            "Invalid responseCloseIdleSeconds={} from {source}: expected 60..=3600; using 60 in \
                 memory",
             settings.response_close_idle_seconds
         );

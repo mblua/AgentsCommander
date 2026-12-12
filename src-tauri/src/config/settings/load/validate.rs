@@ -18,7 +18,7 @@ pub fn validate_and_repair_settings(settings: &mut AppSettings) -> Result<(), St
     if !(RESPONSE_CLOSE_IDLE_SECONDS_MIN..=RESPONSE_CLOSE_IDLE_SECONDS_MAX)
         .contains(&settings.response_close_idle_seconds)
     {
-        return Err("responseCloseIdleSeconds must be between 1 and 3600 seconds".to_string());
+        return Err("responseCloseIdleSeconds must be between 60 and 3600 seconds".to_string());
     }
     if !(ROOM_IDLE_CONFIRMATION_SECONDS_MIN..=ROOM_IDLE_CONFIRMATION_SECONDS_MAX)
         .contains(&settings.room_idle_confirmation_seconds)
