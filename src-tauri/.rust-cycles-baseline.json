@@ -8,7 +8,7 @@
   },
   "moduleCycles": [
     {
-      "id": "a99f8bf5556368e5",
+      "id": "265b8f38ad2179e4",
       "members": [
         "agentscommander_lib::agent_update",
         "agentscommander_lib::agent_update::cancellation",
@@ -16,15 +16,13 @@
         "agentscommander_lib::agent_update::install",
         "agentscommander_lib::agent_update::pass",
         "agentscommander_lib::agent_update::plan",
-        "agentscommander_lib::agent_update::updater",
-        "agentscommander_lib::api",
-        "agentscommander_lib::api::actuation",
+        "agentscommander_lib::agent_update::updater"
+      ]
+    },
+    {
+      "id": "89fcbcfecef7e79b",
+      "members": [
         "agentscommander_lib::api::auth",
-        "agentscommander_lib::api::message_store",
-        "agentscommander_lib::api::message_store::locks",
-        "agentscommander_lib::api::message_store::rows",
-        "agentscommander_lib::app_state",
-        "agentscommander_lib::cli::terminal_snapshot",
         "agentscommander_lib::commands::ac_discovery",
         "agentscommander_lib::commands::ac_discovery::agent_discovery",
         "agentscommander_lib::commands::ac_discovery::branch_watcher",
@@ -174,12 +172,6 @@
         "agentscommander_lib::config::teams::routes",
         "agentscommander_lib::logging",
         "agentscommander_lib::phone::messaging",
-        "agentscommander_lib::phone::terminal_snapshot",
-        "agentscommander_lib::phone::terminal_snapshot::failure",
-        "agentscommander_lib::phone::terminal_snapshot::process",
-        "agentscommander_lib::phone::terminal_snapshot::publish",
-        "agentscommander_lib::phone::terminal_snapshot::scanner",
-        "agentscommander_lib::phone::terminal_snapshot::shutdown",
         "agentscommander_lib::pty::backend",
         "agentscommander_lib::pty::container_backend",
         "agentscommander_lib::pty::container_backend::retained_cleanup",
@@ -194,45 +186,44 @@
         "agentscommander_lib::pty::local_backend::liveness",
         "agentscommander_lib::pty::manager",
         "agentscommander_lib::pty::manager::route_proof",
-        "agentscommander_lib::pty::remote_watcher",
-        "agentscommander_lib::pty::remote_watcher::ci_parse",
-        "agentscommander_lib::pty::remote_watcher::outcome",
-        "agentscommander_lib::pty::remote_watcher::query",
-        "agentscommander_lib::pty::remote_watcher::schedule",
-        "agentscommander_lib::pty::remote_watcher::seams",
-        "agentscommander_lib::pty::remote_watcher::sweeper_state",
-        "agentscommander_lib::pty::terminal_snapshot",
-        "agentscommander_lib::pty::terminal_snapshot::artifacts",
-        "agentscommander_lib::pty::terminal_snapshot::audit",
-        "agentscommander_lib::pty::terminal_snapshot::authority",
-        "agentscommander_lib::pty::terminal_snapshot::finalization",
         "agentscommander_lib::pty::watchers",
         "agentscommander_lib::pty::watchers::evaluation",
         "agentscommander_lib::pty::watchers::history",
         "agentscommander_lib::pty::watchers::resolution",
-        "agentscommander_lib::screenshot",
-        "agentscommander_lib::screenshot::native",
-        "agentscommander_lib::screenshot::native::confirm",
-        "agentscommander_lib::screenshot::native::overlay",
-        "agentscommander_lib::screenshot::native::window_capture",
-        "agentscommander_lib::screenshot::unsupported",
         "agentscommander_lib::session::manager",
         "agentscommander_lib::session::manager::binding",
         "agentscommander_lib::session::manager::carrier",
         "agentscommander_lib::session::manager::commit",
         "agentscommander_lib::session::manager::lookup",
         "agentscommander_lib::session::manager::prompt",
-        "agentscommander_lib::session::selection",
-        "agentscommander_lib::session::selection::admission",
         "agentscommander_lib::session::selection::authority",
-        "agentscommander_lib::session::selection::coordinator_runtime",
-        "agentscommander_lib::session::selection::envelope",
-        "agentscommander_lib::session::selection::replacement",
-        "agentscommander_lib::session::selection::response_close",
-        "agentscommander_lib::session::selection::shutdown_cleanup",
-        "agentscommander_lib::session::selection::tickets",
-        "agentscommander_lib::session::selection::transaction",
         "agentscommander_lib::session::session"
+      ]
+    },
+    {
+      "id": "968ecc5e44f5f096",
+      "members": [
+        "agentscommander_lib::api::message_store",
+        "agentscommander_lib::api::message_store::locks",
+        "agentscommander_lib::api::message_store::rows"
+      ]
+    },
+    {
+      "id": "85dc95b0fda03f51",
+      "members": [
+        "agentscommander_lib::app_state",
+        "agentscommander_lib::cli::terminal_snapshot",
+        "agentscommander_lib::phone::terminal_snapshot",
+        "agentscommander_lib::phone::terminal_snapshot::failure",
+        "agentscommander_lib::phone::terminal_snapshot::process",
+        "agentscommander_lib::phone::terminal_snapshot::publish",
+        "agentscommander_lib::phone::terminal_snapshot::scanner",
+        "agentscommander_lib::phone::terminal_snapshot::shutdown",
+        "agentscommander_lib::pty::terminal_snapshot",
+        "agentscommander_lib::pty::terminal_snapshot::artifacts",
+        "agentscommander_lib::pty::terminal_snapshot::audit",
+        "agentscommander_lib::pty::terminal_snapshot::authority",
+        "agentscommander_lib::pty::terminal_snapshot::finalization"
       ]
     },
     {
@@ -255,6 +246,41 @@
         "agentscommander_lib::commands::session::root_agent",
         "agentscommander_lib::commands::session::telegram",
         "agentscommander_lib::commands::telegram"
+      ]
+    },
+    {
+      "id": "7ecd4e40cadbdd7a",
+      "members": [
+        "agentscommander_lib::pty::remote_watcher",
+        "agentscommander_lib::pty::remote_watcher::ci_parse",
+        "agentscommander_lib::pty::remote_watcher::outcome",
+        "agentscommander_lib::pty::remote_watcher::query",
+        "agentscommander_lib::pty::remote_watcher::schedule",
+        "agentscommander_lib::pty::remote_watcher::seams",
+        "agentscommander_lib::pty::remote_watcher::sweeper_state"
+      ]
+    },
+    {
+      "id": "d41bb4b9e0451c0c",
+      "members": [
+        "agentscommander_lib::screenshot",
+        "agentscommander_lib::screenshot::native",
+        "agentscommander_lib::screenshot::native::confirm",
+        "agentscommander_lib::screenshot::native::overlay",
+        "agentscommander_lib::screenshot::unsupported"
+      ]
+    },
+    {
+      "id": "261692fffb2a7650",
+      "members": [
+        "agentscommander_lib::session::selection",
+        "agentscommander_lib::session::selection::admission",
+        "agentscommander_lib::session::selection::coordinator_runtime",
+        "agentscommander_lib::session::selection::envelope",
+        "agentscommander_lib::session::selection::replacement",
+        "agentscommander_lib::session::selection::shutdown_cleanup",
+        "agentscommander_lib::session::selection::tickets",
+        "agentscommander_lib::session::selection::transaction"
       ]
     },
     {

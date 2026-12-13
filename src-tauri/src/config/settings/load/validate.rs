@@ -99,7 +99,7 @@ pub fn validate_api_server_settings(settings: &mut AppSettings) -> Result<(), St
 /// errors block a settings save; OS-level registration conflicts do not (they are
 /// surfaced as runtime status by `screenshot::register_configured_hotkey`).
 pub fn validate_screenshot_hotkey(value: &str) -> Result<(), String> {
-    crate::screenshot::parse_screenshot_hotkey(value)
+    crate::screenshot_hotkey::parse_screenshot_hotkey(value)
         .map(|_| ())
         .map_err(|e| format!("Screenshot hotkey: {e}"))
 }
