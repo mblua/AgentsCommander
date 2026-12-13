@@ -78,6 +78,18 @@ use voice::tracker::{VoiceTracker, VoiceTrackingState};
 use web::auth::WebAccessToken;
 use web::broadcast::WsBroadcaster;
 
+use crate::pty::ArchivePty;
+
+impl<'a, R: tauri::Runtime> tauri::ipc::CommandArg<'a, R> for ArchivePty<'a> {
+    fn from_command(
+        command: tauri::ipc::CommandItem<'a, R>,
+    ) -> Result<Self, tauri::ipc::InvokeError> {
+        let state: tauri::State<'a, Arc<Mutex<PtyManager>>> =
+            tauri::ipc::CommandArg::from_command(command)?;
+        Ok(Self(state.inner()))
+    }
+}
+
 pub use app_state::{
     AppOwners, ConfigSeedLockState, DetachedSessionsState, MasterToken, RestoreInProgress,
 };
