@@ -6,7 +6,6 @@ import { localStamp, relativeTime } from "./board";
 /** Per-card UI state; refreshes never touch it. */
 export interface CardUi {
   open: boolean;
-  level1: boolean;
   level2: boolean;
   picks: string[];
   draft: string;
@@ -17,7 +16,6 @@ export interface CardUi {
 
 export const emptyCardUi = (): CardUi => ({
   open: false,
-  level1: false,
   level2: false,
   picks: [],
   draft: "",
@@ -29,6 +27,7 @@ export const emptyCardUi = (): CardUi => ({
 export interface QuestionCardProps {
   q: QuestionView;
   ui: CardUi;
+  hidden: boolean;
   patch: (p: Partial<CardUi>) => void;
   onToggle: () => void;
   onSend: () => void;
@@ -42,7 +41,8 @@ function stateLabel(q: QuestionView): string {
 }
 
 function closedLine(q: QuestionView): string {
-  const who = q.state === "closed-by-user" ? "Closed by you (closed-by-user)" : `Closed by ${q.agent}`;
+  const who = q.state === "closed-by-user"
+    ? "Closed by you (closed-by-user)" : `Closed by ${q.agent}`;
   return `${who} · ${q.closedAt ? localStamp(q.closedAt) : ""}`;
 }
 
@@ -64,7 +64,7 @@ const Message: Component<{ m: QuestionMessage; agent: string }> = (props) => (
 
 const QuestionAction: Component<{
   questionId: number;
-  name: "actions" | "state" | "send" | "level1" | "level2";
+  name: "actions" | "state" | "send" | "level2";
   text: string;
   class?: string;
   title?: string;
@@ -131,6 +131,9 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
       <div class="qb-head-text">
         <div class="qb-title">{props.q.question}</div>
         <div class="qb-meta">
+          <strong>#{props.q.id}</strong>
+          <span>{props.q.project}</span>
+          <span>·</span>
           <span>{props.q.agent}</span>
           <Show when={props.q.room}>
             <span>·</span>
@@ -204,17 +207,23 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
         </For>
       </div>
       <div class="qb-answer">
-        <textarea
-          placeholder="Write an answer or a counter-question..."
-          value={props.ui.draft}
-          onInput={(e) => props.patch({ draft: e.currentTarget.value })}
-          onKeyDown={(e) => {
-            if (e.key !== "Enter" || !e.shiftKey || e.ctrlKey || e.altKey ||
-                e.metaKey || e.isComposing || !canSend()) return;
-            e.preventDefault();
-            if (!e.repeat) props.onSend();
-          }}
-        />
+        <div class="qb-composer">
+          <textarea
+            aria-describedby={`qb-hint-${props.q.id}`}
+            placeholder="Write an answer or a counter-question..."
+            value={props.ui.draft}
+            onInput={(e) => props.patch({ draft: e.currentTarget.value })}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.altKey ||
+                  e.metaKey || e.isComposing || !canSend()) return;
+              e.preventDefault();
+              if (!e.repeat) props.onSend();
+            }}
+          />
+          <div class="qb-hint" id={`qb-hint-${props.q.id}`}>
+            Enter to send · Shift+Enter for new line
+          </div>
+        </div>
         <QuestionAction
           questionId={props.q.id}
           name="send"
@@ -234,35 +243,28 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
         "qb-card-blocking": isOpen() && props.q.blocking,
         "qb-card-waiting": !props.ui.open && isOpen() && props.q.turn === "agent",
       }}
+      hidden={props.hidden}
       data-question-id={props.q.id}
     >
       {header}
       <Show when={props.ui.open}>
         <div class="qb-body">
           <div class="qb-level">
+            <strong>Explanation (5 lines)</strong>
+            <div class="qb-level-text">{props.q.level1}</div>
+          </div>
+          <div class="qb-level">
             <QuestionAction
               questionId={props.q.id}
-              name="level1"
-              text={(props.ui.level1 ? "▾ " : "▸ ") + "Explanation (5 lines)"}
-              onClick={() => props.patch({ level1: !props.ui.level1, level2: false })}
+              name="level2"
+              text={(props.ui.level2 ? "▾ " : "▸ ") + "More detail (10 more lines)"}
+              expanded={props.ui.level2}
+              onClick={() => props.patch({ level2: !props.ui.level2 })}
             />
-            <Show when={props.ui.level1}>
-              <div class="qb-level-text">{props.q.level1}</div>
+            <Show when={props.ui.level2}>
+              <div class="qb-level-text">{props.q.level2}</div>
             </Show>
           </div>
-          <Show when={props.ui.level1}>
-            <div class="qb-level">
-              <QuestionAction
-                questionId={props.q.id}
-                name="level2"
-                text={(props.ui.level2 ? "▾ " : "▸ ") + "More detail (10 more lines)"}
-                onClick={() => props.patch({ level2: !props.ui.level2 })}
-              />
-              <Show when={props.ui.level2}>
-                <div class="qb-level-text">{props.q.level2}</div>
-              </Show>
-            </div>
-          </Show>
           <Show when={props.q.messages.length > 0}>
             <div class="qb-thread">
               <For each={props.q.messages}>{(m) => <Message m={m} agent={props.q.agent} />}</For>
