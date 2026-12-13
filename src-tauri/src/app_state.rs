@@ -36,15 +36,7 @@ impl MasterToken {
 
     /// Constant-time comparison to prevent timing oracle attacks.
     pub fn matches(&self, candidate: &str) -> bool {
-        let a = self.0.as_bytes();
-        let b = candidate.as_bytes();
-        if a.len() != b.len() {
-            return false;
-        }
-        a.iter()
-            .zip(b.iter())
-            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-            == 0
+        crate::token_comparison::equal(&self.0, candidate)
     }
 
     /// Display value (for printing to stdout at startup only).

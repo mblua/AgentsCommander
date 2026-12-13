@@ -54,6 +54,7 @@ mod quit_gate;
 mod reader_demand;
 mod restore;
 mod startup;
+pub(crate) mod token_comparison;
 mod web_server;
 mod window;
 

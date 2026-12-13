@@ -441,3 +441,41 @@ fn settings_with_agent() -> AppSettings {
 fn api_test_addr(port: u16) -> SocketAddr {
     SocketAddr::from(([127, 0, 0, 1], port))
 }
+
+#[test]
+fn token_comparison_contract() {
+    for (value, candidate, expected) in [
+        ("", "", true),
+        ("", "x", false),
+        ("x", "", false),
+        ("abc", "abc", true),
+        ("abc", "ab", false),
+        ("ab", "abc", false),
+        ("abc", "xbc", false),
+        ("abc", "abd", false),
+        ("aa", "bb", false),
+        ("é", "é", true),
+        ("é", "è", false),
+        ("é", "e\u{301}", false),
+    ] {
+        let master = MasterToken::new(value.into());
+        let web = WebAccessToken::new(value.into());
+        assert_eq!(
+            master.matches(candidate),
+            expected,
+            "master {value:?} {candidate:?}"
+        );
+        assert_eq!(
+            web.matches(candidate),
+            expected,
+            "web {value:?} {candidate:?}"
+        );
+    }
+
+    let master = MasterToken::new("root".into());
+    let web = WebAccessToken::new("site".into());
+    assert!(master.matches("root"));
+    assert!(!master.matches("site"));
+    assert!(web.matches("site"));
+    assert!(!web.matches("root"));
+}
