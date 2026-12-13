@@ -68,10 +68,7 @@ fn session_fifo_settings_preserve_values_and_paths() {
 
 #[test]
 fn session_fifo_settings_invalid_values_fail_before_save() {
-    let temp = tempfile::tempdir().unwrap();
     let mut base = base_fixture();
-    let path = seed(temp.path(), Some(&base), None);
-    let before = std::fs::read(&path).unwrap();
     for action in ["message", "handoff", "close", "purge"] {
         for key in ["queueTimeoutSeconds", "inactivityRequiredTime"] {
             for bad in [
@@ -83,7 +80,12 @@ fn session_fifo_settings_invalid_values_fail_before_save() {
             ] {
                 base["sessionFifo"] = json!({(action): {(key): bad}});
                 assert!(serde_json::from_value::<AppSettings>(base.clone()).is_err());
+                let temp = tempfile::tempdir().unwrap();
+                let path = seed(temp.path(), Some(&base), None);
+                let before = std::fs::read(&path).unwrap();
+                let loaded = load_settings_from_path(&path);
                 assert_eq!(std::fs::read(&path).unwrap(), before);
+                assert!(loaded.project_skill_seeding.saved().is_none());
             }
         }
     }
