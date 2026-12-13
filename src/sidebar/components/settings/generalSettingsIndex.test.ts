@@ -114,3 +114,19 @@ describe("IPC black box search", () => {
     for (const q of ["black box", "freeze", "ipc"]) expect(keys(q)).toContain("ipcBlackBoxEnabled");
   });
 });
+
+describe("Session FIFO search", () => {
+  it("finds both timers for each action in Terminal by label and key", () => {
+    const entries = searchGeneralSettings("session fifo");
+    expect(entries).toHaveLength(8);
+    expect(entries.every((entry) => entry.category === "terminal")).toBe(true);
+    for (const action of ["message", "handoff", "close", "purge"]) {
+      const timeout = `sessionFifo.${action}.queueTimeoutSeconds`;
+      const idle = `sessionFifo.${action}.inactivityRequiredTime`;
+      expect(keys(`fifo ${action} timeout`)).toEqual([timeout]);
+      expect(keys(`fifo ${action} inactivity`)).toEqual([idle]);
+      expect(keys(`fifo ${action} queueTimeoutSeconds`)).toEqual([timeout]);
+      expect(keys(`fifo ${action} inactivityRequiredTime`)).toEqual([idle]);
+    }
+  });
+});

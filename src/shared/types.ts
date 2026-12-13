@@ -879,10 +879,10 @@ export interface AppSettings {
   logLevel: LogLevel | null;
   activityLogEnabled: boolean;
   ipcBlackBoxEnabled: boolean; // renderer IPC black box; the backend reads it once at start
-  /** Seconds the automatic typing hold stays active after the last qualifying keystroke in a
-   *  session. The backend reads it live and clamps it to 1..3600; optional so a snapshot
-   *  saved before the field reads as the backend default (30). */
+  /** Seconds to hold after the last qualifying keystroke in a session.
+   *  Read live, clamped to 1..3600. Older snapshots default to 30. */
   typingHoldSeconds?: number;
+  sessionFifo?: import("./session-fifo").SessionFifo;
   responseCloseEnabled?: boolean;
   responseCloseIdleSeconds?: number;
   screenshotCaptureHotkey?: string;

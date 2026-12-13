@@ -49,6 +49,19 @@ export const GENERAL_SETTINGS_INDEX: GeneralSettingEntry[] = [
   { key: "typingHoldSeconds", category: "terminal", section: "Typing hold", label: "Hold message delivery after typing (seconds)", keywords: "delay wait keyboard" },
   { key: "responseCloseEnabled", category: "terminal", section: "Response close", label: "Close terminal after response", keywords: "coordinator request acknowledgement progress inactivity" },
   { key: "responseCloseIdleSeconds", category: "terminal", section: "Response close", label: "Idle seconds after response", keywords: "coordinator delay inactivity" },
+  ...["Message", "Handoff", "Close", "Purge"].flatMap((action): GeneralSettingEntry[] => {
+    const prefix = `sessionFifo.${action.toLowerCase()}`;
+    return [
+      {
+        key: `${prefix}.queueTimeoutSeconds`, category: "terminal", section: "Session FIFO",
+        label: `${action} queue timeout (seconds)`, keywords: "deadline queueTimeoutSeconds",
+      },
+      {
+        key: `${prefix}.inactivityRequiredTime`, category: "terminal", section: "Session FIFO",
+        label: `${action} required inactivity (seconds)`, keywords: "idle inactivityRequiredTime",
+      },
+    ];
+  }),
   { key: "terminalSnapshotsEnabled", category: "terminal", section: "Terminal snapshots", label: "Allow authorized terminal snapshots", keywords: "capture screen json png" },
   // Agents
   { key: "roomIdleConfirmationSeconds", category: "agents", section: "Room activity", label: "Idle confirmation delay (seconds)", keywords: "room indicators Non-stop completion alerts inactivity" },

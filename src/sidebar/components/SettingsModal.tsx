@@ -60,6 +60,7 @@ import {
   resolveAgentHelpEntry, resolveAgentHelpGeneral, type AgentHelpOverlay,
 } from "../../shared/agent-help";
 import { SharedIdentityWarning } from "./settings/SharedIdentityWarning";
+import { createSessionFifoDraft, SessionFifoSettings } from "./SessionFifoSettings";
 import { mergeSettingsForSavePreservingProjects, saveSkillAwareDraft } from "./settings-save";
 import {
   GENERAL_CATEGORIES, countByCategory, generalCategoryLabel, searchGeneralSettings,
@@ -391,9 +392,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   const [settings, setSettings] = createStore<{ data: AppSettings | null }>({
     data: seededSettings,
   });
-  const [modalSeed, setModalSeed] = createSignal<AppSettings | null>(
-    cloneSettings(seededSettings),
-  );
+  const [modalSeed, setModalSeed] = createSignal(cloneSettings(seededSettings));
   const [terminalSnapshotsOpeningValue, setTerminalSnapshotsOpeningValue] =
     createSignal(seededSettings?.terminalSnapshotsEnabled ?? false);
   // #2337 - the input's own text, so an invalid draft (blank or fractional) can
@@ -416,6 +415,10 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   );
   const [draftDirty, setDraftDirty] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
+  const fifo = createSessionFifoDraft(
+    () => settings.data?.sessionFifo, (value) => updateField("sessionFifo", value),
+    () => setDraftDirty(true),
+  );
   const [testingBot, setTestingBot] = createSignal<string | null>(null);
   const [testResult, setTestResult] = createSignal<{
     id: string;
@@ -530,24 +533,21 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     if (!settings.data) throw new Error("Settings are not loaded.");
     const terminalSnapshotsDraft = settings.data.terminalSnapshotsEnabled;
     const nextSettings = mergeSettingsForSavePreservingProjects(
-      settings.data,
-      await SettingsAPI.get(),
-      modalSeed(),
+      settings.data, await SettingsAPI.get(), modalSeed(),
     );
     await saveSkillAwareDraft(nextSettings, settings.data, modalSeed(), SettingsAPI);
-    const nextModalSeed = cloneSettings(nextSettings);
     const nextDraft = cloneSettings({
-      ...nextSettings,
-      terminalSnapshotsEnabled: terminalSnapshotsDraft,
+      ...nextSettings, terminalSnapshotsEnabled: terminalSnapshotsDraft,
     });
     setSettings("data", nextDraft);
+    fifo.reset();
     setResponseCloseIdleSecondsText(
       String(nextSettings.responseCloseIdleSeconds ?? RESPONSE_CLOSE_IDLE_SECONDS_DEFAULT),
     );
     setRoomIdleConfirmationSecondsText(
       String(nextSettings.roomIdleConfirmationSeconds ?? ROOM_IDLE_CONFIRMATION_SECONDS_DEFAULT),
     );
-    setModalSeed(nextModalSeed);
+    setModalSeed(cloneSettings(nextSettings));
     adoptBackendAgentOrder(nextSettings.agents);
     setDraftDirty(terminalSnapshotsDraft !== terminalSnapshotsOpeningValue());
     return nextSettings;
@@ -1184,8 +1184,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       if (nextSettings) nextSettings.apiServerEnabled = apiRunning;
       setSettings("data", nextSettings);
       dropPreflightTimeoutDrafts(() => true);
-      const loadedSeed = cloneSettings(appSettingsOnly(loaded));
-      setModalSeed(loadedSeed);
+      setModalSeed(cloneSettings(appSettingsOnly(loaded)));
       setTerminalSnapshotsOpeningValue(loaded.terminalSnapshotsEnabled);
       setTypingHoldSecondsText(
         String(nextSettings?.typingHoldSeconds ?? TYPING_HOLD_SECONDS_DEFAULT),
@@ -2221,7 +2220,8 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   // #2704 - which General category holds a blocking validation error (red dot cue).
   const generalInvalid = createMemo((): Record<GeneralCategoryId, boolean> => ({
     appearance: !!(validateScreenshotHotkey() || validateSidebarCompactHotkey() || validateRoomNumberMask()),
-    terminal: !!(validateTypingHoldSeconds() || validateResponseCloseIdleSeconds()),
+    terminal: !!(validateTypingHoldSeconds() || validateResponseCloseIdleSeconds() ||
+      fifo.validationError()),
     agents: !!(validateCoordinatorIdle() || validateRoomIdleConfirmationSeconds()),
     network: !!validateApiServerSettings(),
     system: false,
@@ -2234,6 +2234,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     validateCoordinatorIdle() ??
     validateTypingHoldSeconds() ??
     validateResponseCloseIdleSeconds() ??
+    fifo.validationError() ??
     validateRoomIdleConfirmationSeconds() ??
     validateContextHistoryRetention() ??
     validateContextHistorySessionWindows() ??
@@ -2273,9 +2274,8 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     seedBeforeSave: AppSettings | null,
     wasApiServerRunning: boolean,
   ) => {
-    const nextModalSeed = cloneSettings(nextSettings);
     setSettings("data", cloneSettings(nextSettings));
-    setModalSeed(nextModalSeed);
+    setModalSeed(cloneSettings(nextSettings));
     adoptBackendAgentOrder(nextSettings.agents);
     setTerminalSnapshotsOpeningValue(nextSettings.terminalSnapshotsEnabled);
     setDraftDirty(false);
@@ -2303,8 +2303,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     }
     const terminalSnapshotsEnabled = settings.data.terminalSnapshotsEnabled;
     const terminalSnapshotsExpected = terminalSnapshotsOpeningValue();
-    const terminalSnapshotsChanged =
-      terminalSnapshotsEnabled !== terminalSnapshotsExpected;
+    const terminalSnapshotsChanged = terminalSnapshotsEnabled !== terminalSnapshotsExpected;
     setSaveError("");
     setSaving(true);
     try {
@@ -2832,7 +2831,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                 </div>
               </Show>
             </div>
-
+            <SessionFifoSettings draft={fifo} disabled={saving() || apiServerBusy()} />
             <div class="settings-section">
               <div class="settings-section-title">Terminal snapshots</div>
               <label data-ac-setting="terminalSnapshotsEnabled" class="settings-checkbox-field">
