@@ -496,6 +496,29 @@ fn validate_and_repair_rejects_invalid_screenshot_hotkey() {
 
     s.screenshot_capture_hotkey = "Ctrl+Q".to_string();
     assert!(super::super::validate_and_repair_settings(&mut s).is_ok());
+
+    let mut settings = AppSettings::default();
+    let idle = settings.response_close_idle_seconds;
+    settings.screenshot_capture_hotkey.clear();
+    settings.sidebar_compact_hotkey.clear();
+    settings.response_close_idle_seconds = 0;
+    assert_eq!(
+        super::super::validate_and_repair_settings(&mut settings).unwrap_err(),
+        "responseCloseIdleSeconds must be between 60 and 3600 seconds"
+    );
+    settings.response_close_idle_seconds = idle;
+    assert_eq!(
+        super::super::validate_and_repair_settings(&mut settings).unwrap_err(),
+        "Screenshot hotkey: hotkey must not be empty"
+    );
+    settings.screenshot_capture_hotkey = " Control + a ".to_string();
+    assert_eq!(
+        super::super::validate_and_repair_settings(&mut settings).unwrap_err(),
+        "Sidebar compact hotkey: expected exactly three '+' separated parts, e.g. Ctrl+Shift+E"
+    );
+    settings.sidebar_compact_hotkey = "Ctrl+Shift+E".to_string();
+    super::super::validate_and_repair_settings(&mut settings).unwrap();
+    assert_eq!(settings.screenshot_capture_hotkey, " Control + a ");
 }
 
 /// Cross-language parity contract (plan section "Cross-language
