@@ -69,7 +69,6 @@ pub(crate) use crate::session::create_contracts::OwnedReplacementCreateStep;
 pub(crate) use crate::session::create_contracts::PtyTargetCreateStep;
 #[cfg(test)]
 use agent_command::coding_agent_descriptor;
-pub(crate) use agent_command::executable_basename;
 #[cfg(test)]
 use agent_command::prepare_last_coding_agent_write;
 #[cfg(test)]

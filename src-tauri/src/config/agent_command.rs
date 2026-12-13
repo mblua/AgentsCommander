@@ -24,6 +24,7 @@ use crate::config::settings::{
     validate_expanded_codex_home_value, validate_user_env_key, AgentBackendConfig, AgentConfig,
     AppSettings,
 };
+pub(crate) use crate::path_utils::executable_basename;
 use crate::session::profile::CodingAgentKind;
 
 mod instructions;
@@ -348,14 +349,6 @@ fn stringify_agent_command_token(token: &str) -> String {
     out.extend(std::iter::repeat_n('\\', slash_count * 2));
     out.push('"');
     out
-}
-
-pub(crate) fn executable_basename(s: &str) -> String {
-    std::path::Path::new(s)
-        .file_stem()
-        .and_then(std::ffi::OsStr::to_str)
-        .unwrap_or(s)
-        .to_lowercase()
 }
 
 /// Lowercased final path component WITH its extension (unlike

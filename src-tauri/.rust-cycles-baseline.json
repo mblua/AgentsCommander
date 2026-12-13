@@ -8,7 +8,7 @@
   },
   "moduleCycles": [
     {
-      "id": "469e02162f43519e",
+      "id": "a99f8bf5556368e5",
       "members": [
         "agentscommander_lib::agent_update",
         "agentscommander_lib::agent_update::cancellation",
@@ -25,7 +25,6 @@
         "agentscommander_lib::api::message_store::rows",
         "agentscommander_lib::app_state",
         "agentscommander_lib::cli::terminal_snapshot",
-        "agentscommander_lib::co_managed",
         "agentscommander_lib::commands::ac_discovery",
         "agentscommander_lib::commands::ac_discovery::agent_discovery",
         "agentscommander_lib::commands::ac_discovery::branch_watcher",
@@ -49,37 +48,7 @@
         "agentscommander_lib::commands::entity_creation::team_update",
         "agentscommander_lib::commands::entity_creation::workgroup",
         "agentscommander_lib::commands::entity_creation::workgroup_delete",
-        "agentscommander_lib::commands::pty",
-        "agentscommander_lib::commands::pty::boundary",
-        "agentscommander_lib::commands::pty::typing_hold",
-        "agentscommander_lib::commands::pty::watcher_reach",
         "agentscommander_lib::commands::role_templates",
-        "agentscommander_lib::commands::session",
-        "agentscommander_lib::commands::session::agent_command",
-        "agentscommander_lib::commands::session::co_managed",
-        "agentscommander_lib::commands::session::create",
-        "agentscommander_lib::commands::session::create::admission",
-        "agentscommander_lib::commands::session::create::contracts",
-        "agentscommander_lib::commands::session::create::core",
-        "agentscommander_lib::commands::session::create::core::creation",
-        "agentscommander_lib::commands::session::create::launch",
-        "agentscommander_lib::commands::session::create::publication",
-        "agentscommander_lib::commands::session::destroy",
-        "agentscommander_lib::commands::session::destroy::response_close",
-        "agentscommander_lib::commands::session::lifecycle",
-        "agentscommander_lib::commands::session::preflight",
-        "agentscommander_lib::commands::session::preflight::test_run",
-        "agentscommander_lib::commands::session::restart",
-        "agentscommander_lib::commands::session::restart::context",
-        "agentscommander_lib::commands::session::restart::execution",
-        "agentscommander_lib::commands::session::restart::settlement",
-        "agentscommander_lib::commands::session::restart_resume",
-        "agentscommander_lib::commands::session::resume_args",
-        "agentscommander_lib::commands::session::resume_probe",
-        "agentscommander_lib::commands::session::root_agent",
-        "agentscommander_lib::commands::session::telegram",
-        "agentscommander_lib::commands::telegram",
-        "agentscommander_lib::commands::voice",
         "agentscommander_lib::commands::wg_delete_diagnostic",
         "agentscommander_lib::commands::wg_delete_diagnostic::cwd",
         "agentscommander_lib::commands::wg_delete_diagnostic::restart_manager",
@@ -204,9 +173,6 @@
         "agentscommander_lib::config::teams::replica",
         "agentscommander_lib::config::teams::routes",
         "agentscommander_lib::logging",
-        "agentscommander_lib::phone::mailbox::host",
-        "agentscommander_lib::phone::mailbox::pty_observation",
-        "agentscommander_lib::phone::mailbox::response_observation",
         "agentscommander_lib::phone::messaging",
         "agentscommander_lib::phone::terminal_snapshot",
         "agentscommander_lib::phone::terminal_snapshot::failure",
@@ -221,8 +187,6 @@
         "agentscommander_lib::pty::container_backend::start_request",
         "agentscommander_lib::pty::container_tokens",
         "agentscommander_lib::pty::git_watcher",
-        "agentscommander_lib::pty::inject",
-        "agentscommander_lib::pty::inject::host",
         "agentscommander_lib::pty::input_route",
         "agentscommander_lib::pty::local_backend",
         "agentscommander_lib::pty::local_backend::git_guard",
@@ -230,7 +194,6 @@
         "agentscommander_lib::pty::local_backend::liveness",
         "agentscommander_lib::pty::manager",
         "agentscommander_lib::pty::manager::route_proof",
-        "agentscommander_lib::pty::menu_guard",
         "agentscommander_lib::pty::remote_watcher",
         "agentscommander_lib::pty::remote_watcher::ci_parse",
         "agentscommander_lib::pty::remote_watcher::outcome",
@@ -247,14 +210,12 @@
         "agentscommander_lib::pty::watchers::evaluation",
         "agentscommander_lib::pty::watchers::history",
         "agentscommander_lib::pty::watchers::resolution",
-        "agentscommander_lib::reader_demand",
         "agentscommander_lib::screenshot",
         "agentscommander_lib::screenshot::native",
         "agentscommander_lib::screenshot::native::confirm",
         "agentscommander_lib::screenshot::native::overlay",
         "agentscommander_lib::screenshot::native::window_capture",
         "agentscommander_lib::screenshot::unsupported",
-        "agentscommander_lib::session::create_contracts",
         "agentscommander_lib::session::manager",
         "agentscommander_lib::session::manager::binding",
         "agentscommander_lib::session::manager::carrier",
@@ -271,10 +232,36 @@
         "agentscommander_lib::session::selection::shutdown_cleanup",
         "agentscommander_lib::session::selection::tickets",
         "agentscommander_lib::session::selection::transaction",
-        "agentscommander_lib::session::session",
+        "agentscommander_lib::session::session"
+      ]
+    },
+    {
+      "id": "28395f8566826e8f",
+      "members": [
+        "agentscommander_lib::commands::pty",
+        "agentscommander_lib::commands::pty::typing_hold"
+      ]
+    },
+    {
+      "id": "abdd1e44d1bac09d",
+      "members": [
+        "agentscommander_lib::commands::session",
+        "agentscommander_lib::commands::session::co_managed",
+        "agentscommander_lib::commands::session::destroy",
+        "agentscommander_lib::commands::session::destroy::response_close",
+        "agentscommander_lib::commands::session::restart",
+        "agentscommander_lib::commands::session::restart::execution",
+        "agentscommander_lib::commands::session::restart::settlement",
+        "agentscommander_lib::commands::session::root_agent",
+        "agentscommander_lib::commands::session::telegram",
+        "agentscommander_lib::commands::telegram"
+      ]
+    },
+    {
+      "id": "ce594feeedc3a4e9",
+      "members": [
         "agentscommander_lib::telegram::bridge",
-        "agentscommander_lib::telegram::bridge::poll",
-        "agentscommander_lib::telegram::manager"
+        "agentscommander_lib::telegram::bridge::poll"
       ]
     }
   ],
