@@ -12,8 +12,9 @@ use crate::pty::agent_quota::{
     AgentQuotaPayload, AgentQuotaSource, QuotaEventSink, QuotaRowsSource, QuotaSourceProvider,
 };
 use crate::pty::context_scrape::{
-    ContextEventSink, ContextPatternSource, ContextPersistSink, ContextSample, ContextSampleSink,
-    ContextSessionLiveness, ContextUsagePayload, ScreenRowsRead, ScreenRowsSource,
+    pattern, ContextEventSink, ContextPatternSource, ContextPersistSink, ContextSample,
+    ContextSampleSink, ContextSessionLiveness, ContextUsagePayload, ScreenRowsRead,
+    ScreenRowsSource,
 };
 use crate::pty::idle_detector::IdleDetector;
 use crate::pty::manager::PtyManager;
@@ -81,6 +82,14 @@ pub(crate) struct ScraperPatterns {
     pub(crate) settings: SettingsState,
 }
 
+fn is_claude_command(command: &str) -> bool {
+    use crate::session::profile::CodingAgentKind;
+    match crate::config::agent_command::normalize_legacy_agent_command(command) {
+        Ok(n) => CodingAgentKind::detect(&n.shell, &n.shell_args) == Some(CodingAgentKind::Claude),
+        Err(_) => false,
+    }
+}
+
 impl ContextPatternSource for ScraperPatterns {
     fn patterns(&self) -> futures::future::BoxFuture<'_, Option<HashMap<String, String>>> {
         Box::pin(async move {
@@ -103,13 +112,13 @@ impl ContextPatternSource for ScraperPatterns {
                         // become a pattern that matches everything - it would only warn on every
                         // change while a user is still typing.
                         //
-                        // Note what is trimmed and what is not: the emptiness TEST looks at a
-                        // trimmed view, the VALUE handed over is the user's string, byte for
-                        // byte. The pattern is the only defence this feature has - the engine
-                        // ships no anchoring rules of its own - so editing it can only weaken
-                        // it. Trimming would eat the leading spaces of `  Context ...`, which
-                        // ARE the column-2 anchor, and the reading would fail open.
-                        (!regex.trim().is_empty()).then(|| (agent.id.clone(), regex.to_string()))
+                        // Trim only the blank check. Preserve anchors and custom spacing
+                        // except for the exact legacy Claude suggestion.
+                        (!regex.trim().is_empty()).then(|| {
+                            let source =
+                                pattern::effective_source(regex, is_claude_command(&agent.command));
+                            (agent.id.clone(), source.to_string())
+                        })
                     })
                     .collect(),
             )
