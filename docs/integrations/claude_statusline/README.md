@@ -24,7 +24,7 @@ This matches [the RTK settings mirror](../rtk/claude/settings.local.json). For a
 Ignoring ANSI colors, a populated status line looks like:
 
 ```text
-project (main) [Claude · high] ctx 10% | 5h 3% | 7d 28%
+Opus 5.5 · high | ctx 12% | 5h -- | 7d 90% ↻Mon 12:00
 ```
 
 The `7d N%` segment reports **used** quota from `rate_limits.seven_day.used_percentage`. Its format lets AC find the Claude subscription's remaining seven-day quota: AC's default Claude pattern, `CLAUDE_WEEKLY_QUOTA_REGEX`, captures the used percentage, and the quota display computes `100 - used`. Thus `7d 28%` means 72% remaining.
@@ -39,8 +39,10 @@ The conversion is in [agent-quota.ts](../../../src/sidebar/components/agent-quot
 
 ## Dependencies and behavior
 
-The `statusline.sh` script requires Bash and Node, already used by the hooks; it does not require jq. Git is optional: a missing Git executable, non-repository workspace or detached HEAD omits the branch. Git lookup has a two-second timeout and uses the supplied workspace, never the invocation directory.
+Run the script with Bash (Git Bash on Windows) and Node on PATH. It reads JSON from stdin and needs no Git, jq or external date command.
 
-The script reads JSON from stdin and shows the workspace directory name, branch, model, optional effort, context usage, and present five-hour and seven-day limits. It preserves ANSI colors, floors percentages without clamping, strips carriage returns and emits one newline. A trailing workspace slash deliberately gives an empty directory name. Empty-string and zero effort remain visible; absent, null or false effort and limit sections are omitted. Absent, null or false percentages display 0%.
+The row shows the model, optional effort and all three usage values. Percentages round down. Missing, null or false percentages display `--`. A measured zero displays `0%`. Reset times use the local clock in 24-hour format, with a weekday for the weekly limit.
 
-Incomplete objects such as `{}` now fall back to empty directory/model and `ctx 0%`. Empty limit objects display 0%, as before; numeric zero and empty-string limit sections now also display 0%, whereas the old jq implementation errored on those section types. Malformed or empty JSON and incompatible field types produce empty stdout, one diagnostic line on stderr and a nonzero exit.
+With `{}` the script prints ` | ctx -- | 5h -- | 7d --`. Malformed JSON or invalid percentages produce empty stdout, one diagnostic on stderr and a nonzero exit.
+
+Upgrade AC before installing this template so the context badge recognizes the new row. AC uses your saved context pattern. Exception: a Claude agent whose saved value is exactly the pre-#5932 suggested pattern is read with the current one. The saved text is unchanged. Any edit is used as written.
