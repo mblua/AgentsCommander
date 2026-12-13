@@ -35,6 +35,8 @@ const limit = (x, label) => {
 };
 try {
   const input = object(JSON.parse(readFileSync(0, "utf8")), "input");
+  const workspace = object(input.workspace, "workspace");
+  text(workspace.current_dir, "workspace.current_dir");
   const model = text(object(input.model, "model").display_name, "model.display_name");
   const effort = object(input.effort, "effort").level;
   if (present(effort) && typeof effort !== "string" && typeof effort !== "number") {

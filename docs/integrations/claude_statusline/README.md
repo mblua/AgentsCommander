@@ -35,7 +35,8 @@ The pattern in [profile-utils.ts](../../../src/shared/profile-utils.ts) is:
 (?:^|[ |])7d (\d{1,3})%
 ```
 
-The conversion is in [agent-quota.ts](../../../src/sidebar/components/agent-quota.ts). If Claude omits the seven-day limit, the script omits the segment; it does not invent a quota reading.
+The conversion is in [agent-quota.ts](../../../src/sidebar/components/agent-quota.ts).
+If Claude omits the seven-day limit, the script shows `7d --` and AC records no weekly quota reading.
 
 ## Dependencies and behavior
 
