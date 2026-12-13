@@ -28,7 +28,7 @@ use crate::pty::backend::SessionBackendKind;
 use crate::pty::manager::PtyManager;
 use crate::session::session::Session;
 use crate::session::session::SessionCommunicationKind;
-use crate::HashMap;
+use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;

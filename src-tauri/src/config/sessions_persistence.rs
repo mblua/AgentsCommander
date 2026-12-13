@@ -61,8 +61,9 @@ pub(crate) use persist::{
 };
 pub(crate) use project_scope::{
     default_creation_gate_enforcement, enforce_creation_gate, is_under_normalized_archived_roots,
-    normalize_project_roots, raw_project_path_containing, session_retention_project_paths,
-    working_directory_under_any_project_path, CreationGateEnforcement,
+    normalize_project_roots, raw_project_path_containing, retain_unarchived_session_dirs,
+    session_retention_project_paths, working_directory_under_any_project_path,
+    CreationGateEnforcement,
 };
 #[cfg(test)]
 pub(crate) use project_scope::{normalize_call_count, reset_normalize_call_count};
