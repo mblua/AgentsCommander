@@ -334,6 +334,21 @@ pub(crate) trait PtyBackend: Any + Send + Sync {
     /// backends with no local child (container transport).
     fn publish_stop_witness(&self, _id: Uuid, _source: &str) {}
 
+    #[cfg_attr(
+        not(all(test, target_os = "linux")),
+        expect(
+            dead_code,
+            reason = "#5912 P01: the first production reader lands in the next phase"
+        )
+    )]
+    fn detached_work(
+        &self,
+        _id: Uuid,
+        _query: Option<&crate::pty::response_close::WorkQuery>,
+    ) -> Option<crate::pty::response_close::DetachedWork> {
+        None
+    }
+
     /// Terminal-output attach and detach are deliberately defaulted so all existing test-only
     /// backends remain source-compatible. Only the two production adapters forward to their
     /// fanouts.

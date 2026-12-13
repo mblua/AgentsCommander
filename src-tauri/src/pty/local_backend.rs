@@ -786,6 +786,15 @@ impl PtyBackend for LocalProcessBackend {
         Ok(exit)
     }
 
+    #[cfg(target_os = "linux")]
+    fn detached_work(
+        &self,
+        id: Uuid,
+        query: Option<&crate::pty::response_close::WorkQuery>,
+    ) -> Option<crate::pty::response_close::DetachedWork> {
+        liveness::detached_work_in(&self.ptys, id, query)
+    }
+
     /// Record who asked for the stop and what the child looked like BEFORE any
     /// process is touched. The resource monitor kills a process tree without going through
     /// the PTY layer, so a caller that is about to do that publishes the witness here

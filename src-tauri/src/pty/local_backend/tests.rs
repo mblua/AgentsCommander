@@ -7,6 +7,9 @@ mod cancel;
 mod conpty;
 mod context_gate;
 mod context_liveness;
+/// Linux descendant classification through the real backend.
+#[cfg(target_os = "linux")]
+mod detached_work;
 mod probe_containment;
 mod resize_dedup;
 mod startup_gate;

@@ -15,6 +15,48 @@ mod routes;
 
 const DIAG_TARGET: &str = "agentscommander_lib::response_close_diag";
 
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "Linux proc evidence")
+)]
+#[derive(Clone)]
+pub(crate) struct WorkQuery {
+    pub(crate) token: Uuid,
+    pub(crate) to: String,
+    pub(crate) scope: Option<ServiceScope>,
+}
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "Linux proc evidence")
+)]
+#[derive(Clone)]
+pub(crate) struct ServiceScope {
+    pub(crate) project: String,
+    pub(crate) team: String,
+    pub(crate) agent: String,
+    pub(crate) coding_agent: String,
+}
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "Linux proc evidence")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Blocker {
+    pub(crate) pid: u32,
+    pub(crate) start: u64,
+    pub(crate) label: &'static str,
+}
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "Linux proc evidence")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DetachedWork {
+    Clear,
+    Busy { count: usize, first: Blocker },
+    Unknown { reason: &'static str },
+}
+
 // Runtime-only authority. No persisted lease, filesystem, settings or transport callouts.
 #[derive(Clone, Default)]
 pub(crate) struct ResponseCloseState {
