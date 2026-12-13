@@ -142,9 +142,9 @@ pub(crate) use field::{
 pub use field::{
     resolve_auto_self_clear, ConfigSeedConfig, MainSidebarSide, MainWindowDisplayState,
     ProjectSkillSeeding, QuotaSourceConfig, QuotaSourceEntry, ResourceWatchdogAction,
-    TelegramNetworkPollErrorLogging, TelegramPollFailureLogLevel, TelegramPollRecoveryLogLevel,
-    WatcherConfig, WatcherDedupe, WatcherEntry, WatcherMode, WindowGeometry,
-    DEFAULT_TYPING_HOLD_SECONDS, TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
+    SessionFifoSettings, TelegramNetworkPollErrorLogging, TelegramPollFailureLogLevel,
+    TelegramPollRecoveryLogLevel, WatcherConfig, WatcherDedupe, WatcherEntry, WatcherMode,
+    WindowGeometry, DEFAULT_TYPING_HOLD_SECONDS, TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
 };
 #[cfg(test)]
 pub(crate) use instance::settings_fixture_path;
@@ -905,6 +905,8 @@ pub struct AppSettings {
     /// Continuous safe idle required after an eligible response, in seconds.
     #[serde(default = "default_response_close_idle_seconds")]
     pub response_close_idle_seconds: u32,
+    #[serde(default)]
+    pub session_fifo: SessionFifoSettings,
     /// Continuous room inactivity required before confirmation, in seconds.
     #[serde(default = "default_room_idle_confirmation_seconds")]
     pub room_idle_confirmation_seconds: u32,

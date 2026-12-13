@@ -393,6 +393,15 @@ fn a_no_overlay_save_writes_the_control_captured_on_the_pinned_base() {
         "profileLabelsByBaseHash".into(),
         Value::Object(labels_by_hash),
     );
+    object.insert(
+        "sessionFifo".into(),
+        json!({
+            "message": {"queueTimeoutSeconds": 0, "inactivityRequiredTime": 0},
+            "handoff": {"queueTimeoutSeconds": 0, "inactivityRequiredTime": 30},
+            "close": {"queueTimeoutSeconds": 0, "inactivityRequiredTime": 0},
+            "purge": {"queueTimeoutSeconds": 0, "inactivityRequiredTime": 0},
+        }),
+    );
     let sorted: BTreeMap<String, Value> =
         object.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
     let expected = serde_json::to_string_pretty(&sorted).unwrap();
