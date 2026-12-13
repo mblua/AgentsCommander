@@ -8,7 +8,7 @@
   },
   "moduleCycles": [
     {
-      "id": "021763f6de1a5777",
+      "id": "469e02162f43519e",
       "members": [
         "agentscommander_lib::agent_update",
         "agentscommander_lib::agent_update::cancellation",
@@ -204,15 +204,9 @@
         "agentscommander_lib::config::teams::replica",
         "agentscommander_lib::config::teams::routes",
         "agentscommander_lib::logging",
-        "agentscommander_lib::phone::mailbox",
-        "agentscommander_lib::phone::mailbox::handoff",
         "agentscommander_lib::phone::mailbox::host",
-        "agentscommander_lib::phone::mailbox::notice",
-        "agentscommander_lib::phone::mailbox::poller",
-        "agentscommander_lib::phone::mailbox::pty_claim",
         "agentscommander_lib::phone::mailbox::pty_observation",
         "agentscommander_lib::phone::mailbox::response_observation",
-        "agentscommander_lib::phone::mailbox::settle",
         "agentscommander_lib::phone::messaging",
         "agentscommander_lib::phone::terminal_snapshot",
         "agentscommander_lib::phone::terminal_snapshot::failure",
