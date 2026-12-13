@@ -34,6 +34,7 @@ pub(crate) mod question_board;
 pub(crate) mod repos;
 pub mod resource_monitor;
 pub mod screenshot;
+pub(crate) mod screenshot_hotkey;
 pub mod session;
 pub mod shutdown;
 pub(crate) mod spec_board;
