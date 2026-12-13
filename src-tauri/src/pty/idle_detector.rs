@@ -677,8 +677,7 @@ impl IdleDetector {
             .insert(session_id);
     }
 
-    /// Time since last silence-reset for a session, or None if untracked.
-    /// Read by the auto-close evaluator.
+    /// Auto-close silence age, or None if untracked.
     pub fn silence_age(&self, session_id: Uuid) -> Option<Duration> {
         let now = Instant::now();
         lock(&self.silence)
@@ -697,19 +696,29 @@ impl IdleDetector {
             .is_some_and(|&stamp| stamp > t)
     }
 
-    /// Sample readiness for `ids` under a SINGLE critical section.
-    ///
-    /// A PTY reader thread must take `activity` then `idle_set` to record activity
-    /// (`record_activity_with_bytes`), so holding both here yields a view no reader
-    /// thread can interleave. That is the strongest consistency available for the
-    /// purge busy-gate.
-    ///
-    /// LOCK ORDER. `tuning` and `resize_grace` are cloned and released before `activity`,
-    /// as the watcher does; `silence` is only ever taken alone, so appending it cannot deadlock.
-    ///
-    /// Reading `resize_grace` before `activity` can only MISS a resize newer than
-    /// the `activity` value we read. Such a resize begins its freeze after that
-    /// value was written, so it cannot have corrupted it. The skew is safe.
+    /// FIFO cannot wait on detector locks at the start boundary. None means contention.
+    pub(crate) fn try_fifo_sample(&self, id: Uuid) -> Option<PurgeReadiness> {
+        let tuning = self.tuning.try_lock().ok()?;
+        let resizes = self.resize_grace.try_lock().ok()?;
+        let activity = self.activity.try_lock().ok()?;
+        let idle = self.idle_set.try_lock().ok()?;
+        let now = Instant::now();
+        let t = tuning.get(&id).copied().unwrap_or(IdleTuning::DEFAULT);
+        Some(PurgeReadiness {
+            session_id: id,
+            activity_age: activity
+                .timestamps
+                .get(&id)
+                .and_then(|&x| now.checked_duration_since(x)),
+            watcher_idle: idle.contains(&id),
+            last_resize_age: resizes.get(&id).map(|&x| now.saturating_duration_since(x)),
+            resize_grace: t.resize_grace,
+            idle_threshold: t.idle_threshold,
+            silence_age: None,
+        })
+    }
+
+    /// Clone tuning and resize before taking activity → idle_set → silence in reader order.
     pub fn purge_readiness(&self, ids: &[Uuid]) -> Vec<PurgeReadiness> {
         // Phase 1: clone the small maps, each under its own lock, then release.
         let tuning = lock(&self.tuning).clone();

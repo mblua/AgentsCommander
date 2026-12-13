@@ -386,7 +386,7 @@ async fn readiness_restore_blocks_later_getters_and_absence_reaches_authority() 
 
 #[test]
 fn wake_delivery_getters_keep_required_and_optional_registration() {
-    let app = crate::test_support::test_builder()
+    let app = tauri::test::mock_builder()
         .manage(crate::MasterToken::new("master".to_string()))
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .expect("build test app");
@@ -417,7 +417,7 @@ fn wake_delivery_optional_getters_return_registered_state() {
         ),
     );
     let routes = Arc::new(Mutex::new(PtyManager::new_for_test(backend)));
-    let app = crate::test_support::test_builder()
+    let app = tauri::test::mock_builder()
         .manage(Arc::clone(&routes))
         .manage(Arc::clone(&readiness))
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
