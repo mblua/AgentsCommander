@@ -564,13 +564,8 @@ impl IdleDetector {
         self.record_activity_with_bytes(session_id, 0);
     }
 
-    /// Record PTY activity for a write that is NOT a delivered message.
-    /// Marks the session when this write FOUND it idle, and refreshes a mark that
-    /// already stands; both halves are load-bearing and phase 03's D1 says why.
-    /// "Found it idle" is "re-opened the busy period" everywhere except inside an
-    /// active `resize_grace`, where nothing is re-opened and the mark still stands.
-    /// Everything after the mark is `record_activity_with_bytes` unchanged, so
-    /// the idle dot, the silence clock and the resize grace are unaffected.
+    /// A non-delivery write marks idle sessions or refreshes existing marks, even during
+    /// resize grace. Normal activity processing still suppresses repaints.
     pub fn record_control_write_activity(&self, session_id: Uuid, byte_count: usize) {
         let reopened = lock(&self.idle_set).contains(&session_id);
         {
@@ -696,12 +691,24 @@ impl IdleDetector {
             .is_some_and(|&stamp| stamp > t)
     }
 
+    #[cfg(test)]
+    pub(crate) fn fifo_tick_for_test(&self, now: Instant) {
+        self.evaluate_tick(Some(now), false);
+    }
+
     /// FIFO cannot wait on detector locks at the start boundary. None means contention.
     pub(crate) fn try_fifo_sample(&self, id: Uuid) -> Option<PurgeReadiness> {
-        let tuning = self.tuning.try_lock().ok()?;
-        let resizes = self.resize_grace.try_lock().ok()?;
-        let activity = self.activity.try_lock().ok()?;
-        let idle = self.idle_set.try_lock().ok()?;
+        fn attempt<T>(mutex: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+            match mutex.try_lock() {
+                Ok(guard) => Some(guard),
+                Err(std::sync::TryLockError::Poisoned(e)) => Some(e.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => None,
+            }
+        }
+        let tuning = attempt(&self.tuning)?;
+        let resizes = attempt(&self.resize_grace)?;
+        let activity = attempt(&self.activity)?;
+        let idle = attempt(&self.idle_set)?;
         let now = Instant::now();
         let t = tuning.get(&id).copied().unwrap_or(IdleTuning::DEFAULT);
         Some(PurgeReadiness {
@@ -887,18 +894,10 @@ impl IdleDetector {
         })
     }
 
-    /// One watcher tick's commit, shared by `start` and the tests. `now` is taken AFTER the
-    /// locks unless a test injects it. Returns the heartbeat's working set when asked for one.
-    ///
-    /// Each session's timed verdict is exactly the timed-only rule (`> idle_threshold` since a
-    /// PRESENT `activity` stamp); its detector kind decides whether positive semantic
-    /// evidence vetoes the idle edge. A positive that finds the session idle re-opens it with
-    /// the existing `on_busy`, once. Both callbacks run under `activity -> idle_set`, which
-    /// is what orders them against observations and output.
+    /// Sample after locking unless tests inject time. Positive semantic evidence vetoes
+    /// timed idle and reopens idle sessions. Both callbacks run under activity → idle_set.
     fn evaluate_tick(&self, now: Option<Instant>, heartbeat: bool) -> Option<Vec<Uuid>> {
-        // Snapshot tuning (clone, lock released) so it is never held
-        // across the activity/idle_set critical section. Lock order:
-        // tuning → activity → idle_set (consistent everywhere).
+        // Release tuning before nesting activity → idle_set.
         let tuning = lock(&self.tuning).clone();
         let activity = lock(&self.activity);
         let mut idle_set = lock(&self.idle_set);

@@ -1,6 +1,7 @@
 //! One queue per live session. Only the owner of a slot can retire it.
 use std::collections::{HashMap, VecDeque};
 use std::future::{pending, Future};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -193,7 +194,15 @@ struct Window {
 }
 
 impl Window {
-    fn remaining(&mut self, required: Duration, observation: Sample) -> Duration {
+    fn remaining(
+        &mut self,
+        required: Duration,
+        observation: Sample,
+        interrupted: &AtomicBool,
+    ) -> Duration {
+        if interrupted.swap(false, Ordering::Relaxed) {
+            self.since = None;
+        }
         let now = Instant::now();
         match observation {
             Sample::Busy => self.since = None,
@@ -216,12 +225,13 @@ impl Window {
     async fn wait<P: Future<Output = Result<bool, Failure>>>(
         &mut self,
         required: Duration,
+        interrupted: &AtomicBool,
         probe: impl Fn() -> P,
         sample: impl Fn(bool) -> Sample,
     ) -> Result<(), Failure> {
         while !required.is_zero() {
             let mirror = probe().await?;
-            let remaining = self.remaining(required, sample(mirror));
+            let remaining = self.remaining(required, sample(mirror), interrupted);
             if remaining.is_zero() {
                 break;
             }
@@ -310,8 +320,13 @@ impl<I> Ticket<I> {
             }
         };
         // Keep a single probe alive across ticks, independent of slow permission or PTY reads.
+        // Both futures run in this task. Keep a negative mirror even across a slow prepare.
+        let interrupted = AtomicBool::new(false);
         let disappearance = async {
-            while probe().await.is_ok() {
+            while let Ok(mirror) = probe().await {
+                if !mirror {
+                    interrupted.store(true, Ordering::Relaxed);
+                }
                 sleep(TICK).await;
             }
         };
@@ -326,7 +341,7 @@ impl<I> Ticket<I> {
                 if retry {
                     sleep(TICK).await;
                 }
-                window.wait(idle, &probe, &sample).await?;
+                window.wait(idle, &interrupted, &probe, &sample).await?;
                 prepare().await
             };
             let value = tokio::select! {
@@ -342,7 +357,7 @@ impl<I> Ticket<I> {
                     return Ok(ready);
                 }
                 let current = if ready { sample(true) } else { Sample::Busy };
-                Ok(window.remaining(idle, current).is_zero())
+                Ok(window.remaining(idle, current, &interrupted).is_zero())
             })? {
                 return Ok((
                     Turn {
@@ -364,7 +379,12 @@ impl<I> Turn<I> {
         probe: impl Fn() -> P,
         sample: impl Fn(bool) -> Sample,
     ) -> Result<(), Failure> {
-        Window::default().wait(self.idle, probe, sample).await
+        if self.idle.is_zero() {
+            return probe().await.map(|_| ());
+        }
+        Window::default()
+            .wait(self.idle, &AtomicBool::new(false), probe, sample)
+            .await
     }
 }
 

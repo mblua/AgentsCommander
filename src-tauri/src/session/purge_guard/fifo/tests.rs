@@ -312,14 +312,19 @@ async fn session_fifo_turns_one_probe_while_blocked_and_cancel_interrupts_it() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn session_fifo_turns_resize_during_observe_restarts_both_windows() {
+async fn session_fifo_turns_resize_and_activity_during_observe_restart_both_windows() {
     use crate::phone::mailbox::MailboxPoller;
     use crate::pty::idle_detector::IdleDetector;
     use crate::session::profile::IdleTuning;
 
     let guard = PurgeGuard::default();
+    enum Change {
+        None,
+        Resize,
+        Activity,
+    }
     for fresh in [false, true] {
-        for resize in [false, true] {
+        for change in [Change::None, Change::Resize, Change::Activity] {
             let id = Uuid::nil();
             let detector = IdleDetector::new(|_| {}, |_| {});
             let mut tuning = IdleTuning::DEFAULT;
@@ -345,17 +350,36 @@ async fn session_fifo_turns_resize_during_observe_restarts_both_windows() {
                 }
                 Ok(true)
             };
-            let sample = |mirror| MailboxPoller::sample(&detector, id, mirror);
-            let change = async {
+            let observed = Cell::new(None);
+            let sample = |mirror| {
+                let current = MailboxPoller::sample(&detector, id, mirror);
+                if matches!(change, Change::Activity) && start.elapsed() == Duration::from_secs(10)
+                {
+                    let Sample::Idle(age, _) = current else {
+                        panic!("watcher should already be idle again");
+                    };
+                    assert!(age < start.elapsed());
+                    observed.set(Some(age));
+                }
+                current
+            };
+            let inject = async {
                 barrier.wait().await;
                 sleep(Duration::from_millis(300)).await;
                 assert_eq!(start.elapsed(), Duration::from_millis(9800));
-                if resize {
+                if matches!(change, Change::Resize) {
                     detector.record_resize(id);
                     // Advance the detector's independent std clock past grace before the next tick.
                     sleep(TICK).await;
                     let old = std::time::Instant::now() - Duration::from_secs(31);
                     detector.record_resize_at(id, Some(old));
+                } else if matches!(change, Change::Activity) {
+                    detector.record_activity(id);
+                    let later = std::time::Instant::now() + Duration::from_secs(31);
+                    detector.fifo_tick_for_test(later);
+                    // After the real t=10 sample, let the std clock catch up to paused Tokio.
+                    sleep(TICK).await;
+                    detector.set_pty_input_ready_for_test(id);
                 }
             };
             let wait = async {
@@ -369,8 +393,15 @@ async fn session_fifo_turns_resize_during_observe_restarts_both_windows() {
                 }
                 start.elapsed()
             };
-            let (elapsed, ()) = tokio::join!(wait, change);
-            assert_eq!(elapsed.as_millis(), if resize { 20500 } else { 10000 });
+            let (elapsed, ()) = tokio::join!(wait, inject);
+            match change {
+                Change::None => assert_eq!(elapsed.as_millis(), 10000),
+                Change::Resize => assert_eq!(elapsed.as_millis(), 20500),
+                Change::Activity => {
+                    let due = Duration::from_secs(20) - observed.get().unwrap();
+                    assert!(elapsed >= due && elapsed <= due + Duration::from_millis(1));
+                }
+            }
         }
     }
 }
@@ -430,4 +461,94 @@ async fn session_fifo_turns_fresh_idle_tracks_activity_across_contended_tick() {
     };
     turn.fresh_idle(|| ready(Ok(true)), sample).await.unwrap();
     assert_eq!(start.elapsed(), Duration::from_millis(19800));
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_turns_false_mirror_during_prepare_invalidates_window() {
+    let guard = PurgeGuard::default();
+    let start = Instant::now();
+    let barrier = Barrier::new(2);
+    let attempts = Cell::new(0);
+    let negatives = Cell::new(0);
+    let probe = || {
+        let busy = matches!(start.elapsed().as_millis(), 10500 | 11000);
+        if busy {
+            negatives.set(negatives.get() + 1);
+        }
+        ready(Ok(!busy))
+    };
+    let prepare = || async {
+        if attempts.replace(attempts.get() + 1) == 0 {
+            barrier.wait().await;
+            barrier.wait().await;
+        }
+        Ok(())
+    };
+    let release = async {
+        barrier.wait().await;
+        assert_eq!(start.elapsed().as_secs(), 10);
+        sleep(Duration::from_secs(2)).await;
+        barrier.wait().await;
+    };
+    let wait = ticket(&guard, 1, 0, 10).start(
+        probe,
+        |_| Sample::Idle(Duration::MAX, None),
+        prepare,
+        |_, _| Ok(true),
+        pending(),
+    );
+    let (result, ()) = tokio::join!(wait, release);
+    assert!(result.is_ok());
+    assert_eq!(negatives.get(), 2);
+    assert_eq!(attempts.get(), 2);
+    assert_eq!(start.elapsed(), Duration::from_secs(22));
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_turns_zero_fresh_idle_still_checks_identity() {
+    let guard = PurgeGuard::default();
+    let turn = run(ticket(&guard, 1, 0, 0)).await.unwrap();
+    let start = Instant::now();
+    let valid = turn
+        .fresh_idle(|| ready(Ok(false)), |_| unreachable!())
+        .await;
+    assert_eq!(valid, Ok(()));
+    let gone = turn
+        .fresh_idle(|| ready(Err(Failure::Gone)), |_| unreachable!())
+        .await;
+    assert_eq!(gone, Err(Failure::Gone));
+    assert_eq!(start.elapsed(), Duration::ZERO);
+}
+
+#[test]
+fn session_fifo_turns_poisoned_detector_recovers_after_contention() {
+    use crate::phone::mailbox::MailboxPoller;
+    use crate::pty::idle_detector::IdleDetector;
+    use std::sync::Barrier;
+
+    let id = Uuid::nil();
+    let barrier = Arc::new(Barrier::new(2));
+    let callback = barrier.clone();
+    let detector = IdleDetector::new(
+        move |_| {
+            callback.wait();
+            callback.wait();
+            panic!("idle callback failed");
+        },
+        |_| {},
+    );
+    detector.record_activity(id);
+    let watcher = detector.clone();
+    let worker = std::thread::spawn(move || {
+        watcher.fifo_tick_for_test(std::time::Instant::now() + Duration::from_secs(31));
+    });
+    barrier.wait();
+    let held = MailboxPoller::sample(&detector, id, true);
+    barrier.wait();
+    assert!(worker.join().is_err());
+    assert!(matches!(held, Sample::Contended));
+    assert!(matches!(
+        MailboxPoller::sample(&detector, id, true),
+        Sample::Idle(_, None)
+    ));
 }
