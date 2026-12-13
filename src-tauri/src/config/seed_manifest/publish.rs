@@ -59,6 +59,27 @@ pub(crate) fn open_or_create_lock_file(
     }
 }
 
+/// Test seam (#5914): per lock path, how many `acquire_kernel_lock` calls found the gate held.
+#[cfg(test)]
+static GATE_WAITERS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, usize>>,
+> = std::sync::LazyLock::new(Default::default);
+
+#[cfg(test)]
+impl super::ProjectSeedManifestGuard {
+    /// Test seam (#5914): calls that found a gate under `project_root` held (keys are canonical
+    /// lock paths, so pass a canonical root).
+    pub(crate) fn gate_waiters_under(project_root: &Path) -> usize {
+        GATE_WAITERS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .filter(|(path, _)| path.starts_with(project_root))
+            .map(|(_, count)| *count)
+            .sum()
+    }
+}
+
 pub(crate) fn acquire_kernel_lock(
     file: &File,
     path: &Path,
@@ -70,6 +91,14 @@ pub(crate) fn acquire_kernel_lock(
         match file.try_lock() {
             Ok(()) => return Ok(()),
             Err(ManifestLockError::WouldBlock) => {
+                #[cfg(test)]
+                if !saw_contention {
+                    *GATE_WAITERS
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .entry(path.to_path_buf())
+                        .or_default() += 1;
+                }
                 saw_contention = true;
             }
             Err(ManifestLockError::Error(source)) => {

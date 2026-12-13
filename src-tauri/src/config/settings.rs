@@ -114,7 +114,6 @@ use agent::{
     write_identity_rows, RegisteredProfileDocument, RegisteredProfileProblemKind, StartupAgentRows,
     AGENTS_INSTANCE_KEYS, CONFIGURATION_COMMAND_PAIRS,
 };
-pub(crate) use field::default_room_number_mask;
 use field::{
     default_agent_group_kill_private_bytes, default_agent_group_warn_private_bytes,
     default_agent_process_kill_private_bytes, default_api_bind, default_api_port,
@@ -137,12 +136,15 @@ use field::{
     RESPONSE_CLOSE_IDLE_SECONDS_MIN, ROOM_IDLE_CONFIRMATION_SECONDS_MAX,
     ROOM_IDLE_CONFIRMATION_SECONDS_MIN,
 };
+pub(crate) use field::{
+    default_room_number_mask, REMOTE_AGENT_HELP_URL, REMOTE_BLOCKING_MENUS_URL,
+};
 pub use field::{
     resolve_auto_self_clear, ConfigSeedConfig, MainSidebarSide, MainWindowDisplayState,
-    QuotaSourceConfig, QuotaSourceEntry, ResourceWatchdogAction, TelegramNetworkPollErrorLogging,
-    TelegramPollFailureLogLevel, TelegramPollRecoveryLogLevel, WatcherConfig, WatcherDedupe,
-    WatcherEntry, WatcherMode, WindowGeometry, DEFAULT_TYPING_HOLD_SECONDS,
-    TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
+    ProjectSkillSeeding, QuotaSourceConfig, QuotaSourceEntry, ResourceWatchdogAction,
+    TelegramNetworkPollErrorLogging, TelegramPollFailureLogLevel, TelegramPollRecoveryLogLevel,
+    WatcherConfig, WatcherDedupe, WatcherEntry, WatcherMode, WindowGeometry,
+    DEFAULT_TYPING_HOLD_SECONDS, TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
 };
 #[cfg(test)]
 pub(crate) use instance::settings_fixture_path;
@@ -154,20 +156,17 @@ pub(crate) use instance::{
     instance_settings_display_path, instance_settings_target, persisted_instance_token_matches,
     SettingsFileTarget, SettingsProjectCheckpoint, SettingsProjectTransaction,
 };
-#[cfg(test)]
-pub(crate) use load::load_settings_from_path;
 pub(crate) use load::parse_api_server_socket_addr;
 #[cfg(test)]
 use load::{
     actionable_profile_legacy_work, apply_issue_248_migration, capture_project_settings,
     capture_project_settings_with_startup, default_settings_with_overlay,
-    default_settings_with_overlay_captured, load_settings_for_cli_from_path,
-    load_settings_for_cli_strict_from_path, load_settings_from_path_with_blocking_menus_publish,
-    parse_settings_json, parse_settings_json_with_projection_labeled,
-    read_activity_log_enabled_from_path, read_ipc_blackbox_enabled_from_path,
-    read_log_level_from_path, read_settings_for_startup, settings_backup_path,
-    startup_profile_legacy_work, PROJECT_SOURCE_CAPTURE_HOOK, SETTINGS_BACKUP_KEEP,
-    SETTINGS_PRESERVE_LOCK_HOOK,
+    default_settings_with_overlay_captured, load_settings_for_cli_strict_from_path,
+    load_settings_from_path_with_blocking_menus_publish, parse_settings_json,
+    parse_settings_json_with_projection_labeled, read_activity_log_enabled_from_path,
+    read_ipc_blackbox_enabled_from_path, read_log_level_from_path, read_settings_for_startup,
+    settings_backup_path, startup_profile_legacy_work, PROJECT_SOURCE_CAPTURE_HOOK,
+    SETTINGS_BACKUP_KEEP, SETTINGS_PRESERVE_LOCK_HOOK,
 };
 use load::{
     compose_settings_parts, legacy_profiles_shape_present, replace_project_projection,
@@ -183,6 +182,8 @@ pub use load::{
     validate_sidebar_compact_hotkey, validate_typing_hold_settings, CONFIG_SEED_OS_TOKENS,
     ROOM_NUMBER_MASK_MAX_WIDTH,
 };
+#[cfg(test)]
+pub(crate) use load::{load_settings_for_cli_from_path, load_settings_from_path};
 pub(crate) use owner::CapturedSource;
 #[cfg(test)]
 use owner::OWNER_CAPTURE_PANIC;
@@ -462,6 +463,9 @@ pub struct AppSettings {
     /// Raise terminal window when sidebar is clicked
     #[serde(default = "default_true")]
     pub raise_terminal_on_click: bool,
+    /// #5914 Per-skill switch for seeding default project skills; missing means all on.
+    #[serde(default)]
+    pub project_skill_seeding: ProjectSkillSeeding,
     /// #714 Native global hotkey for screenshot capture, e.g. "Ctrl+Q".
     #[serde(default = "default_screenshot_capture_hotkey")]
     pub screenshot_capture_hotkey: String,
@@ -967,22 +971,6 @@ fn default_jev_margin() -> f32 {
 fn default_selected_row_rail_color() -> String {
     "#FFFFFF".to_string()
 }
-
-/// #1925 (D2) - the published file: one pinned value built with concat! of literals,
-/// source ref `main` and a
-/// `v1` segment that must equal `BLOCKING_MENUS_SCHEMA_VERSION`; a test pins both.
-pub(crate) const REMOTE_BLOCKING_MENUS_URL: &str = concat!(
-    "https://raw.githubusercontent.com/mblua/AgentsCommander/main/",
-    "remote-resources/blocking-menus/v1/settings-blocking-menus.json",
-);
-
-/// #2133 - the published file: one pinned value built with concat! of literals whose ref must equal
-/// `REMOTE_AGENT_HELP_SOURCE_REF` (P6's) and whose `v1` segment must equal
-/// `AGENT_HELP_SCHEMA_VERSION`; T1 pins both.
-pub(crate) const REMOTE_AGENT_HELP_URL: &str = concat!(
-    "https://raw.githubusercontent.com/mblua/AgentsCommander/main/",
-    "remote-resources/agent-help/v1/agent-help.json",
-);
 
 impl From<&AppSettings> for ResourceLimits {
     fn from(value: &AppSettings) -> Self {

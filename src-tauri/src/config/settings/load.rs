@@ -600,6 +600,15 @@ pub(crate) fn unavailable_project_settings(
     settings.archived_project_paths.clear();
     settings.project_path_state = Arc::new(ProjectPathPersistenceState::default());
     settings.project_paths_persistence_error = Some(error);
+    settings.project_skill_seeding.mark_unreadable();
+    settings
+}
+
+/// #5914 Defaults for a loader that cannot determine the settings path. Same values as
+/// `AppSettings::default()`; only the saved skill switch is marked unknown.
+pub(crate) fn unknown_path_defaults() -> AppSettings {
+    let mut settings = AppSettings::default();
+    settings.project_skill_seeding.mark_unreadable();
     settings
 }
 
@@ -621,7 +630,7 @@ pub fn load_settings() -> AppSettings {
         Some(p) => p,
         None => {
             log::warn!("Could not determine home directory, using defaults");
-            return AppSettings::default();
+            return unknown_path_defaults();
         }
     };
 

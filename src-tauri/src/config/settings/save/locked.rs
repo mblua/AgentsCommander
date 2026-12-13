@@ -106,6 +106,12 @@ pub(crate) fn save_settings_value_locked_with_startup(
         terminal_snapshot_gate_mode,
         main_window_placement_mode,
     )?;
+    // #5914 D7a: keep base-file skill flags except those named in accepted `saveChanges`.
+    let skill_seeding = settings.project_skill_seeding.value_for_save(
+        disk.as_ref()
+            .and_then(|disk| disk.get("projectSkillSeeding")),
+    );
+    out.insert("projectSkillSeeding".into(), skill_seeding);
 
     // The effective view the caller must adopt for overlay-owned paths. `out`
     // is not a usable source: in Reconcile mode it was seeded from the disk object,

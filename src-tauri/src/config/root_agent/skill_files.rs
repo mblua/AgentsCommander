@@ -103,6 +103,13 @@ pub(crate) fn ensure_default_skill_file(
     validate_root_agent_root_path(root_dir)?;
     validate_root_agent_skills_root(skills_root)?;
     validate_default_skill_directory(parent)?;
+    // Test seam (#5914): the create-only publication point, keyed by the destination `SKILL.md`,
+    // like the repair path's call below.
+    #[cfg(test)]
+    if let Err(e) = super::run_pre_publish_hook(path) {
+        cleanup_temp_role(&temp_path);
+        return Err(e);
+    }
     let published = match publish_missing_default_skill_file(&temp_path, path) {
         Ok(published) => published,
         Err(e) => {

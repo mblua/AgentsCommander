@@ -763,3 +763,30 @@ pub(crate) fn record_catalog_publication(
     let outcome = guard.publication_permit().record_file(activation, row);
     log::debug!("[coding-agents] seed-manifest catalog publication outcome={outcome:?}");
 }
+
+/// #5914 Boot backfill of default project skills over the registered (non-archived) projects of
+/// `settings`, following its saved per-skill switch. Root rules match catalog boot seeding
+/// (absolute, existing root). Fail-soft and log-only; an unknown saved switch skips every project.
+pub(crate) fn backfill_default_project_skills(settings: &crate::config::settings::AppSettings) {
+    let roots = super::registered_project_roots(settings);
+    let Some(seeding) = settings.project_skill_seeding.saved() else {
+        if !roots.is_empty() {
+            log::warn!(
+                "[project-skills] saved per-skill switch unknown; skipping default project \
+                 skill backfill"
+            );
+        }
+        return;
+    };
+    for root in &roots {
+        if !root.is_absolute() || !crate::filesystem::directories::registered_project_is_dir(root) {
+            log::warn!(
+                "[project-skills] skipping non-absolute or missing registered project root {}",
+                root.display()
+            );
+            continue;
+        }
+        let ac_dir = root.join(crate::config::ac_root::CANONICAL_AC_ROOT_DIR);
+        crate::config::root_agent::backfill_default_project_skills(&ac_dir, seeding);
+    }
+}

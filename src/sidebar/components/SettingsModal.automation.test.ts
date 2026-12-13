@@ -2246,7 +2246,7 @@ describe("SettingsModal automation hooks", () => {
     const { checkbox, dispose, onClose } = await saveWithSnapshotConflict();
 
     expectConflictKeptModalOpen(onClose);
-    expect(SettingsAPI.get).toHaveBeenCalledTimes(3);
+    expect(SettingsAPI.get).toHaveBeenCalledTimes(4);
     expect(checkbox.checked).toBe(false);
 
     dispose();
@@ -2294,7 +2294,7 @@ describe("SettingsModal automation hooks", () => {
     vi.mocked(SettingsAPI.get)
       .mockResolvedValueOnce(runningSettings)
       .mockResolvedValueOnce(runningSettings)
-      .mockResolvedValueOnce(runningSettings);
+      .mockResolvedValueOnce(runningSettings).mockResolvedValueOnce(runningSettings);
     vi.mocked(SettingsAPI.apiServerStatus)
       .mockResolvedValueOnce(true)
       .mockResolvedValueOnce(true);
@@ -2322,7 +2322,7 @@ describe("SettingsModal automation hooks", () => {
     vi.mocked(SettingsAPI.get)
       .mockResolvedValueOnce(runningSettings)
       .mockResolvedValueOnce(runningSettings)
-      .mockResolvedValueOnce(runningSettings);
+      .mockResolvedValueOnce(runningSettings).mockResolvedValueOnce(runningSettings);
     vi.mocked(SettingsAPI.apiServerStatus)
       .mockResolvedValueOnce(true)
       .mockResolvedValueOnce(true);
@@ -4120,7 +4120,7 @@ describe("SettingsModal automation hooks", () => {
       dispose();
     });
 
-    it("gates every handle on an unsaved add until Save adopts the saved order, with no refresh", async () => {
+    it("locks all handles after Add until Save adopts order without agent refresh", async () => {
       const current = orderSnapshot(ORDER_AGENTS);
       const dispose = await mountAgents(() => current);
       expect(document.querySelector('[data-ac-testid="settings.agents.reorderDraftReason"]')).toBeNull();
@@ -4145,8 +4145,8 @@ describe("SettingsModal automation hooks", () => {
       const saved = vi.mocked(SettingsAPI.saveDraft).mock.calls[0]?.[0];
       const savedIds = saved!.agents.map((agent) => agent.id);
       expect(savedIds).toHaveLength(4);
-      // Only saveCurrentSettingsDraft's own read; no refresh, no settings event.
-      expect(vi.mocked(SettingsAPI.get).mock.calls).toHaveLength(getCallsBeforeSave + 1);
+      // saveCurrentSettingsDraft's read plus the #5914 skill-flag re-read; no settings event.
+      expect(vi.mocked(SettingsAPI.get).mock.calls).toHaveLength(getCallsBeforeSave + 2);
 
       expect(document.querySelector('[data-ac-testid="settings.agents.reorderDraftReason"]')).toBeNull();
       expect(handle(0).disabled).toBe(false);

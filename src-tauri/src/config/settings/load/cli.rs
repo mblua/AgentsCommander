@@ -7,8 +7,8 @@
 use super::{
     adopt_orphaned_profiles, apply_issue_248_migration, capture_project_settings, default_zoom,
     refresh_pair_id_hashes, repair_coding_agent_profiles_config, settings_path,
-    unavailable_project_settings, AppSettings, Path, OVERLAY_KEY_MAIN_ALWAYS_ON_TOP,
-    OVERLAY_KEY_MAIN_GEOMETRY, OVERLAY_KEY_MAIN_ZOOM,
+    unavailable_project_settings, unknown_path_defaults, AppSettings, Path,
+    OVERLAY_KEY_MAIN_ALWAYS_ON_TOP, OVERLAY_KEY_MAIN_GEOMETRY, OVERLAY_KEY_MAIN_ZOOM,
 };
 
 /// CLI-only variant of `load_settings`. Reads disk and applies the same
@@ -33,7 +33,7 @@ pub fn load_settings_for_cli() -> AppSettings {
         Some(path) => load_settings_for_cli_from_path(&path),
         None => {
             log::warn!("[cli] Could not determine home directory, using defaults");
-            AppSettings::default()
+            unknown_path_defaults()
         }
     }
 }
@@ -110,7 +110,7 @@ pub(crate) fn load_settings_for_cli_strict_from_path(
     path: Option<&Path>,
 ) -> Result<AppSettings, String> {
     let mut settings = match path {
-        None => AppSettings::default(),
+        None => unknown_path_defaults(),
         Some(path) => {
             let (settings, _, _) = capture_project_settings(path, false).map_err(|error| {
                 format!(

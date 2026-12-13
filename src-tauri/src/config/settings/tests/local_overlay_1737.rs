@@ -314,6 +314,12 @@ fn a_no_overlay_save_writes_the_control_captured_on_the_pinned_base() {
     assert!(!object.contains_key("roomIdleConfirmationSeconds"));
     // Adds a default-15 field; preserve the historical captured control.
     object.insert("roomIdleConfirmationSeconds".to_string(), Value::from(15));
+    assert!(!object.contains_key("projectSkillSeeding"));
+    // #5914 adds the default-on per-skill switch; preserve the historical control.
+    object.insert(
+        "projectSkillSeeding".to_string(),
+        json!({ "questionBoard": true, "selfHandoff": true }),
+    );
     // P08 retired contextHistoryColorDays; the projection never carries it.
     assert!(!object.contains_key("contextHistoryColorDays"));
     assert!(!object.contains_key("contextHistoryEnabled"));
@@ -474,6 +480,7 @@ fn the_disk_ineligible_table_is_pinned_by_equality() {
             "projectPathRelativeToInstance",
             "projectPaths",
             "projectPathsRelativeToInstance",
+            "projectSkillSeeding",
             "rootToken",
             "terminalSnapshotsEnabled",
         ]
@@ -485,9 +492,10 @@ fn the_disk_ineligible_table_is_pinned_by_equality() {
     assert_eq!(OVERLAY_INELIGIBLE_DISK_KEYS[4], FIELD_PROJECT_PATH_REL);
     assert_eq!(OVERLAY_INELIGIBLE_DISK_KEYS[5], FIELD_PROJECT_PATHS);
     assert_eq!(OVERLAY_INELIGIBLE_DISK_KEYS[6], FIELD_PROJECT_PATHS_REL);
-    assert_eq!(OVERLAY_INELIGIBLE_DISK_KEYS[7], "rootToken");
+    assert_eq!(OVERLAY_INELIGIBLE_DISK_KEYS[7], "projectSkillSeeding");
+    assert_eq!(OVERLAY_INELIGIBLE_DISK_KEYS[8], "rootToken");
     assert_eq!(
-        OVERLAY_INELIGIBLE_DISK_KEYS[8],
+        OVERLAY_INELIGIBLE_DISK_KEYS[9],
         FIELD_TERMINAL_SNAPSHOTS_ENABLED
     );
     // `rootToken` is the serialized name of the field it protects.
