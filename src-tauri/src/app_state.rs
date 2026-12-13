@@ -4,6 +4,8 @@ use std::collections::HashSet;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
+pub(crate) use crate::startup::AppOutbox;
+
 /// Tracks which sessions are currently detached into their own windows.
 pub type DetachedSessionsState = Arc<Mutex<HashSet<uuid::Uuid>>>;
 
@@ -20,6 +22,36 @@ pub type ConfigSeedLockState = Arc<tokio::sync::Mutex<()>>;
 /// whether `session_ids.is_empty()` means "no live session for this FQN" or
 /// "restore loop hasn't reached this session yet — retry briefly."
 pub struct RestoreInProgress(pub AtomicBool);
+
+/// Master token generated at app startup. Allows bypassing team validation (`can_reach`).
+/// Persisted to `master-token.txt` in `config_dir` for CLI use. Regenerated on each app startup.
+/// See #34.
+/// Field is private — use `matches()` for constant-time comparison.
+pub struct MasterToken(String);
+
+impl MasterToken {
+    pub fn new(token: String) -> Self {
+        Self(token)
+    }
+
+    /// Constant-time comparison to prevent timing oracle attacks.
+    pub fn matches(&self, candidate: &str) -> bool {
+        let a = self.0.as_bytes();
+        let b = candidate.as_bytes();
+        if a.len() != b.len() {
+            return false;
+        }
+        a.iter()
+            .zip(b.iter())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+    }
+
+    /// Display value (for printing to stdout at startup only).
+    pub fn value(&self) -> &str {
+        &self.0
+    }
+}
 
 /// Process-lived owners shared by every runtime and explicit component constructor.
 #[derive(Clone)]

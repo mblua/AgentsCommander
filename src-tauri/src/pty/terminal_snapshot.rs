@@ -9,6 +9,7 @@ mod audit;
 mod authority;
 mod finalization;
 
+pub(crate) use crate::app_state::RestoreInProgress;
 use crate::config::settings::SettingsState;
 use crate::config::teams::VerifiedTerminalSnapshotRoute;
 #[cfg(test)]

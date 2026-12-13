@@ -2,7 +2,7 @@
 //! re-exports the app owners, and holds the Tauri glue that `main.rs` calls.
 //!
 //! It owns the GUI entry point `run` (which hands off to `app_run::run`), the
-//! `invoke_handler` command table, the `MasterToken` type and the shared state
+//! `invoke_handler` command table and the shared state
 //! aliases (`UpdateCheckState`, `SpecBoardState`). It also implements the
 //! subsystems' host traits for `tauri::AppHandle` and the production remote
 //! alert ports. It does not parse the command line (`cli` does) and does not
@@ -76,7 +76,9 @@ use voice::tracker::{VoiceTracker, VoiceTrackingState};
 use web::auth::WebAccessToken;
 use web::broadcast::WsBroadcaster;
 
-pub use app_state::{AppOwners, ConfigSeedLockState, DetachedSessionsState, RestoreInProgress};
+pub use app_state::{
+    AppOwners, ConfigSeedLockState, DetachedSessionsState, MasterToken, RestoreInProgress,
+};
 pub(crate) use co_managed::route::spawn_co_managed_supervisor;
 #[cfg(test)]
 pub(crate) use co_managed::CoManagedTestHooks;
@@ -238,36 +240,6 @@ pub type SpecBoardState = Arc<tokio::sync::RwLock<commands::spec_board::SpecBoar
 /// CAN abandon a still-dying tree, so the Exit handler warns when that is possible
 /// (MED-2).
 const SHUTDOWN_CLEANUP_BUDGET_SECS: u64 = 5;
-
-/// Master token generated at app startup. Allows bypassing team validation (`can_reach`).
-/// Persisted to `master-token.txt` in `config_dir` for CLI use. Regenerated on each app startup.
-/// See #34.
-/// Field is private — use `matches()` for constant-time comparison.
-pub struct MasterToken(String);
-
-impl MasterToken {
-    pub fn new(token: String) -> Self {
-        Self(token)
-    }
-
-    /// Constant-time comparison to prevent timing oracle attacks.
-    pub fn matches(&self, candidate: &str) -> bool {
-        let a = self.0.as_bytes();
-        let b = candidate.as_bytes();
-        if a.len() != b.len() {
-            return false;
-        }
-        a.iter()
-            .zip(b.iter())
-            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-            == 0
-    }
-
-    /// Display value (for printing to stdout at startup only).
-    pub fn value(&self) -> &str {
-        &self.0
-    }
-}
 
 pub use session::maintenance::PendingSelfClear;
 

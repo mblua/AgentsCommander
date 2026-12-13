@@ -1,5 +1,5 @@
 use crate::api::message_store::PtyInputTargetOwnership;
-use crate::app_state::RestoreInProgress;
+use crate::app_state::{AppOutbox, MasterToken, RestoreInProgress};
 use crate::config::agent_command::AgentSpawnCommand;
 use crate::config::coordinator_clocks::CoordinatorClocksState;
 use crate::config::sessions_persistence::CreationGateEnforcement;
@@ -28,7 +28,6 @@ use crate::session::selection::{
 use crate::session::session::{SessionCommunication, SessionInfo, SessionRepo};
 use crate::session::warnings::SessionWarningEvents;
 use crate::shutdown::ShutdownSignal;
-use crate::{AppOutbox, MasterToken};
 use futures::future::BoxFuture;
 use std::future::Future;
 use std::sync::{Arc, Mutex};

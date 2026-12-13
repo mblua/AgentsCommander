@@ -8,9 +8,8 @@
   },
   "moduleCycles": [
     {
-      "id": "9f8cc052568eb79f",
+      "id": "021763f6de1a5777",
       "members": [
-        "agentscommander_lib",
         "agentscommander_lib::agent_update",
         "agentscommander_lib::agent_update::cancellation",
         "agentscommander_lib::agent_update::gate",
@@ -27,7 +26,6 @@
         "agentscommander_lib::app_state",
         "agentscommander_lib::cli::terminal_snapshot",
         "agentscommander_lib::co_managed",
-        "agentscommander_lib::co_managed::route",
         "agentscommander_lib::commands::ac_discovery",
         "agentscommander_lib::commands::ac_discovery::agent_discovery",
         "agentscommander_lib::commands::ac_discovery::branch_watcher",
@@ -79,7 +77,6 @@
         "agentscommander_lib::commands::session::resume_args",
         "agentscommander_lib::commands::session::resume_probe",
         "agentscommander_lib::commands::session::root_agent",
-        "agentscommander_lib::commands::session::selection_executor",
         "agentscommander_lib::commands::session::telegram",
         "agentscommander_lib::commands::telegram",
         "agentscommander_lib::commands::voice",
@@ -207,7 +204,6 @@
         "agentscommander_lib::config::teams::replica",
         "agentscommander_lib::config::teams::routes",
         "agentscommander_lib::logging",
-        "agentscommander_lib::loops::non_stop_watchdog",
         "agentscommander_lib::phone::mailbox",
         "agentscommander_lib::phone::mailbox::handoff",
         "agentscommander_lib::phone::mailbox::host",
@@ -257,17 +253,13 @@
         "agentscommander_lib::pty::watchers::evaluation",
         "agentscommander_lib::pty::watchers::history",
         "agentscommander_lib::pty::watchers::resolution",
-        "agentscommander_lib::pty_wiring",
         "agentscommander_lib::reader_demand",
-        "agentscommander_lib::restore",
-        "agentscommander_lib::restore::native",
         "agentscommander_lib::screenshot",
         "agentscommander_lib::screenshot::native",
         "agentscommander_lib::screenshot::native::confirm",
         "agentscommander_lib::screenshot::native::overlay",
         "agentscommander_lib::screenshot::native::window_capture",
         "agentscommander_lib::screenshot::unsupported",
-        "agentscommander_lib::session::auto_close",
         "agentscommander_lib::session::create_contracts",
         "agentscommander_lib::session::manager",
         "agentscommander_lib::session::manager::binding",
@@ -288,8 +280,7 @@
         "agentscommander_lib::session::session",
         "agentscommander_lib::telegram::bridge",
         "agentscommander_lib::telegram::bridge::poll",
-        "agentscommander_lib::telegram::manager",
-        "agentscommander_lib::window"
+        "agentscommander_lib::telegram::manager"
       ]
     }
   ],
