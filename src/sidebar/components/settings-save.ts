@@ -1,6 +1,18 @@
 import type { AgentConfig, AppSettings } from "../../shared/types";
 import type { TempRoomAgentChoice } from "../../shared/temp-rooms";
 import { readTutorialFlags } from "../../shared/tutorial-settings";
+import { FEATURE_FLAGS, featureFlagValue } from "./settings/featureFlags";
+
+function featureFlagFields(draft: AppSettings, fresh: AppSettings, seed: AppSettings | null) {
+  return Object.fromEntries(FEATURE_FLAGS.map((flag) => {
+    const key = flag.key;
+    const edited = seed
+      ? featureFlagValue(draft, flag) !== featureFlagValue(seed, flag)
+      : typeof draft[key] === "boolean";
+    // An absent fresh value must also replace the draft entry before serialization.
+    return [key, edited ? featureFlagValue(draft, flag) : fresh[key]];
+  }));
+}
 
 type ProjectSkillSeeding = NonNullable<AppSettings["projectSkillSeeding"]>;
 type SkillFlag = keyof ProjectSkillSeeding;
@@ -167,9 +179,10 @@ export function mergeSettingsForSavePreservingProjects(
     responseCloseEnabled: modalSeed && (draft.responseCloseEnabled ?? true) === (modalSeed.responseCloseEnabled ?? true)
       ? (fresh.responseCloseEnabled ?? true)
       : (draft.responseCloseEnabled ?? true),
-    responseCloseIdleSeconds: modalSeed && (draft.responseCloseIdleSeconds ?? 30) === (modalSeed.responseCloseIdleSeconds ?? 30)
-      ? (fresh.responseCloseIdleSeconds ?? 30)
-      : (draft.responseCloseIdleSeconds ?? 30),
+    responseCloseIdleSeconds: modalSeed &&
+      (draft.responseCloseIdleSeconds ?? 60) === (modalSeed.responseCloseIdleSeconds ?? 60)
+      ? (fresh.responseCloseIdleSeconds ?? 60)
+      : (draft.responseCloseIdleSeconds ?? 60),
     roomIdleConfirmationSeconds: modalSeed && (draft.roomIdleConfirmationSeconds ?? 15) === (modalSeed.roomIdleConfirmationSeconds ?? 15)
       ? (fresh.roomIdleConfirmationSeconds ?? 15)
       : (draft.roomIdleConfirmationSeconds ?? 15),
@@ -182,6 +195,6 @@ export function mergeSettingsForSavePreservingProjects(
     projectPath: fresh.projectPath ?? null,
     archivedProjectPaths: fresh.archivedProjectPaths ?? [],
     terminalSnapshotsEnabled: fresh.terminalSnapshotsEnabled,
-    containerOptionsEnabled: fresh.containerOptionsEnabled,
+    ...featureFlagFields(draft, fresh, modalSeed),
   };
 }

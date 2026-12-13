@@ -42,6 +42,79 @@ describe("WebBrowserView geometry", () => {
   });
 });
 
+describe("WebBrowserView visibility", () => {
+  it("hides for an overlapping web server menu until the last overlay closes", async () => {
+    vi.clearAllMocks();
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    let pending: FrameRequestCallback | undefined;
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+      pending = callback;
+      return 1;
+    });
+    const checkFrame = async (shows: number, hides: number) => {
+      // Let the real MutationObserver schedule the next frame.
+      await Promise.resolve();
+      const frame = pending;
+      pending = undefined;
+      expect(frame).toBeDefined();
+      frame!(0);
+      expect(api.hide).toHaveBeenCalledTimes(hides);
+      expect(api.show).toHaveBeenCalledTimes(shows);
+      expect(api.show).toHaveBeenLastCalledWith({ x: 100, y: 100, width: 400, height: 300 });
+    };
+
+    const root = document.createElement("div");
+    const menu = document.createElement("div");
+    menu.className = "webserver-dropdown";
+    const modal = document.createElement("div");
+    modal.className = "modal-overlay";
+    modal.getBoundingClientRect = () => rect(0, 0, 800, 600);
+    document.body.append(root);
+    let dispose: (() => void) | undefined;
+    try {
+      dispose = render(() => WebBrowserView({}), root);
+      const viewport = root.querySelector('[data-ac-testid="webBrowser.viewport"]')!;
+      viewport.getBoundingClientRect = () => rect(100, 100, 400, 300);
+      await checkFrame(1, 0);
+
+      menu.getBoundingClientRect = () => rect(0, 0, 90, 90);
+      document.body.append(menu);
+      await checkFrame(1, 0);
+      menu.remove();
+      await checkFrame(1, 0);
+
+      menu.getBoundingClientRect = () => rect(450, 350, 100, 100);
+      document.body.append(menu);
+      await checkFrame(1, 1);
+      menu.remove();
+      await checkFrame(2, 1);
+
+      document.body.append(menu);
+      await checkFrame(2, 2);
+      document.body.append(modal);
+      await checkFrame(2, 2);
+      menu.remove();
+      await checkFrame(2, 2);
+      modal.remove();
+      await checkFrame(3, 2);
+      expect(api.navigate).not.toHaveBeenCalled();
+      expect(api.reload).not.toHaveBeenCalled();
+    } finally {
+      dispose?.();
+      menu.remove();
+      modal.remove();
+      root.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe("WebBrowserView Go button", () => {
   it("navigates to the typed URL like Enter does", () => {
     vi.stubGlobal(

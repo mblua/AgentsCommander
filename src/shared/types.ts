@@ -841,10 +841,9 @@ export interface AppSettings {
   webBrowserEnabled: boolean;
   gitSweepConcurrency: number;
   gitSweepMinIntervalSecs: number;
-  // Remote-activity dials the Rust sweeper reads. OPTIONAL on purpose, like
-  // `railCollapsedProjects?`: Rust always serializes all six, so loaded settings carry
-  // them, and the seven tests building a COMPLETE AppSettings literal need no six new
-  // lines for dials no UI reads. Round-tripping is unaffected either way.
+  menuGuardEnabled?: boolean;
+  remoteAgentHelpEnabled?: boolean;
+  // Remote activity switches are editable in Feature flags. Intervals remain file-only.
   ciActivityEnabled?: boolean;
   ciActivityNotifyOrchestrator?: boolean;
   branchStalenessEnabled?: boolean;

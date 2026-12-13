@@ -44,6 +44,7 @@ import { CodingAgentsTransfer, type TransferImportHandler } from "./settings/Cod
 import WatchersSettings, { WATCHER_PREVIEW_DEBOUNCE_MS } from "./settings/WatchersSettings";
 import ContextHistorySettings, * as ctxHistory from "./settings/ContextHistorySettings";
 import ScreenshotSettings from "./settings/ScreenshotSettings";
+import FeatureFlagsSection from "./settings/FeatureFlagsSection";
 import IpcBlackBoxSetting from "./settings/IpcBlackBoxSetting";
 import Skills from "./settings/ProjectSkillSeedingSettings";
 import LanguageSetting from "./settings/LanguageSetting";
@@ -61,12 +62,8 @@ import {
 import { SharedIdentityWarning } from "./settings/SharedIdentityWarning";
 import { mergeSettingsForSavePreservingProjects, saveSkillAwareDraft } from "./settings-save";
 import {
-  GENERAL_CATEGORIES,
-  countByCategory,
-  generalCategoryLabel,
-  searchGeneralSettings,
-  type GeneralCategoryId,
-  type GeneralSettingEntry,
+  GENERAL_CATEGORIES, countByCategory, generalCategoryLabel, searchGeneralSettings,
+  type GeneralCategoryId, type GeneralSettingEntry,
 } from "./settings/generalSettingsIndex";
 import { applySelectedRowRail, isValidRailColor, isValidRailWidth } from "../selected-row-rail";
 import { QuotaRemaining } from "./AgentQuotaRemaining";
@@ -314,8 +311,8 @@ const appSettingsOnly = (snapshot: AppSettings | null): AppSettings | null => {
 const ROOM_IDLE_CONFIRMATION_SECONDS_DEFAULT = 15;
 const ROOM_IDLE_CONFIRMATION_SECONDS_MIN = 1;
 const ROOM_IDLE_CONFIRMATION_SECONDS_MAX = 3600;
-const RESPONSE_CLOSE_IDLE_SECONDS_DEFAULT = 30;
-const RESPONSE_CLOSE_IDLE_SECONDS_MIN = 1;
+const RESPONSE_CLOSE_IDLE_SECONDS_DEFAULT = 60;
+const RESPONSE_CLOSE_IDLE_SECONDS_MIN = 60;
 const RESPONSE_CLOSE_IDLE_SECONDS_MAX = 3600;
 const TYPING_HOLD_SECONDS_DEFAULT = 30;
 const TYPING_HOLD_SECONDS_MIN = 1;
@@ -2199,7 +2196,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   const validateResponseCloseIdleSeconds = (): string | null => {
     if (!settings.data) return null;
     return parseResponseCloseIdleSeconds(responseCloseIdleSecondsText()) === null
-      ? "Idle seconds after response: seconds must be a whole number from 1 to 3600"
+      ? "Idle seconds after response: seconds must be a whole number from 60 to 3600"
       : null;
   };
 
@@ -2228,6 +2225,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     agents: !!(validateCoordinatorIdle() || validateRoomIdleConfirmationSeconds()),
     network: !!validateApiServerSettings(),
     system: false,
+    featureFlags: false,
   }));
 
   const currentValidationError = (): string | null =>
@@ -2423,8 +2421,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     </div>
   );
 
-  // #2704 - General tab categories + search. All five panes stay mounted (inactive ones
-  // get `hidden`) so field drafts, hints, mint results and testids survive switching.
+  // #2704 - Hide inactive panes to preserve drafts, hints, mint results and testids.
   const generalPane = (id: GeneralCategoryId, children: JSX.Element) => (
     <section
       class="settings-general-pane"
@@ -3435,6 +3432,9 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
               />
             </div>
           </>)}
+          {generalPane("featureFlags", <FeatureFlagsSection
+            settings={settings.data!} disabled={saving() || apiServerBusy()} onChange={updateField}
+          />)}
       </div>
     </div>
   );

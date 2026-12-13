@@ -310,7 +310,7 @@ fn a_no_overlay_save_writes_the_control_captured_on_the_pinned_base() {
     assert!(!object.contains_key("responseCloseEnabled"));
     assert!(!object.contains_key("responseCloseIdleSeconds"));
     object.insert("responseCloseEnabled".to_string(), Value::Bool(true));
-    object.insert("responseCloseIdleSeconds".to_string(), Value::from(30));
+    object.insert("responseCloseIdleSeconds".to_string(), Value::from(60));
     assert!(!object.contains_key("roomIdleConfirmationSeconds"));
     // Adds a default-15 field; preserve the historical captured control.
     object.insert("roomIdleConfirmationSeconds".to_string(), Value::from(15));

@@ -103,6 +103,27 @@ The command deletes only these sibling paths under the executable directory:
 
 It refuses files, symlinks, junctions, mount points, Windows reparse-point directories, normal binaries, and active testable GUI instances. Refusal cases return structured JSON on stderr. Successful runs print newline-delimited JSON on stdout, with a planned-delete record followed by the final result.
 
+## Known Limitation: Root Agent Hook Error
+
+If Claude Code in the testable Root Agent (`.agentscommander_testeable/ac-root-agent`) shows this `PreToolUse:Bash` hook error, record it and reference [#5292](https://github.com/mblua/AgentsCommander/issues/5292):
+
+```text
+require is not defined in ES module scope
+```
+
+If the commands still run, this error alone is not a failure of the tested feature. In the [#5287](https://github.com/mblua/AgentsCommander/issues/5287) run, it showed on every shell command and the commands still ran.
+
+Confirmed by reproduction (Node v26.12.0): Node raises this error when both conditions hold.
+
+- The Root Agent's `.claude` folder has a CommonJS `.js` hook.
+- The nearest `package.json` above the hook has `"type": "module"`. This repository's does, and `target/release/.agentscommander_testeable` is below it.
+
+Confirmed in code: when the checkout is inside a project's `.ac`, `<workspace>/.ac/default.claude` is a [config seed](../features/config-seed.md) source for the testable Root Agent, so a hook can reach its `.claude` folder.
+
+Inferred, not observed: this copy happened in the #5287 run. The test reset deleted the Root Agent folder before anyone checked it. [#5300](https://github.com/mblua/AgentsCommander/issues/5300) tracks this seed inheritance.
+
+This is a known limitation of the testable layout. The cause depends on the two conditions, so do not assume that an installed app is unaffected.
+
 ## Case IDs
 
 Use a three-letter functional prefix followed by a zero-padded number:
