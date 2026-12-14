@@ -74,6 +74,44 @@ async fn typing_hold_commands_report_and_reject_sessions() {
         .await
         .unwrap();
     assert!(!released.closed);
+
+    let window = Duration::from_secs(30);
+    note_held_wake(app.handle(), first.id, "wake");
+    note_held_wake(app.handle(), first.id, "wake");
+    assert_eq!(
+        typing_hold_snapshot(app.handle(), first.id, window).held_count,
+        1
+    );
+    clear_held_wake(app.handle(), first.id, "wake");
+    assert_eq!(
+        typing_hold_snapshot(app.handle(), first.id, window).held_count,
+        0
+    );
+}
+
+#[test]
+fn held_wake_blocks_response_close_until_cleared() {
+    use crate::pty::manager::ResponseCloseError;
+    use std::time::Instant;
+
+    let (publisher, id) = p42_eligible_state();
+    let app = tauri::test::mock_builder()
+        .manage(publisher.clone())
+        .manage(crate::pty::input_activity::new_typing_hold_state())
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let window = Duration::from_secs(30);
+    let ticket = || publisher.select_ticket(id, Instant::now() + Duration::from_secs(60));
+
+    assert!(ticket().is_ok());
+    note_held_wake(app.handle(), id, "wake");
+    note_held_wake(app.handle(), id, "wake");
+    assert_eq!(typing_hold_snapshot(app.handle(), id, window).held_count, 1);
+    assert!(matches!(ticket(), Err(ResponseCloseError::Unknown)));
+
+    clear_held_wake(app.handle(), id, "wake");
+    assert_eq!(typing_hold_snapshot(app.handle(), id, window).held_count, 0);
+    assert!(ticket().is_ok());
 }
 
 /// The desktop `pty_write` path is the only recorder for the typing
