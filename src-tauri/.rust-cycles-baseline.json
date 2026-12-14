@@ -243,16 +243,6 @@
       ]
     },
     {
-      "id": "ff10bc1577c02a63",
-      "members": [
-        "agentscommander_lib::pty::terminal_snapshot",
-        "agentscommander_lib::pty::terminal_snapshot::artifacts",
-        "agentscommander_lib::pty::terminal_snapshot::audit",
-        "agentscommander_lib::pty::terminal_snapshot::authority",
-        "agentscommander_lib::pty::terminal_snapshot::finalization"
-      ]
-    },
-    {
       "id": "1032f8eb744230f0",
       "members": [
         "agentscommander_lib::pty::watchers",
