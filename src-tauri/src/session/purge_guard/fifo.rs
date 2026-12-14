@@ -796,7 +796,7 @@ impl<I> Attempt<I> {
                 }
                 continue;
             }
-            let delay = {
+            let (delay, threshold) = {
                 let mut attempt = lock_attempt(state);
                 if !matches!(attempt.decision, Decision::Pending | Decision::Retry) {
                     return Ok(());
@@ -805,11 +805,16 @@ impl<I> Attempt<I> {
                 if attempt.eligible {
                     ready.notify_one();
                 }
-                delay
+                (delay, attempt.threshold())
             };
-            // A final sample under the writer can reveal newer activity. Bring the
-            // next probe forward if the new threshold falls before our next tick.
-            let next = Instant::now() + delay;
+            // Contention preserves the window even before the first writer attempt.
+            // Once its threshold has passed, keep the normal delay to avoid spinning.
+            let now = Instant::now();
+            let next = match threshold {
+                Some(at) if at > now => at.min(now + delay),
+                _ => now + delay,
+            };
+            // A final sample under the writer can reveal newer activity.
             tokio::select! {
                 _ = sleep_until(next) => {}
                 _ = retry.notified() => {

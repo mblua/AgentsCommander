@@ -773,6 +773,67 @@ async fn session_fifo_inicio_persistent_window_during_writer_wait() {
     }
 }
 
+// Activity at 800 ms moves the one-second threshold to 1800 ms, before the next full tick.
+fn contended_before_attempt(start: Instant) -> impl Fn(bool) -> Sample {
+    move |_| {
+        let elapsed = start.elapsed();
+        let activity = Duration::from_millis(800);
+        if elapsed == Duration::from_millis(1500) {
+            Sample::Contended
+        } else if elapsed >= activity {
+            Sample::Idle(elapsed - activity, None)
+        } else {
+            settled(true)
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_inicio_contended_threshold_before_start() {
+    let guard = PurgeGuard::default();
+    let first = guard
+        .admit(Uuid::nil(), 1, Timing::seconds(2, 1), true)
+        .unwrap();
+    let start = Instant::now();
+    let (turn, _, result) = first
+        .write(
+            || ready(Ok(true)),
+            contended_before_attempt(start),
+            pending(),
+            |permit| {
+                assert_eq!(start.elapsed().as_millis(), 1800);
+                ready(permit.authorize(|_| Ok(true), || true))
+            },
+        )
+        .await;
+    assert_eq!((result, start.elapsed().as_millis()), (Ok(Ok(())), 1800));
+    assert!(turn.is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_inicio_contended_threshold_before_continuation() {
+    let guard = PurgeGuard::default();
+    let first = guard
+        .admit(Uuid::nil(), 1, Timing::seconds(2, 1), true)
+        .unwrap();
+    let turn = run(first).await.unwrap();
+    let start = Instant::now();
+    let (turn, _, result) = turn
+        .continue_write(
+            Some(start + Duration::from_secs(2)),
+            || ready(Ok(true)),
+            contended_before_attempt(start),
+            pending(),
+            |permit| {
+                assert_eq!(start.elapsed().as_millis(), 1800);
+                ready(permit.authorize(|_| Ok(true), || true))
+            },
+        )
+        .await;
+    assert_eq!((result, start.elapsed().as_millis()), (Ok(Ok(())), 1800));
+    assert!(turn.is_some());
+}
+
 #[tokio::test(start_paused = true)]
 async fn session_fifo_inicio_authorized_enter_and_independent_continuation() {
     let guard = PurgeGuard::default();
