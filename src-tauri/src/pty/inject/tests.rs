@@ -117,6 +117,27 @@ impl PtyBackend for RecordingBackend {
     }
 }
 
+fn mock_app(
+    settings: AppSettings,
+    configure: impl FnOnce(
+        tauri::Builder<tauri::test::MockRuntime>,
+    ) -> tauri::Builder<tauri::test::MockRuntime>,
+) -> tauri::App<tauri::test::MockRuntime> {
+    configure(tauri::test::mock_builder())
+        .manage(new_settings_state(settings))
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap()
+}
+
+pub(crate) fn fifo_app(
+    guard: Arc<crate::session::purge_guard::PurgeGuard>,
+    settings: AppSettings,
+) -> (impl Sized, impl crate::phone::mailbox::host::MailboxHost) {
+    let app = mock_app(settings, |builder| builder.manage(guard));
+    let host = app.handle().clone();
+    (app, host)
+}
+
 async fn typing_hold_app(
     shell: &str,
 ) -> (
@@ -146,14 +167,12 @@ async fn typing_hold_app(
     pty.lock()
         .unwrap()
         .record_route(id, SessionBackendKind::LocalProcess);
-    let settings_state: SettingsState = new_settings_state(AppSettings::default());
-    let app = tauri::test::mock_builder()
-        .manage(session_manager)
-        .manage(pty)
-        .manage(crate::pty::input_activity::new_typing_hold_state())
-        .manage(settings_state)
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .unwrap();
+    let app = mock_app(AppSettings::default(), |builder| {
+        builder
+            .manage(session_manager)
+            .manage(pty)
+            .manage(crate::pty::input_activity::new_typing_hold_state())
+    });
     (app, id, backend)
 }
 
@@ -627,4 +646,149 @@ fn issue_3946_injection_order_base() {
         println!("ISSUE3946 P06 BASE_PASS {row}");
         println!("ISSUE3946 P06 MUTANT_REJECTED {row}");
     }
+}
+
+// At most one live registration per session. The Arc identifies its generation.
+static WRITER_WAITS: Mutex<Vec<(Uuid, Arc<tokio::sync::Notify>)>> = Mutex::new(Vec::new());
+
+struct WriterWatch(Uuid, Arc<tokio::sync::Notify>);
+
+impl Drop for WriterWatch {
+    fn drop(&mut self) {
+        WRITER_WAITS
+            .lock()
+            .unwrap()
+            .retain(|(id, signal)| *id != self.0 || !Arc::ptr_eq(signal, &self.1));
+    }
+}
+
+pub(crate) fn watch_writer(id: Uuid) -> (impl Sized, Arc<tokio::sync::Notify>) {
+    let mut waits = WRITER_WAITS.lock().unwrap();
+    waits.retain(|(sid, _)| *sid != id);
+    let signal = Arc::new(tokio::sync::Notify::new());
+    waits.push((id, signal.clone()));
+    (WriterWatch(id, signal.clone()), signal)
+}
+
+pub(crate) async fn observe_writer<F: std::future::Future>(id: Uuid, writer: F) -> F::Output {
+    let mut signal = WRITER_WAITS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(sid, _)| *sid == id)
+        .map(|(_, signal)| signal.clone());
+    tokio::pin!(writer);
+    std::future::poll_fn(|cx| {
+        let result = writer.as_mut().poll(cx);
+        if result.is_pending() {
+            if let Some(signal) = signal.take() {
+                signal.notify_one();
+            }
+        }
+        result
+    })
+    .await
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_inicio_writer_wait_typing_and_enter() {
+    let (app, id, backend) = typing_hold_app("claude").await;
+    let host = app.handle();
+    let window = std::time::Duration::from_secs(30);
+    let hold = app.state::<crate::pty::input_activity::TypingHoldState>();
+    hold.lock().unwrap().note_qualifying_key(id);
+    let count = || hold.lock().unwrap().snapshot(id, window).held_count;
+    let inject = |message| {
+        inject_with_current_facts(
+            host,
+            id,
+            "body",
+            message,
+            SettleReadiness::Unknown,
+            None,
+            |session, _| {
+                assert_eq!(session.id, id);
+                Ok(())
+            },
+        )
+    };
+
+    let permit = PtyManager::acquire_input_writer(host.routes(), id)
+        .await
+        .unwrap();
+    let (old, _) = super::watch_writer(id);
+    let (_watch, signal) = super::watch_writer(id);
+    drop(old);
+    let release = async {
+        signal.notified().await;
+        assert!(recorded_writes(&backend, id).is_empty());
+        drop(permit);
+    };
+    let (result, ()) = tokio::join!(inject(None), release);
+    result.unwrap();
+    let submitted = vec![b"body".to_vec(), vec![13], vec![13]];
+    assert_eq!(recorded_writes(&backend, id), submitted);
+    assert_eq!(count(), 0);
+
+    let err = inject(Some("msg")).await.unwrap_err();
+    assert!(crate::pty::menu_guard::is_typing_hold_deferred_error(&err));
+    assert_eq!(recorded_writes(&backend, id), submitted);
+    assert_eq!(count(), 1);
+    inject(None).await.unwrap();
+    assert_eq!(count(), 1);
+    assert!(!hold.lock().unwrap().toggle_manual(id, window).closed);
+    inject(Some("msg")).await.unwrap();
+    assert_eq!(count(), 0);
+    let expected = [submitted.clone(), submitted.clone(), submitted].concat();
+    assert_eq!(recorded_writes(&backend, id), expected);
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_inicio_refuses_bad_options_denied_validation_and_menu() {
+    use crate::config::settings::{BlockingMenuConfig, BlockingMenuEntry};
+    use crate::pty::menu_guard::{is_menu_guard_deferred_error, MenuGuard};
+    use crate::pty::watchers::frame::LogicalRow;
+
+    let (app, id, backend) = typing_hold_app("claude").await;
+    let inject = |message, settle, observer| {
+        inject_with_current_facts(
+            app.handle(),
+            id,
+            "body",
+            message,
+            settle,
+            observer,
+            |_, _| panic!("unexpected validation"),
+        )
+    };
+    let unknown = SettleReadiness::Unknown;
+    assert!(inject(None, SettleReadiness::Ready, None).await.is_err());
+    assert!(inject(None, unknown, Some(Box::new(|| {}))).await.is_err());
+    for message in [None, Some("msg")] {
+        let result =
+            inject_with_current_facts(app.handle(), id, "body", message, unknown, None, |_, _| {
+                Err("denied".into())
+            })
+            .await;
+        assert_eq!(result, Err("denied".into()));
+    }
+    let menu = Arc::new(MenuGuard::new());
+    let entry = BlockingMenuEntry::Valid(BlockingMenuConfig {
+        pattern: "Do you trust".into(),
+        notification: "trust dialog".into(),
+        enabled: true,
+        captured_against: None,
+    });
+    let row = LogicalRow {
+        text: "Do you trust the authors?".into(),
+        start: 0,
+        end: 0,
+    };
+    assert!(menu.evaluate_logical_rows(id, &[row], &[entry]).is_blocked);
+    assert!(app.manage(menu));
+    for message in [None, Some("msg")] {
+        let err = inject(message, unknown, None).await.unwrap_err();
+        assert!(is_menu_guard_deferred_error(&err));
+    }
+    assert!(recorded_writes(&backend, id).is_empty());
 }

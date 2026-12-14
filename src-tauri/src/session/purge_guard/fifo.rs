@@ -4,7 +4,7 @@ use std::future::{pending, Future};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tokio::sync::watch;
+use tokio::sync::{watch, Notify};
 use tokio::time::{sleep, sleep_until, Instant};
 use uuid::Uuid;
 
@@ -82,13 +82,21 @@ struct Entry {
     id: u64,
     legacy: Option<Timing>,
     head: watch::Sender<Option<Instant>>,
-    started: bool,
+    stage: Stage,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Pending,
+    Started,
+    Diagnostic,
 }
 
 struct Slot {
     owner: Arc<Queues>,
     sid: Uuid,
     id: u64,
+    retired: bool,
 }
 
 pub(crate) struct Ticket<I> {
@@ -97,10 +105,13 @@ pub(crate) struct Ticket<I> {
     head: watch::Receiver<Option<Instant>>,
     deadline: Option<Instant>,
     timing: Timing,
+    legacy: bool,
+    window: Window,
 }
 
 pub(crate) struct Turn<I> {
-    _slot: Slot,
+    slot: Slot,
+    continuation: Option<Window>,
     pub(crate) identity: I,
     idle: Duration,
 }
@@ -143,25 +154,65 @@ impl Queues {
             id,
             legacy: legacy.then_some(timing),
             head: sender,
-            started: false,
+            stage: Stage::Pending,
         });
         Ok(Ticket {
             slot: Slot {
                 owner: self.clone(),
                 sid,
                 id,
+                retired: false,
             },
             identity,
             head,
             deadline,
             timing,
+            legacy,
+            window: Window::default(),
         })
     }
 }
 
-impl Drop for Slot {
-    fn drop(&mut self) {
-        let mut registry = self.owner.lock();
+impl Slot {
+    fn head<'a>(&self, registry: &'a mut Registry) -> Option<&'a mut Entry> {
+        registry.sessions.get_mut(&self.sid)?.front_mut()
+    }
+
+    fn decide(
+        &self,
+        registry: &mut Registry,
+        expected: Stage,
+        deadline: Option<Instant>,
+        validate: impl FnOnce() -> Result<bool, Failure>,
+        commit: impl FnOnce() -> bool,
+    ) -> Result<bool, Failure> {
+        let expired = || deadline.is_some_and(|at| Instant::now() >= at);
+        if expired() {
+            return Err(Failure::QueueExpired);
+        }
+        let first = self.head(registry).ok_or(Failure::Gone)?;
+        if first.id != self.id {
+            return Ok(false);
+        }
+        if first.stage != expected {
+            return Err(Failure::Cancelled);
+        }
+        let ready = validate();
+        if expired() {
+            return Err(Failure::QueueExpired);
+        }
+        if !ready? {
+            return Ok(false);
+        }
+        if !commit() {
+            return Err(Failure::Cancelled);
+        }
+        first.stage = Stage::Started;
+        Ok(true)
+    }
+
+    fn retire(&mut self, registry: &mut Registry) {
+        self.retired = true;
         let Some(queue) = registry.sessions.get_mut(&self.sid) else {
             return;
         };
@@ -179,12 +230,23 @@ impl Drop for Slot {
     }
 }
 
+impl Drop for Slot {
+    fn drop(&mut self) {
+        if !self.retired {
+            let owner = self.owner.clone();
+            self.retire(&mut owner.lock());
+        }
+    }
+}
+
 async fn wait_head(head: &mut watch::Receiver<Option<Instant>>) -> Result<Instant, Failure> {
     loop {
         if let Some(at) = *head.borrow_and_update() {
             return Ok(at);
         }
-        head.changed().await.map_err(|_| Failure::Cancelled)?;
+        if head.changed().await.is_err() {
+            return Err(Failure::Cancelled);
+        }
     }
 }
 
@@ -194,7 +256,7 @@ struct Window {
 }
 
 impl Window {
-    fn remaining(
+    fn after_probe(
         &mut self,
         required: Duration,
         observation: Sample,
@@ -203,6 +265,10 @@ impl Window {
         if interrupted.swap(false, Ordering::Relaxed) {
             self.since = None;
         }
+        self.remaining(required, observation)
+    }
+
+    fn remaining(&mut self, required: Duration, observation: Sample) -> Duration {
         let now = Instant::now();
         match observation {
             Sample::Busy => self.since = None,
@@ -222,6 +288,19 @@ impl Window {
         TICK
     }
 
+    fn remaining_for_write(
+        &mut self,
+        idle: Duration,
+        ready: bool,
+        sample: &impl Fn(bool) -> Sample,
+    ) -> Duration {
+        if idle.is_zero() && ready {
+            return Duration::ZERO;
+        }
+        let current = if ready { sample(true) } else { Sample::Busy };
+        self.remaining(idle, current)
+    }
+
     async fn wait<P: Future<Output = Result<bool, Failure>>>(
         &mut self,
         required: Duration,
@@ -231,7 +310,7 @@ impl Window {
     ) -> Result<(), Failure> {
         while !required.is_zero() {
             let mirror = probe().await?;
-            let remaining = self.remaining(required, sample(mirror), interrupted);
+            let remaining = self.after_probe(required, sample(mirror), interrupted);
             if remaining.is_zero() {
                 break;
             }
@@ -260,29 +339,22 @@ impl<I> Ticket<I> {
         &self,
         validate: &mut impl FnMut(&I) -> Result<bool, Failure>,
     ) -> Result<bool, Failure> {
-        let mut registry = self.slot.owner.lock();
-        if self.expired() {
-            return Err(Failure::QueueExpired);
+        self.slot.decide(
+            &mut self.slot.owner.lock(),
+            Stage::Pending,
+            self.deadline,
+            || validate(&self.identity),
+            || true,
+        )
+    }
+
+    fn into_turn(self) -> Turn<I> {
+        Turn {
+            slot: self.slot,
+            continuation: Some(Window::default()),
+            identity: self.identity,
+            idle: self.timing.idle,
         }
-        let Some(first) = registry
-            .sessions
-            .get_mut(&self.slot.sid)
-            .and_then(|queue| queue.front_mut())
-        else {
-            return Err(Failure::Gone);
-        };
-        if first.id != self.slot.id {
-            return Ok(false);
-        }
-        if first.started {
-            return Err(Failure::Cancelled);
-        }
-        let ready = validate(&self.identity);
-        if self.expired() {
-            return Err(Failure::QueueExpired);
-        }
-        first.started = ready?;
-        Ok(first.started)
     }
 
     pub(crate) async fn wait_ready<P>(
@@ -357,16 +429,9 @@ impl<I> Ticket<I> {
                     return Ok(ready);
                 }
                 let current = if ready { sample(true) } else { Sample::Busy };
-                Ok(window.remaining(idle, current, &interrupted).is_zero())
+                Ok(window.after_probe(idle, current, &interrupted).is_zero())
             })? {
-                return Ok((
-                    Turn {
-                        _slot: self.slot,
-                        identity: self.identity,
-                        idle: self.timing.idle,
-                    },
-                    value,
-                ));
+                return Ok((self.into_turn(), value));
             }
             retry = true;
         }
@@ -385,6 +450,483 @@ impl<I> Turn<I> {
         Window::default()
             .wait(self.idle, &AtomicBool::new(false), probe, sample)
             .await
+    }
+}
+
+// The inner result is the injector's actual return, including errors after the first byte.
+// A failed reset can retain the queue for its diagnostic without granting a continuation.
+pub(crate) struct Diagnostic {
+    _slot: Slot,
+}
+
+type Injection = Result<(), String>;
+type Completion<I> = (
+    Option<Turn<I>>,
+    Option<Diagnostic>,
+    Result<Injection, Failure>,
+);
+
+enum Decision {
+    Pending,
+    Retry,
+    Authorized,
+    Failed(Failure),
+    Rejected,
+}
+
+struct Attempt<I> {
+    ticket: Option<Ticket<I>>,
+    turn: Option<Turn<I>>,
+    deadline: Option<Instant>,
+    decision: Decision,
+    eligible: bool,
+}
+
+// A callback cannot keep the owner alive or authorize twice.
+pub(crate) struct Permit<I, S> {
+    state: std::sync::Weak<Mutex<Attempt<I>>>,
+    sample: Arc<S>,
+}
+
+impl<I> Ticket<I> {
+    fn wait_eligible(&mut self, mirror: bool, sample: &impl Fn(bool) -> Sample) -> Duration {
+        let ready = mirror || (!self.legacy && self.timing.idle.is_zero());
+        self.window
+            .remaining_for_write(self.timing.idle, ready, sample)
+    }
+
+    fn try_start_now(
+        ticket: &mut Option<Self>,
+        registry: &mut Registry,
+        validate: impl FnOnce(&I) -> Result<bool, Failure>,
+        sample: &impl Fn(bool) -> Sample,
+        commit: impl FnOnce() -> bool,
+    ) -> Result<Option<Turn<I>>, Failure> {
+        let t = ticket.as_mut().ok_or(Failure::Cancelled)?;
+        let started = t.slot.decide(
+            registry,
+            Stage::Pending,
+            t.deadline,
+            || {
+                let ready = validate(&t.identity)?;
+                let left = t.window.remaining_for_write(t.timing.idle, ready, sample);
+                Ok(left.is_zero())
+            },
+            commit,
+        )?;
+        if started {
+            Ok(ticket.take().map(Self::into_turn))
+        } else {
+            Ok(None)
+        }
+    }
+
+    #[allow(dead_code, reason = "#5938 P04 wires the handoff reset")]
+    pub(crate) async fn write<P, S, W>(
+        self,
+        probe: impl Fn() -> P,
+        sample: S,
+        cancel: impl Future<Output = ()>,
+        write: impl FnMut(Permit<I, S>) -> W,
+    ) -> Completion<I>
+    where
+        P: Future<Output = Result<bool, Failure>>,
+        S: Fn(bool) -> Sample,
+        W: Future<Output = Injection>,
+    {
+        let head = self.head.clone();
+        Attempt::pending(self)
+            .supervise(Some(head), probe, sample, cancel, write)
+            .await
+    }
+}
+
+impl<I> Turn<I> {
+    fn wait_eligible(&mut self, mirror: bool, sample: &impl Fn(bool) -> Sample) -> Duration {
+        self.continuation.as_mut().map_or(TICK, |window| {
+            window.remaining_for_write(self.idle, mirror, sample)
+        })
+    }
+
+    fn try_continue_now(
+        &mut self,
+        registry: &mut Registry,
+        deadline: Option<Instant>,
+        validate: impl FnOnce(&I) -> Result<bool, Failure>,
+        sample: &impl Fn(bool) -> Sample,
+        commit: impl FnOnce() -> bool,
+    ) -> Result<bool, Failure> {
+        let window = self.continuation.as_mut().ok_or(Failure::Cancelled)?;
+        let result = self.slot.decide(
+            registry,
+            Stage::Started,
+            deadline,
+            || {
+                let mirror = validate(&self.identity)?;
+                let left = window.remaining_for_write(self.idle, mirror, sample);
+                Ok(left.is_zero())
+            },
+            commit,
+        );
+        if !matches!(result, Ok(false)) {
+            self.continuation = None;
+        }
+        result
+    }
+
+    // Called at Cleared. The reset's deadline and observed inactivity no longer apply.
+    #[allow(dead_code, reason = "#5938 P04 wires the handoff continuation")]
+    pub(crate) async fn continue_write<P, S, W>(
+        self,
+        deadline: Option<Instant>,
+        probe: impl Fn() -> P,
+        sample: S,
+        cancel: impl Future<Output = ()>,
+        write: impl FnMut(Permit<I, S>) -> W,
+    ) -> Completion<I>
+    where
+        P: Future<Output = Result<bool, Failure>>,
+        S: Fn(bool) -> Sample,
+        W: Future<Output = Injection>,
+    {
+        if self.continuation.is_none() {
+            return (Some(self), None, Err(Failure::Cancelled));
+        }
+        Attempt {
+            deadline,
+            ticket: None,
+            turn: Some(self),
+            decision: Decision::Pending,
+            eligible: false,
+        }
+        .supervise(None, probe, sample, cancel, write)
+        .await
+    }
+}
+
+impl<I> Attempt<I> {
+    fn pending(ticket: Ticket<I>) -> Self {
+        Self {
+            deadline: ticket.deadline,
+            ticket: Some(ticket),
+            turn: None,
+            decision: Decision::Pending,
+            eligible: false,
+        }
+    }
+
+    fn slot(&self) -> &Slot {
+        if let Some(ticket) = &self.ticket {
+            &ticket.slot
+        } else {
+            &self
+                .turn
+                .as_ref()
+                .expect("write owns a ticket or turn")
+                .slot
+        }
+    }
+
+    fn retire(&mut self, registry: &mut Registry, failure: Failure) {
+        if let Some(ticket) = &mut self.ticket {
+            ticket.slot.retire(registry);
+        }
+        if let Some(turn) = &mut self.turn {
+            turn.continuation = None;
+        }
+        self.decision = Decision::Failed(failure);
+    }
+
+    // Also arbitrate a menu/route/session rejection that never reached the callback.
+    fn stop(&mut self, failure: Option<Failure>) {
+        if !matches!(self.decision, Decision::Pending | Decision::Retry) {
+            return;
+        }
+        let owner = self.slot().owner.clone();
+        let mut registry = owner.lock();
+        let slot = self.slot();
+        let head = slot.head(&mut registry).filter(|entry| entry.id == slot.id);
+        if self.deadline.is_some_and(|at| Instant::now() >= at) {
+            self.retire(&mut registry, Failure::QueueExpired);
+        } else if let Some(reason) = failure {
+            self.retire(&mut registry, reason);
+        } else if let Some(first) = head {
+            if first.stage == Stage::Pending && first.legacy.is_some() {
+                first.stage = Stage::Diagnostic;
+                self.deadline = None;
+            } else if let Some(ticket) = &mut self.ticket {
+                ticket.slot.retire(&mut registry);
+            } else if let Some(turn) = &mut self.turn {
+                turn.continuation = None;
+            }
+            self.decision = Decision::Rejected;
+        } else {
+            self.retire(&mut registry, Failure::Gone);
+        }
+    }
+
+    fn authorize(
+        &mut self,
+        validate: impl FnOnce(&I) -> Result<bool, Failure>,
+        sample: &impl Fn(bool) -> Sample,
+        commit: impl FnOnce() -> bool,
+    ) -> bool {
+        if !matches!(self.decision, Decision::Pending) {
+            return false;
+        }
+        let owner = self.slot().owner.clone();
+        let mut registry = owner.lock();
+        let slot = self.slot();
+        if slot
+            .head(&mut registry)
+            .is_none_or(|head| head.id != slot.id)
+        {
+            let failure = if self.deadline.is_some_and(|at| Instant::now() >= at) {
+                Failure::QueueExpired
+            } else {
+                Failure::Gone
+            };
+            self.retire(&mut registry, failure);
+            return false;
+        }
+        let verdict = if let Some(turn) = &mut self.turn {
+            turn.try_continue_now(&mut registry, self.deadline, validate, sample, commit)
+        } else {
+            let ticket = &mut self.ticket;
+            Ticket::try_start_now(ticket, &mut registry, validate, sample, commit).map(|turn| {
+                self.turn = turn;
+                self.turn.is_some()
+            })
+        };
+        match verdict {
+            Ok(true) => self.decision = Decision::Authorized,
+            Ok(false) => self.decision = Decision::Retry,
+            Err(failure) => self.retire(&mut registry, failure),
+        }
+        matches!(self.decision, Decision::Authorized)
+    }
+}
+
+impl<I, S: Fn(bool) -> Sample> Permit<I, S> {
+    // Validate identity and authority against protected facts. Err is terminal, false
+    // means not ready (including the Legacy mirror even at zero idle). No I/O or waits.
+    #[allow(
+        dead_code,
+        reason = "#5938 P04 installs the synchronous writer callback"
+    )]
+    pub(crate) fn authorize(
+        self,
+        validate: impl FnOnce(&I) -> Result<bool, Failure>,
+        commit: impl FnOnce() -> bool,
+    ) -> Injection {
+        if let Some(state) = self.state.upgrade() {
+            if lock_attempt(&state).authorize(validate, &*self.sample, commit) {
+                return Ok(());
+            }
+        }
+        Err("FIFO write not authorized".into())
+    }
+}
+
+fn lock_attempt<I>(state: &Mutex<Attempt<I>>) -> MutexGuard<'_, Attempt<I>> {
+    state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl<I> Attempt<I> {
+    fn observe(&mut self, mirror: bool, sample: &impl Fn(bool) -> Sample) -> Duration {
+        let left = if let Some(ticket) = &mut self.ticket {
+            ticket.wait_eligible(mirror, sample)
+        } else if let Some(turn) = &mut self.turn {
+            turn.wait_eligible(mirror, sample)
+        } else {
+            return TICK;
+        };
+        self.eligible = left.is_zero();
+        if self.eligible {
+            TICK
+        } else {
+            left.min(TICK)
+        }
+    }
+
+    fn threshold(&self) -> Option<Instant> {
+        if let Some(ticket) = &self.ticket {
+            ticket.window.since?.checked_add(ticket.timing.idle)
+        } else {
+            let turn = self.turn.as_ref()?;
+            turn.continuation.as_ref()?.since?.checked_add(turn.idle)
+        }
+    }
+
+    async fn monitor<P>(
+        state: &Mutex<Self>,
+        mut head: Option<watch::Receiver<Option<Instant>>>,
+        probe: &impl Fn() -> P,
+        sample: &impl Fn(bool) -> Sample,
+        ready: &Notify,
+        retry: &Notify,
+    ) -> Result<(), Failure>
+    where
+        P: Future<Output = Result<bool, Failure>>,
+    {
+        loop {
+            let promoted = head.as_ref().is_none_or(|rx| rx.borrow().is_some());
+            let read = probe();
+            tokio::pin!(read);
+            let mirror = loop {
+                tokio::select! {
+                    biased;
+                    result = &mut read => break result?,
+                    _ = sleep(TICK) => {
+                        // One slow read stays pending. Unknown time earns no credit.
+                        if promoted {
+                            lock_attempt(state).observe(false, sample);
+                        }
+                    }
+                }
+            };
+            if !promoted {
+                if let Some(rx) = &mut head {
+                    tokio::select! {
+                        result = wait_head(rx) => { result?; }
+                        _ = sleep(TICK) => {}
+                    }
+                }
+                continue;
+            }
+            let delay = {
+                let mut attempt = lock_attempt(state);
+                if !matches!(attempt.decision, Decision::Pending | Decision::Retry) {
+                    return Ok(());
+                }
+                let delay = attempt.observe(mirror, sample);
+                if attempt.eligible {
+                    ready.notify_one();
+                }
+                delay
+            };
+            // A final sample under the writer can reveal newer activity. Bring the
+            // next probe forward if the new threshold falls before our next tick.
+            let next = Instant::now() + delay;
+            tokio::select! {
+                _ = sleep_until(next) => {}
+                _ = retry.notified() => {
+                    let due = lock_attempt(state).threshold().unwrap_or(next);
+                    sleep_until(due.min(next)).await;
+                }
+            }
+        }
+    }
+
+    async fn supervise<P, S, W>(
+        self,
+        head: Option<watch::Receiver<Option<Instant>>>,
+        probe: impl Fn() -> P,
+        sample: S,
+        cancel: impl Future<Output = ()>,
+        mut write: impl FnMut(Permit<I, S>) -> W,
+    ) -> Completion<I>
+    where
+        P: Future<Output = Result<bool, Failure>>,
+        S: Fn(bool) -> Sample,
+        W: Future<Output = Injection>,
+    {
+        let deadline = self.deadline;
+        let state = Arc::new(Mutex::new(self));
+        let sample = Arc::new(sample);
+        let ready = Notify::new();
+        let retry = Notify::new();
+        let work = async {
+            loop {
+                ready.notified().await;
+                if !lock_attempt(&state).eligible {
+                    continue;
+                }
+                let result = write(Permit {
+                    state: Arc::downgrade(&state),
+                    sample: sample.clone(),
+                })
+                .await;
+                let mut attempt = lock_attempt(&state);
+                if !matches!(attempt.decision, Decision::Retry) {
+                    attempt.stop(result.is_ok().then_some(Failure::Cancelled));
+                    break result;
+                }
+                attempt.eligible = false;
+                attempt.decision = Decision::Pending;
+                if attempt.threshold().is_some_and(|at| at > Instant::now()) {
+                    retry.notify_one();
+                }
+            }
+        };
+        let expiry = async {
+            match deadline {
+                Some(at) => sleep_until(at).await,
+                None => pending().await,
+            }
+        };
+        tokio::pin!(work);
+        // Leave the race on the very poll that grants permission, even when the
+        // injector has already suspended on Enter. Only the owner polls this future.
+        let until_start = std::future::poll_fn(|cx| {
+            use std::task::Poll;
+            match work.as_mut().poll(cx) {
+                Poll::Ready(result) => Poll::Ready(Some(result)),
+                Poll::Pending if matches!(lock_attempt(&state).decision, Decision::Authorized) => {
+                    Poll::Ready(None)
+                }
+                Poll::Pending => Poll::Pending,
+            }
+        });
+        let stop = tokio::select! {
+            biased;
+            _ = expiry => Err(Failure::QueueExpired),
+            _ = cancel => Err(Failure::Cancelled),
+            result = Self::monitor(&state, head, &probe, &*sample, &ready, &retry) => {
+                Err(result.err().unwrap_or(Failure::Cancelled))
+            }
+            result = until_start => Ok(result),
+        };
+        let result = match stop {
+            Ok(Some(result)) => result,
+            Ok(None) => work.await,
+            Err(reason) => {
+                // Check the decision again before dropping a pending injector.
+                let authorized = {
+                    let mut attempt = lock_attempt(&state);
+                    attempt.stop(Some(reason));
+                    matches!(attempt.decision, Decision::Authorized)
+                };
+                if !authorized {
+                    return lock_attempt(&state).complete(Ok(()));
+                }
+                work.await
+            }
+        };
+        let (turn, mut diagnostic, result) = lock_attempt(&state).complete(result);
+        // A route error has no protected session snapshot. Confirm the destination
+        // before handing the diagnostic guard to the caller, preserving the error.
+        if diagnostic.is_some() && probe().await.is_err() {
+            diagnostic = None;
+        }
+        (turn, diagnostic, result)
+    }
+
+    fn complete(&mut self, result: Injection) -> Completion<I> {
+        let decision = std::mem::replace(&mut self.decision, Decision::Rejected);
+        let result = match decision {
+            Decision::Failed(failure) => Err(failure),
+            Decision::Authorized | Decision::Rejected => Ok(result),
+            Decision::Pending | Decision::Retry => Err(Failure::Cancelled),
+        };
+        let diagnostic = self
+            .ticket
+            .take()
+            .filter(|t| !t.slot.retired)
+            .map(|t| Diagnostic { _slot: t.slot });
+        (self.turn.take(), diagnostic, result)
     }
 }
 

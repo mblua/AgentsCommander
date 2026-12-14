@@ -481,7 +481,36 @@ where
     S: InjectionHost + ?Sized,
     F: FnOnce(&Session, &crate::session::manager::CarrierSnapshot) -> Result<(), String>,
 {
+    inject_with_current_facts(
+        app,
+        session_id,
+        text,
+        Some(message_id),
+        settle,
+        codex_clear_observation,
+        pre_write_check,
+    )
+    .await
+}
+
+/// Only handoff reset/continuation and logical clear/compact follow-ups omit the ID.
+pub(crate) async fn inject_with_current_facts<S, F>(
+    app: &S,
+    session_id: Uuid,
+    text: &str,
+    message_id: Option<&str>,
+    settle: SettleReadiness,
+    codex_clear_observation: Option<Box<dyn FnOnce() + Send>>,
+    pre_write_check: F,
+) -> Result<(), String>
+where
+    S: InjectionHost + ?Sized,
+    F: FnOnce(&Session, &CarrierSnapshot) -> Result<(), String>,
+{
     let observe_codex_clear = codex_clear_observation.is_some();
+    if message_id.is_none() && (observe_codex_clear || settle != SettleReadiness::Unknown) {
+        return Err("invalid injection options without a message ID".into());
+    }
     let result = inject_text_into_session_impl(
         app,
         session_id,
@@ -509,7 +538,7 @@ where
         },
     )
     .await;
-    if result.is_ok() {
+    if let (Ok(()), Some(message_id)) = (&result, message_id) {
         // The message left the deferred set the moment its text was written; a
         // repeated clear is a no-op.
         app.clear_held_wake(session_id, message_id);
@@ -598,7 +627,7 @@ where
 
 enum HoldPolicy<'a> {
     Exempt,
-    PeerWake(&'a str),
+    PeerWake(Option<&'a str>),
     InternalNotice,
 }
 
@@ -721,7 +750,7 @@ async fn check_injection_hold<S: InjectionHost + ?Sized>(
     // a key written against this session is observed before any payload byte.
     // Peer wakes record their IDs; internal notices defer without registering
     // an ID. Plain, restart-resume and logical follow-up writes remain exempt.
-    if let HoldPolicy::PeerWake(message_id) = hold_policy {
+    if let HoldPolicy::PeerWake(Some(message_id)) = hold_policy {
         if app.typing_hold_defers_injection(session_id).await {
             app.note_held_wake(session_id, message_id);
             return Err(format!(
@@ -765,9 +794,10 @@ where
     // text-then-Enter seam, which gives legacy/logical injection writer
     // serialization (invariant 3) without changing its public byte sequence.
     let pty_manager = app.routes().clone();
-    let permit = PtyManager::acquire_input_writer(&pty_manager, session_id)
-        .await
-        .map_err(|error| error.to_string())?;
+    let permit = PtyManager::acquire_input_writer(&pty_manager, session_id);
+    #[cfg(test)]
+    let permit = tests::observe_writer(session_id, permit);
+    let permit = permit.await.map_err(|error| error.to_string())?;
 
     check_injection_hold(app, session_id, &hold_policy).await?;
 
@@ -776,7 +806,14 @@ where
         session_id,
         session,
         &hold_policy,
-        pre_write_check,
+        |session, facts| {
+            if matches!(hold_policy, HoldPolicy::PeerWake(None))
+                && session.is_some_and(|row| needs_explicit_enter(&row.shell) != send_enter)
+            {
+                return Err("session submit mode changed before injection".into());
+            }
+            pre_write_check(session, facts)
+        },
         text,
         send_enter,
     )
@@ -927,6 +964,9 @@ async fn test_capture(
         clear_watch::capture_rows(&observation, backend)
     }
 }
+
+#[cfg(test)]
+pub(crate) use tests::{fifo_app, watch_writer};
 
 #[cfg(test)]
 mod tests;

@@ -23,7 +23,7 @@ async fn run(ticket: Ticket<usize>) -> Result<Turn<usize>, Failure> {
 
 #[tokio::test(start_paused = true)]
 async fn session_fifo_turns_policies_across_pollers_and_instances() {
-    use crate::config::settings::{new_settings_state, AppSettings};
+    use crate::config::settings::AppSettings;
     use crate::phone::mailbox::MailboxPoller;
     let guard = Arc::new(PurgeGuard::default());
     let mut settings = AppSettings::default();
@@ -32,11 +32,7 @@ async fn session_fifo_turns_policies_across_pollers_and_instances() {
     s.handoff.queue_timeout_seconds = 2;
     s.close.queue_timeout_seconds = 3;
     s.purge.queue_timeout_seconds = 4;
-    let app = tauri::test::mock_builder()
-        .manage(guard.clone())
-        .manage(new_settings_state(settings))
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .unwrap();
+    let (_app, host) = crate::pty::inject::fifo_app(guard.clone(), settings);
     let pollers = [
         MailboxPoller::delivery_only_for_tests(),
         MailboxPoller::delivery_only_for_tests(),
@@ -51,7 +47,7 @@ async fn session_fifo_turns_policies_across_pollers_and_instances() {
     let mut tickets = VecDeque::new();
     for (i, action) in actions.into_iter().enumerate() {
         let t = pollers[i % 2]
-            .admit(app.handle(), id, action, false)
+            .admit(&host, id, action, false)
             .await
             .unwrap();
         assert_eq!(
@@ -551,4 +547,353 @@ fn session_fifo_turns_poisoned_detector_recovers_after_contention() {
         MailboxPoller::sample(&detector, id, true),
         Sample::Idle(_, None)
     ));
+}
+
+fn settled(_: bool) -> Sample {
+    Sample::Idle(Duration::MAX, None)
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_inicio_closed_channel_and_normal_promotion() {
+    let (send, mut head) = watch::channel(None);
+    drop(send);
+    assert_eq!(wait_head(&mut head).await, Err(Failure::Cancelled));
+
+    let guard = PurgeGuard::default();
+    let first = ticket(&guard, 1, 0, 0);
+    let second = ticket(&guard, 2, 0, 1);
+    let start = Instant::now();
+    let promote = async {
+        sleep(Duration::from_secs(60)).await;
+        drop(first);
+    };
+    let write = second.write(
+        || ready(Ok(true)),
+        settled,
+        pending(),
+        |permit| ready(permit.authorize(|id| Ok(*id == 2), || true)),
+    );
+    let ((), (turn, _, result)) = tokio::join!(promote, write);
+    assert_eq!(result, Ok(Ok(())));
+    assert_eq!(turn.unwrap().identity, 2);
+    assert_eq!(start.elapsed().as_secs(), 61);
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_inicio_cancel_rejects_late_callback_without_revoking_successor() {
+    let guard = PurgeGuard::default();
+    let first = ticket(&guard, 1, 0, 0);
+    let next = ticket(&guard, 2, 0, 0);
+    let saved = RefCell::new(None);
+    let (_, _, result) = first
+        .write(
+            || ready(Ok(true)),
+            settled,
+            sleep(TICK),
+            |permit| {
+                saved.replace(Some(permit));
+                pending()
+            },
+        )
+        .await;
+    assert_eq!(result, Err(Failure::Cancelled));
+    assert!(next.head.borrow().is_some());
+    let turn = run(next).await.unwrap();
+    let stale = saved.take().unwrap();
+    assert!(stale.authorize(|_| panic!(), || panic!()).is_err());
+    assert_eq!(turn.identity, 2);
+    assert_eq!(guard.fifo.lock().sessions[&Uuid::nil()].len(), 1);
+    drop(turn);
+    assert!(guard.fifo.lock().sessions.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_inicio_one_pending_probe_and_disappearance_behind_head() {
+    let guard = PurgeGuard::default();
+    let first = ticket(&guard, 1, 0, 0);
+    let probes = Cell::new(0);
+    let (_, _, result) = ticket(&guard, 2, 0, 0)
+        .write(
+            || async {
+                probes.set(probes.get() + 1);
+                sleep(Duration::from_secs(2)).await;
+                Err(Failure::Gone)
+            },
+            |_| panic!(),
+            pending(),
+            |_| pending(),
+        )
+        .await;
+    assert_eq!(result, Err(Failure::Gone));
+    assert_eq!(probes.get(), 1);
+    assert_eq!(guard.fifo.lock().sessions[&Uuid::nil()].len(), 1);
+    drop(first);
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_inicio_expiry_ties_route_error_or_cancel_before_callback() {
+    let guard = PurgeGuard::default();
+    for cancel in [false, true] {
+        let first = guard
+            .admit(Uuid::nil(), 1, Timing::seconds(1, 0), true)
+            .unwrap();
+        let next = ticket(&guard, 2, 0, 0);
+        let started = Cell::new(false);
+        let deadline = first.deadline.unwrap();
+        let (turn, diagnostic, result) = first
+            .write(
+                || ready(Ok(true)),
+                settled,
+                async {
+                    if cancel {
+                        sleep_until(deadline).await;
+                    } else {
+                        pending().await
+                    }
+                },
+                |_| async {
+                    started.set(true);
+                    sleep_until(deadline).await;
+                    Err("route".into())
+                },
+            )
+            .await;
+        assert!(started.get());
+        assert_eq!(result, Err(Failure::QueueExpired));
+        assert!(turn.is_none() && diagnostic.is_none());
+        assert!(next.head.borrow().is_some());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_inicio_diagnostic_holds_only_live_legacy_without_starting() {
+    let guard = PurgeGuard::default();
+    for (legacy, live) in [(false, true), (true, false), (true, true)] {
+        let first = guard
+            .admit(Uuid::nil(), 1, Timing::seconds(1, 0), legacy)
+            .unwrap();
+        let next = ticket(&guard, 2, 0, 0);
+        let initial = Cell::new(true);
+        let (turn, diagnostic, result) = first
+            .write(
+                || {
+                    let active = initial.replace(false) || live;
+                    ready(active.then_some(true).ok_or(Failure::Gone))
+                },
+                settled,
+                pending(),
+                |_| ready(Err("route".into())),
+            )
+            .await;
+        assert_eq!(result, Ok(Err("route".into())));
+        assert!(turn.is_none());
+        assert_eq!(diagnostic.is_some(), legacy && live);
+        advance(Duration::from_secs(2)).await;
+        assert_eq!(next.head.borrow().is_none(), legacy && live);
+        if diagnostic.is_some() {
+            let registry = guard.fifo.lock();
+            assert!(registry.sessions[&Uuid::nil()][0].stage == Stage::Diagnostic);
+        }
+        drop(diagnostic);
+        assert!(next.head.borrow().is_some());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_inicio_validation_or_lost_cas_retires_without_bytes() {
+    let guard = PurgeGuard::default();
+    for valid in [false, true] {
+        let first = ticket(&guard, 1, 0, 0);
+        let next = ticket(&guard, 2, 0, 0);
+        let attempted = Cell::new(false);
+        let bytes = Cell::new(0);
+        let (turn, _, result) = first
+            .write(
+                || ready(Ok(true)),
+                settled,
+                pending(),
+                |permit| async {
+                    permit.authorize(
+                        |_| valid.then_some(true).ok_or(Failure::Gone),
+                        || attempted.replace(true),
+                    )?;
+                    bytes.set(1);
+                    Ok(())
+                },
+            )
+            .await;
+        let failure = if valid {
+            Failure::Cancelled
+        } else {
+            Failure::Gone
+        };
+        assert_eq!(result, Err(failure));
+        assert_eq!(attempted.get(), valid);
+        assert_eq!(bytes.get(), 0);
+        assert!(turn.is_none() && next.head.borrow().is_some());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_inicio_persistent_window_during_writer_wait() {
+    let guard = PurgeGuard::default();
+    for expected in [1200, 1500, 2200, 2500, 2800] {
+        let start = Instant::now();
+        let attempts = Cell::new(0);
+        let sample = |_| {
+            let now = start.elapsed().as_millis();
+            let age = Duration::from_millis(300);
+            match expected {
+                1200 if now == 1000 && attempts.get() == 1 => {
+                    Sample::Idle(Duration::from_millis(800), None)
+                }
+                1500 if now == 1000 && attempts.get() == 1 => Sample::Contended,
+                2200 if now == 1500 => Sample::Idle(age, None),
+                2500 if now == 1500 => Sample::Idle(Duration::MAX, Some(age)),
+                _ => settled(true),
+            }
+        };
+        let (turn, _, result) = ticket(&guard, 1, 4, 1)
+            .write(
+                || ready(Ok(expected != 2800 || start.elapsed().as_millis() != 1500)),
+                sample,
+                pending(),
+                |permit| async {
+                    if attempts.replace(attempts.get() + 1) == 0 && expected > 1500 {
+                        sleep(Duration::from_millis(800)).await;
+                    }
+                    permit.authorize(|_| Ok(true), || true)
+                },
+            )
+            .await;
+        assert_eq!(result, Ok(Ok(())));
+        assert_eq!(turn.unwrap().identity, 1);
+        assert_eq!(attempts.get(), 2);
+        assert_eq!(start.elapsed().as_millis(), expected);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_inicio_authorized_enter_and_independent_continuation() {
+    let guard = PurgeGuard::default();
+    let first = guard
+        .admit(Uuid::nil(), 1, Timing::seconds(2, 1), true)
+        .unwrap();
+    let next = ticket(&guard, 2, 0, 0);
+    let writes = Cell::new(0);
+    let commit = || {
+        writes.set(writes.get() + 1);
+        true
+    };
+    let start = Instant::now();
+    let (turn, _, result) = first
+        .write(
+            || ready(Ok(true)),
+            settled,
+            sleep(Duration::from_millis(1200)),
+            |permit| async {
+                permit.authorize(|_| Ok(true), commit)?;
+                assert_eq!(start.elapsed().as_secs(), 1);
+                sleep(Duration::from_secs(2)).await;
+                assert!(next.head.borrow().is_none());
+                Ok(())
+            },
+        )
+        .await;
+    assert_eq!(result, Ok(Ok(())));
+    assert_eq!(writes.get(), 1);
+    let limit = start + Duration::from_secs(5);
+    let (turn, _, result) = turn
+        .unwrap()
+        .continue_write(
+            Some(limit),
+            || ready(Ok(true)),
+            settled,
+            pending(),
+            |permit| async {
+                permit.authorize(|_| Ok(true), commit)?;
+                assert_eq!(start.elapsed().as_secs(), 4);
+                sleep(Duration::from_secs(2)).await;
+                Err("Enter".into())
+            },
+        )
+        .await;
+    assert_eq!(result, Ok(Err("Enter".into())));
+    assert_eq!(start.elapsed().as_secs(), 6);
+    let (turn, _, result) = turn
+        .unwrap()
+        .continue_write(
+            None,
+            || ready(Ok(true)),
+            settled,
+            pending(),
+            |permit| ready(permit.authorize(|_| Ok(true), commit)),
+        )
+        .await;
+    assert_eq!(result, Err(Failure::Cancelled));
+    assert_eq!(writes.get(), 2);
+    assert!(next.head.borrow().is_none());
+    drop(turn);
+    assert!(next.head.borrow().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_inicio_zero_idle_legacy_mirror_and_expired_continuation() {
+    let guard = PurgeGuard::default();
+    let first = guard
+        .admit(Uuid::nil(), 1, Timing::seconds(0, 0), true)
+        .unwrap();
+    let next = ticket(&guard, 2, 0, 0);
+    let start = Instant::now();
+    let retry = Cell::new(true);
+    let (turn, _, result) = first
+        .write(
+            || ready(Ok(start.elapsed() >= TICK)),
+            |_| panic!(),
+            pending(),
+            |permit| ready(permit.authorize(|_| Ok(!retry.replace(false)), || true)),
+        )
+        .await;
+    assert_eq!(result, Ok(Ok(())));
+    assert_eq!(start.elapsed(), TICK * 2);
+    let (turn, _, result) = turn
+        .unwrap()
+        .continue_write(
+            Some(Instant::now() + TICK),
+            || ready(Ok(true)),
+            settled,
+            pending(),
+            |_| pending(),
+        )
+        .await;
+    assert_eq!(result, Err(Failure::QueueExpired));
+    assert!(turn.as_ref().unwrap().continuation.is_none());
+    assert!(next.head.borrow().is_none());
+    drop(turn);
+    assert!(next.head.borrow().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_inicio_clock_at_rejection_and_first_terminal_decision() {
+    let guard = PurgeGuard::default();
+    for tied in [false, true] {
+        let mut attempt = Attempt::pending(ticket(&guard, 1, 1, 0));
+        let next = ticket(&guard, 2, 0, 0);
+        if tied {
+            advance(Duration::from_secs(1)).await;
+        }
+        attempt.stop(None);
+        assert!(next.head.borrow().is_some());
+        advance(Duration::from_secs(1)).await;
+        attempt.stop(Some(Failure::Cancelled));
+        assert!(!attempt.authorize(|_| panic!(), &settled, || panic!()));
+        let (_, _, result) = attempt.complete(Err("route".into()));
+        if tied {
+            assert_eq!(result, Err(Failure::QueueExpired));
+        } else {
+            assert_eq!(result, Ok(Err("route".into())));
+        }
+        drop(attempt);
+        assert_eq!(run(next).await.unwrap().identity, 2);
+    }
 }
