@@ -211,13 +211,6 @@
       ]
     },
     {
-      "id": "28395f8566826e8f",
-      "members": [
-        "agentscommander_lib::commands::pty",
-        "agentscommander_lib::commands::pty::typing_hold"
-      ]
-    },
-    {
       "id": "abdd1e44d1bac09d",
       "members": [
         "agentscommander_lib::commands::session",
