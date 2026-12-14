@@ -45,6 +45,32 @@ impl MasterToken {
     }
 }
 
+#[derive(Default)]
+pub struct SnapshotStageHistory {
+    current: Mutex<Option<&'static str>>,
+}
+
+impl SnapshotStageHistory {
+    pub(crate) fn current_stage(&self) -> &'static str {
+        self.current
+            .lock()
+            .ok()
+            .and_then(|current| *current)
+            .unwrap_or("none")
+    }
+
+    pub(crate) fn enter(&self, stage: &'static str) {
+        if let Ok(mut current) = self.current.lock() {
+            *current = Some(stage);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn current_for_test(&self) -> &Mutex<Option<&'static str>> {
+        &self.current
+    }
+}
+
 /// Process-lived owners shared by every runtime and explicit component constructor.
 #[derive(Clone)]
 pub struct AppOwners {
@@ -55,7 +81,7 @@ pub struct AppOwners {
     pub coordinator_order: Arc<crate::config::coordinator_clocks::CoordinatorCreateOrder>,
     pub spawn: Arc<crate::pty::spawn_diagnostics::SpawnRegistry>,
     pub messages: Arc<crate::config::injected_messages::MessageWarnings>,
-    pub snapshot_stage: Arc<crate::cli::terminal_snapshot::SnapshotStageHistory>,
+    pub snapshot_stage: Arc<SnapshotStageHistory>,
     pub remote: Arc<crate::pty::remote_watcher::RemoteActivityState>,
     pub git: Arc<crate::pty::git_watcher::GitState>,
     pub activity: Arc<crate::config::activity_log::ActivityCoalescer>,
@@ -84,9 +110,7 @@ impl AppOwners {
             ),
             spawn: Arc::new(crate::pty::spawn_diagnostics::SpawnRegistry::new()),
             messages: Arc::new(crate::config::injected_messages::MessageWarnings::new()),
-            snapshot_stage: Arc::new(
-                crate::cli::terminal_snapshot::SnapshotStageHistory::default(),
-            ),
+            snapshot_stage: Arc::new(SnapshotStageHistory::default()),
             remote: Arc::new(crate::pty::remote_watcher::RemoteActivityState::new()),
             git: Arc::new(crate::pty::git_watcher::GitState::new()),
             activity: Arc::new(crate::config::activity_log::ActivityCoalescer::new()),
