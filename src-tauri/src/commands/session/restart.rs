@@ -25,9 +25,9 @@ pub(crate) use super::agent_command::resolve_restart_selected_agent_id;
 pub(crate) use super::agent_command::restart_skip_auto_resume_with_intent;
 #[cfg(test)]
 pub(crate) use super::agent_command::MatchedSelection;
-use crate::commands::session::prepare_restore_lifecycle_authority;
+use crate::commands::session::lifecycle::prepare_restore_lifecycle_authority;
+use crate::commands::session::lifecycle::LifecycleEntryAuthority;
 use crate::commands::session::restart::execution::execute_restart_transaction_in_context;
-use crate::commands::session::LifecycleEntryAuthority;
 use crate::config::settings::SettingsState;
 use crate::pty::manager::PtyManager;
 use crate::session::manager::SessionManager;
