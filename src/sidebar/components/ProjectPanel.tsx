@@ -478,7 +478,10 @@ const ProjectPanel: Component = () => {
   const [newAgentTarget, setNewAgentTarget] = createSignal<{ projectPath: string } | null>(null);
   const [newTeamTarget, setNewTeamTarget] = createSignal<{ projectPath: string } | null>(null);
   const [newWorkgroupTarget, setNewWorkgroupTarget] = createSignal<{ projectPath: string } | null>(null);
-  const [newLoopTarget, setNewLoopTarget] = createSignal<{ projectPath: string } | null>(null);
+  const [newLoopTarget, setNewLoopTarget] = createSignal<{
+    projectPath: string;
+    initial?: { roomPath: string; workgroup: string; coordinatorName: string };
+  } | null>(null);
   const [editingLoopTarget, setEditingLoopTarget] = createSignal<{ projectPath: string; loopId: string } | null>(null);
   // Loops whose configured room cannot be resolved, loaded once per
   // mount. In-memory and per-session: dismissing does not persist.
@@ -2096,6 +2099,23 @@ const ProjectPanel: Component = () => {
         const renderAddToGroupItem = (wg: AcWorkgroup, replica: AcAgentReplica) => (
           <Show when={replica.isCoordinator}>
             <div class="context-separator" />
+            <button
+              type="button"
+              class="session-context-option"
+              data-ac-testid={`replica.${automationIdPart(wg.path)}.newLoop`}
+              onClick={() => {
+                const projectPath = proj.path;
+                const initial = {
+                  roomPath: wg.path,
+                  workgroup: wg.name,
+                  coordinatorName: replica.name,
+                };
+                closeReplicaCtxMenu();
+                setNewLoopTarget({ projectPath, initial });
+              }}
+            >
+              New loop
+            </button>
             <button
               class="session-context-option session-context-submenu-trigger"
               onMouseEnter={(e) => openGroupFlyout(e.currentTarget)}
@@ -4867,6 +4887,7 @@ const ProjectPanel: Component = () => {
           <NewLoopModal
             projectPath={proj().path}
             workgroups={proj().workgroups}
+            initial={newLoopTarget()?.initial}
             onClose={() => setNewLoopTarget(null)}
           />
         </Portal>
