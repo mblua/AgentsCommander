@@ -648,7 +648,7 @@ async fn session_fifo_inicio_expiry_ties_route_error_or_cancel_before_callback()
                     if cancel {
                         sleep_until(deadline).await;
                     } else {
-                        pending().await
+                        pending::<()>().await;
                     }
                 },
                 |_| async {
