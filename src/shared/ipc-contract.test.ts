@@ -99,6 +99,42 @@ function fixture(ts: string, rust: Sources = RUST, opts = NO_OPTS): string[] {
   return checkContract(rust, { "src/fake.ts": ts }, opts).failures;
 }
 
+describe("IPC contract for archive_project", () => {
+  function archiveCommand(type: string): Sources {
+    return {
+      "fixtures/archive.rs": [
+        "#[tauri::command]",
+        `fn archive_project(pty_mgr: ${type}, path: String) {}`,
+        "tauri::generate_handler![archive_project]",
+      ].join("\n"),
+    };
+  }
+
+  const injected = archiveCommand("ArchivePty<'_>");
+
+  it("accepts path alone when Tauri supplies ArchivePty", () => {
+    expect(fixture('invoke("archive_project", { path });', injected)).toEqual([]);
+  });
+
+  it("still requires path", () => {
+    expect(fixture('invoke("archive_project", {});', injected)).toEqual([
+      'missing required arg key "path" for "archive_project" at src/fake.ts:1',
+    ]);
+  });
+
+  it("rejects a frontend ptyMgr when Tauri supplies ArchivePty", () => {
+    expect(fixture('invoke("archive_project", { path, ptyMgr });', injected)).toEqual([
+      'extra arg key "ptyMgr" for "archive_project" at src/fake.ts:1',
+    ]);
+  });
+
+  it.each(["String", "ArchivePtyExtra<'_>"])("requires ptyMgr for %s", (type) => {
+    expect(fixture('invoke("archive_project", { path });', archiveCommand(type))).toEqual([
+      'missing required arg key "ptyMgr" for "archive_project" at src/fake.ts:1',
+    ]);
+  });
+});
+
 describe("IPC contract scanner equivalence", () => {
   it("preserves head selection, parameter keys and the full report", () => {
     const rust = {
