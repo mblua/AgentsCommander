@@ -28,24 +28,6 @@
       ]
     },
     {
-      "id": "85dc95b0fda03f51",
-      "members": [
-        "agentscommander_lib::app_state",
-        "agentscommander_lib::cli::terminal_snapshot",
-        "agentscommander_lib::phone::terminal_snapshot",
-        "agentscommander_lib::phone::terminal_snapshot::failure",
-        "agentscommander_lib::phone::terminal_snapshot::process",
-        "agentscommander_lib::phone::terminal_snapshot::publish",
-        "agentscommander_lib::phone::terminal_snapshot::scanner",
-        "agentscommander_lib::phone::terminal_snapshot::shutdown",
-        "agentscommander_lib::pty::terminal_snapshot",
-        "agentscommander_lib::pty::terminal_snapshot::artifacts",
-        "agentscommander_lib::pty::terminal_snapshot::audit",
-        "agentscommander_lib::pty::terminal_snapshot::authority",
-        "agentscommander_lib::pty::terminal_snapshot::finalization"
-      ]
-    },
-    {
       "id": "c506bc81f1a730cd",
       "members": [
         "agentscommander_lib::commands::ac_discovery",

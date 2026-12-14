@@ -1,6 +1,6 @@
 //! `terminal-snapshot` CLI command: builds the host request, polls for the
-//! response and writes text or PNG output. Owns the command arguments and the
-//! stage history. Does not render snapshots itself.
+//! response and writes text or PNG output. Owns the command arguments and updates
+//! the stage history held by AppOwners. Does not render snapshots itself.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -14,6 +14,7 @@ use terminal_snapshot_renderer::{
 };
 use uuid::Uuid;
 
+pub use crate::app_state::SnapshotStageHistory;
 use crate::phone::terminal_snapshot::{confirmation_tag, HostTerminalSnapshotRequest};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -772,25 +773,8 @@ fn ensure_client_deadline(deadline: Instant) -> Result<(), String> {
 // This is the only instrument that has located a wrong failure code on this
 // path. Without it a `response_unavailable` that should have been
 // `output_failed` is indistinguishable from a genuine server-response problem.
-#[derive(Default)]
-pub struct SnapshotStageHistory {
-    current: std::sync::Mutex<Option<&'static str>>,
-}
-
-impl SnapshotStageHistory {
-    fn current_stage(&self) -> &'static str {
-        self.current
-            .lock()
-            .ok()
-            .and_then(|current| *current)
-            .unwrap_or("none")
-    }
-}
-
 fn enter_stage(stage: &'static str, history: &SnapshotStageHistory) {
-    if let Ok(mut current) = history.current.lock() {
-        *current = Some(stage);
-    }
+    history.enter(stage);
 }
 
 fn record_stage_side_channel(code: &str, history: &SnapshotStageHistory) {

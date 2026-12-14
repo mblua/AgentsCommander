@@ -1,8 +1,6 @@
-//! Terminal snapshot mailbox: request/response protocol constants and re-exports for the
+//! Terminal snapshot mailbox: re-exports for the
 //! scanner (`SnapshotMailboxScanner`), requests, publishing, host and shutdown.
 //! Logic lives in the submodules.
-
-use std::time::Duration;
 
 mod failure;
 mod process;
@@ -27,13 +25,6 @@ pub(crate) use shutdown::SnapshotScannerDrainResult;
 pub(crate) use shutdown::SnapshotScannerShutdownOwner;
 #[cfg(test)]
 pub(crate) use shutdown::SnapshotScannerTaskStartControl;
-
-const REQUEST_DIRECTORY: &str = "terminal-snapshot-requests";
-const RESPONSE_DIRECTORY: &str = "terminal-snapshot-responses";
-const RESPONSE_TTL: Duration = Duration::from_secs(60);
-const MAX_DIRECTORY_ENTRIES: usize = 4_096;
-const MAX_PER_POLL: usize = 256;
-const CURSOR_CAP: usize = 4_096;
 
 #[cfg(test)]
 mod tests;
