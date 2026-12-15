@@ -635,3 +635,58 @@ pub(crate) const REMOTE_AGENT_HELP_URL: &str = concat!(
     "https://raw.githubusercontent.com/mblua/AgentsCommander/main/",
     "remote-resources/agent-help/v1/agent-help.json",
 );
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ActionTiming {
+    pub queue_timeout_seconds: u32,
+    pub inactivity_required_time: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SessionFifoSettings {
+    pub message: ActionTiming,
+    #[serde(deserialize_with = "deserialize_handoff")]
+    pub handoff: ActionTiming,
+    pub close: ActionTiming,
+    pub purge: ActionTiming,
+}
+
+impl Default for SessionFifoSettings {
+    fn default() -> Self {
+        Self {
+            message: ActionTiming::default(),
+            handoff: ActionTiming {
+                inactivity_required_time: 30,
+                ..ActionTiming::default()
+            },
+            close: ActionTiming::default(),
+            purge: ActionTiming::default(),
+        }
+    }
+}
+
+// A partial handoff inherits its own idle time, including when only the timeout is set.
+fn deserialize_handoff<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ActionTiming, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Handoff {
+        #[serde(default)]
+        queue_timeout_seconds: u32,
+        #[serde(default = "handoff_idle")]
+        inactivity_required_time: u32,
+    }
+
+    fn handoff_idle() -> u32 {
+        SessionFifoSettings::default()
+            .handoff
+            .inactivity_required_time
+    }
+
+    let timing = Handoff::deserialize(d)?;
+    Ok(ActionTiming {
+        queue_timeout_seconds: timing.queue_timeout_seconds,
+        inactivity_required_time: timing.inactivity_required_time,
+    })
+}

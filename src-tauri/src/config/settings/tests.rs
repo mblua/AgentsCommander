@@ -28,6 +28,7 @@ mod response_close_2850;
 mod save_backups_and_diagnostics;
 mod save_failures_and_terminal_gate;
 mod serde_field_defaults;
+mod session_fifo;
 mod sidecar_export_and_mark;
 mod temp_room_agent;
 

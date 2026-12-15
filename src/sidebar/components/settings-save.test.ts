@@ -3,6 +3,7 @@ import type { AgentConfig, AppSettings } from "../../shared/types";
 import {
   mergeSettingsForSavePreservingProjects,
   saveSkillAwareDraft,
+  sessionFifoOf,
   withSkillSeedingChanges,
 } from "./settings-save";
 import { baseSettings } from "../../shared/testing/base-settings";
@@ -766,5 +767,38 @@ describe("project skill seeding save", () => {
     expect(next.projectSkillSeeding).toStrictEqual(boardOff);
     const retry = withSkillSeedingChanges(settings(), settings(), next);
     expect(retry.projectSkillSeeding.saveChanges).toStrictEqual({ questionBoard: true });
+  });
+});
+
+describe("Session FIFO save", () => {
+  it("merges each timer independently without mutating the draft, seed or fresh settings", () => {
+    const seed = settings({ sessionFifo: sessionFifoOf() });
+    const draft = settings({ sessionFifo: sessionFifoOf() });
+    const fresh = settings({ sessionFifo: sessionFifoOf() });
+    const expected = sessionFifoOf();
+    for (const action of ["message", "handoff", "close", "purge"] as const) {
+      draft.sessionFifo![action].queueTimeoutSeconds = 20;
+      fresh.sessionFifo![action] = { queueTimeoutSeconds: 90, inactivityRequiredTime: 40 };
+      expected[action] = { queueTimeoutSeconds: 20, inactivityRequiredTime: 40 };
+    }
+    const before = structuredClone([draft, fresh, seed]);
+    expect(mergeSettingsForSavePreservingProjects(draft, fresh, seed).sessionFifo)
+      .toEqual(expected);
+    expect([draft, fresh, seed]).toEqual(before);
+  });
+
+  it("compares with legacy defaults, honoring explicit zero and concurrent edits", () => {
+    const draft = sessionFifoOf();
+    draft.handoff.inactivityRequiredTime = 0;
+    const fresh = sessionFifoOf();
+    fresh.handoff = { queueTimeoutSeconds: 42, inactivityRequiredTime: 10 };
+    const merged = mergeSettingsForSavePreservingProjects(
+      settings({ sessionFifo: draft }), settings({ sessionFifo: fresh }), settings(),
+    );
+    expect(merged.sessionFifo?.handoff).toEqual({
+      queueTimeoutSeconds: 42, inactivityRequiredTime: 0,
+    });
+    expect(mergeSettingsForSavePreservingProjects(settings(), settings(), settings()).sessionFifo)
+      .toEqual(sessionFifoOf());
   });
 });

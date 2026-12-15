@@ -13,7 +13,7 @@ use crate::phone::mailbox::response_observation::{
 use crate::pty::backend::{PtyViewport, ResolvedAgentHostShell};
 use crate::pty::inject::host::InjectionHost;
 use crate::pty::inject::BoundaryMetadataOutcome;
-use crate::pty::manager::PtyManager;
+use crate::pty::manager::{PtyAuthorityRouteProof, PtyManager};
 use crate::pty::menu_guard::MenuGuardEvents;
 use crate::session::create_contracts::{
     CreateSelectionIntent, OwnedReplacementCreateRequest, OwnedReplacementCreateStep,
@@ -57,6 +57,28 @@ pub(crate) struct MailboxSessionCreate<'a> {
     pub(crate) resolved_agent_host_shell: Option<ResolvedAgentHostShell>,
     pub(crate) viewport: Option<PtyViewport>,
     pub(crate) selection_intent: CreateSelectionIntent,
+}
+
+/// Captured once at Legacy binding. Never look up a successor by FQN.
+#[derive(Clone)]
+pub(crate) struct LegacyBoundary {
+    pub(crate) session_id: Uuid,
+    pub(crate) original: SessionInfo,
+    pub(crate) clear: &'static str,
+    pub(crate) route: Arc<PtyAuthorityRouteProof>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code, reason = "Legacy driver supplies both directions by P05")]
+pub(crate) enum LegacyMark {
+    Cleared,
+    Content,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LegacyBoundaryError {
+    IdentityLost,
+    Unavailable,
 }
 
 /// Native capabilities available to captured mailbox work.
@@ -150,6 +172,13 @@ pub(crate) trait MailboxHost:
         session_id: Uuid,
         bot_id: Option<&'a str>,
     ) -> impl Future<Output = ()> + Send + 'a;
+
+    #[allow(dead_code, reason = "Legacy driver integration by P05")]
+    fn mark_legacy_boundary(
+        &self,
+        binding: LegacyBoundary,
+        mark: LegacyMark,
+    ) -> impl Future<Output = Result<BoundaryMetadataOutcome, LegacyBoundaryError>> + Send + '_;
 
     fn stamp_fresh_boundary_to_session<'a>(
         &'a self,

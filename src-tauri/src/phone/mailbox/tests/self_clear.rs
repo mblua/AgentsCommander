@@ -91,7 +91,7 @@ async fn self_clear_driver_pi_injects_new_then_handoff_in_boundary_order() {
     let boundaries = Arc::new(Mutex::new(Vec::<SelfClearBoundary>::new()));
     let boundaries_seen = Arc::clone(&boundaries);
 
-    MailboxPoller::drive_self_clear_after_sustained_idle(
+    drive_fixture(
         session_id,
         "/new",
         temp.path().to_path_buf(),
@@ -137,100 +137,64 @@ async fn self_clear_driver_waits_for_phase1_injector_before_boundary_or_phase2()
     let session_id = Uuid::new_v4();
     let pending = seeded_pending(session_id);
     let temp = root_with_handoff("barrier notes");
-    let events = Arc::new(Mutex::new(Vec::<&'static str>::new()));
-    let state_calls = Arc::new(AtomicU32::new(0));
-    let entered = Arc::new(tokio::sync::Barrier::new(2));
-    let release = Arc::new(tokio::sync::Barrier::new(2));
-
-    let events_for_state = Arc::clone(&events);
-    let calls_for_state = Arc::clone(&state_calls);
-    let session_state = move |_session_id| {
-        let events = Arc::clone(&events_for_state);
-        let calls = Arc::clone(&calls_for_state);
-        async move {
-            calls.fetch_add(1, Ordering::SeqCst);
+    let events = Mutex::new(Vec::new());
+    let release = tokio::sync::Notify::new();
+    let driver = drive_fixture(
+        session_id,
+        "/new",
+        temp.path().into(),
+        pending.clone(),
+        None,
+        Duration::ZERO,
+        Duration::ZERO,
+        Duration::from_secs(1),
+        |_| async {
             events.lock().unwrap().push("poll");
             (true, true)
-        }
-    };
-    let events_for_inject = Arc::clone(&events);
-    let entered_for_inject = Arc::clone(&entered);
-    let release_for_inject = Arc::clone(&release);
-    let inject = move |_session_id, prompt: String| {
-        let events = Arc::clone(&events_for_inject);
-        let entered = Arc::clone(&entered_for_inject);
-        let release = Arc::clone(&release_for_inject);
-        async move {
-            if prompt == "/new" {
-                events.lock().unwrap().push("inject-start");
-                entered.wait().await;
-                release.wait().await;
-                events.lock().unwrap().push("inject-end");
-            } else {
-                events.lock().unwrap().push("handoff");
+        },
+        |_, prompt| {
+            let events = &events;
+            let release = &release;
+            async move {
+                if prompt == "/new" {
+                    events.lock().unwrap().push("inject-start");
+                    release.notified().await;
+                    events.lock().unwrap().push("inject-end");
+                } else {
+                    events.lock().unwrap().push("handoff");
+                }
+                Ok(())
             }
-            Ok(())
-        }
-    };
-    let events_for_boundary = Arc::clone(&events);
-    let note_boundary = move |_session_id, boundary| {
-        let events = Arc::clone(&events_for_boundary);
-        async move {
+        },
+        |_, boundary| {
             events.lock().unwrap().push(match boundary {
                 SelfClearBoundary::Cleared => "cleared",
                 SelfClearBoundary::ContentInjected => "content",
             });
-        }
-    };
-    let root = temp.path().to_path_buf();
-    let pending_for_driver = Arc::clone(&pending);
-    let driver = tokio::spawn(async move {
-        MailboxPoller::drive_self_clear_after_sustained_idle(
-            session_id,
-            "/new",
-            root,
-            pending_for_driver,
-            None,
-            Duration::ZERO,
-            Duration::ZERO,
-            Duration::from_secs(1),
-            session_state,
-            inject,
-            note_boundary,
-        )
-        .await;
-    });
-
-    tokio::time::timeout(Duration::from_secs(1), entered.wait())
-        .await
-        .expect("phase-1 injector reached barrier");
-    assert_eq!(state_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(*events.lock().unwrap(), vec!["poll", "inject-start"]);
+            std::future::ready(())
+        },
+    );
+    tokio::pin!(driver);
+    assert!(futures::poll!(&mut driver).is_pending());
+    assert_eq!(*events.lock().unwrap(), ["poll", "inject-start"]);
     assert!(temp.path().join("SELF-HANDOFF.md").exists());
-    release.wait().await;
+    release.notify_one();
     tokio::time::timeout(Duration::from_secs(1), driver)
         .await
-        .expect("driver completes")
-        .expect("driver task joins");
-
-    let events = events.lock().unwrap().clone();
-    let cleared = events.iter().position(|event| *event == "cleared").unwrap();
-    let phase2_poll = events
-        .iter()
-        .enumerate()
-        .skip(cleared + 1)
-        .find(|(_, event)| **event == "poll")
-        .map(|(index, _)| index)
         .unwrap();
-    assert!(cleared < phase2_poll, "{events:?}");
-    assert!(
-        events
-            .iter()
-            .position(|event| *event == "inject-end")
-            .unwrap()
-            < cleared
+    assert_eq!(
+        *events.lock().unwrap(),
+        [
+            "poll",
+            "inject-start",
+            "inject-end",
+            "cleared",
+            "poll",
+            "poll",
+            "handoff",
+            "content"
+        ]
     );
-    assert!(events.iter().position(|event| *event == "handoff").unwrap() > phase2_poll);
     assert!(pending.is_empty());
 }
 
@@ -291,38 +255,26 @@ async fn self_clear_driver_pi_phase1_failure_has_no_boundary_or_handoff() {
     let session_id = Uuid::new_v4();
     let pending = seeded_pending(session_id);
     let temp = root_with_handoff("Pi resume notes");
-    let attempted = Arc::new(Mutex::new(Vec::<String>::new()));
-    let attempted_seen = Arc::clone(&attempted);
-    let boundaries = Arc::new(Mutex::new(Vec::<SelfClearBoundary>::new()));
-    let boundaries_seen = Arc::clone(&boundaries);
-
-    MailboxPoller::drive_self_clear_after_sustained_idle(
+    let attempted = Mutex::new(Vec::new());
+    let (boundaries, note) = boundary_log();
+    drive_fixture(
         session_id,
         "/new",
-        temp.path().to_path_buf(),
-        Arc::clone(&pending),
+        temp.path().into(),
+        pending.clone(),
         None,
         Duration::ZERO,
         Duration::ZERO,
         Duration::from_secs(1),
-        |_session_id| async { (true, true) },
-        move |_session_id, prompt| {
-            let attempted = Arc::clone(&attempted_seen);
-            async move {
-                attempted.lock().unwrap().push(prompt);
-                Err("injection failed".to_string())
-            }
+        |_| async { (true, true) },
+        |_, prompt| {
+            attempted.lock().unwrap().push(prompt);
+            std::future::ready(Err("injection failed".into()))
         },
-        move |_session_id, boundary| {
-            let boundaries = Arc::clone(&boundaries_seen);
-            async move {
-                boundaries.lock().unwrap().push(boundary);
-            }
-        },
+        note,
     )
     .await;
-
-    assert_eq!(*attempted.lock().unwrap(), vec!["/new"]);
+    assert_eq!(*attempted.lock().unwrap(), ["/new"]);
     assert!(boundaries.lock().unwrap().is_empty());
     assert!(temp.path().join("SELF-HANDOFF.md").exists());
     assert!(pending.is_empty());
@@ -356,7 +308,7 @@ async fn self_clear_driver_injects_first_captured_summary_not_later_file() {
     // F8: record the boundary events the driver surfaces.
     let (boundary_events, note_boundary) = boundary_log();
 
-    MailboxPoller::drive_self_clear_after_sustained_idle(
+    drive_fixture(
         session_id,
         "/clear",
         temp.path().to_path_buf(),
@@ -425,7 +377,7 @@ async fn self_clear_driver_archives_before_inject_and_prompt_names_exact_path() 
         }
     };
 
-    MailboxPoller::drive_self_clear_after_sustained_idle(
+    drive_fixture(
         session_id,
         "/clear",
         temp.path().to_path_buf(),
@@ -500,7 +452,7 @@ async fn self_clear_driver_inject_failure_renames_handoff_back() {
     // F8: a failed phase-2 inject must fire Cleared only (no drop).
     let (boundary_events, note_boundary) = boundary_log();
 
-    MailboxPoller::drive_self_clear_after_sustained_idle(
+    drive_fixture(
         session_id,
         "/clear",
         temp.path().to_path_buf(),
@@ -564,7 +516,7 @@ async fn self_clear_driver_phase1_inject_failure_fires_no_boundary_events() {
 
     let (boundary_events, note_boundary) = boundary_log();
 
-    MailboxPoller::drive_self_clear_after_sustained_idle(
+    drive_fixture(
         session_id,
         "/clear",
         temp.path().to_path_buf(),
@@ -607,7 +559,7 @@ async fn self_clear_driver_without_root_handoff_prompts_root_name() {
         }
     };
 
-    MailboxPoller::drive_self_clear_after_sustained_idle(
+    drive_fixture(
         session_id,
         "/clear",
         temp.path().to_path_buf(),
@@ -900,5 +852,142 @@ async fn plain_self_clear_process_message_rejects_invalid_self_requests() {
         assert!(!ack.is_file(), "{case}");
         assert!(read_reject_reason(root, &mid).is_some(), "{case}");
         assert!(!pending_self_clear_contains(&app, sid).await);
+    }
+}
+
+#[allow(clippy::too_many_arguments, reason = "existing fixtures")]
+pub(super) async fn drive_fixture<P, W, N>(
+    sid: Uuid,
+    clear: &str,
+    root: PathBuf,
+    pending: Arc<crate::PendingSelfClear>,
+    summary: Option<ForgottenSummary>,
+    idle: Duration,
+    _poll: Duration,
+    cap: Duration,
+    state: impl FnMut(Uuid) -> P + Send,
+    mut write: impl FnMut(Uuid, String) -> W + Send,
+    note: impl FnMut(Uuid, SelfClearBoundary) -> N + Send,
+) -> self_handoff::failure::SelfHandoffOutcome
+where
+    P: Future<Output = (bool, bool)> + Send,
+    W: Future<Output = Result<(), String>> + Send,
+    N: Future<Output = ()> + Send,
+{
+    use crate::phone::mailbox::host::LegacyMark;
+    use crate::phone::mailbox::poller::{Failure, Sample, Timing};
+    use crate::session::purge_guard::PurgeGuard;
+    use self_handoff::failure::{SelfHandoffFailure, SelfHandoffOutcome};
+    use self_handoff::LegacyResult;
+    let failure = |continuation, reason| {
+        SelfHandoffOutcome::Failed(SelfHandoffFailure {
+            action: SELF_CLEAR_ACTION,
+            attempt: Uuid::new_v4(),
+            original: sid,
+            current: Some(sid),
+            root: root.clone(),
+            continuation,
+            reason,
+            forgotten: summary.is_some(),
+        })
+    };
+    let Some(lease) = pending.legacy_lease(sid) else {
+        return failure(
+            false,
+            format!("clear driver missing legacy reservation for {sid}"),
+        );
+    };
+    let state = Mutex::new(state);
+    let note = Mutex::new(note);
+    let timing = Timing {
+        idle,
+        timeout: Duration::from_secs(u64::from(cap.is_zero())),
+    };
+    let ticket = PurgeGuard::default()
+        .admit(sid, (sid, chrono::Utc::now(), Uuid::new_v4()), timing, true)
+        .unwrap();
+    let (_, _, result) = MailboxPoller::drive_self_clear_after_sustained_idle(
+        ticket,
+        &root,
+        clear,
+        summary.as_ref(),
+        idle,
+        cap,
+        || async {
+            if cap.is_zero() {
+                std::future::pending::<()>().await;
+            }
+            let read = state.lock().unwrap()(sid);
+            let (present, mirror) = read.await;
+            present.then_some(mirror).ok_or(Failure::Gone)
+        },
+        |_| Sample::Idle(Duration::MAX, None),
+        std::future::pending,
+        |text, permit| {
+            permit.authorize(|_| Ok(true), || true).unwrap();
+            write(sid, text)
+        },
+        |mark| {
+            let boundary = match mark {
+                LegacyMark::Cleared => SelfClearBoundary::Cleared,
+                LegacyMark::Content => SelfClearBoundary::ContentInjected,
+            };
+            let stamp = note.lock().unwrap()(sid, boundary);
+            async move {
+                stamp.await;
+                true
+            }
+        },
+    )
+    .await;
+    assert!(pending.release(&lease));
+    match result {
+        LegacyResult::Delivered => SelfHandoffOutcome::Completed,
+        LegacyResult::Failed(second, reason) => failure(second, reason),
+        LegacyResult::Expired => failure(false, "queue_expired".into()),
+        LegacyResult::Unconfirmed(_) => panic!("fixture always confirms marks"),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_handoff_unconfirmed_marks_never_replay() {
+    use super::handle_self::{pending, LegacyRun};
+    use crate::phone::mailbox::host::LegacyMark::{Cleared, Content};
+    for mark in [Cleared, Content] {
+        for revoke in [false, true] {
+            let mut run = LegacyRun::new().await;
+            let hooks = Arc::get_mut(&mut run.hooks).unwrap();
+            hooks.fail = (!revoke).then_some(mark);
+            hooks.revoke_after = revoke.then_some(mark);
+            let mut owner = run.queue(0, 0).await;
+            let mut successor = run.next(run.sid);
+            if mark == Content {
+                run.reset(&mut owner).await;
+                tokio::time::advance(Duration::from_millis(500)).await;
+            }
+            pending(&mut owner);
+            pending(&mut successor);
+            owner.await;
+            let warnings = issue_3189_warnings(&run.app);
+            assert_eq!(warnings.len(), 1);
+            let stage = if mark == Content {
+                "ContentInjected"
+            } else {
+                "Cleared"
+            };
+            assert!(warnings[0].key.ends_with(&format!(":{stage}:{}", run.sid)));
+            assert!(warnings[0].message.contains("do not resend"));
+            if mark == Cleared {
+                assert_eq!(run.marks(), [Cleared]);
+                assert_eq!(run.writes().len(), 3);
+                assert!(run.root.path().join("SELF-HANDOFF.md").exists());
+            } else {
+                assert_eq!(run.marks(), [Cleared, Content]);
+                assert_eq!(run.writes().len(), 6);
+                assert!(run.archive().exists());
+            }
+            run.captured(None);
+            assert!(futures::poll!(successor).is_ready());
+        }
     }
 }

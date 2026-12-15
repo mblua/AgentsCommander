@@ -647,6 +647,73 @@ pub(crate) fn owned_replacement_launch_recipe(
     })
 }
 
+pub(crate) use crate::session::purge_guard::{
+    Action, Diagnostic, Failure, Permit, Sample, Ticket, Timing, Turn,
+};
+use crate::session::purge_guard::{LegacyCapture, PurgeGuard};
+pub(crate) type Identity = (Uuid, chrono::DateTime<chrono::Utc>, Uuid);
+pub(crate) type LegacyTarget = (
+    super::host::LegacyBoundary,
+    crate::pty::manager::PtySnapshotRouteProof,
+);
+
+pub(crate) struct LegacyLease {
+    pub guard: Arc<PurgeGuard>,
+    pub capture: Option<LegacyCapture>,
+    pub release: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Drop for LegacyLease {
+    fn drop(&mut self) {
+        let _exclusive = self.guard.legacy_admission();
+        drop(self.capture.take());
+        if let Some(release) = self.release.take() {
+            release();
+        }
+    }
+}
+
+impl MailboxPoller {
+    #[cfg(test)]
+    pub(crate) async fn admit(
+        &self,
+        app: &impl MailboxHost,
+        id: Identity,
+        action: Action,
+        legacy: bool,
+    ) -> Result<Ticket<Identity>, Failure> {
+        let timing = Self::timing(app, action).await?;
+        app.purge_required().admit(id.0, id, timing, legacy)
+    }
+
+    pub(crate) async fn timing(app: &impl MailboxHost, action: Action) -> Result<Timing, Failure> {
+        let s = app.pty_settings().read().await.session_fifo;
+        let p = action.select(s.message, s.handoff, s.close, s.purge)?;
+        Ok(Timing::seconds(
+            p.queue_timeout_seconds,
+            p.inactivity_required_time,
+        ))
+    }
+
+    pub(crate) fn sample(
+        detector: &crate::pty::idle_detector::IdleDetector,
+        id: Uuid,
+        mirror: bool,
+    ) -> Sample {
+        if !mirror {
+            return Sample::Busy;
+        }
+        let Some(r) = detector.try_fifo_sample(id) else {
+            return Sample::Contended;
+        };
+        let settled = r.last_resize_age.is_none_or(|age| age >= r.resize_grace);
+        match r.activity_age {
+            Some(age) if r.watcher_idle && settled => Sample::Idle(age, r.last_resize_age),
+            _ => Sample::Busy,
+        }
+    }
+}
+
 pub struct MailboxPoller {
     pub(crate) messages: Arc<crate::config::injected_messages::MessageWarnings>,
     pub(crate) host_pty_slots: Arc<tokio::sync::Semaphore>,

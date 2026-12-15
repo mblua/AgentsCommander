@@ -266,7 +266,7 @@ pub(super) async fn persist_merging_failed_to_dir_for_project_paths_result_core(
         PersistMode::NoPrune,
         carrier_permit,
         project_paths,
-        &failed,
+        PreparationPolicy::Existing(&failed),
     )
     .await
 }
@@ -683,27 +683,81 @@ pub(super) fn protected_preparation_survives(
         })
 }
 
+#[derive(Clone, Copy)]
+enum PreparationPolicy<'a> {
+    Existing(&'a [PersistedSession]),
+    LegacyBoundary(#[cfg(test)] Option<&'a LegacyHook>),
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LegacyStep {
+    BeforePermit,
+    BeforeManager,
+    Effect,
+    BeforeProbe,
+    UnknownSlot,
+    BeforeSave,
+    Recapture,
+    Preparing,
+    Prepared,
+}
+
+#[cfg(test)]
+pub(crate) type LegacyHook =
+    dyn Fn(&Path, LegacyStep, &[PersistedSession]) -> Result<bool, String> + Send + Sync;
+
+#[cfg(test)]
+impl PreparationPolicy<'_> {
+    fn observe(
+        self,
+        dir: &Path,
+        step: LegacyStep,
+        prep: &PersistPreparation,
+    ) -> Result<bool, String> {
+        match self {
+            Self::LegacyBoundary(Some(hook)) => hook(dir, step, &prep.kept),
+            _ => Ok(false),
+        }
+    }
+}
+
 /// The accepted operation owns U and may release it on an actual protection
 /// conflict. Its RAM transition is never replayed; only the whole snapshot is
 /// recaptured. Failed-recoverable recipes remain explicit owned inputs.
-pub(super) async fn persist_preparation_owned(
+async fn persist_preparation_owned(
     mgr: &SessionManager,
     dir: &Path,
     mut prep: PersistPreparation,
     mode: PersistMode,
     mut permit: CarrierMutationPermit,
     roots: Option<&[String]>,
-    failed: &[PersistedSession],
+    policy: PreparationPolicy<'_>,
 ) -> Result<(), String> {
     let mut foreign_done = HashSet::new();
     let mut backoff = RecaptureBackoff::new("preparation_owned");
     loop {
+        #[cfg(test)]
+        policy.observe(dir, LegacyStep::BeforeProbe, &prep)?;
         let identity = probe_publication_directory(dir, false);
+        #[cfg(test)]
+        let unknown = matches!(
+            identity,
+            super::carrier::PublicationDirectoryIdentity::Unknown
+        );
         let slot = resolve_publication_slot(dir, identity);
         let Some(slot) = slot else {
             drop(permit);
+            #[cfg(test)]
+            if unknown {
+                policy.observe(dir, LegacyStep::UnknownSlot, &prep)?;
+            }
             backoff.wait("publication_slot_unresolved").await;
             permit = acquire_carrier_mutation_permit().await;
+            // The new epoch may already describe a replacement. Never pair it with old rows.
+            if let PreparationPolicy::LegacyBoundary(..) = policy {
+                prep = recapture_preparation(mgr, roots, policy, dir).await?;
+            }
             continue;
         };
         let epoch = slot.lock().ok().map(|state| state.epoch);
@@ -733,6 +787,12 @@ pub(super) async fn persist_preparation_owned(
                     .collect::<Vec<_>>();
                 handle_orphan_drops(Some(mgr), dir, &drops, mode, &permit, Some(&dispositions))
                     .await;
+                #[cfg(test)]
+                let epoch = if policy.observe(dir, LegacyStep::BeforeSave, &prep)? {
+                    epoch.wrapping_add(1) // Force the actual stale-epoch Recapture.
+                } else {
+                    epoch
+                };
                 match save_current_snapshot_guarded(
                     mgr, &permit, dir, &prep.kept, &captured, epoch, None,
                 )
@@ -756,24 +816,44 @@ pub(super) async fn persist_preparation_owned(
             }
         }
         drop(permit);
+        #[cfg(test)]
+        policy.observe(dir, LegacyStep::Recapture, &prep)?;
         backoff.wait("protection_mismatch").await;
         permit = acquire_carrier_mutation_permit().await;
-        let mut snapshot = snapshot_sessions(mgr).await;
-        snapshot.extend(failed.iter().cloned());
-        let aggregate = mgr.aggregate_snapshot().await;
-        let snapshot = deduplicate_preserving_affected(
-            snapshot,
-            &aggregate.failed_binding_recipes,
-            &aggregate.binding_origins,
-        );
-        prep = match roots {
-            Some(roots) => prepare_persist_snapshot(snapshot, roots).await?,
-            None => PersistPreparation {
-                kept: snapshot,
-                drops: Vec::new(),
-            },
-        };
+        prep = recapture_preparation(mgr, roots, policy, dir).await?;
     }
+}
+
+async fn recapture_preparation(
+    mgr: &SessionManager,
+    roots: Option<&[String]>,
+    policy: PreparationPolicy<'_>,
+    _dir: &Path,
+) -> Result<PersistPreparation, String> {
+    #[cfg(test)]
+    if let PreparationPolicy::LegacyBoundary(Some(hook)) = policy {
+        hook(_dir, LegacyStep::Preparing, &[])?;
+    }
+    let mut snapshot = snapshot_sessions(mgr).await;
+    if let PreparationPolicy::Existing(failed) = policy {
+        snapshot.extend(failed.iter().cloned());
+    }
+    let aggregate = mgr.aggregate_snapshot().await;
+    let snapshot = deduplicate_preserving_affected(
+        snapshot,
+        &aggregate.failed_binding_recipes,
+        &aggregate.binding_origins,
+    );
+    let prep = match roots {
+        Some(roots) => prepare_persist_snapshot(snapshot, roots).await?,
+        None => PersistPreparation {
+            kept: snapshot,
+            drops: Vec::new(),
+        },
+    };
+    #[cfg(test)]
+    policy.observe(_dir, LegacyStep::Prepared, &prep)?;
+    Ok(prep)
 }
 
 pub(super) fn same_protection_set(a: &[CarrierProtection], b: &[CarrierProtection]) -> bool {
@@ -812,6 +892,31 @@ pub(super) async fn snapshot_and_save_locked(
     project_paths: Option<&[String]>,
     carrier_permit: CarrierMutationPermit,
 ) -> Result<(), String> {
+    let policy = PreparationPolicy::Existing(&[]);
+    snapshot_and_save(mgr, dir, project_paths, carrier_permit, policy).await
+}
+
+pub(crate) async fn save_legacy_boundary(
+    mgr: &SessionManager,
+    dir: &Path,
+    roots: &[String],
+    permit: CarrierMutationPermit,
+    #[cfg(test)] hook: Option<&LegacyHook>,
+) -> Result<(), String> {
+    let policy = PreparationPolicy::LegacyBoundary(
+        #[cfg(test)]
+        hook,
+    );
+    snapshot_and_save(mgr, dir, Some(roots), permit, policy).await
+}
+
+async fn snapshot_and_save(
+    mgr: &SessionManager,
+    dir: &Path,
+    project_paths: Option<&[String]>,
+    carrier_permit: CarrierMutationPermit,
+    policy: PreparationPolicy<'_>,
+) -> Result<(), String> {
     let snapshot = snapshot_sessions(mgr).await;
     let prep = match project_paths {
         Some(project_paths) => prepare_persist_snapshot(snapshot, project_paths).await?,
@@ -827,7 +932,7 @@ pub(super) async fn snapshot_and_save_locked(
         PersistMode::NoPrune,
         carrier_permit,
         project_paths,
-        &[],
+        policy,
     )
     .await
 }

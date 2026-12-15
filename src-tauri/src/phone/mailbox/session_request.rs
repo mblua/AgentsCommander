@@ -5,15 +5,12 @@
 
 mod purge;
 
-#[cfg(not(test))]
-use super::handoff::SELF_CLEAR_MAX_DEFER;
-#[cfg(not(test))]
-use super::handoff::SELF_CLEAR_POLL;
-#[cfg(not(test))]
-use super::handoff::SELF_CLEAR_SETTLE;
+use super::handoff::SELF_CLEAR_SETTLE_SECS;
 use super::handoff::{ARCHIVE_TIMESTAMP_FORMAT, PURGE_WG_ACTION, SELF_HANDOFF_ROOT_NAME};
+use super::host::LegacyBoundary;
 use super::notice::derive_project_from_outbox_path;
 use super::poller::{evaluate_gate, MailboxPoller, PurgeGatePeer};
+use super::poller::{Action, Identity, LegacyLease, LegacyTarget, Ticket};
 use super::settle::{archive_root_md, capture_self_forget_summary};
 use crate::config::sessions_persistence::RaiseHandPersistOutcome;
 use crate::config::settings::SettingsState;
@@ -21,6 +18,7 @@ use crate::filesystem::phone_mailbox as mailbox_disk;
 use crate::phone::mailbox::host::MailboxHost;
 use crate::phone::types::OutboxMessage;
 use crate::pty::inject::LogicalPtyCommand;
+use crate::pty::manager::PtyManager;
 use crate::session::maintenance::{MaintenanceError, PendingSelfClear};
 use crate::session::manager::SessionManager;
 use crate::session::session::SessionInfo;
@@ -305,65 +303,120 @@ impl MailboxPoller {
             return outcome;
         }
 
-        // 3. Idempotency - atomic check-and-set. insert() returns false if already present.
-        let (newly_inserted, status) = match Self::reserve_legacy_status(&pending, session_id) {
-            Ok(reserved) => reserved,
-            Err(error) => {
-                return self.reject_message(path, msg, &error.to_string()).await;
-            }
+        #[cfg(test)]
+        Self::seed_legacy_fixture_route(app, session_id, &session);
+        let request = msg.request_id.as_ref().unwrap_or(&msg.id).clone();
+        let prepared = Self::prepare_legacy(app, session_id, session, clear_text, request).await;
+        let (ack, owner) = match prepared {
+            Ok(value) => value,
+            Err(error) => return self.reject_message(path, msg, &error).await,
         };
-
-        // 4. Spawn the deferred two-phase sustained-idle gate (detached; never blocks the poller).
-        //    MED-4: gated under #[cfg(not(test))] so handle_self_clear unit tests assert
-        //    queue + idempotency WITHOUT launching a live 500ms poll task. The gate's
-        //    decision policy is covered separately by the pure `self_clear_gate_advance` tests.
-        //    Durations are passed in so a future integration test can drive it fast.
-        if newly_inserted {
-            let root = std::path::Path::new(&session.working_directory);
-            let forgotten_summary = Self::archive_self_forget(root, session_id);
-
+        if let Some(owner) = owner {
+            #[cfg(test)]
+            Self::launch_legacy_fixture(owner);
             #[cfg(not(test))]
-            {
-                let app_clone = app.clone();
-                // The root travels with the task (same queue-time snapshot the
-                // SELF-FORGET archive above used) so Phase 2 can archive the handoff
-                // without a mid-flight session-manager lookup. A session's working
-                // directory never changes while its id stays alive.
-                let root = root.to_path_buf();
-                app.spawn_background(Box::pin(async move {
-                    Self::run_self_clear_after_sustained_idle(
-                        &app_clone,
-                        session_id,
-                        clear_text,
-                        root,
-                        forgotten_summary,
-                        SELF_CLEAR_SETTLE,
-                        SELF_CLEAR_POLL,
-                        SELF_CLEAR_MAX_DEFER,
-                    )
-                    .await;
-                }));
-            }
-            #[cfg(test)]
-            let _ = (clear_text, &forgotten_summary);
-            log::info!(
-                "[mailbox] self-handoff-and-clear queued for session {} (from '{}')",
-                session_id,
-                msg.from
-            );
-            #[cfg(test)]
-            let _ = app;
-        } else {
-            log::info!(
-                "[mailbox] self-handoff-and-clear already pending for session {} (from '{}')",
-                session_id,
-                msg.from
-            );
+            app.spawn_background(owner);
         }
-
-        // 5. Write the queue-ack response, then move the message to delivered/.
-        self.write_self_clear_response(app, path, msg, session_id, status, is_app_outbox)
+        log::info!(
+            "[mailbox] self-handoff-and-clear {} for session {session_id}",
+            ack.0
+        );
+        self.write_self_clear_response(app, path, msg, session_id, ack, is_app_outbox)
             .await
+    }
+
+    pub(crate) async fn prepare_legacy(
+        host: &impl MailboxHost,
+        sid: Uuid,
+        original: SessionInfo,
+        clear: &'static str,
+        request: String,
+    ) -> Result<((&'static str, u32), Option<super::self_clear::Driver>), String> {
+        let timing = Self::timing(host, Action::Handoff)
+            .await
+            .map_err(|_| "handoff timing unavailable")?;
+        let manager = host.sessions().read().await.clone();
+        let route = PtyManager::snapshot_route_proof(host.routes(), sid)
+            .map_err(|_| "self-handoff route unavailable")?;
+        let authority = PtyManager::authority_route_proof(host.routes(), sid)
+            .map_err(|_| "self-handoff authority unavailable")?;
+        let binding = LegacyBoundary {
+            session_id: sid,
+            original,
+            clear,
+            route: Arc::new(authority),
+        };
+        let target: LegacyTarget = (binding, route);
+        let guard = host.purge_required();
+        let pending = host.pending_clear().clone();
+        let (ack, admitted) = manager
+            .with_response_close_facts(|facts| {
+                let row = facts
+                    .rows
+                    .iter()
+                    .find(|row| row.id == sid)
+                    .ok_or("self-handoff session missing")?;
+                Self::legacy_ready(&target, row).map_err(|_| "self-handoff session changed")?;
+                let identity = (sid, row.created_at, row.token);
+                target
+                    .0
+                    .route
+                    .try_legacy_boundary(sid, row.backend_kind, || {
+                        let _exclusive = guard.legacy_admission();
+                        let lease = match pending.reserve_legacy(sid) {
+                            Ok(lease) => lease,
+                            Err(MaintenanceError::AlreadyLegacy) => {
+                                let secs = guard
+                                    .legacy_timing(sid)
+                                    .map_or(SELF_CLEAR_SETTLE_SECS, |t| t.idle.as_secs());
+                                return Ok((("already_queued", secs as u32), None));
+                            }
+                            Err(error) => return Err(error.to_string()),
+                        };
+                        let mut ticket: Ticket<Identity> = match guard
+                            .admit(sid, identity, timing, true)
+                        {
+                            Ok(ticket) => ticket,
+                            Err(error) => {
+                                pending.release(&lease);
+                                return Err(format!("self-handoff admission failed: {error:?}"));
+                            }
+                        };
+                        let lease = LegacyLease {
+                            guard: guard.clone(),
+                            capture: ticket.take_capture(),
+                            release: Some(Box::new(move || {
+                                pending.release(&lease);
+                            })),
+                        };
+                        Ok((
+                            ("queued", timing.idle.as_secs() as u32),
+                            Some((ticket, lease)),
+                        ))
+                    })
+                    .map_err(|_| "self-handoff route busy")?
+                    .ok_or("self-handoff route changed")?
+            })
+            .await?;
+        let Some((ticket, lease)) = admitted else {
+            return Ok((ack, None));
+        };
+        let root = std::path::Path::new(&target.0.original.working_directory);
+        let summary = Self::archive_self_forget(root, sid);
+        let host = host.clone();
+        let owner = async move {
+            Self::run_self_clear_after_sustained_idle(
+                &host,
+                target,
+                ticket,
+                lease,
+                summary,
+                request,
+                timing.idle,
+            )
+            .await;
+        };
+        Ok((ack, Some(Box::pin(owner))))
     }
 
     /// Resolves the self-clear target session, its id and the logical-clear text.
@@ -439,25 +492,6 @@ impl MailboxPoller {
         };
 
         Ok((session, session_id, clear_text))
-    }
-
-    /// Reserves the legacy self-clear slot. Returns whether it was newly inserted and the
-    /// matching queue-ack status; an existing legacy reservation is not an error.
-    fn reserve_legacy_status(
-        pending: &PendingSelfClear,
-        session_id: Uuid,
-    ) -> Result<(bool, &'static str), MaintenanceError> {
-        let newly_inserted = match pending.reserve_legacy(session_id) {
-            Ok(_) => true,
-            Err(MaintenanceError::AlreadyLegacy) => false,
-            Err(error) => return Err(error),
-        };
-        let status = if newly_inserted {
-            "queued"
-        } else {
-            "already_queued"
-        };
-        Ok((newly_inserted, status))
     }
 
     /// Existence gate - REFUSE if the agent did not write its handoff notes. Clearing with

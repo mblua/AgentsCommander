@@ -1,7 +1,37 @@
+import type { SessionAction, SessionFifo } from "../../shared/session-fifo";
 import type { AgentConfig, AppSettings } from "../../shared/types";
 import type { TempRoomAgentChoice } from "../../shared/temp-rooms";
 import { readTutorialFlags } from "../../shared/tutorial-settings";
 import { FEATURE_FLAGS, featureFlagValue } from "./settings/featureFlags";
+
+export function sessionFifoOf(value?: SessionFifo): SessionFifo {
+  const timing = (action: SessionAction) => ({
+    queueTimeoutSeconds: value?.[action]?.queueTimeoutSeconds ?? 0,
+    inactivityRequiredTime:
+      value?.[action]?.inactivityRequiredTime ?? (action === "handoff" ? 30 : 0),
+  });
+  return {
+    message: timing("message"),
+    handoff: timing("handoff"),
+    close: timing("close"),
+    purge: timing("purge"),
+  };
+}
+
+function mergeSessionFifo(draft: AppSettings, fresh: AppSettings, seed: AppSettings | null) {
+  const result = sessionFifoOf(draft.sessionFifo);
+  if (!seed) return result;
+  const initial = sessionFifoOf(seed.sessionFifo);
+  const latest = sessionFifoOf(fresh.sessionFifo);
+  for (const action of Object.keys(result) as SessionAction[]) {
+    for (const field of ["queueTimeoutSeconds", "inactivityRequiredTime"] as const) {
+      if (result[action][field] === initial[action][field]) {
+        result[action][field] = latest[action][field];
+      }
+    }
+  }
+  return result;
+}
 
 function featureFlagFields(draft: AppSettings, fresh: AppSettings, seed: AppSettings | null) {
   return Object.fromEntries(FEATURE_FLAGS.map((flag) => {
@@ -176,6 +206,7 @@ export function mergeSettingsForSavePreservingProjects(
     ...webServerFields(draft, fresh, modalSeed),
     ...apiServerFields(draft, fresh, modalSeed),
     ...outside.picked,
+    sessionFifo: mergeSessionFifo(draft, fresh, modalSeed),
     responseCloseEnabled: modalSeed && (draft.responseCloseEnabled ?? true) === (modalSeed.responseCloseEnabled ?? true)
       ? (fresh.responseCloseEnabled ?? true)
       : (draft.responseCloseEnabled ?? true),

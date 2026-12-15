@@ -5,6 +5,10 @@
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use uuid::Uuid;
+mod fifo;
+pub(crate) use fifo::{
+    Action, Diagnostic, Failure, LegacyCapture, Permit, Sample, Ticket, Timing, Turn,
+};
 
 /// Cross-cutting gate for `purge-wg`. Two jobs:
 ///
@@ -25,6 +29,8 @@ use uuid::Uuid;
 /// freeze typing app-wide for 30 seconds.
 #[derive(Default)]
 pub struct PurgeGuard {
+    fifo: std::sync::Arc<fifo::Queues>,
+    admission: std::sync::Mutex<()>,
     active: AtomicBool,
     target_sids: std::sync::RwLock<HashSet<Uuid>>,
     target_fqns: std::sync::RwLock<HashSet<String>>,
@@ -37,6 +43,26 @@ pub struct PurgeLease<'a> {
 }
 
 impl PurgeGuard {
+    pub(crate) fn legacy_admission(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.admission
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn legacy_timing(&self, sid: Uuid) -> Option<Timing> {
+        self.fifo.legacy_timing(sid)
+    }
+
+    pub(crate) fn admit<I>(
+        &self,
+        sid: Uuid,
+        identity: I,
+        timing: Timing,
+        legacy: bool,
+    ) -> Result<Ticket<I>, Failure> {
+        self.fifo.admit(sid, identity, timing, legacy)
+    }
+
     /// True while any purge holds a lease. Used by the DB dispatcher,
     /// which must skip its tick BEFORE leasing a row and therefore does not
     /// yet know the row's target (§5.5e, F-5).

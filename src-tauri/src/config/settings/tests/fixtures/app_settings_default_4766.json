@@ -103,6 +103,24 @@
   "screenshotHyprlandBind": false,
   "selectedRowRailColor": "#FFFFFF",
   "selectedRowRailWidth": "9px",
+  "sessionFifo": {
+    "close": {
+      "inactivityRequiredTime": 0,
+      "queueTimeoutSeconds": 0
+    },
+    "handoff": {
+      "inactivityRequiredTime": 30,
+      "queueTimeoutSeconds": 0
+    },
+    "message": {
+      "inactivityRequiredTime": 0,
+      "queueTimeoutSeconds": 0
+    },
+    "purge": {
+      "inactivityRequiredTime": 0,
+      "queueTimeoutSeconds": 0
+    }
+  },
   "sidebarAlwaysOnTop": false,
   "sidebarCompactHotkey": "Ctrl+Shift+E",
   "sidebarStyle": "noir-minimal",

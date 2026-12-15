@@ -149,6 +149,7 @@ fn fields_3(s: &AppSettings, d: &mut fmt::DebugStruct<'_, '_>) {
     d.field("typing_hold_seconds", &s.typing_hold_seconds);
     d.field("response_close_enabled", &s.response_close_enabled);
     d.field("response_close_idle_seconds", &s.response_close_idle_seconds);
+    d.field("session_fifo", &s.session_fifo);
     d.field("room_idle_confirmation_seconds", &s.room_idle_confirmation_seconds);
     d.field("context_history_enabled", &s.context_history_enabled);
     d.field("context_history_retention_days", &s.context_history_retention_days);
@@ -204,6 +205,7 @@ fn all_fields_listed(s: &AppSettings) {
         container_credentials_from_host: _, watchers: _, watchers_geometry: _, quota_sources: _,
         menu_guard_enabled: _, typing_hold_seconds: _, response_close_enabled: _,
         response_close_idle_seconds: _, room_idle_confirmation_seconds: _,
+        session_fifo: _,
         context_history_enabled: _, context_history_retention_days: _,
         context_history_session_windows: _, context_history_color_sessions: _,
         temp_room_agent: _, ipc_blackbox_enabled: _,

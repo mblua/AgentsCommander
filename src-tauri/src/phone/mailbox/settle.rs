@@ -207,6 +207,7 @@ pub(crate) enum SelfClearGateAction {
 pub(crate) enum SelfClearBoundary {
     /// Phase-1 logical clear (/clear or Pi /new) reached the PTY: stamp the durable fresh intent
     /// (C2).
+    #[cfg(test)]
     Cleared,
     /// Phase-2 handoff prompt reached the PTY: post-boundary content, drop it.
     ContentInjected,
@@ -374,38 +375,48 @@ pub(crate) fn archive_handoff_for_inject(
 /// re-issue (the older code expressed the same semantics by not archiving on inject failure).
 /// Refuses to clobber: if a NEW entry named `SELF-HANDOFF.md` appeared at the root in the
 /// interim, the archived copy stays where it is (still recoverable under `self-clear/`). The
-/// exists-then-rename pair is not atomic (Windows rename replaces an existing file), but the
-/// window is milliseconds on a session that just failed an inject; accepted as best-effort.
+/// publication itself is atomic even if the root name is recreated during recovery.
 pub(crate) fn restore_handoff_after_failed_inject(
     root: &std::path::Path,
     archived: &std::path::Path,
     action: &str,
 ) {
+    restore_handoff(root, archived, action, || {});
+}
+
+pub(crate) fn restore_handoff(
+    root: &std::path::Path,
+    archived: &std::path::Path,
+    action: &str,
+    before_publish: impl FnOnce(),
+) -> bool {
     let src = root.join(SELF_HANDOFF_ROOT_NAME);
-    if phone_mailbox::mailbox_path_exists(&src) {
-        log::warn!(
-            "[mailbox] {}: not restoring {} after failed inject; a new SELF-HANDOFF.md already \
-            exists at the root",
-            action,
-            archived.display()
-        );
-        return;
+    before_publish();
+    match crate::path_identity::publish_new_file_atomic(archived, &src) {
+        Ok(()) => {
+            log::info!(
+                "[mailbox] {action}: restored {} after failed inject",
+                src.display()
+            );
+            true
+        }
+        Err(e) => {
+            log::warn!(
+                "[mailbox] {action}: cannot restore {} to {} without replacing a new file: {e}",
+                archived.display(),
+                src.display()
+            );
+            false
+        }
     }
-    match phone_mailbox::rename_mailbox_document(archived, &src) {
-        Ok(()) => log::info!(
-            "[mailbox] {}: restored {} -> {} after failed inject",
-            action,
-            archived.display(),
-            src.display()
-        ),
-        Err(e) => log::warn!(
-            "[mailbox] {}: failed to restore {} to the root after failed inject (non-fatal; \
-            re-issue needs the file recreated or recovered from self-clear/): {}",
-            action,
-            archived.display(),
-            e
-        ),
-    }
+}
+
+pub(crate) fn handoff_deadline(
+    cleared: tokio::time::Instant,
+    idle: std::time::Duration,
+    max_defer: std::time::Duration,
+) -> Option<tokio::time::Instant> {
+    cleared.checked_add(idle)?.checked_add(max_defer)
 }
 
 /// Shared Phase-2 tail for both self-handoff drivers: archive the handoff FIRST, inject a
@@ -421,10 +432,10 @@ pub(crate) async fn inject_handoff_prompt_with_archive<Inject, InjectFut>(
     action: &'static str,
     build_prompt: fn(&str, Option<&str>) -> String,
     forgotten_summary: Option<&ForgottenSummary>,
-    inject: &mut Inject,
+    inject: Inject,
 ) -> bool
 where
-    Inject: FnMut(Uuid, String) -> InjectFut + Send + 'static,
+    Inject: FnOnce(Uuid, String) -> InjectFut + Send,
     InjectFut: std::future::Future<Output = Result<(), String>> + Send,
 {
     let ts = chrono::Local::now()
