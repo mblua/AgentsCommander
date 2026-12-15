@@ -41,7 +41,14 @@ impl QuestionBoardOperations for FakeOperations {
     }
 
     fn question_board_status(&self) -> BoxResult<'_> {
-        self.record("status".into(), json!({"openCount": 3}))
+        self.record(
+            "status".into(),
+            json!({
+                "openCount": 3, "rooms": [
+                    {"roomKey": "439db738f9ae42e39c2a292e978450d0", "count": 2, "blocking": true}
+                ]
+            }),
+        )
     }
 }
 
@@ -74,7 +81,14 @@ async fn each_command_routes_to_its_method_with_parsed_args() {
 async fn status_passes_the_value_through() {
     let ops = FakeOperations::default();
     let status = run(&ops, "question_board_status", json!({})).await;
-    assert_eq!(status, Some(Ok(json!({"openCount": 3}))));
+    assert_eq!(
+        status,
+        Some(Ok(json!({
+            "openCount": 3, "rooms": [
+                {"roomKey": "439db738f9ae42e39c2a292e978450d0", "count": 2, "blocking": true}
+            ]
+        })))
+    );
     assert_eq!(ops.take(), ["status"]);
 }
 

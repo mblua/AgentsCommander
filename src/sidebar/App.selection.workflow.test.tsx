@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SidebarApp from "./App";
 import { sessionsStore } from "./stores/sessions";
 import { __setTransportForTests } from "../shared/ipc";
+import { QuestionBoardAPI } from "../shared/question-board";
 import { FakeTransport } from "../shared/testing/fake-transport";
 import type { TransportConnectionState, UnlistenFn } from "../shared/transport";
 import { voiceRecorder } from "../shared/voice-recorder";
@@ -67,6 +68,10 @@ class TrackingFakeTransport extends FakeTransport {
       unlisten();
     };
   }
+}
+
+function isolateQuestionBoardConnection(): void {
+  vi.spyOn(QuestionBoardAPI, "onConnected").mockResolvedValue(() => undefined);
 }
 
 class RacingConnectionTransport extends FakeTransport {
@@ -312,6 +317,7 @@ describe("SidebarApp authoritative selection workflow", () => {
     const fake = new TrackingFakeTransport();
     setup(fake, []);
     fake.resolve("get_active_session", initialSelection());
+    isolateQuestionBoardConnection();
     const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
     await waitFor(() => expect(sessionsStore.selectionRevision).toBe(0));
     rendered.cleanup();
@@ -325,6 +331,7 @@ describe("SidebarApp authoritative selection workflow", () => {
     fake.selectionRegistrationGate = gate.promise;
     setup(fake, []);
     fake.resolve("get_active_session", initialSelection());
+    isolateQuestionBoardConnection();
     const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
     rendered.cleanup();
     const restoreLateTransport = __setTransportForTests(fake);

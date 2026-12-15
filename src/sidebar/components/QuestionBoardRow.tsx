@@ -1,35 +1,16 @@
-import { Component, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { Component, createSignal, onCleanup, Show } from "solid-js";
 import { QuestionBoardAPI } from "../../shared/question-board";
-import type { UnlistenFn } from "../../shared/transport";
+import { useQuestionBoardCounts } from "./QuestionBoardCounts";
 
 const OPEN_ERROR = "Enable the web server in Settings to open the question board.";
 const ERROR_MS = 6000;
 
 /** Sidebar row with the live open-question count; click opens the board. */
 const QuestionBoardRow: Component = () => {
-  const [count, setCount] = createSignal(0);
+  const counts = useQuestionBoardCounts();
   const [error, setError] = createSignal<{ message: string; raw: string } | null>(null);
-  let unlisten: UnlistenFn | null = null;
-  let disposed = false;
   let errorTimer: ReturnType<typeof setTimeout> | undefined;
-
-  onMount(() => {
-    QuestionBoardAPI.status()
-      .then((s) => setCount(s.openCount))
-      .catch((e) => console.warn("[question-board] status failed:", e));
-    QuestionBoardAPI.onChanged((s) => setCount(s.openCount))
-      .then((fn) => {
-        if (disposed) fn();
-        else unlisten = fn;
-      })
-      .catch((e) => console.warn("[question-board] listen failed:", e));
-  });
-
-  onCleanup(() => {
-    disposed = true;
-    unlisten?.();
-    clearTimeout(errorTimer);
-  });
+  onCleanup(() => clearTimeout(errorTimer));
 
   const handleClick = () => {
     QuestionBoardAPI.open().catch((e) => {
@@ -49,8 +30,8 @@ const QuestionBoardRow: Component = () => {
         onClick={handleClick}
       >
         Questions
-        <Show when={count() > 0}>
-          <span class="question-board-count">{count()}</span>
+        <Show when={counts().openCount > 0}>
+          <span class="question-board-count">{counts().openCount}</span>
         </Show>
       </button>
       <Show when={error()}>

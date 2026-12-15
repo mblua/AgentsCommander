@@ -9,7 +9,7 @@ vi.mock("./platform", () => ({
   isBrowser: false,
 }));
 
-import { createQuestionBoardAPI, type QuestionBoardStatus } from "./question-board";
+import { createQuestionBoardAPI, type QuestionBoardChanged } from "./question-board";
 
 type Call = { cmd: string; args?: Record<string, unknown> };
 
@@ -63,7 +63,7 @@ describe("createQuestionBoardAPI", () => {
   it("onChanged listens to question_board_changed", async () => {
     const fake = fakeTransport();
     const api = createQuestionBoardAPI(fake.transport);
-    const unlisten = await api.onChanged((_s: QuestionBoardStatus) => {});
+    const unlisten = await api.onChanged((_s: QuestionBoardChanged) => {});
     expect(fake.listens).toEqual(["question_board_changed"]);
     expect(unlisten).toBe(fake.unlisten);
   });
@@ -85,6 +85,29 @@ describe("createQuestionBoardAPI", () => {
 });
 
 describe("QuestionBoardAPI", () => {
+  it("onConnected filters connection state and returns the transport cleanup", async () => {
+    vi.resetModules();
+    const stop = vi.fn();
+    const listen = vi.fn(async (_cb: (s: { state: string; generation: number }) => void) => stop);
+    vi.doMock("./ipc", () => ({ onTransportConnectionState: listen }));
+    try {
+      const { QuestionBoardAPI } = await import("./question-board");
+      const connected = vi.fn();
+      const unlisten = await QuestionBoardAPI.onConnected(connected);
+      expect(listen).toHaveBeenCalledTimes(1);
+      const notify = listen.mock.calls[0][0];
+      notify({ state: "disconnected", generation: 1 });
+      expect(connected).not.toHaveBeenCalled();
+      notify({ state: "connected", generation: 2 });
+      expect(connected).toHaveBeenCalledTimes(1);
+      unlisten();
+      expect(stop).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doUnmock("./ipc");
+      vi.resetModules();
+    }
+  });
+
   it("imports without throwing when ./ipc has no transport; status() rejects", async () => {
     vi.resetModules();
     vi.doMock("./ipc", () => ({}));
