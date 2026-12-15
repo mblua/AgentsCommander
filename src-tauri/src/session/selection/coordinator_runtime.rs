@@ -16,25 +16,26 @@ use crate::pty::manager::PtyManager;
 use crate::session::session::SessionInfo;
 
 use super::admission::{
-    BlockingSeedAwaitGuard, BlockingSeedTaskError, BlockingSeedWorkerResult,
-    CriticalAdmissionGuard, CriticalAdmissionKey, CriticalAdmissionKind, WorkerCompletionGuard,
+    BlockingSeedAwaitGuard, BlockingSeedTaskError, BlockingSeedWorkerResult, CriticalAdmissionKey,
+    CriticalAdmissionKind, WorkerCompletionGuard,
 };
 use super::envelope::CoordinatorEnvelope;
+use super::envelope::{
+    ConditionalResponseClose, CoordinatorInner, CoordinatorJob, CriticalAdmissionGuard,
+    SelectionCoordinator,
+};
 use super::payload::SelectionCoordinatorError;
 use super::replacement::{
     LifecycleEffectGuard, LifecycleEffectSlot, OwnedEffectState, OwnedLifecycleEntry,
     OwnedReplacementDescriptor, ReplacementOwner, ReplacementStage,
 };
+use super::replacement::{LifecycleLease, RestartJobRequest, RootJobRequest};
 use super::response_close::{
     response_registration_route, response_registration_row, ResponseCloseRegistration,
 };
 use super::transaction::SelectionTransaction;
+use super::transaction::{LifecycleAdmission, LifecycleExecutor, SelectionContext, SelectionHost};
 use super::turn::IN_SELECTION_WORKER;
-use super::{
-    ConditionalResponseClose, CoordinatorInner, CoordinatorJob, LifecycleAdmission,
-    LifecycleExecutor, LifecycleLease, RestartJobRequest, RootJobRequest, SelectionContext,
-    SelectionCoordinator, SelectionHost,
-};
 
 impl SelectionCoordinator {
     pub(crate) fn start_with_host<C: SelectionContext>(
