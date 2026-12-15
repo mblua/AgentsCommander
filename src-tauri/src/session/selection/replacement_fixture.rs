@@ -16,12 +16,9 @@ use uuid::Uuid;
 use crate::pty::manager::PtyManager;
 use crate::session::manager::{PendingCreateBinding, SessionManager};
 
-use super::envelope::EnvelopeHold;
+use super::envelope::{EnvelopeHold, OwnedReplacementContinuation};
 use super::replacement::{LifecycleEffectSlot, OwnedEffectState, ReplacementOwner};
-use super::replacement::{
-    OwnedReplacementContinuation, OwnedSourceStop, ReplacementCleanupAuthority,
-    SourceExecutorObservation,
-};
+use super::replacement::{OwnedSourceStop, ReplacementCleanupAuthority, SourceExecutorObservation};
 use super::{SelectionCoordinator, COORDINATOR_ADMISSION_CAPACITY};
 
 #[cfg(test)]

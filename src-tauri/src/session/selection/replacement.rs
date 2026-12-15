@@ -2,27 +2,105 @@
 //!
 //! Owns `ReplacementOwner` with its `ReplacementState` and `ReplacementProgress`, the
 //! retained `OwnedReplacementWork` source data, per-slot `LifecycleEffectGuard`s and
-//! the transient `OwnedReplacementContinuation` / `SourceExecutorGuard` handles, and the
+//! `SourceExecutorGuard`, lifecycle leases and job requests, and the
 //! `RetainedReplacements` root the coordinator keeps them in.
 //! It stores no app, backend, task or future and runs no lifecycle work itself;
 //! execution lives in the continuation and worker modules.
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::AtomicBool;
-
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::session::manager::{CommitResult, PendingCreateBinding};
-use crate::session::session::SessionInfo;
+use crate::session::session::{SessionCommunication, SessionInfo};
 use crate::session::warnings::SessionWarning;
 
+use super::admission::COORDINATOR_ADMISSION_CAPACITY;
+use super::payload::{TrustedCreateIntent, TrustedRestartIntent};
 #[cfg(test)]
-use super::replacement_fixture::ReplacementFixtureControl;
-use super::{CoordinatorInner, COORDINATOR_ADMISSION_CAPACITY};
+use super::SelectionPortTestTrace;
+
+/// Non-Clone native sidecar, erased without retaining an executor or application handle.
+pub(crate) struct LifecycleLease {
+    #[cfg(test)]
+    port_test_trace: Option<SelectionPortTestTrace>,
+    payload: Box<dyn Any + Send + Sync>,
+    release_receipt: Arc<AtomicU8>,
+}
+
+impl fmt::Debug for LifecycleLease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LifecycleLease").finish_non_exhaustive()
+    }
+}
+
+impl LifecycleLease {
+    #[cfg(test)]
+    pub(crate) fn port_test_attach_trace(&mut self, trace: SelectionPortTestTrace) {
+        self.port_test_trace = Some(trace);
+    }
+    #[cfg(test)]
+    pub(crate) fn port_test_trace(&self) -> Option<SelectionPortTestTrace> {
+        self.port_test_trace.clone()
+    }
+
+    pub(crate) fn new(payload: Box<dyn Any + Send + Sync>, release_receipt: Arc<AtomicU8>) -> Self {
+        Self {
+            payload,
+            release_receipt,
+            #[cfg(test)]
+            port_test_trace: None,
+        }
+    }
+
+    pub(crate) fn downcast_ref<T: Any>(&self) -> Option<&T> {
+        self.payload.downcast_ref()
+    }
+
+    pub(crate) fn downcast_mut<T: Any>(&mut self) -> Option<&mut T> {
+        self.payload.downcast_mut()
+    }
+
+    pub(crate) fn release(self) -> bool {
+        let Self {
+            payload,
+            release_receipt,
+            ..
+        } = self;
+        drop(payload);
+        release_receipt.load(Ordering::Acquire) == 1
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RestartJobRequest {
+    pub session_id: Uuid,
+    pub agent_id: Option<String>,
+    pub requested_profile: Option<String>,
+    pub skip_auto_resume: Option<bool>,
+    pub activate_after: bool,
+    pub intent: TrustedRestartIntent,
+    pub communication_override: Option<SessionCommunication>,
+    /// §1295 5.1b — creation-gate enforcement for the restart replacement.
+    /// Root-agent and archived-root cwds are exempt by the gate itself, so
+    /// callers pass the build default; the mailbox wake-restart passes
+    /// `Enforce` explicitly (§1295 6.6 / mailbox.rs:9796).
+    pub enforcement: crate::config::sessions_persistence::CreationGateEnforcement,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RootJobRequest {
+    pub requested_agent_id: Option<String>,
+    pub requested_profile: Option<String>,
+    pub skip_auto_resume_for_new_session: bool,
+    pub intent: TrustedCreateIntent,
+    pub select_after: bool,
+}
 
 #[derive(Debug, Clone)]
 #[expect(
@@ -306,28 +384,6 @@ impl SourceExecutorGuard {
         }
     }
 
-    pub(crate) fn bind(&mut self, continuation: &OwnedReplacementContinuation) -> bool {
-        if let Some((owner, nonce)) = &self.bound {
-            return Arc::ptr_eq(owner, &continuation.owner)
-                && *nonce == continuation.executor_nonce;
-        }
-        let Ok(mut state) = continuation.owner.state.lock() else {
-            return false;
-        };
-        if state.executor_nonce != continuation.executor_nonce {
-            return false;
-        }
-        let Some(progress) = state.replacement.as_mut() else {
-            return false;
-        };
-        if progress.source_executor != SourceExecutorObservation::NotStarted {
-            return false;
-        }
-        progress.source_executor = SourceExecutorObservation::Active;
-        self.bound = Some((continuation.owner.clone(), continuation.executor_nonce));
-        true
-    }
-
     pub(crate) fn returned(&mut self, failed: bool) {
         let Some((owner, nonce)) = &self.bound else {
             return;
@@ -373,20 +429,6 @@ pub(super) enum PendingCleanupEvidence<'a> {
     ObservedSourceStoppedOrReturnedFailure,
 }
 
-/// A transient handle to the same data-only owner retained by `CoordinatorInner`.
-/// No app, backend, guard, task or future returns from that root.
-#[derive(Clone)]
-pub(crate) struct OwnedReplacementContinuation {
-    pub(super) owner: Arc<ReplacementOwner>,
-    pub(super) coordinator: Weak<CoordinatorInner>,
-    pub(super) executor_nonce: Uuid,
-    // Transient executor/request only. ReplacementOwner never stores this
-    // callback, its app captures, or the future it creates.
-    pub(super) source_validation: Option<OwnedSourceValidation>,
-    #[cfg(test)]
-    pub(super) fixture: Option<Arc<ReplacementFixtureControl>>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OwnedSourceStop {
     Terminal,
@@ -408,11 +450,6 @@ pub(crate) struct PreparedOwnedReplacement {
     pub(super) executor_nonce: Uuid,
 }
 
-pub(crate) enum ReplacementAdmissionStep {
-    Waiting(PreparedOwnedReplacement),
-    Accepted(OwnedReplacementContinuation),
-}
-
 impl PreparedOwnedReplacement {
     pub(crate) fn matches_launch(
         &self,
@@ -430,19 +467,11 @@ impl PreparedOwnedReplacement {
     }
 }
 
-impl fmt::Debug for OwnedReplacementContinuation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OwnedReplacementContinuation")
-            .field("operation", &self.owner.operation)
-            .finish_non_exhaustive()
-    }
-}
-
 #[derive(Debug, Clone)]
 pub(super) enum OwnedReplacementDescriptor {
     Replacement(Box<ResolvedReplacement>),
-    EntryRestart(super::RestartJobRequest),
-    EntryRoot(super::RootJobRequest),
+    EntryRestart(RestartJobRequest),
+    EntryRoot(RootJobRequest),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -803,29 +832,10 @@ impl fmt::Debug for ReplacementOwner {
 pub(super) struct OwnedLifecycleEntry {
     pub(super) owner: Arc<ReplacementOwner>,
     pub(super) executor_nonce: Uuid,
-    pub(super) authority: Option<super::LifecycleLease>,
+    pub(super) authority: Option<LifecycleLease>,
 }
 
 impl OwnedLifecycleEntry {
-    pub(super) async fn release_lease<T>(&mut self, executor: &dyn super::LifecycleExecutor<T>) {
-        let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
-        let current = self.owner.state.lock().is_ok_and(|state| {
-            state.executor_nonce == self.executor_nonce && state.stage == ReplacementStage::Returned
-        });
-        let authority = self.authority.take();
-        drop(permit);
-        let released = authority.is_some_and(|authority| executor.release(authority));
-        let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
-        if let Ok(mut state) = self.owner.state.lock() {
-            if current
-                && state.executor_nonce == self.executor_nonce
-                && state.stage == ReplacementStage::Returned
-            {
-                state.sidecar_released = released;
-            }
-        }
-        drop(permit);
-    }
     pub(super) fn observe_authority_interruption(&self) {
         if let Ok(mut state) = self.owner.state.lock() {
             if state.executor_nonce == self.executor_nonce {
@@ -851,7 +861,7 @@ impl OwnedLifecycleEntry {
 impl Drop for OwnedLifecycleEntry {
     fn drop(&mut self) {
         // Release real target guards and tracker claim BEFORE observing release.
-        let released = self.authority.take().map(super::LifecycleLease::release);
+        let released = self.authority.take().map(LifecycleLease::release);
         if let Ok(mut state) = self.owner.state.lock() {
             if state.executor_nonce == self.executor_nonce
                 && state.stage == ReplacementStage::Returned

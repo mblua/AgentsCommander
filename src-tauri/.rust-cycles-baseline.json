@@ -247,19 +247,6 @@
       ]
     },
     {
-      "id": "261692fffb2a7650",
-      "members": [
-        "agentscommander_lib::session::selection",
-        "agentscommander_lib::session::selection::admission",
-        "agentscommander_lib::session::selection::coordinator_runtime",
-        "agentscommander_lib::session::selection::envelope",
-        "agentscommander_lib::session::selection::replacement",
-        "agentscommander_lib::session::selection::shutdown_cleanup",
-        "agentscommander_lib::session::selection::tickets",
-        "agentscommander_lib::session::selection::transaction"
-      ]
-    },
-    {
       "id": "ce594feeedc3a4e9",
       "members": [
         "agentscommander_lib::telegram::bridge",

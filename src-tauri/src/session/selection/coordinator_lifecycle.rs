@@ -22,14 +22,15 @@ use crate::session::manager::{PendingCreateBinding, SessionManager};
 use crate::session::session::SessionInfo;
 
 use super::admission::{BlockingSeedWorkTracker, CoordinatorPhase};
-use super::envelope::CoordinatorEnvelope;
+use super::envelope::{
+    CoordinatorEnvelope, OwnedReplacementContinuation, ReplacementAdmissionStep,
+};
 use super::payload::{SelectionCoordinatorError, SessionSelection};
 use super::replacement::{
     EntryCreateStage, EntryReleaseReceipt, EntryTerminal, EntryTerminalDisposition,
-    OwnedEffectState, OwnedReplacementContinuation, OwnedReplacementDescriptor,
-    PreparedOwnedReplacement, ReplacementAdmissionStep, ReplacementCleanupAuthority,
-    ReplacementOwner, ReplacementProgress, ReplacementStage, ReplacementState, ResolvedReplacement,
-    RetainedReplacements, SourceExecutorObservation,
+    OwnedEffectState, OwnedReplacementDescriptor, PreparedOwnedReplacement,
+    ReplacementCleanupAuthority, ReplacementOwner, ReplacementProgress, ReplacementStage,
+    ReplacementState, ResolvedReplacement, RetainedReplacements, SourceExecutorObservation,
 };
 use super::{
     CoordinatorInner, CoordinatorJob, SelectionCoordinator, SelectionRequest,

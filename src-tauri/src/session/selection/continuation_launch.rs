@@ -16,11 +16,10 @@ use crate::pty::manager::PtyManager;
 use crate::session::manager::{CommitResult, PendingCreateBinding, SessionManager};
 use crate::session::session::{SessionInfo, SessionStatus};
 
-use super::envelope::FinalizedOwnedCarryOutcome;
+use super::envelope::{FinalizedOwnedCarryOutcome, OwnedReplacementContinuation};
 use super::replacement::{
-    LifecycleEffectSlot, OwnedEffectState, OwnedLaunchReceipt, OwnedReplacementContinuation,
-    OwnedReplacementDescriptor, OwnedSourceStop, OwnedSourceValidation,
-    ReplacementCleanupAuthority, ReplacementStage,
+    LifecycleEffectSlot, OwnedEffectState, OwnedLaunchReceipt, OwnedReplacementDescriptor,
+    OwnedSourceStop, OwnedSourceValidation, ReplacementCleanupAuthority, ReplacementStage,
 };
 
 #[cfg(test)]
