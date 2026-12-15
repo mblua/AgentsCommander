@@ -193,21 +193,6 @@
       ]
     },
     {
-      "id": "abdd1e44d1bac09d",
-      "members": [
-        "agentscommander_lib::commands::session",
-        "agentscommander_lib::commands::session::co_managed",
-        "agentscommander_lib::commands::session::destroy",
-        "agentscommander_lib::commands::session::destroy::response_close",
-        "agentscommander_lib::commands::session::restart",
-        "agentscommander_lib::commands::session::restart::execution",
-        "agentscommander_lib::commands::session::restart::settlement",
-        "agentscommander_lib::commands::session::root_agent",
-        "agentscommander_lib::commands::session::telegram",
-        "agentscommander_lib::commands::telegram"
-      ]
-    },
-    {
       "id": "4ff8741ece02515f",
       "members": [
         "agentscommander_lib::pty::container_backend",

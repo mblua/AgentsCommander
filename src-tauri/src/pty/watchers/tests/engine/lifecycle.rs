@@ -147,7 +147,7 @@ async fn purging_a_destroyed_session_retires_it_first_and_the_entry_never_return
 /// than leaking silently.
 #[test]
 fn both_post_commit_cleanups_purge_the_per_session_side_state() {
-    const SOURCE: &str = include_str!("../../../../commands/session.rs");
+    const SOURCE: &str = include_str!("../../../../commands/session/destroy.rs");
     const RESTART: &str = include_str!("../../../../commands/session/restart/settlement.rs");
     let predicates = |source: &str, restart: &str| {
         let definitions = restart.matches("fn publish_restart_destroyed").count();
