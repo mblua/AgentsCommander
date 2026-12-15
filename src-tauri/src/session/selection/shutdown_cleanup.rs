@@ -1,7 +1,7 @@
 //! Coordinator shutdown and pending-create cleanup helpers.
 //!
 //! Rolls back pending creates (PTY kill plus manager rollback), signals and drains the
-//! container backend before an absolute deadline, and removes critical admission keys.
+//! container backend before an absolute deadline.
 //! Work that misses the deadline is parked on `CoordinatorInner` and reported as retained
 //! strings. It owns no state itself; worker draining lives in `worker`.
 
@@ -14,9 +14,8 @@ use tokio::time::error::Elapsed;
 use crate::pty::manager::PtyManager;
 use crate::session::manager::{PendingCreateBinding, SessionManager};
 
-use super::admission::CriticalAdmissionKey;
-use super::replacement::{OwnedReplacementContinuation, ReplacementOwner};
-use super::CoordinatorInner;
+use super::envelope::{CoordinatorInner, OwnedReplacementContinuation};
+use super::replacement::ReplacementOwner;
 
 /// `timeout(remaining, &mut handle)`; tests also observe each poll of the join.
 async fn timed_join<T>(
@@ -360,22 +359,6 @@ pub(super) async fn seal_and_drain_container_shutdown_work_after_join(
         }
     }
     retained
-}
-
-pub(super) fn remove_critical_key(inner: &Arc<CoordinatorInner>, key: CriticalAdmissionKey) {
-    match inner.critical_keys.lock() {
-        Ok(mut keys) => {
-            keys.remove(&key);
-        }
-        Err(error) => {
-            log::error!(
-                "[selection] critical-key lock poisoned session={} kind={:?}: {}",
-                key.session_id,
-                key.kind,
-                error
-            );
-        }
-    }
 }
 
 /// Test-only view of the joins and waits the bounded shutdown future performs.

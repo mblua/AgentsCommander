@@ -9,9 +9,10 @@ use std::sync::{Arc, Mutex};
 
 use uuid::Uuid;
 
+use super::super::envelope::OwnedReplacementContinuation;
 use super::super::replacement::{
-    LifecycleEffectGuard, OwnedEffectState, OwnedLaunchReceipt, OwnedReplacementContinuation,
-    OwnedReplacementDescriptor, ReplacementCleanupAuthority, ReplacementStage,
+    LifecycleEffectGuard, OwnedEffectState, OwnedLaunchReceipt, OwnedReplacementDescriptor,
+    ReplacementCleanupAuthority, ReplacementStage,
 };
 use crate::config::sessions_persistence::PublishedCarrier;
 use crate::pty::manager::PtyManager;

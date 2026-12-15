@@ -20,11 +20,11 @@ use crate::config::sessions_persistence::{
 use crate::pty::manager::PtyManager;
 use crate::session::manager::{PendingCreateBinding, SessionManager};
 
-use super::envelope::FinalizedOwnedCarryCapability;
+use super::envelope::{FinalizedOwnedCarryCapability, OwnedReplacementContinuation};
 use super::replacement::{
     LifecycleEffectGuard, LifecycleEffectSlot, OwnedEffectState, OwnedLaunchReceipt,
-    OwnedReplacementContinuation, OwnedReplacementDescriptor, PendingCleanupEvidence,
-    ReplacementCleanupAuthority, ReplacementStage, SourceExecutorObservation,
+    OwnedReplacementDescriptor, PendingCleanupEvidence, ReplacementCleanupAuthority,
+    ReplacementStage, SourceExecutorObservation,
 };
 use super::SelectionCoordinator;
 

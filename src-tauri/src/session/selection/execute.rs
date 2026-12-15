@@ -7,7 +7,7 @@
 
 use crate::session::warnings::SessionWarning;
 
-use super::replacement::OwnedReplacementContinuation;
+use super::envelope::OwnedReplacementContinuation;
 
 use std::sync::{Arc, Mutex};
 
