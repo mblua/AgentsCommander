@@ -1,0 +1,195 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSignal, Show } from "solid-js";
+import { render } from "solid-js/web";
+import type { QuestionBoardChanged, QuestionBoardStatus } from "../../shared/question-board";
+import QuestionBoardRow from "./QuestionBoardRow";
+import { idleTitle, RoomQuestions } from "./ReplicaBadges";
+
+const api = vi.hoisted(() => ({
+  status: vi.fn(),
+  onChanged: vi.fn(),
+  onConnected: vi.fn(),
+}));
+vi.mock("../../shared/question-board", () => ({ QuestionBoardAPI: api }));
+
+const a = "/a/Foo/.ac/room-1-x";
+const b = "/b/Foo/.ac/room-1-x";
+const keyA = "439db738f9ae42e39c2a292e978450d0";
+const keyB = "7256ab22723fcc4b94f04fe896fbfb9f";
+const windows = "8736c8ca76dbf934402f218e33171445";
+const unc = "7bead41c4035f2ec0b05e9ce8884a27b";
+const room = (roomKey: string, count = 1, blocking = false) => ({ roomKey, count, blocking });
+const root = document.createElement("div");
+const badge = () => root.querySelector<HTMLElement>(".room-question-count");
+const globalCount = () => root.querySelector(".question-board-row .question-board-count");
+const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const stopChanged = vi.fn();
+const stopConnected = vi.fn();
+let emit: (s: QuestionBoardChanged) => void;
+let dispose: (() => void) | undefined;
+
+function status(openCount: number, ...rooms: QuestionBoardStatus["rooms"]) {
+  api.status.mockResolvedValue({ openCount, rooms });
+}
+
+function mount(path: string) {
+  dispose = render(() => <RoomQuestions path={path} coord={true} />, root);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  api.onChanged.mockImplementation(async (cb: typeof emit) => {
+    emit = cb;
+    return stopChanged;
+  });
+  api.onConnected.mockResolvedValue(stopConnected);
+});
+
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+});
+
+describe("RoomQuestions", () => {
+  it("shares one snapshot until the last coordinator leaves, even at equal totals", async () => {
+    const [global, setGlobal] = createSignal(true);
+    const [coord, setCoord] = createSignal(true);
+    status(1, room(keyA, 1, true));
+    dispose = render(() => (
+      <>
+        <Show when={global()}><QuestionBoardRow /></Show>
+        <div id="a"><RoomQuestions path={a + "/__agent_a"} coord={coord()} /></div>
+        <div id="b"><RoomQuestions path={b + "/__agent_b"} coord={coord()} /></div>
+      </>
+    ), root);
+    await flush();
+    expect(api.onChanged).toHaveBeenCalledOnce();
+    expect(api.onConnected).toHaveBeenCalledOnce();
+    expect(api.status).toHaveBeenCalledOnce();
+    expect(globalCount()?.textContent).toBe("1");
+    expect(root.querySelector("#a .blocking")?.textContent).toBe("1");
+    expect(root.querySelector("#b span")).toBeNull();
+
+    status(2, room(keyA, 1, true), room(keyB));
+    emit({ openCount: 2 });
+    await flush();
+    expect(globalCount()?.textContent).toBe("2");
+    expect(root.querySelector("#a .blocking")?.textContent).toBe("1");
+    expect(root.querySelector("#b .room-question-count")?.textContent).toBe("1");
+    expect(root.querySelector("#b .blocking")).toBeNull();
+    expect(root.querySelector("#b span")?.getAttribute("title")).toBe(
+      "1 question in this room needs your answer",
+    );
+
+    status(2, room(keyA, 2));
+    emit({ openCount: 2 });
+    await flush();
+    expect(api.status).toHaveBeenCalledTimes(3);
+    expect(root.querySelector("#b span")).toBeNull();
+    expect(badge()?.textContent).toBe("2");
+    expect(badge()?.title).toBe("2 questions in this room need your answer");
+    expect(badge()?.getAttribute("aria-label")).toBe(badge()?.title);
+    expect(badge()?.classList.contains("blocking")).toBe(false);
+    setGlobal(false);
+    expect(stopChanged).not.toHaveBeenCalled();
+    expect(stopConnected).not.toHaveBeenCalled();
+    setCoord(false);
+    expect(badge()).toBeNull();
+    expect(stopChanged).toHaveBeenCalledOnce();
+    expect(stopConnected).toHaveBeenCalledOnce();
+  });
+
+  it("tracks path and coordinator changes without matching a different project", async () => {
+    const [path, setPath] = createSignal(a + "/__agent_a");
+    const [coord, setCoord] = createSignal(false);
+    status(1, room(keyA, 1, true));
+    dispose = render(() => <RoomQuestions path={path()} coord={coord()} />, root);
+    await flush();
+    expect(api.onChanged).not.toHaveBeenCalled();
+    expect(api.onConnected).not.toHaveBeenCalled();
+    expect(api.status).not.toHaveBeenCalled();
+    setCoord(true);
+    await flush();
+    expect(badge()?.textContent).toBe("1");
+    setPath(b + "/__agent_a");
+    expect(badge()).toBeNull();
+    setPath(a + "/__agent_b");
+    expect(badge()?.classList.contains("blocking")).toBe(true);
+    expect(api.status).toHaveBeenCalledOnce();
+  });
+
+  it("shows the blocking Windows Team count with the exact accessible label", async () => {
+    status(1, room("db3c7af2e448c3da9cd6bb0da3917498", 1, true));
+    mount("C:/Foo/.ac/room-1-Team/__agent_bob");
+    await flush();
+    expect(badge()?.tagName).toBe("SPAN");
+    expect(badge()?.classList.contains("question-board-count")).toBe(true);
+    expect(badge()?.classList.contains("blocking")).toBe(true);
+    expect(badge()?.textContent).toBe("1");
+    expect(badge()?.title).toBe("1 question in this room needs your answer (blocking)");
+    expect(badge()?.getAttribute("aria-label")).toBe(badge()?.title);
+  });
+
+  it("leaves a Unix room mismatch in the global count only", async () => {
+    status(1);
+    dispose = render(() => (
+      <>
+        <QuestionBoardRow />
+        <RoomQuestions path="/Foo/.ac/room-1-Team/__agent_bob" coord={true} />
+      </>
+    ), root);
+    await flush();
+    expect(globalCount()?.textContent).toBe("1");
+    expect(badge()).toBeNull();
+  });
+
+  it("hides a zero count", async () => {
+    status(0, room(keyA, 0));
+    mount(a + "/__agent_a");
+    await flush();
+    expect(badge()).toBeNull();
+  });
+
+  it.each([
+    [a, keyA],
+    [b, keyB],
+    ["C:\\ñ/.ac\\\\room-1-x", windows],
+    ["\\\\?\\C:\\ñ/.AC/ROOM-1-X", windows],
+    ["\\\\Server\\Share\\Foo\\.ac\\r", unc],
+    ["//?/UNC/server/share/foo/.ac/R", unc],
+    ["/a\\b/.ac/r", "6c063c632e34dfd770c2afc3ad3796bf"],
+  ])("matches both agent paths under %s", async (parent, key) => {
+    const [agent, setAgent] = createSignal("a");
+    status(12, room(key, 12, true));
+    dispose = render(() => (
+      <RoomQuestions path={parent + "/__agent_" + agent() + "//"} coord={true} />
+    ), root);
+    await flush();
+    expect(badge()?.textContent).toBe("12");
+    setAgent("b");
+    expect(badge()?.title).toBe("12 questions in this room need your answer (blocking)");
+    expect(badge()?.getAttribute("aria-label")).toBe(badge()?.title);
+  });
+
+  it.each([
+    "/a/foo/.ac/room-1-x/__agent_a",
+    "a/Foo/.ac/room-1-x/__agent_a",
+    a + "/__agent_",
+    a + "/_agent_a",
+    "/.ac/r/__agent_a",
+    "C:/Ñ/.ac/room-1-x/__agent_a",
+  ])("rejects a different or invalid parent or replica in %s", async (path) => {
+    status(3, room(keyA), room(windows), room("f8aff852713c64bf6e0fe632f367b3ed"));
+    mount(path);
+    await flush();
+    expect(badge()).toBeNull();
+  });
+});
+
+it("preserves the idle title with and without auto-close", () => {
+  const base = "Time this team has been idle. Resets when you message the orchestrator or " +
+    "any member is active (persists across restarts).";
+  expect(idleTitle(false)).toBe(base);
+  expect(idleTitle(true)).toBe(base + " The team auto-closes at the configured limit.");
+});

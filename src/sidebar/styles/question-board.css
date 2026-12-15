@@ -28,6 +28,19 @@
   text-align: center;
 }
 
+.replica-item > .room-question-count {
+  order: 1;
+  align-self: flex-start;
+  flex: none;
+  margin-left: 4px;
+  font-size: var(--font-size-sm);
+}
+
+.room-question-count.blocking {
+  background: #c62828;
+  color: #fff;
+}
+
 .question-board-row-error {
   padding: 2px var(--spacing-sm);
   color: var(--status-exited);

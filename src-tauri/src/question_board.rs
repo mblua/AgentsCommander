@@ -198,14 +198,18 @@ fn invalid(message: String) -> QuestionBoardError {
 /// `None` unless open; otherwise the user goes first and after an agent message, and the
 /// agent goes after a user message. System messages never move the turn.
 pub(crate) fn turn(state: QuestionState, messages: &[MessageView]) -> Option<Turn> {
-    if state != QuestionState::Open {
-        return None;
-    }
     let last = messages
         .iter()
         .rev()
         .find(|message| message.author != Author::System);
-    match last.map(|message| message.author) {
+    turn_after(state, last.map(|message| message.author))
+}
+
+fn turn_after(state: QuestionState, last: Option<Author>) -> Option<Turn> {
+    if state != QuestionState::Open {
+        return None;
+    }
+    match last {
         Some(Author::User) => Some(Turn::Agent),
         _ => Some(Turn::User),
     }
