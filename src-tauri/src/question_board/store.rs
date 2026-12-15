@@ -198,6 +198,7 @@ fn insert_pending(
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BoardStatus {
     open_count: u64,
+    has_blocking: bool,
     rooms: Vec<RoomCount>,
 }
 
@@ -624,6 +625,7 @@ impl QuestionStore {
             )?;
             let mut rows = statement.query([])?;
             let mut open_count = 0;
+            let mut has_blocking = false;
             let mut rooms = BTreeMap::new();
             while let Some(row) = rows.next()? {
                 let last: Option<String> = row.get(3)?;
@@ -632,6 +634,8 @@ impl QuestionStore {
                     continue;
                 }
                 open_count += 1;
+                let blocking = row.get::<_, bool>(2)?;
+                has_blocking |= blocking;
                 let root: String = row.get(0)?;
                 let room: Option<String> = row.get(1)?;
                 if let Some(key) = room.and_then(|name| room_key(&root, &name)) {
@@ -641,11 +645,12 @@ impl QuestionStore {
                         blocking: false,
                     });
                     group.count += 1;
-                    group.blocking |= row.get::<_, bool>(2)?;
+                    group.blocking |= blocking;
                 }
             }
             Ok(BoardStatus {
                 open_count,
+                has_blocking,
                 rooms: rooms.into_values().collect(),
             })
         })

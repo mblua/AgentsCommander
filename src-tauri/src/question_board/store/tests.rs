@@ -447,7 +447,7 @@ fn post_at(store: &QuestionStore, fqn: &str, root: &str, blocking: bool) -> i64 
 #[test]
 fn status_groups_only_user_turns_by_full_room_path() {
     let (_dir, store) = fixture();
-    let empty = serde_json::json!({"openCount": 0, "rooms": []});
+    let empty = serde_json::json!({"openCount": 0, "hasBlocking": false, "rooms": []});
     assert_eq!(status_json(&store), empty);
     let a = "439db738f9ae42e39c2a292e978450d0";
     let b = "7256ab22723fcc4b94f04fe896fbfb9f";
@@ -456,13 +456,13 @@ fn status_groups_only_user_turns_by_full_room_path() {
     let red = serde_json::json!({"roomKey": a, "count": 1, "blocking": true});
     assert_eq!(
         status_json(&store),
-        serde_json::json!({"openCount": 1, "rooms": [red]})
+        serde_json::json!({"openCount": 1, "hasBlocking": true, "rooms": [red]})
     );
     post_at(&store, fqn, "/b/Foo/.ac/room-1-x/__agent_a", false);
     let yellow = serde_json::json!({"roomKey": b, "count": 1, "blocking": false});
     assert_eq!(
         status_json(&store),
-        serde_json::json!({"openCount": 2, "rooms": [red, yellow]})
+        serde_json::json!({"openCount": 2, "hasBlocking": true, "rooms": [red, yellow]})
     );
     post_at(
         &store,
@@ -482,7 +482,7 @@ fn status_groups_only_user_turns_by_full_room_path() {
     rooms.sort_by_key(|r| r["roomKey"].as_str().unwrap().to_owned());
     assert_eq!(
         status_json(&store),
-        serde_json::json!({"openCount": 5, "rooms": rooms})
+        serde_json::json!({"openCount": 5, "hasBlocking": true, "rooms": rooms})
     );
     store.user_answer(id, &[], "ok", now()).unwrap();
     store.add_system(id, "notice", now()).unwrap();
@@ -491,7 +491,7 @@ fn status_groups_only_user_turns_by_full_room_path() {
     *group = serde_json::json!({"roomKey": a, "count": 1, "blocking": false});
     assert_eq!(
         status_json(&store),
-        serde_json::json!({"openCount": 4, "rooms": rooms})
+        serde_json::json!({"openCount": 4, "hasBlocking": true, "rooms": rooms})
     );
     store.user_close(id, now()).unwrap();
     assert_eq!(status_json(&store)["openCount"], 4);
@@ -516,7 +516,7 @@ fn status_matches_room_case_only_on_windows() {
     assert_eq!(
         status_json(&store),
         serde_json::json!({
-            "openCount": 1, "rooms": [{
+            "openCount": 1, "hasBlocking": true, "rooms": [{
                 "roomKey": "db3c7af2e448c3da9cd6bb0da3917498", "count": 1, "blocking": true
             }]
         })
@@ -530,7 +530,7 @@ fn status_matches_room_case_only_on_windows() {
     );
     assert_eq!(
         status_json(&store),
-        serde_json::json!({"openCount": 1, "rooms": []})
+        serde_json::json!({"openCount": 1, "hasBlocking": true, "rooms": []})
     );
 }
 
@@ -575,4 +575,43 @@ fn status_propagates_storage_errors() {
         store.status(),
         Err(QuestionBoardError::Storage(_))
     ));
+}
+
+#[test]
+fn status_tracks_blocking_origin_only_during_user_turns() {
+    let (_dir, store) = fixture();
+    let empty = serde_json::json!({"openCount": 0, "hasBlocking": false, "rooms": []});
+    assert_eq!(status_json(&store), empty);
+
+    let root = "/a/Foo/.ac/room-1-x/__agent_a";
+    let a = post_at(&store, "Foo:room-1-x/a", root, false);
+    let room = serde_json::json!({
+        "roomKey": room_key(root, "room-1-x").unwrap(), "count": 1, "blocking": false
+    });
+    let normal = serde_json::json!({"openCount": 1, "hasBlocking": false, "rooms": [room]});
+    assert_eq!(status_json(&store), normal);
+
+    let owner = "Foo/origin";
+    let id = post_at(&store, owner, "/a/Foo/.ac/_agent_origin", true);
+    let blocked = serde_json::json!({"openCount": 2, "hasBlocking": true, "rooms": [room]});
+    assert_eq!(status_json(&store), blocked);
+    store.user_answer(id, &[], "ok", now()).unwrap();
+    assert_eq!(store.open_count().unwrap(), 2);
+    assert_eq!(status_json(&store), normal);
+    store.add_system(id, "notice", now()).unwrap();
+    assert_eq!(status_json(&store), normal);
+    store.user_close(id, now()).unwrap();
+    assert_eq!(status_json(&store), normal);
+    store.reopen(id).unwrap();
+    assert_eq!(status_json(&store), normal);
+
+    store.agent_reply(id, owner, "again", now()).unwrap();
+    assert_eq!(status_json(&store), blocked);
+    store.user_close(id, now()).unwrap();
+    assert_eq!(status_json(&store), normal);
+    store.reopen(id).unwrap();
+    assert_eq!(status_json(&store), blocked);
+    store.user_answer(a, &[], "ok", now()).unwrap();
+    store.user_answer(id, &[], "done", now()).unwrap();
+    assert_eq!(status_json(&store), empty);
 }

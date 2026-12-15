@@ -44,7 +44,7 @@ impl QuestionBoardOperations for FakeOperations {
         self.record(
             "status".into(),
             json!({
-                "openCount": 3, "rooms": [
+                "openCount": 3, "hasBlocking": true, "rooms": [
                     {"roomKey": "439db738f9ae42e39c2a292e978450d0", "count": 2, "blocking": true}
                 ]
             }),
@@ -84,7 +84,7 @@ async fn status_passes_the_value_through() {
     assert_eq!(
         status,
         Some(Ok(json!({
-            "openCount": 3, "rooms": [
+            "openCount": 3, "hasBlocking": true, "rooms": [
                 {"roomKey": "439db738f9ae42e39c2a292e978450d0", "count": 2, "blocking": true}
             ]
         })))
