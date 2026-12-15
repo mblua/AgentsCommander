@@ -107,7 +107,14 @@ pub async fn set_theme_light(
     settings: State<'_, SettingsState>,
     value: bool,
 ) -> Result<(), String> {
-    persist_narrow_settings_update(settings.inner(), |candidate| {
+    set_theme_light_inner(settings.inner(), value).await
+}
+
+pub(crate) async fn set_theme_light_inner(
+    settings: &SettingsState,
+    value: bool,
+) -> Result<(), String> {
+    persist_narrow_settings_update(settings, |candidate| {
         candidate.theme_light = value;
     })
     .await

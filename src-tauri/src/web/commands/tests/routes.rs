@@ -437,3 +437,69 @@ async fn drain_session_warnings_web_dispatch_drains_buffer() {
     assert_eq!(response["id"], json!(10));
     assert_eq!(response["result"], json!([]));
 }
+
+#[test]
+fn set_theme_light_route_parent() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "web::commands::tests::routes::set_theme_light_route_child",
+        ])
+        .env("AC_THEME_TEST_CHILD", &dir)
+        .env("AGENTSCOMMANDER_CONFIG_DIR", &dir)
+        .env("AGENTSCOMMANDER_TEST_CONFIG_DIR", &dir)
+        .status()
+        .unwrap();
+    assert!(status.success(), "theme child failed: {status}");
+    assert_eq!(std::fs::read(dir.join("receipt")).unwrap(), b"done");
+}
+
+#[tokio::test]
+async fn set_theme_light_route_child() {
+    let Some(dir) = std::env::var_os("AC_THEME_TEST_CHILD") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    assert_eq!(
+        crate::config::config_dir().unwrap().canonicalize().unwrap(),
+        dir
+    );
+    let (state, _rx) = ws_state_for(AppSettings {
+        theme_light: false,
+        room_idle_confirmation_seconds: 37,
+        ..AppSettings::default()
+    });
+    let mut expected = false;
+    for args in [
+        json!({"value": true}),
+        json!({}),
+        json!({"value": null}),
+        json!({"value": "true"}),
+        json!({"value": 1}),
+        json!({"value": []}),
+        json!({"value": {}}),
+        json!({"value": false}),
+    ] {
+        let result = dispatch_inner(&state, "set_theme_light", &args).await;
+        match args.get("value") {
+            Some(Value::Bool(light)) => {
+                assert_eq!(result.unwrap(), Value::Null);
+                expected = *light;
+            }
+            None => assert_eq!(result.unwrap_err(), "Missing required field: value"),
+            Some(_) => {
+                let error = result.unwrap_err();
+                assert!(error.starts_with("Invalid field value:"), "{args}: {error}");
+            }
+        }
+        let disk = crate::config::settings::load_settings();
+        let live = state.settings.read().await;
+        for settings in [&*live, &disk] {
+            assert_eq!(settings.theme_light, expected, "{args}");
+            assert_eq!(settings.room_idle_confirmation_seconds, 37, "{args}");
+        }
+    }
+    std::fs::write(dir.join("receipt"), b"done").unwrap();
+}
