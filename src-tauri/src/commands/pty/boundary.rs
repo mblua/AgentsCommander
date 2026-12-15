@@ -3,7 +3,17 @@
 //! then the persisted session record, and combines both into a `BoundaryMetadataOutcome`.
 //! It does not inject `/clear` or content; callers do that and then call these helpers.
 
-use std::sync::Arc;
+use crate::config::coordinator_clocks::{self, CoordinatorClocksState};
+use crate::config::sessions_persistence::{
+    persist_legacy_boundary, LegacyMarkError, LegacyStorage,
+};
+use crate::pty::context_scrape::ContextSessionLiveness;
+use crate::pty::inject::{resolve_logical_command_text, LogicalPtyCommand};
+use crate::pty::input_activity::SubstantiveInputState;
+use crate::pty::manager::{PtyAuthorityRouteProof, PtyManager};
+use crate::session::manager::SessionManager;
+use crate::session::session::{Session, SessionInfo, SessionStatus};
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
@@ -201,3 +211,197 @@ async fn write_start_fresh_mirror_outcome<R: tauri::Runtime>(
         BoundaryMetadataOutcome::Unchanged
     }
 }
+
+fn matches_legacy_session(row: &Session, original: &SessionInfo, clear: &str) -> bool {
+    !matches!(row.status, SessionStatus::Exited(_))
+        && !matches!(original.status, SessionStatus::Exited(_))
+        && row.id.to_string() == original.id
+        && row.created_at.to_rfc3339() == original.created_at
+        && row.token.to_string() == original.token
+        && row.agent_id == original.agent_id
+        && row.agent_kind == original.agent_kind
+        && row.working_directory == original.working_directory
+        && row.backend_kind == original.backend_kind
+        && row.shell == original.shell
+        && row.shell_args == original.shell_args
+        && row.effective_shell_args == original.effective_shell_args
+        && row.is_coordinator == original.is_coordinator
+        && row.is_root_agent == original.is_root_agent
+        && resolve_logical_command_text(&row.shell, LogicalPtyCommand::Clear) == Some(clear)
+}
+
+struct LegacyMirror {
+    manager: Arc<Mutex<PtyManager>>,
+    route: Arc<PtyAuthorityRouteProof>,
+    clocks: Option<CoordinatorClocksState>,
+    activity: Option<SubstantiveInputState>,
+    fqn: Option<String>,
+    #[cfg(test)]
+    clock_path: Option<std::path::PathBuf>,
+}
+
+impl LegacyMirror {
+    fn decide(
+        &self,
+        id: Uuid,
+        original: &SessionInfo,
+        cleared: bool,
+        apply: bool,
+    ) -> Result<BoundaryMetadataOutcome, LegacyMarkError> {
+        use BoundaryMetadataOutcome as Outcome;
+        use LegacyMarkError::{IdentityLost, Unavailable};
+
+        let now = chrono::Utc::now();
+        let snapshot = {
+            // Restart kills through this manager before removing the route. Keep it
+            // until the mirror decision, but never probe a child under clocks.
+            let manager = self.manager.try_lock().map_err(|_| Unavailable)?;
+            let kind = original.backend_kind;
+            match manager.backend_for_kind(kind).context_session_liveness(id) {
+                ContextSessionLiveness::Live => {}
+                ContextSessionLiveness::SessionOver => return Err(IdentityLost),
+                ContextSessionLiveness::Unavailable => return Err(Unavailable),
+            }
+            let mut clocks = self
+                .clocks
+                .as_ref()
+                .zip(self.fqn.as_deref())
+                .map(|(state, fqn)| state.try_lock().map(|guard| (guard, fqn)))
+                .transpose()
+                .map_err(|_| Unavailable)?;
+            let changed = self
+                .route
+                .try_legacy_boundary(id, kind, || {
+                    let Some((guard, fqn)) = clocks.as_mut() else {
+                        return false;
+                    };
+                    if !apply {
+                        return false;
+                    }
+                    if cleared {
+                        guard.mark_start_fresh(fqn, now)
+                    } else {
+                        guard.clear_start_fresh(fqn)
+                    }
+                })
+                .map_err(|_| Unavailable)?
+                .ok_or(IdentityLost)?;
+            if !apply {
+                if clocks
+                    .as_ref()
+                    .is_some_and(|(guard, fqn)| guard.start_fresh_at(fqn).is_some() != cleared)
+                {
+                    return Err(Unavailable);
+                }
+                return Ok(Outcome::Unchanged);
+            }
+            clocks
+                .filter(|_| changed)
+                .map(|(guard, _)| guard.snapshot())
+        };
+
+        let mirror = match snapshot {
+            None => Outcome::Unchanged,
+            Some(map) => {
+                #[cfg(test)]
+                let saved = match &self.clock_path {
+                    Some(path) => coordinator_clocks::save_map_to(path, &map),
+                    None => coordinator_clocks::save_map(&map),
+                };
+                #[cfg(not(test))]
+                let saved = coordinator_clocks::save_map(&map);
+                if saved.is_ok() {
+                    Outcome::Applied
+                } else {
+                    Outcome::Failed
+                }
+            }
+        };
+        if cleared {
+            if let Some(activity) = &self.activity {
+                activity
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .reset(id);
+            }
+        }
+        Ok(mirror)
+    }
+}
+
+pub(crate) async fn mark_legacy_boundary<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    id: Uuid,
+    original: SessionInfo,
+    clear: &'static str,
+    route: Arc<PtyAuthorityRouteProof>,
+    cleared: bool,
+) -> Result<BoundaryMetadataOutcome, LegacyMarkError> {
+    use LegacyMarkError::Unavailable;
+
+    #[cfg(test)]
+    let fixture = app.try_state::<tests::Destination>();
+    #[cfg(test)]
+    let (storage, root_path) = match &fixture {
+        Some(dest) => (
+            dest.storage(),
+            crate::config::root_agent::is_root_agent_path_at(
+                &original.working_directory,
+                &dest.dir,
+            ),
+        ),
+        None => (
+            LegacyStorage::load(),
+            crate::config::root_agent::is_root_agent_path(&original.working_directory),
+        ),
+    };
+    #[cfg(not(test))]
+    let (storage, root_path) = (
+        LegacyStorage::load(),
+        crate::config::root_agent::is_root_agent_path(&original.working_directory),
+    );
+    let record = (!(cleared && (original.is_root_agent || root_path))).then_some(cleared);
+    let sessions = app
+        .try_state::<Arc<tokio::sync::RwLock<SessionManager>>>()
+        .ok_or(Unavailable)?;
+    let manager = sessions.read().await.clone();
+    let mirror = LegacyMirror {
+        manager: app
+            .try_state::<Arc<Mutex<PtyManager>>>()
+            .ok_or(Unavailable)?
+            .inner()
+            .clone(),
+        route,
+        clocks: app
+            .try_state::<CoordinatorClocksState>()
+            .map(|s| s.inner().clone()),
+        activity: app
+            .try_state::<SubstantiveInputState>()
+            .map(|s| s.inner().clone()),
+        fqn: original
+            .is_coordinator
+            .then(|| crate::config::teams::agent_fqn_from_path(&original.working_directory)),
+        #[cfg(test)]
+        clock_path: fixture.map(|dest| dest.clock_path.clone()),
+    };
+    let original = Arc::new(original);
+    let expected = original.clone();
+    let (mirror, record) = persist_legacy_boundary(
+        manager,
+        storage,
+        id,
+        record,
+        move |row| matches_legacy_session(row, &expected, clear),
+        move |apply| mirror.decide(id, &original, cleared, apply),
+    )
+    .await?;
+    let record = match record {
+        Ok(true) => BoundaryMetadataOutcome::Applied,
+        Ok(false) => BoundaryMetadataOutcome::Unchanged,
+        Err(()) => BoundaryMetadataOutcome::Failed,
+    };
+    Ok(combine_boundary_metadata(mirror, record))
+}
+
+#[cfg(test)]
+mod tests;

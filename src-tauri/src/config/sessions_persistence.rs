@@ -35,6 +35,33 @@ pub(crate) use carrier::{
     unconfirmed_replacement_work_waits, with_confirmed_carrier, CarrierCheckpointTransition,
     CreateCarrierScope, InitialCarrierIntent, PublishedCarrier,
 };
+pub(crate) use live_update::{persist_legacy_boundary, LegacyMarkError, LegacyStorage};
+#[cfg(test)]
+pub(crate) use persist::{LegacyHook, LegacyStep};
+
+#[cfg(test)]
+pub(crate) async fn save_replacement_for_test(
+    manager: &crate::session::manager::SessionManager,
+    dir: &std::path::Path,
+    roots: &[String],
+) -> Result<(), String> {
+    persist_current_state_to_dir_for_project_paths_result(
+        manager,
+        dir,
+        Some(roots),
+        PersistMode::NoPrune,
+    )
+    .await
+}
+
+#[cfg(test)]
+pub(crate) fn confirmed_rows_for_test(dir: &std::path::Path) -> Option<Vec<PersistedSession>> {
+    let slot = publication_slot(dir)?;
+    let state = slot.lock().ok()?;
+    let checkpoint = state.checkpoint.as_ref()?;
+    (checkpoint.confirmed && checkpoint.epoch == state.epoch).then(|| checkpoint.rows.clone())
+}
+
 pub use live_update::{
     clear_blocked_menu_and_persist, clear_start_fresh_and_persist_result,
     clear_user_input_transitions_and_persist_result, raise_hand_and_persist_result,

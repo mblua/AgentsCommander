@@ -5,7 +5,10 @@ use crate::config::coordinator_clocks::CoordinatorClocksState;
 use crate::config::sessions_persistence::CreationGateEnforcement;
 use crate::config::settings::SettingsState;
 use crate::phone::mailbox::browser::snapshot::WebBrowserSnapshot;
-use crate::phone::mailbox::host::{BrowserHost, MailboxHost, MailboxSessionCreate, QuestionHost};
+use crate::phone::mailbox::host::{
+    BrowserHost, LegacyBoundary, LegacyBoundaryError, LegacyMark, MailboxHost,
+    MailboxSessionCreate, QuestionHost,
+};
 use crate::pty::manager::PtyManager;
 use crate::question_board::store::{QuestionBoardState, QuestionStore};
 use crate::question_board::QUESTION_BOARD_CHANGED_EVENT;
@@ -168,6 +171,27 @@ impl<R: tauri::Runtime> MailboxHost for tauri::AppHandle<R> {
     ) {
         crate::commands::session::attach_persisted_telegram_if_configured(self, session_id, bot_id)
             .await;
+    }
+
+    async fn mark_legacy_boundary(
+        &self,
+        binding: LegacyBoundary,
+        mark: LegacyMark,
+    ) -> Result<BoundaryMetadataOutcome, LegacyBoundaryError> {
+        use crate::config::sessions_persistence::LegacyMarkError;
+        crate::commands::pty::mark_legacy_boundary(
+            self,
+            binding.session_id,
+            binding.original,
+            binding.clear,
+            binding.route,
+            mark == LegacyMark::Cleared,
+        )
+        .await
+        .map_err(|error| match error {
+            LegacyMarkError::IdentityLost => LegacyBoundaryError::IdentityLost,
+            LegacyMarkError::Unavailable => LegacyBoundaryError::Unavailable,
+        })
     }
 
     async fn stamp_fresh_boundary_to_session(&self, session_id: Uuid) -> BoundaryMetadataOutcome {

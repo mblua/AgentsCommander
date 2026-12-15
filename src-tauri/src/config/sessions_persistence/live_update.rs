@@ -9,9 +9,9 @@ use super::persist::snapshot_and_save_locked;
 use super::project_scope::session_retention_project_paths;
 use super::write::run_owned_persist_core;
 use crate::session::manager::{
-    acquire_carrier_mutation_permit, RaiseCarrierOutcome, SessionManager,
+    acquire_carrier_mutation_permit, CarrierMutationPermit, RaiseCarrierOutcome, SessionManager,
 };
-use crate::session::session::{SessionCommunication, SessionCommunicationKind};
+use crate::session::session::{Session, SessionCommunication, SessionCommunicationKind};
 use std::path::Path;
 use uuid::Uuid;
 
@@ -532,16 +532,134 @@ pub(super) async fn write_start_fresh_and_persist_to_dir_result_core(
     project_paths: Option<&[String]>,
 ) -> Result<bool, String> {
     let carrier_permit = acquire_carrier_mutation_permit().await;
-    let changed = if value {
-        mgr.set_start_fresh_on_restore_if_unset_with_carrier_permit(&carrier_permit, session_id)
-            .await
-    } else {
-        mgr.clear_start_fresh_on_restore_if_set_with_carrier_permit(&carrier_permit, session_id)
-            .await
-    };
+    let changed = update_fresh_record(mgr, &carrier_permit, session_id, value).await;
     if changed {
         let dir = dir.ok_or("Could not determine home directory")?;
         snapshot_and_save_locked(mgr, dir, project_paths, carrier_permit).await?;
     }
     Ok(changed)
+}
+
+async fn update_fresh_record(
+    mgr: &SessionManager,
+    carrier_permit: &CarrierMutationPermit,
+    session_id: Uuid,
+    value: bool,
+) -> bool {
+    if value {
+        mgr.set_start_fresh_on_restore_if_unset_with_carrier_permit(carrier_permit, session_id)
+            .await
+    } else {
+        mgr.clear_start_fresh_on_restore_if_set_with_carrier_permit(carrier_permit, session_id)
+            .await
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LegacyMarkError {
+    IdentityLost,
+    Unavailable,
+}
+
+pub(crate) struct LegacyStorage {
+    pub(crate) dir: Option<std::path::PathBuf>,
+    pub(crate) roots: Result<Vec<String>, String>,
+    #[cfg(test)]
+    pub(crate) hook: Option<std::sync::Arc<super::persist::LegacyHook>>,
+}
+
+impl LegacyStorage {
+    pub(crate) fn load() -> Self {
+        let settings = crate::config::settings::load_settings_for_cli();
+        Self {
+            dir: super::super::config_dir(),
+            roots: session_retention_project_paths(&settings),
+            #[cfg(test)]
+            hook: None,
+        }
+    }
+
+    #[cfg(test)]
+    fn observe(&self, step: super::persist::LegacyStep) -> Result<(), LegacyMarkError> {
+        if let (Some(dir), Some(hook)) = (&self.dir, &self.hook) {
+            hook(dir, step, &[]).map_err(|_| LegacyMarkError::Unavailable)?;
+        }
+        Ok(())
+    }
+}
+
+async fn published_row(
+    manager: &SessionManager,
+    permit: &CarrierMutationPermit,
+    id: Uuid,
+) -> Result<Session, LegacyMarkError> {
+    manager
+        .with_current_carrier_snapshot(permit, |snapshot| {
+            if snapshot.pending_ids.contains(&id) {
+                return None;
+            }
+            snapshot.rows.iter().find(|row| row.id == id).cloned()
+        })
+        .await
+        .ok_or(LegacyMarkError::IdentityLost)
+}
+
+/// Keep both halves under a single permit. A save can consume and release it,
+/// so the second check must be read-only and use a current permit.
+pub(crate) async fn persist_legacy_boundary<T: Send + 'static>(
+    manager: SessionManager,
+    storage: LegacyStorage,
+    id: Uuid,
+    record: Option<bool>,
+    matches: impl Fn(&Session) -> bool + Send + 'static,
+    effect: impl Fn(bool) -> Result<T, LegacyMarkError> + Send + 'static,
+) -> Result<(T, Result<bool, ()>), LegacyMarkError> {
+    run_owned_persist_core(async move {
+        #[cfg(test)]
+        storage.observe(super::persist::LegacyStep::BeforePermit)?;
+        let mut permit = acquire_carrier_mutation_permit().await;
+        let row = published_row(&manager, &permit, id).await?;
+        if !matches(&row) {
+            return Err(LegacyMarkError::IdentityLost);
+        }
+        #[cfg(test)]
+        storage.observe(super::persist::LegacyStep::BeforeManager)?;
+        let mirror = effect(true)?;
+        #[cfg(test)]
+        storage.observe(super::persist::LegacyStep::Effect)?;
+        let result = match (record, &storage.roots) {
+            (None, _) => Ok(false),
+            (Some(_), Err(_)) => Err(()),
+            (Some(value), Ok(roots)) => {
+                let changed = update_fresh_record(&manager, &permit, id, value).await;
+                if !changed {
+                    Ok(false)
+                } else if let Some(dir) = &storage.dir {
+                    let saved = super::persist::save_legacy_boundary(
+                        &manager,
+                        dir,
+                        roots,
+                        permit,
+                        #[cfg(test)]
+                        storage.hook.as_deref(),
+                    )
+                    .await;
+                    permit = acquire_carrier_mutation_permit().await;
+                    saved.map(|()| true).map_err(|_| ())
+                } else {
+                    Err(())
+                }
+            }
+        };
+        let current = published_row(&manager, &permit, id).await?;
+        if !matches(&current) {
+            return Err(LegacyMarkError::IdentityLost);
+        }
+        effect(false)?;
+        if result.is_ok() && record.is_some_and(|value| value != current.start_fresh_on_restore) {
+            return Err(LegacyMarkError::Unavailable);
+        }
+        Ok((mirror, result))
+    })
+    .await
 }

@@ -21,7 +21,7 @@ mod watcher_reach;
 #[cfg(test)]
 use boundary::combine_boundary_metadata;
 pub(crate) use boundary::{
-    note_post_boundary_content_to_session, stamp_fresh_boundary_to_session,
+    mark_legacy_boundary, note_post_boundary_content_to_session, stamp_fresh_boundary_to_session,
     write_start_fresh_mirror_for_session, BoundaryMetadataOutcome,
 };
 pub(crate) use typing_hold::{clear_held_wake, note_held_wake, typing_hold_defers_injection};

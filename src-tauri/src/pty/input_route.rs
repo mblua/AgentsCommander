@@ -629,6 +629,25 @@ fn acquire_route_lifecycle(
 }
 
 impl PtyAuthorityRouteProof {
+    /// Keep route retirement and replacement out of the synchronous mirror decision.
+    /// None means the original route is gone. A busy or poisoned guard is terminal.
+    pub(crate) fn try_legacy_boundary<T>(
+        &self,
+        id: Uuid,
+        backend: SessionBackendKind,
+        effect: impl FnOnce() -> T,
+    ) -> Result<Option<T>, ()> {
+        if self.session_id != id {
+            return Ok(None);
+        }
+        let _lifecycle = self.route_lifecycle.try_lock().map_err(|_| ())?;
+        let registry = self.route_registry.try_lock().map_err(|_| ())?;
+        let current = registry.routes.get(&id).is_some_and(|route| {
+            route.generation == self.route_generation && route.kind == backend
+        });
+        Ok(current.then(effect))
+    }
+
     // Dormant until P05 integration; remove with real callers.
     #[allow(
         dead_code,
