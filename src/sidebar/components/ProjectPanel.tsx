@@ -85,6 +85,7 @@ import { sessionDotClass } from "./session-status";
 import { replicaDotClass } from "./replica-dot";
 import { replicaMatrixFolder } from "./replica-matrix-folder";
 import { RowKeyProxy, onRowKey } from "./RowKeyProxy";
+import { idleTitle, RoomQuestions } from "./ReplicaBadges";
 import {
   configuredReplicaRepoBadgesLive,
   findReplicaSession as replicaSession,
@@ -2857,10 +2858,7 @@ const ProjectPanel: Component = () => {
             () => isCoord() && !!effectiveManuallyClosedAt(replica) && !isSessionLive(session())
           );
           const idleBadgeTitle = () =>
-            "Time this team has been idle. Resets when you message the orchestrator or any member is active (persists across restarts)." +
-            (settingsStore.current?.coordinatorAutoCloseEnabled
-              ? " The team auto-closes at the configured limit."
-              : "");
+            idleTitle(!!settingsStore.current?.coordinatorAutoCloseEnabled);
           const rowTestId = () =>
             `replica.row.${automationIdPart(rowContext)}.${automationIdPart(replica.path)}`;
           const communicationSlotTestId = () => `${rowTestId()}.communicationSlot`;
@@ -2958,6 +2956,7 @@ const ProjectPanel: Component = () => {
               title={replica.path}
             >
               <RowKeyProxy label={replica.name} />
+              <RoomQuestions path={replica.path} coord={isCoord()} />
               <div
                 class={`session-item-status ${dotClass()}${isComanaged() ? " comanaged" : ""}`}
                 data-ac-comanaged={isComanaged() ? "true" : "false"}
