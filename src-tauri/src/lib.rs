@@ -417,6 +417,7 @@ fn invoke_handler(
         c::ac_discovery::archive_project, c::ac_discovery::unarchive_project,
         c::ac_discovery::list_archived_projects, c::ac_discovery::discover_project,
         c::ac_discovery::get_project_file_difference, c::project_settings::get_project_groups,
+        c::project_settings::get_project_color, c::project_settings::set_project_color,
         c::project_settings::update_project_groups, c::non_stop::non_stop_report,
         c::ipc_blackbox::ipc_blackbox_enabled, c::ipc_blackbox::ipc_blackbox_report,
         c::ac_discovery::keep_custom_context_template,

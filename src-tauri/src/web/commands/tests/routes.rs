@@ -180,6 +180,8 @@ fn browser_project_commands_route_before_unknown_fallback() {
             "list_archived_projects",
             BrowserProjectCommand::ListArchivedProjects,
         ),
+        ("get_project_color", BrowserProjectCommand::GetProjectColor),
+        ("set_project_color", BrowserProjectCommand::SetProjectColor),
         (
             "get_project_groups",
             BrowserProjectCommand::GetProjectGroups,
@@ -502,4 +504,58 @@ async fn set_theme_light_route_child() {
         }
     }
     std::fs::write(dir.join("receipt"), b"done").unwrap();
+}
+
+#[tokio::test]
+async fn project_color_dispatch_only_broadcasts_successful_writes() {
+    let project = tempfile::tempdir().unwrap();
+    std::fs::create_dir(project.path().join(".ac")).unwrap();
+    let path = project.path().to_string_lossy().into_owned();
+    let (state, mut receiver) = ws_state_for(AppSettings {
+        project_paths: vec![path.clone()],
+        ..Default::default()
+    });
+    let get = json!({"path": path});
+    for args in [
+        get.clone(),
+        json!({"path": path, "color": false}),
+        json!({"path": path, "color": "unknown"}),
+        json!({"path": format!("{path}/."), "color": "blue"}),
+    ] {
+        assert!(dispatch_inner(&state, "set_project_color", &args)
+            .await
+            .is_err());
+    }
+    assert_eq!(
+        dispatch_inner(&state, "get_project_color", &get)
+            .await
+            .unwrap(),
+        Value::Null
+    );
+    assert!(receiver.try_recv().is_err());
+    for color in [json!("rose"), Value::Null] {
+        let args = json!({"path": path, "color": color});
+        assert_eq!(
+            dispatch_inner(&state, "set_project_color", &args)
+                .await
+                .unwrap(),
+            color
+        );
+        assert_eq!(
+            dispatch_inner(&state, "get_project_color", &get)
+                .await
+                .unwrap(),
+            color
+        );
+        let WsOutMsg::Text(text) = receiver.try_recv().unwrap() else {
+            panic!("expected color event");
+        };
+        let event: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(event["event"], "project_color_updated");
+        assert_eq!(
+            event["payload"],
+            json!({"projectPath": path, "color": color})
+        );
+        assert!(receiver.try_recv().is_err());
+    }
 }

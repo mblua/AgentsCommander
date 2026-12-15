@@ -333,7 +333,6 @@ const PROJECT_COLORS: [&str; 8] = [
 ];
 
 /// Archived projects must be readable without touching the journal or migrating names.
-#[cfg_attr(not(test), expect(dead_code, reason = "#5977 P05"))]
 pub(crate) fn load_project_color(project_path: &Path) -> Result<Option<String>, String> {
     load_project_color_in(project_path, None)
 }
@@ -353,7 +352,6 @@ fn load_project_color_in(
         .map(str::to_owned))
 }
 
-#[expect(dead_code, reason = "#5977 P05")]
 pub(crate) fn save_project_color(project_path: &Path, color: Option<&str>) -> Result<(), String> {
     save_project_color_in(project_path, color, None)
 }
