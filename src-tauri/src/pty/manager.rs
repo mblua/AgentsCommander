@@ -1,6 +1,6 @@
 //! Session manager: `PtyManager` routes each session to its local or container `PtyBackend`
 //! by `SessionBackendKind`, tracks pending spawns, and forwards writes, kills and screen reads.
-//! Owns route registry access, `SpawnMark`, `PendingSpawn` and route proofs (`route_proof`
+//! Owns route registry access, `SpawnMark` and route proofs (`route_proof`
 //! submodule) used for verified writes and snapshots. It holds no PTY I/O of its own.
 
 #[cfg(test)]
@@ -37,10 +37,16 @@ pub(crate) use route_proof::lock_route_for_verified_write;
 pub use route_proof::{acquire_input_writer, lock_route_for_write, write_with_permit};
 use route_proof::{authority_route_proof, snapshot_route_proof};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PendingSpawn {
-    pub cwd: String,
-    pub label: String,
+use crate::pty::ArchiveLiveness;
+pub(crate) use crate::pty::PendingSpawn;
+
+impl ArchiveLiveness for Arc<Mutex<PtyManager>> {
+    fn snapshot(&self, ids: &[Uuid]) -> (Vec<PendingSpawn>, Vec<bool>) {
+        let pty = self
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pty.archive_liveness(ids)
+    }
 }
 
 pub use crate::pty::input_route::{BackendWriteAuthority, PtyInputPermit, PtyRouteWriteGuard};

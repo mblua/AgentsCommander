@@ -20,9 +20,16 @@
       ]
     },
     {
-      "id": "89fcbcfecef7e79b",
+      "id": "968ecc5e44f5f096",
       "members": [
-        "agentscommander_lib::api::auth",
+        "agentscommander_lib::api::message_store",
+        "agentscommander_lib::api::message_store::locks",
+        "agentscommander_lib::api::message_store::rows"
+      ]
+    },
+    {
+      "id": "c506bc81f1a730cd",
+      "members": [
         "agentscommander_lib::commands::ac_discovery",
         "agentscommander_lib::commands::ac_discovery::agent_discovery",
         "agentscommander_lib::commands::ac_discovery::branch_watcher",
@@ -173,23 +180,8 @@
         "agentscommander_lib::logging",
         "agentscommander_lib::phone::messaging",
         "agentscommander_lib::pty::backend",
-        "agentscommander_lib::pty::container_backend",
-        "agentscommander_lib::pty::container_backend::retained_cleanup",
-        "agentscommander_lib::pty::container_backend::shutdown_work",
-        "agentscommander_lib::pty::container_backend::start_request",
-        "agentscommander_lib::pty::container_tokens",
         "agentscommander_lib::pty::git_watcher",
         "agentscommander_lib::pty::input_route",
-        "agentscommander_lib::pty::local_backend",
-        "agentscommander_lib::pty::local_backend::git_guard",
-        "agentscommander_lib::pty::local_backend::launch",
-        "agentscommander_lib::pty::local_backend::liveness",
-        "agentscommander_lib::pty::manager",
-        "agentscommander_lib::pty::manager::route_proof",
-        "agentscommander_lib::pty::watchers",
-        "agentscommander_lib::pty::watchers::evaluation",
-        "agentscommander_lib::pty::watchers::history",
-        "agentscommander_lib::pty::watchers::resolution",
         "agentscommander_lib::session::manager",
         "agentscommander_lib::session::manager::binding",
         "agentscommander_lib::session::manager::carrier",
@@ -201,51 +193,26 @@
       ]
     },
     {
-      "id": "968ecc5e44f5f096",
+      "id": "4ff8741ece02515f",
       "members": [
-        "agentscommander_lib::api::message_store",
-        "agentscommander_lib::api::message_store::locks",
-        "agentscommander_lib::api::message_store::rows"
+        "agentscommander_lib::pty::container_backend",
+        "agentscommander_lib::pty::container_backend::retained_cleanup",
+        "agentscommander_lib::pty::container_backend::shutdown_work"
       ]
     },
     {
-      "id": "85dc95b0fda03f51",
+      "id": "716aa785f2e64d81",
       "members": [
-        "agentscommander_lib::app_state",
-        "agentscommander_lib::cli::terminal_snapshot",
-        "agentscommander_lib::phone::terminal_snapshot",
-        "agentscommander_lib::phone::terminal_snapshot::failure",
-        "agentscommander_lib::phone::terminal_snapshot::process",
-        "agentscommander_lib::phone::terminal_snapshot::publish",
-        "agentscommander_lib::phone::terminal_snapshot::scanner",
-        "agentscommander_lib::phone::terminal_snapshot::shutdown",
-        "agentscommander_lib::pty::terminal_snapshot",
-        "agentscommander_lib::pty::terminal_snapshot::artifacts",
-        "agentscommander_lib::pty::terminal_snapshot::audit",
-        "agentscommander_lib::pty::terminal_snapshot::authority",
-        "agentscommander_lib::pty::terminal_snapshot::finalization"
+        "agentscommander_lib::pty::local_backend",
+        "agentscommander_lib::pty::local_backend::git_guard",
+        "agentscommander_lib::pty::local_backend::liveness"
       ]
     },
     {
-      "id": "28395f8566826e8f",
+      "id": "3ca711065c89842f",
       "members": [
-        "agentscommander_lib::commands::pty",
-        "agentscommander_lib::commands::pty::typing_hold"
-      ]
-    },
-    {
-      "id": "abdd1e44d1bac09d",
-      "members": [
-        "agentscommander_lib::commands::session",
-        "agentscommander_lib::commands::session::co_managed",
-        "agentscommander_lib::commands::session::destroy",
-        "agentscommander_lib::commands::session::destroy::response_close",
-        "agentscommander_lib::commands::session::restart",
-        "agentscommander_lib::commands::session::restart::execution",
-        "agentscommander_lib::commands::session::restart::settlement",
-        "agentscommander_lib::commands::session::root_agent",
-        "agentscommander_lib::commands::session::telegram",
-        "agentscommander_lib::commands::telegram"
+        "agentscommander_lib::pty::manager",
+        "agentscommander_lib::pty::manager::route_proof"
       ]
     },
     {
@@ -258,6 +225,15 @@
         "agentscommander_lib::pty::remote_watcher::schedule",
         "agentscommander_lib::pty::remote_watcher::seams",
         "agentscommander_lib::pty::remote_watcher::sweeper_state"
+      ]
+    },
+    {
+      "id": "1032f8eb744230f0",
+      "members": [
+        "agentscommander_lib::pty::watchers",
+        "agentscommander_lib::pty::watchers::evaluation",
+        "agentscommander_lib::pty::watchers::history",
+        "agentscommander_lib::pty::watchers::resolution"
       ]
     },
     {

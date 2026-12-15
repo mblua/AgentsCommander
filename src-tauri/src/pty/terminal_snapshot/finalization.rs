@@ -3,29 +3,98 @@
 //! state beyond `TerminalSnapshotFinalization` controls. First proof and target selection are
 //! done in `authority.rs`.
 
-use super::{
-    augment_coordinator_project, same_authority, PreparedSnapshotPayload, RequesterProof,
-    RequesterSnapshotPermit, SelectedSession, TerminalSnapshotAuditGuard,
-    TerminalSnapshotBlockingStage, TerminalSnapshotDisclosure, TerminalSnapshotFinalization,
-    TerminalSnapshotState,
+use super::audit::TerminalSnapshotAuditGuard;
+use super::authority::{
+    augment_coordinator_project, same_authority, RequesterProof, SelectedSession,
 };
+use super::limiter::RequesterSnapshotPermit;
+use super::request::PreparedSnapshotPayload;
+use super::state::TerminalSnapshotState;
 #[cfg(test)]
 use super::{
     TerminalSnapshotHostFinalizerControl, TerminalSnapshotHostFinalizerStage,
     TerminalSnapshotTestTaskOutput,
 };
+use crate::config::settings::SettingsState;
 use crate::config::teams::VerifiedTerminalSnapshotRoute;
 use crate::pty::context_scrape::ContextSessionLiveness;
+use crate::pty::manager::PtyManager;
 use crate::session::manager::{
     SessionManager, TerminalSnapshotRequesterFact, TerminalSnapshotSessionFact,
 };
 use crate::session::session::{SessionStatus, TEMP_SESSION_PREFIX};
 use std::path::Path;
 use std::sync::atomic::Ordering;
-#[cfg(test)]
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use terminal_snapshot_renderer::TerminalSnapshotReasonCode;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum TerminalSnapshotBlockingStage {
+    RouteVerification,
+    RouteProofs,
+    SessionSelection,
+    Capture,
+    JsonPayload,
+    PngPayload,
+    ApiEnvelope,
+    HostEnvelope,
+    FinalVerification,
+    #[cfg(test)]
+    TestResourceRetention,
+}
+
+#[derive(Clone)]
+pub(crate) struct TerminalSnapshotServiceContext {
+    pub session_manager: Arc<tokio::sync::RwLock<SessionManager>>,
+    pub pty_manager: Arc<std::sync::Mutex<PtyManager>>,
+    pub settings: SettingsState,
+    pub restore: Arc<crate::app_state::RestoreInProgress>,
+    pub purge: Arc<crate::session::purge_guard::PurgeGuard>,
+}
+
+pub(crate) struct TerminalSnapshotFinalization {
+    pub(super) state: Arc<TerminalSnapshotState>,
+    pub(super) context: TerminalSnapshotServiceContext,
+    pub(super) manager: SessionManager,
+    pub(super) requester: RequesterProof,
+    pub(super) route: VerifiedTerminalSnapshotRoute,
+    pub(super) selected: SelectedSession,
+    pub(super) permit: RequesterSnapshotPermit,
+    pub(super) audit: TerminalSnapshotAuditGuard,
+    pub(super) deadline: Instant,
+    pub(super) host_wall_deadline: Option<chrono::DateTime<chrono::Utc>>,
+    #[cfg(test)]
+    pub(super) host_finalizer_control: Option<Arc<TerminalSnapshotHostFinalizerControl>>,
+}
+
+pub(crate) struct TerminalSnapshotDisclosure {
+    state: Arc<TerminalSnapshotState>,
+    permit: RequesterSnapshotPermit,
+    audit: TerminalSnapshotAuditGuard,
+    deadline: Instant,
+}
+
+impl TerminalSnapshotDisclosure {
+    pub(crate) fn remaining(&self) -> Result<Duration, TerminalSnapshotReasonCode> {
+        ensure_before_deadline(self.deadline, &self.state.shutdown)?;
+        Ok(self.deadline.saturating_duration_since(Instant::now()))
+    }
+
+    pub(crate) fn ensure_handoff(&self) -> Result<(), TerminalSnapshotReasonCode> {
+        ensure_before_deadline(self.deadline, &self.state.shutdown)
+    }
+
+    pub(crate) fn finalize_success(self) {
+        self.audit.finalize("succeeded", None);
+        drop(self.permit);
+    }
+
+    pub(crate) fn finalize_failure(self, reason: TerminalSnapshotReasonCode) {
+        self.audit.finalize_failure(reason);
+        drop(self.permit);
+    }
+}
 
 pub(super) fn finalize_host_publication<F>(
     success_bytes: Vec<u8>,

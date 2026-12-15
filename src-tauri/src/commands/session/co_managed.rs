@@ -261,7 +261,7 @@ impl<R: Runtime> crate::reader_demand::ReaderDemandHost for AppHandle<R> {
         &self,
         session_id: Uuid,
     ) -> impl std::future::Future<Output = bool> + Send + '_ {
-        crate::commands::session::raise_room_reader_demand(self, session_id)
+        self::raise_room_reader_demand(self, session_id)
     }
 
     fn release_room_reader_demand(
@@ -276,7 +276,7 @@ impl<R: Runtime> crate::reader_demand::ReaderDemandHost for AppHandle<R> {
         room_root: &'a std::path::Path,
         session_id: &'a str,
     ) -> impl std::future::Future<Output = Result<bool, String>> + Send + 'a {
-        crate::commands::session::co_managed_capturable_for_session(self, room_root, session_id)
+        self::co_managed_capturable_for_session(self, room_root, session_id)
     }
 
     fn co_managed_effective_state_for_session<'a>(

@@ -6,11 +6,7 @@
 //! Legacy manual destroy stays in the parent `destroy` module.
 
 use crate::app_state::DetachedSessionsState;
-use crate::commands::session::execute_destroy_transaction_common;
-use crate::commands::session::reset_substantive_input;
-use crate::commands::session::DestroyOutcome;
-use crate::commands::session::DestroyRequest;
-use crate::commands::session::DestructionSource;
+use crate::commands::session::create::reset_substantive_input;
 use crate::config::settings::SettingsState;
 use crate::pty::backend::SessionBackendKind;
 use crate::pty::manager::PtyManager;
@@ -20,6 +16,7 @@ use crate::session::manager::acquire_carrier_mutation_permit;
 use crate::session::manager::SessionManager;
 use crate::session::selection::response_close::ResponseEffectOwner;
 use crate::session::selection::response_close::StopLane;
+use crate::session::selection::DestroyOutcome;
 use crate::session::selection::SelectionSource;
 use crate::session::selection::SelectionTransaction;
 use crate::session::session::SessionCommunicationKind;
@@ -63,29 +60,6 @@ pub(crate) async fn response_group_effect(
         return Ok(None);
     }
     std::future::poll_fn(|cx| owner.poll_group_diagnostic(cx, id)).await
-}
-
-pub(crate) async fn execute_response_close_transaction<R: tauri::Runtime>(
-    transaction: &SelectionTransaction<R>,
-    ticket: crate::pty::manager::ResponseCloseTicket,
-) -> Result<ResponseCloseDisposition, String> {
-    let id = ticket.committed_binding().member.session_id;
-    execute_destroy_transaction_common(
-        transaction,
-        DestroyRequest {
-            ids: vec![id],
-            source: DestructionSource::BackgroundCleanup,
-            force_destroy_root: false,
-        },
-        Some(ticket),
-    )
-    .await
-    .map(|completion| match completion {
-        DestroyCompletion::Response(disposition) => disposition,
-        DestroyCompletion::Legacy(_) => {
-            unreachable!("conditional close selected the response core")
-        }
-    })
 }
 
 pub(crate) async fn execute_owned_response_close<R: tauri::Runtime>(
