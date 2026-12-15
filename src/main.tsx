@@ -4,7 +4,7 @@ import "./shared/console-capture";
 import { render } from "solid-js/web";
 import { WindowErrorBoundary } from "./shared/window-error-boundary";
 import { startLanguage } from "./shared/language";
-import { isTauri } from "./shared/platform";
+import { isQuestionsPage, isTauri } from "./shared/platform";
 import TerminalApp from "./terminal/App";
 import BrowserApp from "./browser/App";
 import SpecBoardApp from "./spec-board/App";
@@ -31,6 +31,8 @@ void startLanguage();
 
 if (isTauri) {
   void initAutomationBridge();
+} else if (isQuestionsPage) {
+  void initAutomationBridge("questions");
 }
 
 void initLogLevelForWindow();

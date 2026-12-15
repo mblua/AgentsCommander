@@ -342,3 +342,60 @@ fn the_agent_visible_status_reply_carries_no_remote_token() {
     let url = reply["url"].as_str().expect("url is a string");
     assert!(!url.contains("remoteToken"), "{url}");
 }
+
+#[test]
+fn board_requires_http_ip_root_and_first_window_questions() {
+    for (url, addr) in [
+        (
+            "http://127.0.0.1:4111/?window=questions&remoteToken=x",
+            "127.0.0.1:4111",
+        ),
+        ("http://[::1]:4111/?window=questions", "[::1]:4111"),
+        ("http://192.168.1.5/?window=questions", "192.168.1.5:80"),
+    ] {
+        assert_eq!(
+            board_page_address(&Url::parse(url).unwrap()),
+            Some(addr.parse().unwrap())
+        );
+    }
+    for url in [
+        "https://127.0.0.1:4111/?window=questions",
+        "http://localhost:4111/?window=questions",
+        "http://127.0.0.1.evil.example:4111/?window=questions",
+        "http://evil.example:4111/?window=questions",
+        "http://127.0.0.1:4111/x?window=questions",
+        "http://127.0.0.1:4111/?window=browser&window=questions",
+        "http://127.0.0.1:4111/",
+        "file:///?window=questions",
+        "about:blank",
+    ] {
+        assert_eq!(board_page_address(&Url::parse(url).unwrap()), None, "{url}");
+    }
+}
+
+#[test]
+fn loads_update_optional_automation_page() {
+    use crate::testability::ui_automation::UiAutomationState;
+    use crate::web::broadcast::WsBroadcaster;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let board = Url::parse("http://127.0.0.1:4111/?window=questions").unwrap();
+    record_page_load(app.handle(), &board, PageLoadEvent::Finished);
+    app.manage(AutomationPage::new(UiAutomationState::new(
+        true,
+        tmp.path().into(),
+    )));
+    let page = app.state::<AutomationPage>();
+    let (a, _rx) = WsBroadcaster::new().subscribe_client(true);
+    page.ready(&a, None).unwrap();
+    let ep = Some(("127.0.0.1", 4111));
+    record_page_load(app.handle(), &board, PageLoadEvent::Finished);
+    assert!(page.is_live(ep));
+    record_page_load(app.handle(), &board, PageLoadEvent::Started);
+    assert!(!page.is_live(ep));
+    let away = Url::parse("https://example.com/").unwrap();
+    record_page_load(app.handle(), &away, PageLoadEvent::Finished);
+    assert!(!page.is_live(ep));
+}

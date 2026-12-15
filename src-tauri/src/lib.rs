@@ -504,6 +504,18 @@ mod tests;
 impl testability::ui_automation::UiAutomationHost for tauri::AppHandle {
     fn available_windows(&self) -> Vec<String> {
         let mut labels: Vec<String> = self.webview_windows().keys().cloned().collect();
+        let server = tauri::Manager::try_state::<crate::web_server::WebServerHandle>(self)
+            .map(|server| server.snapshot());
+        let endpoint = server
+            .as_ref()
+            .filter(|s| s.lifecycle == crate::web_server::WebServerLifecycle::Running)
+            .and_then(|s| s.endpoint.as_ref())
+            .map(|(bind, port)| (bind.as_str(), *port));
+        if tauri::Manager::try_state::<crate::web::automation_page::AutomationPage>(self)
+            .is_some_and(|page| page.is_live(endpoint))
+        {
+            labels.push(crate::testability::ui_automation::QUESTIONS_AUTOMATION_WINDOW.to_string());
+        }
         labels.sort();
         labels
     }
