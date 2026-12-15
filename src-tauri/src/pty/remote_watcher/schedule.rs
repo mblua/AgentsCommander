@@ -4,10 +4,18 @@
 
 use std::time::{Duration, Instant};
 
-use super::{
-    CiState, FailureKind, BACKOFF_CAP, CI_RUNNING_INTERVAL_SECS, INTERVAL_CEILING_SECS,
-    INTERVAL_FLOOR_SECS, SECONDARY_BACKOFF_BASE,
-};
+use super::seams::{CiState, FailureKind};
+
+/// The CI check cadence for a key whose last confirmed state is `Running`, and
+/// the clamp floor for both interval dials.
+pub(super) const CI_RUNNING_INTERVAL_SECS: u64 = 10;
+pub(super) const INTERVAL_FLOOR_SECS: u64 = 10;
+const INTERVAL_CEILING_SECS: u64 = 3600;
+/// Ceiling on a failing key's interval. 15 minutes.
+pub(super) const BACKOFF_CAP: Duration = Duration::from_mins(15);
+/// First backoff for a SECONDARY limit. A secondary limit is a burst signal,
+/// not an exhausted quota, so it does not jump to `BACKOFF_CAP`.
+pub(super) const SECONDARY_BACKOFF_BASE: Duration = Duration::from_secs(60);
 
 pub(crate) fn clamp_interval_secs(name: &str, raw: u64) -> u64 {
     let clamped = raw.clamp(INTERVAL_FLOOR_SECS, INTERVAL_CEILING_SECS);

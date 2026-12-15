@@ -10,7 +10,7 @@ use round::RoundReservations;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, Utc};
@@ -219,10 +219,6 @@ impl RemoteSweeper {
                 log::info!("[RemoteSweeper] Shutdown signal received, stopping");
             });
         }))
-    }
-
-    pub(crate) fn lock_state(&self) -> std::sync::MutexGuard<'_, SweeperState> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The work list, built exactly as `GitSweeper` builds it: union of discovery
