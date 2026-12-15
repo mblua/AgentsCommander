@@ -3,7 +3,6 @@
 //! and the `update_overview` entry points. It plans and probes; it does not run updates.
 
 use super::gate::AgentUpdateGate;
-use super::{emit_all, AgentUpdateTasks, ManagedBroadcastEvents};
 use crate::agent_version::{
     probe_version_cancellable_retained, probe_version_in, version_probe_args, AgentInstallCache,
     CancellableProbeOutcome, Completion, InstallState, ProbeOutcome, ProbeTicket,
@@ -18,7 +17,8 @@ use crate::config::coding_agents_catalog::{
 };
 use crate::config::settings::SettingsState;
 use crate::filesystem::directories::{dir_entry_paths, dir_has_entry_with_stem};
-use serde_json::json;
+use crate::web::event_broadcast::ManagedBroadcastEvents;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::future::Future;
@@ -26,6 +26,23 @@ use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
+
+/// Detached update tasks run on the runtime selected by the command edge.
+pub trait AgentUpdateTasks: Send + Sync {
+    fn spawn_update_task(&self, task: Pin<Box<dyn Future<Output = ()> + Send + 'static>>);
+}
+
+/// Typed, lazy access preserves state lookup timing inside the update supervisor.
+pub trait AgentUpdateState: Send + Sync {
+    fn update_settings(&self) -> &SettingsState;
+    fn install_cache(&self) -> Option<&Arc<AgentInstallCache>>;
+}
+
+/// Every agent-update event reaches Tauri windows AND WebSocket clients.
+/// The guard test pins the sole managed_event call to this function.
+pub(super) fn emit_all<E: ManagedBroadcastEvents + ?Sized>(app: &E, event: &str, payload: Value) {
+    let _ = app.managed_event(event, &payload);
+}
 
 /// One command's update run: the shell sequences to execute and where.
 #[derive(Debug, Clone)]
