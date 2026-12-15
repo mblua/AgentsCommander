@@ -603,7 +603,6 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     expect(rendered!.root.querySelector(".project-header .project-filter-input")).toBeNull();
 
     contextMenu(header!);
-
     await waitFor(() => {
       const menu = replicaMenu();
       expect(menu).not.toBeNull();
@@ -626,7 +625,6 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       const call = fake.lastCall("open_in_explorer");
       expect(call).toBeDefined();
@@ -661,7 +659,6 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       expect(fake.lastCall("open_in_explorer")?.args.path).toBe(expected);
     });
@@ -681,7 +678,6 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       const call = fake.lastCall("open_in_explorer");
       expect(call).toBeDefined();
@@ -704,7 +700,6 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       const call = fake.lastCall("open_in_explorer");
       expect(call).toBeDefined();
@@ -727,7 +722,6 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       const call = fake.lastCall("open_in_explorer");
       expect(call).toBeDefined();
@@ -778,13 +772,13 @@ describe("ProjectPanel replica context menu — gray/red", () => {
       "Close Session (Ctrl+Shift+W)",
       "Detach session",
       "Attach Telegram",
+      "New loop",
       "Add to Group",
       "Edit TASK title",
       "Clear task title",
     ]);
 
     click(document.querySelector('[data-ac-testid="replica.coord-session.menu.repo.2"]')!);
-
     await waitFor(() =>
       expect(fake.lastCall("open_in_explorer")?.args).toEqual({
         path: "C:\\Project\\.ac\\wg-2-dev-team\\repo-docs-secondary",
@@ -873,6 +867,7 @@ describe("ProjectPanel replica context menu — gray/red", () => {
         "AgentsCommander",
         "docs",
         "Open Matrix folder",
+        "New loop",
         "Add to Group",
         "Edit TASK title",
         "Clear task title", "Unleash",
@@ -1651,7 +1646,10 @@ describe("ProjectPanel replica context menu — session actions", () => {
       expect(close.nextElementSibling?.classList.contains("context-separator")).toBe(true);
       const labels = menuButtonLabels(menu);
       expect(labels.indexOf("Attach Telegram")).toBe(labels.indexOf("Detach session") + 1);
-      expect(labels.indexOf("Add to Group")).toBe(labels.indexOf("Attach Telegram") + 1);
+      const attachIndex = labels.indexOf("Attach Telegram");
+      expect(attachIndex).toBeGreaterThanOrEqual(0);
+      expect(labels.indexOf("New loop")).toBe(attachIndex + 1);
+      expect(labels.indexOf("Add to Group")).toBe(attachIndex + 2);
       expect(open).not.toBeNull();
       expect(add).not.toBeNull();
       expect(attach.querySelector("svg")).not.toBeNull();
@@ -1681,9 +1679,10 @@ describe("ProjectPanel replica context menu — session actions", () => {
       expect(detachedLabels.indexOf("Attach Telegram")).toBe(
         detachedLabels.indexOf("Re-attach session") + 1,
       );
-      expect(detachedLabels.indexOf("Add to Group")).toBe(
-        detachedLabels.indexOf("Attach Telegram") + 1,
-      );
+      const detachedIndex = detachedLabels.indexOf("Attach Telegram");
+      expect(detachedIndex).toBeGreaterThanOrEqual(0);
+      expect(detachedLabels.indexOf("New loop")).toBe(detachedIndex + 1);
+      expect(detachedLabels.indexOf("Add to Group")).toBe(detachedIndex + 2);
       expect(reattach).not.toBeNull();
       expect(detachedAttach).not.toBeNull();
       // The detached state shows the mirrored icon, also sized and tinted.
@@ -1842,9 +1841,10 @@ describe("ProjectPanel replica context menu — session actions", () => {
       expect(menuButtonLabels(menu).indexOf(botTwo.label)).toBe(
         menuButtonLabels(menu).indexOf("Attach Telegram") + 2,
       );
-      expect(menuButtonLabels(menu).indexOf("Add to Group")).toBe(
-        menuButtonLabels(menu).indexOf(botTwo.label) + 1,
-      );
+      const botIndex = menuButtonLabels(menu).indexOf(botTwo.label);
+      expect(botIndex).toBeGreaterThanOrEqual(0);
+      expect(menuButtonLabels(menu).indexOf("New loop")).toBe(botIndex + 1);
+      expect(menuButtonLabels(menu).indexOf("Add to Group")).toBe(botIndex + 2);
       expect(add).not.toBeNull();
       expectNoTelegramCalls(fake);
 
