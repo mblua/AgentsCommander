@@ -1,6 +1,17 @@
 import { Accessor, Component, For, Show, createEffect, createMemo, createSignal, on, onMount, onCleanup } from "solid-js";
 import { Portal } from "solid-js/web";
-import type { AcWorkgroup, AcAgentReplica, AcTeam, AcLoopSummary, Session, SessionRepo, TelegramBotConfig, BlockerReport, AppSettings, UnresolvedLoopTarget, CoManagedState, OffReason } from "../../shared/types";
+import type {
+  AcWorkgroup,
+  AcAgentReplica,
+  AcTeam,
+  AcLoopSummary,
+  Session,
+  SessionRepo,
+  TelegramBotConfig,
+  BlockerReport,
+  UnresolvedLoopTarget,
+  OffReason,
+} from "../../shared/types";
 import { ProjectAPI, SessionAPI, WindowAPI, EntityAPI, LoopAPI, TelegramAPI, SettingsAPI, TaskAPI, ReposAPI, CoManagedAPI, onDiscoveryBranchUpdated, onCoordinatorClockUpdated, onCoordinatorAutoCloseChanged, onCoordinatorManualCloseChanged, onRemoteActivityUpdated } from "../../shared/ipc";
 import type { SessionRepoInput } from "../../shared/ipc";
 import {
@@ -18,53 +29,41 @@ import {
   type GithubRepoRef,
 } from "../../shared/github-url";
 import { stripFrontmatter } from "../../shared/markdown";
-import { quotaChipAttrs } from "./agent-quota";
 import { launchErrorMessage } from "../../shared/launch-errors";
 import { focusOnMount } from "../../shared/focus-on-mount";
 import BlockedMenuIcon from "./BlockedMenuIcon";
-import RaiseHandIcon from "./RaiseHandIcon";
 import { projectStore } from "../stores/project";
 import { joinSearchText, sidebarFilter } from "../stores/sidebar-filter";
 import {
   effectiveAutoClosedAt,
-  effectiveLastUserMessageAt,
   effectiveManuallyClosedAt,
   replicaVolatileStore,
 } from "../stores/replica-volatile";
 import { remoteActivityStore } from "../stores/remote-activity";
 import { normalizeProjectPathForCompare } from "../stores/project-refresh";
-import {
-  projectCollapseStore,
-  projectPanelCollapseKey,
-  PROJECT_PANEL_COLLAPSE_KEY_SEP,
-} from "../stores/project-collapse";
+import { projectCollapseStore, projectPanelCollapseKey } from "../stores/project-collapse";
 export {
   PROJECT_PANEL_COLLAPSE_KEY_SEP,
   projectPanelCollapseKey,
   type ProjectPanelCollapseSection,
 } from "../stores/project-collapse";
 import { sessionsStore } from "../stores/sessions";
-import { unleashedReplicasStore } from "../stores/unleashed-replicas";
 import { bridgesStore } from "../stores/bridges";
 import { settingsStore } from "../../shared/stores/settings";
 import { toastStore } from "../../shared/stores/toasts";
-import { voiceRecorder } from "../../shared/voice-recorder";
-import { isWgReplicaPath, orphanNoticeKey, profileDisplayLabel, sessionOrphanNotice, sessionProfileBadge, sessionTierBadge, shouldOfferRestartAfterAssign } from "../../shared/profile-utils";
-import { clockStore } from "../stores/clock";
-import { coordinatorIdleBadge } from "../../shared/coordinator-badge";
-import { COORD_IDLE_CLASS } from "./coordinator-badge-class";
-import SessionItem, { type SessionContextExtraAction } from "./SessionItem";
-import ProfileOutdatedBadge from "./ProfileOutdatedBadge";
-import OrphanNotice from "./OrphanNotice";
-import ContextBadge from "./ContextBadge";
-import { contextBadgeConfigured } from "./session-context";
+import {
+  isWgReplicaPath,
+  sessionProfileBadge,
+  shouldOfferRestartAfterAssign,
+} from "../../shared/profile-utils";
+import type { SessionContextExtraAction } from "./SessionItem";
 import NewEntityAgentModal from "./NewEntityAgentModal";
 import NewTeamModal from "./NewTeamModal";
 import NewWorkgroupModal from "./NewWorkgroupModal";
 import NewLoopModal from "./NewLoopModal";
 import EditLoopModal from "./EditLoopModal";
 import LoopTargetMissingModal from "./LoopTargetMissingModal";
-import AgentPickerModal, { type AgentPickerScopeContext, LockIcon } from "./AgentPickerModal";
+import AgentPickerModal, { type AgentPickerScopeContext } from "./AgentPickerModal";
 import RestartPromptModal from "./RestartPromptModal";
 import AgentMatrixNoticeModal from "./AgentMatrixNoticeModal";
 import ReplicaSessionActions, { UnleashPromptHost } from "./ReplicaSessionActions";
@@ -76,25 +75,13 @@ import DetachIcon from "./DetachIcon";
 import ReattachIcon from "./ReattachIcon";
 import UserPlusIcon from "./UserPlusIcon";
 import { normalizeBlockerReport } from "./workgroup-delete-diagnostics";
-import {
-  automationIdPart,
-  formatReplicaRepoBadgeLabel,
-  formatReplicaRepoBadgeTitle,
-} from "./replica-repo-badges";
-import { sessionDotClass } from "./session-status";
-import { replicaDotClass } from "./replica-dot";
+import { automationIdPart, formatReplicaRepoBadgeLabel } from "./replica-repo-badges";
 import { replicaMatrixFolder } from "./replica-matrix-folder";
-import { RowKeyProxy, onRowKey } from "./RowKeyProxy";
-import { idleTitle, RoomQuestions } from "./ReplicaBadges";
 import {
   configuredReplicaRepoBadgesLive,
   findReplicaSession as replicaSession,
-  isReplicaWorking,
-  replicaCiRunning,
-  replicaHasBlockedMenu,
   replicaSessionName,
   roomHasBlockedMenu,
-  roomIsActive,
 } from "./room-session";
 import {
   DEFAULT_NON_STOP_NAME,
@@ -106,6 +93,33 @@ import {
   removeExactGroupToken,
   workgroupGroupsStore,
 } from "../stores/workgroup-groups";
+import {
+  agentDisplayName,
+  teamMemberDisplayLabel,
+  sessionEffectiveStatusSearchText,
+  coManagedReasonTextOf,
+  coManagedReasonFromState,
+  coManagedGloballyEnabled,
+  coManagedErrorText,
+  deriveScopeContextFromSession,
+  CONTEXT_MENU_VIEWPORT_MARGIN,
+  CONTEXT_MENU_CLOSE_GRACE_MS,
+  RESTART_TIMEOUT_MS,
+  replicaRepoMenuEntries,
+  isSessionLive,
+  MatrixFolderIcon,
+  TrashIcon,
+  coordinatorItemKey,
+  getActiveReplicasForWg,
+  runningCoordinatorPeers,
+  taskCleanDisabled,
+} from "./project-panel/rows/Identity";
+export { isTaskClean, RESTART_TIMEOUT_MS } from "./project-panel/rows/Identity";
+import { createReplicaRenderer } from "./project-panel/rows/Replica";
+import { renderRoomRows } from "./project-panel/rows/Room";
+import { renderLoopsRows } from "./project-panel/rows/Loops";
+import { renderAgentsRows } from "./project-panel/rows/Agents";
+import { renderTeamsRows, renderTeamMenu } from "./project-panel/rows/Teams";
 
 interface PendingLaunch {
   path: string;
@@ -115,251 +129,6 @@ interface PendingLaunch {
   currentRequestedProfile?: string | null;
   scopeContext?: AgentPickerScopeContext;
   resumeOnLaunch?: boolean;
-}
-
-export const isTaskClean = (t?: string | null): boolean =>
-  !t?.trim() || t.trim() === "Clean";
-
-function agentDisplayName(name: string): string {
-  const normalized = name.replaceAll("\\", "/");
-  return normalized
-    .slice(normalized.lastIndexOf("/") + 1)
-    .replace(/^__?agent_/, "");
-}
-
-function teamMemberDisplayLabel(agentName: string): string {
-  const parts = agentName.replaceAll("\\", "/").split("/");
-  const agent = (parts.at(-1) ?? "").replace(/^__?agent_/, "");
-  const project = parts[0];
-  return project && project !== agent ? `${agent}@${project}` : agent;
-}
-
-function sessionStatusSearchText(status: Session["status"]): string {
-  return typeof status === "string" ? status : `exited ${status.exited}`;
-}
-
-// The dot class doubles as this row's search text, so the sidecar flag
-// must be threaded in here or a Co-managed replica would stay searchable as
-// `waiting` (epic.md 5.5).
-function sessionEffectiveStatusSearchText(session: Session, comanaged: boolean): string {
-  const dotClass = sessionDotClass(session, { comanaged });
-  return dotClass === "exited" ? sessionStatusSearchText(session.status) : dotClass;
-}
-
-// The enablement UI's reason wording. `RoomFlagOff` and `Ready`
-// have no line: the control alone shows those states. `UnsupportedProvider`
-// names the agent, because round 1 rendered such a room as ready and it then
-// silently never acted (plan section 6).
-function coManagedReasonTextOf(reason: OffReason): string | null {
-  if (typeof reason !== "string") {
-    return `${reason.UnsupportedProvider.agent} has no transcript reader, so nothing can be captured.`;
-  }
-  switch (reason) {
-    case "GlobalSwitchOff":
-      return 'Co-managed is off for the whole app while the feature is in development. Set "coManagedEnabled": true in settings.30.instance.no-git.json and restart.';
-    case "NotAnOrchestrator":
-      return "Only this room's orchestrator can be co-managed.";
-    case "RoomFlagOff":
-      return null;
-    case "NoApiKey":
-      return "Add a Jev API key in Settings.";
-    case "NoCatalogFile":
-      return "Set a category catalog file for this room.";
-    case "CatalogUnreadable":
-      return "The category catalog could not be read.";
-    default:
-      return null;
-  }
-}
-
-/** The transport payload is untrusted: anything that is not the pinned serde
- *  shape answers "no reason", never a throw and never a guessed reason. */
-function coManagedReasonFromState(state: CoManagedState | null | undefined): OffReason | null {
-  if (!state || typeof state === "string") return null;
-  return (state as { Off?: { reason?: OffReason } }).Off?.reason ?? null;
-}
-
-/** Off by default: the feature is in development. Absent or `false` hides the
- *  item; only an explicit `true` in settings.30.instance.no-git.json shows it. */
-const coManagedGloballyEnabled = () => settingsStore.current?.coManagedEnabled === true;
-
-function coManagedErrorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
-}
-
-function hasValidRepoSourcePath(repo: Pick<SessionRepo, "sourcePath">): boolean {
-  return typeof repo.sourcePath === "string" && repo.sourcePath.trim().length > 0;
-}
-
-/** Lock chip label: the tooltip and, since the chip became
- *  icon-only, the accessible name. Reads the SAVED pair, never the session's
- *  launch-time pair, and falls back to the stored identifier when the provider
- *  is no longer configured instead of dropping the fact. */
-function selectionLockChipTitle(replica: AcAgentReplica, settings: AppSettings | null): string {
-  const saved = replica.savedPair ?? null;
-  const agents = settings?.agents ?? [];
-  const provider = saved?.codingAgentId
-    ? agents.find((a) => a.id === saved.codingAgentId)?.label ?? saved.codingAgentId
-    : null;
-  const profiles = settings?.codingAgentProfiles;
-  let profile: string | null = null;
-  if (saved?.requestedProfile) {
-    profile = profiles
-      ? profileDisplayLabel(profiles, agents, saved.codingAgentId, saved.requestedProfile)
-      : saved.requestedProfile;
-  }
-  const pair = [provider, profile ? `Profile ${profile}` : null].filter(Boolean).join(" · ");
-  return `Protected from bulk changes · ${pair || "saved pair unavailable"}`;
-}
-
-function deriveScopeContextFromSession(
-  session: Session | undefined,
-  sessionName: string,
-): AgentPickerScopeContext | undefined {
-  if (!session) return undefined;
-  const replicaPath = session.workingDirectory;
-  if (!isWgReplicaPath(replicaPath)) {
-    return {
-      targetReplicaPath: replicaPath,
-      currentCodingAgentId: session.agentId,
-      currentProfile: session.requestedProfile,
-    };
-  }
-  const dirMatch = /^(.*)[\\/][^\\/]+[\\/]?$/.exec(replicaPath);
-  const slash = sessionName.indexOf("/");
-  const wgName = slash >= 0 ? sessionName.slice(0, slash) : "";
-  const replicaName = slash >= 0 ? sessionName.slice(slash + 1) : sessionName;
-  return {
-    workgroupPath: dirMatch?.[1] ?? "",
-    workgroupName: wgName,
-    targetReplicaPath: replicaPath,
-    targetReplicaName: replicaName,
-    currentCodingAgentId: session.agentId,
-    currentProfile: session.requestedProfile,
-  };
-}
-
-const CONTEXT_MENU_VIEWPORT_MARGIN = 8;
-const CONTEXT_MENU_CLOSE_GRACE_MS = 250;
-
-function workgroupCollapseId(wg: AcWorkgroup, rowContext: string): string {
-  return [
-    rowContext,
-    normalizeProjectPathForCompare(wg.path || wg.name),
-  ].join(PROJECT_PANEL_COLLAPSE_KEY_SEP);
-}
-
-export const RESTART_TIMEOUT_MS = 30_000;
-
-function replicaRepoMenuEntries(wg: AcWorkgroup, replica: AcAgentReplica): SessionRepo[] {
-  if (!replica.isCoordinator) return [];
-  const session = replicaSession(wg, replica);
-  const repos = session && session.gitRepos.length > 0
-    ? session.gitRepos
-    : configuredReplicaRepoBadgesLive(replica, wg);
-  return repos.filter(hasValidRepoSourcePath);
-}
-
-function isSessionLive(session: Session | undefined): boolean {
-  if (!session) return false;
-  if (typeof session.status === "object" && "exited" in session.status) return false;
-  return true;
-}
-
-function MatrixFolderIcon() {
-  return (
-    <svg
-      class="session-context-matrix-icon" viewBox="0 0 16 16" aria-hidden="true"
-    >
-      <path
-        fill="currentColor"
-        d="M1.75 4.25A1.75 1.75 0 0 1 3.5 2.5h3.1c.46 0 .9.18 1.22.5l.9.9h3.78A1.75 1.75 0 0 1 14.25 5.65v5.1a1.75 1.75 0 0 1-1.75 1.75h-9A1.75 1.75 0 0 1 1.75 10.75v-6.5Z"
-      />
-    </svg>
-  );
-}
-
-function TrashIcon() {
-  return (
-    <svg class="session-context-trash-icon" viewBox="0 0 16 16" aria-hidden="true">
-      <path
-        fill="currentColor"
-        d="M5.25 2.5h5.5l.5 1.25h2v1.5H2.75v-1.5h2l.5-1.25Zm.75 4h1.25v5H6v-5Zm2.375 0h1.25v5h-1.25v-5Zm2.375 0H12v5h-1.25v-5ZM4.25 5.75h7.5l-.45 7.1A1.75 1.75 0 0 1 9.55 14.5h-3.1a1.75 1.75 0 0 1-1.75-1.65l-.45-7.1Z"
-      />
-    </svg>
-  );
-}
-
-const AGENT_DELETE_PARTIAL_REMOVAL_PREFIX =
-  "Agent was removed, but hidden cleanup dir(s) remain:";
-
-function formatAgentDeletePartialRemovalWarning(message: string): string {
-  const details = message.slice(AGENT_DELETE_PARTIAL_REMOVAL_PREFIX.length).trim();
-  return details
-    ? `Agent was removed. A hidden cleanup folder remains on disk: ${details}`
-    : "Agent was removed. A hidden cleanup folder remains on disk.";
-}
-
-function formatAgentDeleteBlockerError(report: BlockerReport): string {
-  const normalized = normalizeBlockerReport(report);
-  const liveSessions = normalized.liveSessions.map((session) =>
-    `${session.agentName} at ${session.cwd}`
-  );
-  const externalProcesses = normalized.externalProcesses.map((process) => {
-    const cwd = process.cwd ? ` at ${process.cwd}` : "";
-    const files = process.files.length > 0 ? ` using ${process.files.join(", ")}` : "";
-    return `${process.name} (PID ${process.pid})${cwd}${files}`;
-  });
-  const details: string[] = [];
-  if (liveSessions.length > 0) details.push(`Live AC sessions: ${liveSessions.join("; ")}`);
-  if (externalProcesses.length > 0) details.push(`External processes: ${externalProcesses.join("; ")}`);
-  if (details.length === 0) {
-    return `Agent delete is blocked. Raw delete error: ${normalized.rawDeleteError}`;
-  }
-  return `Agent delete is blocked. ${details.join(" ")} Close the listed sessions or processes, then try again.`;
-}
-
-function coordinatorItemKey(item: { replica: AcAgentReplica; wg: AcWorkgroup }): string {
-  return `${item.wg.path}\u0000${item.replica.path}`;
-}
-
-function getActiveReplicasForWg(wg: AcWorkgroup): AcAgentReplica[] {
-  return (wg.agents ?? []).filter(replica => isSessionLive(replicaSession(wg, replica)));
-}
-
-function runningCoordinatorPeers(wg: AcWorkgroup, replica: AcAgentReplica): AcAgentReplica[] {
-  return (wg.agents ?? []).filter(
-    (peer) => peer.name !== replica.name && isReplicaWorking(wg, peer)
-  );
-}
-
-/** The additive CI and staleness classes for one repo chip, in the fixed
- *  order `ci-running` then `stale` so the className string is deterministic and
- *  assertable. `unknown`, `idle` and `current` carry NO class: a user without `gh`,
- *  or with the feature off, sees exactly today's UI, and a marker for "we do not
- *  know" would be permanent noise on most rows. */
-function remoteActivityClasses(sourcePath: string): string {
-  const activity = remoteActivityStore.forPath(sourcePath);
-  if (!activity) return "";
-  return `${activity.ci === "running" ? " ci-running" : ""}${
-    activity.staleness === "stale" ? " stale" : ""
-  }`;
-}
-
-const SidebarTaskLabel: Component<{ text: string; class: string; testId?: string; state?: string }> = (props) => (
-  <span class={props.class + " sidebar-task-label"} tabIndex={0} title={props.text}
-    data-ac-testid={props.testId} data-ac-role={props.testId ? "text" : undefined} data-ac-state={props.state}>
-    {props.text}
-  </span>
-);
-
-function taskCleanDisabled(room: string): boolean {
-  const snapshot = projectStore.taskSnapshot(room);
-  if (!snapshot || snapshot.statusRecord?.kind === "status" || !isTaskClean(snapshot.taskTitle)) return false;
-  if (snapshot.status !== null) return false;
-  if (snapshot.description === "") return true;
-  const description = snapshot.description.replaceAll("\r\n", "\n").replace(/\n$/, "");
-  return description === "Ready to start a new topic";
 }
 
 const ProjectPanel: Component = () => {
@@ -2777,442 +2546,47 @@ const ProjectPanel: Component = () => {
           });
         };
 
-        const renderReplicaItem = (
-          replica: AcAgentReplica,
-          wg: AcWorkgroup,
-          extraBadge?: string,
-          runningPeers?: () => AcAgentReplica[],
-          taskTitle?: string | null,
-          rowContext = "workgroups"
-        ) => {
-          const session = () => replicaSession(wg, replica);
-          const isComanaged = () => {
-            const s = session();
-            return s ? sessionsStore.comanagedBySessionId[s.id] ?? false : false;
-          };
-          // The real activity class; Co-managed capture is an additive ring.
-          const dotClass = () => replicaDotClass(wg, replica);
-          const isCoord = () => replica.isCoordinator;
-          const communication = createMemo(() => session()?.communication ?? null);
-          const showRaiseHand = createMemo(() =>
-            isCoord() &&
-            !!taskTitle &&
-            communication()?.kind === "raiseHand" &&
-            communication()?.visible === true
-          );
-          const showBlockedMenu = createMemo(() =>
-            communication()?.kind === "blockedMenu" && communication()?.visible === true
-          );
-          // No gate, like blockedMenu: every replica row shows the text.
-          const showCoManaged = createMemo(() =>
-            communication()?.kind === "coManaged" &&
-            communication()?.visible === true &&
-            !!communication()?.message
-          );
-          const repoBadges = createMemo(() => {
-            const s = session();
-            return s && s.gitRepos.length > 0
-              ? s.gitRepos
-              : configuredReplicaRepoBadgesLive(replica, wg);
-          });
-          // CI running on this orchestrator row's repo is work the room is
-          // waiting on, so the row takes the existing wash while its chip carries
-          // `ci-running`. It reads the SAME published entry the chip class reads
-          // (`remoteActivityClasses`) and the SAME badge list the chip <For>
-          // renders, so the chip and the row cannot disagree.
-          // Non-orchestrator rows are excluded here, not at the chip.
-          // CI now DOES reach the group-rail counter, dot and tooltip and
-          // the `.ac-wg-subgroup.working` class, all through `roomIsActive`.
-          // The body below delegates to `replicaCiRunning`, the one shared CI
-          // definition those surfaces read, so no surface can hold its own.
-          // Room ordering still reads no working predicate at all: it sorts on
-          // `lastActivityBySessionId` only (a CI-stop stamp is added there too).
-          const orchestratorCiRunning = () => replicaCiRunning(wg, replica);
-          // The quick-access panel answers "is anyone in this room
-          // working, or is its repo running CI", so an orchestrator row there
-          // tints when ANY agent in its room is working, the orchestrator
-          // included. Every other render site (rowContext "workgroups" and
-          // "selected", both inside .ac-wg-subgroup) keeps the per-row meaning:
-          // own session only, plus CI. Do not collapse this branch.
-          // The CI term is added on BOTH branches, so an orchestrator can
-          // no longer be tinted in the room tree and untinted in the Orchestrators
-          // strip in the same frame.
-          const rowIsWorking = () =>
-            rowContext === "quick"
-              ? roomIsActive(proj.path, wg)
-              : isReplicaWorking(wg, replica) || orchestratorCiRunning();
-          const idleBadge = createMemo(() =>
-            isCoord()
-              ? coordinatorIdleBadge(
-                  effectiveLastUserMessageAt(replica),
-                  clockStore.nowMs,
-                  settingsStore.current
-                )
-              : null
-          );
-          const autoClosed = createMemo(
-            () => isCoord() && !!effectiveAutoClosedAt(replica) && !isSessionLive(session())
-          );
-          const manuallyClosed = createMemo(
-            () => isCoord() && !!effectiveManuallyClosedAt(replica) && !isSessionLive(session())
-          );
-          const idleBadgeTitle = () =>
-            idleTitle(!!settingsStore.current?.coordinatorAutoCloseEnabled);
-          const rowTestId = () =>
-            `replica.row.${automationIdPart(rowContext)}.${automationIdPart(replica.path)}`;
-          const communicationSlotTestId = () => `${rowTestId()}.communicationSlot`;
-          const rowKey = () => `${automationIdPart(rowContext)}.${automationIdPart(replica.path)}`;
-          const badgesTestId = () => `replica.badges.${rowKey()}`;
-          const repoBadgeTestId = (label: string, index: number) =>
-            `replica.repoBadge.${rowKey()}.${index}.${automationIdPart(label)}`;
-          const tierBadgeTestId = () => `replica.tierBadge.${rowKey()}`;
-          const lockChipTestId = () => `replica.lockChip.${rowKey()}`;
-          // The chip is icon-only, so its tooltip and its accessible name
-          // come from the same accessor; the glyph itself is aria-hidden.
-          const lockChipLabel = () => selectionLockChipTitle(replica, settingsStore.current);
-          const liveAgentLabel = () => resolveReplicaAgentLabel(session(), replica);
-          const profileBadge = () => resolveReplicaProfileBadge(session(), replica);
-          // A dormant row has no session, so it can never carry a tier.
-          const tierBadge = () => {
-            const s = session();
-            return s ? sessionTierBadge(s) : null;
-          };
-          // Same rule: a dormant row has no session, so no notice. The
-          // key reads the session's fields, not replica.path, so one agent has
-          // one key on both surfaces.
-          const orphanNotice = () => {
-            const s = session();
-            if (!s) return null;
-            const key = orphanNoticeKey(s);
-            if (!key || sessionsStore.orphanNoticeDismissedByAgentKey[key]) return null;
-            const notice = sessionOrphanNotice(s);
-            return notice ? { text: notice.text, key } : null;
-          };
-          const orphanNoticeTestId = () => `replica.orphanNotice.${rowKey()}`;
-          const ctxVisible = () =>
-            contextBadgeConfigured(settingsStore.current?.agents, session()?.agentId);
-          const ctxPercent = () => {
-            const s = session();
-            return s ? sessionsStore.contextPercentBySessionId[s.id] : undefined;
-          };
-          const historyScope = () => {
-            const s = session();
-            return s && !s.isRootAgent
-              ? { projectPath: proj.path, runtimeSessionId: s.id }
-              : undefined;
-          };
-          // Keyed by AGENT id, so a replica with no live session shows the value
-          // of its configured agent's command, and two rooms of one agent agree.
-          const quotaUsed = () => {
-            const agentId = resolveReplicaAgentId(session(), replica);
-            return agentId ? sessionsStore.weeklyQuotaUsedByAgentId[agentId] : undefined;
-          };
-          const profileBadgeTitle = () => {
-            const s = session();
-            const cfg = settingsStore.current?.codingAgentProfiles;
-            if (!cfg) return undefined;
-            if (s) {
-              const letter = s.effectiveProfile || s.requestedProfile;
-              if (!letter) return undefined;
-              return profileDisplayLabel(cfg, settingsStore.current?.agents ?? [], s.agentId, letter);
-            }
-            const letter = replica.currentProfile;
-            if (!letter) return undefined;
-            const agentId = replica.currentCodingAgentId ?? replica.preferredAgentId;
-            return profileDisplayLabel(cfg, settingsStore.current?.agents ?? [], agentId, letter);
-          };
-          const isLive = () => isSessionLive(session());
-          createEffect(() => {
-            const current = session();
-            if (current && !isSessionLive(current)) {
-              voiceRecorder.revokeSession(current.id);
-            }
-          });
-          const bridge = () => { const s = session(); return s ? bridgesStore.getBridge(s.id) : undefined; };
-          const isRecording = () => { const s = session(); return s ? voiceRecorder.recordingSessionId() === s.id : false; };
+        const renderReplicaItem = createReplicaRenderer({
+          proj, resolveReplicaAgentLabel, resolveReplicaAgentId, resolveReplicaProfileBadge,
+          handleReplicaClick, handleReplicaContextMenu, handleReplicaInactiveContextMenu,
+          restartReplicaSession,
+        });
 
-          const handleCancelRecording = (e: MouseEvent) => {
-            e.stopPropagation();
-            voiceRecorder.cancel();
+        // The project owns the one dismiss listener shared by all its row menus.
+        const openRowMenu = <T,>(e: MouseEvent, setMenu: (value: T | null) => void, value: T) => {
+          e.preventDefault();
+          e.stopPropagation();
+          cleanupCtx();
+          setShowCtxMenu(false);
+          setTeamCtxMenu(null);
+          setWgCtxMenu(null);
+          if (setMenu !== setAgentCtxMenu) setAgentCtxMenu(null);
+          if (setMenu !== setAgentsHeaderCtxMenu) setAgentsHeaderCtxMenu(null);
+          if (setMenu !== setWorkgroupsHeaderCtxMenu) setWorkgroupsHeaderCtxMenu(null);
+          if (setMenu === setLoopsHeaderCtxMenu) setLoopCtxMenu(null);
+          if (setMenu !== setTeamsHeaderCtxMenu) setTeamsHeaderCtxMenu(null);
+          setReplicaCtxMenu(null);
+          if (setMenu !== setLoopsHeaderCtxMenu) {
+            setLoopCtxMenu(null);
+            setLoopsHeaderCtxMenu(null);
+          }
+          setMenu(value);
+          const dismiss = (ev?: Event) => {
+            if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
+            setMenu(null);
+            cleanupCtx();
           };
-
-          return (
-            <div
-              class="replica-item" role="none"
-              classList={{ active: session()?.id === sessionsStore.activeId,
-                working: rowIsWorking(), unleashed: unleashedReplicasStore.isUnleashed(replica) }}
-              data-ac-testid={rowTestId()}
-              onClick={() => handleReplicaClick(replica, wg)}
-              onKeyDown={onRowKey(() => void handleReplicaClick(replica, wg))}
-              onContextMenu={(e) => {
-                const s = session();
-                if (s) {
-                  handleReplicaContextMenu(e, s, wg, replica);
-                } else {
-                  handleReplicaInactiveContextMenu(e, wg, replica);
-                }
-              }}
-              title={replica.path}
-            >
-              <RowKeyProxy label={replica.name} />
-              <RoomQuestions path={replica.path} coord={isCoord()} />
-              <div
-                class={`session-item-status ${dotClass()}${isComanaged() ? " comanaged" : ""}`}
-                data-ac-comanaged={isComanaged() ? "true" : "false"}
-                title={isComanaged() ? "Co-managed" : undefined}
-              />
-              <div class="replica-item-info">
-                <Show when={taskTitle}>
-                  <div class="coord-task-line">
-                    <SidebarTaskLabel class="coord-task-title" text={taskTitle ?? ""} />
-                    <Show when={showRaiseHand()}>
-                      <span
-                        class="coord-communication-slot"
-                        data-kind="raiseHand"
-                        data-ac-testid={communicationSlotTestId()}
-                        title="Raised hand"
-                        aria-label="Raised hand"
-                      >
-                        <RaiseHandIcon class="coord-communication-icon" />
-                      </span>
-                    </Show>
-                  </div>
-                </Show>
-                <div class="ac-discovery-badges" data-ac-testid={badgesTestId()}>
-                  <Show when={showBlockedMenu()}>
-                    <span
-                      class="coord-communication-slot coord-communication-slot--blocked-menu"
-                      data-kind="blockedMenu"
-                      data-ac-testid={communicationSlotTestId()}
-                      title={communication()?.message ?? "Interactive menu requires user input"}
-                      aria-label="Interactive menu requires user input"
-                    >
-                      <BlockedMenuIcon class="coord-communication-icon" />
-                    </span>
-                  </Show>
-                  <Show when={showCoManaged()}>
-                    <span
-                      class="coord-communication-slot coord-communication-slot--co-managed"
-                      data-kind="coManaged"
-                      data-ac-testid={`${communicationSlotTestId()}.coManaged`}
-                      title={communication()?.message ?? undefined}
-                    >
-                      {communication()?.message}
-                    </span>
-                  </Show>
-                  {/* #592 - drift indicator for a WG replica session. Mirrors the
-                      SessionItem badge: the backend marks profileOutdated in
-                      list_sessions when the loaded cell != current config; clicking
-                      relaunches via the existing replica restart (re-stamps the hash
-                      and clears the flag). stopPropagation keeps the row from
-                      selecting the session under the click. */}
-                  <Show when={session()?.profileOutdated}>
-                    <ProfileOutdatedBadge
-                      testId={`replica.outdated.${rowKey()}`}
-                      onReload={() => {
-                        const s = session();
-                        if (s) void restartReplicaSession(s.id);
-                      }}
-                    />
-                  </Show>
-                  {/* The mutually exclusive trio, positions 2, 3 and 4 of this
-                      strip. AUTO-CLOSED and MANUALLY-CLOSED lead it and the coordinator idle
-                      (minutes) badge now trails them; before, the idle badge led the whole
-                      row. The XOR gate is unchanged: at most one of the three ever renders,
-                      and the three stay contiguous, so a closed pill and the counter can never
-                      appear together. They no longer lead the strip: the blocked-menu alert slot
-                      and the drift badge come first. */}
-                  <Show when={autoClosed() && !manuallyClosed()}>
-                    <span
-                      class="ac-discovery-badge coord-autoclosed"
-                      title="This team was auto-closed after inactivity. Reopen it to clear."
-                    >
-                      AUTO-CLOSED
-                    </span>
-                  </Show>
-                  {/* MANUALLY-CLOSED pill: same coord-autoclosed style as
-                      AUTO-CLOSED (pixel-identical, only the label differs). Manual
-                      wins the XOR — the AUTO-CLOSED gate above is `&& !manuallyClosed()`. */}
-                  <Show when={manuallyClosed()}>
-                    <span
-                      class="ac-discovery-badge coord-autoclosed"
-                      title="This team's orchestrator was closed manually. Reopen it to clear."
-                    >
-                      MANUALLY-CLOSED
-                    </span>
-                  </Show>
-                  <Show when={!autoClosed() && !manuallyClosed() && idleBadge()}>
-                    {(b) => (
-                      <span
-                        class={`ac-discovery-badge coord-idle ${COORD_IDLE_CLASS[b().level]}`}
-                        title={idleBadgeTitle()}
-                      >
-                        {b().label}
-                      </span>
-                    )}
-                  </Show>
-                  <span
-                    class="agent-name-chip"
-                    title={replica.originProject ? `${replica.name}@${replica.originProject}` : replica.name}
-                  >
-                    {replica.name}
-                  </span>
-                  <Show when={isCoord()}>
-                    <span class="ac-discovery-badge coord">orchestrator</span>
-                  </Show>
-                  <Show when={liveAgentLabel()}>
-                    <span {...quotaChipAttrs(liveAgentLabel() as string, quotaUsed())}>{liveAgentLabel()}</span>
-                  </Show>
-                  <Show when={profileBadge()}>
-                    {(badge) => <span class="profile-badge" title={profileBadgeTitle()}>{badge()}</span>}
-                  </Show>
-                  <Show when={tierBadge()}>
-                    {(tier) => (
-                      <span
-                        class="profile-badge profile-badge--tier"
-                        title={tier().title}
-                        data-ac-testid={tierBadgeTestId()}
-                      >{tier().text}</span>
-                    )}
-                  </Show>
-                  {/* Lock chip for a locked replica; icon-only.
-                      Only an established `locked` state renders it, so an unknown
-                      or invalid state is never drawn as unlocked. The same helper
-                      covers every renderReplicaItem call site (workgroups,
-                      selected, quick). */}
-                  <Show when={replica.selectionState === "locked"}>
-                    <span
-                      class="selection-lock-chip" role="img" aria-label={lockChipLabel()}
-                      title={lockChipLabel()}
-                      data-ac-testid={lockChipTestId()}
-                    >
-                      <LockIcon />
-                    </span>
-                  </Show>
-                  <Show when={ctxVisible()}>
-                    <ContextBadge
-                      percent={ctxPercent()}
-                      historyScope={historyScope()}
-                      colorSessions={settingsStore.current?.contextHistoryColorSessions}
-                      testId={`replica.contextBadge.${rowKey()}`}
-                    />
-                  </Show>
-                  <Show when={extraBadge}>
-                    <span class="ac-discovery-badge team">{extraBadge}</span>
-                  </Show>
-                  <Show when={isCoord() && repoBadges().length > 0}>
-                    <For each={repoBadges()}>
-                      {(repo, index) => (
-                        <span
-                          class={`ac-discovery-badge branch${repo.dirty === true ? " dirty" : ""}${remoteActivityClasses(repo.sourcePath)}`}
-                          title={formatReplicaRepoBadgeTitle(repo, remoteActivityStore.forPath(repo.sourcePath))}
-                          data-ac-testid={repoBadgeTestId(repo.label, index())}
-                        >
-                          {formatReplicaRepoBadgeLabel(repo)}
-                        </span>
-                      )}
-                    </For>
-                  </Show>
-                  <Show when={runningPeers && runningPeers()!.length > 0}>
-                    <For each={runningPeers!()}>
-                      {(peer) => (
-                        <span
-                          class="ac-discovery-badge running-peer"
-                          title={`${wg.name}/${peer.name} is running`}
-                        >
-                          {peer.name}
-                        </span>
-                      )}
-                    </For>
-                  </Show>
-                </div>
-                <Show when={orphanNotice()}>
-                  {(notice) => (
-                    <OrphanNotice
-                      text={notice().text}
-                      onDismiss={() => sessionsStore.dismissOrphanNotice(notice().key)}
-                      testId={orphanNoticeTestId()}
-                    />
-                  )}
-                </Show>
-              </div>
-              <Show when={isLive()}>
-                <Show when={isRecording()}>
-                  <button
-                    data-ac-testid={`replica.micCancel.${rowKey()}`}
-                    class="session-item-mic-cancel"
-                    onClick={handleCancelRecording}
-                    title="Cancel recording"
-                  >&#x2715;</button>
-                </Show>
-                <Show when={bridge()}>
-                  <span
-                    class="session-item-bridge-icon"
-                    style={{ color: bridge()!.color }}
-                    title={`Telegram: ${bridge()!.botLabel}`}
-                  >
-                    <TelegramIcon />
-                  </span>
-                </Show>
-              </Show>
-            </div>
-          );
+          dismissCtx = dismiss;
+          setTimeout(() => {
+            window.addEventListener("click", dismiss);
+            window.addEventListener("contextmenu", dismiss);
+            window.addEventListener("keydown", dismiss);
+          });
         };
 
-        const renderWorkgroupSubgroup = (wg: AcWorkgroup, rowContext: string) => {
-          const wgCollapsedKey = projectPanelCollapseKey(
-            proj.path,
-            "workgroup",
-            workgroupCollapseId(wg, rowContext)
-          );
-          const wgCollapsed = () => isPanelCollapsed(wgCollapsedKey);
-          return (
-            <div class="ac-wg-subgroup" classList={{ working: roomIsActive(proj.path, wg) }}>
-              <div
-                class="ac-wg-header ac-wg-header--collapsible"
-                title={wg.path} role="none"
-                onClick={() => togglePanelCollapsed(wgCollapsedKey)}
-                onKeyDown={onRowKey(() => togglePanelCollapsed(wgCollapsedKey))}
-                onContextMenu={(e) => handleWgContextMenu(e, wg)}
-              >
-                <RowKeyProxy label={`Toggle ${wg.name}`} />
-                <span class="ac-discovery-chevron" classList={{ collapsed: wgCollapsed() }}>
-                  &#x25BE;
-                </span>
-                <div class="ac-wg-header-text">
-                  {/* Collapsing this subgroup hides the per-row chip, so
-                      the header has to carry the state itself. Presence only, no
-                      count, and it does not check wgCollapsed(): redundant while
-                      expanded is deliberate, and it is what makes the regex
-                      filter safe for free. */}
-                  <Show when={roomHasBlockedMenu(wg)}>
-                    <span
-                      class="ac-wg-header-blocked-menu"
-                      data-ac-testid={
-                        `workgroup.header.blockedMenu.${automationIdPart(rowContext)}`
-                        + `.${automationIdPart(wg.path)}`
-                      }
-                      title="A session is waiting on an interactive menu"
-                      aria-label="A session is waiting on an interactive menu"
-                    >
-                      <BlockedMenuIcon class="ac-wg-header-blocked-menu-icon" />
-                    </span>
-                  </Show>
-                  <span class="ac-wg-name">{wg.name}</span>
-                  <Show when={wg.taskTitle?.trim() || stripFrontmatter(wg.taskTitle ?? "").trim()}>
-                    {(text) => <SidebarTaskLabel class="ac-wg-task" text={text()}
-                      testId={`workgroup.taskTitle.${projectAutomationId()}.${automationIdPart(rowContext)}.${automationIdPart(wg.name)}`}
-                      state={isTaskClean(wg.taskTitle) ? "clean" : "task"} />}
-                  </Show>
-                </div>
-              </div>
-              <Show when={!wgCollapsed()}>
-                <For each={filteredReplicasForWorkgroup(wg, rowContext)}>
-                  {(replica) => renderReplicaItem(replica, wg, undefined, undefined, undefined, rowContext)}
-                </For>
-              </Show>
-            </div>
-          );
+        const rowSection = {
+          proj, projectAutomationId, isPanelCollapsed, togglePanelCollapsed,
+          filterActive, matchesFilterText, openRowMenu,
         };
 
         return (
@@ -3343,752 +2717,40 @@ const ProjectPanel: Component = () => {
 
             <Show when={!isProjectPanelCollapsed(proj.path)}>
               <div class="project-content">
-                {/* Coordinators — own collapsible section; shown by styles that enable it via CSS */}
-                {(() => {
-                  return (
-                    <Show when={filteredCoordinatorItems().length > 0}>
-                      <div class="coord-quick-access-group">
-                        <div
-                          class="ac-wg-header ac-wg-header--collapsible" role="none"
-                          onClick={() => togglePanelCollapsed(coordinatorsCollapsedKey)}
-                          onKeyDown={onRowKey(() => togglePanelCollapsed(coordinatorsCollapsedKey))}
-                        >
-                          <RowKeyProxy label="Toggle Orchestrators" />
-                          <span class="ac-discovery-chevron" classList={{ collapsed: isPanelCollapsed(coordinatorsCollapsedKey) }}>
-                            &#x25BE;
-                          </span>
-                          <div class="ac-wg-header-text">
-                            {/* Same rollup for the orchestrators quick
-                                group. This one reads the per-replica helper, not
-                                the workgroup-level one: the section is a flat
-                                list of coordinator rows drawn from many
-                                workgroups, so a sibling worker's blocked menu
-                                must not light it. */}
-                            <Show
-                              when={filteredCoordinatorItems().some((item) =>
-                                replicaHasBlockedMenu(item.wg, item.replica)
-                              )}
-                            >
-                              <span
-                                class="ac-wg-header-blocked-menu"
-                                data-ac-testid={
-                                  `coordinators.header.${projectAutomationId()}.blockedMenu`
-                                }
-                                title="A session is waiting on an interactive menu"
-                                aria-label="A session is waiting on an interactive menu"
-                              >
-                                <BlockedMenuIcon class="ac-wg-header-blocked-menu-icon" />
-                              </span>
-                            </Show>
-                            <span class="ac-wg-name">Orchestrators</span>
-                          </div>
-                          <span class="ac-team-count">{filteredCoordinatorItems().length}</span>
-                        </div>
-                        <Show when={!isPanelCollapsed(coordinatorsCollapsedKey)}>
-                          <div class="coord-quick-access">
-                            <For each={filteredCoordinatorItems()}>
-                              {(item) => {
-                                const runningPeers = createMemo(() =>
-                                  runningCoordinatorPeers(item.wg, item.replica)
-                                );
-                                return renderReplicaItem(item.replica, item.wg, item.wg.name, runningPeers, item.wg.taskTitle, "quick");
-                              }}
-                            </For>
-                          </div>
-                        </Show>
-                      </div>
-                    </Show>
-                  );
-                })()}
-                {/* Selected Workgroup */}
-                {(() => {
-                  return (
-                    <Show when={(sessionsStore.showCategories || sessionsStore.alwaysShowSelectedWorkgroup) && selectedWorkgroupVisible()}>
-                      <div class="ac-wg-group">
-                        <div
-                          class="ac-wg-header ac-wg-header--collapsible" role="none"
-                          onClick={() => togglePanelCollapsed(selectedWorkgroupCollapsedKey)}
-                          onKeyDown={onRowKey(() => togglePanelCollapsed(selectedWorkgroupCollapsedKey))}
-                        >
-                          <RowKeyProxy label="Toggle Selected Room" />
-                          <span class="ac-discovery-chevron" classList={{ collapsed: isPanelCollapsed(selectedWorkgroupCollapsedKey) }}>
-                            &#x25BE;
-                          </span>
-                          <div class="ac-wg-header-text">
-                            <span class="ac-wg-name">Selected Room</span>
-                          </div>
-                          <span class="ac-team-count">{selectedWorkgroup() ? 1 : 0}</span>
-                        </div>
-                        <Show when={!isPanelCollapsed(selectedWorkgroupCollapsedKey)}>
-                          <Show when={selectedWorkgroup()} fallback={<div class="ac-empty-hint">No selected room</div>}>
-                            <For each={[selectedWorkgroup()!]}>
-                              {(wg) => renderWorkgroupSubgroup(wg, "selected")}
-                            </For>
-                          </Show>
-                        </Show>
-                      </div>
-                    </Show>
-                  );
-                })()}
-                {/* Workgroups */}
-                {(() => {
-                  const handleWorkgroupsHeaderContextMenu = (e: MouseEvent) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    cleanupCtx();
-                    setShowCtxMenu(false);
-                    setTeamCtxMenu(null);
-                    setWgCtxMenu(null);
-                    setAgentCtxMenu(null);
-                    setAgentsHeaderCtxMenu(null);
-                    setTeamsHeaderCtxMenu(null);
-                    setReplicaCtxMenu(null);
-                    setLoopCtxMenu(null);
-                    setLoopsHeaderCtxMenu(null);
-                    setWorkgroupsHeaderCtxMenu({ x: e.clientX, y: e.clientY });
-                    const dismiss = (ev?: Event) => {
-                      if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
-                      setWorkgroupsHeaderCtxMenu(null);
-                      cleanupCtx();
-                    };
-                    dismissCtx = dismiss;
-                    setTimeout(() => {
-                      window.addEventListener("click", dismiss);
-                      window.addEventListener("contextmenu", dismiss);
-                      window.addEventListener("keydown", dismiss);
-                    });
-                  };
-
-                  return (
-                    <>
-                    <Show when={sessionsStore.showCategories && (!filterActive() || matchesFilterText("Rooms") || filteredWorkgroups().length > 0)}>
-                    <div class="ac-wg-group">
-                      <div
-                        class="ac-wg-header ac-wg-header--collapsible" role="none"
-                        onClick={() => togglePanelCollapsed(workgroupsCollapsedKey)}
-                        onKeyDown={onRowKey(() => togglePanelCollapsed(workgroupsCollapsedKey))}
-                        onContextMenu={handleWorkgroupsHeaderContextMenu}
-                      >
-                        <RowKeyProxy label="Toggle Rooms" />
-                        <span class="ac-discovery-chevron" classList={{ collapsed: isPanelCollapsed(workgroupsCollapsedKey) }}>
-                          &#x25BE;
-                        </span>
-                        <div class="ac-wg-header-text">
-                          <span class="ac-wg-name">Rooms</span>
-                        </div>
-                        <span class="ac-team-count">{filteredWorkgroups().length}</span>
-                      </div>
-                      <Show when={!isPanelCollapsed(workgroupsCollapsedKey)}>
-                        <Show
-                          when={filteredWorkgroups().length > 0}
-                          fallback={<div class="ac-empty-hint">No rooms</div>}
-                        >
-                          <For each={filteredWorkgroups()}>
-                            {(wg) => renderWorkgroupSubgroup(wg, "workgroups")}
-                          </For>
-                        </Show>
-                      </Show>
-                    </div>
-                    </Show>
-
-                    {/* Workgroups header context menu */}
-                    {workgroupsHeaderCtxMenu() && (
-                      <Portal>
-                        <div
-                          class="session-context-menu" role="none"
-                          style={{ left: `${workgroupsHeaderCtxMenu()!.x}px`, top: `${workgroupsHeaderCtxMenu()!.y}px` }}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            data-ac-testid={
-                              `project.action.newRoom.${projectAutomationId()}.roomsHeader`
-                            }
-                            class="session-context-option"
-                            classList={{ "context-option-disabled": !hasTeams() }}
-                            disabled={!hasTeams()}
-                            onClick={() => {
-                              if (!hasTeams()) return;
-                              setWorkgroupsHeaderCtxMenu(null);
-                              setNewWorkgroupTarget({ projectPath: proj.path });
-                            }}
-                          >
-                            New Room
-                          </button>
-                        </div>
-                      </Portal>
-                    )}
-                    </>
-                  );
-                })()}
-                {/* Loops */}
-                {(() => {
-                  const handleLoopsHeaderContextMenu = (e: MouseEvent) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    cleanupCtx();
-                    setShowCtxMenu(false);
-                    setTeamCtxMenu(null);
-                    setWgCtxMenu(null);
-                    setAgentCtxMenu(null);
-                    setAgentsHeaderCtxMenu(null);
-                    setWorkgroupsHeaderCtxMenu(null);
-                    setLoopCtxMenu(null);
-                    setTeamsHeaderCtxMenu(null);
-                    setReplicaCtxMenu(null);
-                    setLoopsHeaderCtxMenu({ x: e.clientX, y: e.clientY });
-                    const dismiss = (ev?: Event) => {
-                      if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
-                      setLoopsHeaderCtxMenu(null);
-                      cleanupCtx();
-                    };
-                    dismissCtx = dismiss;
-                    setTimeout(() => {
-                      window.addEventListener("click", dismiss);
-                      window.addEventListener("contextmenu", dismiss);
-                      window.addEventListener("keydown", dismiss);
-                    });
-                  };
-
-                  const loopTestId = (loop: AcLoopSummary) =>
-                    `loop.row.${projectAutomationId()}.${automationIdPart(loop.id)}`;
-
-                  return (
-                    <>
-                    <Show when={sessionsStore.showCategories && (!filterActive() || matchesFilterText("Loops") || filteredLoops().length > 0)}>
-                    <div class="ac-wg-group ac-loop-group">
-                      <div
-                        class="ac-wg-header ac-wg-header--collapsible" role="none"
-                        onClick={() => togglePanelCollapsed(loopsCollapsedKey)}
-                        onKeyDown={onRowKey(() => togglePanelCollapsed(loopsCollapsedKey))}
-                        onContextMenu={handleLoopsHeaderContextMenu}
-                        data-ac-testid={`project.loops.header.${projectAutomationId()}`}
-                      >
-                        <RowKeyProxy label="Toggle Loops" />
-                        <span class="ac-discovery-chevron" classList={{ collapsed: isPanelCollapsed(loopsCollapsedKey) }}>
-                          &#x25BE;
-                        </span>
-                        <div class="ac-wg-header-text">
-                          <span class="ac-wg-name">Loops</span>
-                        </div>
-                        <span class="ac-team-count">{filteredLoops().length}</span>
-                      </div>
-                      <Show when={!isPanelCollapsed(loopsCollapsedKey)}>
-                        <Show
-                          when={filteredLoops().length > 0}
-                          fallback={<div class="ac-empty-hint">No loops</div>}
-                        >
-                          <For each={filteredLoops()}>
-                            {(loop) => (
-                              <div
-                                class="ac-loop-row" role="none"
-                                classList={{
-                                  "ac-loop-row-disabled": !loop.enabled,
-                                  "ac-loop-row-pending": !!loop.pendingDueAt,
-                                  "ac-loop-row-missed": loop.lastResult?.kind === "missedWhileClosed",
-                                }}
-                                onClick={() => setEditingLoopTarget({ projectPath: proj.path, loopId: loop.id })}
-                                onKeyDown={onRowKey(() => setEditingLoopTarget({ projectPath: proj.path, loopId: loop.id }))}
-                                onContextMenu={(e) => handleLoopContextMenu(e, loop)}
-                                title={loop.promptPreview}
-                                data-ac-testid={loopTestId(loop)}
-                                data-ac-state={[
-                                  loop.enabled ? "enabled" : "loop-disabled",
-                                  loop.pendingDueAt ? "pending" : "",
-                                ].filter(Boolean).join(" ")}
-                              >
-                                <RowKeyProxy label={`Edit loop ${loop.promptPreview}`} />
-                                <div class="ac-loop-main">
-                                  <span class="ac-loop-name">{loop.name}</span>
-                                  <span class="ac-loop-target">{loop.workgroup}</span>
-                                </div>
-                                <div class="ac-loop-meta">
-                                  <span>{loop.expr}</span>
-                                  <Show when={loop.pendingDueAt}>
-                                    <span class="ac-discovery-badge pending">pending</span>
-                                  </Show>
-                                  <Show when={!loop.enabled}>
-                                    <span class="ac-discovery-badge disabled">disabled</span>
-                                  </Show>
-                                </div>
-                                <div class="ac-loop-status">
-                                  {loopStatusText(loop)}
-                                </div>
-                              </div>
-                            )}
-                          </For>
-                        </Show>
-                      </Show>
-                    </div>
-                    </Show>
-
-                    {/* Loops header context menu */}
-                    {loopsHeaderCtxMenu() && (
-                      <Portal>
-                        <div
-                          class="session-context-menu" role="none"
-                          style={{ left: `${loopsHeaderCtxMenu()!.x}px`, top: `${loopsHeaderCtxMenu()!.y}px` }}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            class="session-context-option"
-                            classList={{ "context-option-disabled": !hasLoopTargets() }}
-                            disabled={!hasLoopTargets()}
-                            onClick={() => {
-                              if (!hasLoopTargets()) return;
-                              setLoopsHeaderCtxMenu(null);
-                              setNewLoopTarget({ projectPath: proj.path });
-                            }}
-                            data-ac-testid={`loop.action.new.${projectAutomationId()}`}
-                          >
-                            New Loop
-                          </button>
-                        </div>
-                      </Portal>
-                    )}
-                    </>
-                  );
-                })()}
-                {/* Agents */}
-                {(() => {
-                  const handleAgentContextMenu = (e: MouseEvent, agent: { name: string; path: string; preferredAgentId?: string }) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    cleanupCtx();
-                    setShowCtxMenu(false);
-                    setTeamCtxMenu(null);
-                    setWgCtxMenu(null);
-                    setAgentsHeaderCtxMenu(null);
-                    setWorkgroupsHeaderCtxMenu(null);
-                    setTeamsHeaderCtxMenu(null);
-                    setReplicaCtxMenu(null);
-                    setLoopCtxMenu(null);
-                    setLoopsHeaderCtxMenu(null);
-                    setAgentCtxMenu({ agent, x: e.clientX, y: e.clientY });
-                    const dismiss = (ev?: Event) => {
-                      if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
-                      setAgentCtxMenu(null);
-                      cleanupCtx();
-                    };
-                    dismissCtx = dismiss;
-                    setTimeout(() => {
-                      window.addEventListener("click", dismiss);
-                      window.addEventListener("contextmenu", dismiss);
-                      window.addEventListener("keydown", dismiss);
-                    });
-                  };
-
-                  const handleAgentsHeaderContextMenu = (e: MouseEvent) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    cleanupCtx();
-                    setShowCtxMenu(false);
-                    setTeamCtxMenu(null);
-                    setWgCtxMenu(null);
-                    setAgentCtxMenu(null);
-                    setWorkgroupsHeaderCtxMenu(null);
-                    setTeamsHeaderCtxMenu(null);
-                    setReplicaCtxMenu(null);
-                    setLoopCtxMenu(null);
-                    setLoopsHeaderCtxMenu(null);
-                    setAgentsHeaderCtxMenu({ x: e.clientX, y: e.clientY });
-                    const dismiss = (ev?: Event) => {
-                      if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
-                      setAgentsHeaderCtxMenu(null);
-                      cleanupCtx();
-                    };
-                    dismissCtx = dismiss;
-                    setTimeout(() => {
-                      window.addEventListener("click", dismiss);
-                      window.addEventListener("contextmenu", dismiss);
-                      window.addEventListener("keydown", dismiss);
-                    });
-                  };
-
-                  return (
-                    <>
-                    <Show when={sessionsStore.showCategories && (!filterActive() || matchesFilterText("Agents") || filteredAgents().length > 0)}>
-                    <div class="ac-wg-group">
-                      <div
-                        class="ac-wg-header ac-wg-header--collapsible" role="none"
-                        onClick={() => togglePanelCollapsed(agentsCollapsedKey)}
-                        onKeyDown={onRowKey(() => togglePanelCollapsed(agentsCollapsedKey))}
-                        onContextMenu={handleAgentsHeaderContextMenu}
-                      >
-                        <RowKeyProxy label="Toggle Agents" />
-                        <span class="ac-discovery-chevron" classList={{ collapsed: isPanelCollapsed(agentsCollapsedKey) }}>
-                          &#x25BE;
-                        </span>
-                        <div class="ac-wg-header-text">
-                          <span class="ac-wg-name">Agents</span>
-                        </div>
-                      </div>
-                      <Show when={!isPanelCollapsed(agentsCollapsedKey)}>
-                        <Show
-                          when={filteredAgents().length > 0}
-                          fallback={<div class="ac-empty-hint">No agents</div>}
-                        >
-                          <For each={filteredAgents()}>
-                            {(agent) => {
-                              const session = () => sessionsStore.findSessionByName(agent.name);
-                              return (
-                                <Show
-                                  when={session()}
-                                  fallback={
-                                    <div
-                                      class="replica-item" role="none"
-                                      onClick={() => handleAgentClick(agent)}
-                                      onKeyDown={onRowKey(() => handleAgentClick(agent))}
-                                      onContextMenu={(e) => handleAgentContextMenu(e, agent)}
-                                      title={agent.path}
-                                    >
-                                      <RowKeyProxy label={agent.name} />
-                                      <div class="session-item-status offline" />
-                                      <div class="replica-item-info">
-                                        <span class="replica-item-name">
-                                          {agent.name.slice(agent.name.lastIndexOf("/") + 1)}
-                                        </span>
-                                      </div>
-                                    </div>
-                                  }
-                                >
-                                  {(s) => (
-                                    <SessionItem
-                                      session={s()}
-                                      isActive={s().id === sessionsStore.activeId}
-                                      extraContextAction={agentDeleteAction(agent)}
-                                      historyProjectPath={proj.path}
-                                    />
-                                  )}
-                                </Show>
-                              );
-                            }}
-                          </For>
-                        </Show>
-                      </Show>
-                    </div>
-                    </Show>
-
-                    {/* Agent item context menu */}
-                    {agentCtxMenu() && (
-                      <Portal>
-                        <div
-                          class="session-context-menu" role="none"
-                          style={{ left: `${agentCtxMenu()!.x}px`, top: `${agentCtxMenu()!.y}px` }}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            data-ac-testid={
-                              `agent.action.matrixFolder`
-                              + `.${automationIdPart(agentCtxMenu()!.agent.path)}`
-                            }
-                            class="session-context-option"
-                            onClick={() => {
-                              const menu = agentCtxMenu();
-                              if (menu) void openMatrixFolder(menu.agent.path);
-                            }}
-                            title={agentCtxMenu()!.agent.path}
-                          >
-                            <MatrixFolderIcon /> Open Matrix folder
-                          </button>
-                          <button
-                            class="session-context-option context-option-danger"
-                            onClick={() => {
-                              const menu = agentCtxMenu();
-                              if (menu) setDeletingAgent({ name: menu.agent.name, path: menu.agent.path });
-                              setAgentCtxMenu(null);
-                            }}
-                            data-ac-testid={`agent.action.delete.${automationIdPart(agentCtxMenu()!.agent.path)}`}
-                            data-ac-role="menuitem"
-                          >
-                            <TrashIcon /> Delete
-                          </button>
-                        </div>
-                      </Portal>
-                    )}
-
-                    {/* Agents header context menu */}
-                    {agentsHeaderCtxMenu() && (
-                      <Portal>
-                        <div
-                          class="session-context-menu" role="none"
-                          style={{ left: `${agentsHeaderCtxMenu()!.x}px`, top: `${agentsHeaderCtxMenu()!.y}px` }}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            data-ac-testid={
-                              `project.action.newAgent.${projectAutomationId()}.agentsHeader`
-                            }
-                            class="session-context-option"
-                            onClick={() => {
-                              setAgentsHeaderCtxMenu(null);
-                              setNewAgentTarget({ projectPath: proj.path });
-                            }}
-                          >
-                            New Agent
-                          </button>
-                        </div>
-                      </Portal>
-                    )}
-
-                    {/* Delete agent confirmation */}
-                    {deletingAgent() && (
-                      <Portal>
-                        <div class="modal-overlay">
-                          <div
-                            class="agent-modal"
-                            style={{ "max-width": "360px" }}
-                            data-ac-testid={`agent.delete.dialog.${automationIdPart(deletingAgent()!.path)}`}
-                          >
-                            <div class="agent-modal-header">
-                              <span class="agent-modal-title">Delete Agent</span>
-                            </div>
-                            <div class="new-agent-form">
-                              <p style={{ margin: "0", "line-height": "1.5", opacity: 0.85 }}>
-                                Delete agent <strong>{deletingAgent()!.name.slice(deletingAgent()!.name.lastIndexOf("/") + 1)}</strong>? This will remove the agent matrix, its room replicas, and team assignments. This action cannot be undone.
-                              </p>
-                              <Show when={agentDeleteError()}>
-                                <div
-                                  class="new-agent-error"
-                                  data-ac-testid={`agent.delete.error.${automationIdPart(deletingAgent()!.path)}`}
-                                >
-                                  {agentDeleteError()}
-                                </div>
-                              </Show>
-                            </div>
-                            <div class="new-agent-footer">
-                              <button
-                                class="new-agent-cancel-btn"
-                                onClick={closeAgentDeleteModal}
-                                data-ac-testid={`agent.delete.cancel.${automationIdPart(deletingAgent()!.path)}`}
-                              >
-                                Cancel
-                              </button>
-                              <button
-                                class="new-agent-create-btn"
-                                style={{ "background": "var(--danger, #c0392b)" }}
-                                disabled={agentDeleteInProgress()}
-                                data-ac-testid={`agent.delete.confirm.${automationIdPart(deletingAgent()!.path)}`}
-                                onClick={async () => {
-                                  if (agentDeleteInProgress()) return;
-                                  setAgentDeleteInProgress(true);
-                                  const agent = deletingAgent()!;
-                                  try {
-                                    await EntityAPI.deleteAgentMatrix(proj.path, agent.path);
-                                    await projectStore.reloadProject(proj.path);
-                                  } catch (e: unknown) {
-                                    console.error("delete_agent_matrix failed:", e);
-                                    const msg = typeof e === "string" ? e : (e as Error | null | undefined)?.message ?? "Failed to delete agent";
-                                    if (msg.startsWith(AGENT_DELETE_PARTIAL_REMOVAL_PREFIX)) {
-                                      toastStore.warning(formatAgentDeletePartialRemovalWarning(msg), { durationMs: null });
-                                      closeAgentDeleteModal();
-                                      await projectStore.reloadProject(proj.path);
-                                      return;
-                                    }
-                                    if (msg.startsWith("BLOCKERS:")) {
-                                      try {
-                                        const report = JSON.parse(msg.slice("BLOCKERS:".length)) as BlockerReport;
-                                        setAgentDeleteError(formatAgentDeleteBlockerError(report));
-                                      } catch (parseErr) {
-                                        console.error("Failed to parse BLOCKERS: payload for agent delete:", parseErr);
-                                        setAgentDeleteError("Agent is locked, but the blocker report could not be parsed. Try again.");
-                                      }
-                                    } else {
-                                      setAgentDeleteError(msg);
-                                    }
-                                    setAgentDeleteInProgress(false);
-                                    return;
-                                  }
-                                  closeAgentDeleteModal();
-                                }}
-                              >
-                                {agentDeleteInProgress() ? "Deleting..." : "Delete"}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      </Portal>
-                    )}
-                    </>
-                  );
-                })()}
-                {/* Teams */}
-                {(() => {
-                  const handleTeamsHeaderContextMenu = (e: MouseEvent) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    cleanupCtx();
-                    setShowCtxMenu(false);
-                    setTeamCtxMenu(null);
-                    setWgCtxMenu(null);
-                    setAgentCtxMenu(null);
-                    setAgentsHeaderCtxMenu(null);
-                    setWorkgroupsHeaderCtxMenu(null);
-                    setReplicaCtxMenu(null);
-                    setLoopCtxMenu(null);
-                    setLoopsHeaderCtxMenu(null);
-                    setTeamsHeaderCtxMenu({ x: e.clientX, y: e.clientY });
-                    const dismiss = (ev?: Event) => {
-                      if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
-                      setTeamsHeaderCtxMenu(null);
-                      cleanupCtx();
-                    };
-                    dismissCtx = dismiss;
-                    setTimeout(() => {
-                      window.addEventListener("click", dismiss);
-                      window.addEventListener("contextmenu", dismiss);
-                      window.addEventListener("keydown", dismiss);
-                    });
-                  };
-
-                  return (
-                    <>
-                    <Show when={sessionsStore.showCategories && (!filterActive() || matchesFilterText("Teams") || filteredTeams().length > 0)}>
-                    <div class="ac-wg-group">
-                      <div
-                        class="ac-wg-header ac-wg-header--collapsible" role="none"
-                        onClick={() => togglePanelCollapsed(teamsCollapsedKey)}
-                        onKeyDown={onRowKey(() => togglePanelCollapsed(teamsCollapsedKey))}
-                        onContextMenu={handleTeamsHeaderContextMenu}
-                      >
-                        <RowKeyProxy label="Toggle Teams" />
-                        <span class="ac-discovery-chevron" classList={{ collapsed: isPanelCollapsed(teamsCollapsedKey) }}>
-                          &#x25BE;
-                        </span>
-                        <div class="ac-wg-header-text">
-                          <span class="ac-wg-name">Teams</span>
-                        </div>
-                      </div>
-                      <Show when={!isPanelCollapsed(teamsCollapsedKey)}>
-                        <Show
-                          when={filteredTeams().length > 0}
-                          fallback={<div class="ac-empty-hint">No teams</div>}
-                        >
-                          <For each={filteredTeams()}>
-                            {(team) => {
-                              const teamCollapsedKey = projectPanelCollapseKey(proj.path, "team", team.name);
-                              const teamCollapsed = () => isPanelCollapsed(teamCollapsedKey, true);
-                              const visibleTeamMembers = () => filteredTeamMembers(team);
-                              const teamIdPart = () =>
-                                `${projectAutomationId()}.${automationIdPart(team.name)}`;
-                              return (
-                                <div class="ac-team-group">
-                                  <div
-                                    class="ac-team-header" data-ac-role="row" role="none"
-                                    data-ac-testid={`team.header.${teamIdPart()}`}
-                                    data-ac-state={teamCollapsed() ? "collapsed" : "expanded"}
-                                    onClick={() => togglePanelCollapsed(teamCollapsedKey, true)}
-                                    onKeyDown={onRowKey(() => togglePanelCollapsed(teamCollapsedKey, true))}
-                                    onContextMenu={(e) => handleTeamContextMenu(e, team)}
-                                  >
-                                    <RowKeyProxy label={`Toggle ${team.name}`} />
-                                    <span class="ac-discovery-chevron" classList={{ collapsed: teamCollapsed() }}>
-                                      &#x25BE;
-                                    </span>
-                                    <span class="ac-team-name">{team.name}</span>
-                                    <span class="ac-team-count">{visibleTeamMembers().length}</span>
-                                  </div>
-                                  <Show when={!teamCollapsed()}>
-                                    <div class="ac-team-members">
-                                      <For each={visibleTeamMembers()}>
-                                        {(agentName) => (
-                                          <div
-                                            class="ac-team-member" data-ac-role="row"
-                                            title={agentName}
-                                            data-ac-testid={`team.member.${teamIdPart()}`
-                                              + `.${automationIdPart(agentName)}`}
-                                            data-ac-detail={teamMemberDisplayLabel(agentName)}
-                                          >
-                                            <span class="ac-team-member-name">{teamMemberDisplayLabel(agentName)}</span>
-                                            <Show when={agentName === team.coordinator}>
-                                              <span class="ac-discovery-badge coord">orchestrator</span>
-                                            </Show>
-                                          </div>
-                                        )}
-                                      </For>
-                                    </div>
-                                  </Show>
-                                </div>
-                              );
-                            }}
-                          </For>
-                        </Show>
-                      </Show>
-                    </div>
-                    </Show>
-
-                    {/* Teams header context menu */}
-                    {teamsHeaderCtxMenu() && (
-                      <Portal>
-                        <div
-                          class="session-context-menu" role="none"
-                          style={{ left: `${teamsHeaderCtxMenu()!.x}px`, top: `${teamsHeaderCtxMenu()!.y}px` }}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            data-ac-testid={
-                              `project.action.newTeam.${projectAutomationId()}.teamsHeader`
-                            }
-                            class="session-context-option"
-                            onClick={() => {
-                              setTeamsHeaderCtxMenu(null);
-                              setNewTeamTarget({ projectPath: proj.path });
-                            }}
-                          >
-                            New Team
-                          </button>
-                        </div>
-                      </Portal>
-                    )}
-                    </>
-                  );
-                })()}
+                {renderRoomRows({
+                  ...rowSection,
+                  coordinatorsCollapsedKey, selectedWorkgroupCollapsedKey, workgroupsCollapsedKey,
+                  filteredCoordinatorItems, filteredReplicasForWorkgroup,
+                  selectedWorkgroupVisible, selectedWorkgroup, filteredWorkgroups,
+                  handleWgContextMenu, renderReplicaItem, hasTeams, setNewWorkgroupTarget,
+                  workgroupsHeaderCtxMenu, setWorkgroupsHeaderCtxMenu,
+                })}
+                {renderLoopsRows({
+                  ...rowSection,
+                  loopsCollapsedKey, filteredLoops, loopStatusText, handleLoopContextMenu,
+                  hasLoopTargets, setNewLoopTarget, setEditingLoopTarget, loopsHeaderCtxMenu,
+                  setLoopsHeaderCtxMenu,
+                })}
+                {renderAgentsRows({
+                  ...rowSection,
+                  agentsCollapsedKey, filteredAgents, handleAgentClick, agentDeleteAction,
+                  agentCtxMenu, setAgentCtxMenu, openMatrixFolder, setNewAgentTarget,
+                  deletingAgent, setDeletingAgent, closeAgentDeleteModal, agentDeleteInProgress,
+                  setAgentDeleteInProgress, agentDeleteError, setAgentDeleteError,
+                  agentsHeaderCtxMenu, setAgentsHeaderCtxMenu,
+                })}
+                {renderTeamsRows({
+                  ...rowSection,
+                  teamsCollapsedKey, filteredTeams, filteredTeamMembers, handleTeamContextMenu,
+                  setNewTeamTarget, teamsHeaderCtxMenu, setTeamsHeaderCtxMenu,
+                })}
               </div>
             </Show>
 
-            {/* Team context menu */}
-            {teamCtxMenu() && (
-              <Portal>
-                <div
-                  class="session-context-menu" role="none"
-                  style={{ left: `${teamCtxMenu()!.x}px`, top: `${teamCtxMenu()!.y}px` }}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    data-ac-testid={
-                      `team.action.edit.${projectAutomationId()}`
-                      + `.${automationIdPart(teamCtxMenu()!.team.name)}`
-                    }
-                    class="session-context-option"
-                    onClick={() => {
-                      const menu = teamCtxMenu();
-                      if (menu) {
-                        setEditingTeamTarget({
-                          projectPath: proj.path,
-                          teamName: menu.team.name,
-                        });
-                      }
-                      setTeamCtxMenu(null);
-                    }}
-                  >
-                    Edit Team
-                  </button>
-                  <button
-                    data-ac-testid={
-                      `team.action.delete.${projectAutomationId()}`
-                      + `.${automationIdPart(teamCtxMenu()!.team.name)}`
-                    }
-                    class="session-context-option context-option-danger"
-                    onClick={() => {
-                      const menu = teamCtxMenu();
-                      if (menu) setDeletingTeam(menu.team);
-                      setTeamCtxMenu(null);
-                    }}
-                  >
-                    Delete Team
-                  </button>
-                </div>
-              </Portal>
-            )}
+            {renderTeamMenu({
+              proj, projectAutomationId, teamCtxMenu, setTeamCtxMenu,
+              setEditingTeamTarget, setDeletingTeam,
+            })}
 
             {/* WG context menu */}
             {wgCtxMenu() && (
