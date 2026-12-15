@@ -36,6 +36,7 @@ export interface QuestionView {
 
 export interface QuestionBoardStatus {
   openCount: number;
+  hasBlocking?: boolean;
   rooms: Array<{ roomKey: string; count: number; blocking: boolean }>;
 }
 
