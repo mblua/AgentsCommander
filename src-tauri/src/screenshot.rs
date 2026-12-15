@@ -29,6 +29,8 @@
 use std::sync::Arc;
 
 mod contract;
+#[cfg(any(target_os = "windows", test))]
+pub(crate) mod window_budget;
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 pub(crate) use contract::PlacementFrame;
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
