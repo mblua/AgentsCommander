@@ -7,6 +7,7 @@
 //! `config::replica_identity` and `config::coding_agent_profiles`.
 
 use super::model::AcReplicaSavedPair;
+use crate::commands::entity_creation::room_task::parse_task_title;
 use crate::config::ac_root::find_ac_root_segment;
 use crate::filesystem::tasks::TASK_FILE_NAME;
 use std::path::{Path, PathBuf};
@@ -243,6 +244,6 @@ pub(crate) fn read_task_fields(wg_path: &Path) -> TaskFields {
         return (None, None);
     };
     let task = extract_task_first_line(&content);
-    let task_title = crate::commands::entity_creation::parse_task_title(&content);
+    let task_title = parse_task_title(&content);
     (task, task_title)
 }
