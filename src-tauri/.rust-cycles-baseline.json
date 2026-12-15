@@ -213,16 +213,6 @@
       ]
     },
     {
-      "id": "d41bb4b9e0451c0c",
-      "members": [
-        "agentscommander_lib::screenshot",
-        "agentscommander_lib::screenshot::native",
-        "agentscommander_lib::screenshot::native::confirm",
-        "agentscommander_lib::screenshot::native::overlay",
-        "agentscommander_lib::screenshot::unsupported"
-      ]
-    },
-    {
       "id": "ce594feeedc3a4e9",
       "members": [
         "agentscommander_lib::telegram::bridge",
