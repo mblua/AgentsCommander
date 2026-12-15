@@ -14,10 +14,11 @@ use crate::pty::manager::PtyManager;
 use crate::session::manager::{CommitDecision, CommitResult, LifecycleMutations, SessionManager};
 use crate::session::session::SessionInfo;
 
+use super::envelope::OwnedReplacementContinuation;
 use super::payload::{SelectionCause, SessionSelection};
 use super::replacement::{
-    InitialFinalizationReceipt, LifecycleEffectSlot, OwnedReplacementContinuation,
-    OwnedReplacementDescriptor, ReplacementCleanupAuthority, ReplacementStage,
+    InitialFinalizationReceipt, LifecycleEffectSlot, OwnedReplacementDescriptor,
+    ReplacementCleanupAuthority, ReplacementStage,
 };
 use super::transaction::SelectionTransaction;
 use super::{SelectionContext, SelectionHost};
