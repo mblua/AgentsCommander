@@ -216,18 +216,6 @@
       ]
     },
     {
-      "id": "7ecd4e40cadbdd7a",
-      "members": [
-        "agentscommander_lib::pty::remote_watcher",
-        "agentscommander_lib::pty::remote_watcher::ci_parse",
-        "agentscommander_lib::pty::remote_watcher::outcome",
-        "agentscommander_lib::pty::remote_watcher::query",
-        "agentscommander_lib::pty::remote_watcher::schedule",
-        "agentscommander_lib::pty::remote_watcher::seams",
-        "agentscommander_lib::pty::remote_watcher::sweeper_state"
-      ]
-    },
-    {
       "id": "1032f8eb744230f0",
       "members": [
         "agentscommander_lib::pty::watchers",
