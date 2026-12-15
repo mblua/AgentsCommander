@@ -603,7 +603,6 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     expect(rendered!.root.querySelector(".project-header .project-filter-input")).toBeNull();
 
     contextMenu(header!);
-
     await waitFor(() => {
       const menu = replicaMenu();
       expect(menu).not.toBeNull();
@@ -626,7 +625,6 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       const call = fake.lastCall("open_in_explorer");
       expect(call).toBeDefined();
@@ -661,7 +659,6 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       expect(fake.lastCall("open_in_explorer")?.args.path).toBe(expected);
     });
@@ -681,7 +678,6 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       const call = fake.lastCall("open_in_explorer");
       expect(call).toBeDefined();
@@ -704,7 +700,6 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       const call = fake.lastCall("open_in_explorer");
       expect(call).toBeDefined();
@@ -727,7 +722,6 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       const call = fake.lastCall("open_in_explorer");
       expect(call).toBeDefined();
@@ -785,7 +779,6 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     ]);
 
     click(document.querySelector('[data-ac-testid="replica.coord-session.menu.repo.2"]')!);
-
     await waitFor(() =>
       expect(fake.lastCall("open_in_explorer")?.args).toEqual({
         path: "C:\\Project\\.ac\\wg-2-dev-team\\repo-docs-secondary",
