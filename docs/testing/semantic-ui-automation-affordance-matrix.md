@@ -210,9 +210,17 @@ wait one second and try again. Make at most 30 attempts including the first. Thi
 `ui-wait` during preflight. The command retries only failed queries and the startup errors
 `automation_not_enabled` and `automation_session_missing`.
 
-Expand a card with `questions.card.<id>.header` before using its levels, options, answer field
-or Send button. Open `.level1` before `.level2` and click `.actions` before querying `.menu`.
-Only one card menu can be open at a time.
+Use the numeric question ID for `<id>`. Folded project groups keep their cards hidden in the DOM.
+Reopen the project group manually or start with grouping turned off.
+
+Click `questions.card.<id>.header` on a visible card to expand it before using its options,
+answer field or Send button. The explanation appears immediately. Query `.level1.text` only
+to detect its presence. Click `.level2` to show or hide more detail independently.
+Click `.actions` before querying `.menu`. Only one card menu can be open at a time.
+
+In the native textarea, Enter sends the answer if you've selected an option or entered
+nonblank text. Shift+Enter inserts a newline. For semantic automation, use `click` on
+`questions.card.<id>.send`.
 
 Target action buttons and options through their labels. A disabled action has
 `data-ac-state="disabled"`. For that action, `ui-query` reports it as disabled and
@@ -240,7 +248,6 @@ the page signals readiness again. If the WebSocket connection drops, reopen or r
 | Open card menu | `questions.card.<id>.actions` | `click` |
 | Detect card menu | `questions.card.<id>.menu` | `query` |
 | Close or reopen from menu | `questions.card.<id>.menu.state` | `click` |
-| Toggle explanation | `questions.card.<id>.level1` | `click` |
 | Detect explanation shown | `questions.card.<id>.level1.text` | `query` |
 | Toggle more detail | `questions.card.<id>.level2` | `click` |
 | Detect more detail shown | `questions.card.<id>.level2.text` | `query` |
