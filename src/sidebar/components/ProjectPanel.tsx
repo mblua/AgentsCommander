@@ -1,4 +1,13 @@
-import { Accessor, Component, For, Show, createEffect, createMemo, createSignal, on, onMount, onCleanup } from "solid-js";
+import {
+  Component,
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onMount,
+  onCleanup,
+} from "solid-js";
 import { Portal } from "solid-js/web";
 import type {
   AcWorkgroup,
@@ -6,32 +15,31 @@ import type {
   AcTeam,
   AcLoopSummary,
   Session,
-  SessionRepo,
-  TelegramBotConfig,
   BlockerReport,
   UnresolvedLoopTarget,
-  OffReason,
 } from "../../shared/types";
-import { ProjectAPI, SessionAPI, WindowAPI, EntityAPI, LoopAPI, TelegramAPI, SettingsAPI, TaskAPI, ReposAPI, CoManagedAPI, onDiscoveryBranchUpdated, onCoordinatorClockUpdated, onCoordinatorAutoCloseChanged, onCoordinatorManualCloseChanged, onRemoteActivityUpdated } from "../../shared/ipc";
+import {
+  ProjectAPI,
+  SessionAPI,
+  WindowAPI,
+  EntityAPI,
+  LoopAPI,
+  onDiscoveryBranchUpdated,
+  onCoordinatorClockUpdated,
+  onCoordinatorAutoCloseChanged,
+  onCoordinatorManualCloseChanged,
+  onRemoteActivityUpdated,
+} from "../../shared/ipc";
 import type { SessionRepoInput } from "../../shared/ipc";
 import {
   pendingCoordinatorClose,
   setPendingCoordinatorClose,
   confirmPendingCoordinatorClose,
-  requestCoordinatorClose,
   registerCoordinatorCloseModalHost,
 } from "../stores/coordinator-close";
 import { isTauri } from "../../shared/platform";
-import {
-  githubBranchUrl,
-  githubRepoUrl,
-  parseGithubRemote,
-  type GithubRepoRef,
-} from "../../shared/github-url";
 import { stripFrontmatter } from "../../shared/markdown";
 import { launchErrorMessage } from "../../shared/launch-errors";
-import { focusOnMount } from "../../shared/focus-on-mount";
-import BlockedMenuIcon from "./BlockedMenuIcon";
 import { projectStore } from "../stores/project";
 import { joinSearchText, sidebarFilter } from "../stores/sidebar-filter";
 import {
@@ -48,7 +56,6 @@ export {
   type ProjectPanelCollapseSection,
 } from "../stores/project-collapse";
 import { sessionsStore } from "../stores/sessions";
-import { bridgesStore } from "../stores/bridges";
 import { settingsStore } from "../../shared/stores/settings";
 import { toastStore } from "../../shared/stores/toasts";
 import {
@@ -66,53 +73,35 @@ import LoopTargetMissingModal from "./LoopTargetMissingModal";
 import AgentPickerModal, { type AgentPickerScopeContext } from "./AgentPickerModal";
 import RestartPromptModal from "./RestartPromptModal";
 import AgentMatrixNoticeModal from "./AgentMatrixNoticeModal";
-import ReplicaSessionActions, { UnleashPromptHost } from "./ReplicaSessionActions";
-import { UnleashInitHost, UnleashInitItem } from "./UnleashInit";
+import { UnleashPromptHost } from "./ReplicaSessionActions";
+import { UnleashInitHost } from "./UnleashInit";
 import { buildGitRepos, replicaScopeContext, showSessionTerminal } from "./replica-launch";
 import EditTeamModal from "./EditTeamModal";
-import { TelegramIcon } from "./TelegramIcon";
-import DetachIcon from "./DetachIcon";
-import ReattachIcon from "./ReattachIcon";
-import UserPlusIcon from "./UserPlusIcon";
-import { normalizeBlockerReport } from "./workgroup-delete-diagnostics";
 import { automationIdPart, formatReplicaRepoBadgeLabel } from "./replica-repo-badges";
-import { replicaMatrixFolder } from "./replica-matrix-folder";
 import {
   configuredReplicaRepoBadgesLive,
   findReplicaSession as replicaSession,
   replicaSessionName,
-  roomHasBlockedMenu,
 } from "./room-session";
 import {
-  DEFAULT_NON_STOP_NAME,
-  compileGroupRegex,
   compileWorkgroupGroups,
   groupMatchesWorkgroup,
   isUngroupedWorkgroup,
   nonStopMatchesWorkgroup,
-  removeExactGroupToken,
   workgroupGroupsStore,
 } from "../stores/workgroup-groups";
 import {
   agentDisplayName,
   teamMemberDisplayLabel,
   sessionEffectiveStatusSearchText,
-  coManagedReasonTextOf,
-  coManagedReasonFromState,
-  coManagedGloballyEnabled,
-  coManagedErrorText,
   deriveScopeContextFromSession,
-  CONTEXT_MENU_VIEWPORT_MARGIN,
-  CONTEXT_MENU_CLOSE_GRACE_MS,
   RESTART_TIMEOUT_MS,
   replicaRepoMenuEntries,
   isSessionLive,
-  MatrixFolderIcon,
   TrashIcon,
   coordinatorItemKey,
   getActiveReplicasForWg,
   runningCoordinatorPeers,
-  taskCleanDisabled,
 } from "./project-panel/rows/Identity";
 export { isTaskClean, RESTART_TIMEOUT_MS } from "./project-panel/rows/Identity";
 import { createReplicaRenderer } from "./project-panel/rows/Replica";
@@ -120,6 +109,15 @@ import { renderRoomRows } from "./project-panel/rows/Room";
 import { renderLoopsRows } from "./project-panel/rows/Loops";
 import { renderAgentsRows } from "./project-panel/rows/Agents";
 import { renderTeamsRows, renderTeamMenu } from "./project-panel/rows/Teams";
+import { createMenuPosition } from "./project-panel/menus/MenuPosition";
+import { createRepositoryMenu } from "./project-panel/menus/RepositoryMenu";
+import { createReplicaActions } from "./project-panel/menus/ReplicaActions";
+import { createTaskTitle } from "./project-panel/header/TaskTitle";
+import { createGroupMenu } from "./project-panel/menus/GroupMenu";
+import { renderProjectHeader } from "./project-panel/header/ProjectHeader";
+import { renderRoomDialogs } from "./project-panel/dialogs/RoomDialogs";
+import { renderReplicaMenu } from "./project-panel/menus/ReplicaMenu";
+import { renderTeamDialogs } from "./project-panel/dialogs/TeamDialogs";
 
 interface PendingLaunch {
   path: string;
@@ -545,55 +543,6 @@ const ProjectPanel: Component = () => {
         const [deleteError, setDeleteError] = createSignal("");
         const [deleteInProgress, setDeleteInProgress] = createSignal(false);
         const [wgCtxMenu, setWgCtxMenu] = createSignal<{ wg: AcWorkgroup; x: number; y: number } | null>(null);
-        const [replicaCtxMenu, setReplicaCtxMenu] = createSignal<
-          | { kind: "active"; sessionId: string; sessionName: string; wg: AcWorkgroup; replica: AcAgentReplica; exited: boolean; x: number; y: number }
-          | { kind: "inactive"; wg: AcWorkgroup; replica: AcAgentReplica; x: number; y: number }
-          | null
-        >(null);
-        const [replicaTelegramBotMenu, setReplicaTelegramBotMenu] = createSignal<{
-          epoch: number;
-          sessionId: string;
-          bots: TelegramBotConfig[];
-        } | null>(null);
-        let replicaCtxMenuEpoch = 0;
-        // The exact row that opened the replica menu. A fresh object per
-        // opening is the halo's identity: reclamps rewrite the menu object, so
-        // neither the menu nor the geometry can key the halo node.
-        const [replicaMenuOrigin, setReplicaMenuOrigin] = createSignal<{ el: HTMLElement } | null>(null);
-        const [haloBox, setHaloBox] = createSignal<{
-          clip: { left: number; top: number; width: number; height: number };
-          row: { left: number; top: number; width: number; height: number };
-        } | null>(null);
-        // Inline TASK-title editor state (shared by both menu branches;
-        // only one menu is ever open). titleEdit pins the raw wg.path + the
-        // resolved live-session id at click time, so guards compare strings,
-        // never menu/room object identity (positionReplicaCtxMenu rewrites the
-        // menu object on every reclamp; store events replace room objects).
-        const [titleEdit, setTitleEdit] = createSignal<{ wgPath: string; sessionId: string | null } | null>(null);
-        const [titleDraft, setTitleDraft] = createSignal("");
-        const [titleBusy, setTitleBusy] = createSignal(false);
-        const [titleError, setTitleError] = createSignal<string | null>(null);
-        // Monotonic invocation epoch (the invocation token): every
-        // startReplicaTitleEdit captures the current value after setting state;
-        // resetTitleEditState() bumps it, so menu close, menu replacement, and
-        // cancel invalidate every in-flight getTitle continuation SYNCHRONOUSLY
-        // (no microtask window). A stale continuation must never touch shared
-        // editor state that a newer editor owns.
-        let titleEditEpoch = 0;
-        const resetTitleEditState = () => {
-          titleEditEpoch += 1;
-          setTitleEdit(null);
-          setTitleDraft("");
-          setTitleBusy(false);
-          setTitleError(null);
-        };
-        // The reset effect fires on menu CLOSE (the null
-        // transition). Menu REPLACEMENT (never through null) is covered by
-        // the resetTitleEditState() calls in both menu-open handlers; the render
-        // guard in the editor JSX is the structural third net.
-        createEffect(() => {
-          if (!replicaCtxMenu()) resetTitleEditState();
-        });
         const [deletingWg, setDeletingWg] = createSignal<AcWorkgroup | null>(null);
         const [wgDeleteError, setWgDeleteError] = createSignal("");
         const [wgDeleteInProgress, setWgDeleteInProgress] = createSignal(false);
@@ -603,62 +552,11 @@ const ProjectPanel: Component = () => {
         const [wgRetryInProgress, setWgRetryInProgress] = createSignal(false);
         const [wgLastForceUsed, setWgLastForceUsed] = createSignal(false);
         let retryGen = 0;
+        const nextRetryGen = () => ++retryGen;
         const [groupCreateWgPath, setGroupCreateWgPath] = createSignal<string | null>(null);
         const [groupCreateName, setGroupCreateName] = createSignal("");
         const [groupMenuError, setGroupMenuError] = createSignal("");
-        const [groupFlyoutOpen, setGroupFlyoutOpen] = createSignal(false);
-        const [groupFlyoutPos, setGroupFlyoutPos] = createSignal({ x: 0, y: 0 });
-        let groupFlyoutEl: HTMLDivElement | undefined;
-        let groupFlyoutAnchorEl: HTMLElement | undefined;
-        let groupFlyoutCloseTimer: number | undefined;
 
-        const [repoFlyout, setRepoFlyout] = createSignal<{ index: number; sourcePath: string } | null>(null);
-        const [repoFlyoutPos, setRepoFlyoutPos] = createSignal({ x: 0, y: 0 });
-        let repoFlyoutEl: HTMLDivElement | undefined;
-        let repoFlyoutAnchorEl: HTMLElement | undefined;
-        let repoFlyoutCloseTimer: number | undefined;
-        let suppressRepoFocusOpen = false;
-
-        const [repoRemotes, setRepoRemotes] = createSignal<Record<string, GithubRepoRef | null>>({});
-        let repoRemotesGen = 0;
-        const browseSupported = () => isTauri;
-
-        const resolveRepoRemotes = (repos: SessionRepo[]) => {
-          const gen = ++repoRemotesGen;
-          setRepoRemotes({});
-          if (!browseSupported()) return;
-          const paths = Array.from(
-            new Set(repos.map((repo) => repo.sourcePath).filter((path) => !!path))
-          );
-          for (const path of paths) {
-            void ReposAPI.gitRemoteUrl(path)
-              .then((remote) => {
-                if (gen !== repoRemotesGen) return;
-                setRepoRemotes((prev) => ({ ...prev, [path]: parseGithubRemote(remote) }));
-              })
-              .catch((err) => {
-                if (gen !== repoRemotesGen) return;
-                console.debug("[repo-browse] git_remote_url failed:", err);
-                setRepoRemotes((prev) => ({ ...prev, [path]: null }));
-              });
-          }
-        };
-
-        type RepoBrowseItem = { id: "main" | "branch"; label: string; url: string };
-        const repoBrowseItems = (repo: SessionRepo | null): RepoBrowseItem[] => {
-          if (!browseSupported() || !repo) return [];
-          const ref = repoRemotes()[repo.sourcePath];
-          if (!ref) return []; // undefined = resolving, null = no GitHub remote
-          const items: RepoBrowseItem[] = [
-            { id: "main", label: "Browse Main", url: githubRepoUrl(ref) },
-          ];
-          const branch = repo.branch?.trim();
-          if (branch && branch !== "main" && branch !== "master" && branch !== "HEAD") {
-            const url = githubBranchUrl(ref, branch);
-            if (url) items.push({ id: "branch", label: "Browse Branch", url });
-          }
-          return items;
-        };
         const [agentCtxMenu, setAgentCtxMenu] = createSignal<{ agent: { name: string; path: string; preferredAgentId?: string }; x: number; y: number } | null>(null);
         const [agentsHeaderCtxMenu, setAgentsHeaderCtxMenu] = createSignal<{ x: number; y: number } | null>(null);
         const [workgroupsHeaderCtxMenu, setWorkgroupsHeaderCtxMenu] = createSignal<{ x: number; y: number } | null>(null);
@@ -795,7 +693,7 @@ const ProjectPanel: Component = () => {
           const wg = deletingWg();
           if (!wg) return;
           setWgRetryInProgress(true);
-          const myGen = ++retryGen;
+          const myGen = nextRetryGen();
           const force = wgLastForceUsed();
           try {
             await EntityAPI.deleteWorkgroup(proj.path, wg.name, force);
@@ -814,37 +712,6 @@ const ProjectPanel: Component = () => {
         });
         const filterActive = sidebarFilter.active;
         const matchesFilterText = sidebarFilter.matches;
-        const cancelGroupFlyoutClose = () => {
-          if (groupFlyoutCloseTimer === undefined) return;
-          window.clearTimeout(groupFlyoutCloseTimer);
-          groupFlyoutCloseTimer = undefined;
-        };
-        const closeGroupFlyout = () => {
-          cancelGroupFlyoutClose();
-          setGroupFlyoutOpen(false);
-          groupFlyoutAnchorEl = undefined;
-          groupFlyoutEl = undefined;
-        };
-        const groupFlyoutHasError = () =>
-          !!groupMenuError() || !!workgroupGroupsStore.error(proj.path);
-        const scheduleGroupFlyoutClose = () => {
-          cancelGroupFlyoutClose();
-          if (groupFlyoutHasError()) return;
-          groupFlyoutCloseTimer = window.setTimeout(() => {
-            groupFlyoutCloseTimer = undefined;
-            if (groupFlyoutHasError()) return;
-            closeGroupFlyout();
-          }, 180);
-        };
-        const resetGroupCreateState = () => {
-          setGroupCreateWgPath(null);
-          setGroupCreateName("");
-          setGroupMenuError("");
-        };
-        const resetGroupMenuState = () => {
-          resetGroupCreateState();
-          closeGroupFlyout();
-        };
         const sessionSearchText = (session: Session | undefined) => {
           if (!session) return "";
           return joinSearchText(
@@ -1010,1190 +877,13 @@ const ProjectPanel: Component = () => {
           return proj.loops.filter((loop) => loopMatches(loop));
         });
 
-        let replicaCtxMenuEl: HTMLDivElement | undefined;
-        let dismissCtx: (() => void) | null = null;
-        let replicaCtxMenuCloseTimer: number | undefined;
-        const cancelReplicaCtxMenuClose = () => {
-          if (replicaCtxMenuCloseTimer === undefined) return;
-          window.clearTimeout(replicaCtxMenuCloseTimer);
-          replicaCtxMenuCloseTimer = undefined;
-        };
-
-        const advanceReplicaCtxMenuEpoch = () => {
-          replicaCtxMenuEpoch += 1;
-          setReplicaTelegramBotMenu(null);
-          return replicaCtxMenuEpoch;
-        };
-
-        const cleanupCtx = () => {
-          advanceReplicaCtxMenuEpoch();
-          setReplicaMenuOrigin(null);
-          cancelReplicaCtxMenuClose();
-          if (dismissCtx) {
-            window.removeEventListener("click", dismissCtx);
-            window.removeEventListener("contextmenu", dismissCtx);
-            window.removeEventListener("keydown", dismissCtx);
-            dismissCtx = null;
-          }
-        };
-        onCleanup(cleanupCtx);
-
-        const closeReplicaCtxMenu = () => {
-          setReplicaCtxMenu(null);
-          cleanupCtx();
-        };
-
-        // The halo lives exactly while the replica menu is open, whatever
-        // path closes it.
-        const haloOrigin = createMemo(() => (replicaCtxMenu() ? replicaMenuOrigin() : null));
-        createEffect(on(haloOrigin, (o) => {
-          if (!o) {
-            setHaloBox(null);
-            if (replicaMenuOrigin()) setReplicaMenuOrigin(null);
-            return;
-          }
-          let raf: number | undefined;
-          let cancelled = false;
-          const useAnimationFrame = typeof window.requestAnimationFrame === "function";
-          const current = () => !cancelled && haloOrigin() === o;
-          const measure = () => {
-            if (!current()) return;
-            const rect = o.el.getBoundingClientRect();
-            if (!o.el.isConnected || rect.width === 0 || rect.height === 0) {
-              closeReplicaCtxMenu();
-              return;
-            }
-            let left = 0;
-            let top = 0;
-            let right = window.innerWidth;
-            let bottom = window.innerHeight;
-            for (let p = o.el.parentElement; p && p !== document.body; p = p.parentElement) {
-              const cs = getComputedStyle(p);
-              if (cs.overflow === "visible" && cs.overflowX === "visible" && cs.overflowY === "visible") continue;
-              const r = p.getBoundingClientRect();
-              left = Math.max(left, r.left);
-              top = Math.max(top, r.top);
-              right = Math.min(right, r.right);
-              bottom = Math.min(bottom, r.bottom);
-            }
-            const visible =
-              Math.min(right, rect.right) > Math.max(left, rect.left) &&
-              Math.min(bottom, rect.bottom) > Math.max(top, rect.top);
-            if (!visible) {
-              closeReplicaCtxMenu();
-              return;
-            }
-            const next = {
-              clip: { left, top, width: right - left, height: bottom - top },
-              row: { left: rect.left - left, top: rect.top - top, width: rect.width, height: rect.height },
-            };
-            setHaloBox((previous) =>
-              previous?.clip.left === next.clip.left && previous.clip.top === next.clip.top &&
-              previous.clip.width === next.clip.width && previous.clip.height === next.clip.height &&
-              previous.row.left === next.row.left && previous.row.top === next.row.top &&
-              previous.row.width === next.row.width && previous.row.height === next.row.height
-                ? previous : next
-            );
-          };
-          const tick = () => {
-            if (!current()) return;
-            raf = undefined;
-            measure();
-            if (useAnimationFrame) schedule();
-          };
-          const schedule = () => {
-            if (!current() || raf !== undefined) return;
-            raf = useAnimationFrame
-              ? window.requestAnimationFrame(tick)
-              : window.setTimeout(tick, 0);
-          };
-          const scrollOpts = { capture: true, passive: true } as const;
-          window.addEventListener("scroll", schedule, scrollOpts);
-          window.addEventListener("resize", schedule);
-          const observer = typeof ResizeObserver === "function" ? new ResizeObserver(schedule) : null;
-          observer?.observe(o.el);
-          onCleanup(() => {
-            cancelled = true;
-            window.removeEventListener("scroll", schedule, scrollOpts);
-            window.removeEventListener("resize", schedule);
-            observer?.disconnect();
-            if (raf !== undefined) {
-              if (useAnimationFrame) window.cancelAnimationFrame(raf);
-              else window.clearTimeout(raf);
-            }
-            setHaloBox(null);
-          });
-          measure();
-          if (useAnimationFrame) schedule();
-        }));
-        const groupErrorPinned = () => groupFlyoutOpen() && groupFlyoutHasError();
-        const scheduleReplicaCtxMenuClose = () => {
-          cancelReplicaCtxMenuClose();
-          if (groupErrorPinned()) return;
-          replicaCtxMenuCloseTimer = window.setTimeout(() => {
-            replicaCtxMenuCloseTimer = undefined;
-            if (groupErrorPinned()) return;
-            closeReplicaCtxMenu();
-          }, CONTEXT_MENU_CLOSE_GRACE_MS);
-        };
-
-        const positionReplicaCtxMenu = (x: number, y: number) => {
-          if (!replicaCtxMenuEl) return;
-          const { width, height } = replicaCtxMenuEl.getBoundingClientRect();
-          const maxX = Math.max(
-            CONTEXT_MENU_VIEWPORT_MARGIN,
-            window.innerWidth - width - CONTEXT_MENU_VIEWPORT_MARGIN
-          );
-          const maxY = Math.max(
-            CONTEXT_MENU_VIEWPORT_MARGIN,
-            window.innerHeight - height - CONTEXT_MENU_VIEWPORT_MARGIN
-          );
-          setReplicaCtxMenu((current) =>
-            current
-              ? {
-                  ...current,
-                  x: Math.min(Math.max(CONTEXT_MENU_VIEWPORT_MARGIN, x), maxX),
-                  y: Math.min(Math.max(CONTEXT_MENU_VIEWPORT_MARGIN, y), maxY),
-                }
-              : current
-          );
-        };
-
-        const reclampReplicaCtxMenu = (expected?: { epoch: number; sessionId: string }) => {
-          if (!replicaCtxMenu()) return;
-          const clamp = () => {
-            const menu = replicaCtxMenu();
-            if (!menu) return;
-            if (
-              expected &&
-              (replicaCtxMenuEpoch !== expected.epoch ||
-                menu.kind !== "active" ||
-                menu.sessionId !== expected.sessionId)
-            ) {
-              return;
-            }
-            positionReplicaCtxMenu(menu.x, menu.y);
-          };
-          if (typeof window.requestAnimationFrame === "function") {
-            window.requestAnimationFrame(clamp);
-            return;
-          }
-          window.setTimeout(clamp, 0);
-        };
-
-        const positionGroupFlyout = (anchor: HTMLElement) => {
-          const rect = anchor.getBoundingClientRect();
-          const width = groupFlyoutEl?.getBoundingClientRect().width ?? 220;
-          const height = groupFlyoutEl?.getBoundingClientRect().height ?? 180;
-          let x = rect.right + 4;
-          if (x + width + CONTEXT_MENU_VIEWPORT_MARGIN > window.innerWidth) {
-            x = rect.left - width - 4;
-          }
-          const maxX = Math.max(
-            CONTEXT_MENU_VIEWPORT_MARGIN,
-            window.innerWidth - width - CONTEXT_MENU_VIEWPORT_MARGIN
-          );
-          const maxY = Math.max(
-            CONTEXT_MENU_VIEWPORT_MARGIN,
-            window.innerHeight - height - CONTEXT_MENU_VIEWPORT_MARGIN
-          );
-          setGroupFlyoutPos({
-            x: Math.min(Math.max(CONTEXT_MENU_VIEWPORT_MARGIN, x), maxX),
-            y: Math.min(Math.max(CONTEXT_MENU_VIEWPORT_MARGIN, rect.top), maxY),
-          });
-        };
-
-        const reclampGroupFlyout = () => {
-          const anchor = groupFlyoutAnchorEl;
-          if (!anchor || !groupFlyoutOpen()) return;
-          const clamp = () => positionGroupFlyout(anchor);
-          if (typeof window.requestAnimationFrame === "function") {
-            window.requestAnimationFrame(clamp);
-            return;
-          }
-          window.setTimeout(clamp, 0);
-        };
-
-        const openGroupFlyout = (anchor: HTMLElement) => {
-          closeRepoFlyout(); // Only one flyout at a time
-          cancelGroupFlyoutClose();
-          groupFlyoutAnchorEl = anchor;
-          positionGroupFlyout(anchor);
-          setGroupFlyoutOpen(true);
-          reclampGroupFlyout();
-        };
-        const activateGroupFlyout = (anchor: HTMLElement) => {
-          closeRepoFlyout(); // The early-return path below skips openGroupFlyout
-          if (groupFlyoutOpen() && groupFlyoutAnchorEl === anchor) {
-            cancelGroupFlyoutClose();
-            positionGroupFlyout(anchor);
-            reclampGroupFlyout();
-            return;
-          }
-          openGroupFlyout(anchor);
-        };
-        onCleanup(cancelGroupFlyoutClose);
-
-        const cancelRepoFlyoutClose = () => {
-          if (repoFlyoutCloseTimer === undefined) return;
-          window.clearTimeout(repoFlyoutCloseTimer);
-          repoFlyoutCloseTimer = undefined;
-        };
-        const closeRepoFlyout = () => {
-          cancelRepoFlyoutClose();
-          setRepoFlyout(null);
-          repoFlyoutAnchorEl = undefined;
-          repoFlyoutEl = undefined;
-        };
-        const scheduleRepoFlyoutClose = () => {
-          cancelRepoFlyoutClose();
-          repoFlyoutCloseTimer = window.setTimeout(() => {
-            repoFlyoutCloseTimer = undefined;
-            closeRepoFlyout();
-          }, 180);
-        };
-
-        const positionRepoFlyout = (anchor: HTMLElement) => {
-          const rect = anchor.getBoundingClientRect();
-          const width = repoFlyoutEl?.getBoundingClientRect().width ?? 220;
-          const height = repoFlyoutEl?.getBoundingClientRect().height ?? 88;
-          let x = rect.right + 4;
-          if (x + width + CONTEXT_MENU_VIEWPORT_MARGIN > window.innerWidth) {
-            x = rect.left - width - 4;
-          }
-          const maxX = Math.max(
-            CONTEXT_MENU_VIEWPORT_MARGIN,
-            window.innerWidth - width - CONTEXT_MENU_VIEWPORT_MARGIN
-          );
-          const maxY = Math.max(
-            CONTEXT_MENU_VIEWPORT_MARGIN,
-            window.innerHeight - height - CONTEXT_MENU_VIEWPORT_MARGIN
-          );
-          setRepoFlyoutPos({
-            x: Math.min(Math.max(CONTEXT_MENU_VIEWPORT_MARGIN, x), maxX),
-            y: Math.min(Math.max(CONTEXT_MENU_VIEWPORT_MARGIN, rect.top), maxY),
-          });
-        };
-
-        const reclampRepoFlyout = () => {
-          const anchor = repoFlyoutAnchorEl;
-          if (!anchor?.isConnected || !repoFlyout()) return;
-          const clamp = () => {
-            if (anchor !== repoFlyoutAnchorEl || !anchor.isConnected || !repoFlyout()) return;
-            positionRepoFlyout(anchor);
-          };
-          if (typeof window.requestAnimationFrame === "function") {
-            window.requestAnimationFrame(clamp);
-            return;
-          }
-          window.setTimeout(clamp, 0);
-        };
-
-        const openRepoFlyout = (index: number, repo: SessionRepo, anchor: HTMLElement) => {
-          closeGroupFlyout(); // mutual exclusion: both flyouts are position:fixed
-          cancelRepoFlyoutClose();
-          repoFlyoutAnchorEl = anchor;
-          positionRepoFlyout(anchor);
-          setRepoFlyout({ index, sourcePath: repo.sourcePath });
-          reclampRepoFlyout();
-        };
-
-        const focusFirstRepoFlyoutItem = () => {
-          queueMicrotask(() => repoFlyoutEl?.querySelector("button")?.focus());
-        };
-        const focusRepoTriggerQuietly = (anchor: HTMLElement | undefined) => {
-          if (!anchor?.isConnected) return;
-          suppressRepoFocusOpen = true;
-          anchor.focus();
-          queueMicrotask(() => {
-            suppressRepoFocusOpen = false;
-          });
-        };
-
-        const openRepoBrowse = async (url: string) => {
-          closeRepoFlyout();
-          closeReplicaCtxMenu();
-          try {
-            await WindowAPI.openExternal(url);
-          } catch (e) {
-            console.error("Failed to open repo in browser:", e);
-          }
-        };
-        const openRepoBrowseItem = (url: string) => {
-          void openRepoBrowse(url);
-        };
-
-        createEffect(() => {
-          if (replicaCtxMenu()) return;
-          closeRepoFlyout();
-          repoRemotesGen++;
-          setRepoRemotes({});
+        const {
+          cleanupCtx, listenForDismiss, setReplicaCtxMenu, setReplicaMenuOrigin,
+          resetGroupMenuState, closeRepoFlyout, closeReplicaCtxMenu, repositoryPosition,
+          groupPosition, actionPosition, titlePosition, replicaPosition,
+        } = createMenuPosition({
+          groupMenuError, proj, setGroupCreateWgPath, setGroupCreateName, setGroupMenuError,
         });
-        onCleanup(cancelRepoFlyoutClose);
-
-        const restartReplicaSession = async (
-          sessionId: string,
-          agentId?: string,
-          requestedProfile?: string | null,
-        ) => {
-          closeReplicaCtxMenu();
-          await restartReplicaSessionCore(sessionId, agentId, requestedProfile);
-        };
-
-        const toggleReplicaDetach = async (sessionId: string) => {
-          closeReplicaCtxMenu();
-          try {
-            if (sessionsStore.isDetached(sessionId)) {
-              await WindowAPI.attach(sessionId);
-            } else {
-              await WindowAPI.detach(sessionId);
-            }
-          } catch (e) {
-            console.error("Failed to toggle detached session:", e);
-          }
-        };
-
-        const activeReplicaMenu = () => {
-          const m = replicaCtxMenu();
-          return m?.kind === "active" ? m : null;
-        };
-        const inactiveReplicaMenu = () => {
-          const m = replicaCtxMenu();
-          return m?.kind === "inactive" ? m : null;
-        };
-        // Per-room Co-managed enablement lives in the orchestrator's
-        // replica menu. `co_managed_get` reads the stored flag;
-        // `co_managed_effective_state` answers WHY the room is not effective for
-        // the orchestrator session. Every continuation is pinned to the menu
-        // epoch and identity it started under, so close, A->B replacement, and
-        // disposal turn late reads/writes into no-ops. Enabling alone never
-        // lights the dot: only a real capture cycle does.
-        type CoManagedMenuToken = {
-          epoch: number;
-          wgPath: string;
-          replicaPath: string;
-          sessionId: string | null;
-        };
-        const [coManagedEnabled, setCoManagedEnabled] = createSignal<boolean | null>(null);
-        const [coManagedReason, setCoManagedReason] = createSignal<OffReason | null>(null);
-        const [coManagedError, setCoManagedError] = createSignal<string | null>(null);
-        const [coManagedBusy, setCoManagedBusy] = createSignal(false);
-        let coManagedToken: CoManagedMenuToken | null = null;
-        const coManagedTokenLive = (token: CoManagedMenuToken) => {
-          const m = replicaCtxMenu();
-          return (
-            token === coManagedToken &&
-            token.epoch === replicaCtxMenuEpoch &&
-            !!m &&
-            m.wg.path === token.wgPath &&
-            m.replica.path === token.replicaPath &&
-            (m.kind === "active" ? m.sessionId : null) === token.sessionId
-          );
-        };
-        const coManagedReasonLine = () => {
-          const reason = coManagedReason();
-          return reason === null ? null : coManagedReasonTextOf(reason);
-        };
-        // Unknown state, a pending read/write, or an off room with a visible
-        // blocker cannot be activated. An enabled room stays clickable so the
-        // user can always turn it off.
-        const coManagedDisabled = () =>
-          coManagedBusy() ||
-          coManagedEnabled() === null ||
-          (coManagedEnabled() === false && coManagedReasonLine() !== null);
-        const startCoManagedMenu = (wg: AcWorkgroup, replica: AcAgentReplica, sessionId: string | null) => {
-          setCoManagedEnabled(null);
-          setCoManagedReason(null);
-          setCoManagedError(null);
-          setCoManagedBusy(false);
-          coManagedToken = null;
-          if (!replica.isCoordinator) return;
-          const token: CoManagedMenuToken = {
-            epoch: replicaCtxMenuEpoch,
-            wgPath: wg.path,
-            replicaPath: replica.path,
-            sessionId,
-          };
-          coManagedToken = token;
-          setCoManagedBusy(true);
-          void (async () => {
-            try {
-              const config = await CoManagedAPI.get(token.wgPath);
-              if (!coManagedTokenLive(token)) return;
-              setCoManagedEnabled(config.enabled);
-              if (token.sessionId) {
-                const state = await CoManagedAPI.effectiveState(token.wgPath, token.sessionId);
-                if (!coManagedTokenLive(token)) return;
-                setCoManagedReason(coManagedReasonFromState(state));
-              }
-            } catch (err) {
-              if (!coManagedTokenLive(token)) return;
-              setCoManagedError(coManagedErrorText(err));
-            }
-            setCoManagedBusy(false);
-          })();
-        };
-        const toggleCoManaged = async () => {
-          const token = coManagedToken;
-          const current = coManagedEnabled();
-          if (!token || !coManagedTokenLive(token) || coManagedDisabled() || current === null) return;
-          setCoManagedBusy(true);
-          setCoManagedError(null);
-          try {
-            // Never optimistically flip: a failed call leaves the stored value.
-            const config = await CoManagedAPI.setEnabled(token.wgPath, !current);
-            if (!coManagedTokenLive(token)) return;
-            setCoManagedEnabled(config.enabled);
-            if (token.sessionId) {
-              // Phase 4 raises or releases the reader inside set_enabled, so one
-              // re-query is all the reason line needs.
-              const state = await CoManagedAPI.effectiveState(token.wgPath, token.sessionId);
-              if (!coManagedTokenLive(token)) return;
-              setCoManagedReason(coManagedReasonFromState(state));
-            }
-          } catch (err) {
-            if (!coManagedTokenLive(token)) return;
-            setCoManagedError(coManagedErrorText(err));
-          }
-          setCoManagedBusy(false);
-        };
-        const renderCoManagedMenuItem = (
-          kind: "active" | "inactive",
-          menu: () => { wg: AcWorkgroup; replica: AcAgentReplica }
-        ) => {
-          const testId = () =>
-            `replica.coManaged.${kind}.${automationIdPart(menu().replica.path)}`;
-          return (
-            <Show when={coManagedGloballyEnabled() && menu().replica.isCoordinator}>
-              <button
-                class="session-context-option"
-                classList={{ "context-option-disabled": coManagedDisabled() }}
-                disabled={coManagedDisabled()}
-                aria-pressed={coManagedEnabled() === true}
-                title="Let Jev read this room's orchestrator activity and route it when the room is idle"
-                onClick={() => void toggleCoManaged()}
-                data-ac-testid={testId()}
-                data-ac-state={coManagedEnabled() ? "on" : "off"}
-              >
-                <span class="session-context-option-check">{coManagedEnabled() ? "\u2713" : ""}</span>
-                <span>Co-managed</span>
-              </button>
-              <Show when={coManagedReasonLine()}>
-                {(line) => (
-                  <div class="session-context-note" data-ac-testid={`${testId()}.reason`}>
-                    {line()}
-                  </div>
-                )}
-              </Show>
-              <Show when={coManagedError()}>
-                {(text) => (
-                  <div class="session-context-error" data-ac-testid={`${testId()}.error`}>
-                    {text()}
-                  </div>
-                )}
-              </Show>
-            </Show>
-          );
-        };
-        const activeReplicaMenuSession = () => {
-          const menu = activeReplicaMenu();
-          return menu
-            ? sessionsStore.sessions.find((session) => session.id === menu.sessionId)
-            : undefined;
-        };
-        const activeReplicaMenuBridge = () => {
-          const menu = activeReplicaMenu();
-          return menu ? bridgesStore.getBridge(menu.sessionId) : undefined;
-        };
-
-        type ReplicaTelegramInvocation = {
-          epoch: number;
-          sessionId: string;
-          startedLive: boolean;
-          startingBridge: NonNullable<ReturnType<typeof bridgesStore.getBridge>> | null;
-        };
-        const currentReplicaTelegramInvocation = (
-          token: ReplicaTelegramInvocation,
-        ): Session | null => {
-          if (!token.startedLive || replicaCtxMenuEpoch !== token.epoch) return null;
-          const menu = activeReplicaMenu();
-          if (menu?.sessionId !== token.sessionId) return null;
-          const session = sessionsStore.sessions.find(
-            (candidate) => candidate.id === token.sessionId,
-          );
-          if (!session || !isSessionLive(session)) return null;
-          const bridge = bridgesStore.getBridge(token.sessionId) ?? null;
-          return bridge === token.startingBridge ? session : null;
-        };
-
-        const handleReplicaTelegramAction = async (
-          event: MouseEvent,
-          sessionId: string,
-        ) => {
-          event.stopPropagation();
-          if (activeReplicaMenu()?.sessionId !== sessionId) return;
-          const session = sessionsStore.sessions.find((candidate) => candidate.id === sessionId);
-          const startingBridge = bridgesStore.getBridge(sessionId) ?? null;
-          const startedLive = !!session && isSessionLive(session);
-          const epoch = advanceReplicaCtxMenuEpoch();
-          const token: ReplicaTelegramInvocation = {
-            epoch,
-            sessionId,
-            startedLive,
-            startingBridge,
-          };
-
-          if (!session || !startedLive) {
-            closeReplicaCtxMenu();
-            return;
-          }
-          if (startingBridge) {
-            closeReplicaCtxMenu();
-            await TelegramAPI.detach(sessionId);
-            return;
-          }
-
-          let settings: Awaited<ReturnType<typeof SettingsAPI.get>>;
-          try {
-            settings = await SettingsAPI.get();
-          } catch (error) {
-            if (currentReplicaTelegramInvocation(token)) throw error;
-            return;
-          }
-
-          if (!currentReplicaTelegramInvocation(token)) return;
-          const bots = settings.telegramBots || [];
-          if (bots.length === 0) {
-            closeReplicaCtxMenu();
-            return;
-          }
-          if (bots.length === 1 && bots[0] !== undefined) {
-            closeReplicaCtxMenu();
-            await TelegramAPI.attach(sessionId, bots[0].id);
-            return;
-          }
-
-          setReplicaTelegramBotMenu({ epoch, sessionId, bots });
-          reclampReplicaCtxMenu({ epoch, sessionId });
-        };
-
-        const handleReplicaTelegramBotSelect = async (
-          event: MouseEvent,
-          sessionId: string,
-          botId: string,
-          epoch: number,
-        ) => {
-          event.stopPropagation();
-          const menu = activeReplicaMenu();
-          const choices = replicaTelegramBotMenu();
-          const session = sessionsStore.sessions.find((candidate) => candidate.id === sessionId);
-          if (
-            replicaCtxMenuEpoch !== epoch ||
-            menu?.sessionId !== sessionId ||
-            choices?.epoch !== epoch ||
-            choices.sessionId !== sessionId ||
-            !session ||
-            !isSessionLive(session) ||
-            (bridgesStore.getBridge(sessionId) ?? null) !== null
-          ) {
-            return;
-          }
-
-          const targetSessionId = sessionId;
-          const targetBotId = botId;
-          closeReplicaCtxMenu();
-          const currentSession = sessionsStore.sessions.find(
-            (candidate) => candidate.id === targetSessionId,
-          );
-          if (!currentSession || !isSessionLive(currentSession)) return;
-          await TelegramAPI.attach(targetSessionId, targetBotId);
-        };
-
-        const renderReplicaTelegramBotChoice = (
-          choices: Accessor<{ epoch: number; sessionId: string }>,
-          bot: TelegramBotConfig,
-        ) => (
-          <button
-            data-ac-testid={`replica.${choices().sessionId}.menu.telegram.bot.${bot.id}`}
-            class="session-context-option"
-            onClick={(event) =>
-              void handleReplicaTelegramBotSelect(
-                event,
-                choices().sessionId,
-                bot.id,
-                choices().epoch,
-              )
-            }
-          >
-            <span class="session-context-option-icon" aria-hidden="true">
-              <span
-                class="settings-color-dot"
-                style={{ background: bot.color }}
-              />
-            </span>{" "}
-            {bot.label}
-          </button>
-        );
-
-        const handleReplicaContextClose = (event: MouseEvent, sessionId: string) => {
-          event.stopPropagation();
-          if (activeReplicaMenu()?.sessionId !== sessionId) return;
-          const targetSessionId = sessionId;
-          closeReplicaCtxMenu();
-          const session = sessionsStore.sessions.find(
-            (candidate) => candidate.id === targetSessionId,
-          );
-          if (session) void requestCoordinatorClose(session);
-        };
-
-        const resolveWorkgroupSessionId = (wg: AcWorkgroup): string | null => {
-          for (const peer of wg.agents) {
-            const s = replicaSession(wg, peer);
-            if (s && !s.id.startsWith("inactive-")) return s.id;
-          }
-          return null;
-        };
-
-        const groupAlreadyMatches = (wg: AcWorkgroup, groupId: string) =>
-          groupMatchesWorkgroup(compiledGroups(), groupId, wg);
-        const toggleExistingGroup = async (wg: AcWorkgroup, groupId: string) => {
-          setGroupMenuError("");
-          try {
-            if (groupAlreadyMatches(wg, groupId)) {
-              await workgroupGroupsStore.removeWorkgroupFromGroup(proj.path, groupId, wg.name);
-            } else {
-              await workgroupGroupsStore.addWorkgroupToGroup(proj.path, groupId, wg.name);
-            }
-          } catch (error) {
-            setGroupMenuError(error instanceof Error ? error.message : String(error));
-            reclampGroupFlyout();
-            reclampReplicaCtxMenu();
-          }
-        };
-
-        const nonStopChecked = (wg: AcWorkgroup) => {
-          const ns = groupsConfig().nonStop;
-          return !!ns && nonStopMatchesWorkgroup(ns, wg);
-        };
-        const toggleNonStop = async (wg: AcWorkgroup) => {
-          setGroupMenuError("");
-          try {
-            if (nonStopChecked(wg)) {
-              await workgroupGroupsStore.removeWorkgroupFromNonStop(proj.path, wg.name);
-            } else {
-              await workgroupGroupsStore.addWorkgroupToNonStop(proj.path, wg.name);
-            }
-          } catch (error) {
-            setGroupMenuError(error instanceof Error ? error.message : String(error));
-            reclampGroupFlyout();
-            reclampReplicaCtxMenu();
-          }
-        };
-
-        const createGroupFromMenu = async (wg: AcWorkgroup) => {
-          const name = groupCreateName().trim();
-          if (!name) {
-            setGroupMenuError("Group name cannot be blank.");
-            reclampGroupFlyout();
-            reclampReplicaCtxMenu();
-            return;
-          }
-          setGroupMenuError("");
-          try {
-            await workgroupGroupsStore.createGroupForWorkgroup(proj.path, name, wg.name);
-            resetGroupCreateState();
-            reclampGroupFlyout();
-            reclampReplicaCtxMenu();
-          } catch (error) {
-            setGroupMenuError(error instanceof Error ? error.message : String(error));
-            reclampGroupFlyout();
-            reclampReplicaCtxMenu();
-          }
-        };
-
-        const renderAddToGroupFlyout = (wg: AcWorkgroup) => (
-          <Portal>
-            <Show when={groupFlyoutOpen()}>
-              <div
-                class="session-context-flyout" role="none"
-                ref={groupFlyoutEl}
-                style={{ left: `${groupFlyoutPos().x}px`, top: `${groupFlyoutPos().y}px` }}
-                onMouseEnter={() => {
-                  cancelGroupFlyoutClose();
-                  cancelReplicaCtxMenuClose(); // Still inside the menu
-                }}
-                onMouseLeave={() => {
-                  scheduleGroupFlyoutClose();
-                  scheduleReplicaCtxMenuClose(); // Re-armed; the menu cancels it on re-entry
-                }}
-                onClick={(e) => e.stopPropagation()}
-                onContextMenu={(e) => e.stopPropagation()}
-                data-ac-testid={`replica.${automationIdPart(wg.path)}.groups.flyout`}
-              >
-                {/* Built-in Non-stop slot, pinned above the user groups. */}
-                <button
-                  class="session-context-option session-context-group-option session-context-group-option-nonstop"
-                  title={`Watch this room in the ${DEFAULT_NON_STOP_NAME} group`}
-                  onClick={() => void toggleNonStop(wg)}
-                  data-ac-testid={`replica.${automationIdPart(wg.path)}.groups.nonstop`}
-                >
-                  <span class="session-context-option-check">
-                    {nonStopChecked(wg) ? "✓" : ""}
-                  </span>
-                  <span>{DEFAULT_NON_STOP_NAME}</span>
-                </button>
-                <For each={groupsConfig().groups}>
-                  {(group) => {
-                    const valid = () => !!compileGroupRegex(group);
-                    const selected = () => groupAlreadyMatches(wg, group.id);
-                    const removable = () => removeExactGroupToken(group.regex, wg.name) !== null;
-                    const customMembership = () => selected() && !removable();
-                    const disabled = () => !valid() || customMembership();
-                    const title = () => {
-                      if (!valid()) return "Fix this group's regex before adding a room";
-                      if (customMembership()) {
-                        return "Membership comes from a custom regex. Use Edit groups to change it.";
-                      }
-                      return selected() ? "Remove this room from the group" : group.regex;
-                    };
-                    return (
-                      <button
-                        class="session-context-option session-context-group-option"
-                        classList={{ "context-option-disabled": disabled() }}
-                        disabled={disabled()}
-                        title={title()}
-                        onClick={() => {
-                          if (disabled()) return;
-                          void toggleExistingGroup(wg, group.id);
-                        }}
-                        data-ac-testid={
-                          `replica.${automationIdPart(wg.path)}.groups.${automationIdPart(group.id)}`
-                        }
-                      >
-                        <span class="session-context-option-check">
-                          {selected() ? "\u2713" : ""}
-                        </span>
-                        <span>{group.name}</span>
-                      </button>
-                    );
-                  }}
-                </For>
-                <Show when={groupsConfig().groups.length === 0}>
-                  <div class="session-context-note">No groups yet</div>
-                </Show>
-                <Show when={workgroupGroupsStore.error(proj.path)}>
-                  {(error) => <div class="session-context-error">{error()}</div>}
-                </Show>
-                <Show when={groupMenuError()}>
-                  <div
-                    class="session-context-error"
-                    data-ac-testid={`replica.${automationIdPart(wg.path)}.groups.error`}
-                  >
-                    {groupMenuError()}
-                  </div>
-                </Show>
-                <Show
-                  when={groupCreateWgPath() === wg.path}
-                  fallback={
-                    <button
-                      class="session-context-option"
-                      onClick={() => {
-                        setGroupCreateWgPath(wg.path);
-                        setGroupCreateName("");
-                        setGroupMenuError("");
-                        reclampGroupFlyout();
-                      }}
-                      data-ac-testid={`replica.${automationIdPart(wg.path)}.groups.create`}
-                    >
-                      {/* 👥 reads as "a group", which is what this row
-                          PRODUCES; it moved here from Add to Group. No colour
-                          class: an emoji is painted by the system emoji font and
-                          ignores `color`, so one would be dead CSS. */}
-                      <span class="session-context-option-icon" aria-hidden="true">&#x1F465;</span>
-                      <span>Create new group</span>
-                    </button>
-                  }
-                >
-                  <div class="session-context-inline-create">
-                    {/* Deliberately unconditional: a discovery-driven
-                        re-render disposes this subtree (focus falls to <body>
-                        regardless), so re-focusing the fresh input preserves
-                        typing continuity; the value lives in groupCreateName. */}
-                    <input
-                      class="session-context-inline-input"
-                      ref={(el) => focusOnMount(el)}
-                      value={groupCreateName()}
-                      onInput={(e) => setGroupCreateName(e.currentTarget.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          void createGroupFromMenu(wg);
-                        }
-                      }}
-                      placeholder="Group name"
-                      data-ac-testid={`replica.${automationIdPart(wg.path)}.groups.create.input`}
-                    />
-                    <button
-                      class="session-context-option"
-                      onClick={() => void createGroupFromMenu(wg)}
-                      data-ac-testid={`replica.${automationIdPart(wg.path)}.groups.create.save`}
-                    >
-                      Create
-                    </button>
-                  </div>
-                </Show>
-              </div>
-            </Show>
-          </Portal>
-        );
-
-        const renderAddToGroupItem = (wg: AcWorkgroup, replica: AcAgentReplica) => (
-          <Show when={replica.isCoordinator}>
-            <div class="context-separator" />
-            <button
-              type="button"
-              class="session-context-option"
-              data-ac-testid={`replica.${automationIdPart(wg.path)}.newLoop`}
-              onClick={() => {
-                const projectPath = proj.path;
-                const initial = {
-                  roomPath: wg.path,
-                  workgroup: wg.name,
-                  coordinatorName: replica.name,
-                };
-                closeReplicaCtxMenu();
-                setNewLoopTarget({ projectPath, initial });
-              }}
-            >
-              New loop
-            </button>
-            <button
-              class="session-context-option session-context-submenu-trigger"
-              onMouseEnter={(e) => openGroupFlyout(e.currentTarget)}
-              onMouseLeave={scheduleGroupFlyoutClose}
-              onFocus={(e) => openGroupFlyout(e.currentTarget)}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                activateGroupFlyout(e.currentTarget);
-              }}
-              onKeyDown={(e) => {
-                if (e.key !== "Enter" && e.key !== " ") return;
-                e.preventDefault();
-                e.stopPropagation();
-                activateGroupFlyout(e.currentTarget);
-              }}
-              data-ac-testid={`replica.${automationIdPart(wg.path)}.groups.trigger`}
-            >
-              {/* User-plus, not 👥: this row ADDS a room to a group, it
-                  does not produce one. Tinted through the class, never a hex. */}
-              <span class="session-context-option-icon" aria-hidden="true">
-                <UserPlusIcon class="session-context-group-add-icon" />
-              </span>
-              <span>Add to Group</span>
-              <span class="session-context-submenu-arrow">&rsaquo;</span>
-            </button>
-            {renderAddToGroupFlyout(wg)}
-          </Show>
-        );
-
-        const renderRepoBrowseFlyout = (repos: () => SessionRepo[], testIdPrefix: () => string) => {
-          const liveRepo = (): SessionRepo | null => {
-            const fly = repoFlyout();
-            if (!fly) return null;
-            const candidate = repos()[fly.index];
-            return candidate && candidate.sourcePath === fly.sourcePath ? candidate : null;
-          };
-
-          createEffect(
-            on(
-              () => (repoFlyout() ? liveRepo() : null),
-              (repo) => {
-                if (repoFlyout() && !repo) closeRepoFlyout();
-              },
-              { defer: true }
-            )
-          );
-
-          return (
-            <Portal>
-              <Show when={repoFlyout() && liveRepo()}>
-                {(repo) => (
-                  <div
-                    class="session-context-flyout" role="none"
-                    ref={repoFlyoutEl}
-                    style={{ left: `${repoFlyoutPos().x}px`, top: `${repoFlyoutPos().y}px` }}
-                    onMouseEnter={() => {
-                      cancelRepoFlyoutClose();
-                      cancelReplicaCtxMenuClose(); // Still inside the menu
-                    }}
-                    onMouseLeave={() => {
-                      scheduleRepoFlyoutClose();
-                      scheduleReplicaCtxMenuClose(); // Re-armed; the menu cancels it on re-entry
-                    }}
-                    onClick={(e) => e.stopPropagation()}
-                    onContextMenu={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => {
-                      if (e.key !== "Escape") return;
-                      e.preventDefault();
-                      e.stopPropagation(); // close the submenu only, keep the menu
-                      const anchor = repoFlyoutAnchorEl;
-                      closeRepoFlyout();
-                      focusRepoTriggerQuietly(anchor);
-                    }}
-                    data-ac-testid={`${testIdPrefix()}.${repoFlyout()?.index ?? 0}.browse.flyout`}
-                  >
-                    <For each={repoBrowseItems(repo())}>
-                      {(item) => (
-                        <button
-                          class="session-context-option"
-                          title={item.url}
-                          onClick={[openRepoBrowseItem, item.url]}
-                          data-ac-testid={`${testIdPrefix()}.${repoFlyout()?.index ?? 0}.browse.${item.id}`}
-                          data-ac-role="menuitem"
-                        >
-                          {item.label}
-                        </button>
-                      )}
-                    </For>
-                  </div>
-                )}
-              </Show>
-            </Portal>
-          );
-        };
-
-        const renderRepoMenuEntries = (repos: () => SessionRepo[], testIdPrefix: () => string) => (
-          <>
-            <Show when={repos().length > 0}>
-              <For each={repos()}>
-                {(repo, index) => {
-                  const browseItems = () => repoBrowseItems(repo);
-                  return (
-                    <button
-                      class="session-context-option session-context-repo-option"
-                      title={repo.sourcePath}
-                      onClick={() => void openRepoFolder(repo.sourcePath)}
-                      onMouseEnter={(e) => {
-                        if (browseItems().length > 0) {
-                          openRepoFlyout(index(), repo, e.currentTarget);
-                        } else {
-                          closeRepoFlyout();
-                        }
-                      }}
-                      onMouseLeave={scheduleRepoFlyoutClose}
-                      onFocus={(e) => {
-                        if (suppressRepoFocusOpen) return; // Escape refocus, see F.5
-                        if (browseItems().length > 0) openRepoFlyout(index(), repo, e.currentTarget);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "ArrowRight" && browseItems().length > 0) {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          openRepoFlyout(index(), repo, e.currentTarget);
-                          focusFirstRepoFlyoutItem();
-                          return;
-                        }
-                        if (e.key === "Escape" && repoFlyout()) {
-                          e.preventDefault();
-                          e.stopPropagation(); // close the submenu only, keep the menu
-                          closeRepoFlyout();
-                        }
-                      }}
-                      data-ac-testid={`${testIdPrefix()}.${index()}`}
-                      data-ac-role="menuitem"
-                    >
-                      <span class="session-context-option-icon" aria-hidden="true">
-                        <svg
-                          class="session-context-repo-icon" viewBox="0 0 16 16" aria-hidden="true"
-                        >
-                          <path
-                            fill="currentColor"
-                            d="M1.75 4.25A1.75 1.75 0 0 1 3.5 2.5h3.1c.46 0 .9.18 1.22.5l.9.9h3.78A1.75 1.75 0 0 1 14.25 5.65v5.1a1.75 1.75 0 0 1-1.75 1.75h-9A1.75 1.75 0 0 1 1.75 10.75v-6.5Z"
-                          />
-                        </svg>
-                      </span>
-                      <span class="session-context-repo-label">{repo.label}</span>
-                      <Show when={browseItems().length > 0}>
-                        <span
-                          class="session-context-submenu-arrow"
-                          data-ac-testid={`${testIdPrefix()}.${index()}.browse.arrow`}
-                        >
-                          &rsaquo;
-                        </span>
-                      </Show>
-                    </button>
-                  );
-                }}
-              </For>
-            </Show>
-            {/* Deliberately OUTSIDE the entry-count <Show>: a transient empty
-                list must not unmount the Portal while repoFlyout() is non-null. */}
-            {renderRepoBrowseFlyout(repos, testIdPrefix)}
-          </>
-        );
-
-        const clearReplicaTaskTitle = async (wg: AcWorkgroup) => {
-          closeReplicaCtxMenu();
-          const sessionId = resolveWorkgroupSessionId(wg);
-          try {
-            if (sessionId) {
-              await TaskAPI.clean(sessionId);
-            } else {
-              await TaskAPI.cleanAt(wg.path);
-            }
-            await projectStore.refreshTaskSnapshot(wg.path);
-          } catch (e) {
-            console.error("Failed to clear task title:", e);
-          }
-        };
-
-        // Liveness-aware session resolution for the EDITOR only. The
-        // broom keeps the existing resolveWorkgroupSessionId (first non-inactive
-        // id, live or not). An exited/dropped session would make the
-        // session-based commands reject with "session not found", so the editor
-        // falls through to the path-based task_set_title_at for those workgroups.
-        const resolveLiveWorkgroupSessionId = (wg: AcWorkgroup): string | null => {
-          for (const peer of wg.agents) {
-            const s = replicaSession(wg, peer);
-            if (s && !s.id.startsWith("inactive-") && isSessionLive(s)) return s.id;
-          }
-          return null;
-        };
-
-        const startReplicaTitleEdit = async (wg: AcWorkgroup) => {
-          const sessionId = resolveLiveWorkgroupSessionId(wg);
-          setTitleError(null);
-          setTitleDraft(wg.taskTitle ?? "");
-          setTitleEdit({ wgPath: wg.path, sessionId });
-          // Invocation token. Each start bumps the epoch; any
-          // later resetTitleEditState() (menu close, replacement, cancel) or
-          // newer start bumps it again, so this invocation detects staleness
-          // with zero microtask window - including same-room-same-session
-          // double-clicks.
-          const epoch = ++titleEditEpoch;
-          const stillCurrent = () =>
-            titleEditEpoch === epoch &&
-            !!titleEdit() &&
-            titleEdit()!.wgPath === wg.path &&
-            titleEdit()!.sessionId === sessionId;
-          if (sessionId) {
-            setTitleBusy(true);
-            try {
-              const fromBackend = await TaskAPI.getTitle(sessionId);
-              // Stale: bail BEFORE any shared-state mutation.
-              if (!stillCurrent()) return;
-              if (fromBackend !== null && fromBackend !== undefined) {
-                setTitleDraft(fromBackend);
-              }
-            } catch (err) {
-              // Stale: never reset a newer editor's state.
-              if (!stillCurrent()) return;
-              resetTitleEditState();
-              setTitleError(String(err));
-              return;
-            } finally {
-              // Busy belongs to the CURRENT invocation only; a stale continuation
-              // must not clear a newer invocation's busy flag.
-              if (stillCurrent()) setTitleBusy(false);
-            }
-          }
-          if (!stillCurrent()) return;
-          // The editor grows the menu: re-clamp so it stays inside the viewport.
-          reclampReplicaCtxMenu();
-        };
-
-        const saveReplicaTitle = async () => {
-          const target = titleEdit();
-          if (!target) return;
-          const title = titleDraft().trim();
-          if (!title) {
-            setTitleError("Title cannot be empty.");
-            return;
-          }
-          setTitleBusy(true);
-          setTitleError(null);
-          try {
-            if (target.sessionId) {
-              await TaskAPI.setTitle(target.sessionId, title);
-            } else {
-              await TaskAPI.setTitleAt(target.wgPath, title);
-            }
-            await projectStore.refreshTaskSnapshot(target.wgPath);
-            // Close only if the same workgroup's menu is still open (raw path
-            // equality - store events replace room objects, so reference identity
-            // would fail right after the save event lands).
-            if (replicaCtxMenu() && replicaCtxMenu()!.wg.path === target.wgPath) {
-              closeReplicaCtxMenu();
-            }
-          } catch (e) {
-            console.error("Failed to edit task title:", e);
-            setTitleError(String(e));
-          } finally {
-            setTitleBusy(false);
-          }
-        };
-
-        const cancelReplicaTitleEdit = () => {
-          resetTitleEditState();
-        };
-
-
-        const renderReplicaTaskTitleEditor = ({
-          presentationRole,
-          testIdPrefix,
-        }: {
-          presentationRole?: "presentation";
-          testIdPrefix: () => string;
-        }) => (
-          <div
-            class="session-context-title-edit"
-            role={presentationRole}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <input
-              data-ac-testid={`${testIdPrefix()}.editTaskTitle.input`}
-              ref={(el) => requestAnimationFrame(() => { el.focus(); el.select(); })}
-              class="session-context-title-input"
-              value={titleDraft()}
-              onInput={(e) => setTitleDraft(e.currentTarget.value)}
-              onKeyDown={(e) => {
-                // Strictly required: keydown is not covered by the
-                // container's onClick, and the window keydown dismiss
-                // fires on Escape. Escape must cancel the editor, not
-                // close the whole menu.
-                e.stopPropagation();
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  if (!titleBusy()) void saveReplicaTitle();
-                } else if (e.key === "Escape") {
-                  e.preventDefault();
-                  cancelReplicaTitleEdit();
-                }
-              }}
-              placeholder="Title"
-              disabled={titleBusy()}
-            />
-            <button
-              data-ac-testid={`${testIdPrefix()}.editTaskTitle.save`}
-              class="session-context-title-btn save"
-              onClick={(e) => { e.stopPropagation(); void saveReplicaTitle(); }}
-              disabled={titleBusy() || !titleDraft().trim()}
-              type="button"
-            >
-              Save
-            </button>
-            <button
-              data-ac-testid={`${testIdPrefix()}.editTaskTitle.cancel`}
-              class="session-context-title-btn cancel"
-              onClick={(e) => { e.stopPropagation(); cancelReplicaTitleEdit(); }}
-              disabled={titleBusy()}
-              type="button"
-            >
-              Cancel
-            </button>
-          </div>
-        );
 
         const openMatrixFolder = async (path: string) => {
           setAgentCtxMenu(null);
@@ -2221,11 +911,29 @@ const ProjectPanel: Component = () => {
           }
         };
 
-        const handleProjectContextMenu = (e: MouseEvent) => {
-          if (e.target instanceof Element && e.target.closest(".project-filter-row")) return;
-          e.preventDefault();
-          e.stopPropagation();
-          cleanupCtx();
+        const {
+          resolveWorkgroupSessionId, renderAddToGroupItem,
+        } = createGroupMenu({
+          compiledGroups, setGroupMenuError, proj, groupsConfig, groupCreateName,
+          groupMenuError, groupCreateWgPath, setGroupCreateWgPath,
+          setGroupCreateName, setNewLoopTarget, position: groupPosition,
+        });
+
+        const { resetTitleEditState, ...title } = createTaskTitle({
+          resolveWorkgroupSessionId, position: titlePosition,
+        });
+
+        const { startCoManagedMenu, ...actions } = createReplicaActions({
+          restartReplicaSessionCore, position: actionPosition,
+        });
+
+        const {
+          resolveRepoRemotes, renderRepoMenuEntries,
+        } = createRepositoryMenu({
+          openRepoFolder, position: repositoryPosition,
+        });
+
+        const closeOtherMenus = () => {
           setTeamCtxMenu(null);
           setWgCtxMenu(null);
           setAgentCtxMenu(null);
@@ -2235,19 +943,6 @@ const ProjectPanel: Component = () => {
           setLoopsHeaderCtxMenu(null);
           setTeamsHeaderCtxMenu(null);
           setReplicaCtxMenu(null);
-          setCtxMenuPos({ x: e.clientX, y: e.clientY });
-          setShowCtxMenu(true);
-          const dismiss = (ev?: Event) => {
-            if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
-            setShowCtxMenu(false);
-            cleanupCtx();
-          };
-          dismissCtx = dismiss;
-          setTimeout(() => {
-            window.addEventListener("click", dismiss);
-            window.addEventListener("contextmenu", dismiss);
-            window.addEventListener("keydown", dismiss);
-          });
         };
 
         const hasTeams = () => proj.teams.length > 0;
@@ -2395,12 +1090,7 @@ const ProjectPanel: Component = () => {
             setLoopCtxMenu(null);
             cleanupCtx();
           };
-          dismissCtx = dismiss;
-          setTimeout(() => {
-            window.addEventListener("click", dismiss);
-            window.addEventListener("contextmenu", dismiss);
-            window.addEventListener("keydown", dismiss);
-          });
+          listenForDismiss(dismiss);
         };
 
         const handleRemoveProject = () => {
@@ -2436,12 +1126,7 @@ const ProjectPanel: Component = () => {
             setTeamCtxMenu(null);
             cleanupCtx();
           };
-          dismissCtx = dismiss;
-          setTimeout(() => {
-            window.addEventListener("click", dismiss);
-            window.addEventListener("contextmenu", dismiss);
-            window.addEventListener("keydown", dismiss);
-          });
+          listenForDismiss(dismiss);
         };
 
         const handleWgContextMenu = (e: MouseEvent, wg: AcWorkgroup) => {
@@ -2463,12 +1148,7 @@ const ProjectPanel: Component = () => {
             setWgCtxMenu(null);
             cleanupCtx();
           };
-          dismissCtx = dismiss;
-          setTimeout(() => {
-            window.addEventListener("click", dismiss);
-            window.addEventListener("contextmenu", dismiss);
-            window.addEventListener("keydown", dismiss);
-          });
+          listenForDismiss(dismiss);
         };
 
         const handleReplicaContextMenu = (e: MouseEvent, session: Session, wg: AcWorkgroup, replica: AcAgentReplica) => {
@@ -2504,13 +1184,7 @@ const ProjectPanel: Component = () => {
             if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
             closeReplicaCtxMenu();
           };
-          dismissCtx = dismiss;
-          setTimeout(() => {
-            positionReplicaCtxMenu(e.clientX, e.clientY);
-            window.addEventListener("click", dismiss);
-            window.addEventListener("contextmenu", dismiss);
-            window.addEventListener("keydown", dismiss);
-          });
+          listenForDismiss(dismiss, e);
         };
 
         const handleReplicaInactiveContextMenu = (e: MouseEvent, wg: AcWorkgroup, replica: AcAgentReplica) => {
@@ -2537,19 +1211,13 @@ const ProjectPanel: Component = () => {
             if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
             closeReplicaCtxMenu();
           };
-          dismissCtx = dismiss;
-          setTimeout(() => {
-            positionReplicaCtxMenu(e.clientX, e.clientY);
-            window.addEventListener("click", dismiss);
-            window.addEventListener("contextmenu", dismiss);
-            window.addEventListener("keydown", dismiss);
-          });
+          listenForDismiss(dismiss, e);
         };
 
         const renderReplicaItem = createReplicaRenderer({
           proj, resolveReplicaAgentLabel, resolveReplicaAgentId, resolveReplicaProfileBadge,
           handleReplicaClick, handleReplicaContextMenu, handleReplicaInactiveContextMenu,
-          restartReplicaSession,
+          restartReplicaSession: actions.restartReplicaSession,
         });
 
         // The project owns the one dismiss listener shared by all its row menus.
@@ -2576,12 +1244,7 @@ const ProjectPanel: Component = () => {
             setMenu(null);
             cleanupCtx();
           };
-          dismissCtx = dismiss;
-          setTimeout(() => {
-            window.addEventListener("click", dismiss);
-            window.addEventListener("contextmenu", dismiss);
-            window.addEventListener("keydown", dismiss);
-          });
+          listenForDismiss(dismiss);
         };
 
         const rowSection = {
@@ -2591,125 +1254,13 @@ const ProjectPanel: Component = () => {
 
         return (
           <div class="project-panel">
-            <div
-              class="project-header"
-              data-ac-testid={`project.header.${projectAutomationId()}`}
-              classList={{
-                "project-header--has-indicator":
-                  fileDifference() !== 0 || proj.workgroups.some(roomHasBlockedMenu),
-              }}
-              title={proj.path}
-              onContextMenu={handleProjectContextMenu}
-            >
-              <button
-                data-ac-testid={`project.header.${projectAutomationId()}.toggle`}
-                type="button" class="project-header-main" title={proj.path}
-                aria-expanded={!isProjectPanelCollapsed(proj.path)}
-                onClick={() => toggleProjectPanelCollapsed(proj.path)}
-              >
-                <span class="ac-discovery-chevron" classList={{ collapsed: isProjectPanelCollapsed(proj.path) }}>
-                  &#x25BE;
-                </span>
-                <span class="project-title">Project: {proj.folderName}</span>
-              </button>
-              {/* The last level that can hide the chip: collapsing the
-                  project panel removes every row and every subgroup header, so
-                  this badge is the one that must survive. Deliberately a SIBLING
-                  of .project-header-main, not a child: inside that <button> it
-                  would join the collapse toggle's hit area and its accessible
-                  name, and a screen reader would read the badge as part of
-                  "toggle this project". Out here it stays a status indicator. */}
-              <Show when={proj.workgroups.some(roomHasBlockedMenu)}>
-                <span
-                  class="ac-wg-header-blocked-menu"
-                  classList={{ "project-header-indicator--last": fileDifference() === 0 }}
-                  data-ac-testid={`project.header.${projectAutomationId()}.blockedMenu`}
-                  title="A session is waiting on an interactive menu"
-                  aria-label="A session is waiting on an interactive menu"
-                >
-                  <BlockedMenuIcon class="ac-wg-header-blocked-menu-icon" />
-                </span>
-              </Show>
-              <Show when={fileDifference() !== 0}>
-                <span
-                  class="project-file-difference project-header-indicator--last"
-                  data-ac-testid={`project.fileDifference.${projectAutomationId()}`}
-                  title={fileDifferenceLabel()}
-                  aria-label={fileDifferenceLabel()}
-                >
-                  {fileDifference() === null ? "—" : String(fileDifference())}
-                </span>
-              </Show>
-            </div>
-
-            {/* Project context menu */}
-            {showCtxMenu() && (
-              <Portal>
-                <div
-                  class="session-context-menu" role="none"
-                  style={{ left: `${ctxMenuPos().x}px`, top: `${ctxMenuPos().y}px` }}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button class="session-context-option"
-                    data-ac-testid={`project.action.newAgent.${projectAutomationId()}.projectMenu`}
-                    onClick={() => { setShowCtxMenu(false); setNewAgentTarget({ projectPath: proj.path }); }}
-                  >
-                    New Agent
-                  </button>
-                  <button class="session-context-option"
-                    data-ac-testid={`project.action.newTeam.${projectAutomationId()}.projectMenu`}
-                    onClick={() => { setShowCtxMenu(false); setNewTeamTarget({ projectPath: proj.path }); }}
-                  >
-                    New Team
-                  </button>
-                  <button class="session-context-option"
-                    data-ac-testid={`project.action.newRoom.${projectAutomationId()}.projectMenu`}
-                    classList={{ "context-option-disabled": !hasTeams() }}
-                    disabled={!hasTeams()}
-                    onClick={() => {
-                      if (!hasTeams()) return;
-                      setShowCtxMenu(false);
-                      setNewWorkgroupTarget({ projectPath: proj.path });
-                    }}
-                  >
-                    New Room
-                  </button>
-                  <button class="session-context-option"
-                    classList={{ "context-option-disabled": !hasLoopTargets() }}
-                    disabled={!hasLoopTargets()}
-                    onClick={() => {
-                      if (!hasLoopTargets()) return;
-                      setShowCtxMenu(false);
-                      setNewLoopTarget({ projectPath: proj.path });
-                    }}
-                    data-ac-testid={`loop.action.new.${projectAutomationId()}.projectMenu`}
-                  >
-                    New Loop
-                  </button>
-                  <div class="context-separator" />
-                  <button class="session-context-option"
-                    onClick={() => void runProjectAction(WindowAPI.openInExplorer)}
-                    data-ac-testid={`project.action.openFolder.${projectAutomationId()}`}
-                  >
-                    Open Project Folder
-                  </button>
-                  <button class="session-context-option"
-                    onClick={() => void runProjectAction(projectStore.archiveProject)}
-                    data-ac-testid={`project.action.archive.${projectAutomationId()}`}
-                  >
-                    Archive Project
-                  </button>
-                  <div class="context-separator" />
-                  <button class="session-context-option context-option-danger"
-                    data-ac-testid={`project.action.remove.${projectAutomationId()}`}
-                    onClick={handleRemoveProject}
-                  >
-                    Remove Project
-                  </button>
-                </div>
-              </Portal>
-            )}
-
+            {renderProjectHeader({
+              closeOtherMenus, setCtxMenuPos, setShowCtxMenu, projectAutomationId,
+              fileDifference, proj, isProjectPanelCollapsed, toggleProjectPanelCollapsed,
+              fileDifferenceLabel, showCtxMenu, ctxMenuPos, setNewAgentTarget, setNewTeamTarget,
+              hasTeams, setNewWorkgroupTarget, hasLoopTargets, setNewLoopTarget,
+              runProjectAction, handleRemoveProject, cleanupCtx, listenForDismiss,
+            })}
             {/* Entity-creation + edit-loop modals moved out of this row to
                 the stable ProjectPanel scope (after the projects <For>) so a
                 background refresh that re-creates the row no longer disposes an
@@ -2752,729 +1303,27 @@ const ProjectPanel: Component = () => {
               setEditingTeamTarget, setDeletingTeam,
             })}
 
-            {/* WG context menu */}
-            {wgCtxMenu() && (
-              <Portal>
-                <div
-                  class="session-context-menu" role="none"
-                  style={{ left: `${wgCtxMenu()!.x}px`, top: `${wgCtxMenu()!.y}px` }}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    data-ac-testid={
-                      `workgroup.action.delete.${automationIdPart(wgCtxMenu()!.wg.path)}`
-                    }
-                    class="session-context-option context-option-danger"
-                    onClick={() => {
-                      cleanupCtx();
-                      const menu = wgCtxMenu();
-                      if (menu) setDeletingWg(menu.wg);
-                      setWgCtxMenu(null);
-                    }}
-                  >
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style={{ "flex-shrink": "0" }} aria-hidden="true">
-                      <polyline points="3 6 5 6 21 6" />
-                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                    </svg>
-                    Delete Room
-                  </button>
-                </div>
-              </Portal>
-            )}
-
-            {/* Loop context menu */}
-            {loopCtxMenu() && (
-              <Portal>
-                <div
-                  class="session-context-menu" role="none"
-                  style={{ left: `${loopCtxMenu()!.x}px`, top: `${loopCtxMenu()!.y}px` }}
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  <button
-                    class="session-context-option"
-                    disabled={loopActionInProgress() === `${loopCtxMenu()!.loop.id}:run`}
-                    onClick={async () => {
-                      const menu = loopCtxMenu();
-                      setLoopCtxMenu(null);
-                      cleanupCtx();
-                      if (!menu) return;
-                      await runLoopAction(menu.loop, "run", async () => {
-                        const details = await LoopAPI.runNow(proj.path, menu.loop.id);
-                        return details.summary;
-                      });
-                    }}
-                    data-ac-testid={`loop.action.runNow.${projectAutomationId()}.${automationIdPart(loopCtxMenu()!.loop.id)}`}
-                  >
-                    Run Now
-                  </button>
-                  <button
-                    class="session-context-option"
-                    onClick={() => {
-                      const menu = loopCtxMenu();
-                      setLoopCtxMenu(null);
-                      cleanupCtx();
-                      if (menu) setEditingLoopTarget({ projectPath: proj.path, loopId: menu.loop.id });
-                    }}
-                    data-ac-testid={`loop.action.edit.${projectAutomationId()}.${automationIdPart(loopCtxMenu()!.loop.id)}`}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    class="session-context-option"
-                    disabled={loopActionInProgress() === `${loopCtxMenu()!.loop.id}:toggle`}
-                    onClick={async () => {
-                      const menu = loopCtxMenu();
-                      setLoopCtxMenu(null);
-                      cleanupCtx();
-                      if (!menu) return;
-                      await runLoopAction(menu.loop, "toggle", async () => {
-                        const details = await LoopAPI.setEnabled(proj.path, menu.loop.id, !menu.loop.enabled);
-                        return details.summary;
-                      });
-                    }}
-                    data-ac-testid={`loop.action.toggle.${projectAutomationId()}.${automationIdPart(loopCtxMenu()!.loop.id)}`}
-                  >
-                    {loopCtxMenu()!.loop.enabled ? "Disable" : "Enable"}
-                  </button>
-                  <div class="context-separator" />
-                  <button
-                    class="session-context-option context-option-danger"
-                    disabled={!!loopActionInProgress()}
-                    onClick={() => {
-                      const menu = loopCtxMenu();
-                      setLoopCtxMenu(null);
-                      cleanupCtx();
-                      if (!menu || loopActionInProgress()) return;
-                      setLoopDeleteError("");
-                      setDeletingLoop(menu.loop);
-                    }}
-                    data-ac-testid={`loop.action.delete.${projectAutomationId()}.${automationIdPart(loopCtxMenu()!.loop.id)}`}
-                  >
-                    Delete Loop
-                  </button>
-                </div>
-              </Portal>
-            )}
-
-            {/* Delete Loop confirmation */}
-            {deletingLoop() && (
-              <Portal>
-                <div class="modal-overlay">
-                  <div
-                    class="agent-modal"
-                    style={{ "max-width": "360px" }}
-                    data-ac-testid={`loop.delete.dialog.${projectAutomationId()}.${automationIdPart(deletingLoop()!.id)}`}
-                  >
-                    <div class="agent-modal-header">
-                      <span class="agent-modal-title">Delete Loop</span>
-                    </div>
-                    <div class="new-agent-form">
-                      <p style={{ margin: "0", "line-height": "1.5", opacity: 0.85 }}>
-                        Delete Loop <strong>{deletingLoop()!.name}</strong>? This will remove the Loop configuration and scheduled delivery state. This action cannot be undone.
-                      </p>
-                      <Show when={loopDeleteError()}>
-                        <div class="new-agent-error">{loopDeleteError()}</div>
-                      </Show>
-                    </div>
-                    <div class="new-agent-footer">
-                      <button
-                        class="new-agent-cancel-btn"
-                        onClick={closeLoopDeleteModal}
-                        disabled={currentLoopDeleteInProgress()}
-                        data-ac-testid={`loop.delete.cancel.${projectAutomationId()}.${automationIdPart(deletingLoop()!.id)}`}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        class="new-agent-create-btn"
-                        style={{ "background": "var(--danger, #c0392b)" }}
-                        disabled={!!loopActionInProgress()}
-                        onClick={() => {
-                          const loop = deletingLoop();
-                          if (!loop || loopActionInProgress()) return;
-                          void deleteLoop(loop);
-                        }}
-                        data-ac-testid={`loop.delete.confirm.${projectAutomationId()}.${automationIdPart(deletingLoop()!.id)}`}
-                      >
-                        {currentLoopDeleteInProgress() ? "Deleting..." : "Delete"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </Portal>
-            )}
-
-            {/* Decorative halo around the exact row that opened the replica
-                menu; keyed by opening so tracking only restyles the same node. */}
-            <Show when={haloOrigin()} keyed>
-              {(_origin) => (
-                <Portal>
-                  <Show when={haloBox()}>
-                    <div
-                      class="replica-menu-halo-clip" aria-hidden="true"
-                      style={{
-                        left: `${haloBox()!.clip.left}px`,
-                        top: `${haloBox()!.clip.top}px`,
-                        width: `${haloBox()!.clip.width}px`,
-                        height: `${haloBox()!.clip.height}px`,
-                      }}
-                    >
-                      <div
-                        class="replica-menu-halo"
-                        style={{
-                          left: `${haloBox()!.row.left}px`,
-                          top: `${haloBox()!.row.top}px`,
-                          width: `${haloBox()!.row.width}px`,
-                          height: `${haloBox()!.row.height}px`,
-                        }}
-                      />
-                    </div>
-                  </Show>
-                </Portal>
-              )}
-            </Show>
-
-            {/* Replica context menu — full menu for green/live AND red/exited
-                (red adds the broom); gray (no session) gets Coding Agent + broom */}
-            {replicaCtxMenu() && (
-              <Portal>
-                <div
-                  class="session-context-menu" role="none"
-                  ref={replicaCtxMenuEl}
-                  style={{ left: `${replicaCtxMenu()!.x}px`, top: `${replicaCtxMenu()!.y}px` }}
-                  onClick={(e) => e.stopPropagation()}
-                  onMouseEnter={cancelReplicaCtxMenuClose}
-                  onMouseLeave={() => {
-                    scheduleRepoFlyoutClose();
-                    // The editor keeps the menu open while the user is
-                    // interacting with it (mirrors the groupErrorPinned guard
-                    // inside scheduleReplicaCtxMenuClose).
-                    if (titleEdit()) {
-                      cancelReplicaCtxMenuClose();
-                      return;
-                    }
-                    scheduleReplicaCtxMenuClose();
-                  }}
-                >
-                  <Show when={activeReplicaMenu()}>
-                    {(menu) => {
-                      const broomDisabled = () => taskCleanDisabled(menu().wg.path);
-                      const broomTitle = () =>
-                        broomDisabled() ? "Nothing to clear" : "Clear task title";
-                      const matrixFolder = () => replicaMatrixFolder(menu().replica);
-                      const repoEntries = () => replicaRepoMenuEntries(menu().wg, menu().replica);
-                      const liveTelegramSession = () => {
-                        const session = activeReplicaMenuSession();
-                        return session && isSessionLive(session) ? session : null;
-                      };
-                      const telegramBridge = () => activeReplicaMenuBridge();
-                      const telegramChoices = () => {
-                        const choices = replicaTelegramBotMenu();
-                        const session = liveTelegramSession();
-                        const currentMenu = activeReplicaMenu();
-                        if (
-                          choices?.epoch !== replicaCtxMenuEpoch ||
-                          choices.sessionId !== menu().sessionId ||
-                          currentMenu?.sessionId !== choices.sessionId ||
-                          !session ||
-                          telegramBridge()
-                        ) {
-                          return null;
-                        }
-                        return choices;
-                      };
-                      return (
-                      <>
-                        <button
-                          data-ac-testid={`replica.${menu().sessionId}.menu.restart`}
-                          class="session-context-option context-option-danger"
-                          onClick={async () => {
-                            await restartReplicaSession(menu().sessionId);
-                          }}
-                        >
-                          <span class="session-context-option-icon" aria-hidden="true">&#x21BA;</span> Restart Session
-                        </button>
-                        <button
-                          class="session-context-option"
-                          data-ac-testid={`replica.${menu().sessionId}.menu.coding-agent`}
-                          data-ac-role="menuitem"
-                          onClick={() => {
-                            const sessionId = menu().sessionId;
-                            const sessionName = menu().sessionName;
-                            closeReplicaCtxMenu();
-                            setReplicaCodingAgentTarget({ sessionId, sessionName });
-                          }}
-                        >
-                          <span class="session-context-option-icon" aria-hidden="true">&#x1F916;</span> Coding Agent
-                        </button>
-                        <button
-                          data-ac-testid={`replica.${menu().sessionId}.menu.openFolder`}
-                          class="session-context-option"
-                          title={menu().replica.path}
-                          onClick={() => void openReplicaFolder(menu().replica.path)}
-                        >
-                          <span class="session-context-option-icon" aria-hidden="true">&#x1F4C2;</span> Open Replica's Folder
-                        </button>
-                        {renderRepoMenuEntries(repoEntries, () => `replica.${menu().sessionId}.menu.repo`)}
-                        <Show when={matrixFolder()}>
-                          {(path) => (
-                            <button
-                              data-ac-testid={`replica.${menu().sessionId}.menu.matrixFolder`}
-                              class="session-context-option"
-                              title={path()}
-                              onClick={() => void openMatrixFolder(path())}
-                            >
-                              <span class="session-context-option-icon" aria-hidden="true"><MatrixFolderIcon /></span> Open Matrix folder
-                            </button>
-                          )}
-                        </Show>
-                        <Show when={activeReplicaMenuSession()}>
-                          {(session) => (
-                            <ReplicaSessionActions session={session()} replica={menu().replica}
-                              close={closeReplicaCtxMenu} closeSession={handleReplicaContextClose}
-                              restart={restartReplicaSessionCore} />
-                          )}
-                        </Show>
-                        <div class="context-separator" />
-                        <button
-                          data-ac-testid={`replica.${menu().sessionId}.menu.detachToggle`}
-                          class="session-context-option"
-                          onClick={() => toggleReplicaDetach(menu().sessionId)}
-                        >
-                          {/* The same icon pair the session row's detach button uses. */}
-                          <span class="session-context-option-icon" aria-hidden="true">
-                            {sessionsStore.isDetached(menu().sessionId) ? (
-                              <ReattachIcon class="session-context-detach-icon" />
-                            ) : (
-                              <DetachIcon class="session-context-detach-icon" />
-                            )}
-                          </span>{" "}
-                          {sessionsStore.isDetached(menu().sessionId) ? "Re-attach session" : "Detach session"}
-                        </button>
-                        <Show when={liveTelegramSession()}>
-                          <button
-                            data-ac-testid={`replica.${menu().sessionId}.menu.telegram`}
-                            class="session-context-option"
-                            onClick={(event) =>
-                              void handleReplicaTelegramAction(event, menu().sessionId)
-                            }
-                          >
-                            <span
-                              class="session-context-option-icon"
-                              aria-hidden="true"
-                              style={telegramBridge() ? { color: telegramBridge()!.color } : { color: "#0088cc" }}
-                            >
-                              <TelegramIcon />
-                            </span>{" "}
-                            {telegramBridge() ? "Detach Telegram" : "Attach Telegram"}
-                          </button>
-                        </Show>
-                        <Show when={telegramChoices()}>
-                          {(choices) => (
-                            <For each={choices().bots}>
-                              {(bot) => renderReplicaTelegramBotChoice(choices, bot)}
-                            </For>
-                          )}
-                        </Show>
-                        {renderAddToGroupItem(menu().wg, menu().replica)}
-                        <div class="context-separator" />
-                        <button
-                          data-ac-testid={`replica.${menu().sessionId}.menu.editTaskTitle`}
-                          class="session-context-option"
-                          title="Edit TASK title"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void startReplicaTitleEdit(menu().wg);
-                          }}
-                        >
-                          <span class="session-context-option-icon session-context-task-icon" aria-hidden="true">&#x270E;</span> Edit TASK title
-                        </button>
-                        <Show when={titleEdit() && titleEdit()!.wgPath === menu().wg.path}>
-                          {renderReplicaTaskTitleEditor({
-                            presentationRole: undefined,
-                            testIdPrefix: () => `replica.${menu().sessionId}.menu`,
-                          })}
-                        </Show>
-                        <Show when={titleError()}>
-                          <div class="session-context-title-error">{titleError()}</div>
-                        </Show>
-                        <button
-                          data-ac-testid={`replica.${menu().sessionId}.menu.clearTaskTitle`}
-                          class="session-context-option"
-                          classList={{ "context-option-disabled": broomDisabled() }}
-                          disabled={broomDisabled()}
-                          title={broomTitle()}
-                          onClick={() => void clearReplicaTaskTitle(menu().wg)}
-                        >
-                          <span class="session-context-option-icon" aria-hidden="true">&#x1F9F9;</span> Clear task title
-                        </button>
-                        {renderCoManagedMenuItem("active", menu)}
-                      </>
-                      );
-                    }}
-                  </Show>
-                  <Show when={inactiveReplicaMenu()}>
-                    {(menu) => {
-                      const broomDisabled = () => taskCleanDisabled(menu().wg.path);
-                      const broomTitle = () =>
-                        broomDisabled() ? "Nothing to clear" : "Clear task title";
-                      const matrixFolder = () => replicaMatrixFolder(menu().replica);
-                      const repoEntries = () => replicaRepoMenuEntries(menu().wg, menu().replica);
-                      const inactiveId = (leaf: string) =>
-                        `replica.inactive.${automationIdPart(menu().replica.path)}.menu.${leaf}`;
-                      return (
-                        <>
-                          <button
-                            class="session-context-option"
-                            data-ac-testid={inactiveId("coding-agent")}
-                            data-ac-role="menuitem"
-                            onClick={() => {
-                              const wg = menu().wg;
-                              const replica = menu().replica;
-                              closeReplicaCtxMenu();
-                              setInactiveCodingAgentTarget({
-                                projectPath: proj.path,
-                                wgPath: wg.path,
-                                replicaPath: replica.path,
-                              });
-                            }}
-                          >
-                            <span class="session-context-option-icon" aria-hidden="true">&#x1F916;</span> Coding Agent
-                          </button>
-                          <button
-                            data-ac-testid={inactiveId("openFolder")}
-                            class="session-context-option"
-                            title={menu().replica.path}
-                            onClick={() => void openReplicaFolder(menu().replica.path)}
-                          >
-                            <span class="session-context-option-icon" aria-hidden="true">&#x1F4C2;</span> Open Replica's Folder
-                          </button>
-                          {renderRepoMenuEntries(repoEntries, () => inactiveId("repo"))}
-                          <Show when={matrixFolder()}>
-                            {(path) => (
-                              <button
-                                data-ac-testid={inactiveId("matrixFolder")}
-                                class="session-context-option"
-                                title={path()}
-                                onClick={() => void openMatrixFolder(path())}
-                              >
-                                <span class="session-context-option-icon" aria-hidden="true"><MatrixFolderIcon /></span> Open Matrix folder
-                              </button>
-                            )}
-                          </Show>
-                          {renderAddToGroupItem(menu().wg, menu().replica)}
-                          <button
-                            data-ac-testid={inactiveId("editTaskTitle")}
-                            class="session-context-option"
-                            title="Edit TASK title"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void startReplicaTitleEdit(menu().wg);
-                            }}
-                          >
-                            <span class="session-context-option-icon session-context-task-icon" aria-hidden="true">&#x270E;</span> Edit TASK title
-                          </button>
-                          <Show when={titleEdit() && titleEdit()!.wgPath === menu().wg.path}>
-                          {renderReplicaTaskTitleEditor({
-                            presentationRole: "presentation",
-                            testIdPrefix: () =>
-                              `replica.inactive.${automationIdPart(menu().replica.path)}.menu`,
-                          })}
-                        </Show>
-                          <Show when={titleError()}>
-                            <div class="session-context-title-error">{titleError()}</div>
-                          </Show>
-                          <button
-                            data-ac-testid={inactiveId("clearTaskTitle")}
-                            class="session-context-option"
-                            classList={{ "context-option-disabled": broomDisabled() }}
-                            disabled={broomDisabled()}
-                            title={broomTitle()}
-                            onClick={() => void clearReplicaTaskTitle(menu().wg)}
-                          >
-                            <span class="session-context-option-icon" aria-hidden="true">&#x1F9F9;</span> Clear task title
-                          </button>
-                          {renderCoManagedMenuItem("inactive", menu)}
-                          <UnleashInitItem projectPath={proj.path} roomPath={menu().wg.path}
-                            replica={menu().replica} close={closeReplicaCtxMenu} />
-                        </>
-                      );
-                    }}
-                  </Show>
-                </div>
-              </Portal>
-            )}
-            {/* Live + inactive Coding Agent pickers moved out of this row
-                to the stable ProjectPanel scope (after the projects <For>) so a
-                background refresh that re-creates the row no longer disposes an
-                open picker. See the hoisted render blocks below. */}
-
-            {/* Delete WG confirmation */}
-            {deletingWg() && (
-              <Portal>
-                <div class="modal-overlay">
-                  <div class="agent-modal" style={{ "max-width": "360px" }}>
-                    <div class="agent-modal-header">
-                      <span class="agent-modal-title">Delete Room</span>
-                    </div>
-                    <div class="new-agent-form">
-                      <p style={{ margin: "0", "line-height": "1.5", opacity: 0.85 }}>
-                        Delete room <strong>{deletingWg()!.name}</strong>? This will remove the room directory and all its contents. This action cannot be undone.
-                      </p>
-                      <Show when={activeReplicas().length > 0}>
-                        <div style={{
-                          "background": "var(--danger, #c0392b)",
-                          "color": "#fff",
-                          "padding": "10px 12px",
-                          "border-radius": "6px",
-                          "margin-top": "10px",
-                          "font-size": "12px",
-                          "line-height": "1.5",
-                        }}>
-                          <strong>Cannot delete:</strong> the following sessions are still active:
-                          <ul style={{ margin: "6px 0 6px 16px", padding: "0" }}>
-                            <For each={activeReplicas()}>
-                              {(replica) => <li>{replica.name}</li>}
-                            </For>
-                          </ul>
-                          Close all active sessions first by hovering over each session and clicking the <strong>✕</strong> button.
-                        </div>
-                      </Show>
-                      <Show when={wgDeleteError()}>
-                        <div class="new-agent-error">{wgDeleteError()}</div>
-                      </Show>
-                      <Show when={wgDirtyRepos()}>
-                        <div style={{ "margin-top": "10px" }}>
-                          <label style={{ "font-size": "12px", opacity: 0.8, display: "block", "margin-bottom": "6px" }}>
-                            To delete anyway, type <strong>{deletingWg()!.name}</strong> below:
-                          </label>
-                          <input
-                            data-ac-testid={
-                              `workgroup.delete.confirmInput`
-                              + `.${automationIdPart(deletingWg()!.path)}`
-                            }
-                            type="text"
-                            class="new-agent-input"
-                            placeholder={deletingWg()!.name}
-                            value={wgConfirmText()}
-                            onInput={(e) => setWgConfirmText(e.currentTarget.value)}
-                            spellcheck={false}
-                            autocomplete="off"
-                          />
-                        </div>
-                      </Show>
-                      <Show when={wgBlockers()}>
-                        {(r) => {
-                          const normalized = () => normalizeBlockerReport(r());
-                          const liveSessions = () => normalized().liveSessions;
-                          const externalProcesses = () => normalized().externalProcesses;
-                          const ignoredExited = () => normalized().ignoredExited;
-                          const rawDeleteError = () => normalized().rawDeleteError;
-                          const rmError = () => normalized().restartManagerError?.message;
-                          return (
-                            <div style={{
-                              "background": "var(--danger, #c0392b)",
-                              "color": "#fff",
-                              "padding": "10px 12px",
-                              "border-radius": "6px",
-                              "margin-top": "10px",
-                              "font-size": "12px",
-                              "line-height": "1.5",
-                            }}>
-                              <strong>Cannot delete:</strong> Windows reported the room is locked.
-                              <Show when={liveSessions().length > 0}>
-                                <div style={{ "margin-top": "6px" }}><strong>Live AC sessions</strong></div>
-                                <ul style={{ margin: "4px 0 6px 16px", padding: "0" }}>
-                                  <For each={liveSessions()}>
-                                    {(s) => <li>{s.agentName} <span style={{ opacity: 0.75 }}>({s.cwd})</span></li>}
-                                  </For>
-                                </ul>
-                              </Show>
-                              <Show when={externalProcesses().length > 0}>
-                                <div style={{ "margin-top": "6px" }}><strong>External processes</strong></div>
-                                <ul style={{ margin: "4px 0 6px 16px", padding: "0" }}>
-                                  <For each={externalProcesses()}>
-                                    {(p) => (
-                                      <li>
-                                        {p.name} (PID {p.pid})
-                                        <Show when={p.cwd}>
-                                          {(cwd) => (
-                                            <div style={{ "font-size": "11px", opacity: 0.85 }}>
-                                              CWD: {cwd()}
-                                            </div>
-                                          )}
-                                        </Show>
-                                        <Show when={p.files.length > 0}>
-                                          <ul style={{ margin: "2px 0 0 16px", padding: "0", "font-size": "11px", opacity: 0.85 }}>
-                                            <For each={p.files}>{(f) => <li>{f}</li>}</For>
-                                          </ul>
-                                        </Show>
-                                      </li>
-                                    )}
-                                  </For>
-                                </ul>
-                              </Show>
-                              <Show when={liveSessions().length === 0 && ignoredExited().length > 0}>
-                                <div style={{ "margin-top": "6px", opacity: 0.9 }}>
-                                  Ignored {ignoredExited().length} exited AC session record{ignoredExited().length === 1 ? "" : "s"}.
-                                  These are not treated as blockers.
-                                </div>
-                              </Show>
-                              <Show when={rmError()}>
-                                {(message) => (
-                                  <div style={{ "margin-top": "6px", opacity: 0.9 }}>
-                                    Restart Manager could not identify blockers: <code>{message()}</code>
-                                  </div>
-                                )}
-                              </Show>
-                              <Show when={!r().diagnosticAvailable && r().platform !== "windows"}>
-                                <div style={{ "margin-top": "6px", opacity: 0.85 }}>
-                                  Diagnostic not available on this platform. Raw delete error: <code>{rawDeleteError()}</code>
-                                </div>
-                              </Show>
-                              <Show when={!r().diagnosticAvailable && r().platform === "windows" && rmError()}>
-                                <div style={{ "margin-top": "6px", opacity: 0.85 }}>
-                                  Blocker identification failed. Raw delete error: <code>{rawDeleteError()}</code>
-                                </div>
-                              </Show>
-                              <Show when={liveSessions().length === 0 && externalProcesses().length === 0}>
-                                <div style={{ "margin-top": "6px", opacity: 0.85 }}>
-                                  No live AC sessions or external blocker processes were identified. Windows still rejected the delete probe.
-                                  Raw delete error: <code>{rawDeleteError()}</code>
-                                </div>
-                              </Show>
-                              <Show
-                                when={liveSessions().length > 0 || externalProcesses().length > 0}
-                                fallback={<div style={{ "margin-top": "8px" }}>Close any app that may be using files in this room, then click <strong>Retry</strong> below.</div>}
-                              >
-                                <div style={{ "margin-top": "8px" }}>
-                                  Close the listed sessions or quit the listed processes, then click <strong>Retry</strong> below.
-                                </div>
-                              </Show>
-                              <div style={{ "margin-top": "10px", display: "flex", "justify-content": "flex-end" }}>
-                                <button
-                                  data-ac-testid={
-                                    `workgroup.delete.retry.${automationIdPart(deletingWg()!.path)}`
-                                  }
-                                  class="new-agent-create-btn"
-                                  style={{ "background": "#fff", "color": "var(--danger, #c0392b)", "min-width": "84px" }}
-                                  disabled={wgRetryInProgress() || wgDeleteInProgress()}
-                                  onClick={retryWgDelete}
-                                >
-                                  {wgRetryInProgress() ? "Retrying…" : "Retry"}
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        }}
-                      </Show>
-                    </div>
-                    <div class="new-agent-footer">
-                      <button
-                        data-ac-testid={
-                          `workgroup.delete.cancel.${automationIdPart(deletingWg()!.path)}`
-                        }
-                        class="new-agent-cancel-btn" onClick={closeWgDeleteModal}>
-                        Cancel
-                      </button>
-                      <button
-                        data-ac-testid={
-                          `workgroup.delete.confirm.${automationIdPart(deletingWg()!.path)}`
-                        }
-                        class="new-agent-create-btn"
-                        style={{ "background": "var(--danger, #c0392b)" }}
-                        disabled={
-                          wgDeleteInProgress()
-                          || activeReplicas().length > 0
-                          || (wgDirtyRepos() && wgConfirmText() !== deletingWg()!.name)
-                          || wgBlockers() !== null
-                        }
-                        onClick={async () => {
-                          if (wgDeleteInProgress()) return;
-                          if (activeReplicas().length > 0) return;
-                          setWgDeleteInProgress(true);
-                          const myGen = ++retryGen;
-                          const wg = deletingWg()!;
-                          const forceDelete = wgDirtyRepos();
-                          setWgLastForceUsed(forceDelete);
-                          try {
-                            await EntityAPI.deleteWorkgroup(proj.path, wg.name, forceDelete);
-                            if (myGen !== retryGen) return;
-                            await projectStore.reloadProject(proj.path);
-                            if (myGen !== retryGen) return;
-                          } catch (e: unknown) {
-                            applyWgDeleteFailure(e, forceDelete, myGen);
-                            return;
-                          }
-                          closeWgDeleteModal();
-                        }}
-                      >
-                        {wgDeleteInProgress() ? "Deleting..." : "Delete"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </Portal>
-            )}
-
-            {/* Delete team confirmation */}
-            {deletingTeam() && (
-              <Portal>
-                <div class="modal-overlay">
-                  <div class="agent-modal" style={{ "max-width": "360px" }}>
-                    <div class="agent-modal-header">
-                      <span class="agent-modal-title">Delete Team</span>
-                    </div>
-                    <div class="new-agent-form">
-                      <p style={{ margin: "0", "line-height": "1.5", opacity: 0.85 }}>
-                        Delete team <strong>{deletingTeam()!.name}</strong>? This will remove the team configuration and all associated rooms. This action cannot be undone.
-                      </p>
-                      <Show when={deleteError()}>
-                        <div class="new-agent-error">{deleteError()}</div>
-                      </Show>
-                    </div>
-                    <div class="new-agent-footer">
-                      <button
-                        data-ac-testid={
-                          `team.delete.cancel.${projectAutomationId()}`
-                          + `.${automationIdPart(deletingTeam()!.name)}`
-                        }
-                        class="new-agent-cancel-btn"
-                        onClick={closeTeamDeleteModal}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        data-ac-testid={
-                          `team.delete.confirm.${projectAutomationId()}`
-                          + `.${automationIdPart(deletingTeam()!.name)}`
-                        }
-                        class="new-agent-create-btn"
-                        style={{ "background": "var(--danger, #c0392b)" }}
-                        disabled={deleteInProgress()}
-                        onClick={async () => {
-                          if (deleteInProgress()) return;
-                          setDeleteInProgress(true);
-                          const team = deletingTeam()!;
-                          try {
-                            await EntityAPI.deleteTeam(proj.path, team.name);
-                            await projectStore.reloadProject(proj.path);
-                          } catch (e: unknown) {
-                            console.error("delete_team failed:", e);
-                            setDeleteError(typeof e === "string" ? e : (e as Error | null | undefined)?.message ?? "Failed to delete team");
-                            setDeleteInProgress(false);
-                            return;
-                          }
-                          closeTeamDeleteModal();
-                        }}
-                      >
-                        {deleteInProgress() ? "Deleting..." : "Delete"}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </Portal>
-            )}
+            {renderRoomDialogs({
+              wgCtxMenu, setDeletingWg, setWgCtxMenu, loopCtxMenu, loopActionInProgress,
+              setLoopCtxMenu, runLoopAction, proj, projectAutomationId, setEditingLoopTarget,
+              setLoopDeleteError, setDeletingLoop, deletingLoop, loopDeleteError,
+              closeLoopDeleteModal, currentLoopDeleteInProgress, deleteLoop, cleanupCtx,
+            })}
+            {renderReplicaMenu({
+              setReplicaCodingAgentTarget, openReplicaFolder, openMatrixFolder,
+              restartReplicaSessionCore, setInactiveCodingAgentTarget, proj,
+              renderAddToGroupItem, renderRepoMenuEntries, position: replicaPosition,
+              actions, title,
+            })}
+            {renderTeamDialogs({
+              deletingWg, activeReplicas, wgDeleteError, wgDirtyRepos, wgConfirmText,
+              setWgConfirmText, wgBlockers, wgRetryInProgress, wgDeleteInProgress,
+              retryWgDelete, closeWgDeleteModal, setWgDeleteInProgress, nextRetryGen,
+              retryGen: () => retryGen,
+              setWgLastForceUsed, proj, applyWgDeleteFailure, deletingTeam, deleteError,
+              projectAutomationId, closeTeamDeleteModal, deleteInProgress, setDeleteInProgress,
+              setDeleteError,
+            })}
           </div>
         );
       }}
