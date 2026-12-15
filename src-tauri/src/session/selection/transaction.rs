@@ -1,13 +1,15 @@
 //! Selection transaction: the handle commands use to run one coordinated
 //! session selection change. It does not own session data.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::Ordering;
-
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 use uuid::Uuid;
 
 use crate::config::sessions_persistence::persist_current_state_result;
+use crate::pty::manager::PtyManager;
 use crate::session::manager::{
     CommitDecision, CommitResult, LifecycleMutations, ManagerAggregateSnapshot,
     PendingCreateBinding, SessionManager,
@@ -16,16 +18,166 @@ use crate::session::session::SessionInfo;
 
 use super::admission::CoordinatorPhase;
 use super::authority::CommitCapability;
+use super::envelope::{CoordinatorInner, DestroyOutcome, DestroyRequest, SelectionCoordinator};
 use super::payload::{
     DormantRuntimeWitness, LiveRuntimeWitness, RuntimeSelectionSnapshot, SelectionCause,
-    SelectionCoordinatorError, SelectionSource,
+    SelectionCoordinatorError, SelectionSource, TrustedResourceIntent,
 };
 use super::replacement::{
     EntryCreateBinding, EntryCreateStage, EntryReaderDemandReceipt, LifecycleEffectGuard,
     LifecycleEffectSlot, OwnedEffectState, OwnedLifecycleEntry, OwnedReplacementDescriptor,
     ReplacementOwner, ReplacementStage,
 };
-use super::{CoordinatorInner, LifecycleExecutor, SelectionContext, SelectionHost};
+use super::replacement::{LifecycleLease, RestartJobRequest, RootJobRequest};
+use super::task;
+#[cfg(test)]
+use super::{OpaqueFixtureInput, OpaqueFixtureOutput};
+
+/// Selection's lifecycle operations; transport remains on `SelectionTransaction`
+/// until later phases.
+pub(crate) trait LifecycleExecutor<T>: Send + Sync {
+    fn prepare<'a>(
+        &'a self,
+        transaction: &'a T,
+        operation: Uuid,
+        source: Option<Uuid>,
+        root: bool,
+        directory: Option<&'a str>,
+    ) -> LifecycleFuture<'a, Result<LifecycleAdmission, String>>;
+    fn validate<'a>(
+        &'a self,
+        transaction: &'a T,
+        lease: &'a mut LifecycleLease,
+    ) -> LifecycleFuture<'a, bool>;
+    fn has_claim(&self, lease: &LifecycleLease) -> bool;
+    fn release(&self, lease: LifecycleLease) -> bool;
+    fn ensure_root_directory(&self, effect: LifecycleEffectGuard) -> Result<String, String>;
+    fn destroy<'a>(
+        &'a self,
+        transaction: &'a T,
+        request: DestroyRequest,
+    ) -> LifecycleFuture<'a, Result<DestroyOutcome, String>>;
+    fn restart<'a>(
+        &'a self,
+        transaction: &'a T,
+        request: RestartJobRequest,
+        lease: &'a LifecycleLease,
+    ) -> LifecycleFuture<'a, LifecycleEntryOutcome>;
+    fn root<'a>(
+        &'a self,
+        transaction: &'a T,
+        request: RootJobRequest,
+        lease: &'a LifecycleLease,
+    ) -> LifecycleFuture<'a, LifecycleEntryOutcome>;
+    fn conditional_close<'a>(
+        &'a self,
+        transaction: &'a T,
+        ticket: crate::pty::manager::ResponseCloseTicket,
+    ) -> LifecycleFuture<'a, Result<(), String>>;
+    fn reconcile<'a>(&'a self, transaction: &'a T) -> LifecycleFuture<'a, ()>;
+    fn complete_retirement<'a>(&'a self, transaction: &'a T, id: Uuid) -> LifecycleFuture<'a, ()>;
+    #[cfg(test)]
+    fn execute_fixture<'a>(
+        &'a self,
+        transaction: &'a T,
+        input: OpaqueFixtureInput,
+    ) -> LifecycleFuture<'a, OpaqueFixtureOutput>;
+}
+
+/// Synchronous publication; selection retains event names and serialization policy.
+pub(crate) trait SelectionEvents {
+    fn selection_event(&self, event: &'static str, value: serde_json::Value);
+}
+
+pub(crate) trait SelectionContext: Sized + 'static {
+    type Host: SelectionHost<Self>;
+}
+
+pub(crate) trait SelectionResourceEffects<C: SelectionContext> {
+    fn resource_kill<'a>(
+        &'a self,
+        transaction: &'a SelectionTransaction<C>,
+        id: Uuid,
+        intent: TrustedResourceIntent,
+    ) -> LifecycleFuture<'a, Result<crate::resource_monitor::ResourceKillResult, String>>;
+}
+
+pub(crate) trait SelectionWindowEffects<C: SelectionContext> {
+    fn detach<'a>(
+        &'a self,
+        transaction: &'a SelectionTransaction<C>,
+        id: Uuid,
+        geometry: Option<crate::config::settings::WindowGeometry>,
+        suppress_selection: bool,
+    ) -> LifecycleFuture<'a, Result<String, String>>;
+    fn attach<'a>(
+        &'a self,
+        transaction: &'a SelectionTransaction<C>,
+        id: Uuid,
+    ) -> LifecycleFuture<'a, Result<(), String>>;
+}
+
+pub(crate) trait SelectionHost<C: SelectionContext>:
+    Clone
+    + Send
+    + Sync
+    + 'static
+    + SelectionEvents
+    + crate::session::warnings::SessionWarningEvents
+    + SelectionResourceEffects<C>
+    + SelectionWindowEffects<C>
+{
+    fn sessions_required(&self) -> &Arc<tokio::sync::RwLock<SessionManager>>;
+    fn pty_required(&self) -> &Arc<Mutex<PtyManager>>;
+    fn pty_optional(&self) -> Option<&Arc<Mutex<PtyManager>>>;
+    fn detached_required(&self) -> &crate::app_state::DetachedSessionsState;
+    fn settings_required(&self) -> &crate::config::settings::SettingsState;
+    fn response_close_required(&self) -> &crate::pty::manager::ResponseCloseState;
+    fn response_close_optional(&self) -> Option<&crate::pty::manager::ResponseCloseState>;
+    fn coordinator_optional(&self) -> Option<&SelectionCoordinator>;
+    fn tasks(&self) -> &dyn task::SelectionTasks;
+    fn focus_window(&self, label: &str) -> Option<Result<(), String>>;
+    fn destroy_window(&self, label: &str) -> Option<Result<(), String>>;
+}
+
+pub(crate) type LifecycleFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+pub(crate) enum LifecycleAdmission {
+    Ready(LifecycleLease),
+    Waiting,
+    NeedsRootDirectory,
+}
+
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Preserve lifecycle result and Interrupted dispatch ownership without new allocation"
+)]
+pub(crate) enum LifecycleEntryOutcome {
+    Returned(Result<SessionInfo, String>),
+    Interrupted,
+}
+
+impl OwnedLifecycleEntry {
+    pub(super) async fn release_lease<T>(&mut self, executor: &dyn LifecycleExecutor<T>) {
+        let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
+        let current = self.owner.state.lock().is_ok_and(|state| {
+            state.executor_nonce == self.executor_nonce && state.stage == ReplacementStage::Returned
+        });
+        let authority = self.authority.take();
+        drop(permit);
+        let released = authority.is_some_and(|authority| executor.release(authority));
+        let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
+        if let Ok(mut state) = self.owner.state.lock() {
+            if current
+                && state.executor_nonce == self.executor_nonce
+                && state.stage == ReplacementStage::Returned
+            {
+                state.sidecar_released = released;
+            }
+        }
+        drop(permit);
+    }
+}
 
 pub(crate) struct SelectionTransaction<C: SelectionContext> {
     host: C::Host,

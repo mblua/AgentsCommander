@@ -373,14 +373,13 @@ fn prepare_boot(
         log::info!("[app-outbox] Cleaned stale instance directories");
     }
 
-    // Phase 1 - seed the externalized coding-agent catalog and the
-    // dest-keyed default config-folder masters once per registered project
-    // (whole-file seed-once + create-if-absent, fail-soft; never aborts boot).
-    // Must run before the frontend can call `get_coding_agent_catalog`. The
-    // read-only CLI loader avoids a boot-time settings write (no root_token
-    // auto-gen); the Tauri setup's own `load_settings()` performs the standard
-    // migrations. The per-project steady-state pre-check keeps the common
-    // already-seeded case lock-free.
+    // Phase 1 - seed the externalized coding-agent catalog, the dest-keyed default
+    // config-folder masters and (#5914) the default project skills once per registered
+    // project (seed-once + create-if-absent, fail-soft; never aborts boot). Must run before
+    // the frontend can call `get_coding_agent_catalog`. The read-only CLI loader avoids a
+    // boot-time settings write (no root_token auto-gen); the Tauri setup's own
+    // `load_settings()` performs the standard migrations. The per-project steady-state
+    // pre-check keeps the common already-seeded catalog case lock-free.
     let settings = config::settings::load_settings_for_cli();
     let registered_roots = config::coding_agents_catalog::registered_project_roots(&settings);
     if registered_roots.is_empty() {
@@ -395,6 +394,7 @@ fn prepare_boot(
     for root in registered_roots {
         config::coding_agents_catalog::ensure_seeded_for_project(&root);
     }
+    config::coding_agents_catalog::backfill_default_project_skills(&settings);
 
     let instance_id = uuid::Uuid::new_v4().to_string();
     // Open the activity run here, before the rest of boot: a panic in the

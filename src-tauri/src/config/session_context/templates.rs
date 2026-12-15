@@ -12,11 +12,16 @@ use std::sync::atomic::Ordering;
 pub fn create_default_context_templates(ac_root: &Path) -> Result<(), String> {
     let mut on_publication =
         |_: &'static str, _: crate::config::seeded_context_templates::ContextPublication| {};
-    create_default_context_templates_with_publications(ac_root, &mut on_publication)
+    create_default_context_templates_with_publications(
+        ac_root,
+        Some(&crate::config::settings::ProjectSkillSeeding::default()),
+        &mut on_publication,
+    )
 }
 
 pub(crate) fn create_default_context_templates_with_publications(
     ac_root: &Path,
+    seeding: Option<&crate::config::settings::ProjectSkillSeeding>,
     on_publication: &mut dyn FnMut(
         &'static str,
         crate::config::seeded_context_templates::ContextPublication,
@@ -24,8 +29,25 @@ pub(crate) fn create_default_context_templates_with_publications(
 ) -> Result<(), String> {
     crate::config::seeded_context_templates::ensure_project_context_templates_with_publications(
         ac_root,
+        seeding,
         on_publication,
     )
+}
+
+/// #5914 Create/register: templates plus default project skills, with the user's per-skill switch
+/// read under the settings read guard. Callers hold the project seed-manifest gate (lock order:
+/// gate, then settings). `seeding` borrows the guard, so the guard lives until the skills are done.
+pub(crate) fn create_default_context_templates_under_settings(
+    settings: &crate::config::settings::SettingsState,
+    ac_root: &Path,
+    on_publication: &mut dyn FnMut(
+        &'static str,
+        crate::config::seeded_context_templates::ContextPublication,
+    ),
+) -> Result<(), String> {
+    let current = settings.blocking_read();
+    let seeding = current.project_skill_seeding.saved();
+    create_default_context_templates_with_publications(ac_root, seeding, on_publication)
 }
 
 pub(crate) fn write_template_if_missing(

@@ -219,3 +219,38 @@ fn a_zero_percent_row_reports_zero_not_null() {
     // erase a genuine low reading, so the engine reports what it reads.
     assert_eq!(extract_with(CLAUDE, &["  Context ░░░░░░░░░░ 0%"]), Some(0));
 }
+
+#[test]
+fn claude_status_rows_preserve_legacy_readings_and_distinguish_missing_from_zero() {
+    let pattern = compile(crate::pty::context_scrape::pattern::CLAUDE_CONTEXT_REGEX).unwrap();
+    for (screen, expected) in [
+        (
+            "Opus 5.5 · high | ctx 12% | 5h -- | 7d 90% ↻Mon 12:00",
+            Some(12),
+        ),
+        ("[Opus · high] ctx 7% | 7d 9%", Some(7)),
+        ("  Context ███░ 40%", Some(40)),
+        ("foo | ctx 99% [Opus · high] ctx 7% | 7d 9%", Some(7)),
+        ("foo [x] ctx -- [Opus · high] ctx 7%", Some(7)),
+        ("foo | ctx -- [Opus · high] ctx 7%", Some(7)),
+        ("demo ctx 99% (main) [Opus · high] ctx 7%", Some(7)),
+        ("[Opus] ctx --", None),
+        (
+            "❯ explica ctx 99%\nOpus 5.5 · high | ctx 1% | 5h --",
+            Some(1),
+        ),
+        ("❯ explica ctx 99%", None),
+        ("Opus | ctx 0% | 5h --", Some(0)),
+        ("[Opus] ctx 30% | 7d 9%", Some(30)),
+        (
+            "[Opus] ctx 30% | 7d 9%\nOpus | ctx -- | 5h -- | 7d 9%",
+            None,
+        ),
+        ("Opus |actx 5%", None),
+        ("Opus | ctx 5", None),
+        ("Opus | ctx 101%", None),
+    ] {
+        let rows: Vec<_> = screen.lines().map(str::to_owned).collect();
+        assert_eq!(extract(&pattern, &rows), expected, "{screen}");
+    }
+}

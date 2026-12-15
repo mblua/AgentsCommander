@@ -54,26 +54,7 @@ pub(crate) fn sender_name_for_session_cwd(working_directory: &str) -> String {
     sender_name_for_session_cwd_with_root_flag(working_directory, is_root_agent)
 }
 
-/// Session working dirs minus those under an archived project.
-///
-/// Subtractive on purpose: root-agent and ad-hoc CWD sessions outside every
-/// project path must still be scanned.
-pub(crate) fn retain_unarchived_session_dirs(
-    dirs: Vec<(Uuid, String)>,
-    normalized_archived_roots: &[String],
-) -> Vec<(Uuid, String)> {
-    if normalized_archived_roots.is_empty() {
-        return dirs;
-    }
-    dirs.into_iter()
-        .filter(|(_, dir)| {
-            !crate::config::sessions_persistence::is_under_normalized_archived_roots(
-                dir,
-                normalized_archived_roots,
-            )
-        })
-        .collect()
-}
+pub(crate) use crate::config::sessions_persistence::retain_unarchived_session_dirs;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WakeDeliveryOrigin {

@@ -10,7 +10,7 @@ The reading comes from the agent, not from AC. Each coding agent in your catalog
 
 Two consequences follow from that:
 
-- **No pattern, no reading.** An absent or blank `contextRegex` disables the reading for that agent. The value is used byte-for-byte and is never trimmed, so a pattern with a stray space is a different pattern.
+- **No pattern, no reading.** An absent or blank `contextRegex` disables the reading for that agent. The value is used byte-for-byte and is never trimmed, so a pattern with a stray space is a different pattern. Exception: a Claude agent whose saved value is exactly the pre-#5932 suggested pattern is read with the current one. The saved text is unchanged. Any edit is used as written.
 - **The reading is best-effort.** It is whatever the agent printed and the pattern matched. Treat it as an indicator, not as an accounting of the context window.
 
 The reading is per session, because the pattern belongs to the coding agent that session is running.
@@ -26,10 +26,14 @@ Set up each coding agent as below. These steps were checked with Claude Code 2.1
 Install the [Claude Code status line](../integrations/claude_statusline/README.md). It adds a row such as:
 
 ```text
-project (main) [Claude · high] ctx 10% | 5h 3% | 7d 28%
+Opus 5.5 · high | ctx 12% | 5h -- | 7d 90% ↻Mon 12:00
 ```
 
-The suggested pattern for a `claude` command, `CLAUDE_CONTEXT_REGEX` in `src/shared/profile-utils.ts`, matches the `[...] ctx 10%` part of that row.
+The suggested Claude pattern (`CLAUDE_CONTEXT_REGEX` in `src/shared/profile-utils.ts`) reads `| ctx 12%`, older bracketed rows and the context bar. A newer `| ctx --` marks context unavailable even when an older percentage is visible.
+
+```text
+(?:^ {2}Context [░█]+|^.*?\[[^\]]+\] ctx|\| ctx) (\d{1,3})%|\| ctx --
+```
 
 ### Codex
 
@@ -135,7 +139,7 @@ See [Settings reference](../reference/settings.md#coding-agents) for the field i
 
 **"The session row shows no badge."** The coding agent that session runs has no `contextRegex`, or it is blank. Set the pattern on the agent, not on the session.
 
-**"The badge is stuck on `CTX N/A`."** The pattern is configured but has matched nothing yet. Check that the agent actually prints a context percentage (see [Make the coding agent show its context usage](#make-the-coding-agent-show-its-context-usage)), and that the pattern matches its exact output; the value is used byte-for-byte, so a trailing space in the pattern is a real difference.
+**"The badge is stuck on `CTX N/A`."** The pattern is configured but has matched nothing yet. Check that the agent actually prints a context percentage (see [Make the coding agent show its context usage](#make-the-coding-agent-show-its-context-usage)), and that the pattern matches its exact output; the value is used byte-for-byte, so a trailing space in the pattern is a real difference. Exception: a Claude agent whose saved value is exactly the pre-#5932 suggested pattern is read with the current one. The saved text is unchanged. Any edit is used as written.
 
 **"A member is clearly over the threshold and no alert arrived."** Most often the alert already fired for that crossing and the threshold is latched. It re-arms when the reading drops back below. If the reading has never been under it, check the log: **a reading above 100 percent is rejected outright, with an error line and no alert**, so an agent printing a nonsense percentage produces silence rather than a warning.
 

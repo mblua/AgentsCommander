@@ -77,6 +77,10 @@
   "onboardingDismissed": false,
   "projectPath": null,
   "projectPaths": [],
+  "projectSkillSeeding": {
+    "questionBoard": true,
+    "selfHandoff": true
+  },
   "railCollapsedProjects": [],
   "railFavoritesCollapsed": false,
   "raiseTerminalOnClick": true,

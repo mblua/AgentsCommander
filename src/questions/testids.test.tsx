@@ -12,6 +12,10 @@ const api = vi.hoisted(() => ({
 
 vi.mock("../shared/question-board", () => ({ QuestionBoardAPI: api }));
 vi.mock("../shared/ipc", () => ({
+  SettingsAPI: {
+    get: vi.fn(async () => ({ mainZoom: 1 })),
+    update: vi.fn(async () => undefined),
+  },
   onTransportConnectionState: vi.fn(async () => () => undefined),
 }));
 
@@ -113,7 +117,6 @@ describe("Questions automation targets", () => {
     click("card.7.header");
     click("card.9.header");
     for (const id of [7, 9]) {
-      click(`card.${id}.level1`);
       click(`card.${id}.level2`);
     }
     click("card.7.actions");
@@ -123,9 +126,10 @@ describe("Questions automation targets", () => {
     expect(root.querySelector('[data-ac-testid="questions.card.7.menu"]')).toBeNull();
 
     const suffixes = [
-      "", ".header", ".actions", ".menu", ".menu.state", ".level1", ".level1.text",
+      "", ".header", ".actions", ".menu", ".menu.state", ".level1.text",
       ".level2", ".level2.text", ".option.0", ".option.1", ".answer", ".send",
     ];
+    expect(seen.size).toBe(31);
     expect(seen).toEqual(new Set([
       "questions.root", "questions.search", "questions.filter.project",
       "questions.filter.room", "questions.filter.state", "questions.list",
@@ -158,7 +162,7 @@ describe("Questions automation targets", () => {
     }
   });
 
-  it("updates the send label with the draft and toggles the first explanation", async () => {
+  it("updates Send with the draft and toggles detail below the static explanation", async () => {
     await mount();
     target("card.7.header").click();
     const send = target("card.7.send");
@@ -166,14 +170,40 @@ describe("Questions automation targets", () => {
     expect(send.dataset.acState).toBe("disabled");
     const answer = target("card.7.answer");
     expect(answer).toBeInstanceOf(HTMLTextAreaElement);
+    expect(answer.getAttribute("aria-describedby")).toBe("qb-hint-7");
+    expect(root.querySelector("#qb-hint-7")?.textContent).toContain("Enter to send");
     input(answer, "My answer");
     expect(send.hasAttribute("data-ac-state")).toBe(false);
-    const level = target("card.7.level1");
+    expect(target("card.7.level1.text").textContent).toBe("Level one 7");
+    expect(root.querySelector('[data-ac-testid="questions.card.7.level1"]')).toBeNull();
+    const detail = () => root.querySelector('[data-ac-testid="questions.card.7.level2.text"]');
+    expect(detail()).toBeNull();
+    const level = target("card.7.level2");
     expect(level).toBeInstanceOf(HTMLLabelElement);
     level.click();
+    expect(target("card.7.level2.text").textContent).toBe("Level two 7");
     expect(target("card.7.level1.text").textContent).toBe("Level one 7");
     level.click();
+    expect(detail()).toBeNull();
+    expect(target("card.7.level1.text").textContent).toBe("Level one 7");
+    target("card.7.header").click();
     expect(root.querySelector('[data-ac-testid="questions.card.7.level1.text"]')).toBeNull();
+    expect(detail()).toBeNull();
+  });
+
+  it("keeps one target per card while its project is folded and reopened", async () => {
+    await mount();
+    root.querySelector<HTMLInputElement>(".qb-group input")!.click();
+    const project = root.querySelector<HTMLButtonElement>(".qb-project")!;
+    const cards = [target("card.9"), target("card.7")];
+    expect(cardOrder()).toEqual([9, 7]);
+    for (const hidden of [true, false]) {
+      project.click();
+      expect(cardOrder()).toEqual([9, 7]);
+      expect(target("card.9")).toBe(cards[0]);
+      expect(target("card.7")).toBe(cards[1]);
+      for (const card of cards) expect(card.hidden).toBe(hidden);
+    }
   });
 
   it("keeps the same card node when a refresh moves it and removes stale ids", async () => {
@@ -223,6 +253,12 @@ describe("Questions automation targets", () => {
   it("marks the empty board when search has no matches", async () => {
     await mount();
     input(target("search"), "unmatched search");
-    expect(target("empty").textContent).toContain("No questions match");
+    const empty = target("empty");
+    expect(empty.textContent).toContain("No questions match");
+    const clear = empty.querySelector("button")!;
+    expect(clear.textContent).toBe("Clear filters");
+    clear.click();
+    expect(cardOrder()).toEqual([9, 7]);
+    expect(root.querySelector('[data-ac-testid="questions.empty"]')).toBeNull();
   });
 });

@@ -1,8 +1,12 @@
 // Question board page (#5886): data, filters bar, list and live updates.
-import { For, Show, createMemo, createSignal, onCleanup, onMount, type Component } from "solid-js";
+import { For, Show, batch, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import type { Component } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { QuestionBoardAPI, type QuestionView } from "../shared/question-board";
 import { onTransportConnectionState } from "../shared/ipc";
+import {
+  getZoomState, initZoom, onZoomChange, setUiZoom, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP,
+} from "../shared/zoom";
 import type { UnlistenFn } from "../shared/transport";
 import {
   DEFAULT_FILTERS,
@@ -31,6 +35,41 @@ const QuestionsApp: Component = () => {
   const byId = createMemo(() => new Map(data.list.map((q) => [q.id, q])));
   const projects = createMemo(() => distinct(data.list.map((q) => q.project)));
   const rooms = createMemo(() => distinct(data.list.map((q) => q.room)));
+  const [grouped, setGrouped] = createSignal(false);
+  const [collapsed, setCollapsed] = createSignal(new Set<string>());
+  const groups = createMemo(() => {
+    const map = new Map<string, number[]>();
+    if (!grouped()) return map;
+    for (const id of order()) {
+      const q = byId().get(id);
+      if (!q) continue;
+      const ids = map.get(q.project);
+      if (ids) ids.push(id);
+      else map.set(q.project, [id]);
+    }
+    return map;
+  });
+  const rows = createMemo(() => {
+    if (!grouped()) return order();
+    const keys: (string | number)[] = [];
+    for (const [name, ids] of groups()) {
+      keys.push(name);
+      for (const id of ids) keys.push(id);
+    }
+    return keys;
+  });
+  const setExpanded = (name: string, expanded: boolean) => {
+    const next = new Set(collapsed());
+    if (expanded) next.delete(name);
+    else next.add(name);
+    setCollapsed(next);
+  };
+
+  const [zoom, setZoom] = createSignal(getZoomState().zoom);
+  const [zoomReady, setZoomReady] = createSignal(false);
+  const changeZoom = (value: number) => {
+    void setUiZoom(value).catch((error) => console.error("Failed to change zoom:", error));
+  };
   const pendingSends = new Set<number>();
   let page!: HTMLDivElement;
   let bar!: HTMLDivElement;
@@ -49,24 +88,38 @@ const QuestionsApp: Component = () => {
 
   /** First card whose bottom is below the bar's bottom, with its current top. */
   const readAnchor = (): { el: Element; top: number } | null => {
-    const barBottom = bar.getBoundingClientRect().bottom;
-    for (const el of list.querySelectorAll("[data-question-id]")) {
+    const barBottom = Math.max(0, bar.getBoundingClientRect().bottom);
+    for (const el of list.querySelectorAll("[data-question-id]:not([hidden])")) {
       const rect = el.getBoundingClientRect();
       if (rect.bottom > barBottom) return { el, top: rect.top };
     }
     return null;
   };
 
-  const apply = (next: QuestionView[]) => {
+  // Moving keyed rows can blur a textarea even when Solid retains its DOM node.
+  const preservePosition = (update: () => void) => {
     const anchor = loaded() ? readAnchor() : null;
-    setData("list", reconcile(next, { key: "id" }));
-    setOrder(loaded() ? mergeOrder(order(), next, filters()) : sortedIds(next, filters()));
-    setLoaded(true);
-    if (anchor?.el.isConnected) {
+    const active = document.activeElement;
+    const field = active instanceof HTMLTextAreaElement && list.contains(active) ? active : null;
+    const start = field?.selectionStart;
+    const end = field?.selectionEnd;
+    const direction = field?.selectionDirection;
+    batch(update);
+    if (field?.isConnected && !field.closest("[hidden]") && start != null && end != null) {
+      if (document.activeElement !== field) field.focus({ preventScroll: true });
+      field.setSelectionRange(start, end, direction);
+    }
+    if (anchor?.el.isConnected && !anchor.el.hasAttribute("hidden")) {
       const delta = anchor.el.getBoundingClientRect().top - anchor.top;
       if (delta !== 0) window.scrollBy(0, delta);
     }
   };
+
+  const apply = (next: QuestionView[]) => preservePosition(() => {
+    setData("list", reconcile(next, { key: "id" }));
+    setOrder(loaded() ? mergeOrder(order(), next, filters()) : sortedIds(next, filters()));
+    setLoaded(true);
+  });
 
   // At most one list() in flight, plus one follow-up when a trigger arrived meanwhile.
   let inFlight = false;
@@ -119,7 +172,11 @@ const QuestionsApp: Component = () => {
       patch(id, { picks: [], draft: "", open: false, formOpen: false, error: null });
       resort();
       const next = nextWaiting(order(), byId(), id);
-      if (next === undefined) return;
+      if (next === undefined || disposed) return;
+      const project = byId().get(next)?.project;
+      if (grouped() && project !== undefined && collapsed().has(project)) {
+        setExpanded(project, true);
+      }
       patch(next, { open: true, formOpen: true });
       const card = list.querySelector(`[data-question-id="${next}"]`);
       card?.scrollIntoView({ block: "nearest" });
@@ -152,6 +209,21 @@ const QuestionsApp: Component = () => {
 
   onMount(() => {
     document.documentElement.dataset.window = "questions";
+    const unsubscribeZoom = onZoomChange((state) => setZoom(state.zoom));
+    let stopZoom: (() => void) | undefined;
+    // The shared shortcut handler deliberately skips Shift, needed for + on many layouts.
+    const shiftedPlus = (e: KeyboardEvent) => {
+      if (e.key !== "+" || !e.shiftKey || !(e.ctrlKey || e.metaKey) ||
+          e.altKey || e.isComposing || e.defaultPrevented) return;
+      e.preventDefault();
+      changeZoom(getZoomState().zoom + ZOOM_STEP);
+    };
+    void initZoom("main").then((stop) => {
+      if (disposed) return stop();
+      stopZoom = stop;
+      document.addEventListener("keydown", shiftedPlus);
+      setZoomReady(true);
+    }).catch((error) => console.error("Failed to initialize zoom:", error));
     const unlistens: Promise<UnlistenFn>[] = [
       QuestionBoardAPI.onChanged(() => void refresh()),
       onTransportConnectionState((s) => {
@@ -231,6 +303,9 @@ const QuestionsApp: Component = () => {
     void refresh();
     onCleanup(() => {
       disposed = true;
+      unsubscribeZoom();
+      document.removeEventListener("keydown", shiftedPlus);
+      stopZoom?.();
       document.removeEventListener("pointerdown", pointerDown, true);
       document.removeEventListener("pointermove", pointerMove, true);
       document.removeEventListener("pointercancel", pointerCancel, true);
@@ -280,6 +355,35 @@ const QuestionsApp: Component = () => {
           <option value="closed">Closed</option>
           <option value="all">All</option>
         </select>
+        <label class="qb-group">
+          <input
+            type="checkbox"
+            checked={grouped()}
+            onChange={(e) => preservePosition(() => setGrouped(e.currentTarget.checked))}
+          />
+          Group by project
+        </label>
+        <div class="qb-zoom">
+          <button
+            type="button"
+            aria-label="Zoom out"
+            disabled={!zoomReady() || zoom() <= ZOOM_MIN}
+            onClick={() => changeZoom(zoom() - ZOOM_STEP)}
+          >−</button>
+          <button
+            type="button"
+            title="Reset zoom to 100%"
+            aria-label={`Zoom ${Math.round(zoom() * 100)}%, reset to 100%`}
+            disabled={!zoomReady()}
+            onClick={() => changeZoom(1)}
+          >{Math.round(zoom() * 100)}%</button>
+          <button
+            type="button"
+            aria-label="Zoom in"
+            disabled={!zoomReady() || zoom() >= ZOOM_MAX}
+            onClick={() => changeZoom(zoom() + ZOOM_STEP)}
+          >+</button>
+        </div>
       </div>
       <Show when={refreshError()}>
         <div
@@ -288,16 +392,28 @@ const QuestionsApp: Component = () => {
       </Show>
       <div class="qb-list" data-ac-testid="questions.list" ref={list}>
         <Show when={loaded() && order().length === 0}>
-          <div
-            data-ac-testid="questions.empty"
-            class="qb-empty">No questions match these filters.</div>
+          <div class="qb-empty" data-ac-testid="questions.empty">
+            No questions match these filters.
+            <button type="button" onClick={() => setFilter(DEFAULT_FILTERS)}>Clear filters</button>
+          </div>
         </Show>
-        <For each={order()}>
-          {(id) => (
+        <For each={rows()}>
+          {(id) => typeof id === "string" ? (
+            <button
+              type="button"
+              class="qb-project"
+              aria-expanded={!collapsed().has(id)}
+              onClick={() => setExpanded(id, collapsed().has(id))}
+            >
+              <span aria-hidden="true">{collapsed().has(id) ? "▸" : "▾"}</span>
+              <span>{id} ({groups().get(id)?.length})</span>
+            </button>
+          ) : (
             <Show when={byId().get(id)}>
               {(q) => (
                 <QuestionCard
                   q={q()}
+                  hidden={grouped() && collapsed().has(q().project)}
                   ui={uiOf(id)}
                   patch={(p) => patch(id, p)}
                   onToggle={() => toggle(id)}

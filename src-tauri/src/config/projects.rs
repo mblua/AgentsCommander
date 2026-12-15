@@ -236,9 +236,11 @@ fn register_new_project_with_store(
     activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
 ) -> Result<ProjectRegistration, ProjectError> {
     check_new_project_name(settings, raw_path)?;
+    let seeding = settings.project_skill_seeding.clone();
     let prepared = prepare_new_project_impl(raw_path, activation, |ac_root, on_publication| {
         crate::config::session_context::create_default_context_templates_with_publications(
             ac_root,
+            seeding.saved(),
             on_publication,
         )
     })?;
@@ -336,7 +338,10 @@ impl PreparedNewProject {
     }
 }
 
-pub(crate) fn prepare_new_project(raw_path: &str) -> Result<PreparedNewProject, ProjectError> {
+pub(crate) fn prepare_new_project(
+    raw_path: &str,
+    settings: &crate::config::settings::SettingsState,
+) -> Result<PreparedNewProject, ProjectError> {
     // Stage F: the production build activates seed-manifest emission for the
     // GUI/web fresh-root registration path; a `#[cfg(test)]` lib build stays
     // non-emitting so existing unit tests keep manifest-free temp projects.
@@ -345,7 +350,8 @@ pub(crate) fn prepare_new_project(raw_path: &str) -> Result<PreparedNewProject, 
     #[cfg(test)]
     let activation: Option<crate::config::seed_manifest::ManifestActivationToken> = None;
     prepare_new_project_impl(raw_path, activation.as_ref(), |ac_root, on_publication| {
-        crate::config::session_context::create_default_context_templates_with_publications(
+        crate::config::session_context::create_default_context_templates_under_settings(
+            settings,
             ac_root,
             on_publication,
         )

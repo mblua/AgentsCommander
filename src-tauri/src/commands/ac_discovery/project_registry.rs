@@ -296,7 +296,7 @@ pub(crate) async fn new_project_inner_with_settings_path_and_hooks(
     crate::config::seed_manifest::run_blocking_owned(move || {
         crate::config::projects::check_new_project_name(&settings.blocking_read(), &path)
             .map_err(|error| error.to_string())?;
-        let prepared = crate::config::projects::prepare_new_project(&path)
+        let prepared = crate::config::projects::prepare_new_project(&path, &settings)
             .map_err(|error| error.to_string())?;
         let mut current = settings.blocking_write();
         let target = target
