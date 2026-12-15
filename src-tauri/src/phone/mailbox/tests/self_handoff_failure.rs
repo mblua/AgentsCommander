@@ -195,7 +195,7 @@ async fn issue_3189_clear_failure_reports_and_abandon_each_leg() {
         std::fs::write(root.path().join("SELF-HANDOFF.md"), "notes").unwrap();
         let mut ticks = 0;
         let mut injections = 0;
-        let outcome = MailboxPoller::drive_self_clear_after_sustained_idle(
+        let outcome = super::self_clear::drive_fixture(
             id,
             "/clear",
             root.path().into(),
@@ -416,7 +416,7 @@ async fn issue_3189_retry_historical_after_completed_clear() {
             async move {
                 if calls == 1 {
                     assert!(pending.seed_legacy(later_id));
-                    let outcome = MailboxPoller::drive_self_clear_after_sustained_idle(
+                    let outcome = super::self_clear::drive_fixture(
                         later_id,
                         "/clear",
                         root,
@@ -464,7 +464,11 @@ fn assert_cap_failure(
     };
     assert_eq!(failure.continuation, second_leg);
     assert_eq!(failure.current, Some(expected_current));
-    assert!(failure.reason.contains("MAX_DEFER cap"));
+    if failure.action == SELF_CLEAR_ACTION && !second_leg {
+        assert_eq!(failure.reason, "queue_expired");
+    } else {
+        assert!(failure.reason.contains("MAX_DEFER cap"));
+    }
     assert!(pending.is_empty());
     assert_eq!(
         std::fs::read(root.join("SELF-HANDOFF.md")).unwrap(),
@@ -497,7 +501,7 @@ async fn issue_3189_cap_each_leg_all_actions() {
             let root = tempfile::tempdir().unwrap();
             std::fs::write(root.path().join("SELF-HANDOFF.md"), "cap notes").unwrap();
             let outcome = if action == 0 {
-                MailboxPoller::drive_self_clear_after_sustained_idle(
+                super::self_clear::drive_fixture(
                     id,
                     "/clear",
                     root.path().into(),
@@ -616,7 +620,7 @@ async fn missing_legacy_lease_reports_failure_without_driver_effects() {
                 SELF_HANDOFF_FLAVOR_SWITCH
             };
             let outcome = if mode == 0 {
-                MailboxPoller::drive_self_clear_after_sustained_idle(
+                super::self_clear::drive_fixture(
                     id,
                     "/clear",
                     root.path().into(),
@@ -667,4 +671,324 @@ async fn missing_legacy_lease_reports_failure_without_driver_effects() {
             assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
         }
     }
+}
+
+use super::handle_self::{pending, LegacyRun};
+use crate::phone::mailbox::host::LegacyMark::{Cleared, Content};
+use crate::phone::mailbox::poller::{Sample, Timing};
+use crate::pty::inject::InjectionHost;
+use tokio::time::advance;
+
+fn replace_route(run: &LegacyRun) {
+    let routes = run.app.routes().lock().unwrap();
+    let kind = crate::pty::backend::SessionBackendKind::LocalProcess;
+    routes.remove_route_if_kind(run.sid, kind);
+    routes.record_route(run.sid, kind);
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_handoff_expiry_wins_release_stale_route_and_cancel() {
+    for mode in 0..4 {
+        let run = LegacyRun::new().await;
+        let mut owner = run.queue(1, 0).await;
+        let mut next = run.next(run.sid);
+        let mut writer = Some(run.writer().await);
+        run.blocked(&mut owner, 0).await;
+        pending(&mut next);
+        advance(Duration::from_secs(1)).await;
+        if mode == 2 {
+            replace_route(&run);
+        }
+        if mode == 3 {
+            run.hooks.cancel.notify_one();
+        }
+        if mode != 0 {
+            drop(writer.take());
+        }
+        assert!(futures::poll!(owner).is_ready());
+        run.captured(None);
+        assert!(futures::poll!(next).is_ready());
+        let warnings = issue_3189_warnings(&run.app);
+        assert_eq!(warnings.len(), 1);
+        let id = warnings[0].key.split(':').nth(2).unwrap();
+        assert_eq!(
+            read_response_json(run.root.path(), id).unwrap()["status"],
+            "queued"
+        );
+        assert_eq!(
+            warnings[0].key,
+            format!("self-handoff:queue_expired:{id}:{}", run.sid)
+        );
+        drop(writer);
+        assert_eq!(run.backend.attempts.load(Ordering::SeqCst), 0);
+        assert!(run.marks().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_handoff_cancel_exit_and_authority_loss_without_deadline() {
+    for second in [false, true] {
+        for mode in 0..7 {
+            let run = LegacyRun::new().await;
+            let mut owner = run.queue(0, 0).await;
+            if second {
+                run.reset(&mut owner).await;
+            }
+            let writer = run.writer().await;
+            run.blocked(&mut owner, if second { 500 } else { 0 }).await;
+            let manager = run.app.sessions().read().await.clone();
+            match mode {
+                0 => run.hooks.cancel.notify_one(),
+                1 => {
+                    manager.destroy_session(run.sid).await.unwrap();
+                }
+                2 => {
+                    manager.mark_exited(run.sid, 0).await;
+                }
+                3 => *run.hooks.row.lock().unwrap() = Some(|r| r.token = Uuid::new_v4()),
+                4 => {
+                    *run.hooks.row.lock().unwrap() =
+                        Some(|r| r.created_at += chrono::Duration::seconds(1))
+                }
+                5 => *run.hooks.row.lock().unwrap() = Some(|r| r.shell = "pi".into()),
+                _ => replace_route(&run),
+            }
+            advance(Duration::from_millis(500)).await;
+            if second && mode == 0 {
+                pending(&mut owner);
+                *run.hooks.row.lock().unwrap() = Some(|r| r.token = Uuid::new_v4());
+                drop(writer);
+            } else {
+                assert!(futures::poll!(&mut owner).is_ready());
+                drop(writer);
+                assert_eq!(run.writes().len(), if second { 3 } else { 0 });
+                run.captured(None);
+                assert!(futures::poll!(run.next(run.sid)).is_ready());
+                assert!(run.root.path().join("SELF-HANDOFF.md").exists());
+                continue;
+            }
+            owner.await;
+            assert_eq!(run.writes().len(), 3);
+            assert_eq!(run.marks(), [Cleared]);
+            run.captured(None);
+            assert_eq!(issue_3189_warnings(&run.app).len(), 2);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_handoff_stale_writer_error_before_deadline_is_final() {
+    let run = LegacyRun::new().await;
+    let mut owner = run.queue(1, 0).await;
+    let writer = run.writer().await;
+    run.blocked(&mut owner, 0).await;
+    replace_route(&run);
+    drop(writer);
+    assert!(futures::poll!(owner).is_ready());
+    advance(Duration::from_secs(1)).await;
+    let warnings = issue_3189_warnings(&run.app);
+    assert!(warnings
+        .iter()
+        .any(|w| w.message.contains("stale_pty_route")));
+    assert!(warnings.iter().all(|w| !w.key.contains("queue_expired")));
+    assert!(run.writes().is_empty());
+    run.captured(None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_handoff_continuation_timeout_or_write_failure_restores_before_notice() {
+    for mode in 0..3 {
+        let run = LegacyRun::new().await;
+        let mut owner = run.queue(0, 0).await;
+        run.reset(&mut owner).await;
+        let writer = run.writer().await;
+        run.blocked(&mut owner, 500).await;
+        let archive = run.archive();
+        let root = run.root.path().join("SELF-HANDOFF.md");
+        let mut next = run.next(run.sid);
+        if mode == 1 {
+            std::fs::write(&root, "new").unwrap();
+        }
+        if mode == 2 {
+            *run.backend.fail_at.lock().unwrap() = Some(3);
+            drop(writer);
+            pending(&mut owner);
+        } else {
+            advance(Duration::from_millis(3_599_500)).await;
+            pending(&mut owner);
+            assert_eq!(run.writes().len(), 3);
+            assert_eq!(run.marks(), [Cleared]);
+            drop(writer);
+        }
+        pending(&mut next);
+        run.captured(None);
+        let original = "resume notes for the test";
+        if mode == 1 {
+            assert_eq!(std::fs::read_to_string(root).unwrap(), "new");
+            assert_eq!(std::fs::read_to_string(archive).unwrap(), original);
+        } else {
+            assert_eq!(std::fs::read_to_string(root).unwrap(), original);
+            assert!(!archive.exists());
+        }
+        let warnings = issue_3189_warnings(&run.app);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message.contains("stage continuation"));
+        assert!(!warnings[0].key.contains("queue_expired"));
+        owner.await;
+        assert!(futures::poll!(next).is_ready());
+        let bytes = run.writes();
+        assert_eq!(bytes.len(), 6);
+        assert!(bytes[3].starts_with(b"[AgentsCommander self-handoff failure]"));
+        assert_eq!(run.marks(), [Cleared, Content]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_handoff_competitive_restore_preserves_both_versions() {
+    let run = LegacyRun::new().await;
+    let root = run.root.path();
+    let source = root.join("SELF-HANDOFF.md");
+    let archive = root.join("archived");
+    std::fs::rename(&source, &archive).unwrap();
+    assert!(!super::super::settle::restore_handoff(
+        root,
+        &archive,
+        "clear",
+        || {
+            std::fs::write(&source, "replacement").unwrap();
+        }
+    ));
+    assert_eq!(
+        std::fs::read_to_string(archive).unwrap(),
+        "resume notes for the test"
+    );
+    assert_eq!(std::fs::read_to_string(source).unwrap(), "replacement");
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_handoff_diagnostic_holds_head_and_releases_only_its_capture() {
+    use crate::config::settings::{BlockingMenuConfig, BlockingMenuEntry};
+    use crate::pty::watchers::frame::LogicalRow;
+    let run = LegacyRun::new().await;
+    let mut a = run.queue(1, 0).await;
+    let menu = InjectionHost::menu(&run.app).unwrap();
+    let entry = BlockingMenuEntry::Valid(BlockingMenuConfig {
+        pattern: "trust".into(),
+        notification: "dialog".into(),
+        enabled: true,
+        captured_against: None,
+    });
+    let row = LogicalRow {
+        text: "trust".into(),
+        start: 0,
+        end: 0,
+    };
+    assert!(
+        menu.evaluate_logical_rows(run.sid, &[row], &[entry])
+            .is_blocked
+    );
+    pending(&mut a);
+    run.captured(None);
+    menu.evaluate_logical_rows(run.sid, &[], &[]);
+    let writer = run.writer().await;
+    run.blocked(&mut a, 1000).await;
+    let mut b = run.queue(0, 1).await;
+    run.duplicate(1).await;
+    pending(&mut b);
+    drop(writer);
+    pending(&mut b);
+    assert!(run.writes().is_empty());
+    a.await;
+    run.captured(Some(Timing::seconds(0, 1)));
+    pending(&mut b);
+    assert!(run.writes().is_empty());
+    advance(Duration::from_secs(1)).await;
+    run.reset(&mut b).await;
+    b.await;
+    assert_eq!(run.writes().len(), 6);
+    run.captured(None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_handoff_notice_mark_failure_keeps_primary_diagnostic() {
+    for revoke in [true, false] {
+        let mut run = LegacyRun::new().await;
+        let hooks = Arc::get_mut(&mut run.hooks).unwrap();
+        hooks.fail = (!revoke).then_some(Content);
+        hooks.revoke_after = revoke.then_some(Content);
+        *run.backend.fail_at.lock().unwrap() = Some(0);
+        let mut owner = run.queue(0, 0).await;
+        let mut next = run.next(run.sid);
+        pending(&mut owner);
+        pending(&mut next);
+        owner.await;
+        assert!(futures::poll!(next).is_ready());
+        let warnings = issue_3189_warnings(&run.app);
+        assert_eq!(warnings.len(), 2);
+        let primary = warnings
+            .iter()
+            .find(|w| w.key.ends_with(":failure"))
+            .unwrap();
+        assert!(primary.message.contains("scripted write rejection"));
+        let attempt = primary.key.strip_suffix(":failure").unwrap();
+        assert!(warnings
+            .iter()
+            .any(|w| w.key == format!("{attempt}:notice-mark")));
+        assert_eq!(run.writes().len(), 3);
+        assert_eq!(run.marks(), [Content]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_handoff_writer_retry_retains_deadline_and_position() {
+    for mode in 0..4 {
+        let run = LegacyRun::new().await;
+        let mut owner = run.queue(13, 10).await;
+        let writer = run.writer().await;
+        let mut next = run.next(run.sid);
+        pending(&mut owner);
+        run.blocked(&mut owner, 10000).await;
+        match mode {
+            0 => *run.hooks.sample.lock().unwrap() = Some(|_| Sample::Busy),
+            1 => *run.hooks.sample.lock().unwrap() = Some(|_| Sample::Contended),
+            2 => *run.hooks.sample.lock().unwrap() = None,
+            _ => {
+                *run.hooks.sample.lock().unwrap() =
+                    Some(|_| Sample::Idle(Duration::MAX, Some(Duration::from_secs(4))))
+            }
+        }
+        drop(writer);
+        pending(&mut owner);
+        pending(&mut next);
+        assert!(futures::poll!(std::pin::pin!(run.writer())).is_ready());
+        assert!(run.writes().is_empty());
+        *run.hooks.sample.lock().unwrap() = Some(|_| Sample::Idle(Duration::MAX, None));
+        advance(Duration::from_millis(500)).await;
+        pending(&mut owner);
+        if mode == 1 {
+            assert_eq!(run.writes(), [b"/clear".to_vec()]);
+        } else {
+            advance(Duration::from_millis(2500)).await;
+            assert!(futures::poll!(owner).is_ready());
+            assert!(run.writes().is_empty());
+            assert!(futures::poll!(next).is_ready());
+            run.captured(None);
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_handoff_zero_still_needs_mirror() {
+    let run = LegacyRun::new().await;
+    let mut owner = run.queue(0, 0).await;
+    *run.hooks.row.lock().unwrap() = Some(|r| r.waiting_for_input = false);
+    pending(&mut owner);
+    advance(Duration::from_secs(60)).await;
+    pending(&mut owner);
+    assert!(run.writes().is_empty());
+    *run.hooks.row.lock().unwrap() = None;
+    advance(Duration::from_millis(500)).await;
+    run.reset(&mut owner).await;
+    owner.await;
+    assert_eq!(run.writes().len(), 6);
 }

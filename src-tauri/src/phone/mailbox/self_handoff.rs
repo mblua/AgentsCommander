@@ -14,22 +14,26 @@ use super::handoff::{
     ARCHIVE_TIMESTAMP_FORMAT, SELF_CLEAR_ACTION, SELF_HANDOFF_FLAVOR_RESTART,
     SELF_HANDOFF_FLAVOR_SWITCH, SELF_HANDOFF_ROOT_NAME,
 };
-use super::poller::MailboxPoller;
+use super::host::LegacyMark;
+use super::poller::{
+    Diagnostic, Failure, Identity, LegacyLease, LegacyTarget, MailboxPoller, Permit, Sample,
+    Ticket, Turn,
+};
 use super::settle::{
-    archive_root_md, capture_self_forget_summary, inject_handoff_prompt_with_archive,
-    self_clear_gate_advance, SelfClearBoundary, SelfClearGateAction, SelfClearGateState,
+    archive_root_md, capture_self_forget_summary, handoff_deadline,
+    inject_handoff_prompt_with_archive, SelfClearBoundary,
 };
 use crate::config::agent_command::build_configured_agent_spawn_for_cwd;
 use crate::config::settings::AppSettings;
 use crate::filesystem::phone_mailbox::mailbox_path_is_file;
 use crate::phone::mailbox::host::MailboxHost;
 use crate::phone::types::OutboxMessage;
-use crate::session::maintenance::{MaintenanceError, PendingSelfClear};
+use crate::session::maintenance::MaintenanceError;
 use crate::session::manager::SessionManager;
 use crate::session::session::SessionInfo;
 use failure::{consume_outcome, SelfHandoffFailure, SelfHandoffOutcome, CONTINUATION_FAILURE};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::time::Duration;
 use uuid::Uuid;
 
 impl MailboxPoller {
@@ -241,8 +245,6 @@ impl MailboxPoller {
             let forgotten_summary =
                 archive_self_forget(root, session_id, "self-handoff-and-restart");
 
-            // 9. Spawn the deferred two-phase sustained-idle gate (detached; never blocks the
-            //    poller). Gated under cfg(not(test)) exactly like the other two handlers.
             #[cfg(not(test))]
             {
                 let host_clone = host.clone();
@@ -296,195 +298,248 @@ impl MailboxPoller {
         .await
     }
 
-    /// Thin timer driver around `self_clear_gate_advance`. Fire-and-forget. Drives both
-    /// phases on the stable `session_id`, injecting provider-resolved logical-clear text, then
-    /// Archiving `SELF-HANDOFF.md` and injecting the handoff prompt that names the archived
-    /// path, and ALWAYS de-registers on exit. No "inject anyway" fallback - a busy or never-idle
-    /// session is never cleared (the user-approved "30s sustained idle" semantic).
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "self-clear needs target, text, root, summary and three timings"
-    )]
-    #[cfg_attr(test, allow(dead_code, reason = "tests drive it directly"))]
-    pub(crate) async fn run_self_clear_after_sustained_idle<S: MailboxHost>(
-        host: &S,
-        session_id: Uuid,
-        clear_text: &'static str,
-        root: PathBuf,
-        forgotten_summary: Option<ForgottenSummary>,
-        settle: std::time::Duration,
-        poll: std::time::Duration,
-        max_defer: std::time::Duration,
-    ) {
-        let pending = host.pending_clear().clone();
-
-        let host_for_state = host.clone();
-        let session_state = move |session_id: Uuid| {
-            let host = host_for_state.clone();
-            async move {
-                let session_mgr = host.sessions();
-                Self::self_handoff_session_state(session_mgr, session_id).await
-            }
-        };
-
-        let host_for_inject = host.clone();
-        let inject = move |session_id: Uuid, prompt: String| {
-            use crate::pty::inject::inject_text_into_session;
-            let host = host_for_inject.clone();
-            async move { inject_text_into_session(&host, session_id, &prompt).await }
-        };
-
-        let host_for_boundary = host.clone();
-        let note_boundary = move |session_id: Uuid, boundary: SelfClearBoundary| {
-            let host = host_for_boundary.clone();
-            async move {
-                match boundary {
-                    SelfClearBoundary::Cleared => {
-                        host.stamp_fresh_boundary_to_session(session_id).await
-                    }
-                    SelfClearBoundary::ContentInjected => {
-                        host.note_post_boundary_content_to_session(session_id).await
-                    }
-                };
-            }
-        };
-
-        consume_outcome(
-            Self::drive_self_clear_after_sustained_idle(
-                session_id,
-                clear_text,
-                root,
-                pending,
-                forgotten_summary,
-                settle,
-                poll,
-                max_defer,
-                session_state,
-                inject,
-                note_boundary,
-            ),
-            |failure| Self::report_self_handoff_failure(host, failure),
-        )
-        .await;
+    pub(crate) fn legacy_ready(
+        (binding, route): &LegacyTarget,
+        row: &crate::session::session::Session,
+    ) -> Result<bool, Failure> {
+        use crate::pty::inject::{resolve_logical_command_text, LogicalPtyCommand};
+        use crate::session::session::SessionStatus;
+        #[cfg(test)]
+        let row = &Self::fixture_legacy_row(row.clone());
+        let original = &binding.original;
+        if row.id != binding.session_id
+            || row.id.to_string() != original.id
+            || matches!(row.status, SessionStatus::Exited(_))
+            || matches!(original.status, SessionStatus::Exited(_))
+            || row.created_at.to_rfc3339() != original.created_at
+            || row.token.to_string() != original.token
+            || row.agent_id != original.agent_id
+            || row.agent_kind != original.agent_kind
+            || row.working_directory != original.working_directory
+            || row.backend_kind != original.backend_kind
+            || row.shell != original.shell
+            || row.shell_args != original.shell_args
+            || row.effective_shell_args != original.effective_shell_args
+            || row.is_coordinator != original.is_coordinator
+            || row.is_root_agent != original.is_root_agent
+            || resolve_logical_command_text(&row.shell, LogicalPtyCommand::Clear)
+                != Some(binding.clear)
+            || !route.matches_requester_route(
+                row.backend_kind,
+                route.saved_cwd(),
+                route.saved_replica(),
+            )
+        {
+            return Err(Failure::Gone);
+        }
+        Ok(row.waiting_for_input)
     }
 
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "driver takes state, inject and boundary closures plus three timings"
-    )]
-    pub(crate) async fn drive_self_clear_after_sustained_idle<
-        SessionState,
-        SessionFut,
-        Inject,
-        InjectFut,
-        NoteBoundary,
-        NoteFut,
-    >(
-        session_id: Uuid,
-        clear_text: &'static str,
-        root: PathBuf,
-        pending: Arc<PendingSelfClear>,
-        forgotten_summary: Option<ForgottenSummary>,
-        settle: std::time::Duration,
-        poll: std::time::Duration,
-        max_defer: std::time::Duration,
-        mut session_state: SessionState,
-        mut inject: Inject,
-        mut note_boundary: NoteBoundary,
-    ) -> SelfHandoffOutcome
-    where
-        SessionState: FnMut(Uuid) -> SessionFut + Send + 'static,
-        SessionFut: std::future::Future<Output = (bool, bool)> + Send,
-        Inject: FnMut(Uuid, String) -> InjectFut + Send + 'static,
-        InjectFut: std::future::Future<Output = Result<(), String>> + Send,
-        NoteBoundary: FnMut(Uuid, SelfClearBoundary) -> NoteFut + Send + 'static,
-        NoteFut: std::future::Future<Output = ()> + Send,
-    {
-        let Some(lease) = pending.legacy_lease(session_id) else {
-            log::warn!("[mailbox] clear driver missing legacy reservation for {session_id}");
-            return clear_self_handoff_outcome(
-                session_id,
-                root,
-                forgotten_summary.is_some(),
-                Uuid::new_v4(),
-                false,
-                Some(format!(
-                    "clear driver missing legacy reservation for {session_id}"
-                )),
-            );
-        };
+    async fn legacy_probe(host: &impl MailboxHost, target: &LegacyTarget) -> Result<bool, Failure> {
+        let sid = target.0.session_id;
+        let row = host
+            .sessions()
+            .read()
+            .await
+            .get_session(sid)
+            .await
+            .ok_or(Failure::Gone)?;
+        Self::legacy_ready(target, &row)
+    }
+
+    async fn legacy_mark(host: &impl MailboxHost, target: &LegacyTarget, mark: LegacyMark) -> bool {
+        if Self::legacy_probe(host, target).await.is_err() {
+            return false;
+        }
+        #[cfg(test)]
+        if let Some(confirmed) = Self::fixture_legacy_mark(mark) {
+            return confirmed && Self::legacy_probe(host, target).await.is_ok();
+        }
+        let result = host.mark_legacy_boundary(target.0.clone(), mark).await;
+        use crate::pty::inject::BoundaryMetadataOutcome::{Applied, Unchanged};
+        matches!(result, Ok(Applied | Unchanged)) && Self::legacy_probe(host, target).await.is_ok()
+    }
+
+    pub(crate) async fn run_self_clear_after_sustained_idle<S: MailboxHost>(
+        host: &S,
+        target: LegacyTarget,
+        ticket: Ticket<Identity>,
+        lease: LegacyLease,
+        summary: Option<ForgottenSummary>,
+        request: String,
+        idle: Duration,
+    ) {
+        use crate::pty::inject::{inject_with_current_facts, SettleReadiness};
+        use crate::session::warnings::{emit_session_warning, SessionWarning};
+        let sid = target.0.session_id;
+        let root = PathBuf::from(&target.0.original.working_directory);
         let attempt = Uuid::new_v4();
-        let mut continuation = false;
-        let mut state = SelfClearGateState::new(std::time::Instant::now());
-
-        let reason = loop {
-            tokio::time::sleep(poll).await;
-
-            // Presence + waiting flag under a short-lived lock; never held across .await.
-            let (present, waiting) = session_state(session_id).await;
-
-            let (next, action) = self_clear_gate_advance(
-                state,
-                present,
-                waiting,
-                std::time::Instant::now(),
-                settle,
-                max_defer,
-            );
-            state = next; // adopt the advanced state (the Clear->Handoff reset is already applied)
-
-            match action {
-                SelfClearGateAction::Wait => {}
-                SelfClearGateAction::InjectClear => {
-                    if let Err(e) =
-                        inject_self_clear_phase(session_id, clear_text, settle, &mut inject).await
-                    {
-                        break Some(e);
-                    }
-                    // Logical clear reached the PTY; stamp before phase 2
-                    // can possibly drop (stamp-then-drop ordering).
-                    note_boundary(session_id, SelfClearBoundary::Cleared).await;
-                    continuation = true;
-                    // state is already Phase 2 with reset clocks
-                }
-                SelfClearGateAction::InjectHandoff => {
-                    let injected = inject_self_clear_handoff(
-                        &root,
-                        session_id,
-                        settle,
-                        forgotten_summary.as_ref(),
-                        &mut inject,
-                    )
-                    .await;
-                    if injected {
-                        // Handoff prompt is post-boundary content.
-                        note_boundary(session_id, SelfClearBoundary::ContentInjected).await;
-                    }
-                    break (!injected).then(|| CONTINUATION_FAILURE.to_string());
-                }
-                SelfClearGateAction::Abandon(reason) => {
-                    // Greppable abandon line so a silently-dropped clear/handoff is diagnosable.
-                    // The CLI already warned the caller it is best-effort.
-                    log::warn!(
-                        "[mailbox] self-handoff-and-clear ABANDONED for session {session_id}: \
-                        {reason} (agent may re-issue)"
-                    );
-                    break Some(reason.to_string());
-                }
+        let target = &target;
+        let sample = |mirror| {
+            #[cfg(test)]
+            if let Some(value) = Self::fixture_legacy_sample(mirror) {
+                return value;
+            }
+            Self::sample(host.pty_readiness(), sid, mirror)
+        };
+        #[cfg(not(test))]
+        let (cap, cancel) = (SELF_CLEAR_MAX_DEFER, std::future::pending::<()>);
+        #[cfg(test)]
+        let (cap, cancel) = (Duration::from_secs(3600), Self::fixture_legacy_cancel);
+        let (turn, diagnostic, result) = Self::drive_self_clear_after_sustained_idle(
+            ticket,
+            &root,
+            target.0.clear,
+            summary.as_ref(),
+            idle,
+            cap,
+            || Self::legacy_probe(host, target),
+            sample,
+            cancel,
+            |text, permit| async move {
+                inject_with_current_facts(
+                    host,
+                    sid,
+                    &text,
+                    None,
+                    SettleReadiness::Unknown,
+                    None,
+                    |row, _| {
+                        let ready = Self::legacy_ready(target, row);
+                        permit.authorize(|_| ready, || true)
+                    },
+                )
+                .await
+            },
+            |mark| Self::legacy_mark(host, target, mark),
+        )
+        .await;
+        drop(lease);
+        let outcome = match result {
+            LegacyResult::Delivered => SelfHandoffOutcome::Completed,
+            LegacyResult::Failed(continuation, reason) => {
+                let current = (turn.is_some() || diagnostic.is_some()).then_some(sid);
+                log::warn!("[mailbox] self-handoff {request} {attempt} {sid}: {reason}");
+                SelfHandoffOutcome::Failed(SelfHandoffFailure {
+                    action: SELF_CLEAR_ACTION,
+                    attempt,
+                    original: sid,
+                    current,
+                    root,
+                    continuation,
+                    reason,
+                    forgotten: summary.is_some(),
+                })
+            }
+            other => {
+                let (key, text) = match other {
+                    LegacyResult::Unconfirmed(stage) => (
+                        format!("self-handoff:mark:{attempt}:{stage}:{sid}"),
+                        format!("{stage} delivered, mark unconfirmed, do not resend"),
+                    ),
+                    _ => (
+                        format!("self-handoff:queue_expired:{request}:{sid}"),
+                        "Self-handoff expired in queue before reset".into(),
+                    ),
+                };
+                log::warn!("[mailbox] {key}: {text}");
+                emit_session_warning(
+                    host,
+                    SessionWarning::new(sid, key, failure::WARNING_KIND_SELF_HANDOFF_FAILED, text),
+                );
+                return;
             }
         };
+        consume_outcome(std::future::ready(outcome), |failure| {
+            let failure = (failure, target);
+            Self::report_self_handoff_failure(host, failure)
+        })
+        .await;
+        drop((turn, diagnostic));
+    }
 
-        // Always de-register (handoff injected / destroy / cap-expiry / clear-inject-fail all land
-        // here).
-        pending.release(&lease);
-        clear_self_handoff_outcome(
-            session_id,
+    #[allow(clippy::too_many_arguments, reason = "two windows with injected I/O")]
+    pub(crate) async fn drive_self_clear_after_sustained_idle<P, S, C, W, N>(
+        ticket: Ticket<Identity>,
+        root: &Path,
+        clear: &str,
+        summary: Option<&ForgottenSummary>,
+        idle: Duration,
+        cap: Duration,
+        probe: impl Fn() -> P + Sync + Send,
+        sample: S,
+        cancel: impl Fn() -> C + Sync + Send,
+        mut inject: impl FnMut(String, Permit<Identity, S>) -> W + Send,
+        mark: impl Fn(LegacyMark) -> N,
+    ) -> (Option<Turn<Identity>>, Option<Diagnostic>, LegacyResult)
+    where
+        P: Future<Output = Result<bool, Failure>> + Send,
+        S: Fn(bool) -> Sample + Copy + Send + Sync,
+        C: Future<Output = ()> + Send,
+        W: Future<Output = Result<(), String>> + Send,
+        N: Future<Output = bool>,
+    {
+        let sid = ticket.identity.0;
+        let (mut turn, diagnostic, reset) = ticket
+            .write(&probe, sample, cancel(), |permit| {
+                inject(clear.to_owned(), permit)
+            })
+            .await;
+        let reason = match reset {
+            Err(Failure::QueueExpired) => return (turn, diagnostic, LegacyResult::Expired),
+            Err(e) => Some(format!("reset stopped: {e:?}")),
+            Ok(result) => result.err(),
+        };
+        if let Some(reason) = reason {
+            return (turn, diagnostic, LegacyResult::Failed(false, reason));
+        }
+        if !mark(LegacyMark::Cleared).await {
+            return (turn, None, LegacyResult::Unconfirmed("Cleared"));
+        }
+        let failed = |reason: &str| LegacyResult::Failed(true, reason.into());
+        let Some(deadline) = handoff_deadline(tokio::time::Instant::now(), idle, cap) else {
+            return (turn, None, failed("deadline overflow"));
+        };
+        let Some(active) = turn.as_mut() else {
+            return (turn, None, failed("lost FIFO turn"));
+        };
+        if let Err(e) = active
+            .wait_for_archive(deadline, &probe, &sample, cancel())
+            .await
+        {
+            let reason = match e {
+                Failure::QueueExpired => "handoff MAX_DEFER cap".into(),
+                _ => format!("handoff stopped: {e:?}"),
+            };
+            return (turn, None, LegacyResult::Failed(true, reason));
+        }
+        let held_turn = &mut turn;
+        let delivered = inject_handoff_prompt_with_archive(
             root,
-            forgotten_summary.is_some(),
-            attempt,
-            continuation,
-            reason,
+            sid,
+            SELF_CLEAR_ACTION,
+            build_self_clear_handoff_prompt,
+            summary,
+            |_, prompt| async move {
+                let active = held_turn.take().ok_or("lost FIFO turn")?;
+                let (held, _, result) = active
+                    .continue_write(Some(deadline), &probe, sample, cancel(), |permit| {
+                        inject(prompt.clone(), permit)
+                    })
+                    .await;
+                *held_turn = held;
+                result.map_err(|e| format!("continuation stopped: {e:?}"))?
+            },
         )
+        .await;
+        let result = if !delivered {
+            LegacyResult::Failed(true, CONTINUATION_FAILURE.into())
+        } else if !mark(LegacyMark::Content).await {
+            LegacyResult::Unconfirmed("ContentInjected")
+        } else {
+            LegacyResult::Delivered
+        };
+        (turn, None, result)
     }
 
     #[allow(
@@ -577,6 +632,7 @@ impl MailboxPoller {
             let host = host_for_boundary.clone();
             async move {
                 match boundary {
+                    #[cfg(test)]
                     SelfClearBoundary::Cleared => {
                         host.stamp_fresh_boundary_to_session(session_id).await
                     }
@@ -610,10 +666,11 @@ impl MailboxPoller {
         .await;
     }
 
-    pub(crate) async fn report_self_handoff_failure<S: MailboxHost>(
+    pub(crate) async fn report_self_handoff_failure<'a, S: MailboxHost>(
         host: &S,
-        failure: SelfHandoffFailure,
+        failure: impl Into<Notice<'a>>,
     ) {
+        let Notice(failure, legacy) = failure.into();
         use crate::session::warnings::{emit_session_warning, SessionWarning};
         use failure::{retry_notice, NoticeDelivery, ERR_SELF_HANDOFF_NOTICE_NOT_WAITING};
         const ERR_SELF_HANDOFF_NOTICE_PENDING: &str = "self-handoff-notice-pending";
@@ -652,6 +709,9 @@ impl MailboxPoller {
                 let Some(session) = session else {
                     return Err(NoticeDelivery::Unavailable("session missing".into()));
                 };
+                if legacy.is_some_and(|t| Self::legacy_ready(t, &session).is_err()) {
+                    return Err(NoticeDelivery::Unavailable("session changed".into()));
+                }
                 if matches!(
                     session.status,
                     crate::session::session::SessionStatus::Exited(_)
@@ -675,6 +735,9 @@ impl MailboxPoller {
                     target,
                     &body,
                     |snapshot| {
+                        if legacy.is_some_and(|t| Self::legacy_ready(t, snapshot).is_err()) {
+                            return Err("self-handoff destination changed".into());
+                        }
                         if is_pending() {
                             return Err(ERR_SELF_HANDOFF_NOTICE_PENDING.into());
                         }
@@ -696,7 +759,16 @@ impl MailboxPoller {
         )
         .await;
         let Some((suffix, reason)) = self_handoff_notice_failure(status) else {
-            host.note_post_boundary_content_to_session(target).await;
+            if let Some(binding) = legacy {
+                if !Self::legacy_mark(host, binding, LegacyMark::Content).await {
+                    let text = "Notice delivered, mark unconfirmed, do not resend";
+                    log::warn!("[mailbox] {}: {text}", failure.key("notice-mark"));
+                    warn("notice-mark", text.into());
+                    return;
+                }
+            } else {
+                host.note_post_boundary_content_to_session(target).await;
+            }
             host.pty_readiness().touch_silence(target);
             return;
         };
@@ -781,84 +853,25 @@ where
     Ok((session, session_id))
 }
 
-async fn inject_self_clear_phase<Inject, InjectFut>(
-    session_id: Uuid,
-    clear_text: &'static str,
-    settle: std::time::Duration,
-    inject: &mut Inject,
-) -> Result<(), String>
-where
-    Inject: FnMut(Uuid, String) -> InjectFut + Send,
-    InjectFut: std::future::Future<Output = Result<(), String>> + Send,
-{
-    log::info!(
-        "[mailbox] self-handoff-and-clear: session {} idle >={}s; injecting {} \
-        (phase 1)",
-        session_id,
-        settle.as_secs(),
-        clear_text
-    );
-    // The idle-to-final-Enter race matches the remote logical-clear path.
-    if let Err(e) = inject(session_id, clear_text.to_string()).await {
-        log::warn!(
-            "[mailbox] self-handoff-and-clear: {clear_text} injection failed for session \
-            {session_id}: {e}"
-        );
-        return Err(e); // clear may have been partially submitted
-    }
-    Ok(())
+pub(crate) enum LegacyResult {
+    Delivered,
+    Expired,
+    Failed(bool, String),
+    Unconfirmed(&'static str),
 }
 
-fn clear_self_handoff_outcome(
-    session_id: Uuid,
-    root: PathBuf,
-    forgotten: bool,
-    attempt: Uuid,
-    continuation: bool,
-    reason: Option<String>,
-) -> SelfHandoffOutcome {
-    match reason {
-        None => SelfHandoffOutcome::Completed,
-        Some(reason) => SelfHandoffOutcome::Failed(SelfHandoffFailure {
-            action: SELF_CLEAR_ACTION,
-            attempt,
-            original: session_id,
-            current: Some(session_id),
-            root,
-            continuation,
-            reason,
-            forgotten,
-        }),
+pub(crate) struct Notice<'a>(SelfHandoffFailure, Option<&'a LegacyTarget>);
+
+impl From<SelfHandoffFailure> for Notice<'_> {
+    fn from(failure: SelfHandoffFailure) -> Self {
+        Self(failure, None)
     }
 }
 
-async fn inject_self_clear_handoff<Inject, InjectFut>(
-    root: &Path,
-    session_id: Uuid,
-    settle: std::time::Duration,
-    forgotten_summary: Option<&ForgottenSummary>,
-    inject: &mut Inject,
-) -> bool
-where
-    Inject: FnMut(Uuid, String) -> InjectFut + Send + 'static,
-    InjectFut: std::future::Future<Output = Result<(), String>> + Send,
-{
-    log::info!(
-        "[mailbox] self-handoff-and-clear: session {} idle >={}s post-clear; \
-        injecting handoff prompt (phase 2)",
-        session_id,
-        settle.as_secs()
-    );
-    // Archive-first contract; see inject_handoff_prompt_with_archive.
-    inject_handoff_prompt_with_archive(
-        root,
-        session_id,
-        SELF_CLEAR_ACTION,
-        build_self_clear_handoff_prompt,
-        forgotten_summary,
-        inject,
-    )
-    .await
+impl<'a> From<(SelfHandoffFailure, &'a LegacyTarget)> for Notice<'a> {
+    fn from((failure, target): (SelfHandoffFailure, &'a LegacyTarget)) -> Self {
+        Self(failure, Some(target))
+    }
 }
 
 fn validate_self_restart_spawn(

@@ -206,8 +206,12 @@ async fn handle_self_clear_second_request_is_already_queued() {
     let (path1, msg1) =
         build_self_clear_message(&cwd, "msg-sc-a", "rid-sc-a", Some(token.to_string()));
     let poller = MailboxPoller::default();
-    poller
-        .handle_self_clear(&app, &path1, &msg1, false)
+    let owner = Arc::new(Mutex::new(None));
+    CAPTURE
+        .scope(
+            owner.clone(),
+            poller.handle_self_clear(&app, &path1, &msg1, false),
+        )
         .await
         .unwrap();
     // The first (queued) request archived SELF-FORGET.md. Re-create one to prove the second request
@@ -222,8 +226,11 @@ async fn handle_self_clear_second_request_is_already_queued() {
 
     let (path2, msg2) =
         build_self_clear_message(&cwd, "msg-sc-b", "rid-sc-b", Some(token.to_string()));
-    poller
-        .handle_self_clear(&app, &path2, &msg2, false)
+    CAPTURE
+        .scope(
+            owner.clone(),
+            poller.handle_self_clear(&app, &path2, &msg2, false),
+        )
         .await
         .unwrap();
 
@@ -258,6 +265,10 @@ async fn handle_self_clear_second_request_is_already_queued() {
         "topic to forget",
         "already_queued must not replace the first request's archive"
     );
+    assert!(owner.lock().unwrap().is_some());
+    drop(owner);
+    assert!(!pending_self_clear_contains(&app, session_id).await);
+    assert!(app.purge_required().legacy_timing(session_id).is_none());
 }
 
 /// The existence gate REFUSES when SELF-HANDOFF.md is absent: nothing is queued, the id is
@@ -537,4 +548,453 @@ async fn handle_self_switch_unsupported_source_rejected_before_other_work() {
         std::fs::read_to_string(fixture.replica.join("SELF-FORGET.md")).unwrap(),
         "must remain"
     );
+}
+
+use crate::phone::mailbox::host::{LegacyMark, MailboxHost};
+use crate::phone::mailbox::poller::Sample;
+use crate::phone::mailbox::self_clear::Driver;
+use crate::session::session::Session;
+
+#[derive(Default)]
+pub(super) struct LegacyHooks {
+    pub marks: Mutex<Vec<LegacyMark>>,
+    pub fail: Option<LegacyMark>,
+    pub revoke_after: Option<LegacyMark>,
+    pub row: Mutex<Option<fn(&mut Session)>>,
+    pub sample: Mutex<Option<fn(tokio::time::Instant) -> Sample>>,
+    pub cancel: tokio::sync::Notify,
+}
+
+tokio::task_local! {
+    pub(super) static LEGACY: Arc<LegacyHooks>;
+    static CAPTURE: Arc<Mutex<Option<Driver>>>;
+}
+
+impl MailboxPoller {
+    pub(crate) fn seed_legacy_fixture_route(host: &impl MailboxHost, sid: Uuid, row: &SessionInfo) {
+        if PtyManager::snapshot_route_proof(host.routes(), sid).is_err() {
+            let cwd = crate::path_identity::verify_directory(Path::new(&row.working_directory));
+            host.routes()
+                .lock()
+                .unwrap()
+                .record_route_with_identities(sid, row.backend_kind, Some(cwd.unwrap()), None)
+                .unwrap();
+        }
+    }
+
+    pub(crate) fn launch_legacy_fixture(owner: Driver) {
+        match CAPTURE.try_with(Arc::clone) {
+            Ok(slot) => assert!(slot.lock().unwrap().replace(owner).is_none()),
+            Err(_) => drop(tokio::spawn(owner)),
+        }
+    }
+
+    pub(crate) fn fixture_legacy_row(mut row: Session) -> Session {
+        if let Ok(Some(change)) = LEGACY.try_with(|h| *h.row.lock().unwrap()) {
+            change(&mut row);
+        }
+        row
+    }
+
+    pub(crate) fn fixture_legacy_sample(mirror: bool) -> Option<Sample> {
+        let sample = LEGACY.try_with(|h| *h.sample.lock().unwrap()).ok()??;
+        Some(if mirror {
+            sample(tokio::time::Instant::now())
+        } else {
+            Sample::Busy
+        })
+    }
+
+    pub(crate) async fn fixture_legacy_cancel() {
+        match LEGACY.try_with(Arc::clone) {
+            Ok(h) => h.cancel.notified().await,
+            Err(_) => std::future::pending().await,
+        }
+    }
+
+    pub(crate) fn fixture_legacy_mark(mark: LegacyMark) -> Option<bool> {
+        LEGACY
+            .try_with(|h| {
+                h.marks.lock().unwrap().push(mark);
+                if h.revoke_after == Some(mark) {
+                    *h.row.lock().unwrap() = Some(|row| row.token = Uuid::new_v4());
+                }
+                h.fail != Some(mark)
+            })
+            .ok()
+    }
+}
+
+use crate::phone::mailbox::poller::Timing;
+use crate::pty::inject::InjectionHost;
+use tokio::time::advance;
+
+pub(super) struct LegacyRun {
+    pub app: tauri::AppHandle<tauri::test::MockRuntime>,
+    _runtime: tauri::App<tauri::test::MockRuntime>,
+    pub root: tempfile::TempDir,
+    pub sid: Uuid,
+    token: Uuid,
+    pub backend: Arc<Issue3189Backend>,
+    pub hooks: Arc<LegacyHooks>,
+}
+
+fn settled(_: tokio::time::Instant) -> Sample {
+    Sample::Idle(Duration::MAX, None)
+}
+
+pub(super) fn pending(owner: &mut Driver) {
+    assert!(futures::FutureExt::now_or_never(owner.as_mut()).is_none());
+}
+
+async fn request(
+    app: &tauri::AppHandle<tauri::test::MockRuntime>,
+    root: &Path,
+    token: Uuid,
+    status: &str,
+    secs: u32,
+) -> Option<Driver> {
+    let id = Uuid::new_v4().to_string();
+    let (path, mut msg) = build_self_clear_message(root, &id, &id, Some(token.to_string()));
+    msg.request_id = Some(id.clone());
+    let slot = Arc::new(Mutex::new(None));
+    let poller = MailboxPoller::default();
+    CAPTURE
+        .scope(
+            slot.clone(),
+            poller.handle_self_clear(app, &path, &msg, false),
+        )
+        .await
+        .unwrap();
+    let ack = read_response_json(root, &id).unwrap();
+    assert_eq!(ack["status"], status);
+    assert_eq!(ack["settle_secs"], secs);
+    slot.lock().unwrap().take()
+}
+
+impl LegacyRun {
+    pub async fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = make_mailbox_app(root.path());
+        let app = app_handle(&runtime);
+        let backend = Arc::new(Issue3189Backend::default());
+        *app.routes().lock().unwrap() = PtyManager::new_for_test(backend.clone());
+        app.manage(crate::pty::input_activity::new_typing_hold_state());
+        app.manage(Arc::new(crate::pty::menu_guard::MenuGuard::new()));
+        app.manage(crate::session::warnings::new_session_warning_state());
+        let (sid, token) =
+            seed_self_switch_session(&app, root.path(), "claude", Some("claude"), None, None).await;
+        let detector = app.state::<Arc<crate::pty::idle_detector::IdleDetector>>();
+        detector.register_session(sid, crate::session::profile::IdleTuning::DEFAULT);
+        seed_self_handoff(root.path());
+        let hooks = Arc::new(LegacyHooks::default());
+        *hooks.sample.lock().unwrap() = Some(settled);
+        let run = Self {
+            app,
+            _runtime: runtime,
+            root,
+            sid,
+            token,
+            backend,
+            hooks,
+        };
+        run.idle().await;
+        run
+    }
+
+    pub async fn idle(&self) {
+        self.app.sessions().read().await.mark_idle(self.sid).await;
+    }
+
+    pub async fn queue(&self, timeout: u32, idle: u32) -> Driver {
+        let settings = self.app.state::<SettingsState>();
+        {
+            let timing = &mut settings.write().await.session_fifo.handoff;
+            timing.queue_timeout_seconds = timeout;
+            timing.inactivity_required_time = idle;
+        }
+        let owner = request(&self.app, self.root.path(), self.token, "queued", idle)
+            .await
+            .unwrap();
+        self.captured(Some(Timing::seconds(timeout, idle)));
+        Box::pin(LEGACY.scope(self.hooks.clone(), owner))
+    }
+
+    pub async fn duplicate(&self, secs: u32) {
+        let result = request(
+            &self.app,
+            self.root.path(),
+            self.token,
+            "already_queued",
+            secs,
+        )
+        .await;
+        assert!(result.is_none());
+    }
+
+    pub fn captured(&self, expected: Option<Timing>) {
+        assert_eq!(
+            self.app.pending_clear().contains(self.sid),
+            expected.is_some()
+        );
+        assert_eq!(self.app.purge_required().legacy_timing(self.sid), expected);
+    }
+
+    pub fn writes(&self) -> Vec<Vec<u8>> {
+        self.backend.writes.lock().unwrap().clone()
+    }
+
+    pub fn marks(&self) -> Vec<LegacyMark> {
+        self.hooks.marks.lock().unwrap().clone()
+    }
+
+    pub fn archive(&self) -> PathBuf {
+        assert!(!self.root.path().join("SELF-HANDOFF.md").exists());
+        let files: Vec<_> = std::fs::read_dir(self.root.path().join("self-clear"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.to_string_lossy().ends_with("_SELF-HANDOFF.md"))
+            .collect();
+        assert_eq!(files.len(), 1);
+        files[0].clone()
+    }
+
+    pub fn next(&self, sid: Uuid) -> Driver {
+        let ticket = self
+            .app
+            .purge_required()
+            .admit(sid, (), Timing::seconds(0, 0), false)
+            .unwrap();
+        Box::pin(async move {
+            let _turn = ticket
+                .wait_ready(
+                    || std::future::ready(Ok(true)),
+                    |_| settled(tokio::time::Instant::now()),
+                    std::future::pending(),
+                )
+                .await
+                .unwrap();
+        })
+    }
+
+    pub async fn writer(&self) -> crate::pty::manager::PtyInputPermit {
+        PtyManager::acquire_input_writer(self.app.routes(), self.sid)
+            .await
+            .unwrap()
+    }
+
+    pub async fn blocked(&self, owner: &mut Driver, delay: u64) {
+        let (_watch, signal) = crate::pty::inject::watch_writer(self.sid);
+        advance(Duration::from_millis(delay)).await;
+        pending(owner);
+        assert!(futures::poll!(std::pin::pin!(signal.notified())).is_ready());
+        assert!(futures::poll!(self.next(Uuid::new_v4())).is_ready());
+    }
+
+    pub async fn reset(&self, owner: &mut Driver) {
+        pending(owner);
+        assert_eq!(self.writes(), [b"/clear".to_vec()]);
+        // Busy and turn arming can also wait for the process-wide carrier permit.
+        for (ms, writes, cleared) in [(1500, 2, false), (500, 3, false), (1000, 3, true)] {
+            advance(Duration::from_millis(ms)).await;
+            std::future::poll_fn(|cx| {
+                assert!(owner.as_mut().poll(cx).is_pending());
+                if self.marks().is_empty() && (cleared || self.writes().len() < writes) {
+                    return std::task::Poll::Pending;
+                }
+                std::task::Poll::Ready(())
+            })
+            .await;
+            assert_eq!(self.writes().len(), writes);
+            assert_eq!(!self.marks().is_empty(), cleared);
+        }
+        assert_eq!(self.marks(), [LegacyMark::Cleared]);
+        assert_eq!(self.writes().len(), 3);
+        assert!(self.root.path().join("SELF-HANDOFF.md").is_file());
+        self.idle().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_handoff_duplicates_cancel_and_failed_admission() {
+    let run = LegacyRun::new().await;
+    for secs in [0, 30] {
+        let owner = run.queue(0, secs).await;
+        let settings = run.app.state::<SettingsState>();
+        settings
+            .write()
+            .await
+            .session_fifo
+            .handoff
+            .inactivity_required_time = 30 - secs;
+        run.duplicate(secs).await;
+        run.captured(Some(Timing::seconds(0, secs)));
+        drop(owner);
+        run.captured(None);
+        assert!(futures::poll!(run.next(run.sid)).is_ready());
+    }
+    let guard = run.app.purge_required();
+    let blocker = guard
+        .admit(run.sid, (), Timing::seconds(0, 4), true)
+        .unwrap();
+    let row = run
+        .app
+        .sessions()
+        .read()
+        .await
+        .get_session(run.sid)
+        .await
+        .unwrap();
+    let result = MailboxPoller::prepare_legacy(
+        &run.app,
+        run.sid,
+        SessionInfo::from(&row),
+        "/clear",
+        "rejected".into(),
+    )
+    .await;
+    assert!(result.err().unwrap().contains("admission failed"));
+    assert!(!run.app.pending_clear().contains(run.sid));
+    assert_eq!(guard.legacy_timing(run.sid), Some(Timing::seconds(0, 4)));
+    drop(blocker);
+    run.captured(None);
+    assert!(run.writes().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_handoff_switch_restart_reservations_keep_historical_ack() {
+    for restart in [false, true] {
+        let fixture = make_self_switch_fixture();
+        let app = app_handle(&fixture.app);
+        let root = &fixture.replica;
+        let (sid, token) =
+            seed_self_switch_session(&app, root, "codex", Some("codex"), Some("A"), Some("B"))
+                .await;
+        seed_self_handoff(root);
+        let settings = app.state::<SettingsState>();
+        settings
+            .write()
+            .await
+            .session_fifo
+            .handoff
+            .inactivity_required_time = 0;
+        let poller = MailboxPoller::default();
+        let auth = Some(token.to_string());
+        if restart {
+            let (path, msg) = build_self_restart_message_with_from(
+                root,
+                "restart",
+                "ack",
+                auth,
+                SELF_RESTART_TEST_FROM,
+            );
+            poller
+                .handle_self_restart(&app, &path, &msg, false)
+                .await
+                .unwrap();
+        } else {
+            let (path, msg) = build_self_switch_message(
+                root,
+                "switch",
+                "ack",
+                auth,
+                Some("claude"),
+                Some("c"),
+                SELF_RESTART_TEST_FROM,
+            );
+            poller
+                .handle_self_handoff_switch(&app, &path, &msg, false)
+                .await
+                .unwrap();
+        }
+        let lease = app.pending_clear().legacy_lease(sid).unwrap();
+        std::fs::write(root.join("SELF-FORGET.md"), "untouched").unwrap();
+        assert!(request(&app, root, token, "already_queued", 30)
+            .await
+            .is_none());
+        assert_eq!(count_forget_archives(root), 0);
+        assert!(app.purge_required().legacy_timing(sid).is_none());
+        assert!(app.pending_clear().release(&lease));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_handoff_waits_on_both_writers_and_finishes_enters_after_deadline() {
+    let run = LegacyRun::new().await;
+    let mut owner = run.queue(1, 0).await;
+    let mut successor = run.next(run.sid);
+    let reset = run.writer().await;
+    run.blocked(&mut owner, 0).await;
+    assert!(run.writes().is_empty());
+    pending(&mut successor);
+    drop(reset);
+    run.reset(&mut owner).await;
+    let continuation = run.writer().await;
+    run.blocked(&mut owner, 500).await;
+    let archived = run.archive();
+    advance(Duration::from_millis(3_599_000)).await;
+    pending(&mut owner);
+    pending(&mut successor);
+    assert_eq!(run.writes().len(), 3);
+    drop(continuation);
+    pending(&mut owner);
+    let bytes = run.writes();
+    assert_eq!(bytes.len(), 4);
+    assert!(String::from_utf8_lossy(&bytes[3])
+        .contains(archived.file_name().unwrap().to_str().unwrap()));
+    advance(Duration::from_millis(1500)).await;
+    pending(&mut owner);
+    pending(&mut successor);
+    assert_eq!(run.marks(), [LegacyMark::Cleared]);
+    owner.await;
+    assert!(futures::poll!(successor).is_ready());
+    let bytes = run.writes();
+    assert_eq!(bytes.len(), 6);
+    for i in [1, 2, 4, 5] {
+        assert_eq!(bytes[i], b"\r");
+    }
+    assert_eq!(run.marks(), [LegacyMark::Cleared, LegacyMark::Content]);
+    assert_eq!(run.archive(), archived);
+    assert!(issue_3189_warnings(&run.app).is_empty());
+    run.captured(None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn session_fifo_handoff_no_idle_credit_during_reset_or_after_activity() {
+    let run = LegacyRun::new().await;
+    let mut owner = run.queue(20, 10).await;
+    pending(&mut owner);
+    advance(Duration::from_secs(7)).await;
+    pending(&mut owner);
+    *run.hooks.sample.lock().unwrap() = Some(|_| Sample::Idle(Duration::from_secs(3), None));
+    advance(Duration::from_secs(3)).await;
+    pending(&mut owner);
+    assert!(run.writes().is_empty());
+    *run.hooks.sample.lock().unwrap() = Some(settled);
+    let writer = run.writer().await;
+    run.blocked(&mut owner, 7000).await;
+    drop(writer);
+    run.reset(&mut owner).await;
+    advance(Duration::from_millis(500)).await;
+    pending(&mut owner);
+    let writer = run.writer().await;
+    run.blocked(&mut owner, 10000).await;
+    let archive = run.archive();
+    *run.hooks.row.lock().unwrap() = Some(|r| r.waiting_for_input = false);
+    advance(Duration::from_millis(500)).await;
+    pending(&mut owner);
+    *run.hooks.row.lock().unwrap() = None;
+    drop(writer);
+    pending(&mut owner);
+    drop(run.writer().await);
+    assert_eq!(run.writes().len(), 3);
+    advance(Duration::from_millis(9999)).await;
+    pending(&mut owner);
+    assert_eq!(run.writes().len(), 3);
+    advance(Duration::from_millis(1)).await;
+    pending(&mut owner);
+    assert_eq!(run.writes().len(), 4);
+    owner.await;
+    assert_eq!(archive, run.archive());
+    assert_eq!(run.writes().len(), 6);
 }

@@ -1,6 +1,7 @@
 //! One queue per live session. Only the owner of a slot can retire it.
 use std::collections::{HashMap, VecDeque};
 use std::future::{pending, Future};
+#[cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -75,12 +76,12 @@ pub(super) struct Queues(Mutex<Registry>);
 #[derive(Default)]
 struct Registry {
     sequence: u64,
+    legacy: HashMap<Uuid, (u64, Timing)>,
     sessions: HashMap<Uuid, VecDeque<Entry>>,
 }
 
 struct Entry {
     id: u64,
-    legacy: Option<Timing>,
     head: watch::Sender<Option<Instant>>,
     stage: Stage,
 }
@@ -97,6 +98,7 @@ struct Slot {
     sid: Uuid,
     id: u64,
     retired: bool,
+    capture: Option<LegacyCapture>,
 }
 
 pub(crate) struct Ticket<I> {
@@ -116,7 +118,27 @@ pub(crate) struct Turn<I> {
     idle: Duration,
 }
 
+// Owned by the slot until the mailbox takes responsibility for the reservation.
+pub(crate) struct LegacyCapture(Arc<Queues>, Uuid, u64);
+
+impl Drop for LegacyCapture {
+    fn drop(&mut self) {
+        let mut registry = self.0.lock();
+        if registry
+            .legacy
+            .get(&self.1)
+            .is_some_and(|&(id, _)| id == self.2)
+        {
+            registry.legacy.remove(&self.1);
+        }
+    }
+}
+
 impl Queues {
+    pub(super) fn legacy_timing(&self, sid: Uuid) -> Option<Timing> {
+        self.lock().legacy.get(&sid).map(|&(_, timing)| timing)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Registry> {
         self.0
             .lock()
@@ -131,14 +153,8 @@ impl Queues {
         legacy: bool,
     ) -> Result<Ticket<I>, Failure> {
         let mut registry = self.lock();
-        if legacy {
-            if let Some(saved) = registry
-                .sessions
-                .get(&sid)
-                .and_then(|q| q.iter().find_map(|entry| entry.legacy))
-            {
-                return Err(Failure::LegacyReserved(saved));
-            }
+        if legacy && let Some(&(_, saved)) = registry.legacy.get(&sid) {
+            return Err(Failure::LegacyReserved(saved));
         }
         let id = registry.sequence.checked_add(1).ok_or(Failure::Overflow)?;
         let now = Instant::now();
@@ -148,11 +164,13 @@ impl Queues {
             Some(now.checked_add(timing.timeout).ok_or(Failure::Overflow)?)
         };
         registry.sequence = id;
+        if legacy {
+            registry.legacy.insert(sid, (id, timing));
+        }
         let queue = registry.sessions.entry(sid).or_default();
         let (sender, head) = watch::channel(queue.is_empty().then_some(now));
         queue.push_back(Entry {
             id,
-            legacy: legacy.then_some(timing),
             head: sender,
             stage: Stage::Pending,
         });
@@ -162,6 +180,7 @@ impl Queues {
                 sid,
                 id,
                 retired: false,
+                capture: legacy.then(|| LegacyCapture(self.clone(), sid, id)),
             },
             identity,
             head,
@@ -256,6 +275,7 @@ struct Window {
 }
 
 impl Window {
+    #[cfg(test)]
     fn after_probe(
         &mut self,
         required: Duration,
@@ -301,6 +321,7 @@ impl Window {
         self.remaining(idle, current)
     }
 
+    #[cfg(test)]
     async fn wait<P: Future<Output = Result<bool, Failure>>>(
         &mut self,
         required: Duration,
@@ -321,10 +342,16 @@ impl Window {
 }
 
 impl<I> Ticket<I> {
+    pub(crate) fn take_capture(&mut self) -> Option<LegacyCapture> {
+        self.slot.capture.take()
+    }
+
+    #[cfg(test)]
     fn expired(&self) -> bool {
         self.deadline.is_some_and(|at| Instant::now() >= at)
     }
 
+    #[cfg(test)]
     pub(crate) fn cancel(self) -> Failure {
         let _registry = self.slot.owner.lock();
         if self.expired() {
@@ -335,6 +362,7 @@ impl<I> Ticket<I> {
     }
 
     // Only inspect acquired state or try-lock the detector. Never block on another lock.
+    #[cfg(test)]
     fn try_start(
         &self,
         validate: &mut impl FnMut(&I) -> Result<bool, Failure>,
@@ -357,6 +385,7 @@ impl<I> Ticket<I> {
         }
     }
 
+    #[cfg(test)]
     pub(crate) async fn wait_ready<P>(
         self,
         probe: impl Fn() -> P,
@@ -372,6 +401,7 @@ impl<I> Ticket<I> {
         Ok(turn)
     }
 
+    #[cfg(test)]
     pub(crate) async fn start<P, R, V>(
         mut self,
         probe: impl Fn() -> P,
@@ -439,6 +469,7 @@ impl<I> Ticket<I> {
 }
 
 impl<I> Turn<I> {
+    #[cfg(test)]
     pub(crate) async fn fresh_idle<P: Future<Output = Result<bool, Failure>>>(
         &self,
         probe: impl Fn() -> P,
@@ -521,7 +552,6 @@ impl<I> Ticket<I> {
         }
     }
 
-    #[allow(dead_code, reason = "#5938 P04 wires the handoff reset")]
     pub(crate) async fn write<P, S, W>(
         self,
         probe: impl Fn() -> P,
@@ -574,8 +604,36 @@ impl<I> Turn<I> {
         result
     }
 
+    // Keep this same window while the caller archives once and then waits for the writer.
+    pub(crate) async fn wait_for_archive<P: Future<Output = Result<bool, Failure>>>(
+        &mut self,
+        deadline: Instant,
+        probe: &impl Fn() -> P,
+        sample: &impl Fn(bool) -> Sample,
+        cancel: impl Future<Output = ()>,
+    ) -> Result<(), Failure> {
+        let wait = async {
+            loop {
+                let mirror = probe().await?;
+                let left = self.wait_eligible(mirror, sample);
+                if Instant::now() >= deadline {
+                    return Err(Failure::QueueExpired);
+                }
+                if left.is_zero() {
+                    return Ok(());
+                }
+                sleep(left.min(TICK)).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = sleep_until(deadline) => Err(Failure::QueueExpired),
+            _ = cancel => Err(Failure::Cancelled),
+            result = wait => result,
+        }
+    }
+
     // Called at Cleared. The reset's deadline and observed inactivity no longer apply.
-    #[allow(dead_code, reason = "#5938 P04 wires the handoff continuation")]
     pub(crate) async fn continue_write<P, S, W>(
         self,
         deadline: Option<Instant>,
@@ -651,7 +709,7 @@ impl<I> Attempt<I> {
         } else if let Some(reason) = failure {
             self.retire(&mut registry, reason);
         } else if let Some(first) = head {
-            if first.stage == Stage::Pending && first.legacy.is_some() {
+            if first.stage == Stage::Pending && self.ticket.as_ref().is_some_and(|t| t.legacy) {
                 first.stage = Stage::Diagnostic;
                 self.deadline = None;
             } else if let Some(ticket) = &mut self.ticket {
@@ -710,10 +768,6 @@ impl<I> Attempt<I> {
 impl<I, S: Fn(bool) -> Sample> Permit<I, S> {
     // Validate identity and authority against protected facts. Err is terminal, false
     // means not ready (including the Legacy mirror even at zero idle). No I/O or waits.
-    #[allow(
-        dead_code,
-        reason = "#5938 P04 installs the synchronous writer callback"
-    )]
     pub(crate) fn authorize(
         self,
         validate: impl FnOnce(&I) -> Result<bool, Failure>,

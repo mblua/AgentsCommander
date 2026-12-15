@@ -372,14 +372,14 @@ impl MailboxPoller {
         path: &std::path::Path,
         msg: &OutboxMessage,
         session_id: Uuid,
-        status: &str,
+        (status, settle_secs): (&str, u32),
         is_app_outbox: bool,
     ) -> Result<(), String> {
         let response = serde_json::json!({
             "action": SELF_CLEAR_ACTION,
             "status": status,                 // "queued" | "already_queued"
             "session_id": session_id.to_string(),
-            "settle_secs": SELF_CLEAR_SETTLE_SECS,   // single-sourced const
+            "settle_secs": settle_secs,
             "requested_by": msg.from,
         });
         self.write_request_ack(app, path, msg, response, is_app_outbox)

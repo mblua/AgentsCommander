@@ -647,11 +647,34 @@ pub(crate) fn owned_replacement_launch_recipe(
     })
 }
 
-pub(crate) use crate::session::purge_guard::{Action, Failure, Sample, Ticket, Timing, Turn};
-type Identity = (Uuid, chrono::DateTime<chrono::Utc>, Uuid);
+pub(crate) use crate::session::purge_guard::{
+    Action, Diagnostic, Failure, Permit, Sample, Ticket, Timing, Turn,
+};
+use crate::session::purge_guard::{LegacyCapture, PurgeGuard};
+pub(crate) type Identity = (Uuid, chrono::DateTime<chrono::Utc>, Uuid);
+pub(crate) type LegacyTarget = (
+    super::host::LegacyBoundary,
+    crate::pty::manager::PtySnapshotRouteProof,
+);
+
+pub(crate) struct LegacyLease {
+    pub guard: Arc<PurgeGuard>,
+    pub capture: Option<LegacyCapture>,
+    pub release: Option<Box<dyn FnOnce() + Send>>,
+}
+
+impl Drop for LegacyLease {
+    fn drop(&mut self) {
+        let _exclusive = self.guard.legacy_admission();
+        drop(self.capture.take());
+        if let Some(release) = self.release.take() {
+            release();
+        }
+    }
+}
 
 impl MailboxPoller {
-    #[allow(dead_code, reason = "#5938 P04 wires admission")]
+    #[cfg(test)]
     pub(crate) async fn admit(
         &self,
         app: &impl MailboxHost,
@@ -659,17 +682,17 @@ impl MailboxPoller {
         action: Action,
         legacy: bool,
     ) -> Result<Ticket<Identity>, Failure> {
-        let s = app.pty_settings().read().await.session_fifo;
-        let p = action.select(s.message, s.handoff, s.close, s.purge)?;
-        let timing = Timing::seconds(p.queue_timeout_seconds, p.inactivity_required_time);
+        let timing = Self::timing(app, action).await?;
         app.purge_required().admit(id.0, id, timing, legacy)
     }
 
-    async fn observe(app: &impl MailboxHost, id: Identity) -> Result<bool, Failure> {
-        let live = app.pty_sessions().read().await.get_session(id.0).await;
-        live.filter(|s| (s.id, s.created_at, s.token) == id)
-            .map(|s| s.waiting_for_input)
-            .ok_or(Failure::Gone)
+    pub(crate) async fn timing(app: &impl MailboxHost, action: Action) -> Result<Timing, Failure> {
+        let s = app.pty_settings().read().await.session_fifo;
+        let p = action.select(s.message, s.handoff, s.close, s.purge)?;
+        Ok(Timing::seconds(
+            p.queue_timeout_seconds,
+            p.inactivity_required_time,
+        ))
     }
 
     pub(crate) fn sample(
@@ -688,28 +711,6 @@ impl MailboxPoller {
             Some(age) if r.watcher_idle && settled => Sample::Idle(age, r.last_resize_age),
             _ => Sample::Busy,
         }
-    }
-
-    #[allow(dead_code, reason = "#5938 P04 wires waiting")]
-    pub(crate) async fn wait_ready(
-        app: &impl MailboxHost,
-        ticket: Ticket<Identity>,
-        cancel: impl Future<Output = ()>,
-    ) -> Result<Turn<Identity>, Failure> {
-        let id = ticket.identity;
-        let probe = || Self::observe(app, id);
-        let detector = app.pty_readiness();
-        let sample = |mirror| Self::sample(detector, id.0, mirror);
-        ticket.wait_ready(probe, sample, cancel).await
-    }
-
-    #[allow(dead_code, reason = "#5938 P04 wires second handoff window")]
-    async fn fresh_idle<S: MailboxHost>(app: &S, turn: &Turn<Identity>) -> Result<(), Failure> {
-        turn.fresh_idle(
-            || Self::observe(app, turn.identity),
-            |mirror| Self::sample(app.pty_readiness(), turn.identity.0, mirror),
-        )
-        .await
     }
 }
 
