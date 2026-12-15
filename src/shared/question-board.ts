@@ -35,6 +35,7 @@ export interface QuestionView {
 }
 
 export interface QuestionBoardStatus {
+  hasBlocking?: boolean;
   openCount: number;
 }
 

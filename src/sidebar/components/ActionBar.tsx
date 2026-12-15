@@ -20,7 +20,7 @@ import { homeStore } from "../../main/stores/home";
 import { centralViewStore } from "../../main/stores/centralView";
 import ThemeButton from "./ThemeButton";
 import SettingsModal from "./SettingsModal";
-import QuestionBoardRow from "./QuestionBoardRow";
+import QuestionBoardButton from "./QuestionBoardButton";
 
 const SELECTED_WORKGROUP_VISIBILITY_LABEL = "Always keep selected room visible";
 
@@ -238,6 +238,7 @@ const ActionBar: Component = () => {
     <>
       <div
         class="action-bar"
+        classList={{ "action-bar-expanded": !sidebarCompact() }}
         data-ac-testid="actionBar"
         data-ac-role="surface"
       >
@@ -314,6 +315,7 @@ const ActionBar: Component = () => {
           >
             &#x1F3E0;
           </button>
+          <QuestionBoardButton onError={(msg) => showToast(msg, "error")} />
           {/* Native window over the pane; desktop app only. */}
           <Show when={!isBrowser}>
           {/* Opt-in via webBrowserEnabled in settings.json; off by default. */}
@@ -522,7 +524,6 @@ const ActionBar: Component = () => {
       <Show when={toastMsg()?.message}>
         <div class={`toast-${toastMsg()?.kind}`}>{toastMsg()?.message}</div>
       </Show>
-      <QuestionBoardRow />
     </>
   );
 };
