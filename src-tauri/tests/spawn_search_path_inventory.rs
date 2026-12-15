@@ -700,6 +700,12 @@ const INVENTORY: &[Row] = &[
         0,
         &[(TestOnly, 1)],
     ),
+    (
+        "src-tauri/src/web/commands/tests/routes.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
+    ),
 ];
 
 const NEEDLES: &[&str] = &[
