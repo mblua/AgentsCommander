@@ -25,7 +25,7 @@ use crate::config::projects::ProjectRegistration;
 use crate::config::settings::SettingsState;
 use crate::phone::mailbox::host::QuestionHost;
 use crate::pty::manager::PtyManager;
-use crate::question_board::store::QuestionStore;
+use crate::question_board::store::{QuestionBoardStatus, QuestionStore};
 use crate::question_board::QuestionBoardError;
 use crate::session::manager::SessionManager;
 use crate::session::session::SessionInfo;
@@ -109,14 +109,17 @@ impl AgentUpdateOperations for tauri::AppHandle {
     }
 }
 
-/// Runs `call` and `open_count()` on the question store in one blocking task.
-async fn question_board_call<T, F>(app: &tauri::AppHandle, call: F) -> Result<(T, u64), String>
+/// Runs `call` and `status()` on the question store in one blocking task.
+async fn question_board_call<T, F>(
+    app: &tauri::AppHandle,
+    call: F,
+) -> Result<(T, QuestionBoardStatus), String>
 where
     T: Send + 'static,
     F: FnOnce(&QuestionStore) -> Result<T, QuestionBoardError> + Send + 'static,
 {
     let store = QuestionHost::question_store(app)?;
-    tokio::task::spawn_blocking(move || Ok((call(&store)?, store.open_count()?)))
+    tokio::task::spawn_blocking(move || Ok((call(&store)?, store.status()?)))
         .await
         .map_err(|e| format!("question board task failed: {e}"))?
         .map_err(|e: QuestionBoardError| e.to_string())
@@ -172,11 +175,11 @@ impl QuestionBoardOperations for tauri::AppHandle {
         Box::pin(async move {
             let store = QuestionHost::question_store(self)?;
             let now = chrono::Utc::now();
-            let (pending, count) = question_board_call(self, move |store| {
+            let (pending, status) = question_board_call(self, move |store| {
                 store.user_answer(id, &picked, &text, now)
             })
             .await?;
-            self.question_board_changed(count);
+            self.question_board_changed(status);
             tauri::async_runtime::spawn(question_notice::notify_owner(
                 self.clone(),
                 crate::api::ApiMessageWarnings::message_warnings(self),
@@ -191,9 +194,9 @@ impl QuestionBoardOperations for tauri::AppHandle {
         Box::pin(async move {
             let store = QuestionHost::question_store(self)?;
             let now = chrono::Utc::now();
-            let (pending, count) =
+            let (pending, status) =
                 question_board_call(self, move |store| store.user_close(id, now)).await?;
-            self.question_board_changed(count);
+            self.question_board_changed(status);
             tauri::async_runtime::spawn(question_notice::notify_owner(
                 self.clone(),
                 crate::api::ApiMessageWarnings::message_warnings(self),
@@ -206,16 +209,16 @@ impl QuestionBoardOperations for tauri::AppHandle {
 
     fn question_board_reopen(&self, id: i64) -> QuestionBoardResult<'_> {
         Box::pin(async move {
-            let ((), count) = question_board_call(self, move |store| store.reopen(id)).await?;
-            self.question_board_changed(count);
+            let ((), status) = question_board_call(self, move |store| store.reopen(id)).await?;
+            self.question_board_changed(status);
             Ok(json!({ "ok": true }))
         })
     }
 
     fn question_board_status(&self) -> QuestionBoardResult<'_> {
         Box::pin(async move {
-            let ((), count) = question_board_call(self, |_| Ok(())).await?;
-            Ok(json!({ "openCount": count }))
+            let ((), status) = question_board_call(self, |_| Ok(())).await?;
+            Ok(json!(status))
         })
     }
 }

@@ -167,7 +167,7 @@ pub(crate) trait MailboxHost:
 /// Question board effects used by mailbox policy.
 pub(crate) trait QuestionHost: MailboxHost {
     fn question_store(&self) -> Result<Arc<crate::question_board::store::QuestionStore>, String>;
-    fn question_board_changed(&self, open_count: u64);
+    fn question_board_changed(&self, status: crate::question_board::store::QuestionBoardStatus);
 }
 
 /// Synchronous browser effects used by mailbox policy.

@@ -16,6 +16,13 @@ use super::{
     QuestionView,
 };
 
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct QuestionBoardStatus {
+    pub(crate) open_count: u64,
+    pub(crate) has_blocking: bool,
+}
+
 const DB_FILENAME: &str = "question-board.sqlite3";
 const SCHEMA_VERSION: i64 = 1;
 
@@ -557,14 +564,20 @@ impl QuestionStore {
         })
     }
 
-    pub(crate) fn open_count(&self) -> Result<u64, QuestionBoardError> {
+    pub(crate) fn status(&self) -> Result<QuestionBoardStatus, QuestionBoardError> {
         self.write(|tx| {
-            let count: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM questions WHERE state = ?1",
+            let (count, has_blocking): (i64, bool) = tx.query_row(
+                "SELECT COUNT(*), COALESCE(MAX(blocking <> 0), 0)
+                 FROM questions WHERE state = ?1",
                 params![QuestionState::Open.as_str()],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
-            u64::try_from(count).map_err(|error| QuestionBoardError::Storage(error.to_string()))
+            let open_count = u64::try_from(count)
+                .map_err(|error| QuestionBoardError::Storage(error.to_string()))?;
+            Ok(QuestionBoardStatus {
+                open_count,
+                has_blocking,
+            })
         })
     }
 }

@@ -240,13 +240,46 @@ fn add_system_on_a_closed_question_keeps_the_turn() {
     assert_eq!(question.messages[0].text, "delivery failed");
 }
 
+fn assert_status(store: &QuestionStore, count: u64, blocking: bool) {
+    let status = store.status().expect("status");
+    assert_eq!(
+        serde_json::json!(status),
+        serde_json::json!({"openCount": count, "hasBlocking": blocking})
+    );
+}
+
+#[test]
+fn status_tracks_open_questions_until_closed_even_after_an_answer() {
+    let (_dir, store) = fixture();
+    assert_status(&store, 0, false);
+    let mut normal = new_question(false);
+    normal.blocking = false;
+    let first = store.post(&owner(), &normal, now()).expect("post normal");
+    assert_status(&store, 1, false);
+    let second = post(&store, false);
+    assert_status(&store, 2, true);
+    store
+        .user_answer(second, &picks(&["yes"]), "", now())
+        .expect("answer");
+    assert_status(&store, 2, true);
+    store.user_close(second, now()).expect("close blocking");
+    assert_status(&store, 1, false);
+    store.reopen(second).expect("reopen blocking");
+    assert_status(&store, 2, true);
+    store.user_close(first, now()).expect("close normal");
+    store
+        .user_close(second, now())
+        .expect("close blocking again");
+    assert_status(&store, 0, false);
+}
+
 #[test]
 fn the_thread_and_the_open_count_follow_answers_and_replies() {
     let (_dir, store) = fixture();
-    assert_eq!(store.open_count(), Ok(0));
+    assert_status(&store, 0, false);
     let id = post(&store, true);
     let other = post(&store, false);
-    assert_eq!(store.open_count(), Ok(2));
+    assert_status(&store, 2, true);
     let pending = store
         .user_answer(id, &picks(&["yes", "no"]), " why ", now())
         .expect("answer");
@@ -269,7 +302,7 @@ fn the_thread_and_the_open_count_follow_answers_and_replies() {
     assert_eq!(thread.messages[0].text, "why");
     assert_eq!(thread.messages[2].text, "thanks");
     store.user_close(other, now()).expect("close");
-    assert_eq!(store.open_count(), Ok(1));
+    assert_status(&store, 1, true);
     let ids: Vec<i64> = store
         .list()
         .expect("list")
@@ -309,8 +342,9 @@ fn the_managed_state_exposes_the_store_or_its_error() {
             .store
             .as_ref()
             .expect("store")
-            .open_count()
-            .expect("count"),
+            .status()
+            .expect("status")
+            .open_count,
         0
     );
     let state = QuestionBoardState {

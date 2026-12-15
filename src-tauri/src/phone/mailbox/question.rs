@@ -11,7 +11,7 @@ use crate::phone::mailbox::host::BrowserHost;
 use crate::phone::mailbox::poller::MailboxPoller;
 use crate::phone::mailbox::InternalSystemTarget;
 use crate::phone::types::OutboxMessage;
-use crate::question_board::store::QuestionStore;
+use crate::question_board::store::{QuestionBoardStatus, QuestionStore};
 use crate::question_board::{NewQuestion, Owner, QuestionBoardError, QuestionView};
 
 pub(crate) const QUESTION_POST_ACTION: &str = "question-post";
@@ -114,11 +114,14 @@ fn ok_body(action: &str, id: i64) -> serde_json::Value {
 }
 
 enum Outcome {
-    Changed { id: i64, open_count: u64 },
+    Changed {
+        id: i64,
+        status: QuestionBoardStatus,
+    },
     Question(Box<QuestionView>),
 }
 
-/// Runs one store action; a change also reads the open count for the announcement.
+/// Runs one store action; a change also reads the board status for the announcement.
 fn run(
     store: &QuestionStore,
     owner: &Owner,
@@ -141,8 +144,8 @@ fn run(
                 .map(|view| Outcome::Question(Box::new(view)));
         }
     };
-    let open_count = store.open_count()?;
-    Ok(Outcome::Changed { id, open_count })
+    let status = store.status()?;
+    Ok(Outcome::Changed { id, status })
 }
 
 impl MailboxPoller {
@@ -194,8 +197,8 @@ impl MailboxPoller {
             }
         };
         let response = match outcome {
-            Outcome::Changed { id, open_count } => {
-                app.question_board_changed(open_count);
+            Outcome::Changed { id, status } => {
+                app.question_board_changed(status);
                 ok_body(&action, id)
             }
             Outcome::Question(question) => {
