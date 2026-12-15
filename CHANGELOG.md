@@ -6,6 +6,8 @@ This file follows a lightweight [Keep a Changelog](https://keepachangelog.com/en
 
 ## Unreleased
 
+## 0.51.0
+
 ### Added
 
 - **Question board.** Room agents post questions for you with `agentscommander question post` (the question, a short explanation, more detail, 2 to 8 options, one or several choices, optionally blocking) and then `reply`, `close` or `get` them. The **Questions** window lists every question of the instance with project and room filters, search and optional project sections; each card shows its number and project, and each question keeps its whole thread. Your answer is injected into the asking agent's terminal; if the terminal is blocked (typing hold or blocking menu), the notice waits and is delivered when the block ends, also after a restart. Enter sends an answer and Shift+Enter adds a line; all text in the window can be selected and copied. New projects get a `question-board` skill. (#5886, #5895, #5904, #5906, #5915, #5916, #5941, #5945)
