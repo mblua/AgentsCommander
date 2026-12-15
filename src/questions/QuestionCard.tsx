@@ -71,6 +71,7 @@ const QuestionAction: Component<{
   expanded?: boolean;
   role?: "menuitem";
   disabled?: boolean;
+  testid?: string;
   onClick: (e: MouseEvent) => void;
 }> = (props) => {
   const id = () => `qb-${props.questionId}-${props.name}`;
@@ -92,6 +93,8 @@ const QuestionAction: Component<{
       />
       <label
         class="qb-action-label"
+        data-ac-testid={props.testid}
+        data-ac-state={props.disabled ? "disabled" : undefined}
         id={labelId()}
         for={id()}
         on:click={(e) => e.stopPropagation()}
@@ -123,6 +126,7 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
   const header = (
     <div
       class="qb-head"
+      data-ac-testid={`questions.card.${props.q.id}.header`}
       classList={{ "qb-head-open": props.ui.open }}
       title={props.ui.open ? "Click to collapse" : "Click to expand"}
       onClick={() => props.onToggle()}
@@ -160,6 +164,7 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
         <QuestionAction
           questionId={props.q.id}
           name="actions"
+          testid={`questions.card.${props.q.id}.actions`}
           class="qb-dots-button"
           title="More actions"
           expanded={props.ui.menu}
@@ -170,10 +175,13 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
           }}
         />
         <Show when={props.ui.menu}>
-          <div class="qb-menu" role="menu">
+          <div
+            data-ac-testid={`questions.card.${props.q.id}.menu`}
+            class="qb-menu" role="menu">
             <QuestionAction
               questionId={props.q.id}
               name="state"
+              testid={`questions.card.${props.q.id}.menu.state`}
               role="menuitem"
               text={isOpen() ? "Mark as closed (closed-by-user)" : "Reopen question"}
               onClick={(e) => {
@@ -193,8 +201,8 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
       <div class="qb-kind">{props.q.multiple ? "You can choose several" : "Choose one option"}</div>
       <div class="qb-options">
         <For each={props.q.options}>
-          {(option) => (
-            <label>
+          {(option, i) => (
+            <label data-ac-testid={`questions.card.${props.q.id}.option.${i()}`}>
               <input
                 type={props.q.multiple ? "checkbox" : "radio"}
                 name={`qb-${props.q.id}`}
@@ -209,6 +217,7 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
       <div class="qb-answer">
         <div class="qb-composer">
           <textarea
+            data-ac-testid={`questions.card.${props.q.id}.answer`}
             aria-describedby={`qb-hint-${props.q.id}`}
             placeholder="Write an answer or a counter-question..."
             value={props.ui.draft}
@@ -227,6 +236,7 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
         <QuestionAction
           questionId={props.q.id}
           name="send"
+          testid={`questions.card.${props.q.id}.send`}
           class="qb-send"
           text="Send"
           disabled={!canSend()}
@@ -239,6 +249,7 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
   return (
     <article
       class="qb-card"
+      data-ac-testid={`questions.card.${props.q.id}`}
       classList={{
         "qb-card-blocking": isOpen() && props.q.blocking,
         "qb-card-waiting": !props.ui.open && isOpen() && props.q.turn === "agent",
@@ -251,18 +262,23 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
         <div class="qb-body">
           <div class="qb-level">
             <strong>Explanation (5 lines)</strong>
-            <div class="qb-level-text">{props.q.level1}</div>
+            <div
+              data-ac-testid={`questions.card.${props.q.id}.level1.text`}
+              class="qb-level-text">{props.q.level1}</div>
           </div>
           <div class="qb-level">
             <QuestionAction
               questionId={props.q.id}
               name="level2"
+              testid={`questions.card.${props.q.id}.level2`}
               text={(props.ui.level2 ? "▾ " : "▸ ") + "More detail (10 more lines)"}
               expanded={props.ui.level2}
               onClick={() => props.patch({ level2: !props.ui.level2 })}
             />
             <Show when={props.ui.level2}>
-              <div class="qb-level-text">{props.q.level2}</div>
+              <div
+                data-ac-testid={`questions.card.${props.q.id}.level2.text`}
+                class="qb-level-text">{props.q.level2}</div>
             </Show>
           </div>
           <Show when={props.q.messages.length > 0}>
@@ -272,7 +288,9 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
           </Show>
           <Show when={props.ui.formOpen} fallback={
             <Show when={!isOpen()}>
-              <div class="qb-closed-line">{closedLine(props.q)}</div>
+              <div
+                data-ac-testid={`questions.card.${props.q.id}.closedLine`}
+                class="qb-closed-line">{closedLine(props.q)}</div>
             </Show>
           }>
             {form}
@@ -280,7 +298,9 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
         </div>
       </Show>
       <Show when={props.ui.error}>
-        <div class="qb-card-error" role="alert">{props.ui.error}</div>
+        <div
+          data-ac-testid={`questions.card.${props.q.id}.error`}
+          class="qb-card-error" role="alert">{props.ui.error}</div>
       </Show>
     </article>
   );

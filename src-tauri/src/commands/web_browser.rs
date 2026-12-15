@@ -8,6 +8,7 @@
 //! bounds; this module positions the window, tracks the page URL and title,
 //! and serves the agent-facing mailbox actions (see `web_browser/mailbox.rs`).
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Mutex;
 
 use serde::Deserialize;
@@ -25,6 +26,8 @@ use gtk::prelude::{
 };
 
 use crate::commands::window::webview_data::InstanceDataDir;
+
+use crate::web::automation_page::AutomationPage;
 
 mod mailbox;
 
@@ -391,11 +394,31 @@ fn follow_main<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>) {
     });
 }
 
+fn board_page_address(url: &Url) -> Option<SocketAddr> {
+    if url.scheme() != "http"
+        || url.path() != "/"
+        || url.query_pairs().find(|(key, _)| key == "window")?.1 != "questions"
+    {
+        return None;
+    }
+    let host = url.host_str()?.trim_matches(['[', ']']);
+    Some(SocketAddr::new(
+        host.parse::<IpAddr>().ok()?,
+        url.port_or_known_default()?,
+    ))
+}
+
 fn record_page_load<R: Runtime>(app: &AppHandle<R>, url: &Url, event: PageLoadEvent) {
     state(app).with(|model| {
         model.url = Some(url.to_string());
         model.loading = matches!(event, PageLoadEvent::Started);
     });
+    if let Some(page) = app.try_state::<AutomationPage>() {
+        page.page_load(
+            matches!(event, PageLoadEvent::Started),
+            board_page_address(url),
+        );
+    }
     publish(app);
 }
 

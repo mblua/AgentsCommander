@@ -2,7 +2,7 @@
 /// True when this page may use Tauri IPC: inside a Tauri WebView and not the
 /// question board page (#5886), which always talks over the web server's `/ws`,
 /// also inside the in-app browser where Tauri IPC is denied for remote pages.
-const isQuestionsPage =
+export const isQuestionsPage =
   typeof window !== "undefined" &&
   new URLSearchParams(window.location.search).get("window") === "questions";
 export const isTauri =

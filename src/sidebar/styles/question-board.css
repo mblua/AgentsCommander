@@ -1,52 +1,48 @@
-.action-bar.action-bar-expanded {
-  flex-wrap: wrap;
+/* Question board sidebar row (#5886). */
+.question-board-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 4px var(--spacing-sm);
+  border: none;
+  background: transparent;
+  color: var(--sidebar-fg);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  text-align: left;
+  cursor: pointer;
 }
 
-.action-bar-expanded .action-bar-dropdown {
-  flex-shrink: 0;
+.question-board-row:hover {
+  background: var(--sidebar-hover);
 }
 
-.action-bar-expanded .action-bar-dropdown-btn {
-  white-space: nowrap;
+.question-board-count {
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--status-pending);
+  color: #000;
+  font-weight: 600;
+  text-align: center;
 }
 
-.action-bar-expanded .action-bar-icons {
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  max-width: 100%;
-  min-width: 0;
-  flex-shrink: 1;
+.replica-item > .room-question-count {
+  order: 1;
+  align-self: flex-start;
+  flex: none;
+  margin-left: 4px;
+  font-size: var(--font-size-sm);
 }
 
-.toolbar-gear-btn.question-board-button {
-  padding: 0;
+.room-question-count.blocking {
+  background: #c62828;
+  color: #fff;
 }
 
-.question-board-button path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linejoin: round;
-}
-
-.question-board-button text {
-  fill: var(--sidebar-fg);
-  font: 700 11px var(--font-ui);
-}
-
-.question-board-button .has-questions path {
-  fill: var(--status-pending);
-  stroke: none;
-}
-
-.question-board-button .has-blocking path {
-  fill: var(--status-exited);
-}
-
-.question-board-button .has-questions text {
-  fill: #000;
-}
-
-html.light-theme .question-board-button .has-questions text {
-  fill: #fff;
+.question-board-row-error {
+  padding: 2px var(--spacing-sm);
+  color: var(--status-exited);
+  font-size: var(--font-size-sm);
 }

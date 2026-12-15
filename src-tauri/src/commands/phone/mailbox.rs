@@ -7,7 +7,7 @@ use crate::config::settings::SettingsState;
 use crate::phone::mailbox::browser::snapshot::WebBrowserSnapshot;
 use crate::phone::mailbox::host::{BrowserHost, MailboxHost, MailboxSessionCreate, QuestionHost};
 use crate::pty::manager::PtyManager;
-use crate::question_board::store::{QuestionBoardState, QuestionBoardStatus, QuestionStore};
+use crate::question_board::store::{QuestionBoardState, QuestionStore};
 use crate::question_board::QUESTION_BOARD_CHANGED_EVENT;
 use crate::session::create_contracts::{
     OwnedReplacementCreateRequest, OwnedReplacementCreateStep, PtyTargetCreateStep,
@@ -207,11 +207,11 @@ impl<R: tauri::Runtime> QuestionHost for tauri::AppHandle<R> {
             .and_then(|state| state.store.clone())
     }
 
-    fn question_board_changed(&self, status: QuestionBoardStatus) {
+    fn question_board_changed(&self, open_count: u64) {
         crate::web::event_broadcast::broadcast_all_r(
             self,
             QUESTION_BOARD_CHANGED_EVENT,
-            &serde_json::json!(status),
+            &serde_json::json!({ "openCount": open_count }),
         );
     }
 }

@@ -147,11 +147,11 @@ async fn record<R: tauri::Runtime>(
             Some(notice_id) => store.finish_notice(notice_id, question_id, &text, now)?,
             None => store.add_system(question_id, &text, now)?,
         }
-        store.status()
+        store.open_count()
     })
     .await;
     match recorded {
-        Ok(Ok(status)) => QuestionHost::question_board_changed(app, status),
+        Ok(Ok(count)) => QuestionHost::question_board_changed(app, count),
         Ok(Err(error)) => {
             log::warn!(
                 "[question-board] failed to record notice outcome for #{question_id}: {error}"

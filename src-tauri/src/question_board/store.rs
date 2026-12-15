@@ -3,6 +3,7 @@
 //! Includes opening, migration, every read and write, and the managed app state. Does not
 //! include directory creation (setup creates the config directory) or any notice delivery.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,17 +12,10 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
 use super::{
-    split_fqn, turn, validate_new, validate_pick, validate_text, Author, MessageView, NewQuestion,
-    NoticeKind, NoticeTarget, Owner, PendingNotice, QuestionBoardError, QuestionState,
-    QuestionView,
+    split_fqn, turn, turn_after, validate_new, validate_pick, validate_text, Author, MessageView,
+    NewQuestion, NoticeKind, NoticeTarget, Owner, PendingNotice, QuestionBoardError, QuestionState,
+    QuestionView, Turn,
 };
-
-#[derive(Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct QuestionBoardStatus {
-    pub(crate) open_count: u64,
-    pub(crate) has_blocking: bool,
-}
 
 const DB_FILENAME: &str = "question-board.sqlite3";
 const SCHEMA_VERSION: i64 = 1;
@@ -200,6 +194,65 @@ fn insert_pending(
     })
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct BoardStatus {
+    open_count: u64,
+    has_blocking: bool,
+    rooms: Vec<RoomCount>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RoomCount {
+    room_key: String,
+    count: u64,
+    blocking: bool,
+}
+
+fn room_key(root: &str, room: &str) -> Option<String> {
+    let drive = |path: &str| {
+        let bytes = path.as_bytes();
+        matches!(bytes, [c, b':', b'/' | b'\\', ..] if c.is_ascii_alphabetic())
+    };
+    let windows = drive(root) || root.starts_with("//") || root.starts_with(r"\\");
+    let normalized;
+    let (prefix, path, minimum) = if windows {
+        normalized = root.replace('\\', "/").to_ascii_lowercase();
+        if let Some(path) = normalized.strip_prefix("//?/unc/") {
+            ("//", path, 5)
+        } else if let Some(path) = normalized.strip_prefix("//?/") {
+            drive(path).then_some(("", path, 5))?
+        } else if let Some(path) = normalized.strip_prefix("//") {
+            ("//", path, 5)
+        } else {
+            ("", normalized.as_str(), 5)
+        }
+    } else {
+        ("/", root.strip_prefix('/')?, 4)
+    };
+    let mut parts: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
+    if parts.len() < minimum || parts.pop()?.strip_prefix("__agent_")?.is_empty() {
+        return None;
+    }
+    let parent = *parts.last()?;
+    if !(parent == room || windows && parent.eq_ignore_ascii_case(room)) {
+        return None;
+    }
+    let path = format!("{prefix}{}", parts.join("/"));
+    let hash = path
+        .bytes()
+        .fold(0x6c62272e07bb014262b821756295c58du128, |hash, byte| {
+            (hash ^ u128::from(byte)).wrapping_mul(0x1000000000000000000013b)
+        });
+    Some(format!("{hash:032x}"))
+}
+
+fn parse_author(author: &str) -> Result<Author, QuestionBoardError> {
+    Author::parse(author)
+        .ok_or_else(|| QuestionBoardError::Storage(format!("unknown message author {author}")))
+}
+
 fn read_messages(tx: &Transaction<'_>, id: i64) -> Result<Vec<MessageView>, QuestionBoardError> {
     let mut statement = tx.prepare(
         "SELECT id, author, text, picked_json, created_at FROM question_messages \
@@ -217,9 +270,7 @@ fn read_messages(tx: &Transaction<'_>, id: i64) -> Result<Vec<MessageView>, Ques
     let mut messages = Vec::new();
     for row in rows {
         let (message_id, author, text, picked, created_at) = row?;
-        let author = Author::parse(&author).ok_or_else(|| {
-            QuestionBoardError::Storage(format!("unknown message author {author}"))
-        })?;
+        let author = parse_author(&author)?;
         messages.push(MessageView {
             id: message_id,
             author,
@@ -564,20 +615,55 @@ impl QuestionStore {
         })
     }
 
-    pub(crate) fn status(&self) -> Result<QuestionBoardStatus, QuestionBoardError> {
+    pub(crate) fn status(&self) -> Result<BoardStatus, QuestionBoardError> {
         self.write(|tx| {
-            let (count, has_blocking): (i64, bool) = tx.query_row(
-                "SELECT COUNT(*), COALESCE(MAX(blocking <> 0), 0)
-                 FROM questions WHERE state = ?1",
-                params![QuestionState::Open.as_str()],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+            let mut statement = tx.prepare(
+                "SELECT q.owner_root, q.room, q.blocking, \
+                 (SELECT author FROM question_messages \
+                  WHERE question_id = q.id AND author != 'system' ORDER BY id DESC LIMIT 1) \
+                 FROM questions q WHERE q.state = 'open'",
             )?;
-            let open_count = u64::try_from(count)
-                .map_err(|error| QuestionBoardError::Storage(error.to_string()))?;
-            Ok(QuestionBoardStatus {
+            let mut rows = statement.query([])?;
+            let mut open_count = 0;
+            let mut has_blocking = false;
+            let mut rooms = BTreeMap::new();
+            while let Some(row) = rows.next()? {
+                let last: Option<String> = row.get(3)?;
+                let author = last.as_deref().map(parse_author).transpose()?;
+                if turn_after(QuestionState::Open, author) != Some(Turn::User) {
+                    continue;
+                }
+                open_count += 1;
+                let blocking = row.get::<_, bool>(2)?;
+                has_blocking |= blocking;
+                let root: String = row.get(0)?;
+                let room: Option<String> = row.get(1)?;
+                if let Some(key) = room.and_then(|name| room_key(&root, &name)) {
+                    let group = rooms.entry(key).or_insert_with_key(|key| RoomCount {
+                        room_key: key.clone(),
+                        count: 0,
+                        blocking: false,
+                    });
+                    group.count += 1;
+                    group.blocking |= blocking;
+                }
+            }
+            Ok(BoardStatus {
                 open_count,
                 has_blocking,
+                rooms: rooms.into_values().collect(),
             })
+        })
+    }
+
+    pub(crate) fn open_count(&self) -> Result<u64, QuestionBoardError> {
+        self.write(|tx| {
+            let count: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM questions WHERE state = ?1",
+                params![QuestionState::Open.as_str()],
+                |row| row.get(0),
+            )?;
+            u64::try_from(count).map_err(|error| QuestionBoardError::Storage(error.to_string()))
         })
     }
 }
