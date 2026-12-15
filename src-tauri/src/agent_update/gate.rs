@@ -4,10 +4,10 @@
 //! Also holds the `*_for_test` hold hooks used by tests to pause at specific steps.
 
 use super::target::{
-    AsyncFence, StepAdmission, TargetClaim, TargetControl, TargetPhase, TargetWork, TerminalPublish,
-};
-use super::{
     AgentUpdateCommandRef, AgentUpdateNode, AgentUpdatePrompt, AgentUpdateResult, AgentUpdateStatus,
+};
+use super::target::{
+    AsyncFence, StepAdmission, TargetClaim, TargetControl, TargetPhase, TargetWork, TerminalPublish,
 };
 use crate::agent_version::InstallState;
 use std::collections::{BTreeMap, HashMap, HashSet};

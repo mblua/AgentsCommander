@@ -8,18 +8,6 @@
   },
   "moduleCycles": [
     {
-      "id": "265b8f38ad2179e4",
-      "members": [
-        "agentscommander_lib::agent_update",
-        "agentscommander_lib::agent_update::cancellation",
-        "agentscommander_lib::agent_update::gate",
-        "agentscommander_lib::agent_update::install",
-        "agentscommander_lib::agent_update::pass",
-        "agentscommander_lib::agent_update::plan",
-        "agentscommander_lib::agent_update::updater"
-      ]
-    },
-    {
       "id": "968ecc5e44f5f096",
       "members": [
         "agentscommander_lib::api::message_store",

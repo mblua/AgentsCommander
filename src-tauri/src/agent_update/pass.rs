@@ -7,28 +7,31 @@ use super::plan::{
     build_update_plan, mise_managed, probe_command_install_state_cancellable, production_probe,
     resolve_command_program, spawn_probe_task, AgentUpdatePlan, TargetProbeOutcome, UpdateTarget,
 };
+use super::plan::{emit_all, AgentUpdateState, AgentUpdateTasks};
+#[cfg(test)]
+use super::target::{AgentUpdateChange, AgentUpdateOutcome};
+use super::target::{AgentUpdateCommandRef, AgentUpdateNode, AgentUpdatePrompt, AgentUpdateResult};
 use super::target::{StepAdmission, TargetWork, TerminalPublish};
 use super::updater::{
     cancelled_update_result, failed_update_result, run_update_sequence_cancellable,
     successful_update_result, TargetOwnerSlot, UpdaterStepOutcome,
 };
-use super::{
-    emit_all, AgentUpdateCommandRef, AgentUpdateNode, AgentUpdatePrompt, AgentUpdateResult,
-    CANCELLATION_CLEANUP_ERROR, PROMPT_TIMEOUT, UPDATE_STEP_TIMEOUT,
-};
-#[cfg(test)]
-use super::{AgentUpdateChange, AgentUpdateOutcome};
-use super::{AgentUpdateState, AgentUpdateTasks, ManagedBroadcastEvents};
+use super::updater::{CANCELLATION_CLEANUP_ERROR, UPDATE_STEP_TIMEOUT};
 use crate::agent_version::{InstallState, Scheduling, INSTALL_CACHE_TTL};
 use crate::config::coding_agents_catalog::{
     load_catalog_for_settings, primary_project_root, CodingAgentDefinition,
 };
+use crate::web::event_broadcast::ManagedBroadcastEvents;
 use futures::FutureExt;
 use serde_json::json;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Per-prompt cap. On expiry nothing is persisted (the question is asked again
+/// next boot) and the command is skipped this boot.
+const PROMPT_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) struct SettledPostProbe(pub(crate) InstallState);
 
