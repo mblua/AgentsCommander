@@ -37,7 +37,7 @@ fn only_questions_uses_bound_connection_and_strips_token() {
     assert!(page.is_live(Some(("127.0.0.1", 4111))));
     handle.automation_request("questions", &req).unwrap();
     let WsOutMsg::Text(raw) = rx.try_recv().unwrap() else {
-        panic!("expected text")
+        panic!("expected text");
     };
     assert!(!raw.contains("SENTINEL-5921"));
     let frame: serde_json::Value = serde_json::from_str(&raw).unwrap();
