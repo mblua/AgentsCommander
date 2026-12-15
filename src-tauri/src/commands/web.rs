@@ -214,8 +214,12 @@ impl QuestionBoardOperations for tauri::AppHandle {
 
     fn question_board_status(&self) -> QuestionBoardResult<'_> {
         Box::pin(async move {
-            let ((), count) = question_board_call(self, |_| Ok(())).await?;
-            Ok(json!({ "openCount": count }))
+            let store = QuestionHost::question_store(self)?;
+            let status = tokio::task::spawn_blocking(move || store.status())
+                .await
+                .map_err(|e| format!("question board task failed: {e}"))?
+                .map_err(|e| e.to_string())?;
+            serde_json::to_value(status).map_err(|e| e.to_string())
         })
     }
 }
