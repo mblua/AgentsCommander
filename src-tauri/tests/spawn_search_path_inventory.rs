@@ -136,6 +136,12 @@ type Row = (&'static str, usize, usize, &'static [(Reason, usize)]);
 const FAKE_SHELL_RS: &str = "src-tauri/src/process/host/login/fake_shell.rs";
 const PROFILE_TESTS_RS: &str = "src-tauri/src/config/profile/tests.rs";
 const LOCK_TESTS_RS: &str = "src-tauri/src/filesystem/single_instance_lock/tests.rs";
+const WEB_ROUTES_TESTS: Row = (
+    "src-tauri/src/web/commands/tests/routes.rs",
+    1,
+    0,
+    &[(TestOnly, 1)],
+);
 const INVENTORY: &[Row] = &[
     ("src-tauri/src/events/pty/tests.rs", 1, 0, &[(TestOnly, 1)]),
     (
@@ -700,6 +706,7 @@ const INVENTORY: &[Row] = &[
         0,
         &[(TestOnly, 1)],
     ),
+    WEB_ROUTES_TESTS,
 ];
 
 const NEEDLES: &[&str] = &[

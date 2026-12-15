@@ -135,6 +135,7 @@ pub use preferences::{
 pub(crate) use preferences::{
     move_coding_agent_event_payload, move_coding_agent_inner_with_saver,
     persist_narrow_settings_update, reorder_coding_agent_inner_with_saver, set_rail_collapse_inner,
+    set_theme_light_inner,
 };
 
 mod agent_update;

@@ -399,6 +399,7 @@ async fn dispatch_configuration_command(
         // commands below. Symptom if unrouted: SILENT non-persistence, not a
         // console error - the frontend catch swallows the rejection.
         "set_rail_collapse"
+        | "set_theme_light"
         | "get_agent_help"
         | "list_agent_file_sources"
         | "read_agent_file_source"
