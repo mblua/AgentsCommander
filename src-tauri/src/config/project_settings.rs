@@ -2,7 +2,7 @@
 //! Owns `WorkgroupGroupsConfig` (groups, show flags, optional Non-stop watchdog group) and the
 //! file named by `PROJECT_SETTINGS_FILE`, loaded by `load_workgroup_groups` and saved by
 //! `save_workgroup_groups`. Bad Non-stop values are clamped on load, not rejected.
-//! Before any read or write it migrates the legacy `project-settings.json` name under locks.
+//! Color reads skip the locked migration of the legacy `project-settings.json` name.
 //! Saving is last-writer-wins; it does not merge concurrent edits.
 
 use crate::filesystem::documents;
@@ -243,15 +243,17 @@ fn migrate_project_settings_name(
     Ok(PROJECT_SETTINGS_FILE)
 }
 
-/// B4a: the chokepoint: both production entries resolve their path
-/// here, so the migration runs before any read or write, and the name returned
-/// is the one the migration decided.
+fn project_settings_root(project_path: &Path) -> Result<PathBuf, String> {
+    crate::config::ac_root::existing_ac_root(project_path)
+        .ok_or_else(|| format!("Project has no .ac directory: {}", project_path.display()))
+}
+
+/// Group operations and color writes migrate here. Color reads bypass migration.
 fn project_settings_path_in(
     project_path: &Path,
     journal_dir: Option<&Path>,
 ) -> Result<PathBuf, String> {
-    let ac_root = crate::config::ac_root::existing_ac_root(project_path)
-        .ok_or_else(|| format!("Project has no .ac directory: {}", project_path.display()))?;
+    let ac_root = project_settings_root(project_path)?;
     let name = migrate_project_settings_name(&ac_root, journal_dir)?;
     Ok(ac_root.join(name))
 }
@@ -323,6 +325,65 @@ fn validate_groups_config_structure(config: &WorkgroupGroupsConfig) -> Result<()
         }
     }
 
+    Ok(())
+}
+
+const PROJECT_COLORS: [&str; 8] = [
+    "indigo", "blue", "teal", "green", "amber", "orange", "rose", "violet",
+];
+
+/// Archived projects must be readable without touching the journal or migrating names.
+#[cfg_attr(not(test), expect(dead_code, reason = "#5977 P05"))]
+pub(crate) fn load_project_color(project_path: &Path) -> Result<Option<String>, String> {
+    load_project_color_in(project_path, None)
+}
+
+fn load_project_color_in(
+    project_path: &Path,
+    _journal_dir: Option<&Path>,
+) -> Result<Option<String>, String> {
+    let root = project_settings_root(project_path)?;
+    let object = crate::config::local_config_io::read_project_color_object(
+        &root.join(PROJECT_SETTINGS_FILE),
+    )?;
+    Ok(object
+        .get("projectColor")
+        .and_then(Value::as_str)
+        .filter(|color| PROJECT_COLORS.contains(color))
+        .map(str::to_owned))
+}
+
+#[expect(dead_code, reason = "#5977 P05")]
+pub(crate) fn save_project_color(project_path: &Path, color: Option<&str>) -> Result<(), String> {
+    save_project_color_in(project_path, color, None)
+}
+
+fn save_project_color_in(
+    project_path: &Path,
+    color: Option<&str>,
+    journal_dir: Option<&Path>,
+) -> Result<(), String> {
+    use crate::config::local_config_io::{inspect_project_settings, update_project_color_object};
+
+    if color.is_some_and(|value| !PROJECT_COLORS.contains(&value)) {
+        return Err("Invalid project color".into());
+    }
+    let root = project_settings_root(project_path)?;
+    for name in [PROJECT_SETTINGS_FILE, LEGACY_PROJECT_SETTINGS_RENAME.from] {
+        inspect_project_settings(&root.join(name))?;
+    }
+    let journal = journal_dir
+        .map(Path::to_owned)
+        .or_else(crate::config::config_dir);
+    let path = project_settings_path_in(project_path, journal.as_deref())?;
+    update_project_color_object(&path, true, |obj| {
+        if let Some(value) = color {
+            obj.insert("projectColor".into(), Value::String(value.into()));
+        } else {
+            obj.remove("projectColor");
+        }
+        Ok(())
+    })?;
     Ok(())
 }
 

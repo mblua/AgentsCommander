@@ -630,3 +630,179 @@ fn issue_3361_settings_ignore_rows_preserve_prefix_and_errors() {
     assert!(path.is_dir());
     assert!(!settings_path(temp.path()).exists());
 }
+
+fn color_inventory(dir: &Path) -> std::collections::BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut entries = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            entries.extend(color_inventory(&path));
+            entries.insert(path, None);
+        } else {
+            entries.insert(path.clone(), Some(std::fs::read(path).unwrap()));
+        }
+    }
+    entries
+}
+
+#[test]
+fn archived_color_reads_never_migrate_or_create_files() {
+    let temp = project_with_ac_root();
+    let project = temp.path();
+    let journal = project.join("journal");
+    std::fs::create_dir(&journal).unwrap();
+    let current = settings_path(project);
+    let legacy = legacy_settings_path(project);
+    for (path, expected) in [(&legacy, None), (&current, Some("rose"))] {
+        std::fs::write(path, r#"{"projectColor":"rose"}"#).unwrap();
+        let before = color_inventory(project);
+        assert_eq!(
+            load_project_color_in(project, Some(&journal))
+                .unwrap()
+                .as_deref(),
+            expected
+        );
+        assert_eq!(color_inventory(project), before);
+    }
+}
+
+#[test]
+fn project_color_palette_reset_and_path_isolation() {
+    let temp = tempfile::tempdir().unwrap();
+    let a = temp.path().join("a/project");
+    let b = temp.path().join("b/project");
+    let journal = Some(temp.path());
+    for project in [&a, &b] {
+        std::fs::create_dir_all(project.join(".ac")).unwrap();
+        assert_eq!(load_project_color(project).unwrap(), None);
+    }
+    let before = color_inventory(temp.path());
+    assert!(save_project_color_in(&a, Some("Blue"), journal).is_err());
+    assert_eq!(color_inventory(temp.path()), before);
+    for name in [
+        "indigo", "blue", "teal", "green", "amber", "orange", "rose", "violet",
+    ] {
+        save_project_color_in(&a, Some(name), journal).unwrap();
+        assert_eq!(load_project_color(&a).unwrap().as_deref(), Some(name));
+        assert_eq!(load_project_color(&b).unwrap(), None);
+    }
+    save_project_color_in(&a, None, journal).unwrap();
+    assert_eq!(load_project_color(&a).unwrap(), None);
+    for unknown in [json!("purple"), json!(1), Value::Null] {
+        let object = json!({"projectColor": unknown});
+        std::fs::write(settings_path(&a), object.to_string()).unwrap();
+        assert_eq!(load_project_color(&a).unwrap(), None);
+    }
+}
+
+#[test]
+fn color_and_groups_preserve_each_others_fields_after_migration() {
+    let temp = project_with_ac_root();
+    let project = temp.path();
+    let dir = tempfile::tempdir().unwrap();
+    let journal = Some(dir.path());
+    std::fs::write(legacy_settings_path(project), r#"{"other":[42]}"#).unwrap();
+    save_project_color_in(project, Some("blue"), journal).unwrap();
+    assert!(!legacy_settings_path(project).exists());
+    let mut groups = config_with_groups(vec![group("id", "Group", ".*")]);
+    groups.non_stop = Some(populated_non_stop());
+    save_workgroup_groups_in(project, groups.clone(), journal).unwrap();
+    assert_eq!(
+        load_project_color(project).unwrap().as_deref(),
+        Some("blue")
+    );
+    for color in [Some("green"), None] {
+        save_project_color_in(project, color, journal).unwrap();
+        assert_eq!(load_workgroup_groups_in(project, journal).unwrap(), groups);
+        let data = std::fs::read(settings_path(project)).unwrap();
+        let object: Value = serde_json::from_slice(&data).unwrap();
+        assert_eq!(object["other"], json!([42]));
+        assert_eq!(object.get("projectColor"), color.map(Value::from).as_ref());
+    }
+}
+
+#[test]
+fn color_refuses_invalid_documents_without_replacing_them() {
+    let temp = project_with_ac_root();
+    let project = temp.path();
+    let dir = tempfile::tempdir().unwrap();
+    let path = settings_path(project);
+    for bytes in [b"[".as_slice(), b"[]", b"null", b"\xff"] {
+        std::fs::write(&path, bytes).unwrap();
+        assert!(load_project_color(project).is_err());
+        assert!(save_project_color_in(project, Some("blue"), Some(dir.path())).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+    }
+}
+
+#[test]
+fn color_rejects_directories_and_simulated_links() {
+    use crate::filesystem::local_config::validate_config_type;
+    assert!(validate_config_type(true, true, false).is_err());
+    assert!(validate_config_type(true, false, true).is_err());
+    let temp = project_with_ac_root();
+    let project = temp.path();
+    let dir = tempfile::tempdir().unwrap();
+    for path in [settings_path(project), legacy_settings_path(project)] {
+        std::fs::create_dir(&path).unwrap();
+        let before = color_inventory(project);
+        if path == settings_path(project) {
+            assert!(load_project_color(project).is_err());
+        }
+        assert!(save_project_color_in(project, Some("blue"), Some(dir.path())).is_err());
+        assert_eq!(color_inventory(project), before);
+        std::fs::remove_dir(path).unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn color_fifo_refusal_releases_both_locks() {
+    use crate::config::local_config_io::update_project_color_object;
+    use std::os::unix::fs::FileTypeExt;
+
+    let temp = project_with_ac_root();
+    let project = temp.path();
+    let other = project_with_ac_root();
+    let dir = tempfile::tempdir().unwrap();
+    let journal = Some(dir.path());
+    project_settings_path_in(project, journal).unwrap();
+    let path = settings_path(project);
+    assert!(std::process::Command::new("mkfifo")
+        .arg(&path)
+        .status()
+        .unwrap()
+        .success());
+    let before = color_inventory(dir.path());
+    assert!(load_project_color(project).is_err());
+    assert!(save_project_color_in(project, Some("rose"), journal).is_err());
+    assert!(update_project_color_object(&path, true, |_| panic!("unexpected mutation")).is_err());
+    assert!(std::fs::symlink_metadata(&path)
+        .unwrap()
+        .file_type()
+        .is_fifo());
+    assert_eq!(color_inventory(dir.path()), before);
+    save_project_color_in(other.path(), Some("green"), journal).unwrap();
+    std::fs::remove_file(path).unwrap();
+    save_project_color_in(project, Some("rose"), journal).unwrap();
+    assert_eq!(
+        load_project_color(project).unwrap().as_deref(),
+        Some("rose")
+    );
+}
+
+#[test]
+fn color_write_lock_failure_preserves_original_bytes() {
+    let temp = project_with_ac_root();
+    let project = temp.path();
+    let dir = tempfile::tempdir().unwrap();
+    let journal = Some(dir.path());
+    save_project_color_in(project, Some("rose"), journal).unwrap();
+    let path = settings_path(project);
+    let bytes = std::fs::read(&path).unwrap();
+    let lock = path.with_file_name(format!(".{PROJECT_SETTINGS_FILE}.lock"));
+    std::fs::remove_file(&lock).unwrap();
+    std::fs::create_dir(lock).unwrap();
+    assert!(save_project_color_in(project, None, journal).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), bytes);
+}

@@ -170,6 +170,77 @@ pub(crate) fn read_local_config_text(path: &Path) -> std::io::Result<String> {
     std::fs::read_to_string(path)
 }
 
+pub(crate) fn validate_config_type(
+    expected_type: bool,
+    symlink: bool,
+    reparse: bool,
+) -> std::io::Result<()> {
+    if expected_type && !symlink && !reparse {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(
+            "Unexpected config type, link or reparse point",
+        ))
+    }
+}
+
+fn check_config_metadata(meta: &std::fs::Metadata, directory: bool) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let reparse = {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    };
+    #[cfg(not(windows))]
+    let reparse = false;
+    validate_config_type(
+        if directory {
+            meta.is_dir()
+        } else {
+            meta.is_file()
+        },
+        meta.file_type().is_symlink(),
+        reparse,
+    )
+}
+
+/// Only a missing leaf at the initial inspection counts as absent.
+pub(crate) fn inspect_regular_config(path: &Path) -> std::io::Result<bool> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("Missing config parent"))?;
+    check_config_metadata(&inspect_local_config_target(parent)?, true)?;
+    match inspect_local_config_target(path) {
+        Ok(meta) => check_config_metadata(&meta, false).map(|()| true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn read_regular_config(path: &Path) -> std::io::Result<Option<String>> {
+    if !inspect_regular_config(path)? {
+        return Ok(None);
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let mut file = options.open(path)?;
+    check_config_metadata(&file.metadata()?, false)?;
+    let mut content = String::new();
+    file.read_to_string(&mut content)?;
+    Ok(Some(content))
+}
+
 pub(crate) fn inspect_local_config_target(path: &Path) -> std::io::Result<std::fs::Metadata> {
     std::fs::symlink_metadata(path)
 }
