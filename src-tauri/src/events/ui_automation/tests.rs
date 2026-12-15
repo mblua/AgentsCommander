@@ -22,7 +22,7 @@ fn only_questions_uses_bound_connection_and_strips_token() {
         assert_eq!(
             handle.automation_request("questions", &req).unwrap_err(),
             "questions_page_unavailable"
-        )
+        );
     };
     unavailable();
     handle.manage(AutomationPage::new(UiAutomationState::new(
