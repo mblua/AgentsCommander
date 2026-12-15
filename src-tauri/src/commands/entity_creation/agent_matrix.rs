@@ -6,6 +6,7 @@ use super::agent_delete_plan::{
     prepare_agent_delete_metadata, restore_removed_settings, write_team_config_json_atomic,
     AgentDeletePlan, AgentDeleteTarget, PreparedAgentDeleteMetadata,
 };
+use super::contracts::CreatedEntityResult;
 use super::delete_guard::{is_rename_blocked_by_handle, path_key_for_delete};
 use super::matrix_layout::{
     create_agent_matrix_on_disk, selected_ac_root, CreateAgentMatrixDiskArgs,
@@ -15,7 +16,6 @@ use super::team_update::emit_coordinator_refresh;
 use super::workgroup::{
     acquire_lifecycle_project_gate, prune_agent_component_scope, prune_replica_config_scope,
 };
-use super::CreatedEntityResult;
 use crate::config::entity_creation::{directories, teams};
 use crate::config::seed_manifest::{ManifestActivationToken, ProjectSeedManifestGuard};
 use crate::config::settings::{AppSettings, SettingsState};

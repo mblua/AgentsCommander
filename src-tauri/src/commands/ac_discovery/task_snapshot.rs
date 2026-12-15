@@ -8,6 +8,7 @@
 
 use super::replica_read::extract_task_first_line;
 pub(crate) use crate::cli::task_ops::{task_sentinels, TaskSentinels};
+use crate::commands::entity_creation::room_task::read_room_task_snapshot_json;
 use crate::config::settings::SettingsState;
 use crate::filesystem::projects as project_fs;
 use crate::session::manager::SessionManager;
@@ -166,7 +167,7 @@ pub(crate) async fn task_snapshot_inner(
                 .ok_or_else(|| "session is outside a room".to_string())?,
             None => validate_snapshot_room(raw.as_deref().ok_or("missing room root")?, &projects)?,
         };
-        crate::commands::entity_creation::read_room_task_snapshot_json(&root)
+        read_room_task_snapshot_json(&root)
     })
     .await
     .map_err(|error| format!("snapshot worker failed: {error}"))?
@@ -198,7 +199,7 @@ pub(crate) fn poll_task_snapshot(
     if !before.journal && previous.as_ref() == Some(&before) {
         return Ok(None);
     }
-    let value = crate::commands::entity_creation::read_room_task_snapshot_json(root)?;
+    let value = read_room_task_snapshot_json(root)?;
     let after = task_sentinels(root)?;
     if before != after {
         return Ok(None);

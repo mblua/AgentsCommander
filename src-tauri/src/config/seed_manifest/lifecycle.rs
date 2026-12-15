@@ -8,6 +8,8 @@ use super::{
     ManifestPathIdentity, ManifestRecordOutcome, ManifestState, ProjectSeedManifestGuard,
     PublishedManifestRow, ResourceBoundKind, SeedManifestError,
 };
+use crate::config::entity_creation::directories::parse_team_from_workgroup_name;
+use crate::config::entity_creation::names::validate_existing_name;
 #[cfg(test)]
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
@@ -327,16 +329,14 @@ impl ManifestLifecycleFilter {
                 "lifecycle config prefix must include a room component".to_string(),
             ));
         }
-        crate::commands::entity_creation::parse_team_from_workgroup_name(&components[1])
-            .map_err(SeedManifestError::Validation)?;
+        parse_team_from_workgroup_name(&components[1]).map_err(SeedManifestError::Validation)?;
         if let Some(replica) = components.get(2) {
             let agent = replica.strip_prefix("__agent_").ok_or_else(|| {
                 SeedManifestError::Validation(format!(
                     "lifecycle replica prefix must be named __agent_<name>: {replica}"
                 ))
             })?;
-            crate::commands::entity_creation::validate_existing_name(agent, "Agent")
-                .map_err(SeedManifestError::Validation)?;
+            validate_existing_name(agent, "Agent").map_err(SeedManifestError::Validation)?;
         }
         Ok(Self::ConfigPathPrefix(components))
     }
@@ -347,8 +347,7 @@ impl ManifestLifecycleFilter {
                 "replica component must be named __agent_<name>: {component}"
             ))
         })?;
-        crate::commands::entity_creation::validate_existing_name(agent, "Agent")
-            .map_err(SeedManifestError::Validation)?;
+        validate_existing_name(agent, "Agent").map_err(SeedManifestError::Validation)?;
         Ok(Self::ReplicaComponent(component))
     }
 
@@ -357,8 +356,7 @@ impl ManifestLifecycleFilter {
     ) -> Result<Self, SeedManifestError> {
         let mut validated = BTreeSet::new();
         for workgroup in workgroups {
-            crate::commands::entity_creation::parse_team_from_workgroup_name(&workgroup)
-                .map_err(SeedManifestError::Validation)?;
+            parse_team_from_workgroup_name(&workgroup).map_err(SeedManifestError::Validation)?;
             validated.insert(workgroup);
         }
         Ok(Self::WorkgroupComponents(validated))
