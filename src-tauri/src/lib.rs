@@ -103,8 +103,8 @@ pub(crate) use co_managed::{
 };
 pub(crate) use co_managed::{emit_session_idle_edge, CoManagedSupervisorHandle, CoManagedTrigger};
 pub(crate) use commands::quit_gate::{
-    quit_application, quit_gate_progress, quit_gate_register, quit_gate_resolve,
-    quit_gate_unregister,
+    append_quit_diagnostic, quit_application, quit_gate_progress, quit_gate_register,
+    quit_gate_resolve, quit_gate_unregister,
 };
 pub(crate) use pty_wiring::{
     codex_activity_factory, HistorySessions, QuotaRows, QuotaSink, QuotaSources, ScraperPatterns,
@@ -348,6 +348,7 @@ fn invoke_handler(
         c::session::set_last_prompt, c::session::list_sessions, c::session::get_active_session,
         c::session::get_last_agent_message, c::session_warnings::drain_session_warnings,
         quit_gate_register, quit_gate_unregister, quit_gate_resolve, quit_gate_progress,
+        append_quit_diagnostic,
         quit_application, c::session::create_root_agent_session, c::task::task_get_title,
         c::task::task_set_title, c::task::task_clean, c::task::task_clean_at,
         c::task::task_set_title_at, c::pty::pty_write, c::pty::get_typing_hold,
@@ -765,6 +766,7 @@ impl TauriQuitHost {
                 // SINGLE production exit site, called at most once per process. Two
                 // callers claim it first: quit_gate_run (QuitGate::try_claim_exit) and
                 // the Unix signal route (QuitGate::claim_signal_exit, app_run::signal_exit).
+                log_native_close(&app, "app-exit", format_args!("code={code}"));
                 app.exit(code);
             }),
         )
@@ -820,6 +822,17 @@ impl app_run::exit::ExitHost for tauri::AppHandle {
     }
 }
 
+fn log_native_close(host: &tauri::AppHandle, stage: &str, details: std::fmt::Arguments<'_>) {
+    let claim = host
+        .try_state::<Arc<QuitGate>>()
+        .map(|gate| gate.exit_snapshot())
+        .unwrap_or_else(|| "unknown".into());
+    log::info!(
+        "[main-close] pid={} source=native stage={stage} claim={claim} {details}",
+        std::process::id()
+    );
+}
+
 pub(crate) fn exit_callback<S, F, FF>(
     ctx: app_run::exit::ExitCtx<S>,
     close_spec: F,
@@ -840,8 +853,34 @@ where
                 label,
                 event: tauri::WindowEvent::Destroyed,
                 ..
-            } => app_run::exit::RunExitEvent::WindowDestroyed(label),
-            tauri::RunEvent::Exit => app_run::exit::RunExitEvent::Exit,
+            } => {
+                if label == "main" {
+                    let mut others: Vec<_> = host
+                        .webview_windows()
+                        .into_keys()
+                        .filter(|key| key != "main")
+                        .collect();
+                    others.sort();
+                    log_native_close(host, "Destroyed", format_args!("windows={others:?}"));
+                }
+                app_run::exit::RunExitEvent::WindowDestroyed(label)
+            }
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { .. },
+                ..
+            } if label == "main" => {
+                log_native_close(host, "CloseRequested", format_args!("label=main"));
+                return;
+            }
+            tauri::RunEvent::ExitRequested { code, .. } => {
+                log_native_close(host, "ExitRequested", format_args!("code={code:?}"));
+                return;
+            }
+            tauri::RunEvent::Exit => {
+                log_native_close(host, "Exit", format_args!(""));
+                app_run::exit::RunExitEvent::Exit
+            }
             _ => return,
         };
         app_run::exit::on_run_event(host, event, &ctx, &policy, &close_spec);

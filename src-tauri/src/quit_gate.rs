@@ -29,7 +29,7 @@ pub const QUIT_GATE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The only window allowed to start or force a quit.
 pub const QUIT_GATE_MAIN_LABEL: &str = "main";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum QuitOutcomeKind {
     Exiting,
     Aborted,
@@ -247,6 +247,7 @@ pub(crate) struct QuitGateInner {
     /// Unix signal route. Never reset by `finish`: a second `app.exit` would
     /// make Tauri skip the `[shutdown]` block.
     process_exit_claimed: bool,
+    winning_epoch: Option<u64>,
 }
 
 impl QuitGateInner {
@@ -407,6 +408,7 @@ impl QuitGate {
         if is_exiting && !inner.exit_claimed && !inner.process_exit_claimed {
             inner.exit_claimed = true;
             inner.process_exit_claimed = true;
+            inner.winning_epoch = Some(epoch);
             true
         } else {
             false
@@ -420,12 +422,31 @@ impl QuitGate {
         allow(dead_code, reason = "only the Unix signal route calls it")
     )]
     pub(crate) fn claim_signal_exit(&self) -> bool {
-        let mut inner = self.lock();
-        if inner.exit_claimed || inner.process_exit_claimed {
-            return false;
+        let won = {
+            let mut inner = self.lock();
+            let available = !inner.exit_claimed && !inner.process_exit_claimed;
+            if available {
+                inner.process_exit_claimed = true;
+            }
+            available
+        };
+        log::info!(
+            "[main-close] pid={} source=signal won={won}",
+            std::process::id()
+        );
+        won
+    }
+
+    pub(crate) fn exit_snapshot(&self) -> String {
+        let (claimed, epoch) = {
+            let inner = self.lock();
+            (inner.process_exit_claimed, inner.winning_epoch)
+        };
+        match (claimed, epoch) {
+            (false, _) => "unclaimed".into(),
+            (true, None) => "signal".into(),
+            (true, Some(n)) => format!("gate({n})"),
         }
-        inner.process_exit_claimed = true;
-        true
     }
 
     // --- command-facing state transitions ------------------------------------
@@ -661,8 +682,45 @@ impl Drop for QuitRoundGuard {
         if !self.armed {
             return;
         }
+        log::info!(
+            "[main-close] pid={} source=gate stage=cancelled epoch={}",
+            std::process::id(),
+            self.epoch
+        );
         let effects = self.gate.abort(self.epoch, QuitAbortReason::Cancelled);
         apply_quit_gate_effects(self.host.as_ref(), &effects);
+    }
+}
+
+pub(crate) fn valid_quit_id(id: &str) -> bool {
+    let Some((token, number)) = id.strip_prefix("quit-").and_then(|s| s.split_once('-')) else {
+        return false;
+    };
+    id.len() <= 64
+        && !token.is_empty()
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub(crate) fn safe_attempt(id: &str) -> &str {
+    if valid_quit_id(id) {
+        id
+    } else {
+        "invalid"
+    }
+}
+
+fn claim_and_exit(gate: &QuitGate, host: &dyn QuitGateHost, epoch: u64) {
+    let won = gate.try_claim_exit(epoch);
+    log::info!(
+        "[main-close] pid={} source=gate stage=claim epoch={epoch} won={won}",
+        std::process::id()
+    );
+    if won {
+        exit_closing_detached(host);
     }
 }
 
@@ -686,13 +744,16 @@ fn force_quit_round(gate: &QuitGate, host: &dyn QuitGateHost, epoch: Option<u64>
             false
         }
     };
+    let decision = if claimed { "Exiting" } else { "Stale" };
+    log::info!(
+        "[main-close] pid={} source=gate stage=force epoch={supplied} outcome={decision}",
+        std::process::id()
+    );
     if !claimed {
         return QuitOutcome::stale(supplied);
     }
     gate.notify.notify_waiters();
-    if gate.try_claim_exit(supplied) {
-        exit_closing_detached(host);
-    }
+    claim_and_exit(gate, host, supplied);
     QuitOutcome::exiting(supplied)
 }
 
@@ -754,9 +815,21 @@ pub async fn quit_gate_run(
 
     let (new_epoch, receivers) = match install_quit_round(gate.as_ref()) {
         Ok(installed) => installed,
-        Err(outcome) => return Ok(outcome),
+        Err(outcome) => {
+            log::info!(
+                "[main-close] pid={} source=gate outcome=InFlight epoch={}",
+                std::process::id(),
+                outcome.epoch
+            );
+            return Ok(outcome);
+        }
     };
 
+    log::info!(
+        "[main-close] pid={} source=gate stage=installed epoch={new_epoch} attempt={}",
+        std::process::id(),
+        safe_attempt(&attempt_id)
+    );
     let mut guard = QuitRoundGuard {
         gate: Arc::clone(&gate),
         host: Arc::clone(&host),
@@ -766,12 +839,18 @@ pub async fn quit_gate_run(
 
     // Start event before awaiting any gate, so main can show its progress UI
     // and its 10-second Force offer for a round that is already installed.
-    if let Err(e) = host.emit_to(
-        QUIT_GATE_MAIN_LABEL,
-        "app_quit_started",
-        serde_json::json!({ "epoch": new_epoch, "attemptId": attempt_id }),
-    ) {
-        log::warn!("[quit-gate] app_quit_started emit failed: {e}");
+    if host
+        .emit_to(
+            QUIT_GATE_MAIN_LABEL,
+            "app_quit_started",
+            serde_json::json!({ "epoch": new_epoch, "attemptId": attempt_id }),
+        )
+        .is_err()
+    {
+        log::info!(
+            "[main-close] pid={} source=gate stage=emit-abort epoch={new_epoch} reason=Cancelled",
+            std::process::id()
+        );
         // An unobservable live round is worse than no round: tear it down and
         // return its own terminal result.
         guard.armed = false;
@@ -843,8 +922,14 @@ pub async fn quit_gate_run(
     };
 
     guard.armed = false;
-    if outcome.outcome == QuitOutcomeKind::Exiting && gate.try_claim_exit(new_epoch) {
-        exit_closing_detached(host.as_ref());
+    log::info!(
+        "[main-close] pid={} source=gate stage=decision epoch={new_epoch} outcome={:?} reason={:?}",
+        std::process::id(),
+        outcome.outcome,
+        outcome.reason
+    );
+    if outcome.outcome == QuitOutcomeKind::Exiting {
+        claim_and_exit(&gate, host.as_ref(), new_epoch);
     }
     Ok(outcome)
 }
