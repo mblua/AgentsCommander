@@ -14,9 +14,11 @@ use uuid::Uuid;
 
 use crate::session::manager::PendingCreateBinding;
 
-use super::admission::{CoordinatorPhase, CriticalAdmissionGuard};
+use super::admission::CoordinatorPhase;
+pub(super) use super::admission::{CriticalAdmissionGuard, CriticalAdmissionReservation};
 pub(crate) use super::authority::FinalizedOwnedCarryOutcome;
 use super::replacement::ReplacementOwner;
+pub(super) use super::replacement::{OwnedReplacementContinuation, ReplacementAdmissionStep};
 use super::CoordinatorJob;
 
 pub(super) struct CoordinatorEnvelope {
