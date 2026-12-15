@@ -439,7 +439,6 @@ const ProjectPanel: Component = () => {
   const closeEditTeamModal = () => setEditingTeamTarget(null);
   const [restarting, setRestarting] = createSignal(false);
   const [restartError, setRestartError] = createSignal("");
-
   const applyRestartPrompt = async () => {
     const prompt = restartPrompt();
     if (!prompt || restarting()) return;
@@ -468,7 +467,6 @@ const ProjectPanel: Component = () => {
       setRestarting(false);
     }
   };
-
   const dismissRestartPrompt = () => {
     if (restarting()) return;
     setRestartError("");
@@ -478,7 +476,10 @@ const ProjectPanel: Component = () => {
   const [newAgentTarget, setNewAgentTarget] = createSignal<{ projectPath: string } | null>(null);
   const [newTeamTarget, setNewTeamTarget] = createSignal<{ projectPath: string } | null>(null);
   const [newWorkgroupTarget, setNewWorkgroupTarget] = createSignal<{ projectPath: string } | null>(null);
-  const [newLoopTarget, setNewLoopTarget] = createSignal<{ projectPath: string } | null>(null);
+  const [newLoopTarget, setNewLoopTarget] = createSignal<{
+    projectPath: string;
+    initial?: { roomPath: string; workgroup: string; coordinatorName: string };
+  } | null>(null);
   const [editingLoopTarget, setEditingLoopTarget] = createSignal<{ projectPath: string; loopId: string } | null>(null);
   // Loops whose configured room cannot be resolved, loaded once per
   // mount. In-memory and per-session: dismissing does not persist.
@@ -508,7 +509,6 @@ const ProjectPanel: Component = () => {
 
   const alertLoopIsLoaded = (alert: UnresolvedLoopTarget) =>
     findProjectByPath(alert.projectPath)?.loops.some((l) => l.id === alert.loopId) === true;
-
   const setAlertOpenError = (loopId: string, message: string) =>
     setLoopTargetOpenErrors((prev) => ({ ...prev, [loopId]: message }));
 
@@ -516,7 +516,6 @@ const ProjectPanel: Component = () => {
    *  in flight cannot write its failure into the cleared error map: a later
    *  refresh would surface that write as a stale error row. */
   let loopTargetNoticeGeneration = 0;
-
   const dismissLoopTargetNotice = () => {
     loopTargetNoticeGeneration += 1;
     setLoopTargetAlerts([]);
@@ -607,7 +606,6 @@ const ProjectPanel: Component = () => {
     }
     return null;
   });
-
   const livePickerScopeContext = createMemo<AgentPickerScopeContext | undefined>(() => {
     const target = replicaCodingAgentTarget();
     if (!target) return undefined;
@@ -683,7 +681,6 @@ const ProjectPanel: Component = () => {
     const resumeOnLaunch = !!(
       effectiveAutoClosedAt(replica) || effectiveManuallyClosedAt(replica)
     );
-
     setPendingLaunch({
       path: replica.path,
       sessionName: replicaSessionName(wg, replica),
@@ -813,7 +810,6 @@ const ProjectPanel: Component = () => {
         // (no microtask window). A stale continuation must never touch shared
         // editor state that a newer editor owns.
         let titleEditEpoch = 0;
-
         const resetTitleEditState = () => {
           titleEditEpoch += 1;
           setTitleEdit(null);
@@ -855,7 +851,6 @@ const ProjectPanel: Component = () => {
 
         const [repoRemotes, setRepoRemotes] = createSignal<Record<string, GithubRepoRef | null>>({});
         let repoRemotesGen = 0;
-
         const browseSupported = () => isTauri;
 
         const resolveRepoRemotes = (repos: SessionRepo[]) => {
@@ -880,7 +875,6 @@ const ProjectPanel: Component = () => {
         };
 
         type RepoBrowseItem = { id: "main" | "branch"; label: string; url: string };
-
         const repoBrowseItems = (repo: SessionRepo | null): RepoBrowseItem[] => {
           if (!browseSupported() || !repo) return [];
           const ref = repoRemotes()[repo.sourcePath];
@@ -1248,7 +1242,6 @@ const ProjectPanel: Component = () => {
 
         let replicaCtxMenuEl: HTMLDivElement | undefined;
         let dismissCtx: (() => void) | null = null;
-
         let replicaCtxMenuCloseTimer: number | undefined;
         const cancelReplicaCtxMenuClose = () => {
           if (replicaCtxMenuCloseTimer === undefined) return;
@@ -1273,7 +1266,6 @@ const ProjectPanel: Component = () => {
             dismissCtx = null;
           }
         };
-
         onCleanup(cleanupCtx);
 
         const closeReplicaCtxMenu = () => {
@@ -1377,7 +1369,6 @@ const ProjectPanel: Component = () => {
 
         const positionReplicaCtxMenu = (x: number, y: number) => {
           if (!replicaCtxMenuEl) return;
-
           const { width, height } = replicaCtxMenuEl.getBoundingClientRect();
           const maxX = Math.max(
             CONTEXT_MENU_VIEWPORT_MARGIN,
@@ -1387,7 +1378,6 @@ const ProjectPanel: Component = () => {
             CONTEXT_MENU_VIEWPORT_MARGIN,
             window.innerHeight - height - CONTEXT_MENU_VIEWPORT_MARGIN
           );
-
           setReplicaCtxMenu((current) =>
             current
               ? {
@@ -1462,7 +1452,6 @@ const ProjectPanel: Component = () => {
           setGroupFlyoutOpen(true);
           reclampGroupFlyout();
         };
-
         const activateGroupFlyout = (anchor: HTMLElement) => {
           closeRepoFlyout(); // The early-return path below skips openGroupFlyout
           if (groupFlyoutOpen() && groupFlyoutAnchorEl === anchor) {
@@ -1542,7 +1531,6 @@ const ProjectPanel: Component = () => {
         const focusFirstRepoFlyoutItem = () => {
           queueMicrotask(() => repoFlyoutEl?.querySelector("button")?.focus());
         };
-
         const focusRepoTriggerQuietly = (anchor: HTMLElement | undefined) => {
           if (!anchor?.isConnected) return;
           suppressRepoFocusOpen = true;
@@ -1571,7 +1559,6 @@ const ProjectPanel: Component = () => {
           repoRemotesGen++;
           setRepoRemotes({});
         });
-
         onCleanup(cancelRepoFlyoutClose);
 
         const restartReplicaSession = async (
@@ -1755,7 +1742,6 @@ const ProjectPanel: Component = () => {
           startedLive: boolean;
           startingBridge: NonNullable<ReturnType<typeof bridgesStore.getBridge>> | null;
         };
-
         const currentReplicaTelegramInvocation = (
           token: ReplicaTelegramInvocation,
         ): Session | null => {
@@ -1776,7 +1762,6 @@ const ProjectPanel: Component = () => {
         ) => {
           event.stopPropagation();
           if (activeReplicaMenu()?.sessionId !== sessionId) return;
-
           const session = sessionsStore.sessions.find((candidate) => candidate.id === sessionId);
           const startingBridge = bridgesStore.getBridge(sessionId) ?? null;
           const startedLive = !!session && isSessionLive(session);
@@ -1901,7 +1886,6 @@ const ProjectPanel: Component = () => {
 
         const groupAlreadyMatches = (wg: AcWorkgroup, groupId: string) =>
           groupMatchesWorkgroup(compiledGroups(), groupId, wg);
-
         const toggleExistingGroup = async (wg: AcWorkgroup, groupId: string) => {
           setGroupMenuError("");
           try {
@@ -2096,6 +2080,23 @@ const ProjectPanel: Component = () => {
         const renderAddToGroupItem = (wg: AcWorkgroup, replica: AcAgentReplica) => (
           <Show when={replica.isCoordinator}>
             <div class="context-separator" />
+            <button
+              type="button"
+              class="session-context-option"
+              data-ac-testid={`replica.${automationIdPart(wg.path)}.newLoop`}
+              onClick={() => {
+                const projectPath = proj.path;
+                const initial = {
+                  roomPath: wg.path,
+                  workgroup: wg.name,
+                  coordinatorName: replica.name,
+                };
+                closeReplicaCtxMenu();
+                setNewLoopTarget({ projectPath, initial });
+              }}
+            >
+              New loop
+            </button>
             <button
               class="session-context-option session-context-submenu-trigger"
               onMouseEnter={(e) => openGroupFlyout(e.currentTarget)}
@@ -2433,7 +2434,6 @@ const ProjectPanel: Component = () => {
             console.error("Failed to open Matrix folder:", e);
           }
         };
-
         const openReplicaFolder = async (path: string) => {
           closeReplicaCtxMenu();
           try {
@@ -2442,7 +2442,6 @@ const ProjectPanel: Component = () => {
             console.error("Failed to open Replica folder:", e);
           }
         };
-
         const openRepoFolder = async (path: string) => {
           closeReplicaCtxMenu();
           try {
@@ -4867,6 +4866,7 @@ const ProjectPanel: Component = () => {
           <NewLoopModal
             projectPath={proj().path}
             workgroups={proj().workgroups}
+            initial={newLoopTarget()?.initial}
             onClose={() => setNewLoopTarget(null)}
           />
         </Portal>
