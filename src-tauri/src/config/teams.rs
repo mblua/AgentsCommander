@@ -13,6 +13,7 @@ use thiserror::Error;
 use crate::config::ac_root::{find_ac_root_segment, has_ac_root};
 use crate::config::agent_config::CodingAgentEntry;
 use crate::config::instructions_filename::CLAUDE_MD_FILE_NAME;
+use crate::config::peer_status::PeerSessionIndex;
 use peer_projection::{is_false, LeanPeerInfo};
 
 mod discovery;
@@ -699,8 +700,8 @@ fn read_role(repo_path: &str) -> String {
 /// API handler calls this with the caller's bound replica root, so an API
 /// `peers` response is byte-identical to the CLI's for the same fixture. Keeps
 /// `PeerInfo` and `discover_peers` private; only `LeanPeerInfo` is exposed.
-pub fn lean_peers(root: &str) -> Result<Vec<LeanPeerInfo>, String> {
-    let peers = discover_peers(root)?;
+pub fn lean_peers<I: PeerSessionIndex>(root: &str) -> Result<Vec<LeanPeerInfo>, String> {
+    let peers = discover_peers::<I>(root)?;
     Ok(peers.iter().map(LeanPeerInfo::from).collect())
 }
 
