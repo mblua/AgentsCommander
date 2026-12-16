@@ -234,11 +234,9 @@ pub(crate) fn read_regular_config(path: &Path) -> std::io::Result<Option<String>
         use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
-    let mut file = options.open(path)?;
+    let file = options.open(path)?;
     check_config_metadata(&file.metadata()?, false)?;
-    let mut content = String::new();
-    file.read_to_string(&mut content)?;
-    Ok(Some(content))
+    std::io::read_to_string(file).map(Some)
 }
 
 pub(crate) fn inspect_local_config_target(path: &Path) -> std::io::Result<std::fs::Metadata> {

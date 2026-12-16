@@ -759,6 +759,7 @@ fn color_rejects_directories_and_simulated_links() {
 #[test]
 fn color_fifo_refusal_releases_both_locks() {
     use crate::config::local_config_io::update_project_color_object;
+    use std::os::unix::ffi::OsStrExt;
     use std::os::unix::fs::FileTypeExt;
 
     let temp = project_with_ac_root();
@@ -768,11 +769,10 @@ fn color_fifo_refusal_releases_both_locks() {
     let journal = Some(dir.path());
     project_settings_path_in(project, journal).unwrap();
     let path = settings_path(project);
-    assert!(std::process::Command::new("mkfifo")
-        .arg(&path)
-        .status()
-        .unwrap()
-        .success());
+    let fifo = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    // SAFETY: fifo owns the NUL-terminated path for the duration of the call.
+    let result = unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) };
+    assert_eq!(result, 0, "{}", std::io::Error::last_os_error());
     let before = color_inventory(dir.path());
     assert!(load_project_color(project).is_err());
     assert!(save_project_color_in(project, Some("rose"), journal).is_err());
