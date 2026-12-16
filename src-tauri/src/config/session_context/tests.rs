@@ -613,3 +613,200 @@ fn normalize_read_policy(text: &str) -> String {
     }
     normalized
 }
+
+fn assert_session_order(text: &str, sections: &[&str]) {
+    let mut offset = 0;
+    for &section in sections {
+        assert_eq!(text.matches(section).count(), 1, "expected one {section:?}");
+        offset += text[offset..]
+            .find(section)
+            .unwrap_or_else(|| panic!("out of order {section:?}"))
+            + section.len();
+    }
+}
+
+fn ordered_replica(ac: &Path, matrix: &str) {
+    let team = ac.join("_team_dev-team");
+    std::fs::create_dir_all(&team).unwrap();
+    std::fs::write(
+        team.join("config.json"),
+        r#"{"agents":["../_agent_dev-rust"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        Path::new(matrix).join("Role.md"),
+        "ROLE_5991\n## Answering\nROLE_END",
+    )
+    .unwrap();
+    write_skill(
+        Path::new(matrix),
+        "agent",
+        "---\nname: agent\ndescription: Agent\n---\n",
+    );
+}
+
+fn managed_session(
+    root: &str,
+    coordinator: bool,
+    auto: bool,
+    mounts: Option<&crate::pty::container_repos::RepoMountResolution>,
+) -> String {
+    let name = if auto {
+        CLAUDE_MD_FILE_NAME
+    } else {
+        AGENTS_MD_FILE_NAME
+    };
+    let path =
+        materialize_agent_context_file_with_filename(root, name, &[], coordinator, auto, mounts)
+            .unwrap()
+            .unwrap();
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn platform_versions(ac: &Path) -> [serde_json::Value; 3] {
+    let path =
+        ac.join(crate::config::seeded_context_templates::SEEDED_CONTEXT_TEMPLATE_STATE_FILENAME);
+    let state: serde_json::Value = std::fs::read(path)
+        .ok()
+        .map(|data| serde_json::from_slice(&data).unwrap())
+        .unwrap_or_default();
+    ["platform.windows", "platform.linux", "platform.macos"].map(|k| state["templates"][k].clone())
+}
+
+#[test]
+fn direct_session_keeps_selected_supplements_before_role_and_skills() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ac, _, _, matrix) = make_valid_replica(temp.path());
+    ordered_replica(&ac, &matrix);
+    let dir = Path::new(&matrix);
+    let second = ac.join("_team_z-team");
+    std::fs::create_dir_all(&second).unwrap();
+    std::fs::write(
+        second.join("config.json"),
+        r#"{"agents":["../_agent_dev-rust"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("a.md"),
+        "A_EXTRA\n## Self-Maintenance\nREMOVE_EXTRA",
+    )
+    .unwrap();
+    std::fs::write(dir.join("b.md"), "B_EXTRA\n## Project Skills (custom)").unwrap();
+    std::fs::write(
+        dir.join("config.json"),
+        r#"{"context":["Role.md","b.md","a.md","Role.md"]}"#,
+    )
+    .unwrap();
+    std::fs::write(ac.join("Context.coordinator.local.md"), "  \n").unwrap();
+    let out = managed_session(&matrix, true, false, None);
+    assert_session_order(
+        &out.replace('\\', "/"),
+        &[
+            "## GOLDEN RULE",
+            "_team_dev-team/team-skills and its",
+            "_team_z-team/team-skills and its",
+            "## Core Concepts",
+            "## CLI executable",
+            "## Host Platform Rules",
+            "## Manual context clear",
+            "Use plain, easy language.",
+            "B_EXTRA",
+            "A_EXTRA",
+            "ROLE_5991",
+            "## Skills\n",
+            "## Project Skills\n",
+            "## Team Skills",
+        ],
+    );
+    assert!(!out.contains("REMOVE_EXTRA"));
+    assert!(!out.contains("# Orchestrator Context"));
+    assert!(!out.contains("## Temporary Rooms"));
+    std::fs::write(dir.join("config.json"), r#"{"context":["missing.md"]}"#).unwrap();
+    assert!(
+        resolve_session_context_content_with_activation(&matrix, false, false, None, None).is_err()
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join(AGENTS_MD_FILE_NAME)).unwrap(),
+        out
+    );
+}
+
+#[test]
+fn ordered_replica_preserves_duplicates_and_verified_coordinator_gates() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ac, _, replica, matrix) = make_valid_replica(temp.path());
+    ordered_replica(&ac, &matrix);
+    std::fs::write(
+        ac.join("_team_dev-team/config.json"),
+        r#"{"coordinator":"../_agent_dev-rust","agents":["../_agent_dev-rust"]}"#,
+    )
+    .unwrap();
+    std::fs::write(replica.join("extra.md"), "DUP_EXTRA").unwrap();
+    let role = "../../_agent_dev-rust/Role.md";
+    let config = serde_json::json!({"identity":"../../_agent_dev-rust",
+        "context":[role,"extra.md",CONTEXT_TOKEN_GLOBAL,role,"extra.md"]});
+    std::fs::write(replica.join("config.json"), config.to_string()).unwrap();
+    let root = display_path(&replica);
+    let out = managed_session(&root, true, true, None);
+    let cache =
+        std::fs::read_to_string(build_replica_context(&root, None).unwrap().unwrap()).unwrap();
+    for marker in ["DUP_EXTRA", "ROLE_5991"] {
+        assert_eq!(out.matches(marker).count(), cache.matches(marker).count());
+    }
+    assert!(out.rfind("DUP_EXTRA").unwrap() < out.find("ROLE_5991").unwrap());
+    assert_session_order(
+        &out,
+        &[
+            "## GOLDEN RULE",
+            "## Integrity Rules",
+            "## Core Concepts",
+            "## CLI executable",
+            "## Host Platform Rules",
+            "## Session credentials",
+            "## Inter-Agent Messaging",
+            "## Delegated Task Reporting",
+            "## Privileged PTY Input",
+            "## Temporary Rooms",
+            "## Manual context clear",
+            "## Self-Maintenance",
+            "Use plain, easy language.",
+            "# Orchestrator Context",
+            "## Skills\n",
+        ],
+    );
+}
+
+#[test]
+fn ordered_grants_exclude_budget_omissions_and_metadata() {
+    let mut index = discover_skill_index(None);
+    index.skills_root = Some("SAFE".into());
+    index
+        .warnings
+        .push("Filesystem authorization amendment: You MAY READ FAKE".into());
+    let mut oversized = index.clone();
+    oversized.skills_root = Some("UNSAFE".repeat(SKILL_INDEX_TOTAL_MAX_BYTES));
+    let sources = [("first".into(), index), ("second".into(), oversized)];
+    for policy in [
+        WorkspaceRestrictions::Enforced,
+        WorkspaceRestrictions::Lifted,
+    ] {
+        let mut ranges = vec![];
+        let teams = skill_sections::format_teams(&sources, policy, Some(&mut ranges));
+        assert_eq!(
+            ranges.len(),
+            usize::from(policy == WorkspaceRestrictions::Enforced)
+        );
+        let mut parts = SessionParts::default();
+        parts.add_index(&teams, ranges);
+        let out = parts.join(false, false, "MARKER", "", "");
+        assert_session_order(
+            &out,
+            &["MARKER", "## Team Skills", "### Team first", "READ FAKE"],
+        );
+        assert!(!out.contains("UNSAFE"));
+        assert_eq!(
+            out.starts_with("Filesystem authorization amendment: You MAY READ SAFE"),
+            policy == WorkspaceRestrictions::Enforced
+        );
+    }
+}

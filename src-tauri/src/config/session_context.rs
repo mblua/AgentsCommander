@@ -11,14 +11,14 @@ mod templates;
 
 use crate::config::instance_artifacts::CONTEXT_CACHE_DIR_NAME;
 use crate::config::instructions_filename::{AGENTS_MD_FILE_NAME, CLAUDE_MD_FILE_NAME};
-use agent_template::resolve_agent_context_with_activation;
-pub(crate) use agent_template::PTY_INPUT_COORDINATOR_CONTEXT;
-pub(crate) use agent_template::TEMP_ROOM_COORDINATOR_CONTEXT;
 pub use agent_template::{get_default_agent_template, get_default_coordinator_template};
 #[cfg(test)]
 use agent_template::{
     render_agent_context_template_inner, render_default_agent_context, resolve_agent_context,
+    resolve_agent_context_with_activation, TEMP_ROOM_GRANT,
 };
+use agent_template::{resolve_captured_context, SessionParts};
+pub(crate) use agent_template::{PTY_INPUT_COORDINATOR_CONTEXT, TEMP_ROOM_COORDINATOR_CONTEXT};
 pub use builders::build_replica_context;
 use builders::{
     build_direct_matrix_context, build_replica_context_with_activation,
@@ -31,15 +31,10 @@ use builders::{
     root_conditions, root_runtime_values,
 };
 #[cfg(test)]
-use default_context::render_integrity_rules_block;
-#[cfg(all(test, target_os = "windows"))]
-use default_context::WINDOWS_SHELL_ROUTING;
-#[cfg(all(test, not(target_os = "windows")))]
-use default_context::WINDOWS_SHELL_ROUTING;
-#[cfg(test)]
 use default_context::{
-    host_platform_rules_default, host_platform_rules_filename, render_root_runtime_prologue_inner,
-    render_write_restrictions_block, CORE_CONCEPTS_SECTION,
+    host_platform_rules_default, host_platform_rules_filename, render_integrity_rules_block,
+    render_root_runtime_prologue_inner, render_write_restrictions_block, CORE_CONCEPTS_SECTION,
+    WINDOWS_SHELL_ROUTING,
 };
 use default_context::{
     render_host_platform_rules_block, render_inter_agent_messaging_block,
@@ -70,11 +65,11 @@ pub use materialize::{
     materialize_agent_context_file, materialize_agent_context_file_with_filename,
     sweep_context_cache_at_startup, sweep_context_cache_dir,
 };
-#[cfg(test)]
-use repos::agent_repos_header;
 pub use repos::git_ceiling_directories_for_session_root;
 pub(crate) use repos::is_canonical_agent_matrix_dir;
-use repos::{render_agent_repos_string, resolved_paths_include_path, write_combined_context_file};
+#[cfg(test)]
+use repos::{agent_repos_header, write_combined_context_file};
+use repos::{render_agent_repos_string, resolved_paths_include_path, write_captured_context};
 use skill_index::{
     collect_skill_index, discover_skill_index, display_path, resolve_skill_owner_root,
     sanitize_skill_metadata_for_context, truncate_chars, SkillIndex, SkillMetadata,
@@ -87,21 +82,18 @@ use skill_index::{
 use skill_index::{SKILLS_DIR_NAME, SKILL_FRONTMATTER_MAX_BYTES, SKILL_MD_FILENAME};
 #[cfg(test)]
 use skill_sections::{
-    accept_skill_team, canonical_skill_member, render_team_skills_section, replica_skill_team,
-    resolve_project_skill_root,
+    accept_skill_team, canonical_skill_member, project_skills_for_session,
+    render_team_skills_section, replica_skill_team, resolve_project_skill_root,
+    team_skills_for_session,
 };
 use skill_sections::{
-    append_budget_summary, project_skills_for_session, push_with_budget, render_skills_section,
-    skill_trigger_text, team_skills_for_session,
+    append_budget_summary, capture_project_skills, capture_team_skills, push_with_budget,
+    render_skills_section, skill_trigger_text,
 };
-#[cfg(test)]
-use std::collections::HashMap;
-#[cfg(test)]
-use std::io::Write;
 use std::path::Path;
-#[cfg(test)]
-use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
+#[cfg(test)]
+use std::{collections::HashMap, io::Write, path::PathBuf};
 pub use templates::create_default_context_templates;
 pub(crate) use templates::{
     atomically_replace_context_template, create_default_context_templates_under_settings,
@@ -265,6 +257,16 @@ fn ensure_session_context_with_config(
     repo_mounts: Option<&crate::pty::container_repos::RepoMountResolution>,
     activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
 ) -> Result<String, String> {
+    ensure_captured_context(agent_root, config, repo_mounts, activation, None)
+}
+
+fn ensure_captured_context(
+    agent_root: &str,
+    config: Option<&serde_json::Value>,
+    repo_mounts: Option<&crate::pty::container_repos::RepoMountResolution>,
+    activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
+    mut parts: Option<&mut SessionParts>,
+) -> Result<String, String> {
     if root_context_candidate(agent_root) {
         verify_root_context_identity(agent_root)?;
         super::root_agent::ensure_default_root_agent_skills_at(Path::new(agent_root))?;
@@ -285,8 +287,6 @@ fn ensure_session_context_with_config(
     let context_dir = config_dir.join(CONTEXT_CACHE_DIR_NAME);
     crate::filesystem::session_context::ensure_context_directory(&context_dir)
         .map_err(|e| format!("Failed to create context-cache dir: {}", e))?;
-
-    // Canonicalize path for consistent display in the GOLDEN RULE text
     let canonical_root = crate::filesystem::session_context::canonical_context_source(agent_root)
         .map(|p| display_path(&p))
         .unwrap_or_else(|_| agent_root.to_string());
@@ -299,13 +299,14 @@ fn ensure_session_context_with_config(
     let skill_owner_root = resolve_skill_owner_root(agent_root, matrix_root.as_deref());
     let skill_index = discover_skill_index(skill_owner_root.as_deref());
     let skills_section = render_skills_section(&skill_index);
-    let project_section = project_skills_for_session(
+    let mut grants = Vec::new();
+    let project_section = capture_project_skills(
         agent_root,
         matrix_root.as_deref(),
         &skill_index,
         restrictions,
+        Some(&mut grants),
     );
-
     for warning in &skill_index.warnings {
         log::warn!("[skills] {}", warning);
     }
@@ -314,13 +315,9 @@ fn ensure_session_context_with_config(
             log::warn!("[skills] {}: {}", skill.folder_name, warning);
         }
     }
-
     let hash = simple_hash(agent_root);
     let file_path = context_dir.join(format!("ac-context-{}.md", hash));
-
-    // Raw and canonical Root identities return above without entering the global
-    // resolver or creating project/coordinator/platform templates.
-    let mut content = resolve_agent_context_with_activation(
+    let mut content = resolve_captured_context(
         &canonical_root,
         matrix_root.as_deref(),
         &skills_section,
@@ -329,13 +326,21 @@ fn ensure_session_context_with_config(
         repo_mounts,
         activation,
         restrictions,
+        parts.as_deref_mut(),
     )?;
-    content.push_str(&project_section);
-    content.push_str(&team_skills_for_session(
+    let mut team_grants = Vec::new();
+    let team_section = capture_team_skills(
         agent_root,
         matrix_root.as_deref(),
         restrictions,
-    ));
+        Some(&mut team_grants),
+    );
+    if let Some(parts) = parts {
+        parts.add_index(&project_section, grants);
+        parts.add_index(&team_section, team_grants);
+    }
+    content.push_str(&project_section);
+    content.push_str(&team_section);
     crate::filesystem::session_context::write_context_cache(&file_path, content)
         .map_err(|e| format!("Failed to write per-agent AgentsCommanderContext.md: {}", e))?;
     log::info!(
@@ -343,7 +348,6 @@ fn ensure_session_context_with_config(
         agent_root,
         file_path
     );
-
     Ok(file_path.to_string_lossy().to_string())
 }
 
@@ -448,7 +452,6 @@ fn resolve_replica_matrix_root(replica_root: &str) -> Result<Option<String>, Str
     if !is_replica_agent_dir(replica_root) {
         return Ok(None);
     }
-
     let replica_path = std::path::Path::new(replica_root);
     crate::config::replica_identity::read_and_repair_wg_replica_config(
         replica_path,
