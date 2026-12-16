@@ -13,6 +13,7 @@ use crate::filesystem::projects as project_fs;
 use crate::session::manager::SessionManager;
 use crate::session::session::SessionRepo;
 use serde::Serialize;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -240,4 +241,121 @@ pub(crate) fn deliver_poll_task(
         emit(&next)?;
     }
     Ok(next)
+}
+
+fn board_paths<'a>(root: &'a Path, room: Option<&str>) -> Option<(&'a Path, Option<&'a Path>)> {
+    if !root.is_absolute()
+        || root
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        return None;
+    }
+    let agent = root.file_name()?.to_str()?;
+    if root.to_str()?.contains('\0') {
+        return None;
+    }
+    let parent = root.parent()?;
+    let (ac, room_path) = if let Some(room) = room {
+        let name = parent.file_name()?.to_str()?;
+        if agent.strip_prefix("__agent_")?.is_empty()
+            || !(name == room || cfg!(windows) && name.eq_ignore_ascii_case(room))
+            || crate::config::entity_prefix::strip_entity_prefix(room)?.is_empty()
+        {
+            return None;
+        }
+        (parent.parent()?, Some(parent))
+    } else {
+        if agent.strip_prefix("_agent_")?.is_empty() {
+            return None;
+        }
+        (parent, None)
+    };
+    if !crate::config::ac_root::is_ac_root_name(ac.file_name()?.to_str()?) {
+        return None;
+    }
+    Some((ac, room_path))
+}
+
+fn board_title(
+    room: &Path,
+    project: &String,
+    ac: &Path,
+    read: &impl Fn(&Path) -> Option<String>,
+) -> Option<String> {
+    use crate::cli::task_ops;
+    validate_snapshot_room(room.to_str()?, std::slice::from_ref(project)).ok()?;
+    let canonical = project_fs::canonical_project_path(room).ok()?;
+    if canonical.parent()? != ac || canonical.file_name() != room.file_name() {
+        return None;
+    }
+    let text = read(&canonical)?;
+    task_ops::title_value_of(&task_ops::parse_task(&text)).filter(|s| !s.trim().is_empty())
+}
+
+pub(crate) use super::replica_read::read_board_task;
+
+pub(crate) struct BoardMetadata<'a> {
+    pub(crate) project: &'a str,
+    pub(crate) room: Option<&'a str>,
+    pub(crate) color: Option<String>,
+    pub(crate) title: Option<String>,
+}
+
+pub(crate) struct BoardSnapshot {
+    registered: HashSet<String>,
+    colors: HashMap<PathBuf, Option<(PathBuf, Option<String>)>>,
+    titles: HashMap<PathBuf, Option<String>>,
+}
+
+impl BoardSnapshot {
+    pub(crate) fn new(projects: Vec<String>, archived: Vec<String>) -> Self {
+        Self {
+            registered: projects.into_iter().chain(archived).collect(),
+            colors: HashMap::new(),
+            titles: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn metadata<'a>(
+        &mut self,
+        root: &'a Path,
+        room: Option<&str>,
+        color: &impl Fn(&Path) -> Option<String>,
+        read: &impl Fn(&Path) -> Option<String>,
+    ) -> Option<BoardMetadata<'a>> {
+        let (ac, room) = board_paths(root, room)?;
+        let project = ac.parent()?;
+        project.file_name()?;
+        let project = project.to_str()?;
+        let mut data = BoardMetadata {
+            project,
+            room: room.and_then(Path::to_str),
+            color: None,
+            title: None,
+        };
+        let Some(registered) = self.registered.get(project) else {
+            return Some(data);
+        };
+        let metadata = self.colors.entry(ac.to_owned()).or_insert_with(|| {
+            let path = Path::new(registered);
+            let canonical = project_fs::canonical_project_path(path).ok()?;
+            let workspace = project_fs::canonical_project_path(ac).ok()?;
+            if workspace != crate::config::ac_root::ac_root_for_project(&canonical) {
+                return None;
+            }
+            Some((workspace, color(path)))
+        });
+        if let Some((workspace, value)) = metadata {
+            data.color = value.clone();
+            if let Some(room) = room {
+                data.title = self
+                    .titles
+                    .entry(room.to_owned())
+                    .or_insert_with(|| board_title(room, registered, workspace, read))
+                    .clone();
+            }
+        }
+        Some(data)
+    }
 }

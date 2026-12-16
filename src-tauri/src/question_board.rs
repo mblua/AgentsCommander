@@ -96,6 +96,15 @@ pub(crate) struct MessageView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct QuestionView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) project_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) room_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) task_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) project_color: Option<String>,
+
     pub(crate) id: i64,
     pub(crate) owner_fqn: String,
     pub(crate) project: String,

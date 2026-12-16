@@ -246,3 +246,7 @@ pub(crate) fn read_task_fields(wg_path: &Path) -> TaskFields {
     let task_title = crate::commands::entity_creation::parse_task_title(&content);
     (task, task_title)
 }
+
+pub(crate) fn read_board_task(room: &Path) -> Option<String> {
+    crate::filesystem::tasks::read_board_task(room)
+}

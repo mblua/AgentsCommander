@@ -210,7 +210,7 @@ pub(crate) struct RoomCount {
     blocking: bool,
 }
 
-fn room_key(root: &str, room: &str) -> Option<String> {
+fn normalized_path(root: &str, depth: usize) -> Option<(String, bool)> {
     let drive = |path: &str| {
         let bytes = path.as_bytes();
         matches!(bytes, [c, b':', b'/' | b'\\', ..] if c.is_ascii_alphabetic())
@@ -220,32 +220,46 @@ fn room_key(root: &str, room: &str) -> Option<String> {
     let (prefix, path, minimum) = if windows {
         normalized = root.replace('\\', "/").to_ascii_lowercase();
         if let Some(path) = normalized.strip_prefix("//?/unc/") {
-            ("//", path, 5)
+            ("//", path, 2)
         } else if let Some(path) = normalized.strip_prefix("//?/") {
-            drive(path).then_some(("", path, 5))?
+            drive(path).then_some(("", path, 2))?
         } else if let Some(path) = normalized.strip_prefix("//") {
-            ("//", path, 5)
+            ("//", path, 2)
         } else {
-            ("", normalized.as_str(), 5)
+            ("", normalized.as_str(), 2)
         }
     } else {
-        ("/", root.strip_prefix('/')?, 4)
+        ("/", root.strip_prefix('/')?, 1)
     };
-    let mut parts: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
-    if parts.len() < minimum || parts.pop()?.strip_prefix("__agent_")?.is_empty() {
+    let parts: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
+    (parts.len() >= minimum + depth).then(|| (format!("{prefix}{}", parts.join("/")), windows))
+}
+
+pub(crate) fn path_key(root: &str) -> Option<String> {
+    let (path, _) = normalized_path(root, 0)?;
+    Some(hash_path(&path))
+}
+
+fn room_key(root: &str, room: &str) -> Option<String> {
+    let (path, windows) = normalized_path(root, 3)?;
+    let (parent, agent) = path.rsplit_once('/')?;
+    if agent.strip_prefix("__agent_")?.is_empty() {
         return None;
     }
-    let parent = *parts.last()?;
-    if !(parent == room || windows && parent.eq_ignore_ascii_case(room)) {
+    let (_, name) = parent.rsplit_once('/')?;
+    if !(name == room || windows && name.eq_ignore_ascii_case(room)) {
         return None;
     }
-    let path = format!("{prefix}{}", parts.join("/"));
+    Some(hash_path(parent))
+}
+
+fn hash_path(path: &str) -> String {
     let hash = path
         .bytes()
         .fold(0x6c62272e07bb014262b821756295c58du128, |hash, byte| {
             (hash ^ u128::from(byte)).wrapping_mul(0x1000000000000000000013b)
         });
-    Some(format!("{hash:032x}"))
+    format!("{hash:032x}")
 }
 
 fn parse_author(author: &str) -> Result<Author, QuestionBoardError> {
@@ -317,6 +331,10 @@ fn view(tx: &Transaction<'_>, row: QuestionRow) -> Result<QuestionView, Question
     let state = parse_state(&state)?;
     let messages = read_messages(tx, id)?;
     Ok(QuestionView {
+        project_key: None,
+        room_key: None,
+        task_title: None,
+        project_color: None,
         id,
         owner_fqn,
         project,
@@ -604,14 +622,28 @@ impl QuestionStore {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn list(&self) -> Result<Vec<QuestionView>, QuestionBoardError> {
+        Ok(self
+            .list_with_roots()?
+            .into_iter()
+            .map(|(view, _)| view)
+            .collect())
+    }
+
+    pub(crate) fn list_with_roots(
+        &self,
+    ) -> Result<Vec<(QuestionView, String)>, QuestionBoardError> {
         self.write(|tx| {
-            let sql = format!("SELECT {QUESTION_COLUMNS} FROM questions ORDER BY id DESC");
+            let sql =
+                format!("SELECT {QUESTION_COLUMNS}, owner_root FROM questions ORDER BY id DESC");
             let mut statement = tx.prepare(&sql)?;
             let rows = statement
-                .query_map([], question_row)?
+                .query_map([], |row| Ok((question_row(row)?, row.get(14)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows.into_iter().map(|row| view(tx, row)).collect()
+            rows.into_iter()
+                .map(|(row, root)| Ok((view(tx, row)?, root)))
+                .collect()
         })
     }
 
