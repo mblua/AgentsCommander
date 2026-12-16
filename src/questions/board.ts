@@ -76,6 +76,73 @@ export function mergeOrder(
   return result;
 }
 
+export function groupKeys(q: QuestionView) {
+  const project = q.projectKey == null
+    ? JSON.stringify(["project", "name", q.project])
+    : JSON.stringify(["project", "key", q.projectKey]);
+  const room = q.room === null ? ["none"]
+    : q.roomKey == null ? ["name", q.room] : ["key", q.roomKey];
+  return { project, room: JSON.stringify(["room", project, ...room]) };
+}
+
+interface ProjectGroup {
+  name: string;
+  color?: string | null;
+  total: number;
+  rooms: string[];
+}
+
+interface RoomGroup {
+  project: string;
+  name: string;
+  title: string;
+  waiting: number;
+  blocking: number;
+  ids: number[];
+}
+
+/** Stable primitive keys let a single keyed list move headers and cards independently. */
+export function groupRows(order: readonly number[], byId: ReadonlyMap<number, QuestionView>) {
+  const projects = new Map<string, ProjectGroup>();
+  const rooms = new Map<string, RoomGroup>();
+  for (const id of order) {
+    const q = byId.get(id);
+    if (!q) continue;
+    const key = groupKeys(q);
+    let project = projects.get(key.project);
+    if (!project) {
+      project = { name: q.project, color: q.projectColor, total: 0, rooms: [] };
+      projects.set(key.project, project);
+    }
+    project.total++;
+    let room = rooms.get(key.room);
+    if (!room) {
+      room = {
+        project: key.project,
+        name: q.room ?? "Project agents",
+        title: q.room === null ? "No room" : q.taskTitle?.trim() || "Untitled task",
+        waiting: 0,
+        blocking: 0,
+        ids: [],
+      };
+      project.rooms.push(key.room);
+      rooms.set(key.room, room);
+    }
+    room.ids.push(id);
+    if (isOpen(q) && q.turn === "user") room.waiting++;
+    if (isOpen(q) && q.blocking) room.blocking++;
+  }
+  const rows: (string | number)[] = [];
+  for (const [key, project] of projects) {
+    rows.push(key);
+    for (const room of project.rooms) {
+      rows.push(room);
+      for (const id of rooms.get(room)!.ids) rows.push(id);
+    }
+  }
+  return { projects, rooms, rows };
+}
+
 /** First question in `order`, other than `sentId`, that is open and waiting for the user. */
 export function nextWaiting(
   order: readonly number[],
