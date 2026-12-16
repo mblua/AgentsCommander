@@ -143,7 +143,9 @@ pub(crate) fn append_quit_diagnostic<R: tauri::Runtime>(
     if fields.values().any(|v| !v.is_string() && !v.is_number()) {
         return Err(INVALID.into());
     }
-    let r: CloseRecord = serde_json::from_value(record).map_err(|_| INVALID)?;
+    let Ok(r) = serde_json::from_value::<CloseRecord>(record) else {
+        return Err(INVALID.into());
+    };
     if !valid_quit_id(&r.close_id)
         || r.attempt_id.as_deref().is_some_and(|id| !valid_quit_id(id))
         || r.epoch.is_some_and(|n| n > 9_007_199_254_740_991)
