@@ -787,6 +787,28 @@ fn install_quit_round(
     Ok((new_epoch, receivers))
 }
 
+fn request_quit_consent(gate: &QuitGate, host: &dyn QuitGateHost, new_epoch: u64) {
+    let targets: Vec<String> = {
+        let mut inner = gate.lock();
+        inner
+            .live_round(new_epoch)
+            .map(|round| round.snapshot.iter().cloned().collect())
+            .unwrap_or_default()
+    };
+    for label in &targets {
+        if let Err(e) = host.emit_to(
+            label,
+            "app_quit_requested",
+            serde_json::json!({ "epoch": new_epoch, "label": label }),
+        ) {
+            log::warn!("[quit-gate] app_quit_requested emit to {label} failed: {e}");
+        }
+    }
+
+    // A round with no gates consents immediately.
+    gate.finalize_consent(new_epoch);
+}
+
 /// Runs a quit round to its terminal outcome. `force` takes the epoch to
 /// supersede; a non-force call allocates a fresh one.
 pub async fn quit_gate_run(
@@ -867,25 +889,7 @@ pub async fn quit_gate_run(
         return Ok(outcome);
     }
 
-    let targets: Vec<String> = {
-        let mut inner = gate.lock();
-        inner
-            .live_round(new_epoch)
-            .map(|round| round.snapshot.iter().cloned().collect())
-            .unwrap_or_default()
-    };
-    for label in &targets {
-        if let Err(e) = host.emit_to(
-            label,
-            "app_quit_requested",
-            serde_json::json!({ "epoch": new_epoch, "label": label }),
-        ) {
-            log::warn!("[quit-gate] app_quit_requested emit to {label} failed: {e}");
-        }
-    }
-
-    // A round with no gates consents immediately.
-    gate.finalize_consent(new_epoch);
+    request_quit_consent(&gate, host.as_ref(), new_epoch);
 
     let mut receivers: futures_util::stream::FuturesUnordered<_> = receivers.into_iter().collect();
 
