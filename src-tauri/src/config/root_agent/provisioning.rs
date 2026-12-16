@@ -14,6 +14,7 @@ use super::{
     ROOT_CONTEXT_BEFORE_TOKEN_MINIMIZATION_MD, ROOT_CONTEXT_BEFORE_WORKSPACE_PROSE_MD,
     ROOT_COORDINATION_MESSAGING_PARAGRAPH, ROOT_ROLE_MD,
 };
+use crate::config::entity_creation::matrices::create_agent_matrix_layout;
 use crate::config::ROOT_AGENT_DIR_NAME;
 use crate::filesystem::agent_files;
 use crate::filesystem::projects::entities::roles;
@@ -131,16 +132,14 @@ pub fn ensure_root_agent_dir() -> Result<String, String> {
 
 pub(crate) fn ensure_root_agent_dir_at(root_dir: &Path) -> Result<(), String> {
     validate_root_agent_root_path(root_dir)?;
-    crate::commands::entity_creation::create_agent_matrix_layout(root_dir).map_err(
-        |(sub, e)| {
-            format!(
-                "Failed to create root agent layout entry '{}' at {}: {}",
-                sub,
-                root_dir.display(),
-                e
-            )
-        },
-    )?;
+    create_agent_matrix_layout(root_dir).map_err(|(sub, e)| {
+        format!(
+            "Failed to create root agent layout entry '{}' at {}: {}",
+            sub,
+            root_dir.display(),
+            e
+        )
+    })?;
     validate_root_agent_root_path(root_dir)?;
     ensure_default_root_agent_skills_at(root_dir)?;
 
