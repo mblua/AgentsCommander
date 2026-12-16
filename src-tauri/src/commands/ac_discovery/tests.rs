@@ -1,4 +1,5 @@
 use super::*;
+use crate::commands::web::board_questions;
 use crate::config::settings::AppSettings;
 use crate::pty::git_watcher::GitWatcher;
 use crate::pty::idle_detector::IdleDetector;
@@ -266,3 +267,212 @@ mod gitignore_rules;
 mod project;
 mod snapshot_null;
 mod snapshot_refresh;
+
+use crate::config::project_settings::{load_project_color, PROJECT_SETTINGS_FILE};
+use crate::question_board::{store::QuestionStore, NewQuestion, Owner};
+
+fn board_fixture() -> (tempfile::TempDir, QuestionStore, String) {
+    let tmp = tempfile::tempdir().unwrap();
+    let store = QuestionStore::open(tmp.path().join("board.db")).unwrap();
+    let project = tmp.path().join("project");
+    std::fs::create_dir_all(project.join(".ac/room-1")).unwrap();
+    let path = project.to_str().unwrap().to_owned();
+    let owner = Owner {
+        fqn: "p:room-1/a".into(),
+        root: format!("{path}/.ac/room-1/__agent_a"),
+    };
+    let question = NewQuestion {
+        question: "Choose?".into(),
+        level1: "First".into(),
+        level2: "Second".into(),
+        options: vec!["yes".into(), "no".into(), "other".into()],
+        multiple: false,
+        blocking: false,
+    };
+    store.post(&owner, &question, chrono::Utc::now()).unwrap();
+    (tmp, store, path)
+}
+
+fn board_list(store: &QuestionStore, active: Vec<String>, archived: Vec<String>) -> Value {
+    let rows = board_questions(
+        store.list_with_roots().unwrap(),
+        active,
+        archived,
+        |path| load_project_color(path).ok().flatten(),
+        read_board_task,
+    );
+    serde_json::to_value(&rows[0]).unwrap()
+}
+
+#[test]
+fn board_history_follows_current_registration_and_never_migrates() {
+    use std::fs;
+    let (_tmp, store, path) = board_fixture();
+    let ac = Path::new(&path).join(".ac");
+    let task = ac.join("room-1/TASK.md");
+    let legacy = ac.join("project-settings.json");
+    let current = ac.join(PROJECT_SETTINGS_FILE);
+    fs::write(&legacy, r#"{"projectColor":"blue"}"#).unwrap();
+    fs::write(ac.join(".gitignore"), "keep").unwrap();
+    fs::write(ac.join("journal"), "old").unwrap();
+    let inventory = || {
+        fs::read_dir(&ac)
+            .unwrap()
+            .map(|entry| {
+                let file = entry.unwrap().path();
+                let bytes = fs::read(&file).ok();
+                (file, bytes)
+            })
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let before = inventory();
+    let missing = board_list(&store, vec![], vec![path.clone()]);
+    assert_eq!(before, inventory());
+    assert!(missing.get("taskTitle").is_none() && missing.get("projectColor").is_none());
+    for (archived, title, color) in [
+        (false, "First", "rose"),
+        (true, "Archived", "blue"),
+        (false, "Restored", "green"),
+    ] {
+        fs::write(&task, format!("---\ntitle: '{title}'\n---\n")).unwrap();
+        fs::write(&current, json!({"projectColor":color}).to_string()).unwrap();
+        let before = inventory();
+        let paths = vec![path.clone()];
+        let row = if archived {
+            board_list(&store, vec![], paths)
+        } else {
+            board_list(&store, paths, vec![])
+        };
+        assert_eq!(before, inventory());
+        assert_eq!(row["taskTitle"], title);
+        assert_eq!(row["projectColor"], color);
+        for key in ["roomKey", "projectKey"] {
+            assert_eq!(row[key].as_str().unwrap().len(), 32);
+            assert_eq!(row[key], missing[key]);
+        }
+        assert!(!row.to_string().contains("__agent_"));
+        assert!(row.get("ownerRoot").is_none());
+    }
+    let removed = board_list(&store, vec![], vec![]);
+    assert_eq!(removed, missing);
+    fs::remove_dir_all(ac).unwrap();
+    assert_eq!(board_list(&store, vec![path], vec![]), missing);
+}
+
+#[test]
+fn board_title_matches_snapshot_with_bounded_utf8() {
+    use std::fs;
+    let (_tmp, store, path) = board_fixture();
+    let room = Path::new(&path).join(".ac/room-1");
+    let task = room.join("TASK.md");
+    let list = || board_list(&store, vec![path.clone()], vec![]);
+    for (title, size) in [
+        ("USER: O''Brien", 65561),
+        ("USER: A --- B", 262143),
+        ("Title", 262144),
+    ] {
+        let mut text = format!("---\ntitle: '{title}'\n---\n").into_bytes();
+        text.resize(size, b'a');
+        fs::write(&task, text).unwrap();
+        let expected = crate::cli::task_ops::read_snapshot(&room).unwrap();
+        assert_eq!(list()["taskTitle"], expected.task_title.unwrap());
+    }
+    let mut excess = b"---\ntitle: 'Excess'\n---\n".to_vec();
+    excess.resize(262145, b'x');
+    for bytes in [
+        vec![0xff],
+        vec![],
+        b"---\ntitle: '   '\n---\n".to_vec(),
+        excess,
+    ] {
+        fs::write(&task, bytes).unwrap();
+        assert!(list().get("taskTitle").is_none());
+    }
+    fs::remove_file(&task).unwrap();
+    fs::create_dir(task).unwrap();
+    assert!(list().get("taskTitle").is_none());
+}
+
+#[test]
+fn board_paths_reject_invalid_owners_and_cache_failed_reads() {
+    use std::cell::Cell;
+    let (_tmp, store, path) = board_fixture();
+    let row = store.list_with_roots().unwrap().remove(0).0;
+    let mut origin = row.clone();
+    origin.room = None;
+    let mut legacy = row.clone();
+    legacy.room = Some("wg-old".into());
+    std::fs::create_dir(Path::new(&path).join(".ac/wg-old")).unwrap();
+    let colors = Cell::new(0);
+    let reads = Cell::new(0);
+    let rows = board_questions(
+        vec![
+            (origin, format!("{path}/.ac/_agent_a")),
+            (legacy, format!("{path}/.ac/wg-old/__agent_a")),
+            (row.clone(), format!("{path}/.ac/room-1/__agent_a")),
+            (row.clone(), format!("{path}/.ac/room-1/__agent_b")),
+            (
+                row.clone(),
+                format!("{path}/../project/.ac/room-1/__agent_a"),
+            ),
+            (row.clone(), format!("{path}/other/room-1/__agent_a")),
+            (row.clone(), format!("{path}/.ac/room-2/__agent_a")),
+            (row.clone(), "relative/.ac/room-1/__agent_a".into()),
+            (row, format!("{path}/nested/.ac/room-1/__agent_a")),
+        ],
+        vec![path.clone()],
+        vec![path],
+        |_| {
+            colors.set(colors.get() + 1);
+            None
+        },
+        |_| {
+            reads.set(reads.get() + 1);
+            None
+        },
+    );
+    assert_eq!((colors.get(), reads.get()), (1, 2));
+    assert!(rows[0].room_key.is_none());
+    assert_eq!(rows[0].project_key, rows[1].project_key);
+    assert_ne!(rows[1].room_key, rows[2].room_key);
+    assert_eq!(rows[2].room_key, rows[3].room_key);
+    for q in &rows[4..8] {
+        assert!(q.room_key.is_none() && q.project_key.is_none());
+    }
+    assert_ne!(rows[8].project_key, rows[0].project_key);
+}
+
+#[test]
+fn board_refuses_links_before_open_and_rechecks_handle() {
+    use crate::filesystem::tasks::{board_text, BoardFileType};
+    use std::cell::Cell;
+    let (_tmp, store, path) = board_fixture();
+    let kind = |symlink, reparse| BoardFileType {
+        regular: true,
+        symlink,
+        reparse,
+    };
+    for (link, reparse, handle) in [
+        (true, false, false),
+        (false, true, false),
+        (false, true, true),
+    ] {
+        let opens = Cell::new(0);
+        let rows = board_questions(
+            store.list_with_roots().unwrap(),
+            vec![path.clone()],
+            vec![],
+            |_| None,
+            |_| {
+                board_text(kind(link, reparse && !handle), || {
+                    opens.set(opens.get() + 1);
+                    Some((&b"---\ntitle: forbidden\n---\n"[..], kind(false, handle)))
+                })
+            },
+        );
+        assert_eq!(opens.get(), usize::from(handle));
+        assert!(serde_json::to_value(rows).unwrap()[0]
+            .get("taskTitle")
+            .is_none());
+    }
+}

@@ -96,17 +96,60 @@ pub(super) fn read_config_root(path: &Path, allow_create: bool) -> Result<Value,
         path: path.to_path_buf(),
         source,
     })?;
-    let parsed: Value =
-        serde_json::from_str(&content).map_err(|source| ConfigJsonError::Parse {
-            path: path.to_path_buf(),
-            source,
-        })?;
+    parse_config_root(path, &content)
+}
+
+fn parse_config_root(path: &Path, content: &str) -> Result<Value, ConfigJsonError> {
+    let parsed: Value = serde_json::from_str(content).map_err(|source| ConfigJsonError::Parse {
+        path: path.to_path_buf(),
+        source,
+    })?;
     if !parsed.is_object() {
         return Err(ConfigJsonError::NotObject {
             path: path.to_path_buf(),
         });
     }
     Ok(parsed)
+}
+
+pub(crate) fn inspect_project_settings(path: &Path) -> Result<(), String> {
+    crate::filesystem::local_config::inspect_regular_config(path)
+        .map(|_| ())
+        .map_err(|e| format!("Failed to inspect {}: {e}", path.display()))
+}
+
+fn read_regular_root(path: &Path, allow_create: bool) -> Result<Value, ConfigJsonError> {
+    let content = crate::filesystem::local_config::read_regular_config(path).map_err(|source| {
+        ConfigJsonError::Read {
+            path: path.to_owned(),
+            source,
+        }
+    })?;
+    match content {
+        Some(text) => parse_config_root(path, &text),
+        None if allow_create => Ok(Value::Object(Map::new())),
+        None => Err(ConfigJsonError::Missing {
+            path: path.to_owned(),
+        }),
+    }
+}
+
+pub(crate) fn read_project_color_object(path: &Path) -> Result<Value, String> {
+    read_regular_root(path, true).map_err(Into::into)
+}
+
+pub(crate) fn update_project_color_object(
+    path: &Path,
+    allow_create: bool,
+    mutate: impl FnOnce(&mut Map<String, Value>) -> Result<(), String>,
+) -> Result<Value, String> {
+    update_object(
+        path,
+        allow_create,
+        mutate,
+        publish_temp_config,
+        read_regular_root,
+    )
 }
 
 fn write_config_stage(
@@ -154,6 +197,16 @@ where
     F: FnOnce(&mut Map<String, Value>) -> Result<(), String>,
     P: FnOnce(&Path, &Path) -> Result<(), String>,
 {
+    update_object(path, allow_create, mutate, publish, read_config_root)
+}
+
+fn update_object(
+    path: &Path,
+    allow_create: bool,
+    mutate: impl FnOnce(&mut Map<String, Value>) -> Result<(), String>,
+    publish: impl FnOnce(&Path, &Path) -> Result<(), String>,
+    read_root: fn(&Path, bool) -> Result<Value, ConfigJsonError>,
+) -> Result<Value, String> {
     let _writer = ConfigWriterActive::enter("update_config_json_object")?;
     let _guard = lock_local_config_writes();
 
@@ -165,7 +218,7 @@ where
     ensure_config_parent(path)?;
     let _file_lock = acquire_config_file_write_lock(path, CONFIG_LOCK_TIMEOUT)?;
 
-    let mut root = read_config_root(path, allow_create)?;
+    let mut root = read_root(path, allow_create)?;
 
     let obj = root
         .as_object_mut()

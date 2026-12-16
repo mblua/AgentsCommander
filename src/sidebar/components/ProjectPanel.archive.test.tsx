@@ -147,7 +147,7 @@ describe("ProjectPanel project menu actions", () => {
 
       contextMenu(byTestId(headerId));
       await waitFor(() => expect(menuButtons().map((b) => b.textContent?.trim())).toEqual([
-        "New Agent", "New Team", "New Room", "New Loop",
+        "New Agent", "New Team", "New Room", "New Loop", "Project color...",
         "Open Project Folder", "Archive Project", "Remove Project",
       ]));
       const action = byTestId<HTMLButtonElement>(

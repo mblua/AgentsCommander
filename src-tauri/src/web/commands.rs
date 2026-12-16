@@ -566,6 +566,31 @@ async fn dispatch_browser_project_command(
             project_file_difference_value(args).await
         }
 
+        BrowserProjectCommand::GetProjectColor => {
+            let path = require_str(args, "path")?;
+            let result =
+                crate::commands::project_settings::get_project_color_inner(&state.settings, &path)
+                    .await?;
+            Ok(json!(result))
+        }
+
+        BrowserProjectCommand::SetProjectColor => {
+            use crate::commands::project_settings::{
+                project_color_updated_payload, set_project_color_inner, PROJECT_COLOR_UPDATED_EVENT,
+            };
+            let path = require_str(args, "path")?;
+            let color = require_json(args, "color")?;
+            let result = set_project_color_inner(&state.settings, &path, color).await?;
+            let payload = project_color_updated_payload(&path, &result);
+            broadcast_all(
+                state.desktop_events.as_ref(),
+                &state.broadcaster,
+                PROJECT_COLOR_UPDATED_EVENT,
+                &payload,
+            );
+            Ok(json!(result))
+        }
+
         BrowserProjectCommand::GetProjectGroups => {
             let path = require_str(args, "path")?;
             let result = crate::commands::project_settings::get_project_groups_inner(&path)?;

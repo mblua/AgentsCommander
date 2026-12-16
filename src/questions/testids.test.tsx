@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
 
 vi.mock("../shared/question-board", () => ({ QuestionBoardAPI: api }));
 vi.mock("../shared/ipc", () => ({
+  transport: { listen: vi.fn(async () => () => undefined) },
   SettingsAPI: {
     get: vi.fn(async () => ({ mainZoom: 1 })),
     update: vi.fn(async () => undefined),
@@ -129,8 +130,13 @@ describe("Questions automation targets", () => {
       "", ".header", ".actions", ".menu", ".menu.state", ".level1.text",
       ".level2", ".level2.text", ".option.0", ".option.1", ".answer", ".send",
     ];
-    expect(seen.size).toBe(31);
+    const project = JSON.stringify(["project", "name", "p"]);
+    const room = JSON.stringify(["room", project, "name", "room-1"]);
+    expect(seen.size).toBe(34);
     expect(seen).toEqual(new Set([
+      "questions.focus",
+      `questions.project.${encodeURIComponent(project)}`,
+      `questions.room.${encodeURIComponent(room)}`,
       "questions.root", "questions.search", "questions.filter.project",
       "questions.filter.room", "questions.filter.state", "questions.list",
       ...[7, 9].flatMap((id) => suffixes.map((suffix) => `questions.card.${id}${suffix}`)),
@@ -193,7 +199,6 @@ describe("Questions automation targets", () => {
 
   it("keeps one target per card while its project is folded and reopened", async () => {
     await mount();
-    root.querySelector<HTMLInputElement>(".qb-group input")!.click();
     const project = root.querySelector<HTMLButtonElement>(".qb-project")!;
     const cards = [target("card.9"), target("card.7")];
     expect(cardOrder()).toEqual([9, 7]);

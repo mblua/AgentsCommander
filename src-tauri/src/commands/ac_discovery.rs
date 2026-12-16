@@ -117,7 +117,6 @@ use replica_read::{
     extract_task_first_line, origin_project_for_replica_identity, read_preferred_agent_id,
     read_preferred_agent_id_logged, read_replica_config_with_valid_identity,
 };
-pub(crate) use task_snapshot::task_snapshot_inner;
 pub use task_snapshot::{
     __cmd__task_get_snapshot, __cmd__task_get_snapshot_at, __tauri_command_name_task_get_snapshot,
     __tauri_command_name_task_get_snapshot_at, task_get_snapshot, task_get_snapshot_at,
@@ -127,6 +126,7 @@ use task_snapshot::{
     deliver_poll_task, poll_task_snapshot, validate_snapshot_room, DiscoveryBranchPayload,
     ReplicaBranchEntry,
 };
+pub(crate) use task_snapshot::{read_board_task, task_snapshot_inner, BoardSnapshot};
 
 /// Per-call monotonic ID partitioning concurrent `discover_*` invocations in the log
 /// stream. See plan §3 A0 (round-2 G5 + round-3 H1 placement-fix). Consumed only by

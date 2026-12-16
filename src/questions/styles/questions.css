@@ -58,7 +58,8 @@ html[data-window="questions"] .qb-page .qb-action-label {
 .qb-bar > *,
 .qb-meta > *,
 .qb-options span,
-.qb-project > span {
+.qb-project > span,
+.qb-room > span {
   min-width: 0;
   max-width: 100%;
 }
@@ -77,6 +78,7 @@ html[data-window="questions"] .qb-page .qb-action-label {
 
 .qb-zoom button,
 .qb-project,
+.qb-room,
 .qb-empty button {
   background: var(--sidebar-surface);
   border: 1px solid var(--sidebar-border);
@@ -92,17 +94,39 @@ html[data-window="questions"] .qb-page .qb-action-label {
 
 .qb-zoom button:enabled:hover,
 .qb-empty button:hover,
-.qb-project:hover {
+.qb-room:hover {
   background: var(--sidebar-hover);
 }
 
-.qb-project {
+.qb-project,
+.qb-room:not([hidden]) {
   display: flex;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 8px;
   text-align: left;
-  font-weight: 600;
   scroll-margin-top: var(--qb-bar-h, 46px);
+}
+
+.qb-page .qb-project {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--qb-project-color, var(--sidebar-surface)) 14%,
+    var(--sidebar-surface));
+}
+
+.qb-project:hover,
+.qb-room:hover {
+  border-color: var(--sidebar-fg-dim);
+}
+
+.qb-project-label {
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.qb-room-meta {
+  display: block;
+  font-size: 0.9em;
 }
 
 .qb-empty button {
@@ -465,7 +489,8 @@ html[data-window="questions"] .qb-page .qb-action-label {
   }
 
   .qb-card,
-  .qb-project {
+  .qb-project,
+  .qb-room {
     scroll-margin-top: 0;
   }
 

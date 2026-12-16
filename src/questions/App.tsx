@@ -3,6 +3,7 @@ import { For, Show, batch, createMemo, createSignal, onCleanup, onMount } from "
 import type { Component } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { QuestionBoardAPI, type QuestionView } from "../shared/question-board";
+import { onProjectColorUpdated, projectColorStyle } from "../shared/project-color";
 import { onTransportConnectionState } from "../shared/ipc";
 import {
   getZoomState, initZoom, onZoomChange, setUiZoom, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP,
@@ -10,6 +11,8 @@ import {
 import type { UnlistenFn } from "../shared/transport";
 import {
   DEFAULT_FILTERS,
+  groupKeys,
+  groupRows,
   mergeOrder,
   nextWaiting,
   sortedIds,
@@ -35,34 +38,53 @@ const QuestionsApp: Component = () => {
   const byId = createMemo(() => new Map(data.list.map((q) => [q.id, q])));
   const projects = createMemo(() => distinct(data.list.map((q) => q.project)));
   const rooms = createMemo(() => distinct(data.list.map((q) => q.room)));
-  const [grouped, setGrouped] = createSignal(false);
+  const groups = createMemo(() => groupRows(order(), byId()));
   const [collapsed, setCollapsed] = createSignal(new Set<string>());
-  const groups = createMemo(() => {
-    const map = new Map<string, number[]>();
-    if (!grouped()) return map;
-    for (const id of order()) {
-      const q = byId().get(id);
-      if (!q) continue;
-      const ids = map.get(q.project);
-      if (ids) ids.push(id);
-      else map.set(q.project, [id]);
-    }
-    return map;
-  });
-  const rows = createMemo(() => {
-    if (!grouped()) return order();
-    const keys: (string | number)[] = [];
-    for (const [name, ids] of groups()) {
-      keys.push(name);
-      for (const id of ids) keys.push(id);
-    }
-    return keys;
-  });
-  const setExpanded = (name: string, expanded: boolean) => {
+  const [focus, setFocus] = createSignal(false);
+  const [activeRoom, setActiveRoom] = createSignal<string>();
+  let lastOpened: string | undefined;
+
+  const roomOpen = (key: string) => focus() ? activeRoom() === key : !collapsed().has(key);
+  const hidden = (q: QuestionView) => {
+    const { project, room } = groupKeys(q);
+    return collapsed().has(project) || !roomOpen(room);
+  };
+  const setExpanded = (key: string, expanded: boolean) => {
     const next = new Set(collapsed());
-    if (expanded) next.delete(name);
-    else next.add(name);
+    if (expanded) next.delete(key);
+    else next.add(key);
     setCollapsed(next);
+  };
+  const expandRoom = (key: string) => {
+    lastOpened = key;
+    if (focus()) setActiveRoom(key);
+    else setExpanded(key, true);
+  };
+  const toggleRoom = (key: string) => {
+    if (!roomOpen(key)) expandRoom(key);
+    else if (focus()) setActiveRoom(undefined);
+    else setExpanded(key, false);
+  };
+  const changeFocus = (enabled: boolean) => {
+    if (enabled) {
+      const visible = groups().rows.filter((key): key is string => {
+        if (typeof key !== "string") return false;
+        const room = groups().rooms.get(key);
+        return !!room && !collapsed().has(room.project) && roomOpen(key);
+      });
+      setActiveRoom(lastOpened && visible.includes(lastOpened) ? lastOpened : visible[0]);
+    } else {
+      // Include filtered-out rooms, even those that arrived while focus was on.
+      const next = new Set(collapsed());
+      for (const q of data.list) {
+        const { room } = groupKeys(q);
+        if (room === activeRoom()) next.delete(room);
+        else next.add(room);
+      }
+      setCollapsed(next);
+      setActiveRoom(undefined);
+    }
+    setFocus(enabled);
   };
 
   const [zoom, setZoom] = createSignal(getZoomState().zoom);
@@ -126,6 +148,7 @@ const QuestionsApp: Component = () => {
   let again = false;
   let disposed = false;
   const refresh = async () => {
+    if (disposed) return;
     if (inFlight) {
       again = true;
       return;
@@ -173,11 +196,12 @@ const QuestionsApp: Component = () => {
       resort();
       const next = nextWaiting(order(), byId(), id);
       if (next === undefined || disposed) return;
-      const project = byId().get(next)?.project;
-      if (grouped() && project !== undefined && collapsed().has(project)) {
+      const { project, room } = groupKeys(byId().get(next)!);
+      batch(() => {
         setExpanded(project, true);
-      }
-      patch(next, { open: true, formOpen: true });
+        expandRoom(room);
+        patch(next, { open: true, formOpen: true });
+      });
       const card = list.querySelector(`[data-question-id="${next}"]`);
       card?.scrollIntoView({ block: "nearest" });
       card?.querySelector("textarea")?.focus({ preventScroll: true });
@@ -226,10 +250,18 @@ const QuestionsApp: Component = () => {
     }).catch((error) => console.error("Failed to initialize zoom:", error));
     const unlistens: Promise<UnlistenFn>[] = [
       QuestionBoardAPI.onChanged(() => void refresh()),
+      onProjectColorUpdated(() => void refresh()),
       onTransportConnectionState((s) => {
         if (s.state === "connected") void refresh();
       }),
     ];
+    const onVisible = () => {
+      if (!document.hidden) void refresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    const timer = window.setInterval(() => {
+      if (data.list.length > 0) onVisible();
+    }, 15_000);
     let gesture: {
       id: number;
       x: number;
@@ -303,6 +335,8 @@ const QuestionsApp: Component = () => {
     void refresh();
     onCleanup(() => {
       disposed = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
       unsubscribeZoom();
       document.removeEventListener("keydown", shiftedPlus);
       stopZoom?.();
@@ -358,10 +392,11 @@ const QuestionsApp: Component = () => {
         <label class="qb-group">
           <input
             type="checkbox"
-            checked={grouped()}
-            onChange={(e) => preservePosition(() => setGrouped(e.currentTarget.checked))}
+            data-ac-testid="questions.focus"
+            checked={focus()}
+            onChange={(e) => preservePosition(() => changeFocus(e.currentTarget.checked))}
           />
-          Group by project
+          Focus: one room at a time
         </label>
         <div class="qb-zoom">
           <button
@@ -397,33 +432,63 @@ const QuestionsApp: Component = () => {
             <button type="button" onClick={() => setFilter(DEFAULT_FILTERS)}>Clear filters</button>
           </div>
         </Show>
-        <For each={rows()}>
-          {(id) => typeof id === "string" ? (
-            <button
-              type="button"
-              class="qb-project"
-              aria-expanded={!collapsed().has(id)}
-              onClick={() => setExpanded(id, collapsed().has(id))}
-            >
-              <span aria-hidden="true">{collapsed().has(id) ? "▸" : "▾"}</span>
-              <span>{id} ({groups().get(id)?.length})</span>
-            </button>
-          ) : (
-            <Show when={byId().get(id)}>
-              {(q) => (
-                <QuestionCard
-                  q={q()}
-                  hidden={grouped() && collapsed().has(q().project)}
-                  ui={uiOf(id)}
-                  patch={(p) => patch(id, p)}
-                  onToggle={() => toggle(id)}
-                  onSend={() => void send(id)}
-                  onClose={() => void changeState(id, "close")}
-                  onReopen={() => void changeState(id, "reopen")}
-                />
-              )}
-            </Show>
-          )}
+        <For each={groups().rows}>
+          {(id) => {
+            if (typeof id === "number") return (
+              <Show when={byId().get(id)}>
+                {(q) => (
+                  <QuestionCard
+                    q={q()}
+                    hidden={hidden(q())}
+                    ui={uiOf(id)}
+                    patch={(p) => patch(id, p)}
+                    onToggle={() => toggle(id)}
+                    onSend={() => void send(id)}
+                    onClose={() => void changeState(id, "close")}
+                    onReopen={() => void changeState(id, "reopen")}
+                  />
+                )}
+              </Show>
+            );
+            const encoded = encodeURIComponent(id);
+            if (groups().projects.has(id)) {
+              const project = () => groups().projects.get(id);
+              const style = createMemo(() => projectColorStyle(project()?.color));
+              return (
+                <button
+                  type="button"
+                  class="qb-project"
+                  data-ac-testid={`questions.project.${encoded}`}
+                  aria-expanded={!collapsed().has(id)}
+                  style={{ "--qb-project-color": style()?.background }}
+                  onClick={() => setExpanded(id, collapsed().has(id))}
+                >
+                  <span aria-hidden="true">{collapsed().has(id) ? "▸" : "▾"}</span>
+                  <span class="qb-project-label" style={style()}>Project</span>
+                  <span>: {project()?.name} ({project()?.total})</span>
+                </button>
+              );
+            }
+            const room = () => groups().rooms.get(id);
+            return (
+              <button
+                type="button"
+                class="qb-room"
+                data-ac-testid={`questions.room.${encoded}`}
+                hidden={collapsed().has(room()!.project)}
+                aria-expanded={roomOpen(id)}
+                onClick={() => toggleRoom(id)}
+              >
+                <span aria-hidden="true">{roomOpen(id) ? "▾" : "▸"}</span>
+                <span>
+                  <strong>{room()?.title}</strong>
+                  <span class="qb-room-meta">
+                    {room()?.name} · {room()?.waiting} waiting for you · {room()?.blocking} blocking
+                  </span>
+                </span>
+              </button>
+            );
+          }}
         </For>
       </div>
     </div>

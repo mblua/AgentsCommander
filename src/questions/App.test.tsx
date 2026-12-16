@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
 vi.mock("../shared/question-board", () => ({ QuestionBoardAPI: h.api }));
 vi.mock("../shared/ipc", () => ({
   SettingsAPI: h.settings,
+  transport: { listen: vi.fn(async () => () => undefined) },
   onTransportConnectionState: (cb: (s: { state: string; generation: number }) => void) => {
     h.conn.push(cb);
     return Promise.resolve(() => undefined);
@@ -56,9 +57,10 @@ const ids = () =>
   [...document.querySelectorAll("[data-question-id]")].map((e) =>
     Number(e.getAttribute("data-question-id")),
   );
-const groupToggle = () => root.querySelector<HTMLInputElement>(".qb-group input")!;
+const focusToggle = () => root.querySelector<HTMLInputElement>(".qb-group input")!;
 const headings = () => [...root.querySelectorAll<HTMLButtonElement>(".qb-project")];
-const counts = () => headings().map((button) => button.lastElementChild?.textContent);
+const counts = () =>
+  headings().map((button) => button.lastElementChild?.textContent);
 const filter = (name: string, value: string) => {
   const control = root.querySelector<HTMLSelectElement>('select[aria-label="' + name + '"]')!;
   control.value = value;
@@ -184,11 +186,11 @@ describe("QuestionsApp", () => {
       question(12, { project: "A" }),
     ];
     await mount(base);
-    expect(ids()).toEqual([427, 91, 12]);
-    expect(headings()).toHaveLength(0);
-    const toggle = groupToggle();
+    expect(ids()).toEqual([427, 12, 91]);
+    expect(headings()).toHaveLength(2);
+    const toggle = focusToggle();
     expect(toggle.checked).toBe(false);
-    expect(toggle.labels?.[0].textContent).toBe("Group by project");
+    expect(toggle.labels?.[0].textContent).toBe("Focus: one room at a time");
     for (const q of base) {
       expect(head(q.id).textContent).toContain("#" + q.id);
       expect(head(q.id).textContent).not.toContain("#999");
@@ -204,7 +206,10 @@ describe("QuestionsApp", () => {
     toggle.focus();
     toggle.click();
     expect(document.activeElement).toBe(toggle);
-    expect(counts()).toEqual(["A (2)", "B (1)"]);
+    expect(card(91).hidden).toBe(true);
+    toggle.click();
+    root.querySelectorAll<HTMLButtonElement>(".qb-room")[1].click();
+    expect(counts()).toEqual([": A (2)", ": B (1)"]);
     expect(ids()).toEqual([427, 12, 91]);
     const [a, b] = headings();
     expect(a.getAttribute("aria-expanded")).toBe("true");
@@ -221,6 +226,9 @@ describe("QuestionsApp", () => {
     expect(card(427).hidden).toBe(false);
     expect(card(91).hidden).toBe(true);
     b.click();
+    const roomA = root.querySelector<HTMLButtonElement>(".qb-room")!;
+    roomA.click();
+    roomA.click();
     answer.focus();
     answer.setSelectionRange(2, 8, "backward");
     const checkAnswer = () => {
@@ -234,12 +242,12 @@ describe("QuestionsApp", () => {
       expect(card(427).textContent).toContain("Level two 427");
     };
     await emitChange([...base, question(500, { project: "B" })]);
-    expect(counts()).toEqual(["B (2)", "A (2)"]);
+    expect(counts()).toEqual([": B (2)", ": A (2)"]);
     expect(ids()).toEqual([500, 91, 427, 12]);
     checkAnswer();
     toggle.click();
-    expect(headings()).toHaveLength(0);
-    expect(ids()).toEqual([500, 427, 91, 12]);
+    expect(headings()).toHaveLength(2);
+    expect(ids()).toEqual([500, 91, 427, 12]);
     checkAnswer();
     toggle.click();
     expect(ids()).toEqual([500, 91, 427, 12]);
@@ -255,15 +263,15 @@ describe("QuestionsApp", () => {
     ]);
     head(2).click();
     type(textarea(2), "remember");
-    groupToggle().click();
+    focusToggle().click();
     filter("Project", "A");
     filter("Room", "room-1");
     filter("State", "all");
-    expect(counts()).toEqual(["A (2)"]);
+    expect(counts()).toEqual([": A (2)"]);
     const search = root.querySelector<HTMLInputElement>('input[type="search"]')!;
     search.focus();
     type(search, "Question 3");
-    expect(counts()).toEqual(["A (1)"]);
+    expect(counts()).toEqual([": A (1)"]);
     expect(ids()).toEqual([3]);
     expect(document.activeElement).toBe(search);
     type(search, "unknown");
@@ -275,8 +283,8 @@ describe("QuestionsApp", () => {
     clear.click();
     expect(search.value).toBe("");
     expect([...root.querySelectorAll("select")].map((el) => el.value)).toEqual(["", "", "open"]);
-    expect(groupToggle().checked).toBe(true);
-    expect(counts()).toEqual(["A (2)", "B (1)"]);
+    expect(focusToggle().checked).toBe(true);
+    expect(counts()).toEqual([": A (2)", ": B (1)"]);
     expect(ids()).toEqual([4, 2, 1]);
     expect(textarea(2).value).toBe("remember");
   });
@@ -372,7 +380,6 @@ describe("QuestionsApp", () => {
     const source = question(3, { project: "A" });
     const target = question(2, { project: "B" });
     await mount([source, target]);
-    groupToggle().click();
     head(2).click();
     type(textarea(2), "keep");
     head(3).click();
