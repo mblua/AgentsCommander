@@ -146,7 +146,7 @@ describe("project color menu", () => {
     await waitFor(() => expect(label().style.background).toBe("rgb(251, 191, 36)"));
     slow.resolve("green");
     await slow.promise;
-    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(label().style.background).toBe("rgb(251, 191, 36)");
     fake.resolve(get, "bad");
     fake.setConnectionState({ state: "disconnected", generation: 0 });
