@@ -36,6 +36,7 @@ pub mod local_config_io;
 pub(crate) mod local_overlay;
 pub(crate) mod loops;
 pub(crate) mod naming_migration;
+pub(crate) mod peer_status;
 mod placeholders;
 pub mod profile;
 pub(crate) mod project_settings;
