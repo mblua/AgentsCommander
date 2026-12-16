@@ -16,35 +16,24 @@
       ]
     },
     {
-      "id": "c506bc81f1a730cd",
+      "id": "3ce35b28052931af",
       "members": [
         "agentscommander_lib::commands::ac_discovery",
         "agentscommander_lib::commands::ac_discovery::agent_discovery",
         "agentscommander_lib::commands::ac_discovery::branch_watcher",
-        "agentscommander_lib::commands::ac_discovery::context_templates",
-        "agentscommander_lib::commands::ac_discovery::gitignore",
-        "agentscommander_lib::commands::ac_discovery::model",
         "agentscommander_lib::commands::ac_discovery::project_archive",
         "agentscommander_lib::commands::ac_discovery::project_create",
         "agentscommander_lib::commands::ac_discovery::project_discovery",
         "agentscommander_lib::commands::ac_discovery::project_registry",
-        "agentscommander_lib::commands::ac_discovery::replica_read",
-        "agentscommander_lib::commands::ac_discovery::task_snapshot",
-        "agentscommander_lib::commands::entity_creation",
-        "agentscommander_lib::commands::entity_creation::agent_delete_plan",
-        "agentscommander_lib::commands::entity_creation::agent_matrix",
-        "agentscommander_lib::commands::entity_creation::delete_guard",
-        "agentscommander_lib::commands::entity_creation::matrix_layout",
-        "agentscommander_lib::commands::entity_creation::room_number",
-        "agentscommander_lib::commands::entity_creation::team_create",
-        "agentscommander_lib::commands::entity_creation::team_delete",
-        "agentscommander_lib::commands::entity_creation::team_update",
-        "agentscommander_lib::commands::entity_creation::workgroup",
-        "agentscommander_lib::commands::entity_creation::workgroup_delete",
+        "agentscommander_lib::config::archive_gate",
+        "agentscommander_lib::config::coordinator_clocks",
+        "agentscommander_lib::config::projects"
+      ]
+    },
+    {
+      "id": "c6c6807272d3dba8",
+      "members": [
         "agentscommander_lib::commands::role_templates",
-        "agentscommander_lib::commands::wg_delete_diagnostic",
-        "agentscommander_lib::commands::wg_delete_diagnostic::cwd",
-        "agentscommander_lib::commands::wg_delete_diagnostic::restart_manager",
         "agentscommander_lib::config::agency_cache",
         "agentscommander_lib::config::agent_command",
         "agentscommander_lib::config::agent_command::instructions",
@@ -52,7 +41,6 @@
         "agentscommander_lib::config::agent_command::preflight",
         "agentscommander_lib::config::agent_command::profile_hash",
         "agentscommander_lib::config::agent_command::seed_warning",
-        "agentscommander_lib::config::archive_gate",
         "agentscommander_lib::config::coding_agent_profiles",
         "agentscommander_lib::config::coding_agent_profiles::paths",
         "agentscommander_lib::config::coding_agent_profiles::replica_profile",
@@ -73,9 +61,7 @@
         "agentscommander_lib::config::config_seed",
         "agentscommander_lib::config::config_seed::copy",
         "agentscommander_lib::config::config_seed::perform",
-        "agentscommander_lib::config::coordinator_clocks",
         "agentscommander_lib::config::placeholders",
-        "agentscommander_lib::config::projects",
         "agentscommander_lib::config::role_templates",
         "agentscommander_lib::config::root_agent",
         "agentscommander_lib::config::root_agent::file_io",
@@ -168,7 +154,6 @@
         "agentscommander_lib::logging",
         "agentscommander_lib::phone::messaging",
         "agentscommander_lib::pty::backend",
-        "agentscommander_lib::pty::git_watcher",
         "agentscommander_lib::pty::input_route",
         "agentscommander_lib::session::manager",
         "agentscommander_lib::session::manager::binding",
@@ -178,6 +163,14 @@
         "agentscommander_lib::session::manager::prompt",
         "agentscommander_lib::session::selection::authority",
         "agentscommander_lib::session::session"
+      ]
+    },
+    {
+      "id": "3e3c1a418c8baa73",
+      "members": [
+        "agentscommander_lib::commands::wg_delete_diagnostic",
+        "agentscommander_lib::commands::wg_delete_diagnostic::cwd",
+        "agentscommander_lib::commands::wg_delete_diagnostic::restart_manager"
       ]
     },
     {

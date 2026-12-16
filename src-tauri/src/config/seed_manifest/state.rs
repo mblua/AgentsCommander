@@ -11,6 +11,8 @@ use super::{
     COVERAGE, COVERAGE_VERSION, MANAGED_HEADER, MAX_FIELD_BYTES, MAX_MANIFEST_BYTES,
     MAX_MANIFEST_ROWS, SCHEMA_VERSION, SEED_MANIFEST_FILENAME,
 };
+use crate::config::entity_creation::directories::parse_team_from_workgroup_name;
+use crate::config::entity_creation::names::validate_existing_name;
 use chrono::{DateTime, SecondsFormat, Utc};
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
@@ -439,16 +441,14 @@ pub(crate) fn parse_config_scope(scope: &str) -> Result<Vec<String>, SeedManifes
             "config scope must be config:.ac/<room>/<replica>/<dest>: {scope}"
         )));
     }
-    crate::commands::entity_creation::parse_team_from_workgroup_name(&components[1])
-        .map_err(SeedManifestError::Validation)?;
+    parse_team_from_workgroup_name(&components[1]).map_err(SeedManifestError::Validation)?;
     let agent = components[2].strip_prefix("__agent_").ok_or_else(|| {
         SeedManifestError::Validation(format!(
             "config scope replica must be named __agent_<name>: {}",
             components[2]
         ))
     })?;
-    crate::commands::entity_creation::validate_existing_name(agent, "Agent")
-        .map_err(SeedManifestError::Validation)?;
+    validate_existing_name(agent, "Agent").map_err(SeedManifestError::Validation)?;
     crate::config::settings::validate_config_seed_dest(&components[3])
         .map_err(SeedManifestError::Validation)?;
     Ok(components)
