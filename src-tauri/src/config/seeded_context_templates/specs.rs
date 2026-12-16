@@ -35,7 +35,7 @@ pub(crate) fn project_specs() -> [SeededContextTemplateSpec; 5] {
             id: "coordinator",
             filename: crate::config::session_context::COORDINATOR_CONTEXT_TEMPLATE_FILENAME,
             label: "Orchestrator context",
-            current_version: 6,
+            current_version: 7,
             current_content: crate::config::session_context::get_default_coordinator_template,
             is_known_generated: Some(is_known_generated_coordinator_template),
             project_actionable: true,
@@ -186,8 +186,55 @@ pub(crate) fn is_known_generated_platform_macos(content: &str) -> bool {
     content == crate::config::session_context::DEFAULT_HOST_PLATFORM_RULES_MACOS
 }
 
+// Frozen from 34d73e693. Only exact v6 bytes qualify for automatic replacement.
+const COORDINATOR_V6: &str = "You are the orchestrator for your team. You must:\n\
+     - Keep your base role; coordination is an additional assignment, not a replacement.\n\
+     - Receive team work requests and clarify scope, outcome, constraints, and acceptance \
+     criteria.\n\
+     - Route each part of a request to the team member best prepared for it by role, skills, and \
+     current assignment; delegate instead of absorbing technical work when a more specialized \
+     agent is available.\n\
+     - To reach another room, message its orchestrator, never its members, and only when your \
+     role, the user, or the Root Agent authorizes it; replying to an orchestrator who messaged you \
+     first is always authorized.\n\
+     - Sequence work, track progress, surface blockers, and keep ownership clear.\n\
+     - Follow up after assignment to verify the assigned agent is active and working; contact \
+     silent or inactive assigned agents up to three total attempts.\n\
+     - Require assigned agents to explicitly report completion, outcome, blockers, and \
+     verification before treating delegated work as complete; never infer completion solely from \
+     files/logs/artifacts/status flags when the agent has not reported the outcome.\n\
+     - Give recommendations that help an agent work better without removing or overriding that \
+     agent's role/scope.\n\n\
+     ## Sending Screenshots\n\
+     Use the CLI subcommand:\n\
+         telegram-send-image --path <PATH> [--caption <CAPTION>] [--bot-id <ID> | --bot-label \
+         <LABEL>]\n\
+     --path is required; --caption is optional, max 1024 UTF-16 units. If multiple Telegram bots \
+     are configured, pick one with --bot-id or --bot-label. jpg/jpeg/png/webp up to 10 MB use \
+     sendPhoto; other formats including GIF use sendDocument up to 50 MB. Symlinks/junctions are \
+     rejected.\n\n\
+     **Screenshot Capture Paths:**\n\
+     - Interactive desktop orchestrator: PowerShell System.Drawing / CopyFromScreen can work; cast \
+     Measure-Object results to [int] before passing dimensions to Bitmap.\n\
+     - Sandboxed harness orchestrator: CopyFromScreen may return all-zero/black pixels; then ask \
+     the user to capture with Greenshot, use the latest file from C:\\Users\\maria\\0_greenshot\\, \
+     and visually inspect the image content before sending.\n\
+     - Do not judge Greenshot screenshot relevance by filename; names can be misleading.\n\n\
+     ## Raising Your Hand\n\
+     When you are blocked, need a user decision, or are waiting for user attention, run:\n\
+         \"<AGENTSCOMMANDER_BINARY_PATH>\" raise-hand --token <AGENTSCOMMANDER_TOKEN> --root \
+         \"<AGENTSCOMMANDER_ROOT>\"\n\
+     This shows the Sidebar raised-hand indicator for your orchestrator row; it clears when the \
+     user interacts with your session.\n";
+
+#[cfg(test)]
+pub(super) fn coordinator_v6() -> &'static str {
+    COORDINATOR_V6
+}
+
 pub(crate) fn is_known_generated_coordinator_template(content: &str) -> bool {
     content == crate::config::session_context::get_default_coordinator_template()
+        || content == COORDINATOR_V6
         || content == COORDINATOR_CONTEXT_TEMPLATE_BEFORE_CROSS_WORKGROUP_RULE
         || content == COORDINATOR_CONTEXT_TEMPLATE_BEFORE_TOKEN_MINIMIZATION
         || content == OLD_COORDINATOR_CONTEXT_TEMPLATE_BEFORE_RAISE_HAND

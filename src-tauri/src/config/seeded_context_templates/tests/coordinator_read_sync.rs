@@ -159,8 +159,8 @@ fn read_sync_updates_seeded_v3_coordinator_and_bumps_version() {
         .expect("read seeded state");
     let parsed: serde_json::Value = serde_json::from_str(&state).expect("parse seeded state");
     assert_eq!(
-        parsed["templates"]["coordinator"]["currentVersion"], 6,
-        "coordinator current_version must be bumped to 6 by the #1614 room rename"
+        parsed["templates"]["coordinator"]["currentVersion"], 7,
+        "coordinator current_version must be bumped to 7"
     );
     assert_eq!(
         parsed["templates"]["coordinator"]["lastSeededSha256"]
@@ -331,7 +331,7 @@ fn ignored_v3_pair_becomes_pending_against_v4() {
     assert_eq!(updates.len(), 1);
     assert_eq!(updates[0].current_file_sha256, custom_hash);
     assert_eq!(updates[0].current_default_sha256, v4_hash);
-    assert_eq!(updates[0].current_default_version, 6);
+    assert_eq!(updates[0].current_default_version, 7);
     assert_eq!(
         std::fs::read_to_string(ac_root.join(COORDINATOR_CONTEXT_TEMPLATE_FILENAME))
             .expect("read preserved custom coordinator"),
@@ -388,13 +388,13 @@ fn ignored_v3_pair_becomes_pending_against_v4() {
 }
 
 #[test]
-fn ignored_current_v6_pair_remains_suppressed() {
+fn ignored_current_v7_pair_remains_suppressed() {
     let temp = tempfile::tempdir().expect("tempdir");
     let ac_root = temp.path().join(".ac");
     std::fs::create_dir(&ac_root).expect("create workspace");
     let custom = "# Current ignored custom coordinator\n";
     let custom_hash = hash_text(custom);
-    let v4_hash = hash_text(get_default_coordinator_template());
+    let v7_hash = hash_text(get_default_coordinator_template());
     std::fs::write(ac_root.join(COORDINATOR_CONTEXT_TEMPLATE_FILENAME), custom)
         .expect("write custom coordinator");
     let mut state = SeededContextTemplateState::default();
@@ -402,14 +402,14 @@ fn ignored_current_v6_pair_remains_suppressed() {
         "coordinator".to_string(),
         SeededContextTemplateEntry {
             template_id: "coordinator".to_string(),
-            current_version: Some(6),
-            last_seeded_sha256: Some(v4_hash.clone()),
+            current_version: Some(7),
+            last_seeded_sha256: Some(v7_hash.clone()),
             last_observed_sha256: Some(custom_hash.clone()),
-            ignored_default_sha256: Some(v4_hash),
+            ignored_default_sha256: Some(v7_hash),
             ignored_observed_sha256: Some(custom_hash),
         },
     );
-    persist_state(&ac_root, &state).expect("persist ignored v4 pair");
+    persist_state(&ac_root, &state).expect("persist ignored v7 pair");
 
     let mut clock = || fixed_publication_time();
     let mut publications = Vec::new();
@@ -419,7 +419,7 @@ fn ignored_current_v6_pair_remains_suppressed() {
         &mut clock,
         &mut |filename, publication| publications.push((filename, publication)),
     )
-    .expect("scan ignored v4 pair");
+    .expect("scan ignored v7 pair");
     assert!(updates.is_empty());
     assert!(publications.is_empty());
     assert_eq!(
@@ -441,7 +441,7 @@ fn ignored_current_v6_pair_remains_suppressed() {
         &mut clock,
     )
     .completion
-    .expect("classify ignored v4 pair");
+    .expect("classify ignored v7 pair");
     assert!(matches!(
         outcome.target_outcome,
         TemplatePublication::Skipped(ContextTemplateSkipReason::IgnoredByUser)
@@ -667,4 +667,58 @@ fn root_custom_template_is_preserved() {
         .expect("read root context"),
         custom
     );
+}
+
+#[test]
+fn coordinator_v7_publishes_once_for_missing_or_pristine_v6() {
+    let v6 = super::super::specs::coordinator_v6();
+    let name = COORDINATOR_CONTEXT_TEMPLATE_FILENAME;
+    let spec = project_spec_by_filename(name).unwrap();
+    for (present, seeded) in [(false, false), (true, false), (true, true)] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join(".ac");
+        std::fs::create_dir(&root).unwrap();
+        if present {
+            std::fs::write(root.join(name), v6).unwrap();
+        }
+        if seeded {
+            let state = serde_json::json!({"schemaVersion":1,"templates":{"coordinator":{
+                "templateId":"coordinator","currentVersion":6,"lastSeededSha256":hash_text(v6)
+            }}});
+            std::fs::write(
+                root.join(SEEDED_CONTEXT_TEMPLATE_STATE_FILENAME),
+                state.to_string(),
+            )
+            .unwrap();
+            let before = load_state(&root, true).unwrap();
+            let entry = before.trusted_entry(spec).unwrap();
+            assert_eq!(entry.current_version, Some(6));
+            assert_eq!(entry.last_seeded_sha256, Some(hash_text(v6)));
+        }
+
+        let at = fixed_publication_time();
+        assert_one_publication(&sync_for_read_at(&root, name, at), name, at);
+        let current = get_default_coordinator_template();
+        assert_eq!(std::fs::read_to_string(root.join(name)).unwrap(), current);
+        let state = load_state(&root, true).unwrap();
+        let entry = state.trusted_entry(spec).unwrap();
+        assert_eq!(entry.current_version, Some(7));
+        assert_eq!(entry.last_seeded_sha256, Some(hash_text(current)));
+        assert!(sync_for_read_at(&root, name, at).is_empty());
+    }
+}
+
+#[test]
+fn coordinator_read_preserves_local_edits_with_or_without_raise_hand() {
+    let v6 = super::super::specs::coordinator_v6();
+    let without_section = v6.split_once("## Raising Your Hand").unwrap().0;
+    let name = COORDINATOR_CONTEXT_TEMPLATE_FILENAME;
+    for custom in [without_section, &v6[1..], "Local instructions: raise-hand"] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join(".ac");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join(name), custom).unwrap();
+        assert!(sync_for_read_at(&root, name, fixed_publication_time()).is_empty());
+        assert_eq!(std::fs::read_to_string(root.join(name)).unwrap(), custom);
+    }
 }

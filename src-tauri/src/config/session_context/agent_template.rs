@@ -126,13 +126,7 @@ pub fn get_default_coordinator_template() -> &'static str {
      - Sandboxed harness orchestrator: CopyFromScreen may return all-zero/black pixels; then ask \
      the user to capture with Greenshot, use the latest file from C:\\Users\\maria\\0_greenshot\\, \
      and visually inspect the image content before sending.\n\
-     - Do not judge Greenshot screenshot relevance by filename; names can be misleading.\n\n\
-     ## Raising Your Hand\n\
-     When you are blocked, need a user decision, or are waiting for user attention, run:\n\
-         \"<AGENTSCOMMANDER_BINARY_PATH>\" raise-hand --token <AGENTSCOMMANDER_TOKEN> --root \
-         \"<AGENTSCOMMANDER_ROOT>\"\n\
-     This shows the Sidebar raised-hand indicator for your orchestrator row; it clears when the \
-     user interacts with your session.\n"
+     - Do not judge Greenshot screenshot relevance by filename; names can be misleading.\n"
 }
 
 #[allow(
