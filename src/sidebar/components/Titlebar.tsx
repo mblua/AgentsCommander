@@ -1,3 +1,4 @@
+import { noteMainWindow } from "../../shared/main-window-diagnostics";
 import { Component, Show, For, createSignal, createMemo, onMount, onCleanup } from "solid-js";
 import iconUrl from "../../assets/icon-16.png";
 import {
@@ -178,22 +179,28 @@ const Titlebar: Component = () => {
   const handleMinimize = async () => {
     if (!isTauri) return;
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
-    getCurrentWindow().minimize();
+    const win = getCurrentWindow();
+    noteMainWindow(win.label, { caller: "Titlebar", action: "minimize" });
+    win.minimize();
   };
   const handleMaximize = async () => {
     if (!isTauri) return;
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     const win = getCurrentWindow();
     if (await win.isMaximized()) {
+      noteMainWindow(win.label, { caller: "Titlebar", action: "unmaximize" });
       win.unmaximize();
     } else {
+      noteMainWindow(win.label, { caller: "Titlebar", action: "maximize" });
       win.maximize();
     }
   };
   const handleClose = async () => {
     if (!isTauri) return;
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
-    getCurrentWindow().close();
+    const win = getCurrentWindow();
+    noteMainWindow(win.label, { caller: "Titlebar", action: "close" });
+    win.close();
   };
 
   const applyWidthPreset = async (width: number) => {

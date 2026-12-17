@@ -1,3 +1,4 @@
+import { noteShow } from "./main-window-diagnostics";
 import { isBrowser, isTauri } from "./platform";
 import {
   executeUiTerminalController,
@@ -986,13 +987,10 @@ export const AgentHelpAPI = {
 export const WindowAPI = {
   detach: (sessionId: string) =>
     transport.invoke<string>("detach_terminal", { sessionId }),
-
   attach: (sessionId: string) =>
     transport.invoke<void>("attach_terminal", { sessionId }),
-
   listDetached: () =>
     transport.invoke<string[]>("list_detached_sessions"),
-
   setDetachedGeometry: (sessionId: string, geometry: WindowGeometry) =>
     transport.invoke<void>("set_detached_geometry", { sessionId, geometry }),
 
@@ -1008,11 +1006,13 @@ export const WindowAPI = {
 
   openInExplorer: (path: string) =>
     transport.invoke<void>("open_in_explorer", { path }),
-
-  focusMain: () => transport.invoke<void>("focus_main_window"),
-
+  focusMain: () => {
+    if (isTauri) noteShow("focusMain");
+    return transport.invoke<void>("focus_main_window"); },
   /** @deprecated use focusMain(); back-compat alias, drop at v0.9 */
-  ensureTerminal: () => transport.invoke<void>("focus_main_window"),
+  ensureTerminal: () => {
+    if (isTauri) noteShow("ensureTerminal");
+    return transport.invoke<void>("focus_main_window"); },
 
   openExternal: (url: string) =>
     transport.invoke<void>("open_external_url", { url }),
