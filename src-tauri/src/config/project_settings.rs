@@ -483,9 +483,6 @@ fn palette_snapshot(
         Some(PaletteEdit::Remove(value)) => {
             let color = canonical_color(value).ok_or("Invalid color")?;
             if !complete || counts.contains_key(&color) || !palette.colors.contains(&color) {
-                if changed {
-                    palette.publish(dir)?;
-                }
                 return Err("Cannot remove missing or used color or verify usage".into());
             }
             palette.colors.retain(|item| item != &color);
