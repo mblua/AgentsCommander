@@ -216,6 +216,7 @@ impl Storage {
             })
     }
 
+    #[cfg(target_os = "linux")]
     fn active(&self, generation: u64) -> bool {
         let last = self.last.lock().unwrap_or_else(|e| e.into_inner());
         generation != 0 && last.generation == generation && !last.destroyed()
@@ -263,6 +264,7 @@ impl Storage {
         );
     }
 
+    #[cfg(target_os = "linux")]
     fn unavailable(&self, generation: u64) {
         self.record(
             generation,
