@@ -2,12 +2,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { __setTransportForTests } from "./ipc";
 import {
+  editProjectColorPalette,
   getProjectColor,
+  getProjectColorPalette,
   onProjectColorUpdated,
   pendingProjectColor,
   projectColors,
   projectColorStyle,
   setProjectColor,
+  validColor,
 } from "./project-color";
 import { FakeTransport } from "./testing/fake-transport";
 
@@ -62,6 +65,59 @@ describe("project colors", () => {
       stop();
       fake.emitFromBackend("project_color_updated", { projectPath: path, color: null });
       expect(changed.mock.calls).toEqual([[path]]);
+    } finally {
+      restore();
+    }
+  });
+
+  it("normalizes six ASCII hex digits and aliases without accepting CSS or inherited keys", () => {
+    expect(projectColorStyle("#001aBC")).toEqual({ background: "#001abc", color: "#fff" });
+    expect(projectColorStyle("#EEE123")).toEqual({ background: "#eee123", color: "#000" });
+    for (const [name, hex] of Object.entries(projectColors)) {
+      expect(validColor(hex.toUpperCase())).toBe(name);
+    }
+    for (const value of [
+      "Blue", "__proto__", "toString", "#ff11", "#11111111", "#12345Ｇ", "#123456\n", " #123456",
+      "rgb(0,0,0)", "var(--accent)", "url(test)", 123456, false, {}, ["#123456"],
+    ]) {
+      expect(validColor(value)).toBeNull();
+    }
+  });
+
+  it("validates palette replies, preserves order and sends only the requested edit", async () => {
+    const fake = new FakeTransport();
+    const restore = __setTransportForTests(fake);
+    const get = "get_project_color_palette";
+    const edit = "edit_project_color_palette";
+    const entry = { color: "blue", count: 2 };
+    try {
+      fake.resolve(get, { colors: [{ color: "#AB1234", count: 0 }, entry], complete: false });
+      expect(await getProjectColorPalette()).toEqual({
+        colors: [{ color: "#ab1234", count: 0 }, entry], complete: false,
+      });
+      fake.resolve(edit, { colors: [], complete: true });
+      expect(await editProjectColorPalette("remove", "#ab1234")).toEqual({
+        colors: [], complete: true,
+      });
+      fake.resolve(edit, { colors: [entry], complete: true });
+      await editProjectColorPalette("add", "#1d4ed8");
+      expect(fake.calls).toEqual([
+        { cmd: get, args: {} },
+        { cmd: edit, args: { action: "remove", color: "#ab1234" } },
+        { cmd: edit, args: { action: "add", color: "#1d4ed8" } },
+      ]);
+      for (const colors of [
+        null, {}, [null], ["blue"], [{}], [entry, { ...entry, color: "#1D4ED8" }],
+        [{ ...entry, color: "constructor" }], [{ ...entry, color: "#123" }],
+        ...[-1, 0.5, Infinity, NaN, 2 ** 53, "1", null].map((count) => [{ ...entry, count }]),
+      ]) {
+        fake.resolve(get, { colors, complete: true });
+        await expect(getProjectColorPalette()).rejects.toThrow("Invalid");
+      }
+      for (const response of [null, {}, { colors: [], complete: "true" }]) {
+        fake.resolve(edit, response);
+        await expect(editProjectColorPalette("remove", "blue")).rejects.toThrow("Invalid");
+      }
     } finally {
       restore();
     }
