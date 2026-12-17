@@ -75,11 +75,12 @@ const filtersKey = "agentscommander.questions.filters.v1";
 beforeEach(() => localStorage.removeItem(filtersKey));
 
 afterEach(() => {
-  localStorage.removeItem(filtersKey);
   dispose();
   root.remove();
   delete document.documentElement.dataset.window;
   vi.clearAllMocks();
+  vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 function target(id: string) {

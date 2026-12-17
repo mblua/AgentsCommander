@@ -117,10 +117,10 @@ afterEach(() => {
   dispose();
   root.remove();
   delete document.documentElement.dataset.window;
-  localStorage.removeItem(filtersKey);
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.resetAllMocks();
+  localStorage.clear();
 });
 
 describe("room groups", () => {

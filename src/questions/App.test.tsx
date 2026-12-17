@@ -178,7 +178,7 @@ afterEach(() => {
   unmount();
   vi.useRealTimers();
   vi.restoreAllMocks();
-  localStorage.removeItem(filtersKey);
+  localStorage.clear();
 });
 
 describe("QuestionsApp", () => {
