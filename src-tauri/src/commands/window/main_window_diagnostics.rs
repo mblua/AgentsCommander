@@ -1,6 +1,8 @@
 //! Last native observations for the main window. No widget crosses the UI boundary.
+#[cfg(all(test, target_os = "linux"))]
+use gtk::prelude::ObjectExt;
 #[cfg(target_os = "linux")]
-use gtk::prelude::*;
+use gtk::prelude::{GtkWindowExt, WidgetExt};
 use std::sync::{
     atomic::{AtomicU64, Ordering::SeqCst},
     Arc, Mutex,
