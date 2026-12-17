@@ -253,6 +253,13 @@ pub(crate) fn logical_rect(bounds: PaneBounds, scale: f64) -> (i32, i32, i32, i3
 struct EmbedLog(&'static str);
 
 #[cfg(target_os = "linux")]
+enum Focus<T> {
+    Skip,
+    Missing,
+    Transfer(T),
+}
+
+#[cfg(target_os = "linux")]
 impl EmbedLog {
     fn record(self, stage: &str, outcome: &str) {
         let at = std::time::UNIX_EPOCH
@@ -265,10 +272,63 @@ impl EmbedLog {
         );
     }
 
-    fn step(self, stage: &str, action: impl FnOnce()) {
+    fn step<T>(self, stage: &str, action: impl FnOnce() -> T) -> T {
         self.record(stage, "before");
-        action();
+        let result = action();
         self.record(stage, "done");
+        result
+    }
+
+    fn hide_page<T: FnOnce()>(
+        self,
+        attached: impl FnOnce() -> bool,
+        focus: impl FnOnce() -> Result<Focus<T>, String>,
+        hide: impl FnOnce(),
+    ) -> Result<(), String> {
+        self.record("gtk", "entry");
+        if !attached() {
+            self.record("page-hide", "skip");
+            return Ok(());
+        }
+        match focus()? {
+            Focus::Skip => self.record("focus-transfer", "skip"),
+            Focus::Missing => {
+                self.record("focus-transfer", "missing");
+                log::warn!("[web-browser] main webview not found for focus");
+            }
+            Focus::Transfer(action) => self.step("focus-transfer", action),
+        }
+        self.step("page-hide", hide);
+        Ok(())
+    }
+
+    fn overlay<T>(
+        self,
+        remove: impl FnOnce(),
+        wrap: impl FnOnce() -> T,
+        restore: Option<impl FnOnce()>,
+    ) -> T {
+        self.step("vbox-remove", remove);
+        let overlay = self.step("vbox-wrap", wrap);
+        if let Some(restore) = restore {
+            self.step("focus-restore", restore);
+        } else {
+            self.record("focus-restore", "skip");
+        }
+        overlay
+    }
+
+    fn attach(self, detach: Option<impl FnOnce()>, attach: impl FnOnce()) {
+        if let Some(detach) = detach {
+            self.step("page-detach", detach);
+        }
+        self.step("page-attach", attach);
+    }
+
+    fn enter(self, attached: bool, visible: bool) {
+        if !attached || !visible {
+            self.record("gtk", "entry");
+        }
     }
 
     fn show_page(self, attached: bool, visible: bool, show: impl FnOnce()) {
@@ -284,6 +344,13 @@ impl EmbedLog {
             self.record("gtk", "error");
         }
         result
+    }
+
+    fn scale(self, result: Result<f64, impl ToString>) -> Result<f64, String> {
+        result.map_err(|e| {
+            self.record("scale", "error");
+            e.to_string()
+        })
     }
 
     fn lookup<T>(self, main: Option<T>) -> Result<T, String> {
@@ -358,10 +425,7 @@ fn place<R: Runtime>(
         return Ok(None);
     };
     let main = trace.lookup(app.get_webview_window(MAIN_WINDOW_LABEL))?;
-    let scale = main.scale_factor().map_err(|e| {
-        trace.record("scale", "error");
-        e.to_string()
-    })?;
+    let scale = trace.scale(main.scale_factor())?;
     Ok(Some(embed(
         trace,
         &main,
@@ -405,31 +469,25 @@ fn embed_in_main<R: Runtime>(
     rect: Option<(i32, i32, i32, i32)>,
 ) -> Result<(), String> {
     let Some((x, y, width, height)) = rect else {
-        trace.record("gtk", "entry");
-        if !page.parent().is_some_and(|p| p.is::<gtk::Overlay>()) {
-            trace.record("page-hide", "skip");
-            return Ok(());
-        }
-        let gw = main.gtk_window().map_err(|e| e.to_string())?;
-        if gw.focused_widget().as_ref() == Some(page.upcast_ref::<gtk::Widget>()) {
-            // Hiding the focused widget would leave the window without focus.
-            let main_view = main.default_vbox().ok().and_then(|vbox| {
-                vbox.children()
-                    .into_iter()
-                    .find_map(|child| child.downcast::<webkit2gtk::WebView>().ok())
-            });
-            match main_view {
-                Some(view) => trace.step("focus-transfer", || view.grab_focus()),
-                None => {
-                    trace.record("focus-transfer", "missing");
-                    log::warn!("[web-browser] main webview not found for focus");
+        return trace.hide_page(
+            || page.parent().is_some_and(|p| p.is::<gtk::Overlay>()),
+            || {
+                let gw = main.gtk_window().map_err(|e| e.to_string())?;
+                if gw.focused_widget().as_ref() != Some(page.upcast_ref::<gtk::Widget>()) {
+                    return Ok(Focus::Skip);
                 }
-            }
-        } else {
-            trace.record("focus-transfer", "skip");
-        }
-        trace.step("page-hide", || page.hide());
-        return Ok(());
+                let view = main.default_vbox().ok().and_then(|vbox| {
+                    vbox.children()
+                        .into_iter()
+                        .find_map(|child| child.downcast::<webkit2gtk::WebView>().ok())
+                });
+                Ok(match view {
+                    Some(view) => Focus::Transfer(move || view.grab_focus()),
+                    None => Focus::Missing,
+                })
+            },
+            || page.hide(),
+        );
     };
     let gw = main.gtk_window().map_err(|e| e.to_string())?;
     let existing = gw.child().and_then(|c| c.downcast::<gtk::Overlay>().ok());
@@ -437,51 +495,45 @@ fn embed_in_main<R: Runtime>(
         .as_ref()
         .is_some_and(|o| page.parent().as_ref() == Some(o.upcast_ref::<gtk::Widget>()));
     let visible = page.is_visible();
-    let report = !attached || !visible;
-    if report {
-        trace.record("gtk", "entry");
-    }
+    trace.enter(attached, visible);
     let overlay = match existing {
         Some(overlay) => overlay,
         None => {
             let saved = gw.focused_widget();
             let vbox = main.default_vbox().map_err(|e| e.to_string())?;
-            trace.step("vbox-remove", || gw.remove(&vbox));
-            trace.record("vbox-wrap", "before");
-            let overlay = gtk::Overlay::new();
-            overlay.add(&vbox);
-            // GTK keeps an overlay child's margins outside its window
-            // (gtkoverlay.c, gtk_overlay_compute_child_allocation), so the page
-            // lands at (margin_start, margin_top) with its size request.
-            overlay.connect_get_child_position(|_, child| {
-                if !child.is::<webkit2gtk::WebView>() {
-                    return None;
-                }
-                Some(gtk::gdk::Rectangle::new(
-                    0,
-                    0,
-                    child.margin_start().saturating_add(child.width_request()),
-                    child.margin_top().saturating_add(child.height_request()),
-                ))
-            });
-            gw.add(&overlay);
-            overlay.show();
-            trace.record("vbox-wrap", "done");
-            if let Some(widget) = saved {
-                trace.step("focus-restore", || widget.grab_focus());
-            } else {
-                trace.record("focus-restore", "skip");
-            }
-            overlay
+            trace.overlay(
+                || gw.remove(&vbox),
+                || {
+                    let overlay = gtk::Overlay::new();
+                    overlay.add(&vbox);
+                    // GTK keeps an overlay child's margins outside its window
+                    // (gtkoverlay.c, gtk_overlay_compute_child_allocation), so the page
+                    // lands at (margin_start, margin_top) with its size request.
+                    overlay.connect_get_child_position(|_, child| {
+                        if !child.is::<webkit2gtk::WebView>() {
+                            return None;
+                        }
+                        Some(gtk::gdk::Rectangle::new(
+                            0,
+                            0,
+                            child.margin_start().saturating_add(child.width_request()),
+                            child.margin_top().saturating_add(child.height_request()),
+                        ))
+                    });
+                    gw.add(&overlay);
+                    overlay.show();
+                    overlay
+                },
+                saved.map(|widget| move || widget.grab_focus()),
+            )
         }
     };
     if page.parent().as_ref() != Some(overlay.upcast_ref::<gtk::Widget>()) {
-        if let Some(parent) = page.parent() {
-            if let Ok(container) = parent.downcast::<gtk::Container>() {
-                trace.step("page-detach", || container.remove(page));
-            }
-        }
-        trace.step("page-attach", || overlay.add_overlay(page));
+        let detach = page
+            .parent()
+            .and_then(|p| p.downcast::<gtk::Container>().ok())
+            .map(|parent| move || parent.remove(page));
+        trace.attach(detach, || overlay.add_overlay(page));
         page.set_halign(gtk::Align::Fill);
         page.set_valign(gtk::Align::Fill);
         page.set_no_show_all(true);
@@ -512,7 +564,11 @@ fn follow_main<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>) {
             return;
         }
         if let Some(window) = browser_window(&app) {
-            if let Err(e) = place(EmbedLog("placement"), &app, &window) {
+            #[cfg(target_os = "linux")]
+            let result = place(EmbedLog("placement"), &app, &window);
+            #[cfg(not(target_os = "linux"))]
+            let result = place(&app, &window);
+            if let Err(e) = result {
                 log::warn!("[web-browser] reposition failed: {e}");
             }
         }

@@ -35,11 +35,18 @@ fn registration_is_per_app() {
 fn episode_evidence() {
     // Keep the recording logger out of the shared test process.
     if std::env::var_os("AC_5995_NATIVE_CHILD").is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        let exe = std::env::current_exe().unwrap();
+        let isolated = exe
+            .parent()
+            .unwrap()
+            .join(format!(".p01-{}", std::process::id()));
+        let status = std::process::Command::new(exe)
+            .env("AGENTSCOMMANDER_CONFIG_DIR", &isolated)
             .arg("main_window_diagnostics::tests::episode_evidence")
             .env("AC_5995_NATIVE_CHILD", "1")
             .status()
             .unwrap();
+        let _ = std::fs::remove_dir(isolated);
         assert!(status.success());
         return;
     }
@@ -97,7 +104,10 @@ fn episode_evidence() {
     assert!(events[2].contains("previousVisible=true"));
     let at = store.snapshot().sampled.unwrap() + 1000;
     silence(app.handle(), at);
-    assert!(take()[0].contains("ageMs=1000 generation=1"));
+    let registered = take();
+    assert!(registered[0].contains("ageMs=1000 generation=1"));
+    assert_eq!(registered.len(), 2, "mock UI runs one sample");
+    assert!(registered[1].contains("[main-sample]"));
     let b = store.begin();
     let pending = store.snapshot();
     assert_eq!(pending.last.fields.visible, None);
@@ -105,58 +115,81 @@ fn episode_evidence() {
     let guard = store.last.lock().unwrap();
     assert_eq!(store.snapshot().generation, b);
     assert!(store.snapshot().sampled.is_none());
-    drop(guard);
-    silence(app.handle(), at + 1);
-    assert!(take()[1].contains("ageMs=unknown generation=2 status=unknown"));
-    let mut jobs = Vec::new();
-    sample(
-        Some(store.clone()),
-        21,
-        b,
-        |job| {
-            jobs.push(job);
-            true
-        },
-        || panic!("late read"),
+    let jobs = Mutex::new(Vec::new());
+    let (first, reopened) = crate::loops::ipc_observer::drive_silence_openings(&|episode| {
+        opening(
+            Some(store.clone()),
+            episode,
+            |job| {
+                jobs.lock().unwrap().push(job);
+                true
+            },
+            || Some(observed("show", true).fields),
+        );
+    });
+    let pending_lines = take();
+    assert_eq!(
+        pending_lines.len(),
+        3,
+        "pending plus one immediate line per opening"
     );
+    for (line, episode) in pending_lines[1..].iter().zip([first, reopened]) {
+        assert!(line.starts_with(&format!("[main-silence] label=main atMs={episode} ")));
+        assert!(line.contains("ageMs=unknown generation=2 status=unknown"));
+    }
+    assert_ne!(first, reopened);
+    let mut jobs = jobs.into_inner().unwrap();
+    assert_eq!(jobs.len(), 2, "only two UI jobs despite probe 2");
+    drop(guard);
+    store.record(b, observed("seed", false));
+    take();
+    jobs.remove(0)();
+    let late = take();
+    assert_eq!(late.len(), 1);
+    assert!(late[0].contains(&format!("episodeAtMs={first} generation=2")));
+    assert!(late[0].contains("outcome=observed visible=true"));
+    assert_eq!(store.snapshot().last.fields.visible, Some(false));
     let c = store.begin();
     store.record(b, observed("seed", true));
     assert!(store.snapshot().sampled.is_none());
     store.unavailable(c);
     store.record(c, observed("seed", false));
-    sample(
-        Some(store.clone()),
-        22,
-        c,
-        |job| {
-            jobs.push(job);
-            true
-        },
-        || Some(observed("show", true).fields),
-    );
     assert_eq!(take().len(), 3);
     jobs.pop().unwrap()();
-    jobs.pop().unwrap()();
-    let samples = take();
-    assert_eq!(samples.len(), 2);
-    assert!(samples[0].contains("episodeAtMs=22 generation=3"));
-    assert!(samples[0].contains("outcome=observed visible=true"));
-    assert!(samples[1].contains("episodeAtMs=21 generation=2"));
-    assert!(samples[1].contains("outcome=stale visible=unknown"));
+    let stale = take();
+    assert_eq!(stale.len(), 1);
+    assert!(stale[0].contains(&format!("episodeAtMs={reopened} generation=2")));
+    assert!(stale[0].contains("outcome=stale visible=unknown"));
     assert_eq!(store.snapshot().last.fields.visible, Some(false));
-    sample(
+    opening(
         Some(store.clone()),
         23,
-        c,
         |_| false,
         || panic!("dispatch rejected"),
     );
-    assert!(take()[0].contains("outcome=unavailable"));
+    assert!(take()[1].contains("outcome=unavailable"));
+    use gtk::gdk::WindowState;
+    let mask = WindowState::ICONIFIED.bits();
+    for bits in [mask, 0] {
+        store.signal(
+            c,
+            "gtk",
+            "window-state-event",
+            Fields::default(),
+            Some((mask, bits)),
+        );
+        let flags = take();
+        assert_eq!(flags.len(), 1, "one window state edge");
+        let line = &flags[0];
+        assert!(line.contains("source=gtk event=window-state-event"));
+        assert!(line.contains(&format!("changed={mask} state={bits} ")));
+        assert!(line.contains(&format!("minimized={}", bits != 0)));
+        assert!(line.contains("iconifiedChanged=true"));
+    }
     let target = store.clone();
-    sample(
+    opening(
         Some(store.clone()),
         24,
-        c,
         |job| {
             job();
             true
@@ -175,9 +208,9 @@ fn episode_evidence() {
     );
     store.record(c, observed("show", true));
     let final_lines = take();
-    assert_eq!(final_lines.len(), 2);
-    assert!(final_lines[0].contains("status=destroyed"));
-    assert!(final_lines[1].contains("outcome=stale"));
+    assert_eq!(final_lines.len(), 3);
+    assert!(final_lines[1].contains("status=destroyed"));
+    assert!(final_lines[2].contains("outcome=stale"));
     assert!(store.snapshot().destroyed());
 }
 
@@ -196,25 +229,66 @@ fn gtk_lifecycle_and_propagation() {
     assert_eq!(store.snapshot().last.event, "seed");
     let propagated = std::rc::Rc::new(std::cell::Cell::new(false));
     let received = propagated.clone();
-    widget.connect_event(move |_, event| {
-        if event.event_type() == gtk::gdk::EventType::Map {
-            received.set(true);
-        }
+    widget.connect_event(move |_, _| {
+        received.set(true);
         gtk::glib::Propagation::Proceed
     });
+    let received = propagated.clone();
+    widget.connect_window_state_event(move |_, _| {
+        received.set(true);
+        gtk::glib::Propagation::Proceed
+    });
+    let after_map = Arc::new(Mutex::new(Vec::new()));
+    let after_unmap = after_map.clone();
+    let on_map = store.clone();
+    let on_unmap = store.clone();
+    let mapped = after_map.clone();
+    widget.connect_map(move |_| mapped.lock().unwrap().push(on_map.snapshot().last));
+    widget.connect_unmap(move |_| after_unmap.lock().unwrap().push(on_unmap.snapshot().last));
     for _ in 0..2 {
         widget.show();
         assert!(widget.is_mapped());
-        let event = gtk::gdk::Event::new(gtk::gdk::EventType::Map);
-        let _ = widget.emit_by_name::<bool>("event", &[&event]);
-        assert!(propagated.replace(false));
-        assert_eq!(store.snapshot().last.event, "map");
+        use gtk::gdk::{Event, EventType, WindowState};
+        use gtk::glib::translate::ToGlibPtrMut;
+        for (kind, name) in [(EventType::Map, "map"), (EventType::Unmap, "unmap")] {
+            let event = Event::new(kind);
+            let _ = widget.emit_by_name::<bool>("event", &[&event]);
+            assert!(propagated.replace(false));
+            let last = store.snapshot().last;
+            assert_eq!((last.source, last.event), ("gdk", name));
+        }
+        let mask = WindowState::ICONIFIED.bits();
+        for bits in [mask, 0] {
+            let mut event = Event::new(EventType::WindowState);
+            // SAFETY: this fresh, exclusively owned GdkEvent has the WindowState tag.
+            unsafe {
+                let ptr: *mut gtk::gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
+                (*ptr).window_state.changed_mask = mask;
+                (*ptr).window_state.new_window_state = bits;
+            }
+            for (signal, source) in [("event", "gdk"), ("window-state-event", "gtk")] {
+                let _ = widget.emit_by_name::<bool>(signal, &[&event]);
+                assert!(propagated.replace(false), "{signal} must propagate");
+                let last = store.snapshot().last;
+                assert_eq!((last.source, last.event), (source, "window-state-event"));
+                assert_eq!(last.flags, Some((mask, bits)));
+                assert_eq!(last.fields.minimized, Some(bits != 0));
+            }
+        }
         widget.hide();
         let last = store.snapshot().last;
         assert_eq!(last.event, "hide");
         assert_eq!(last.fields.visible, Some(false));
         assert_eq!(last.fields.mapped, Some(false));
     }
+    let transitions = after_map.lock().unwrap();
+    assert_eq!(transitions.len(), 4);
+    for (edge, mapped) in transitions.iter().zip([true, false, true, false]) {
+        assert_eq!(edge.source, "gtk");
+        assert_eq!(edge.event, if mapped { "map" } else { "unmap" });
+        assert_eq!(edge.fields.mapped, Some(mapped));
+    }
+    drop(transitions);
     widget.unrealize();
     assert_eq!(store.snapshot().last.event, "unrealize");
     widget.close();

@@ -685,3 +685,6 @@ fn on_shutdown(observer: &IpcObserver, marker_warned: &mut bool) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use tests::drive_silence_openings;

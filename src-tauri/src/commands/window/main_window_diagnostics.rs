@@ -177,6 +177,32 @@ impl Storage {
         emit(snapshot.native(last.source, last.event, previous));
     }
 
+    #[cfg(target_os = "linux")]
+    fn signal(
+        &self,
+        generation: u64,
+        source: &'static str,
+        event: &'static str,
+        mut fields: Fields,
+        flags: Option<(u32, u32)>,
+    ) {
+        if let Some((_, bits)) = flags {
+            use gtk::gdk::WindowState;
+            let state = WindowState::from_bits_truncate(bits);
+            fields.minimized = Some(state.contains(WindowState::ICONIFIED));
+            fields.focused = Some(state.contains(WindowState::FOCUSED));
+        }
+        self.record(
+            generation,
+            Observation {
+                source,
+                event,
+                fields,
+                flags,
+            },
+        );
+    }
+
     fn unavailable(&self, generation: u64) {
         self.record(
             generation,
@@ -322,26 +348,12 @@ fn bind(widget: &gtk::ApplicationWindow, store: &Arc<Storage>, generation: u64) 
             if !store.active(generation) {
                 return;
             }
-            let mut fields = if event == "destroy" {
+            let fields = if event == "destroy" {
                 Fields::default()
             } else {
                 read(widget)
             };
-            if let Some((_, bits)) = flags {
-                use gtk::gdk::WindowState;
-                let state = WindowState::from_bits_truncate(bits);
-                fields.minimized = Some(state.contains(WindowState::ICONIFIED));
-                fields.focused = Some(state.contains(WindowState::FOCUSED));
-            }
-            store.record(
-                generation,
-                Observation {
-                    source,
-                    event,
-                    fields,
-                    flags,
-                },
-            );
+            store.signal(generation, source, event, fields, flags);
         };
     macro_rules! signal {
         ($method:ident,$name:literal) => {{
@@ -402,20 +414,12 @@ fn bind(widget: &gtk::ApplicationWindow, store: &Arc<Storage>, generation: u64) 
 }
 
 pub(crate) fn silence<R: Runtime>(app: &AppHandle<R>, episode: u64) {
-    let store = storage(app);
-    let snapshot = store.as_ref().map(|s| s.snapshot()).unwrap_or_default();
-    let age = number(snapshot.sampled.map(|at| episode.saturating_sub(at)));
-    emit(format!(
-        "[main-silence] label=main atMs={episode} source=last-observed ageMs={age} {}",
-        snapshot.details()
-    ));
     #[cfg(target_os = "linux")]
     {
         let host = app.clone();
-        sample(
-            store,
+        opening(
+            storage(app),
             episode,
-            snapshot.generation,
             |job| app.run_on_main_thread(job).is_ok(),
             move || {
                 host.get_webview_window("main")?
@@ -425,16 +429,28 @@ pub(crate) fn silence<R: Runtime>(app: &AppHandle<R>, episode: u64) {
             },
         );
     }
+    #[cfg(not(target_os = "linux"))]
+    immediate(storage(app).as_deref(), episode);
+}
+
+fn immediate(store: Option<&Storage>, episode: u64) -> u64 {
+    let snapshot = store.map(|s| s.snapshot()).unwrap_or_default();
+    let age = number(snapshot.sampled.map(|at| episode.saturating_sub(at)));
+    emit(format!(
+        "[main-silence] label=main atMs={episode} source=last-observed ageMs={age} {}",
+        snapshot.details()
+    ));
+    snapshot.generation
 }
 
 #[cfg(target_os = "linux")]
-fn sample(
+fn opening(
     store: Option<Arc<Storage>>,
     episode: u64,
-    generation: u64,
     dispatch: impl FnOnce(Box<dyn FnOnce() + Send>) -> bool,
     current: impl FnOnce() -> Option<Fields> + Send + 'static,
 ) {
+    let generation = immediate(store.as_deref(), episode);
     let report = move |outcome: &str, fields: Fields| {
         let at = now();
         emit(format!(
