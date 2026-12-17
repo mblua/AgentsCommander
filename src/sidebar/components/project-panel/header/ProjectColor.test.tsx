@@ -419,6 +419,7 @@ describe("project palette", () => {
     fake.setConnectionState({ state: "disconnected", generation: 1 });
     expect(button("teal").disabled).toBe(true);
     await waitFor(() => expect(action("Retry")).toBeTruthy());
+    expect(button("teal").disabled).toBe(true);
     saved.set(other, "teal");
     fake.setConnectionState({ state: "connected", generation: 2 });
     await waitFor(() => expect(button("rose").disabled).toBe(false));
@@ -481,7 +482,7 @@ describe("project palette", () => {
     const slow = deferred<ReturnType<typeof snapshot>>();
     fake.onInvoke(editPalette, () => slow.promise);
     action("Add").click();
-    action("Add").click();
+    input("Hex").form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     expect(fake.callsFor(editPalette)).toHaveLength(2);
     expect(button("teal").disabled).toBe(true);
     const old = snapshot();
@@ -489,7 +490,12 @@ describe("project palette", () => {
     fake.emitFromBackend(changed, { colors: [] });
     await waitFor(() => expect(button("#123456")).toBeTruthy());
     colors.push("#abc123");
+    fake.reject(getPalette, "offline");
     slow.resolve(old);
+    await waitFor(() => expect(action("Retry")).toBeTruthy());
+    expect(button("#123456").disabled).toBe(true);
+    fake.onInvoke(getPalette, snapshot);
+    action("Retry").click();
     await waitFor(() => expect(button("#abc123").disabled).toBe(false));
     expect(button("#123456")).toBeTruthy();
     action("Done").click();
@@ -553,6 +559,19 @@ describe("project palette", () => {
     expect(menu()).toBeNull();
   });
 
+  it("unsubscribes registered listeners when the palette closes", async () => {
+    await mount();
+    const listen = fake.listen.bind(fake);
+    const stopped = vi.fn();
+    vi.spyOn(fake, "listen").mockImplementation(async (name, callback, options) => {
+      const stop = await listen(name, callback, options);
+      return name === registry ? () => { stopped(); stop(); } : stop;
+    });
+    await palette();
+    action("Close").click();
+    expect(stopped).toHaveBeenCalledOnce();
+  });
+
   it("retries failed subscriptions and drops late reads after Escape", async () => {
     await mount();
     const listen = fake.listen.bind(fake);
@@ -577,5 +596,82 @@ describe("project palette", () => {
     stale.resolve({ complete: true, colors: [] });
     await tick();
     expect(button("blue").title).toContain("0 projects");
+  });
+});
+
+describe("palette across pending requests", () => {
+  it.each([false, true])("AC-6007-007 updates B after A saves, reconnect=%s", async (reconnect) => {
+    const slow = deferred<string>();
+    fake.onInvoke(set, () => slow.promise);
+    await mount();
+    await projectStore.createAndLoad(other);
+    await palette();
+    button("blue").click();
+    await waitFor(() => expect(fake.callsFor(set)).toHaveLength(1));
+    action("Close").click();
+    await palette(other);
+    action("Edit Colors...").click();
+    const remove = action("Remove blue");
+    if (reconnect) {
+      fake.setConnectionState({ state: "disconnected", generation: 0 });
+      fake.setConnectionState({ state: "connected", generation: 1 });
+      await tick();
+    }
+    const reads = fake.callsFor(getPalette).length;
+    saved.set(path, "blue");
+    slow.resolve("blue");
+    await waitFor(() => expect(label().style.background).toBe("rgb(29, 78, 216)"));
+    await tick();
+    expect(remove.disabled).toBe(true);
+    expect(remove.parentElement?.title).toBe("blue · Used by 1 project");
+    expect(fake.callsFor(getPalette)).toHaveLength(reads + 1);
+    action("Done").click();
+    expect(button("blue", other).textContent).toBe("1");
+  });
+
+  it.each([false, true])("AC-6007-008 tracks removal across Escape, retry=%s", async (retry) => {
+    const slow = deferred<ReturnType<typeof snapshot>>();
+    fake.onInvoke(editPalette, () => slow.promise);
+    await mount();
+    await palette();
+    action("Edit Colors...").click();
+    action("Remove blue").click();
+    await tick();
+    escape();
+    button().click();
+    await waitFor(() => expect(button("blue")).toBeTruthy());
+    if (retry) {
+      action("Edit Colors...").click();
+      action("Remove blue").click();
+    }
+    const reads = fake.callsFor(getPalette).length;
+    const old = snapshot();
+    colors = colors.filter((color) => color !== "blue");
+    slow.resolve(old);
+    await tick();
+    expect(fake.callsFor(editPalette)).toHaveLength(1);
+    expect(menu().querySelector('[data-ac-testid$=".blue"]')).toBeNull();
+    expect(fake.callsFor(getPalette)).toHaveLength(reads + 1);
+    expect(button("teal").disabled).toBe(false);
+  });
+
+  it("AC-6007-009 keeps focus in the editor before and after first load", async () => {
+    const slow = deferred<ReturnType<typeof snapshot>>();
+    fake.onInvoke(getPalette, () => slow.promise);
+    await mount();
+    contextMenu(header());
+    await tick();
+    button().click();
+    await waitFor(() => expect(fake.callsFor(getPalette)).toHaveLength(1));
+    const edit = action("Edit Colors...");
+    edit.focus();
+    edit.click();
+    const during = document.activeElement;
+    slow.resolve(snapshot());
+    await waitFor(() => expect(action("Add color").disabled).toBe(false));
+    expect(menu().contains(during)).toBe(true);
+    expect(menu().contains(document.activeElement)).toBe(true);
+    escape();
+    expect(document.activeElement).toBe(button());
   });
 });

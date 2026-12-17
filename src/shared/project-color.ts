@@ -58,6 +58,10 @@ export function pendingProjectColor(path: string) {
   return saves().get(path);
 }
 
+export function pendingProjectColorCount() {
+  return saves().size;
+}
+
 export async function getProjectColor(path: string): Promise<Color> {
   return validColor(await transport.invoke("get_project_color", { path }));
 }

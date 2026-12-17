@@ -3,6 +3,7 @@ import {
   editProjectColorPalette,
   getProjectColorPalette,
   listenProjectColorPalette,
+  pendingProjectColorCount,
   projectColorStyle,
   validColor,
   validHex,
@@ -116,6 +117,9 @@ export function ProjectColor(props: Props) {
   );
 }
 
+// A palette edit can outlive the menu that started it. Only the lock survives closing.
+const [saving, setSaving] = createSignal(false);
+
 function Palette(props: Props) {
   const [snapshot, setSnapshot] = createSignal<ProjectColorPalette>();
   const [loading, setLoading] = createSignal(true);
@@ -124,7 +128,6 @@ function Palette(props: Props) {
   const [attempt, setAttempt] = createSignal(0);
   const [editing, setEditing] = createSignal(false);
   const [draft, setDraft] = createSignal<string>();
-  const [saving, setSaving] = createSignal(false);
   const [editError, setEditError] = createSignal("");
   const counts = createMemo(() => new Map(snapshot()?.colors.map(({ color, count }) =>
     [color, count] as const)));
@@ -133,6 +136,8 @@ function Palette(props: Props) {
     && !busy();
   let group!: HTMLDivElement;
   let addButton!: HTMLButtonElement;
+  let doneButton!: HTMLButtonElement;
+  let closeButton!: HTMLButtonElement;
   let generation = 0;
   let ready = false;
   let disposed = false;
@@ -190,18 +195,26 @@ function Palette(props: Props) {
     });
   }));
 
-  // A replacement header can inherit a pending save. Its completion may have no event.
-  createEffect(on(() => props.pending, (pending, previous) => {
-    if (!pending && previous) {
-      void refresh();
-      if (!editing() && document.activeElement === document.body) focusSelected();
-    }
+  // Any project can change usage. A local write may settle without a backend event.
+  createEffect(on(pendingProjectColorCount, (count, previous) => {
+    if (previous !== undefined && count < previous) void refresh();
+  }));
+  createEffect(on(saving, (pending, previous) => {
+    if (!pending && previous) void refresh();
+  }));
+
+  const focusEditor = () => (addButton.disabled ? doneButton : addButton).focus();
+  createEffect(on(busy, (pending, previous) => {
+    if (pending || !previous || document.activeElement !== document.body) return;
+    if (editing()) focusEditor();
+    else focusSelected();
   }));
 
   createEffect(on([snapshot, loading, editing, draft, editError], () => props.reclamp()));
   createEffect(on(editing, (edit) => {
-    if (edit) addButton.focus();
-    else if (!busy()) focusSelected();
+    if (edit) focusEditor();
+    else if (busy()) closeButton.focus();
+    else focusSelected();
   }));
 
   const edit = async (action: "add" | "remove", color: Color) => {
@@ -218,11 +231,7 @@ function Palette(props: Props) {
     } catch {
       if (!disposed) setEditError("Could not " + action + " color. Try again.");
     } finally {
-      if (!disposed) {
-        setSaving(false);
-        void refresh();
-        if (editing() && document.activeElement === document.body) addButton.focus();
-      }
+      setSaving(false);
     }
   };
 
@@ -315,7 +324,12 @@ function Palette(props: Props) {
             >
               No color{props.color === null ? " ✓" : ""}
             </button>
-            <button type="button" class="session-context-option" onClick={props.close}>
+            <button
+              type="button"
+              ref={closeButton}
+              class="session-context-option"
+              onClick={props.close}
+            >
               Close
             </button>
           </div>
@@ -351,6 +365,7 @@ function Palette(props: Props) {
         <div class="session-context-note">Colors in use can't be removed.</div>
         <button
           type="button"
+          ref={doneButton}
           class="session-context-option"
           onClick={() => {
             setDraft(undefined);
