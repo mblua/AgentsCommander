@@ -7,6 +7,7 @@ const api = vi.hoisted(() => ({
   status: vi.fn(),
   open: vi.fn(),
   onChanged: vi.fn(),
+  onArchive: vi.fn(),
   onConnected: vi.fn(),
 }));
 vi.mock("../../shared/question-board", () => ({ QuestionBoardAPI: api }));
@@ -19,6 +20,9 @@ const normal = { openCount: 1, hasBlocking: false, rooms: [] };
 const onError = vi.fn();
 let emit: (s: QuestionBoardChanged) => void;
 let connected: () => void;
+let archive: () => void;
+const stopArchive = vi.fn();
+const listeners = ["onChanged", "onConnected", "onArchive"] as const;
 const disconnect = vi.fn();
 const unlisten = vi.fn();
 let dispose: (() => void) | null = null;
@@ -51,6 +55,11 @@ function expectBubble(button: HTMLButtonElement, label: string, red = false) {
 beforeEach(() => {
   onError.mockClear();
   disconnect.mockClear();
+  stopArchive.mockClear();
+  api.onArchive.mockReset().mockImplementation(async (cb: () => void) => {
+    archive = cb;
+    return stopArchive;
+  });
   unlisten.mockClear();
   api.status.mockReset().mockResolvedValue(normal);
   api.open.mockReset().mockResolvedValue(undefined);
@@ -245,7 +254,7 @@ describe("QuestionBoardButton", () => {
     expectBubble(button, "1");
   });
 
-  it.each<"onChanged" | "onConnected">(["onChanged", "onConnected"])(
+  it.each(listeners)(
     "still loads when %s fails and retries the listener on remount",
     async (listener) => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -266,7 +275,7 @@ describe("QuestionBoardButton", () => {
     },
   );
 
-  it.each<"onChanged" | "onConnected">(["onChanged", "onConnected"])(
+  it.each(listeners)(
     "releases late %s registration without reading after unmount",
     async (listener) => {
       const late = deferred<() => void>();
@@ -284,13 +293,44 @@ describe("QuestionBoardButton", () => {
     },
   );
 
-  it("ignores reads and both callbacks from an old mount", async () => {
+  it("drops stale totals and refreshes blocking and zero on archive events", async () => {
+    const stale = deferred<QuestionBoardStatus>();
+    const fresh = deferred<QuestionBoardStatus>();
+    const button = mount();
+    await flush();
+    api.status.mockReturnValueOnce(stale.promise).mockReturnValueOnce(fresh.promise);
+    emit({ openCount: 99 });
+    archive();
+    archive();
+    expect(api.status).toHaveBeenCalledTimes(2);
+    stale.resolve(blocking);
+    await flush();
+    expectBubble(button, "1");
+    expect(api.status).toHaveBeenCalledTimes(3);
+    fresh.resolve({ openCount: 0, rooms: [] });
+    await flush();
+    expectBubble(button, "?");
+    api.status.mockResolvedValueOnce(blocking);
+    archive();
+    await flush();
+    expectBubble(button, "2", true);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    api.status.mockRejectedValueOnce(new Error("offline"));
+    archive();
+    await flush();
+    expect(warn).toHaveBeenCalledOnce();
+    expectBubble(button, "2", true);
+    expect(api.onArchive).toHaveBeenCalledOnce();
+  });
+
+  it("ignores reads and callbacks from an old mount", async () => {
     const old = deferred<QuestionBoardStatus>();
     api.status.mockReturnValueOnce(old.promise);
     mount();
     await flush();
     const staleChange = emit;
     const staleConnect = connected;
+    const staleArchive = archive;
     emit({ openCount: 99 });
     dispose!();
     root.remove();
@@ -299,6 +339,7 @@ describe("QuestionBoardButton", () => {
     old.resolve(blocking);
     staleChange({ openCount: 99 });
     staleConnect();
+    staleArchive();
     await flush();
     expect(api.status).toHaveBeenCalledTimes(2);
     expectBubble(button, "1");
@@ -318,6 +359,7 @@ describe("QuestionBoardButton", () => {
     await flush();
     expect(unlisten).toHaveBeenCalledTimes(1);
     expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(stopArchive).toHaveBeenCalledOnce();
     expect(api.status).toHaveBeenCalledTimes(1);
     expectBubble(button, "?");
   });

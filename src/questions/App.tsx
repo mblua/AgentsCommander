@@ -1,5 +1,7 @@
 // Question board page (#5886): data, filters bar, list and live updates.
-import { For, Show, batch, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import {
+  For, Show, batch, createEffect, createMemo, createSignal, onCleanup, onMount,
+} from "solid-js";
 import type { Component } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { QuestionBoardAPI, type QuestionView } from "../shared/question-board";
@@ -15,6 +17,8 @@ import {
   groupRows,
   mergeOrder,
   nextWaiting,
+  parseFilters,
+  reconcileFilters,
   sortedIds,
   type BoardFilters,
   type StateFilter,
@@ -28,19 +32,48 @@ const errorText = (error: unknown): string =>
 const distinct = (values: (string | null)[]): string[] =>
   [...new Set(values.filter((v): v is string => !!v))].sort((a, b) => a.localeCompare(b));
 
+const filtersKey = "agentscommander.questions.filters.v1";
+
+function readFilters() {
+  try {
+    return parseFilters(localStorage.getItem(filtersKey));
+  } catch {
+    return parseFilters(null);
+  }
+}
+
 const QuestionsApp: Component = () => {
+  const saved = readFilters();
   const [data, setData] = createStore<{ list: QuestionView[] }>({ list: [] });
   const [ui, setUi] = createStore<Record<number, CardUi>>({});
   const [order, setOrder] = createSignal<number[]>([]);
-  const [filters, setFilters] = createSignal<BoardFilters>({ ...DEFAULT_FILTERS });
+  const [filters, setFilters] = createSignal<BoardFilters>(saved.filters);
   const [refreshError, setRefreshError] = createSignal<string | null>(null);
   const [loaded, setLoaded] = createSignal(false);
   const byId = createMemo(() => new Map(data.list.map((q) => [q.id, q])));
   const projects = createMemo(() => distinct(data.list.map((q) => q.project)));
-  const rooms = createMemo(() => distinct(data.list.map((q) => q.room)));
+  const rooms = createMemo(() => {
+    const { project } = filters();
+    return distinct(data.list.filter((q) => !project || q.project === project).map((q) => q.room));
+  });
+  let projectSelect!: HTMLSelectElement;
+  let roomSelect!: HTMLSelectElement;
+  // Run after Solid inserts the options, even if the saved value itself hasn't changed.
+  createEffect(() => {
+    const { project, room } = filters();
+    projectSelect.value = projects().includes(project) ? project : "";
+    roomSelect.value = rooms().includes(room) ? room : "";
+  });
   const groups = createMemo(() => groupRows(order(), byId()));
   const [collapsed, setCollapsed] = createSignal(new Set<string>());
-  const [focus, setFocus] = createSignal(false);
+  const [focus, setFocus] = createSignal(saved.focus);
+  const saveFilters = () => {
+    try {
+      localStorage.setItem(filtersKey, JSON.stringify({ ...filters(), focus: focus() }));
+    } catch {
+      // Storage is optional. Keep the current controls usable in memory.
+    }
+  };
   const [activeRoom, setActiveRoom] = createSignal<string>();
   let lastOpened: string | undefined;
 
@@ -65,14 +98,17 @@ const QuestionsApp: Component = () => {
     else if (focus()) setActiveRoom(undefined);
     else setExpanded(key, false);
   };
+  const enterFocus = () => {
+    const visible = groups().rows.filter((key): key is string => {
+      if (typeof key !== "string") return false;
+      const room = groups().rooms.get(key);
+      return !!room && !collapsed().has(room.project) && !collapsed().has(key);
+    });
+    setActiveRoom(lastOpened && visible.includes(lastOpened) ? lastOpened : visible[0]);
+  };
   const changeFocus = (enabled: boolean) => {
     if (enabled) {
-      const visible = groups().rows.filter((key): key is string => {
-        if (typeof key !== "string") return false;
-        const room = groups().rooms.get(key);
-        return !!room && !collapsed().has(room.project) && roomOpen(key);
-      });
-      setActiveRoom(lastOpened && visible.includes(lastOpened) ? lastOpened : visible[0]);
+      enterFocus();
     } else {
       // Include filtered-out rooms, even those that arrived while focus was on.
       const next = new Set(collapsed());
@@ -85,6 +121,7 @@ const QuestionsApp: Component = () => {
       setActiveRoom(undefined);
     }
     setFocus(enabled);
+    saveFilters();
   };
 
   const [zoom, setZoom] = createSignal(getZoomState().zoom);
@@ -104,7 +141,9 @@ const QuestionsApp: Component = () => {
   };
   const resort = () => setOrder(sortedIds(data.list, filters()));
   const setFilter = (p: Partial<BoardFilters>) => {
-    setFilters({ ...filters(), ...p });
+    const next = { ...filters(), ...p };
+    setFilters(p.project === undefined ? next : reconcileFilters(next, data.list));
+    saveFilters();
     resort();
   };
 
@@ -138,14 +177,23 @@ const QuestionsApp: Component = () => {
   };
 
   const apply = (next: QuestionView[]) => preservePosition(() => {
+    const current = filters();
+    const valid = reconcileFilters(current, next);
+    if (valid !== current) {
+      setFilters(valid);
+      saveFilters();
+    }
     setData("list", reconcile(next, { key: "id" }));
-    setOrder(loaded() ? mergeOrder(order(), next, filters()) : sortedIds(next, filters()));
+    setOrder(loaded() && valid === current
+      ? mergeOrder(order(), next, valid) : sortedIds(next, valid));
+    if (!loaded() && focus()) enterFocus();
     setLoaded(true);
   });
 
   // At most one list() in flight, plus one follow-up when a trigger arrived meanwhile.
   let inFlight = false;
   let again = false;
+  let archiveGeneration = 0;
   let disposed = false;
   const refresh = async () => {
     if (disposed) return;
@@ -157,12 +205,15 @@ const QuestionsApp: Component = () => {
     try {
       do {
         again = false;
+        const generation = archiveGeneration;
         try {
           const { questions } = await QuestionBoardAPI.list();
           if (disposed) return;
+          if (generation !== archiveGeneration) continue;
           apply(questions);
           setRefreshError(null);
         } catch (error) {
+          if (generation !== archiveGeneration) continue;
           if (!disposed) setRefreshError(`Could not refresh: ${errorText(error)}`);
         }
       } while (again && !disposed);
@@ -250,6 +301,10 @@ const QuestionsApp: Component = () => {
     }).catch((error) => console.error("Failed to initialize zoom:", error));
     const unlistens: Promise<UnlistenFn>[] = [
       QuestionBoardAPI.onChanged(() => void refresh()),
+      QuestionBoardAPI.onArchive(() => {
+        archiveGeneration++;
+        void refresh();
+      }),
       onProjectColorUpdated(() => void refresh()),
       onTransportConnectionState((s) => {
         if (s.state === "connected") void refresh();
@@ -260,7 +315,7 @@ const QuestionsApp: Component = () => {
     };
     document.addEventListener("visibilitychange", onVisible);
     const timer = window.setInterval(() => {
-      if (data.list.length > 0) onVisible();
+      if (!inFlight && data.list.length > 0) onVisible();
     }, 15_000);
     let gesture: {
       id: number;
@@ -364,7 +419,7 @@ const QuestionsApp: Component = () => {
         <select
           aria-label="Project"
           data-ac-testid="questions.filter.project"
-          value={filters().project}
+          ref={projectSelect}
           onChange={(e) => setFilter({ project: e.currentTarget.value })}
         >
           <option value="">All projects</option>
@@ -373,7 +428,7 @@ const QuestionsApp: Component = () => {
         <select
           aria-label="Room"
           data-ac-testid="questions.filter.room"
-          value={filters().room}
+          ref={roomSelect}
           onChange={(e) => setFilter({ room: e.currentTarget.value })}
         >
           <option value="">All rooms</option>

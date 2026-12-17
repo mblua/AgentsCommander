@@ -1,5 +1,7 @@
 // The question-board IPC contract (#5886). Mirrors the Rust question_board commands.
-import { onTransportConnectionState, transport as ipcTransport } from "./ipc";
+import {
+  onProjectArchiveChanged, onTransportConnectionState, transport as ipcTransport,
+} from "./ipc";
 import { isTauri } from "./platform";
 import { resolveRemoteToken } from "./remote-token";
 import type { Transport } from "./transport";
@@ -85,6 +87,7 @@ const commands = createQuestionBoardAPI({
 
 export const QuestionBoardAPI = {
   ...commands,
+  onArchive: async (cb: () => void) => onProjectArchiveChanged(cb),
   onConnected: async (cb: () => void) =>
     onTransportConnectionState(({ state }) => {
       if (state === "connected") cb();

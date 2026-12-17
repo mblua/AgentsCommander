@@ -298,10 +298,15 @@ fn board_list(store: &QuestionStore, active: Vec<String>, archived: Vec<String>)
         store.list_with_roots().unwrap(),
         active,
         archived,
+        vec![],
         |path| load_project_color(path).ok().flatten(),
         read_board_task,
     );
-    serde_json::to_value(&rows[0]).unwrap()
+    match rows.as_slice() {
+        [] => Value::Null,
+        [row] => serde_json::to_value(row).unwrap(),
+        _ => panic!("unexpected board size"),
+    }
 }
 
 #[test]
@@ -326,7 +331,7 @@ fn board_history_follows_current_registration_and_never_migrates() {
             .collect::<std::collections::BTreeMap<_, _>>()
     };
     let before = inventory();
-    let missing = board_list(&store, vec![], vec![path.clone()]);
+    let missing = board_list(&store, vec![path.clone()], vec![]);
     assert_eq!(before, inventory());
     assert!(missing.get("taskTitle").is_none() && missing.get("projectColor").is_none());
     for (archived, title, color) in [
@@ -344,6 +349,10 @@ fn board_history_follows_current_registration_and_never_migrates() {
             board_list(&store, paths, vec![])
         };
         assert_eq!(before, inventory());
+        if archived {
+            assert_eq!(row, Value::Null);
+            continue;
+        }
         assert_eq!(row["taskTitle"], title);
         assert_eq!(row["projectColor"], color);
         for key in ["roomKey", "projectKey"] {
@@ -403,6 +412,15 @@ fn board_paths_reject_invalid_owners_and_cache_failed_reads() {
     let mut legacy = row.clone();
     legacy.room = Some("wg-old".into());
     std::fs::create_dir(Path::new(&path).join(".ac/wg-old")).unwrap();
+    assert!(board_questions(
+        store.list_with_roots().unwrap(),
+        vec![path.clone()],
+        vec![path.clone()],
+        vec![],
+        |_| panic!("archived color"),
+        |_| panic!("archived title"),
+    )
+    .is_empty());
     let colors = Cell::new(0);
     let reads = Cell::new(0);
     let rows = board_questions(
@@ -421,7 +439,8 @@ fn board_paths_reject_invalid_owners_and_cache_failed_reads() {
             (row, format!("{path}/nested/.ac/room-1/__agent_a")),
         ],
         vec![path.clone()],
-        vec![path],
+        vec![],
+        vec![],
         |_| {
             colors.set(colors.get() + 1);
             None
@@ -462,6 +481,7 @@ fn board_refuses_links_before_open_and_rechecks_handle() {
             store.list_with_roots().unwrap(),
             vec![path.clone()],
             vec![],
+            vec![],
             |_| None,
             |_| {
                 board_text(kind(link, reparse && !handle), || {
@@ -474,5 +494,205 @@ fn board_refuses_links_before_open_and_rechecks_handle() {
         assert!(serde_json::to_value(rows).unwrap()[0]
             .get("taskTitle")
             .is_none());
+    }
+}
+
+use crate::commands::question_board::board_archived_paths;
+use crate::config::settings::{load_settings_from_path, save_settings_with_project_paths_to_path};
+
+fn archive_board_store(db: &Path, projects: &[&str]) -> QuestionStore {
+    let store = QuestionStore::open(db.to_owned()).unwrap();
+    for (index, project) in projects.iter().enumerate() {
+        let owner = Owner {
+            fqn: "p:room-1-team/a".into(),
+            root: format!("{project}/.ac/room-1-team/__agent_a"),
+        };
+        let question = NewQuestion {
+            question: "Choose?".into(),
+            level1: "First".into(),
+            level2: "Second".into(),
+            options: vec!["yes".into(), "no".into(), "other".into()],
+            multiple: false,
+            blocking: index < 2,
+        };
+        store.post(&owner, &question, chrono::Utc::now()).unwrap();
+    }
+    let rows = store.list_with_roots().unwrap();
+    assert_eq!(rows.len(), projects.len());
+    for ((_, root), project) in rows.iter().zip(projects.iter().rev()) {
+        assert_eq!(root, &format!("{project}/.ac/room-1-team/__agent_a"));
+    }
+    store
+}
+
+fn archive_board_snapshot(store: &QuestionStore, settings: &AppSettings, ids: &[i64]) -> Value {
+    let (registry, aliases) = board_archived_paths(settings);
+    let status = serde_json::to_value(store.status(&registry, &aliases).unwrap()).unwrap();
+    let metadata = |_: &Path| {
+        assert!(!ids.is_empty());
+        None
+    };
+    let rows = board_questions(
+        store.list_with_roots().unwrap(),
+        settings.project_paths.clone(),
+        registry,
+        aliases,
+        metadata,
+        metadata,
+    );
+    assert_eq!(rows.iter().map(|q| q.id).collect::<Vec<_>>(), ids);
+    assert_eq!(status["openCount"], ids.len());
+    assert_eq!(status["hasBlocking"], ids.iter().any(|id| *id <= 2));
+    let rooms = status["rooms"].as_array().unwrap();
+    assert_eq!(rooms.len(), ids.len());
+    for row in rows {
+        let (_, root) = store
+            .list_with_roots()
+            .unwrap()
+            .into_iter()
+            .find(|(q, _)| q.id == row.id)
+            .unwrap();
+        let key = crate::question_board::store::path_key(root.rsplit_once('/').unwrap().0).unwrap();
+        assert!(rooms.contains(&json!({"roomKey":key, "count":1, "blocking":row.blocking})));
+    }
+    status
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn board_archive_committed_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let path = base.join("settings.json");
+    std::fs::create_dir_all(base.join("a/x")).unwrap();
+    std::fs::create_dir_all(base.join("a/foo/.ac")).unwrap();
+    let literal = base.join("a/x/../foo").to_str().unwrap().to_owned();
+    let real = base.join("a/foo").to_str().unwrap().to_owned();
+    let initial = AppSettings {
+        project_paths: vec![literal.clone()],
+        project_path: Some(literal.clone()),
+        ..AppSettings::default()
+    };
+    save_settings_with_project_paths_to_path(&initial, &path).unwrap();
+    let (app, state, _rx, sessions, pty) = archive_command_app(initial.clone());
+    let stores = [
+        archive_board_store(&base.join("both.db"), &[&literal, &real]),
+        archive_board_store(&base.join("literal.db"), &[&literal]),
+        archive_board_store(&base.join("real.db"), &[&real]),
+    ];
+    let visible = |settings: &AppSettings| {
+        [
+            archive_board_snapshot(&stores[0], settings, &[2, 1]),
+            archive_board_snapshot(&stores[1], settings, &[1]),
+            archive_board_snapshot(&stores[2], settings, &[1]),
+        ]
+    };
+    let before = visible(&initial);
+    assert_eq!(visible(&load_settings_from_path(&path)), before);
+    let target = || SettingsFileTarget::for_test_path(&path);
+    archive_project_inner_with_settings_path(
+        app.handle(),
+        &state,
+        &sessions,
+        &pty,
+        &literal,
+        Some(target()),
+    )
+    .await
+    .unwrap();
+    let hidden = |settings: &AppSettings, raw: &String| {
+        let (registry, aliases) = board_archived_paths(settings);
+        assert_eq!(registry, std::slice::from_ref(&real));
+        let pairs = settings.project_path_state.archived_pairs();
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(pairs[0].raw_absolute.value.as_ref(), Some(raw));
+        assert_eq!(aliases, std::slice::from_ref(raw));
+        for store in &stores {
+            archive_board_snapshot(store, settings, &[]);
+        }
+    };
+    let committed = state.read().await.clone();
+    hidden(&committed, &literal);
+    hidden(&load_settings_from_path(&path), &literal);
+    {
+        let mut guard = state.write().await;
+        target().repair_project_paths(&mut guard).unwrap();
+    }
+    hidden(&state.read().await.clone(), &real);
+    hidden(&load_settings_from_path(&path), &real);
+    open_project_inner_with_event_and_settings_path(app.handle(), &state, &real, Some(target()))
+        .await
+        .unwrap();
+    assert_eq!(visible(&state.read().await.clone()), before);
+    assert_eq!(visible(&load_settings_from_path(&path)), before);
+}
+
+#[test]
+fn board_archived_aliases_require_a_valid_matching_pair() {
+    use crate::config::settings::{IssueKind, SideStatus};
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("settings.json");
+    let seed = tmp.path().join("seed");
+    std::fs::create_dir_all(seed.join(".ac")).unwrap();
+    let initial = AppSettings {
+        archived_project_paths: vec![seed.to_str().unwrap().into()],
+        ..AppSettings::default()
+    };
+    save_settings_with_project_paths_to_path(&initial, &path).unwrap();
+    let initial = load_settings_from_path(&path);
+    #[cfg(unix)]
+    let cases = [("/alias/foo", "/real/foo", "/real/foo", "/neighbor/foo")];
+    #[cfg(windows)]
+    let cases = [
+        (
+            r"C:\alias\foo",
+            r"\\?\C:\real\foo",
+            r"C:\real\foo",
+            r"C:\neighbor\foo",
+        ),
+        (
+            r"\\host\share\alias\foo",
+            r"\\?\UNC\host\share\real\foo",
+            r"\\host\share\real\foo",
+            r"\\host\share\neighbor\foo",
+        ),
+    ];
+    for (i, (alias, canonical, real, neighbor)) in cases.into_iter().enumerate() {
+        let store = archive_board_store(
+            &tmp.path().join(format!("case-{i}.db")),
+            &[alias, real, neighbor],
+        );
+        let mut settings = initial.clone();
+        settings.archived_project_paths = vec![real.into()];
+        let pair = &mut Arc::make_mut(&mut settings.project_path_state).pairs[0];
+        pair.raw_absolute.value = Some(alias.into());
+        pair.selected = Some(real.into());
+        pair.selected_canonical_raw = Some(canonical.into());
+        pair.absolute_side.canonical_path = Some(canonical.into());
+        assert_eq!(board_archived_paths(&settings).1, [alias]);
+        archive_board_snapshot(&store, &settings, &[3]);
+        for case in 0..7 {
+            let mut invalid = settings.clone();
+            let pair = &mut Arc::make_mut(&mut invalid.project_path_state).pairs[0];
+            match case {
+                0 => pair.issue = Some(IssueKind::Conflict),
+                1 => pair.selected = None,
+                2 => pair.selected = Some(neighbor.into()),
+                3 => pair.absolute_side.status = SideStatus::Missing,
+                4 => pair.absolute_side.canonical_path = Some(neighbor.into()),
+                5 => {
+                    pair.selected = None;
+                    pair.selected_canonical_raw = None;
+                }
+                _ => pair.raw_absolute.present = false,
+            }
+            assert!(board_archived_paths(&invalid).1.is_empty(), "case {case}");
+            archive_board_snapshot(&store, &invalid, &[3, 1]);
+        }
+        settings.archived_project_paths.clear();
+        Arc::make_mut(&mut settings.project_path_state)
+            .pairs
+            .clear();
+        archive_board_snapshot(&store, &settings, &[3, 2, 1]);
     }
 }

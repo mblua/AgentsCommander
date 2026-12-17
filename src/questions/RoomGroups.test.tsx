@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
   list: vi.fn(),
   answer: vi.fn(),
   onChanged: vi.fn(),
+  onArchive: vi.fn(),
   listen: vi.fn(),
   connection: vi.fn(),
 }));
@@ -62,6 +63,34 @@ const draft = (id: number, text: string) => {
   input(field(id), text);
 };
 const tick = () => vi.advanceTimersByTimeAsync(0);
+const filtersKey = "agentscommander.questions.filters.v1";
+const archive = () => api.onArchive.mock.calls[0][0]();
+const project = () => root.querySelector<HTMLSelectElement>('[aria-label="Project"]')!;
+const room = () => root.querySelector<HTMLSelectElement>('[aria-label="Room"]')!;
+const options = (select: HTMLSelectElement) => [...select.options].map((option) => option.value);
+const select = (control: HTMLSelectElement, value: string) => {
+  control.value = value;
+  control.dispatchEvent(new Event("change"));
+};
+const saved = { text: "Question", state: "all", focus: true };
+const selection = (project: string, room: string) => ({ ...saved, project, room });
+const expectSelection = (p: string, r: string) => {
+  expect(project().value).toBe(p);
+  expect(room().value).toBe(r);
+  expect(focus().checked).toBe(true);
+  expect(JSON.parse(localStorage.getItem(filtersKey)!)).toEqual(selection(p, r));
+};
+
+function pendingList() {
+  let finish!: (questions: QuestionView[]) => void;
+  let fail!: (error: Error) => void;
+  api.list.mockReturnValueOnce(new Promise((resolve, reject) => {
+    finish = (questions) => resolve({ questions });
+    fail = reject;
+  }));
+  return { finish, fail };
+}
+
 const changed = () => api.onChanged.mock.calls[0][0]({ openCount: 1 });
 const colorChanged = () => api.listen.mock.calls[0][1]({ projectPath: "/A" });
 const reconnect = () => api.connection.mock.calls[0][0]({ state: "connected" });
@@ -74,10 +103,11 @@ async function mount(...questions: QuestionView[]) {
 }
 
 beforeEach(() => {
+  localStorage.removeItem(filtersKey);
   vi.useFakeTimers();
   root = document.createElement("div");
   document.body.append(root);
-  for (const listen of [api.listen, api.onChanged, api.connection]) {
+  for (const listen of [api.listen, api.onChanged, api.onArchive, api.connection]) {
     listen.mockResolvedValue(vi.fn());
   }
   Element.prototype.scrollIntoView = vi.fn();
@@ -87,12 +117,116 @@ afterEach(() => {
   dispose();
   root.remove();
   delete document.documentElement.dataset.window;
+  localStorage.removeItem(filtersKey);
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.resetAllMocks();
 });
 
 describe("room groups", () => {
+  it("restores focus on the first filtered room and respects a later fold", async () => {
+    localStorage.setItem(filtersKey, JSON.stringify({ focus: true, text: "Question" }));
+    await mount(question(1, "B"), question(2, "A"), question(3, "C", { question: "skip" }));
+    expect(rooms().map(expanded)).toEqual(["true", "false"]);
+    expect(card(2).hidden).toBe(false);
+    expect(card(1).hidden).toBe(true);
+    rooms()[0].click();
+    changed();
+    await tick();
+    expect(rooms().map(expanded)).toEqual(["false", "false"]);
+  });
+
+  it("skips a busy tick, repairs after 20s and restores from empty on archive alone", async () => {
+    const a = question(1, "A");
+    localStorage.setItem(filtersKey, JSON.stringify(selection("A", "same name")));
+    await mount(a);
+    expectSelection("A", "same name");
+    expect(card(1).hidden).toBe(false);
+    const poll = pendingList();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(api.list).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(api.list).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(5_000);
+    poll.finish([]);
+    await tick();
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(projects()).toHaveLength(0);
+    expect(card(1)).toBeNull();
+    expect(options(project())).toEqual([""]);
+    expect(options(room())).toEqual([""]);
+    expectSelection("", "");
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(api.list).toHaveBeenCalledTimes(2);
+    archive();
+    await tick();
+    expect(api.list).toHaveBeenCalledTimes(3);
+    expect(options(project())).toEqual(["", "A"]);
+    expect(options(room())).toEqual(["", "same name"]);
+    expectSelection("", "");
+    select(project(), "A");
+    select(room(), "same name");
+    expectSelection("A", "same name");
+    expect(api.onArchive).toHaveBeenCalledOnce();
+  });
+
+  it.each(["A", "B"])("only reconciles %s against the latest archive snapshot", async (p) => {
+    const a = question(1, "A");
+    const b = question(2, "B");
+    localStorage.setItem(filtersKey, JSON.stringify(selection(p, "same name")));
+    await mount(a, b);
+    const id = p === "A" ? 1 : 2;
+    const original = card(id);
+    const stale = pendingList();
+    const fresh = pendingList();
+    changed();
+    archive();
+    archive();
+    expect(api.list).toHaveBeenCalledTimes(2);
+    stale.finish([]);
+    await tick();
+    expect(api.list).toHaveBeenCalledTimes(3);
+    expect(card(id)).toBe(original);
+    expect(card(id).hidden).toBe(false);
+    expect(options(project())).toEqual(["", "A", "B"]);
+    expect(options(room())).toEqual(["", "same name"]);
+    expectSelection(p, "same name");
+    fresh.finish([a]);
+    await tick();
+    expect(api.list).toHaveBeenCalledTimes(3);
+    expect(options(project())).toEqual(["", "A"]);
+    expect(card(2)).toBeNull();
+    expect(card(1)).not.toBeNull();
+    if (p === "A") {
+      expectSelection("A", "same name");
+      select(room(), "");
+      select(project(), "");
+    }
+    expectSelection("", "");
+    select(project(), "A");
+    select(room(), "same name");
+    expectSelection("A", "same name");
+  });
+
+  it("ignores obsolete errors but applies ordinary reads before their follow-up", async () => {
+    await mount(question(1, "A"));
+    const stale = pendingList();
+    const current = pendingList();
+    const last = pendingList();
+    changed();
+    archive();
+    stale.fail(new Error("obsolete"));
+    await tick();
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    changed();
+    current.finish([question(2, "B")]);
+    await tick();
+    expect(card(2)).not.toBeNull();
+    last.finish([]);
+    await tick();
+    expect(card(2)).toBeNull();
+  });
+
   it("counts only filtered open questions, independently of turn for blocking", async () => {
     await mount(
       question(5, "A", { taskTitle: null }),
@@ -258,10 +392,25 @@ describe("room groups", () => {
     expect(api.list).toHaveBeenCalledTimes(4);
   });
 
-  it("removes late listeners and ignores pending triggers after disposal", async () => {
+  it("refreshes on archiving the last row and on restoring it", async () => {
+    const a = question(1, "A");
+    await mount(a);
+    api.list.mockResolvedValueOnce({ questions: [] });
+    archive();
+    await tick();
+    expect(card(1)).toBeNull();
+    expect(options(project())).toEqual([""]);
+    archive();
+    await tick();
+    expect(card(1)).not.toBeNull();
+    expect(options(project())).toEqual(["", "A"]);
+    expect(api.onArchive).toHaveBeenCalledOnce();
+  });
+
+  it.each(["listen", "onArchive"] as const)("removes late %s after disposal", async (listener) => {
     let finish!: () => void;
     const off = vi.fn();
-    api.listen.mockReturnValueOnce(new Promise((resolve) => {
+    api[listener].mockReturnValueOnce(new Promise((resolve) => {
       finish = () => resolve(off);
     }));
     await mount(question(1, "A"));
@@ -271,6 +420,7 @@ describe("room groups", () => {
     finish();
     await tick();
     expect(off).toHaveBeenCalledOnce();
+    archive();
     colorChanged();
     visibility();
     reconnect();

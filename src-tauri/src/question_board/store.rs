@@ -3,8 +3,8 @@
 //! Includes opening, migration, every read and write, and the managed app state. Does not
 //! include directory creation (setup creates the config directory) or any notice delivery.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -233,6 +233,120 @@ fn normalized_path(root: &str, depth: usize) -> Option<(String, bool)> {
     };
     let parts: Vec<_> = path.split('/').filter(|part| !part.is_empty()).collect();
     (parts.len() >= minimum + depth).then(|| (format!("{prefix}{}", parts.join("/")), windows))
+}
+
+pub(crate) struct ArchivedProjects {
+    destinations: HashSet<String>,
+    excluded: HashSet<String>,
+}
+
+fn project_key(path: &str) -> Option<(String, bool)> {
+    let (key, windows) = normalized_path(path, 0)?;
+    if key.contains('\0') || key.split('/').any(|p| p == "." || (windows && p == "..")) {
+        return None;
+    }
+    Some((key, windows))
+}
+
+fn owner_project(root: &str) -> Option<(&str, String, bool)> {
+    let (path, windows) = project_key(root)?;
+    let named = |s: &str, prefix: &str| s.starts_with(prefix) && s.len() > prefix.len();
+    let mut parts = path.rsplit('/');
+    let agent = parts.next()?;
+    let depth = if named(agent, "__agent_") {
+        let room = parts.next()?;
+        if !named(room, "room-") && !named(room, "wg-") {
+            return None;
+        }
+        3
+    } else if named(agent, "_agent_") {
+        2
+    } else {
+        return None;
+    };
+    if !crate::config::ac_root::is_ac_root_name(parts.next()?) {
+        return None;
+    }
+    let separator = |c| c == '/' || (windows && c == '\\');
+    let mut original = root.trim_end_matches(separator);
+    for _ in 0..depth {
+        original = original
+            .rsplit_once(separator)?
+            .0
+            .trim_end_matches(separator);
+    }
+    let (key, _) = project_key(original)?;
+    Some((original, key, windows))
+}
+
+impl ArchivedProjects {
+    pub(crate) fn new<'a>(
+        registry: &[String],
+        aliases: &[String],
+        roots: impl Iterator<Item = &'a str>,
+    ) -> Self {
+        let mut resolve = crate::filesystem::projects::canonical_project_path;
+        let mut projects = Self::from_paths(registry, aliases, &mut resolve);
+        projects.prepare(roots, &mut resolve);
+        projects
+    }
+
+    fn from_paths(
+        registry: &[String],
+        aliases: &[String],
+        resolve: &mut impl FnMut(&Path) -> std::io::Result<PathBuf>,
+    ) -> Self {
+        let mut destinations = HashSet::new();
+        let mut seen = HashSet::new();
+        for path in registry {
+            let Some((key, windows)) = project_key(path) else {
+                continue;
+            };
+            destinations.insert(key.clone());
+            if cfg!(unix) && !windows && key.split('/').any(|p| p == "..") && seen.insert(key) {
+                if let Ok(real) = resolve(Path::new(path)) {
+                    if let Some((target, _)) = real.to_str().and_then(project_key) {
+                        destinations.insert(target);
+                    }
+                }
+            }
+        }
+        let mut excluded = destinations.clone();
+        excluded.extend(aliases.iter().filter_map(|p| project_key(p).map(|v| v.0)));
+        Self {
+            destinations,
+            excluded,
+        }
+    }
+
+    fn prepare<'a>(
+        &mut self,
+        roots: impl Iterator<Item = &'a str>,
+        resolve: &mut impl FnMut(&Path) -> std::io::Result<PathBuf>,
+    ) {
+        if self.destinations.is_empty() {
+            return;
+        }
+        let mut seen = HashSet::new();
+        for (raw, key, windows) in roots.filter_map(owner_project) {
+            if windows != cfg!(windows) || self.excluded.contains(&key) || !seen.insert(key.clone())
+            {
+                continue;
+            }
+            let Ok(real) = resolve(Path::new(raw)) else {
+                continue;
+            };
+            if let Some((target, _)) = real.to_str().and_then(project_key) {
+                if self.destinations.contains(&target) {
+                    self.excluded.insert(key);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn excludes(&self, root: &str) -> bool {
+        owner_project(root).is_some_and(|(_, key, _)| self.excluded.contains(&key))
+    }
 }
 
 pub(crate) fn path_key(root: &str) -> Option<String> {
@@ -647,8 +761,12 @@ impl QuestionStore {
         })
     }
 
-    pub(crate) fn status(&self) -> Result<BoardStatus, QuestionBoardError> {
-        self.write(|tx| {
+    pub(crate) fn status(
+        &self,
+        registry: &[String],
+        aliases: &[String],
+    ) -> Result<BoardStatus, QuestionBoardError> {
+        let pending = self.write(|tx| {
             let mut statement = tx.prepare(
                 "SELECT q.owner_root, q.room, q.blocking, \
                  (SELECT author FROM question_messages \
@@ -656,35 +774,45 @@ impl QuestionStore {
                  FROM questions q WHERE q.state = 'open'",
             )?;
             let mut rows = statement.query([])?;
-            let mut open_count = 0;
-            let mut has_blocking = false;
-            let mut rooms = BTreeMap::new();
+            let mut pending = Vec::new();
             while let Some(row) = rows.next()? {
                 let last: Option<String> = row.get(3)?;
                 let author = last.as_deref().map(parse_author).transpose()?;
                 if turn_after(QuestionState::Open, author) != Some(Turn::User) {
                     continue;
                 }
-                open_count += 1;
-                let blocking = row.get::<_, bool>(2)?;
-                has_blocking |= blocking;
+                let blocking: bool = row.get(2)?;
                 let root: String = row.get(0)?;
                 let room: Option<String> = row.get(1)?;
-                if let Some(key) = room.and_then(|name| room_key(&root, &name)) {
-                    let group = rooms.entry(key).or_insert_with_key(|key| RoomCount {
-                        room_key: key.clone(),
-                        count: 0,
-                        blocking: false,
-                    });
-                    group.count += 1;
-                    group.blocking |= blocking;
-                }
+                pending.push((root, room, blocking));
             }
-            Ok(BoardStatus {
-                open_count,
-                has_blocking,
-                rooms: rooms.into_values().collect(),
-            })
+            Ok(pending)
+        })?;
+        let roots = pending.iter().map(|(root, _, _)| root.as_str());
+        let archived = ArchivedProjects::new(registry, aliases, roots);
+        let mut open_count = 0;
+        let mut has_blocking = false;
+        let mut rooms = BTreeMap::new();
+        for (root, room, blocking) in pending {
+            if archived.excludes(&root) {
+                continue;
+            }
+            open_count += 1;
+            has_blocking |= blocking;
+            if let Some(key) = room.and_then(|name| room_key(&root, &name)) {
+                let group = rooms.entry(key).or_insert_with_key(|key| RoomCount {
+                    room_key: key.clone(),
+                    count: 0,
+                    blocking: false,
+                });
+                group.count += 1;
+                group.blocking |= blocking;
+            }
+        }
+        Ok(BoardStatus {
+            open_count,
+            has_blocking,
+            rooms: rooms.into_values().collect(),
         })
     }
 
