@@ -813,6 +813,7 @@ fn embedded_tokens_keep_authored_fragments_and_cache_expansions() {
         std::fs::write(ac.join("Context.coordinator.local.md"), "COORD_EXCEPTION").unwrap();
         for auto in [false, true] {
             let out = managed_session(&root, true, auto, None);
+            let cache = configured_cache(&root);
             assert_session_order(
                 &out,
                 &[
@@ -845,7 +846,7 @@ fn embedded_tokens_keep_authored_fragments_and_cache_expansions() {
             assert!(!out.contains("REMOVE_THIS"));
             assert!(!out.contains("{{SKILLS_SECTION}}") && !out.contains("{{WRITE_RESTRICTIONS}}"));
             assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
-            let cache = std::fs::read_to_string(ensure_session_context(&root).unwrap()).unwrap();
+            assert_eq!(cache, expected_global_cache(text, &root, &matrix));
             assert_eq!(cache.matches("## GOLDEN RULE").count(), 3);
             assert_eq!(cache.matches("## Skills\n").count(), 4);
             assert!(cache.contains("REMOVE_THIS"));
@@ -906,8 +907,7 @@ fn current_layout_preserves_cache_and_skips_live_platform_rendering() {
             );
             for _ in 0..2 {
                 let out = managed_session(&root, false, false, mounts);
-                let cache = ensure_session_context_with_config(&root, None, mounts, None).unwrap();
-                assert_eq!(std::fs::read_to_string(cache).unwrap(), expected);
+                assert_eq!(configured_cache(&root), expected);
                 assert_eq!(std::fs::read_to_string(&base).unwrap(), current);
                 assert_eq!(std::fs::read(&platform).ok(), before);
                 assert_eq!(platform_versions(&ac), versions);

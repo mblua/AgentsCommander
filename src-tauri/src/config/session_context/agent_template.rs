@@ -586,20 +586,43 @@ impl SessionParts {
         out
     }
 
-    // Equality with the frozen layout has already been established. Count lines
-    // in the known payload instead of looking for headings inside skill metadata.
-    fn current(text: &str, skills: &str) -> Self {
+    // Current equality guarantees the frozen suffix. Dynamic paths and metadata
+    // may contain any heading, so work backwards from the last fixed CLI prefix.
+    pub(super) fn current(text: &str, skills: &str) -> Self {
+        const CLI: &str = concat!(
+            "## CLI executable\n\n",
+            "Your AgentsCommander session credentials are available as environment variables:"
+        );
+        const REPORT: &str = concat!(
+            "## Delegated Task Reporting\n\n",
+            "When finishing a delegated task or getting blocked, you must explicitly reply ",
+            "to the coordinator or peer with a concrete artifact or message. Do not just ",
+            "remain idle, waiting, or set working to false."
+        );
         let (title, rest) = text.split_at(text.find('\n').unwrap_or(text.len()));
         let (intro, rest) = rest.split_at(rest.find("## GOLDEN RULE").unwrap_or(rest.len()));
-        let (rules, rest) = rest.split_at(
-            rest.find("## Delegated Task Reporting")
-                .unwrap_or(rest.len()),
-        );
-        let end = "remain idle, waiting, or set working to false.";
-        let (reporting, rest) = rest.split_at(rest.find(end).map_or(rest.len(), |i| i + end.len()));
-        let lines = 4 + skills.matches('\n').count();
-        let (payload, cli) =
-            rest.split_at(rest.split_inclusive('\n').take(lines).map(str::len).sum());
+        let normalized = rest.replace("\r\n", "\n");
+        let (before_cli, _) = normalized.rsplit_once(CLI).expect("Current CLI");
+        let payload = format!("\n\n{}\n\n", skills.replace("\r\n", "\n"));
+        let before_payload = before_cli.strip_suffix(&payload).expect("Current skills");
+        let before_report = before_payload
+            .strip_suffix(REPORT)
+            .expect("Current reporting");
+
+        // Each CRLF contributes one extra byte before the normalized cut.
+        let original_offset = |prefix: &str| {
+            let lines = prefix.matches('\n').count();
+            rest.split_inclusive('\n')
+                .take(lines)
+                .map(str::len)
+                .sum::<usize>()
+                + prefix.rsplit('\n').next().unwrap_or("").len()
+        };
+        let (rules, _) = rest.split_at(original_offset(before_report));
+        let (before_payload, _) = rest.split_at(original_offset(before_payload));
+        let (before_cli, cli) = rest.split_at(original_offset(before_cli));
+        let reporting = &before_payload[rules.len()..];
+        let payload = &before_cli[before_payload.len()..];
         Self {
             title: title.into(),
             intro: intro.into(),
@@ -659,7 +682,21 @@ impl SessionParts {
             .next()
             .unwrap_or("")
             .trim();
-        let clean = super::strip_legacy_self_maintenance(template);
+        let is_token = |line: &str| values.iter().any(|v| v.0 == line.trim());
+        let mut clean = String::with_capacity(template.len());
+        let mut span = template;
+        let mut len = 0;
+        for line in template.split_inclusive('\n') {
+            if is_token(line) {
+                clean.push_str(&super::strip_legacy_self_maintenance(&span[..len]));
+                clean.push_str(line);
+                span = &span[len + line.len()..];
+                len = 0;
+            } else {
+                len += line.len();
+            }
+        }
+        clean.push_str(&super::strip_legacy_self_maintenance(span));
         let mut source = clean.as_str();
         let mut section = "";
         let mut fence = None;
@@ -669,7 +706,9 @@ impl SessionParts {
             let line = source.split_inclusive('\n').next().unwrap_or(source);
             source = &source[line.len()..];
             let trimmed = line.trim();
-            let standalone = values.iter().any(|v| v.0 == trimmed);
+            let standalone = is_token(line);
+            let top_level = line.len() - line.trim_start_matches(' ').len() <= 3
+                && !line.trim_start_matches(' ').starts_with('\t');
             let mut literal = line.to_owned();
             for &(token, _) in values {
                 literal = literal.replace(token, "");
@@ -678,14 +717,14 @@ impl SessionParts {
                 section = "";
                 continue;
             }
-            if leading && trimmed.starts_with("# ") && trimmed != "# Agent Repos" {
+            if top_level && leading && trimmed.starts_with("# ") && trimmed != "# Agent Repos" {
                 parts.title = fine(&literal);
                 leading = false;
                 continue;
             }
             leading &= trimmed.is_empty();
             let marker = trimmed.chars().next().filter(|c| matches!(c, '~' | '`'));
-            if let Some(c) = marker {
+            if let Some(c) = marker.filter(|_| top_level) {
                 let width = trimmed.chars().take_while(|v| *v == c).count();
                 if width >= 3 {
                     match fence {
@@ -697,8 +736,10 @@ impl SessionParts {
                     }
                 }
             }
-            if fence.is_none() {
-                if trimmed.starts_with("## ") || trimmed.starts_with("# ") {
+            if top_level && fence.is_none() {
+                let discovery =
+                    section == "{{CLI_CONTEXT}}" && trimmed == "## Self-discovery via --help";
+                if !discovery && (trimmed.starts_with("## ") || trimmed.starts_with("# ")) {
                     section = "";
                     if trimmed == "## Answering" {
                         section = "## Answering";
