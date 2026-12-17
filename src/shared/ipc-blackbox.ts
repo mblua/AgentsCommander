@@ -321,7 +321,7 @@ async function runInstall(readEnabled: () => Promise<boolean>): Promise<void> {
 
   try {
     const raw = new URLSearchParams(window.location.search).get("window");
-    windowType = raw !== null && KNOWN_WINDOW_TYPES.has(raw) ? raw : "main";
+    windowType = Array.from(KNOWN_WINDOW_TYPES).find((type) => type === raw) ?? "main";
   } catch {
     windowType = "main";
   }
