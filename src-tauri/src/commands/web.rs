@@ -161,12 +161,16 @@ pub(crate) fn board_questions(
     rows: Vec<(QuestionView, String)>,
     projects: Vec<String>,
     archived: Vec<String>,
+    aliases: Vec<String>,
     color: impl Fn(&std::path::Path) -> Option<String>,
     read: impl Fn(&std::path::Path) -> Option<String>,
 ) -> Vec<QuestionView> {
     use crate::question_board::store::path_key;
-    let mut snapshot = crate::commands::ac_discovery::BoardSnapshot::new(projects, archived);
+    let roots = rows.iter().map(|(_, root)| root.as_str());
+    let hidden = crate::question_board::store::ArchivedProjects::new(&archived, &aliases, roots);
+    let mut snapshot = crate::commands::ac_discovery::BoardSnapshot::new(projects, vec![]);
     rows.into_iter()
+        .filter(|(_, root)| !hidden.excludes(root))
         .map(|(mut row, root)| {
             if let Some(data) = snapshot.metadata(root.as_ref(), row.room.as_deref(), &color, &read)
             {
@@ -183,12 +187,12 @@ pub(crate) fn board_questions(
 impl QuestionBoardOperations for tauri::AppHandle {
     fn question_board_list(&self) -> QuestionBoardResult<'_> {
         Box::pin(async move {
-            let (projects, archived) = {
+            let (projects, (archived, aliases)) = {
                 let settings = self.state::<SettingsState>();
                 let guard = settings.read().await;
                 (
                     guard.project_paths.clone(),
-                    guard.archived_project_paths.clone(),
+                    crate::commands::question_board::board_archived_paths(&guard),
                 )
             };
             let (list, _count) = question_board_call(self, move |store| {
@@ -196,6 +200,7 @@ impl QuestionBoardOperations for tauri::AppHandle {
                     store.list_with_roots()?,
                     projects,
                     archived,
+                    aliases,
                     |path| {
                         crate::config::project_settings::load_project_color(path)
                             .ok()
@@ -261,7 +266,12 @@ impl QuestionBoardOperations for tauri::AppHandle {
     fn question_board_status(&self) -> QuestionBoardResult<'_> {
         Box::pin(async move {
             let store = QuestionHost::question_store(self)?;
-            let status = tokio::task::spawn_blocking(move || store.status())
+            let (registry, aliases) = {
+                let settings = self.state::<SettingsState>();
+                let guard = settings.read().await;
+                crate::commands::question_board::board_archived_paths(&guard)
+            };
+            let status = tokio::task::spawn_blocking(move || store.status(&registry, &aliases))
                 .await
                 .map_err(|e| format!("question board task failed: {e}"))?
                 .map_err(|e| e.to_string())?;
