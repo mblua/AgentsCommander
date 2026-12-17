@@ -143,6 +143,18 @@ const WEB_ROUTES_TESTS: Row = (
     &[(TestOnly, 1)],
 );
 const INVENTORY: &[Row] = &[
+    (
+        "src-tauri/src/commands/web_browser/tests.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
+    ),
+    (
+        "src-tauri/src/commands/window/main_window_diagnostics/tests.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
+    ),
     ("src-tauri/src/events/pty/tests.rs", 1, 0, &[(TestOnly, 1)]),
     (
         "src-tauri/src/pty/menu_guard/tests.rs",
