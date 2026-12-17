@@ -260,6 +260,15 @@ fn command_reply(id: u64, result: Result<Value, String>) -> Value {
 }
 
 async fn dispatch_inner(state: &WsState, cmd: &str, args: &Value) -> Result<Value, String> {
+    dispatch_with_target(state, cmd, args, None).await
+}
+
+async fn dispatch_with_target(
+    state: &WsState,
+    cmd: &str,
+    args: &Value,
+    target: Option<crate::config::settings::SettingsFileTarget>,
+) -> Result<Value, String> {
     let operations = state.operations.as_ref();
     if let Some(result) =
         dispatch_agent_update_command(operations, &state.settings, cmd, args).await
@@ -278,13 +287,31 @@ async fn dispatch_inner(state: &WsState, cmd: &str, args: &Value) -> Result<Valu
         return Err("selectionCoordinatorBusy".to_string());
     }
     if let WebCommandRoute::BrowserProject(project_cmd) = route_web_command(cmd) {
-        return dispatch_browser_project_command(state, project_cmd, args).await;
+        return dispatch_browser_project_command(state, project_cmd, args, target).await;
     }
     if let Some(result) = dispatch_configuration_command(state, cmd, args).await {
         return result;
     }
 
     match cmd {
+        "get_project_color_palette" | "edit_project_color_palette" => {
+            use crate::commands::project_settings::{
+                edit_project_color_palette_inner, get_project_color_palette_inner, palette_updated,
+            };
+            let (result, changed) = if cmd == "get_project_color_palette" {
+                get_project_color_palette_inner(&state.settings, target).await?
+            } else {
+                edit_project_color_palette_inner(
+                    &state.settings,
+                    target,
+                    require_json(args, "action")?,
+                    require_json(args, "color")?,
+                )
+                .await?
+            };
+            palette_updated(state.desktop_events.as_ref(), &state.broadcaster, changed);
+            Ok(json!(result))
+        }
         "task_get_snapshot" => task_snapshot_command(state, args).await,
 
         "task_get_snapshot_at" => {
@@ -543,6 +570,7 @@ async fn dispatch_browser_project_command(
     state: &WsState,
     cmd: BrowserProjectCommand,
     args: &Value,
+    target: Option<crate::config::settings::SettingsFileTarget>,
 ) -> Result<Value, String> {
     let operations = state.operations.as_ref();
     match cmd {
@@ -568,9 +596,17 @@ async fn dispatch_browser_project_command(
 
         BrowserProjectCommand::GetProjectColor => {
             let path = require_str(args, "path")?;
-            let result =
-                crate::commands::project_settings::get_project_color_inner(&state.settings, &path)
-                    .await?;
+            let (result, changed) = crate::commands::project_settings::get_project_color_inner(
+                &state.settings,
+                &path,
+                target,
+            )
+            .await?;
+            crate::commands::project_settings::palette_updated(
+                state.desktop_events.as_ref(),
+                &state.broadcaster,
+                changed,
+            );
             Ok(json!(result))
         }
 
@@ -580,7 +616,7 @@ async fn dispatch_browser_project_command(
             };
             let path = require_str(args, "path")?;
             let color = require_json(args, "color")?;
-            let result = set_project_color_inner(&state.settings, &path, color).await?;
+            let result = set_project_color_inner(&state.settings, &path, color, target).await?;
             let payload = project_color_updated_payload(&path, &result);
             broadcast_all(
                 state.desktop_events.as_ref(),

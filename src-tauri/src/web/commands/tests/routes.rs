@@ -515,6 +515,16 @@ async fn project_color_dispatch_only_broadcasts_successful_writes() {
         project_paths: vec![path.clone()],
         ..Default::default()
     });
+    let instance = tempfile::tempdir().unwrap();
+    let file = crate::config::settings::settings_fixture_path(instance.path());
+    std::fs::write(
+        &file,
+        json!({"defaultShell":"sh","defaultShellArgs":[],"projectPaths":[path]}).to_string(),
+    )
+    .unwrap();
+    let target = Some(crate::config::settings::SettingsFileTarget::for_test_path(
+        &file,
+    ));
     let get = json!({"path": path});
     for args in [
         get.clone(),
@@ -522,12 +532,14 @@ async fn project_color_dispatch_only_broadcasts_successful_writes() {
         json!({"path": path, "color": "unknown"}),
         json!({"path": format!("{path}/."), "color": "blue"}),
     ] {
-        assert!(dispatch_inner(&state, "set_project_color", &args)
-            .await
-            .is_err());
+        assert!(
+            dispatch_with_target(&state, "set_project_color", &args, target.clone())
+                .await
+                .is_err()
+        );
     }
     assert_eq!(
-        dispatch_inner(&state, "get_project_color", &get)
+        dispatch_with_target(&state, "get_project_color", &get, target.clone())
             .await
             .unwrap(),
         Value::Null
@@ -536,13 +548,13 @@ async fn project_color_dispatch_only_broadcasts_successful_writes() {
     for color in [json!("rose"), Value::Null] {
         let args = json!({"path": path, "color": color});
         assert_eq!(
-            dispatch_inner(&state, "set_project_color", &args)
+            dispatch_with_target(&state, "set_project_color", &args, target.clone())
                 .await
                 .unwrap(),
             color
         );
         assert_eq!(
-            dispatch_inner(&state, "get_project_color", &get)
+            dispatch_with_target(&state, "get_project_color", &get, target.clone())
                 .await
                 .unwrap(),
             color
@@ -557,5 +569,220 @@ async fn project_color_dispatch_only_broadcasts_successful_writes() {
             json!({"projectPath": path, "color": color})
         );
         assert!(receiver.try_recv().is_err());
+    }
+}
+
+#[tokio::test]
+async fn project_color_palette_dispatch_checks_routes_payloads_and_committed_events() {
+    use tauri::Manager;
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::config::settings::settings_fixture_path(dir.path());
+    let target = Some(crate::config::settings::SettingsFileTarget::for_test_path(
+        &file,
+    ));
+    let project = dir.path().join("project");
+    let ac = project.join(".ac");
+    std::fs::create_dir_all(&ac).unwrap();
+    let path = project.to_str().unwrap();
+    std::fs::write(
+        &file,
+        json!({"defaultShell":"sh","defaultShellArgs":[],"projectPaths":[path]}).to_string(),
+    )
+    .unwrap();
+    let palette = dir.path().join("project-colors.json");
+    std::fs::write(&palette, br#"{"colors":["rose"]}"#).unwrap();
+    let (state, mut rx, app) = ws_state_for_with_handle(AppSettings {
+        project_paths: vec![path.into()],
+        ..Default::default()
+    });
+    let busy = Arc::new(crate::RestoreInProgress(
+        std::sync::atomic::AtomicBool::new(true),
+    ));
+    app.manage(busy.clone());
+    let get = "get_project_color_palette";
+    let edit = "edit_project_color_palette";
+    for cmd in [get, edit] {
+        assert_eq!(route_web_command(cmd), WebCommandRoute::Other);
+        assert_eq!(
+            dispatch_with_target(&state, cmd, &json!({}), target.clone()).await,
+            Err("selectionCoordinatorBusy".into())
+        );
+    }
+    busy.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    macro_rules! send {
+        ($cmd:expr,$args:expr) => {
+            dispatch_with_target(&state, $cmd, &$args, target.clone()).await
+        };
+    }
+    assert!(send!("get_project_color_palettes", json!({})).is_err());
+    for event in ["project_registry_changed", "project_color_palette_updated"] {
+        assert!(validate_client_broadcast(event, &json!({})).is_err());
+    }
+    let mut event = || {
+        let WsOutMsg::Text(text) = rx.try_recv().unwrap() else {
+            panic!("missing event")
+        };
+        let event: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(event["event"], "project_color_palette_updated");
+        assert_eq!(event["payload"], json!({}));
+        assert!(rx.try_recv().is_err());
+    };
+    let rose = json!({"color":"rose","count":0});
+    assert_eq!(
+        send!(get, json!({})).unwrap(),
+        json!({"colors":[rose],"complete":true})
+    );
+    let add = json!({"action":"add","color":"#AbCdEf"});
+    assert_eq!(
+        send!(edit, add).unwrap(),
+        json!({"colors":[rose,
+        {"color":"#abcdef","count":0}],"complete":true})
+    );
+    event();
+    for invalid in [
+        add,
+        json!({"action":"add","color":"#BE123C"}),
+        json!({"action":"add","color":"blue"}),
+        json!({"action":"remove"}),
+        json!({"action":"clear","color":"rose"}),
+        json!({"action":"remove","color":false}),
+    ] {
+        assert!(send!(edit, invalid).is_err());
+    }
+    let remove = json!({"action":"remove","color":"#abcdef"});
+    send!(edit, remove).unwrap();
+    event();
+    assert!(send!("set_project_color", json!({"path":path,"color":"#abcdef"})).is_err());
+    let settings = ac.join(crate::config::project_settings::PROJECT_SETTINGS_FILE);
+    std::fs::write(&settings, br##"{"projectColor":"#abcdef"}"##).unwrap();
+    let before = std::fs::read(&palette).unwrap();
+    assert!(send!(edit, remove).is_err());
+    assert_eq!(std::fs::read(&palette).unwrap(), before);
+    for _ in 0..2 {
+        assert_eq!(
+            send!("get_project_color", json!({"path":path})).unwrap(),
+            "#abcdef"
+        );
+    }
+    event();
+    std::fs::write(
+        &file,
+        json!({"defaultShell":"sh","defaultShellArgs":[],"projectPaths":[path,"missing"]})
+            .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        send!(get, json!({})).unwrap(),
+        json!({"colors":[rose,
+        {"color":"#abcdef","count":1}],"complete":false})
+    );
+    assert!(send!(edit, json!({"action":"remove","color":"rose"})).is_err());
+    assert!(rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn project_color_palette_partial_registry_matches_desktop_without_mutating() {
+    use crate::commands::project_settings::{
+        edit_project_color_palette_inner, get_project_color_palette_inner,
+    };
+    use crate::config::settings::{settings_fixture_path, SettingsFileTarget};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let file = settings_fixture_path(root);
+    let target = Some(SettingsFileTarget::for_test_path(&file));
+    let palette = root.join("project-colors.json");
+    let bytes = br#"{"colors":["rose","blue"]}"#;
+    std::fs::write(&palette, bytes).unwrap();
+    let project = |name: &str, color: &str| {
+        let dir = root.join(name);
+        let ac = dir.join(".ac");
+        std::fs::create_dir_all(&ac).unwrap();
+        let settings = ac.join(crate::config::project_settings::PROJECT_SETTINGS_FILE);
+        std::fs::write(settings, json!({"projectColor":color}).to_string()).unwrap();
+        dir.canonicalize().unwrap()
+    };
+    let a = project("a", "rose");
+    let b = project("b", "rose");
+    let discarded = project("discarded", "#111111");
+    let other = project("other", "#222222");
+    let relative = crate::config::settings::encode_instance_relative(
+        &other,
+        &crate::config::instance_base()
+            .unwrap()
+            .canonicalize()
+            .unwrap(),
+    );
+    let conflict = json!({"archivedProjectPaths":[discarded],
+        "archivedProjectPathsRelativeToInstance":[relative]});
+    let sidecar = root.join("project-paths.json");
+    let empty = json!({"projectPaths":[]});
+    let (state, mut rx) = ws_state_for(AppSettings::default());
+    for (disk, load_error, count, complete) in [
+        (empty.clone(), false, 0, true),
+        (empty, true, 0, false),
+        (json!({"projectPaths":[a,b]}), false, 2, true),
+        (
+            json!({"projectPaths":[b,a],"archivedProjectPaths":[b]}),
+            false,
+            2,
+            true,
+        ),
+        (json!({"projectPaths":[a,"missing"]}), false, 1, false),
+        (
+            json!({"projectPaths":[a],"archivedProjectPaths":[b]}),
+            false,
+            2,
+            true,
+        ),
+        (
+            json!({"projectPaths":[a],"archivedProjectPaths":false}),
+            false,
+            1,
+            false,
+        ),
+        (conflict, false, 0, false),
+        (Value::Null, false, 0, false),
+    ] {
+        state.settings.write().await.project_paths_persistence_error =
+            load_error.then(|| "load failed".into());
+        std::fs::write(&sidecar, disk.to_string()).unwrap();
+        let (result, changed) = get_project_color_palette_inner(&state.settings, target.clone())
+            .await
+            .unwrap();
+        let expected = json!({"complete":complete,"colors":[
+            {"color":"rose","count":count},{"color":"blue","count":0}]});
+        assert_eq!(json!(result), expected, "{disk}");
+        assert!(!changed);
+        let actual = dispatch_with_target(
+            &state,
+            "get_project_color_palette",
+            &json!({}),
+            target.clone(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(actual, expected);
+        if !complete || count > 0 {
+            let color = if complete { "rose" } else { "blue" };
+            assert!(edit_project_color_palette_inner(
+                &state.settings,
+                target.clone(),
+                json!("remove"),
+                json!(color)
+            )
+            .await
+            .is_err());
+            let args = json!({"action":"remove","color":color});
+            assert!(dispatch_with_target(
+                &state,
+                "edit_project_color_palette",
+                &args,
+                target.clone()
+            )
+            .await
+            .is_err());
+        }
+        assert_eq!(std::fs::read(&palette).unwrap(), bytes);
+        assert!(rx.try_recv().is_err());
     }
 }

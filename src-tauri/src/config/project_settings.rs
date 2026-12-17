@@ -353,7 +353,7 @@ fn load_project_color_in(
         .and_then(canonical_color))
 }
 
-fn canonical_color(value: &str) -> Option<String> {
+pub(crate) fn canonical_color(value: &str) -> Option<String> {
     const RGB: [&str; 8] = [
         "#4338ca", "#1d4ed8", "#0f766e", "#15803d", "#fbbf24", "#f97316", "#be123c", "#7c3aed",
     ];
@@ -371,13 +371,11 @@ fn canonical_color(value: &str) -> Option<String> {
     }
 }
 
-#[cfg(test)]
 struct Palette {
     original: Option<Value>,
     colors: Vec<String>,
 }
 
-#[cfg(test)]
 impl Palette {
     fn read(dir: &Path) -> Result<Self, String> {
         let path = dir.join(crate::config::instance_artifacts::PROJECT_COLORS_FILE);
@@ -420,7 +418,6 @@ impl Palette {
     }
 }
 
-#[cfg(test)]
 fn palette_lock(dir: &Path) -> Result<crate::config::local_config_io::SidecarWriteLock, String> {
     crate::config::local_config_io::acquire_sidecar_write_lock(
         &dir.join(crate::config::instance_artifacts::PROJECT_COLORS_TRANSACTION),
@@ -430,24 +427,30 @@ fn palette_lock(dir: &Path) -> Result<crate::config::local_config_io::SidecarWri
     )
 }
 
-#[cfg(test)]
-enum PaletteEdit<'a> {
+pub(crate) enum PaletteEdit<'a> {
     Add(&'a str),
     Remove(&'a str),
 }
 
-#[cfg(test)]
-struct PaletteSnapshot {
-    colors: Vec<(String, usize)>,
-    complete: bool,
-    changed: bool,
+pub(crate) struct PaletteSnapshot {
+    pub colors: Vec<(String, usize)>,
+    pub complete: bool,
+    pub changed: bool,
 }
 
-#[cfg(test)]
-fn palette_snapshot(
+pub(crate) fn palette_snapshot(
     dir: &Path,
     registry: impl FnOnce() -> (Vec<PathBuf>, Vec<PathBuf>, bool),
     edit: Option<PaletteEdit<'_>>,
+) -> Result<PaletteSnapshot, String> {
+    palette_snapshot_before_publish(dir, registry, edit, || {})
+}
+
+pub(crate) fn palette_snapshot_before_publish(
+    dir: &Path,
+    registry: impl FnOnce() -> (Vec<PathBuf>, Vec<PathBuf>, bool),
+    edit: Option<PaletteEdit<'_>>,
+    before_publish: impl FnOnce(),
 ) -> Result<PaletteSnapshot, String> {
     let _guard = palette_lock(dir)?;
     let mut palette = Palette::read(dir)?;
@@ -491,6 +494,7 @@ fn palette_snapshot(
         None => (),
     }
     if changed {
+        before_publish();
         palette.publish(dir)?;
     }
     let colors = palette
@@ -508,11 +512,26 @@ fn palette_snapshot(
     })
 }
 
-pub(crate) fn save_project_color(project_path: &Path, color: Option<&str>) -> Result<(), String> {
-    if color.is_some_and(|value| !PROJECT_COLORS.contains(&value)) {
-        return Err("Invalid project color".into());
-    }
-    write_project_color(project_path, color, None)
+pub(crate) fn registered_color(
+    project: &Path,
+    dir: &Path,
+) -> Result<(Option<String>, bool), String> {
+    let guard = palette_lock(dir);
+    let color = load_project_color(project)?;
+    let changed = guard
+        .and_then(|_lock| {
+            let mut palette = Palette::read(dir)?;
+            if let Some(value) = &color {
+                if !palette.colors.contains(value) {
+                    palette.colors.push(value.clone());
+                    palette.publish(dir)?;
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })
+        .unwrap_or(false);
+    Ok((color, changed))
 }
 
 #[cfg(test)]
@@ -528,8 +547,7 @@ fn save_project_color_in(
     save_project_color_with_palette(project, color, &root)
 }
 
-#[cfg(test)]
-fn save_project_color_with_palette(
+pub(crate) fn save_project_color_with_palette(
     project: &Path,
     color: Option<&str>,
     dir: &Path,
