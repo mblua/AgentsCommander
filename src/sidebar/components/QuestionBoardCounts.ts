@@ -57,6 +57,7 @@ function start() {
   void Promise.all([
     subscribe(QuestionBoardAPI.onChanged),
     subscribe(QuestionBoardAPI.onConnected),
+    subscribe(QuestionBoardAPI.onArchive),
   ]).then(() => {
     busy = false;
     void refresh();

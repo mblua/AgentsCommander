@@ -124,17 +124,31 @@ async function emitChange(questions: QuestionView[]) {
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
 
-async function mount(questions: QuestionView[]) {
+const filtersKey = "agentscommander.questions.filters.v1";
+const stored = () => JSON.parse(localStorage.getItem(filtersKey)!);
+const searchBox = () => root.querySelector<HTMLInputElement>('input[type="search"]')!;
+const controls = () => {
+  const [project, room, state] = [...root.querySelectorAll("select")].map((el) => el.value);
+  return { text: searchBox().value, project, room, state, focus: focusToggle().checked };
+};
+
+async function startBoard() {
   root = document.createElement("div");
   root.id = "root";
   document.body.appendChild(root);
   dispose = render(() => <QuestionsApp />, root);
   await flush();
+}
+
+async function mount(questions: QuestionView[]) {
+  await startBoard();
   lastList().resolve({ questions });
   await flush();
 }
 
 beforeEach(() => {
+  localStorage.removeItem(filtersKey);
+  h.api.onArchive = vi.fn(async () => () => undefined);
   h.settings.get.mockReset().mockResolvedValue({ mainZoom: 1 });
   h.settings.update.mockReset().mockResolvedValue(undefined);
   h.lists.length = 0;
@@ -164,9 +178,98 @@ afterEach(() => {
   unmount();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  localStorage.removeItem(filtersKey);
 });
 
 describe("QuestionsApp", () => {
+  const saved = { text: "Question", project: "p", room: "room-1", state: "all", focus: true };
+
+  it("restores five controls after options arrive and stores only explicit edits", async () => {
+    const rows = [
+      question(1, { blocking: true }), question(2), question(3, { project: "other" }),
+      question(4, { room: "two" }), question(5, { state: "closed-by-user", turn: null }),
+      question(6, { question: "unrelated" }),
+    ];
+    await mount(rows);
+    expect(localStorage.getItem(filtersKey)).toBeNull();
+    type(searchBox(), saved.text);
+    filter("Project", saved.project);
+    filter("Room", saved.room);
+    filter("State", saved.state);
+    focusToggle().click();
+    expect(stored()).toEqual(saved);
+    head(1).click();
+    type(textarea(1), "private draft");
+    unmount();
+    expect(stored()).toEqual(saved);
+
+    await startBoard();
+    expect(focusToggle().checked).toBe(true);
+    expect(searchBox().value).toBe(saved.text);
+    const elsewhere = JSON.stringify({ text: "another tab" });
+    localStorage.setItem(filtersKey, elsewhere);
+    lastList().resolve({ questions: rows });
+    await flush();
+    expect(controls()).toEqual(saved);
+    expect(ids()).toEqual([1, 2, 5]);
+    expect(card(1).hidden).toBe(false);
+    expect(card(1).querySelector("textarea")).toBeNull();
+    h.api.onArchive.mock.calls[1][0]();
+    lastList().resolve({ questions: rows });
+    await flush();
+    unmount();
+    expect(localStorage.getItem(filtersKey)).toBe(elsewhere);
+  });
+
+  it("preserves selectors on failure and uses edits made during a retry", async () => {
+    localStorage.setItem(filtersKey, JSON.stringify(saved));
+    await startBoard();
+    lastList().reject(new Error("offline"));
+    await flush();
+    expect(stored()).toEqual(saved);
+    expect(root.textContent).toContain("offline");
+    h.api.onArchive.mock.calls[0][0]();
+    type(searchBox(), "Question 2");
+    focusToggle().click();
+    const edited = { ...saved, text: "Question 2", focus: false };
+    expect(stored()).toEqual(edited);
+    lastList().resolve({ questions: [question(1), question(2)] });
+    await flush();
+    expect(controls()).toEqual(edited);
+    expect(ids()).toEqual([2]);
+    expect(card(2).hidden).toBe(false);
+    await emitChange([question(2, { room: "two" })]);
+    expect(controls()).toEqual({ ...edited, room: "" });
+    expect(stored()).toEqual(controls());
+  });
+
+  it("limits room choices and repairs incompatible selections on project change", async () => {
+    await mount([question(1), question(2, { project: "other", room: "two" })]);
+    filter("Room", "room-1");
+    filter("Project", "other");
+    const room = root.querySelector<HTMLSelectElement>('[aria-label="Room"]')!;
+    const options = () => [...room.options].map((option) => option.value);
+    expect(options()).toEqual(["", "two"]);
+    expect(room.value).toBe("");
+    expect(stored()).toEqual(controls());
+    expect(ids()).toEqual([2]);
+    filter("Room", "two");
+    filter("Project", "");
+    expect(options()).toEqual(["", "room-1", "two"]);
+    expect(room.value).toBe("two");
+  });
+
+  it.each(["access", "quota"])("continues in memory after a storage %s error", async (failure) => {
+    const deny = () => { throw new Error(failure); };
+    if (failure === "access") vi.spyOn(window, "localStorage", "get").mockImplementation(deny);
+    else vi.spyOn(Storage.prototype, "setItem").mockImplementation(deny);
+    await mount([question(1), question(2)]);
+    type(searchBox(), "Question 1");
+    focusToggle().click();
+    expect(ids()).toEqual([1]);
+    expect(focusToggle().checked).toBe(true);
+  });
+
   it("renders list() in the mock's order", async () => {
     await mount([question(1, { turn: "agent" }), question(2), question(3, { blocking: true })]);
     expect(ids()).toEqual([3, 2, 1]);
