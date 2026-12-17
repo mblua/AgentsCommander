@@ -88,12 +88,18 @@ function write(key: string, revision: Revision, value: string | null) {
 }
 
 export function createDrafts() {
-  const entries = new Map<string, { revision: Revision }>();
+  const entries = new Map<string, Revision>();
 
-  function read(q: Question): Draft | undefined {
+  function read(q: Question, sent?: ReturnType<typeof capture>): Draft | undefined {
     const key = keyOf(q);
     const base = readRaw(key);
-    entries.set(key, { revision: { base, conflict: false } });
+    const revision: Revision = { base, conflict: false };
+    entries.set(key, revision);
+    // Follow flushes after restore only if we reloaded the sender's own bytes.
+    if (sent?.key === key && !sent.edited && !sent.revision.conflict && base !== undefined) {
+      if (base === sent.revision.base) sent.revision = revision;
+      else sent.revision.conflict = true;
+    }
     if (!base) return;
     try {
       const saved: unknown = JSON.parse(base);
@@ -107,24 +113,26 @@ export function createDrafts() {
     }
   }
 
-  function save(q: Question, value: Draft) {
+  function save(q: Question, value: Draft, sent?: ReturnType<typeof capture>) {
     const key = keyOf(q);
-    const entry = entries.get(key);
-    if (!entry) return;
+    const previous = entries.get(key);
+    if (!previous) return;
+    if (sent?.key === key) sent.edited = true;
     const raw = readRaw(key);
     const remove = empty(value);
-    entry.revision = {
-      base: raw === undefined ? entry.revision.base : raw,
-      conflict: raw === undefined && entry.revision.conflict,
+    const revision: Revision = {
+      base: raw === undefined ? previous.base : raw,
+      conflict: raw === undefined && previous.conflict,
       pending: remove ? "remove" : "save",
     };
-    if (raw !== undefined) write(key, entry.revision, remove ? null : encode(value));
+    entries.set(key, revision);
+    if (raw !== undefined) write(key, revision, remove ? null : encode(value));
   }
 
   function flush(questions: Question[], ui: Record<number, Draft | undefined>) {
     for (const q of questions) {
       const key = keyOf(q);
-      const revision = entries.get(key)?.revision;
+      const revision = entries.get(key);
       const value = ui[q.id];
       if (!value || !revision || (!revision.pending && empty(value))) continue;
       if (!matches(key, revision)) continue;
@@ -151,21 +159,22 @@ export function createDrafts() {
 
   function capture(q: Question, value: Draft) {
     const key = keyOf(q);
-    const entry = entries.get(key)!;
-    // Flush can confirm a new base on this revision. Editing replaces the revision.
+    // The send outlives a row removed by archive. Only explicit edits supersede it.
     return {
-      key, entry, revision: entry.revision, picks: [...value.picks], draft: value.draft,
-      current: () => entries.get(key) === entry,
+      key, revision: entries.get(key)!, edited: false,
+      picks: [...value.picks], draft: value.draft,
+      current: () => entries.has(key),
     };
   }
 
-  function remove({ key, entry, revision }: ReturnType<typeof capture>) {
-    const current = entries.get(key);
-    if (entry.revision !== revision || (current && current !== entry)) return false;
-    if (revision.conflict) return current === entry;
-    revision.pending = "remove";
+  function remove({ key, revision, edited }: ReturnType<typeof capture>) {
+    if (edited) return false;
+    // A restored row may have read another tab's value. Guard cleanup and retries
+    // with the sender's confirmed base, including any flush during the request.
+    if (entries.has(key)) entries.set(key, revision);
+    revision.pending = revision.conflict ? undefined : "remove";
     if (matches(key, revision)) write(key, revision, null);
-    return current === entry;
+    return true;
   }
 
   return { snapshot, read, validPicks, save, flush, prune, capture, remove };

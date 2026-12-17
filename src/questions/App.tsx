@@ -131,7 +131,7 @@ const QuestionsApp: Component = () => {
   const changeZoom = (value: number) => {
     void setUiZoom(value).catch((error) => console.error("Failed to change zoom:", error));
   };
-  const pendingSends = new Set<number>();
+  const pendingSends = new Map<number, ReturnType<typeof drafts.capture>>();
   let page!: HTMLDivElement;
   let bar!: HTMLDivElement;
   let list!: HTMLDivElement;
@@ -141,7 +141,7 @@ const QuestionsApp: Component = () => {
     const q = byId().get(id);
     if (!q) return;
     setUi(id, p);
-    if ("picks" in p || "draft" in p) drafts.save(q, uiOf(id));
+    if ("picks" in p || "draft" in p) drafts.save(q, uiOf(id), pendingSends.get(id));
   };
   const resort = () => setOrder(sortedIds(data.list, filters()));
   const setFilter = (p: Partial<BoardFilters>) => {
@@ -193,7 +193,8 @@ const QuestionsApp: Component = () => {
       const previous = remaining.get(q.id);
       remaining.delete(q.id);
       if (previous?.createdAt !== q.createdAt || previous.ownerFqn !== q.ownerFqn) {
-        setUi(q.id, { ...emptyCardUi(), ...drafts.read(q) });
+        const draft = drafts.read(q, pendingSends.get(q.id));
+        setUi(q.id, { ...emptyCardUi(), ...draft });
       } else {
         const picks = uiOf(q.id).picks;
         const kept = drafts.validPicks(q, picks);
@@ -255,7 +256,7 @@ const QuestionsApp: Component = () => {
     const sent = drafts.capture(q, uiOf(id));
     const text = sent.draft.trim();
     if (sent.picks.length === 0 && !text) return;
-    pendingSends.add(id);
+    pendingSends.set(id, sent);
     try {
       try {
         await QuestionBoardAPI.answer(id, sent.picks, text);

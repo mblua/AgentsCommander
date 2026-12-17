@@ -185,10 +185,12 @@ describe("question drafts", () => {
 
   it("refreshes on the timer without rehydrating or writing an active draft", async () => {
     vi.useFakeTimers();
-    api.list.mockResolvedValue(rows(one));
+    api.list.mockResolvedValue(rows(one, two));
     start();
     await vi.advanceTimersByTimeAsync(0);
     open();
+    open(two);
+    input("intact", field(two));
     input("local");
     localStorage.setItem(key(one), raw("other"));
     const set = vi.spyOn(Storage.prototype, "setItem");
@@ -197,11 +199,12 @@ describe("question drafts", () => {
     expect(field().value).toBe("local");
     expect(set).not.toHaveBeenCalled();
     blur();
+    expect(set).toHaveBeenCalledExactlyOnceWith(key(two), raw("intact"));
     expect(stored()).toBe(raw("other"));
     localStorage.setItem(key(one), raw("local"));
     set.mockClear();
     blur();
-    expect(set).not.toHaveBeenCalled();
+    expect(set).toHaveBeenCalledExactlyOnceWith(key(two), raw("intact"));
     input("new edit");
     expect(stored()).toBe(raw("new edit"));
   });
@@ -226,6 +229,7 @@ describe("question drafts", () => {
         if (external === "deleted") localStorage.removeItem(key(one));
         const expected = external === "intact" ? edit : external === "changed" ? "Z" : "";
         blur();
+        expect(stored()).toBe(expected ? raw(expected) : null);
         blur();
         expect(stored()).toBe(expected ? raw(expected) : null);
         await mount(one);
@@ -277,6 +281,70 @@ describe("question drafts", () => {
     set.mockRestore();
     blur();
     expect(stored()).toBe(raw("first"));
+  });
+
+  it.each([
+    ["unchanged", ""],
+    ["revalidated", ""],
+    ["edited", "Y"],
+    ["same text", "X"],
+    ["external", "Z"],
+    ["before restore", "Z"],
+  ])("handles a pending send across archive and restore (%s)", async (scenario, expected) => {
+    await mount(one);
+    const archive = api.onArchive.mock.calls.at(-1)![0];
+    const hidden = deferred<{ questions: QuestionView[] }>();
+    api.list.mockReturnValueOnce(hidden.promise);
+    archive();
+    open();
+    const revalidated = scenario === "revalidated";
+    if (revalidated) option(one, 0).click();
+    input("X");
+    const answer = deferred<void>();
+    api.answer.mockReturnValueOnce(answer.promise);
+    send();
+    const picks = revalidated ? ["Yes"] : [];
+    expect(api.answer).toHaveBeenCalledWith(1, picks, "X");
+    hidden.resolve(rows());
+    await tick();
+    expect(card(one)).toBeNull();
+    expect(stored()).toBe(raw("X", ...picks));
+
+    if (scenario === "before restore") localStorage.setItem(key(one), raw("Z"));
+    const restored = revalidated ? question(1, { options: ["No"] }) : one;
+    api.list.mockResolvedValueOnce(rows(restored));
+    archive();
+    await tick();
+    open();
+    expect(field().value).toBe(scenario === "before restore" ? "Z" : "X");
+    if (revalidated) {
+      blur();
+      expect(stored()).toBe(raw("X"));
+    }
+    const edited = scenario === "edited" || scenario === "same text";
+    if (edited) input("Y");
+    if (scenario === "same text") input("X");
+    if (scenario === "external") localStorage.setItem(key(one), raw("Z"));
+    answer.resolve();
+    await tick();
+
+    expect(stored()).toBe(expected ? raw(expected) : null);
+    if (edited) {
+      expect(field().value).toBe(expected);
+    } else {
+      expect(field()).toBeNull();
+      open();
+      expect(field().value).toBe("");
+    }
+    blur();
+    expect(stored()).toBe(expected ? raw(expected) : null);
+    await mount(one);
+    open();
+    expect(field().value).toBe(expected);
+    if (!expected) {
+      send();
+      expect(api.answer).toHaveBeenCalledTimes(1);
+    }
   });
 
   it.each(["success", "rejection"])("isolates a reused id from a late %s", async (result) => {
