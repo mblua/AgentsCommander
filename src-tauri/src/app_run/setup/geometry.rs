@@ -128,6 +128,7 @@ pub(super) fn create_main_window(
         test_window_placement,
     );
 
+    crate::register_main_window_diagnostics(&*app);
     // Create the unified Main window (replaces sidebar + terminal windows).
     let main_win = WebviewWindowBuilder::new(
         &*app,
@@ -144,6 +145,7 @@ pub(super) fn create_main_window(
     .inner_size(main_geo.width, main_geo.height)
     .position(main_geo.x, main_geo.y)
     .build()?;
+    crate::commands::window::main_window_diagnostics::attach(&main_win);
 
     if let Some(test_geo) = test_window_placement {
         let native_handled = apply_test_window_placement(&main_win, test_geo);

@@ -399,3 +399,163 @@ fn loads_update_optional_automation_page() {
     record_page_load(app.handle(), &away, PageLoadEvent::Finished);
     assert!(!page.is_live(ep));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn embed_outcomes() {
+    if std::env::var_os("AC_5995_EMBED_CHILD").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("web_browser::tests::embed_outcomes")
+            .env("AC_5995_EMBED_CHILD", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    #[derive(Default)]
+    struct Capture(std::sync::Arc<Mutex<Vec<String>>>);
+    impl log::Log for Capture {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, r: &log::Record) {
+            let line = r.args().to_string();
+            if let Some((prefix, fields)) = line.split_once(" operation=") {
+                assert!(prefix.starts_with("[main-embed] label=main atMs="));
+                self.0.lock().unwrap().push(fields.to_owned());
+            }
+        }
+        fn flush(&self) {}
+    }
+    let capture = Capture::default();
+    let lines = capture.0.clone();
+    log::set_boxed_logger(Box::new(capture)).unwrap();
+    log::set_max_level(log::LevelFilter::Info);
+    exercise_embed_operations();
+    assert_eq!(
+        *lines.lock().unwrap(),
+        [
+            "show stage=scale outcome=error",
+            "show stage=lookup outcome=main-absent",
+            "show stage=dispatch outcome=error",
+            "show stage=await outcome=callback-dropped",
+            "show stage=gtk outcome=error",
+            "hide stage=lookup outcome=browser-absent",
+            "hide stage=lookup outcome=main-absent",
+            "hide stage=dispatch outcome=skip",
+            "hide stage=lookup outcome=main-absent",
+            "hide stage=dispatch outcome=skip",
+            "hide stage=lookup outcome=browser-absent",
+            "hide stage=dispatch outcome=skip",
+            "hide stage=dispatch outcome=before",
+            "hide stage=dispatch outcome=accepted",
+            "hide stage=gtk outcome=entry",
+            "hide stage=page-hide outcome=skip",
+            "hide stage=gtk outcome=entry",
+            "hide stage=focus-transfer outcome=skip",
+            "hide stage=page-hide outcome=before",
+            "hide stage=page-hide outcome=done",
+            "hide stage=gtk outcome=entry",
+            "hide stage=focus-transfer outcome=missing",
+            "hide stage=page-hide outcome=before",
+            "hide stage=page-hide outcome=done",
+            "hide stage=gtk outcome=entry",
+            "hide stage=focus-transfer outcome=before",
+            "hide stage=focus-transfer outcome=done",
+            "hide stage=page-hide outcome=before",
+            "hide stage=page-hide outcome=done",
+            "show stage=gtk outcome=entry",
+            "show stage=vbox-remove outcome=before",
+            "show stage=vbox-remove outcome=done",
+            "show stage=vbox-wrap outcome=before",
+            "show stage=vbox-wrap outcome=done",
+            "show stage=focus-restore outcome=before",
+            "show stage=focus-restore outcome=done",
+            "show stage=page-detach outcome=before",
+            "show stage=page-detach outcome=done",
+            "show stage=page-attach outcome=before",
+            "show stage=page-attach outcome=done",
+            "show stage=vbox-remove outcome=before",
+            "show stage=vbox-remove outcome=done",
+            "show stage=vbox-wrap outcome=before",
+            "show stage=vbox-wrap outcome=done",
+            "show stage=focus-restore outcome=skip",
+            "show stage=gtk outcome=entry",
+            "show stage=page-show outcome=before",
+            "show stage=page-show outcome=done",
+        ]
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn exercise_embed_operations() {
+    let trace = EmbedLog("show");
+    assert_eq!(trace.scale(Err("bad scale")).unwrap_err(), "bad scale");
+    let mut rollbacks = 0;
+    tauri::async_runtime::block_on(async {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        drop(tx);
+        for (result, error) in [
+            (trace.lookup(None), "Main window is not available"),
+            (
+                trace.dispatch(Err("dispatch failed".into())),
+                "dispatch failed",
+            ),
+            (Ok(Some(rx)), "embed callback dropped"),
+        ] {
+            assert_eq!(
+                trace.finish(result, || rollbacks += 1).await.unwrap_err(),
+                error
+            );
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tx.send(trace.complete(Err("inner".into()))).unwrap();
+        assert_eq!(
+            trace
+                .finish(Ok(Some(rx)), || rollbacks += 1)
+                .await
+                .unwrap_err(),
+            "inner"
+        );
+        trace
+            .finish(Ok(None), || panic!("no bounds"))
+            .await
+            .unwrap();
+    });
+    assert_eq!(rollbacks, 4);
+    let hide = EmbedLog("hide");
+    hide.hide(None::<()>, None, |_, _| panic!()).unwrap();
+    hide.hide(Some(()), None, |_, _| panic!()).unwrap();
+    hide.hide(None, Some(()), |_, _| panic!()).unwrap();
+    hide.hide(Some(()), Some(()), |_, _| hide.dispatch(Ok(())))
+        .unwrap();
+    let mut calls = 0;
+    hide.hide_page::<fn()>(|| false, || panic!(), || panic!())
+        .unwrap();
+    let actions = std::cell::RefCell::new(Vec::new());
+    let act = |name| actions.borrow_mut().push(name);
+    for focus in [
+        Focus::Skip,
+        Focus::Missing,
+        Focus::Transfer(|| act("focus")),
+    ] {
+        hide.hide_page(|| true, || Ok(focus), || act("hide"))
+            .unwrap();
+    }
+    trace.enter(false, true);
+    trace.overlay(|| act("remove"), || act("wrap"), Some(|| act("restore")));
+    trace.attach(Some(|| act("detach")), || act("attach"));
+    trace.overlay(|| act("remove"), || act("wrap"), None::<fn()>);
+    assert_eq!(
+        actions.into_inner(),
+        [
+            "hide", "hide", "focus", "hide", "remove", "wrap", "restore", "detach", "attach",
+            "remove", "wrap",
+        ]
+    );
+    for visible in [false, true, true] {
+        trace.enter(true, visible);
+        trace.show_page(true, visible, || calls += 1);
+    }
+    assert_eq!(calls, 3);
+}

@@ -1,6 +1,8 @@
 import "./shared/styles/scrollbars.css";
 import "./shared/styles/select.css";
 import "./shared/console-capture";
+import { onCleanup } from "solid-js";
+import { installMainPageDiagnostics } from "./shared/main-window-diagnostics";
 import { render } from "solid-js/web";
 import { WindowErrorBoundary } from "./shared/window-error-boundary";
 import { startLanguage } from "./shared/language";
@@ -36,6 +38,9 @@ if (isTauri) {
 }
 
 void initLogLevelForWindow();
+
+const disposePageDiagnostics = isTauri ? installMainPageDiagnostics() : undefined;
+if (disposePageDiagnostics) import.meta.hot?.dispose(disposePageDiagnostics);
 
 // #1652 / #1707 - installed for EVERY window, but it runs only when the
 // backend's boot snapshot of `ipcBlackBoxEnabled` is true (a save applies on the
@@ -120,11 +125,14 @@ if (windowType === "questions") {
   // the install started above, so this line does not need to.
   void harvestIpcBlackBox(BlackBoxAPI.report);
   render(
-    () => (
-      <WindowErrorBoundary label="main">
-        <MainApp />
-      </WindowErrorBoundary>
-    ),
+    () => {
+      if (disposePageDiagnostics) onCleanup(disposePageDiagnostics);
+      return (
+        <WindowErrorBoundary label="main">
+          <MainApp />
+        </WindowErrorBoundary>
+      );
+    },
     root
   );
 }

@@ -689,6 +689,10 @@ fn start_context_history_runtime(
     ingress
 }
 
+pub(crate) fn register_main_window_diagnostics<R: tauri::Runtime>(app: &impl tauri::Manager<R>) {
+    app.manage(commands::window::main_window_diagnostics::MainWindowDiagnostics::default());
+}
+
 /// #3532: manage the history ingress (restart) and the shared scope state
 /// (history IPC) together. Refuses, registering neither, when either is
 /// already managed, so the first registration always stays intact.
@@ -849,6 +853,8 @@ where
         retained_diagnostics: combined_shutdown_retained_diagnostics_with_scanner,
     };
     move |host, event| {
+        #[cfg(not(target_os = "linux"))]
+        commands::window::main_window_diagnostics::native_event(host, &event);
         let event = match event {
             tauri::RunEvent::WindowEvent {
                 label,

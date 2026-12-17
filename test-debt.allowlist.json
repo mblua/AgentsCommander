@@ -2,6 +2,14 @@
   "version": 1,
   "entries": [
     {
+      "id": "rust:src-tauri/src/commands/window/main_window_diagnostics/tests.rs::gtk_lifecycle_and_propagation",
+      "category": "ignored-rust-test",
+      "owner": "dev-rust",
+      "issue": 5995,
+      "reason": "Requires an authorized Wayland session and a dedicated GTK test process.",
+      "resolution": "Run gtk_lifecycle_and_propagation manually with --ignored in an authorized Wayland session."
+    },
+    {
       "id": "rust:src-tauri/tests/cli_powershell_capture.rs::list_peers_outputs_valid_json_under_powershell_noninteractive",
       "category": "ignored-rust-test",
       "owner": "dev-rust",

@@ -187,6 +187,7 @@ pub(super) fn setup(app: &mut tauri::App, ctx: SetupCtx) -> Result<(), Box<dyn s
     // removed; `persisted` is reused by the restore task below.
     let startup_sessions = mark_restore_in_progress(app);
 
+    crate::commands::window::main_window_diagnostics::register_listener(&*app);
     geometry::create_main_window(app, ctx.test_window_placement.as_ref())?;
 
     // Restore sessions from last run
