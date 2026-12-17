@@ -602,11 +602,11 @@ async fn board_archive_committed_paths() {
     .unwrap();
     let hidden = |settings: &AppSettings, raw: &String| {
         let (registry, aliases) = board_archived_paths(settings);
-        assert_eq!(registry, [real.clone()]);
+        assert_eq!(registry, std::slice::from_ref(&real));
         let pairs = settings.project_path_state.archived_pairs();
         assert_eq!(pairs.len(), 1);
         assert_eq!(pairs[0].raw_absolute.value.as_ref(), Some(raw));
-        assert_eq!(aliases, [raw.clone()]);
+        assert_eq!(aliases, std::slice::from_ref(raw));
         for store in &stores {
             archive_board_snapshot(store, settings, &[]);
         }
