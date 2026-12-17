@@ -750,11 +750,17 @@ impl SessionParts {
                     }
                     if !section.is_empty() {
                         if seen.contains(&section) {
-                            log::warn!(
-                                "Ambiguous section in {root}/{}{}",
-                                GLOBAL_CONTEXT_TEMPLATE_FILENAME.trim_end_matches(".md"),
-                                if local { ".local.md" } else { ".md" }
-                            );
+                            let base = Path::new(GLOBAL_CONTEXT_TEMPLATE_FILENAME);
+                            let name = if local {
+                                crate::config::local_overlay::markdown_override_path(base)
+                                    .map_or_else(
+                                        || format!("{} (local)", base.display()),
+                                        |path| path.display().to_string(),
+                                    )
+                            } else {
+                                base.display().to_string()
+                            };
+                            log::warn!("Ambiguous section in {root}/{name}");
                         }
                         seen.push(section);
                     }

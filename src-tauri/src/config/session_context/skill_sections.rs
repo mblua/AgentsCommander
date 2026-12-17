@@ -123,11 +123,6 @@ pub(crate) fn canonical_skill_member(path: &Path, matrix: &Path) -> bool {
     }
 }
 
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "the project root was validated to have a parent"
-)]
 #[cfg(test)]
 pub(crate) fn team_skills_for_session(
     agent_root: &str,
@@ -137,6 +132,10 @@ pub(crate) fn team_skills_for_session(
     capture_team_skills(agent_root, matrix_root, restrictions, None)
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "the project root was validated to have a parent"
+)]
 pub(crate) fn capture_team_skills(
     agent_root: &str,
     matrix_root: Option<&str>,
