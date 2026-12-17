@@ -116,6 +116,17 @@ impl SettingsFileTarget {
         run(dir, projects)
     }
 
+    #[cfg(test)]
+    pub(crate) fn project_lock_contended(&self) -> bool {
+        matches!(
+            super::SettingsFileLock::acquire(&self.path, std::time::Duration::ZERO),
+            Err(super::SettingsSaveError {
+                cause: super::SettingsSaveCause::Semantic(super::SettingsSaveReason::LockTimedOut),
+                ..
+            })
+        )
+    }
+
     pub(crate) fn begin_project_paths(
         &self,
         current: &AppSettings,

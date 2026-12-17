@@ -510,7 +510,9 @@ async fn set_theme_light_route_child() {
 async fn project_color_dispatch_only_broadcasts_successful_writes() {
     let project = tempfile::tempdir().unwrap();
     std::fs::create_dir(project.path().join(".ac")).unwrap();
-    let path = project.path().to_string_lossy().into_owned();
+    let path = crate::config::projects::display_canonical(
+        &project.path().canonicalize().unwrap().to_string_lossy(),
+    );
     let (state, mut receiver) = ws_state_for(AppSettings {
         project_paths: vec![path.clone()],
         ..Default::default()
@@ -583,7 +585,9 @@ async fn project_color_palette_dispatch_checks_routes_payloads_and_committed_eve
     let project = dir.path().join("project");
     let ac = project.join(".ac");
     std::fs::create_dir_all(&ac).unwrap();
-    let path = project.to_str().unwrap();
+    let path = crate::config::projects::display_canonical(
+        &project.canonicalize().unwrap().to_string_lossy(),
+    );
     std::fs::write(
         &file,
         json!({"defaultShell":"sh","defaultShellArgs":[],"projectPaths":[path]}).to_string(),
@@ -592,7 +596,7 @@ async fn project_color_palette_dispatch_checks_routes_payloads_and_committed_eve
     let palette = dir.path().join("project-colors.json");
     std::fs::write(&palette, br#"{"colors":["rose"]}"#).unwrap();
     let (state, mut rx, app) = ws_state_for_with_handle(AppSettings {
-        project_paths: vec![path.into()],
+        project_paths: vec![path.clone()],
         ..Default::default()
     });
     let busy = Arc::new(crate::RestoreInProgress(
@@ -693,25 +697,24 @@ async fn project_color_palette_partial_registry_matches_desktop_without_mutating
     let palette = root.join("project-colors.json");
     let bytes = br#"{"colors":["rose","blue"]}"#;
     std::fs::write(&palette, bytes).unwrap();
-    let project = |name: &str, color: &str| {
-        let dir = root.join(name);
+    let project = |dir: std::path::PathBuf, color: &str| {
         let ac = dir.join(".ac");
         std::fs::create_dir_all(&ac).unwrap();
         let settings = ac.join(crate::config::project_settings::PROJECT_SETTINGS_FILE);
         std::fs::write(settings, json!({"projectColor":color}).to_string()).unwrap();
         dir.canonicalize().unwrap()
     };
-    let a = project("a", "rose");
-    let b = project("b", "rose");
-    let discarded = project("discarded", "#111111");
-    let other = project("other", "#222222");
-    let relative = crate::config::settings::encode_instance_relative(
-        &other,
-        &crate::config::instance_base()
-            .unwrap()
-            .canonicalize()
-            .unwrap(),
-    );
+    let a = project(root.join("a"), "rose");
+    let b = project(root.join("b"), "rose");
+    let discarded = project(root.join("discarded"), "#111111");
+    let base = crate::config::instance_base()
+        .unwrap()
+        .canonicalize()
+        .unwrap();
+    let local = tempfile::tempdir_in(&base).unwrap();
+    let other = project(local.path().join("other"), "#222222");
+    let relative = crate::config::settings::encode_instance_relative(&other, &base)
+        .expect("conflicting project must be on the instance volume");
     let conflict = json!({"archivedProjectPaths":[discarded],
         "archivedProjectPathsRelativeToInstance":[relative]});
     let sidecar = root.join("project-paths.json");

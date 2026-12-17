@@ -49,7 +49,9 @@ async fn update_project_groups_round_trips_saved_config() {
 async fn project_color_requires_exact_registration_and_round_trips() {
     use crate::config::settings::{new_settings_state, AppSettings};
     let project = project_with_ac_root();
-    let path = project.path().to_string_lossy().into_owned();
+    let path = crate::config::projects::display_canonical(
+        &project.path().canonicalize().unwrap().to_string_lossy(),
+    );
     let settings = new_settings_state(AppSettings {
         project_paths: vec![path.clone()],
         ..Default::default()
@@ -64,6 +66,25 @@ async fn project_color_requires_exact_registration_and_round_trips() {
     let target = Some(crate::config::settings::SettingsFileTarget::for_test_path(
         &file,
     ));
+    let empty = tempfile::tempdir().unwrap();
+    let empty_file = crate::config::settings::settings_fixture_path(empty.path());
+    std::fs::write(
+        &empty_file,
+        json!({"defaultShell":"sh","defaultShellArgs":[],"projectPaths":[]}).to_string(),
+    )
+    .unwrap();
+    let empty_target = Some(SettingsFileTarget::for_test_path(&empty_file));
+    let empty_state = new_settings_state(AppSettings::default());
+    for (state, isolated) in [(&settings, empty_target), (&empty_state, target.clone())] {
+        assert!(get_project_color_inner(state, &path, isolated.clone())
+            .await
+            .is_err());
+        assert!(
+            set_project_color_inner(state, &path, json!("blue"), isolated)
+                .await
+                .is_err()
+        );
+    }
     let alias = format!("{path}/.");
     assert!(get_project_color_inner(&settings, &alias, target.clone())
         .await
@@ -157,9 +178,13 @@ fn project_color_registry_writer_serializes_with_remove_in_both_orders() {
                     Some(PaletteEdit::Remove("rose")),
                     || {
                         if !writer_first {
+                            let contended = scope
+                                .spawn(|| target.project_lock_contended())
+                                .join()
+                                .unwrap();
                             start.wait();
                             attempt.wait();
-                            assert!(!writer.is_finished());
+                            assert!(contended, "registry lock released before publication");
                         }
                     },
                 )

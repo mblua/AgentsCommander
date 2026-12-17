@@ -334,6 +334,22 @@ async fn new_project_inner_broadcasts_only_when_archived_list_changes() {
         rx.try_recv().is_err(),
         "creating an already-active project must not broadcast"
     );
+    assert!(registry.try_recv().is_err());
+    let fresh = temp.path().join("new-unregistered");
+    new_project_inner_with_event_and_settings_path(
+        &app_handle,
+        &state,
+        fresh.to_str().unwrap(),
+        Some(SettingsFileTarget::for_test_path(&settings_path)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(registry.try_recv().unwrap(), json!({}));
+    let notice = recv_ws_event(&mut rx);
+    assert_eq!(notice["event"], "project_registry_changed");
+    assert_eq!(notice["payload"], json!({}));
+    assert!(registry.try_recv().is_err() && rx.try_recv().is_err());
+    assert!(archive.try_recv().is_err());
 }
 
 #[tokio::test]
