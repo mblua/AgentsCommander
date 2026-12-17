@@ -6,6 +6,8 @@ import {
   matches,
   mergeOrder,
   nextWaiting,
+  parseFilters,
+  reconcileFilters,
   relativeTime,
   sortedIds,
   type BoardFilters,
@@ -34,6 +36,57 @@ function question(id: number, over: Partial<QuestionView> = {}): QuestionView {
 }
 
 const ALL: BoardFilters = { ...DEFAULT_FILTERS, state: "all" };
+
+describe("stored filters", () => {
+  it.each([null, "", "{", "null", "false", "12", '"p"', "[]", "{}"])(
+    "uses defaults for %s", (raw) => {
+      expect(parseFilters(raw)).toEqual({ filters: DEFAULT_FILTERS, focus: false });
+    },
+  );
+
+  it.each(["open", "closed", "all"])("preserves literal names and state %s", (state) => {
+    const filters = { text: "", project: " P ", room: "same", state };
+    const raw = JSON.stringify({ ...filters, focus: false, activeRoom: "/old", extra: 1 });
+    expect(parseFilters(raw)).toEqual({ filters, focus: false });
+  });
+
+  it("checks fields independently without coercion", () => {
+    expect(parseFilters('{"room":" x ","text":0,"project":[],"state":"ALL","focus":"true"}'))
+      .toEqual({ filters: { ...DEFAULT_FILTERS, room: " x " }, focus: false });
+    expect(parseFilters('{"text":"  abc  ","room":null,"focus":true}'))
+      .toEqual({ filters: { ...DEFAULT_FILTERS, text: "  abc  " }, focus: true });
+    expect(parseFilters('{"project":"","room":"","state":false,"focus":1}'))
+      .toEqual({ filters: DEFAULT_FILTERS, focus: false });
+  });
+
+  const rows = [
+    question(1), question(2, { project: "other" }),
+    question(3, { project: "other", room: "two" }),
+    question(4, { project: "root", room: null }),
+  ];
+  const selected: BoardFilters = { text: "absent", state: "closed", project: "p", room: "room-1" };
+
+  it("keeps valid names even with no matches and homonymous rooms", () => {
+    for (const project of ["p", "other", ""]) {
+      const f = { ...selected, project };
+      expect(reconcileFilters(f, rows)).toBe(f);
+    }
+    expect(reconcileFilters(ALL, [])).toBe(ALL);
+  });
+
+  it("clears both names when the project disappears, even if another room matches", () => {
+    for (const remaining of [rows.slice(1), []]) {
+      expect(reconcileFilters(selected, remaining)).toEqual({ ...selected, project: "", room: "" });
+    }
+  });
+
+  it.each([["p", "two"], ["root", "room-1"], ["", "gone"], ["p", "gone"]])(
+    "repairs only the room for %s / %s", (project, room) => {
+      expect(reconcileFilters({ ...selected, project, room }, rows))
+        .toEqual({ ...selected, project, room: "" });
+    },
+  );
+});
 
 describe("matches", () => {
   it("searches message text, case-insensitive", () => {

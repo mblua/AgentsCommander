@@ -9,6 +9,7 @@ import { idleTitle, RoomQuestions } from "./ReplicaBadges";
 const api = vi.hoisted(() => ({
   status: vi.fn(),
   onChanged: vi.fn(),
+  onArchive: vi.fn(),
   onConnected: vi.fn(),
 }));
 vi.mock("../../shared/question-board", () => ({ QuestionBoardAPI: api }));
@@ -26,6 +27,8 @@ const onError = vi.fn();
 const globalCount = () => root.querySelector(".question-board-button svg text");
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const stopChanged = vi.fn();
+const stopArchive = vi.fn();
+let archive: () => void;
 const stopConnected = vi.fn();
 let emit: (s: QuestionBoardChanged) => void;
 let dispose: (() => void) | undefined;
@@ -45,6 +48,10 @@ beforeEach(() => {
     return stopChanged;
   });
   api.onConnected.mockResolvedValue(stopConnected);
+  api.onArchive.mockImplementation(async (cb: () => void) => {
+    archive = cb;
+    return stopArchive;
+  });
 });
 
 afterEach(() => {
@@ -102,10 +109,13 @@ describe("RoomQuestions", () => {
     expect(api.status).toHaveBeenCalledTimes(4);
     expect(api.onChanged).toHaveBeenCalledOnce();
     expect(api.onConnected).toHaveBeenCalledOnce();
+    expect(api.onArchive).toHaveBeenCalledOnce();
+    expect(stopArchive).not.toHaveBeenCalled();
     expect(stopChanged).not.toHaveBeenCalled();
     expect(stopConnected).not.toHaveBeenCalled();
     setCoord(false);
     expect(badge()).toBeNull();
+    expect(stopArchive).toHaveBeenCalledOnce();
     expect(stopChanged).toHaveBeenCalledOnce();
     expect(stopConnected).toHaveBeenCalledOnce();
   });
@@ -152,6 +162,34 @@ describe("RoomQuestions", () => {
     await flush();
     expect(globalCount()?.textContent).toBe("1");
     expect(badge()).toBeNull();
+  });
+
+  it("hides archived rooms and restores their blocking badge with the total", async () => {
+    status(1, true, room(keyA, 1, true));
+    dispose = render(() => (
+      <>
+        <QuestionBoardButton onError={onError} />
+        <RoomQuestions path={a + "/__agent_a"} coord={true} />
+      </>
+    ), root);
+    await flush();
+    expect(badge()?.classList.contains("blocking")).toBe(true);
+    let finish!: (value: QuestionBoardStatus) => void;
+    api.status.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    emit({ openCount: 9 });
+    status(0, false);
+    archive();
+    expect(badge()?.textContent).toBe("1");
+    finish({ openCount: 9, rooms: [room(keyA, 9)] });
+    await flush();
+    expect(badge()).toBeNull();
+    expect(globalCount()?.textContent).toBe("?");
+    status(1, true, room(keyA, 1, true));
+    archive();
+    await flush();
+    expect(globalCount()?.textContent).toBe("1");
+    expect(badge()?.classList.contains("blocking")).toBe(true);
+    expect(api.onArchive).toHaveBeenCalledOnce();
   });
 
   it("hides a zero count", async () => {

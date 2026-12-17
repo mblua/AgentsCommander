@@ -14,6 +14,45 @@ export interface BoardFilters {
 
 export const DEFAULT_FILTERS: BoardFilters = { text: "", project: "", room: "", state: "open" };
 
+export function parseFilters(raw: string | null): { filters: BoardFilters; focus: boolean } {
+  let value: unknown;
+  try {
+    value = raw === null ? null : JSON.parse(raw);
+  } catch {
+    value = null;
+  }
+  const saved: Record<string, unknown> =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? value as Record<string, unknown> : {};
+  const { text, project, room, state, focus } = saved;
+  return {
+    filters: {
+      text: typeof text === "string" ? text : DEFAULT_FILTERS.text,
+      project: typeof project === "string" ? project : DEFAULT_FILTERS.project,
+      room: typeof room === "string" ? room : DEFAULT_FILTERS.room,
+      state: state === "open" || state === "closed" || state === "all"
+        ? state : DEFAULT_FILTERS.state,
+    },
+    focus: focus === true,
+  };
+}
+
+/** Return the original object unless a selector needs repair against the full snapshot. */
+export function reconcileFilters(
+  f: BoardFilters,
+  questions: readonly QuestionView[],
+): BoardFilters {
+  if (f.project && !questions.some((q) => q.project === f.project)) {
+    return { ...f, project: "", room: "" };
+  }
+  const compatible = (q: QuestionView) =>
+    q.room === f.room && (!f.project || q.project === f.project);
+  if (f.room && !questions.some(compatible)) {
+    return { ...f, room: "" };
+  }
+  return f;
+}
+
 const isOpen = (q: QuestionView): boolean => q.state === "open";
 
 function searchText(q: QuestionView): string {
