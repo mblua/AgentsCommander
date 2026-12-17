@@ -343,6 +343,28 @@ fn renderer_dispatch_records_only_canonical_events_without_invokes() {
             assert_eq!(dispatch(payload.to_string()), [expected]);
         }
     }
+    for (caller, action, state) in [
+        ("Other", "close", None),
+        ("Other", "destroy", None),
+        ("WindowErrorBoundary", "close", None),
+        ("WindowErrorBoundary", "destroy", Some("visible")),
+        ("WindowAPI.focusMain", "close", None),
+        ("WindowAPI.ensureTerminal", "show", Some("hidden")),
+        ("Other", "pagehide", Some("visible")),
+        ("Other", "visibilitychange", Some("hidden")),
+        ("MainPage", "close", Some("visible")),
+        ("MainPage", "close", Some("hidden")),
+        ("MainPage", "pagehide", Some("frozen")),
+        ("MainPage", "visibilitychange", Some("frozen")),
+    ] {
+        let mut payload = serde_json::json!({
+            "label":"main", "atMs":1, "caller":caller, "action":action
+        });
+        if let Some(state) = state {
+            payload["state"] = state.into();
+        }
+        assert!(dispatch(payload.to_string()).is_empty(), "{payload}");
+    }
     let valid = r#"{"label":"main","atMs":1,"caller":"Titlebar","action":"close"}"#;
     let padded = format!("{valid:512}");
     assert_eq!(dispatch(padded.clone()).len(), 1);
