@@ -23,6 +23,7 @@ import {
   type BoardFilters,
   type StateFilter,
 } from "./board";
+import { createDrafts } from "./drafts";
 import QuestionCard, { emptyCardUi, type CardUi } from "./QuestionCard";
 import "./styles/questions.css";
 
@@ -44,8 +45,9 @@ function readFilters() {
 
 const QuestionsApp: Component = () => {
   const saved = readFilters();
+  const drafts = createDrafts();
   const [data, setData] = createStore<{ list: QuestionView[] }>({ list: [] });
-  const [ui, setUi] = createStore<Record<number, CardUi>>({});
+  const [ui, setUi] = createStore<Record<number, CardUi | undefined>>({});
   const [order, setOrder] = createSignal<number[]>([]);
   const [filters, setFilters] = createSignal<BoardFilters>(saved.filters);
   const [refreshError, setRefreshError] = createSignal<string | null>(null);
@@ -129,15 +131,17 @@ const QuestionsApp: Component = () => {
   const changeZoom = (value: number) => {
     void setUiZoom(value).catch((error) => console.error("Failed to change zoom:", error));
   };
-  const pendingSends = new Set<number>();
+  const pendingSends = new Map<number, ReturnType<typeof drafts.capture>>();
   let page!: HTMLDivElement;
   let bar!: HTMLDivElement;
   let list!: HTMLDivElement;
 
   const uiOf = (id: number): CardUi => ui[id] ?? emptyCardUi();
   const patch = (id: number, p: Partial<CardUi>) => {
-    if (!ui[id]) setUi(id, emptyCardUi());
+    const q = byId().get(id);
+    if (!q) return;
     setUi(id, p);
+    if ("picks" in p || "draft" in p) drafts.save(q, uiOf(id), pendingSends.get(id));
   };
   const resort = () => setOrder(sortedIds(data.list, filters()));
   const setFilter = (p: Partial<BoardFilters>) => {
@@ -183,6 +187,21 @@ const QuestionsApp: Component = () => {
       setFilters(valid);
       saveFilters();
     }
+    // Reconcile mutates the old rows in place, including reused ids.
+    const remaining = new Map(byId());
+    for (const q of next) {
+      const previous = remaining.get(q.id);
+      remaining.delete(q.id);
+      if (previous?.createdAt !== q.createdAt || previous.ownerFqn !== q.ownerFqn) {
+        const draft = drafts.read(q, pendingSends.get(q.id));
+        setUi(q.id, { ...emptyCardUi(), ...draft });
+      } else {
+        const picks = uiOf(q.id).picks;
+        const kept = drafts.validPicks(q, picks);
+        if (kept.length !== picks.length) setUi(q.id, { picks: kept });
+      }
+    }
+    for (const id of remaining.keys()) setUi(id, undefined);
     setData("list", reconcile(next, { key: "id" }));
     setOrder(loaded() && valid === current
       ? mergeOrder(order(), next, valid) : sortedIds(next, valid));
@@ -207,10 +226,12 @@ const QuestionsApp: Component = () => {
         again = false;
         const generation = archiveGeneration;
         try {
+          const before = drafts.snapshot();
           const { questions } = await QuestionBoardAPI.list();
           if (disposed) return;
           if (generation !== archiveGeneration) continue;
           apply(questions);
+          drafts.prune(before, questions);
           setRefreshError(null);
         } catch (error) {
           if (generation !== archiveGeneration) continue;
@@ -230,20 +251,25 @@ const QuestionsApp: Component = () => {
 
   const send = async (id: number) => {
     if (pendingSends.has(id)) return;
-    const u = uiOf(id);
-    const text = u.draft.trim();
-    if (u.picks.length === 0 && !text) return;
-    pendingSends.add(id);
+    const q = byId().get(id);
+    if (!q) return;
+    const sent = drafts.capture(q, uiOf(id));
+    const text = sent.draft.trim();
+    if (sent.picks.length === 0 && !text) return;
+    pendingSends.set(id, sent);
     try {
       try {
-        await QuestionBoardAPI.answer(id, [...u.picks], text);
+        await QuestionBoardAPI.answer(id, sent.picks, text);
       } catch (error) {
-        patch(id, { error: errorText(error) });
+        if (!disposed && sent.current()) patch(id, { error: errorText(error) });
         return;
       }
+      const unchanged = drafts.remove(sent);
+      if (disposed || !sent.current()) return;
       const index = data.list.findIndex((q) => q.id === id);
       if (index >= 0) setData("list", index, "turn", "agent");
-      patch(id, { picks: [], draft: "", open: false, formOpen: false, error: null });
+      if (!unchanged) return;
+      setUi(id, { picks: [], draft: "", open: false, formOpen: false, error: null });
       resort();
       const next = nextWaiting(order(), byId(), id);
       if (next === undefined || disposed) return;
@@ -310,12 +336,16 @@ const QuestionsApp: Component = () => {
         if (s.state === "connected") void refresh();
       }),
     ];
-    const onVisible = () => {
-      if (!document.hidden) void refresh();
+    const flush = () => drafts.flush(data.list, ui);
+    const onVisibility = () => {
+      if (document.hidden) flush();
+      else void refresh();
     };
-    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("blur", flush);
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibility);
     const timer = window.setInterval(() => {
-      if (!inFlight && data.list.length > 0) onVisible();
+      if (!document.hidden && !inFlight && data.list.length > 0) void refresh();
     }, 15_000);
     let gesture: {
       id: number;
@@ -391,7 +421,9 @@ const QuestionsApp: Component = () => {
     onCleanup(() => {
       disposed = true;
       window.clearInterval(timer);
-      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("blur", flush);
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
       unsubscribeZoom();
       document.removeEventListener("keydown", shiftedPlus);
       stopZoom?.();
