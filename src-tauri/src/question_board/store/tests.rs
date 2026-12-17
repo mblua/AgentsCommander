@@ -425,7 +425,7 @@ fn rejected_answer_records_no_pending_notice() {
 }
 
 fn status_json(store: &QuestionStore) -> serde_json::Value {
-    let status = store.status().expect("status");
+    let status = store.status(&[], &[]).expect("status");
     let list = store.list().expect("list");
     let open = list.iter().filter(|q| q.state == QuestionState::Open);
     assert_eq!(store.open_count().unwrap(), open.clone().count() as u64);
@@ -572,7 +572,7 @@ fn status_propagates_storage_errors() {
         })
         .unwrap();
     assert!(matches!(
-        store.status(),
+        store.status(&[], &[]),
         Err(QuestionBoardError::Storage(_))
     ));
 }
@@ -662,4 +662,181 @@ fn board_project_paths_share_the_room_hash_rules() {
         path_key("/a/Foo/.ac/room-1-x").unwrap(),
         "439db738f9ae42e39c2a292e978450d0"
     );
+}
+
+#[test]
+fn board_archive_matches_whole_projects_and_valid_suffixes() {
+    let paths = ["/a/Foo", r"C:\Work\Foo", r"\\Server\Share\Foo"].map(String::from);
+    let archived = ArchivedProjects::new(&paths, &[], std::iter::empty());
+    for root in [
+        "/a/Foo/.ac/_agent_a",
+        "/a/Foo/.ac/room-1/__agent_a",
+        "/a/Foo/.ac/wg-old/__agent_b",
+        r"c:\WORK/foo\.AC\ROOM-1\__AGENT_A",
+        "//?/UNC/server/share/foo/.ac/_agent_a",
+    ] {
+        assert!(archived.excludes(root), "{root}");
+    }
+    for root in [
+        "a/Foo/.ac/_agent_a",
+        "/a/Foo/./.ac/_agent_a",
+        "/a/Foo/.ac/_agent_a\0",
+        "/a/Foo/.ac/_agent_",
+        "/a/Foo/.ac/room-/__agent_a",
+        "/a/Foo/.ac/wg-x/__agent_",
+        "/a/Foo/other/_agent_a",
+        "/a/foo/.ac/_agent_a",
+        "/b/Foo/.ac/_agent_a",
+        "/a/Foo/nested/.ac/_agent_a",
+        "/a/Foobar/.ac/_agent_a",
+    ] {
+        assert!(!archived.excludes(root), "{root}");
+    }
+}
+
+#[test]
+fn board_archive_status_skips_blocking_and_preserves_history() {
+    let (_tmp, store) = fixture();
+    let a = "/a/foo/.ac/room-1/__agent_a";
+    let b = "/b/foo/.ac/room-1/__agent_a";
+    let post = |root, blocking| post_at(&store, "p:room-1/a", root, blocking);
+    post(a, true);
+    post(b, false);
+    store
+        .user_answer(post(b, true), &[], "done", now())
+        .unwrap();
+    store.user_close(post(b, true), now()).unwrap();
+    let before = status_json(&store);
+    assert_eq!(before["openCount"], 2);
+    assert_eq!(before["hasBlocking"], true);
+    let paths = ["/a/foo".into(), "/b/foo".into()];
+    let status = store.status(&paths[..1], &[]).unwrap();
+    assert_eq!(status.open_count, 1);
+    assert!(!status.has_blocking);
+    assert_eq!(status.rooms.len(), 1);
+    assert_eq!(status.rooms[0].room_key, room_key(b, "room-1").unwrap());
+    assert!(!status.rooms[0].blocking);
+    let empty = store.status(&paths, &[]).unwrap();
+    assert_eq!(empty.open_count, 0);
+    assert!(!empty.has_blocking && empty.rooms.is_empty());
+    assert_eq!(store.list().unwrap().len(), 4);
+    assert_eq!(store.open_count().unwrap(), 3);
+    assert_eq!(status_json(&store), before);
+}
+
+#[test]
+fn board_archive_resolves_only_distinct_unverified_native_owners() {
+    #[cfg(unix)]
+    let cases = [("/alias/foo", "/real/foo", "/real/foo", "/neighbor/foo")];
+    #[cfg(windows)]
+    let cases = [
+        (
+            r"C:\alias\foo",
+            r"C:\real\foo",
+            r"\\?\C:\real\foo",
+            r"C:\neighbor\foo",
+        ),
+        (
+            r"\\host\share\alias\foo",
+            r"\\host\share\real\foo",
+            r"\\?\UNC\host\share\real\foo",
+            r"\\host\share\neighbor\foo",
+        ),
+    ];
+    for (alias, real, canonical, neighbor) in cases {
+        let roots = [
+            format!("{alias}/.ac/room-one/__agent_a"),
+            format!("{alias}/.ac/wg-two/__agent_b"),
+            format!("{real}/.ac/_agent_a"),
+            format!("{neighbor}/.ac/_agent_a"),
+        ];
+        for mode in ["valid", "repaired", "failed", "different", "empty", "chain"] {
+            let mut calls = Vec::new();
+            let mut resolve = |path: &Path| {
+                calls.push(path.to_str().unwrap().to_owned());
+                if path == Path::new(neighbor) {
+                    return Ok(if mode == "chain" {
+                        alias.into()
+                    } else {
+                        path.to_owned()
+                    });
+                }
+                assert_eq!(path.to_str().unwrap(), alias);
+                match mode {
+                    "failed" => Err(std::io::Error::other("gone")),
+                    "different" => Ok(PathBuf::from(neighbor)),
+                    "repaired" => Ok(PathBuf::from(canonical)),
+                    _ => panic!("unexpected resolution"),
+                }
+            };
+            let registry = if mode == "empty" {
+                vec![]
+            } else {
+                vec![real.into()]
+            };
+            let valid = matches!(mode, "valid" | "chain");
+            let aliases = if valid { vec![alias.into()] } else { vec![] };
+            let mut archived = ArchivedProjects::from_paths(&registry, &aliases, &mut resolve);
+            archived.prepare(roots.iter().map(String::as_str), &mut resolve);
+            let expected = match mode {
+                "empty" => vec![],
+                "valid" | "chain" => vec![neighbor],
+                _ => vec![alias, neighbor],
+            };
+            assert_eq!(calls, expected);
+            for root in &roots[..2] {
+                assert_eq!(archived.excludes(root), valid || mode == "repaired");
+            }
+            assert_eq!(archived.excludes(&roots[2]), mode != "empty");
+            assert!(!archived.excludes(&roots[3]));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn board_archive_parent_components_use_disk_without_lexical_collapse() {
+    let (tmp, store) = fixture();
+    let base = tmp.path().canonicalize().unwrap().join("a");
+    std::fs::create_dir_all(base.join("foo")).unwrap();
+    let raw = base.join("x/../foo").to_str().unwrap().to_owned();
+    let real = base.join("foo").to_str().unwrap().to_owned();
+    let roots = [&raw, &real].map(|path| format!("{path}/.ac/_agent_a"));
+    for root in &roots {
+        post_at(&store, "foo/a", root, true);
+    }
+    let paths = [raw.clone(), raw.clone()];
+    for exists in [false, true] {
+        if exists {
+            std::fs::create_dir(base.join("x")).unwrap();
+        }
+        let archived = ArchivedProjects::new(&paths, &[], roots.iter().map(String::as_str));
+        assert!(archived.excludes(&roots[0]));
+        assert_eq!(archived.excludes(&roots[1]), exists);
+        assert_eq!(
+            store.status(&paths, &[]).unwrap().open_count,
+            u64::from(!exists)
+        );
+    }
+    let mut calls = 0;
+    let archived = ArchivedProjects::from_paths(&paths, &[], &mut |path| {
+        calls += 1;
+        assert_eq!(path.to_str(), Some(raw.as_str()));
+        Ok("/b/foo".into())
+    });
+    assert_eq!(calls, 1);
+    assert!(archived.excludes(&roots[0]));
+    assert!(archived.excludes("/b/foo/.ac/_agent_a"));
+    assert!(!archived.excludes(&roots[1]));
+    let paths = [raw.clone(), "/c/x/../foo".into()];
+    let archived = ArchivedProjects::from_paths(&paths, &[], &mut |path| {
+        if path == Path::new(&raw) {
+            Err(std::io::Error::other("missing"))
+        } else {
+            Ok("/c/foo".into())
+        }
+    });
+    assert!(archived.excludes(&roots[0]));
+    assert!(!archived.excludes(&roots[1]));
+    assert!(archived.excludes("/c/foo/.ac/_agent_a"));
 }

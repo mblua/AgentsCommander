@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
 import type { QuestionView } from "../shared/question-board";
 import QuestionsApp from "./App";
@@ -7,6 +7,7 @@ import QuestionsApp from "./App";
 const api = vi.hoisted(() => ({
   list: vi.fn(),
   answer: vi.fn(),
+  onArchive: vi.fn(async () => () => undefined),
   onChanged: vi.fn((_refresh: () => void) => Promise.resolve(() => undefined)),
 }));
 
@@ -70,7 +71,11 @@ async function refreshBoard() {
   await flush();
 }
 
+const filtersKey = "agentscommander.questions.filters.v1";
+beforeEach(() => localStorage.removeItem(filtersKey));
+
 afterEach(() => {
+  localStorage.removeItem(filtersKey);
   dispose();
   root.remove();
   delete document.documentElement.dataset.window;
