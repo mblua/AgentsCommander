@@ -475,6 +475,9 @@ impl IpcObserver {
             });
             let verdict = classify(&record, carried);
             out.lines.extend(record_block(&record, carried, verdict));
+            if record.label == "main" {
+                out.lines.extend(report::page_event_lines(&stored.json));
+            }
             if carried.is_some() {
                 out.marker_reported = true;
             }

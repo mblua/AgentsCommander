@@ -580,3 +580,198 @@ pub(crate) fn drive_silence_openings(open: &(dyn Fn(u64) + Sync)) -> (u64, u64) 
     assert_eq!(recording.observations.lock().unwrap().len(), 3);
     (first.1, reopened.1)
 }
+
+const PAGE_PREFIX: &str = "[main-page] source=previous-run label=main caller=MainPage action=";
+const HIDDEN: &str = "visibilitychange atMs=1700000091000 state=hidden";
+const HIDE: &str = "pagehide atMs=1700000092000 state=visible";
+
+fn page_record(key: &str, base: &str, fields: &str) -> StoredRecord {
+    StoredRecord {
+        key: key.into(),
+        json: format!(r#"{{"v":1,{base}{fields}}}"#),
+    }
+}
+
+const PRIOR: &str = r#""label":"main","startedAtMs":1699999999000,"writtenAtMs":1700000001000"#;
+
+fn assert_page_pairs(fields: &str, actions: &[&str]) {
+    let mut observer = Arc::into_inner(IpcObserver::new()).unwrap();
+    observer.backend_started_at_ms = L + 120_000;
+    let prior = || page_record("prior", PRIOR, fields);
+    let current = |start| {
+        let base = format!(r#""label":"main","startedAtMs":{start}"#);
+        page_record("current", &base, fields)
+    };
+    let other = || page_record("other", &PRIOR.replace("main", "panel"), fields);
+    let mut m = marker(L + 90_000, L);
+    m.backend_started_at_ms = L - 2_000;
+
+    for start in [
+        observer.backend_started_at_ms,
+        observer.backend_started_at_ms + 1,
+    ] {
+        let now = observer.ingest_with_marker(vec![current(start)], None);
+        assert!(now.lines.is_empty() && now.delete_keys.is_empty());
+        assert!(!now.marker_reported);
+
+        let old = observer.ingest_with_marker(vec![prior()], Some(&m));
+        let mixed = observer.ingest_with_marker(vec![current(start), prior()], Some(&m));
+        let base = BlackBoxRecord {
+            v: 1,
+            label: "main".into(),
+            started_at_ms: L - 1_000,
+            written_at_ms: L + 1_000,
+            ..Default::default()
+        };
+        let verdict = Verdict::TaskLoopStopped;
+        let mut expected = record_block(&base, Some(&m), verdict);
+        expected.extend(actions.iter().map(|a| format!("{PAGE_PREFIX}{a}")));
+        for outcome in [old, mixed] {
+            assert_eq!(outcome.lines, expected, "{fields}");
+            assert!(outcome.marker_reported);
+            assert_eq!(outcome.delete_keys, ["prior"]);
+        }
+        let both = observer.ingest_with_marker(vec![prior(), other()], Some(&m));
+        let panel = BlackBoxRecord {
+            label: "panel".into(),
+            ..base
+        };
+        expected.extend(record_block(&panel, Some(&m), verdict));
+        expected.push(summary_line(&[
+            ("main".into(), verdict.tag()),
+            ("panel".into(), verdict.tag()),
+        ]));
+        assert_eq!(both.lines, expected);
+        assert_eq!(both.delete_keys, ["prior", "other"]);
+        assert!(both.marker_reported);
+    }
+}
+
+#[test]
+fn previous_page_pairs_are_independent_and_main_only() {
+    let fields = [
+        r#","lastVisibilityAtMs":1700000091000"#,
+        r#","lastVisibilityVisible":false"#,
+        r#","pagehideAtMs":1700000092000"#,
+        r#","pagehideVisible":true"#,
+    ];
+    assert_page_pairs("", &[]);
+    assert_page_pairs(&fields.concat(), &[HIDDEN, HIDE]);
+    assert_page_pairs(&format!("{}{}", fields[0], fields[3]), &[]);
+    assert_page_pairs(
+        r#","lastVisibilityAtMs":1,"lastVisibilityVisible":true,
+        "pagehideAtMs":9007199254740991,"pagehideVisible":false"#,
+        &[
+            "visibilitychange atMs=1 state=visible",
+            "pagehide atMs=9007199254740991 state=hidden",
+        ],
+    );
+
+    for (i, field) in fields.iter().enumerate() {
+        let (name, value) = field.split_once(':').unwrap();
+        let healthy = if i < 2 { HIDE } else { HIDDEN };
+        let check = |replacement: &str| {
+            let mut changed = fields;
+            changed[i] = replacement;
+            assert_page_pairs(&changed.concat(), &[healthy]);
+        };
+        check("");
+        check(&field.repeat(2));
+        check(&format!(
+            "{name}:{}{value}{}",
+            "[".repeat(130),
+            "]".repeat(130)
+        ));
+        for bad in [
+            "null",
+            r#""bad""#,
+            "{}",
+            "0",
+            "0.5",
+            "-1",
+            "9007199254740992",
+        ] {
+            check(&format!("{name}:{bad}"));
+        }
+        check(&format!("{name}:{}", if i % 2 == 0 { "true" } else { "1" }));
+    }
+
+    let malformed = page_record("bad", r#""startedAtMs":"bad""#, &fields.concat());
+    let out = IpcObserver::new().ingest_with_marker(vec![malformed], None);
+    assert_eq!(out.delete_keys, ["bad"]);
+    assert_eq!(out.lines.len(), 1);
+    assert!(out.lines[0].starts_with("[ipc-blackbox] unparseable record key=bad "));
+}
+
+#[test]
+fn previous_page_restart_keeps_event_time_separate_from_tick() {
+    let mut m = marker(L + 90_000, L);
+    m.backend_started_at_ms = L - 2_000;
+    let tick = r#""label":"main","windowType":"main","startedAtMs":1699999999000,
+        "tickSeq":1,"lastRafAtMs":1700000000990,"lastSentAtMs":1700000000000,
+        "pending":[],"sent":1,"settled":1"#;
+    let check = |event: u64, written: u64, visible: bool, closed: bool, freeze, verdict| {
+        let mut observer = Arc::into_inner(IpcObserver::new()).unwrap();
+        observer.backend_started_at_ms = L + if event == 122_000 { 130_000 } else { 120_000 };
+        let base = format!(
+            r#"{tick},"writtenAtMs":{},"visible":{visible},"closedCleanly":{closed}"#,
+            L + written
+        );
+        let mut fields = format!(
+            r#","lastVisibilityAtMs":{},"lastVisibilityVisible":{}"#,
+            L + event,
+            !visible && !closed
+        );
+        let action = match (event, visible, closed) {
+            (122_000, _, _) => "visibilitychange atMs=1700000122000 state=hidden",
+            (_, false, false) => "visibilitychange atMs=1700000091000 state=visible",
+            _ => HIDDEN,
+        };
+        if closed {
+            fields.push_str(r#","pagehideAtMs":1700000092000,"pagehideVisible":false"#);
+        }
+        let legacy = page_record("old", &base, "");
+        let snapshot: BlackBoxRecord = serde_json::from_str(&legacy.json).unwrap();
+        assert_eq!(snapshot.written_at_ms, L + written);
+        assert_eq!(snapshot.tick_seq, 1);
+        assert_eq!(snapshot.visible, visible);
+        let mut expected = record_block(&snapshot, freeze, verdict);
+        assert_eq!(
+            observer.ingest_with_marker(vec![legacy], freeze).lines,
+            expected
+        );
+        expected.push(format!("{PAGE_PREFIX}{action}"));
+        if closed {
+            expected.push(format!(
+                "{PAGE_PREFIX}pagehide atMs=1700000092000 state=hidden"
+            ));
+        }
+        let old = page_record("old", &base, &fields);
+        let out = observer.ingest_with_marker(vec![old], freeze);
+        assert_eq!(out.lines, expected);
+        assert_eq!(out.delete_keys, ["old"]);
+        assert_eq!(out.marker_reported, freeze.is_some());
+    };
+
+    check(
+        91_000,
+        1_000,
+        true,
+        false,
+        Some(&m),
+        Verdict::TaskLoopStopped,
+    );
+    check(
+        91_000,
+        91_000,
+        true,
+        false,
+        Some(&m),
+        Verdict::IpcDeadBothWays,
+    );
+    check(91_000, 1_000, true, false, None, Verdict::Healthy);
+    check(122_000, 1_000, true, false, None, Verdict::Healthy);
+    check(122_000, 122_000, true, false, None, Verdict::FrameStall);
+    check(91_000, 1_000, false, false, None, Verdict::Healthy);
+    check(91_000, 92_000, false, true, None, Verdict::Healthy);
+}
