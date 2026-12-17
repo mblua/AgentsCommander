@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { QuestionView } from "../shared/question-board";
 import {
   DEFAULT_FILTERS,
+  groupRows,
   matches,
   mergeOrder,
   nextWaiting,
@@ -121,5 +122,45 @@ describe("relativeTime", () => {
     ["2026-12-04T12:00:00Z", "4 days ago"],
   ])("%s -> %s", (iso, expected) => {
     expect(relativeTime(iso, now)).toBe(expected);
+  });
+});
+
+describe("groupRows", () => {
+  it("groups interleaved ids in first appearance order at both levels", () => {
+    const questions = [
+      question(1), question(2, { project: "other" }), question(3, { room: "two" }),
+      question(4), question(5, { room: "two" }), question(6, { project: "other" }),
+    ];
+    const { rows, projects, rooms } = groupRows(
+      [4, 2, 5, 1, 3, 6], new Map(questions.map((q) => [q.id, q])),
+    );
+    const [p, other] = projects.keys();
+    const [one, two] = projects.get(p)!.rooms;
+    const [three] = projects.get(other)!.rooms;
+    expect(rows).toEqual([p, one, 4, 1, two, 5, 3, other, three, 2, 6]);
+    expect(rooms.get(one)?.ids).toEqual([4, 1]);
+  });
+
+  it("separates server keys, legacy names and no-room groups regardless of title or color", () => {
+    const keyed = { projectKey: "p", roomKey: "room-1" };
+    const questions = [
+      question(1, keyed),
+      question(2, { ...keyed, taskTitle: "New", projectColor: "amber" }),
+      question(3, { ...keyed, roomKey: "different" }),
+      question(4, { projectKey: "p" }),
+      question(5),
+      question(6, { projectKey: "p", room: null }),
+      question(7, { room: null }),
+      question(8, { ...keyed, projectKey: "another" }),
+      question(9, { room: "none" }),
+    ];
+    const { projects, rooms, rows } = groupRows(
+      questions.map((q) => q.id), new Map(questions.map((q) => [q.id, q])),
+    );
+    expect([...projects.values()].map((p) => p.total)).toEqual([5, 3, 1]);
+    expect([...rooms.values()].map((r) => r.ids)).toEqual([
+      [1, 2], [3], [4], [5], [6], [7], [8], [9],
+    ]);
+    expect(new Set(rows).size).toBe(20);
   });
 });

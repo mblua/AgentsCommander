@@ -26,7 +26,7 @@ use crate::config::settings::SettingsState;
 use crate::phone::mailbox::host::QuestionHost;
 use crate::pty::manager::PtyManager;
 use crate::question_board::store::QuestionStore;
-use crate::question_board::QuestionBoardError;
+use crate::question_board::{QuestionBoardError, QuestionView};
 use crate::session::manager::SessionManager;
 use crate::session::session::SessionInfo;
 use crate::web::automation_page::AutomationPage;
@@ -157,10 +157,54 @@ pub(crate) fn resume_pending_notices(app: tauri::AppHandle) {
     ));
 }
 
+pub(crate) fn board_questions(
+    rows: Vec<(QuestionView, String)>,
+    projects: Vec<String>,
+    archived: Vec<String>,
+    color: impl Fn(&std::path::Path) -> Option<String>,
+    read: impl Fn(&std::path::Path) -> Option<String>,
+) -> Vec<QuestionView> {
+    use crate::question_board::store::path_key;
+    let mut snapshot = crate::commands::ac_discovery::BoardSnapshot::new(projects, archived);
+    rows.into_iter()
+        .map(|(mut row, root)| {
+            if let Some(data) = snapshot.metadata(root.as_ref(), row.room.as_deref(), &color, &read)
+            {
+                row.project_key = path_key(data.project);
+                row.room_key = data.room.and_then(path_key);
+                row.project_color = data.color;
+                row.task_title = data.title;
+            }
+            row
+        })
+        .collect()
+}
+
 impl QuestionBoardOperations for tauri::AppHandle {
     fn question_board_list(&self) -> QuestionBoardResult<'_> {
         Box::pin(async move {
-            let (list, _count) = question_board_call(self, QuestionStore::list).await?;
+            let (projects, archived) = {
+                let settings = self.state::<SettingsState>();
+                let guard = settings.read().await;
+                (
+                    guard.project_paths.clone(),
+                    guard.archived_project_paths.clone(),
+                )
+            };
+            let (list, _count) = question_board_call(self, move |store| {
+                Ok(board_questions(
+                    store.list_with_roots()?,
+                    projects,
+                    archived,
+                    |path| {
+                        crate::config::project_settings::load_project_color(path)
+                            .ok()
+                            .flatten()
+                    },
+                    crate::commands::ac_discovery::read_board_task,
+                ))
+            })
+            .await?;
             Ok(json!({ "questions": list }))
         })
     }

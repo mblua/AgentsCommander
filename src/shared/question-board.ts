@@ -20,6 +20,10 @@ export interface QuestionView {
   ownerFqn: string;
   project: string;
   room: string | null;
+  projectKey?: string | null;
+  roomKey?: string | null;
+  taskTitle?: string | null;
+  projectColor?: string | null;
   agent: string;
   question: string;
   level1: string;

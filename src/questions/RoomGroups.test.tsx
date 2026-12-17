@@ -1,0 +1,280 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render } from "solid-js/web";
+import type { QuestionView } from "../shared/question-board";
+import QuestionsApp from "./App";
+
+const api = vi.hoisted(() => ({
+  list: vi.fn(),
+  answer: vi.fn(),
+  onChanged: vi.fn(),
+  listen: vi.fn(),
+  connection: vi.fn(),
+}));
+
+vi.mock("../shared/question-board", () => ({ QuestionBoardAPI: api }));
+vi.mock("../shared/ipc", () => ({
+  SettingsAPI: { get: async () => ({ mainZoom: 1 }) },
+  transport: { listen: api.listen },
+  onTransportConnectionState: api.connection,
+}));
+
+function question(id: number, project: string, over: Partial<QuestionView> = {}): QuestionView {
+  return {
+    id,
+    project,
+    projectKey: "/" + project,
+    room: "same name",
+    roomKey: "room-1",
+    taskTitle: "Task " + project,
+    ownerFqn: project + ":room-1/agent",
+    agent: "agent",
+    state: "open",
+    turn: "user",
+    blocking: false,
+    question: "Question " + id,
+    options: ["Yes", "No"],
+    multiple: false,
+    level1: "",
+    level2: "",
+    createdAt: "2026-12-08T10:00:00Z",
+    closedAt: null,
+    messages: [],
+    ...over,
+  };
+}
+
+let root: HTMLDivElement;
+let dispose: () => void;
+const buttons = (selector: string) => [...root.querySelectorAll<HTMLButtonElement>(selector)];
+const projects = () => buttons(".qb-project");
+const rooms = () => buttons(".qb-room");
+const focus = () => root.querySelector<HTMLInputElement>(".qb-group input")!;
+const expanded = (el: HTMLElement) => el.getAttribute("aria-expanded");
+const card = (id: number) => root.querySelector<HTMLElement>(`[data-question-id="${id}"]`)!;
+const field = (id: number) => card(id).querySelector("textarea")!;
+const input = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+  el.value = value;
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+};
+const draft = (id: number, text: string) => {
+  card(id).querySelector<HTMLElement>(".qb-head")!.click();
+  input(field(id), text);
+};
+const tick = () => vi.advanceTimersByTimeAsync(0);
+const changed = () => api.onChanged.mock.calls[0][0]({ openCount: 1 });
+const colorChanged = () => api.listen.mock.calls[0][1]({ projectPath: "/A" });
+const reconnect = () => api.connection.mock.calls[0][0]({ state: "connected" });
+const visibility = () => document.dispatchEvent(new Event("visibilitychange"));
+
+async function mount(...questions: QuestionView[]) {
+  api.list.mockResolvedValue({ questions });
+  dispose = render(() => <QuestionsApp />, root);
+  await tick();
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  root = document.createElement("div");
+  document.body.append(root);
+  for (const listen of [api.listen, api.onChanged, api.connection]) {
+    listen.mockResolvedValue(vi.fn());
+  }
+  Element.prototype.scrollIntoView = vi.fn();
+});
+
+afterEach(() => {
+  dispose();
+  root.remove();
+  delete document.documentElement.dataset.window;
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.resetAllMocks();
+});
+
+describe("room groups", () => {
+  it("counts only filtered open questions, independently of turn for blocking", async () => {
+    await mount(
+      question(5, "A", { taskTitle: null }),
+      question(4, "A", { turn: "agent", blocking: true, taskTitle: null }),
+      question(3, "A", { room: null, roomKey: null, taskTitle: "ignored" }),
+      question(2, "A", { state: "closed-by-agent", blocking: true, turn: null }),
+    );
+    const [room, none] = rooms();
+    expect(room.textContent).toContain("Untitled task");
+    expect(none.textContent).toContain("No room");
+    expect(none.textContent).toContain("Project agents");
+    room.click();
+    expect(expanded(room)).toBe("false");
+    expect(room.textContent).toContain("same name · 1 waiting for you · 1 blocking");
+    const state = root.querySelector<HTMLSelectElement>('[aria-label="State"]')!;
+    state.value = "all";
+    state.dispatchEvent(new Event("change"));
+    expect(projects()[0].textContent).toContain("A (4)");
+    expect(room.textContent).toContain("1 waiting for you · 1 blocking");
+    input(root.querySelector("input[type=search]")!, "Question 2");
+    expect(projects()[0].textContent).toContain("A (1)");
+    expect(room.textContent).toContain("0 waiting for you · 0 blocking");
+    expect(card(2).hidden).toBe(true);
+  });
+
+  it("keeps one active room across projects, arrivals, parent folds and filters", async () => {
+    const a = question(3, "A");
+    const b = question(2, "B");
+    await mount(a, b);
+    const [ra, rb] = rooms();
+    expect(rooms().map(expanded)).toEqual(["true", "true"]);
+    rb.click();
+    rb.click();
+    focus().click();
+    expect(rooms().map(expanded)).toEqual(["false", "true"]);
+    projects()[1].click();
+    expect(rb.hidden).toBe(true);
+    ra.click();
+    projects()[1].click();
+    expect(rb.hidden).toBe(false);
+    expect(rooms().map(expanded)).toEqual(["true", "false"]);
+    api.list.mockResolvedValue({ questions: [a, b, question(4, "C")] });
+    changed();
+    await tick();
+    expect(rooms().map(expanded)).toEqual(["false", "true", "false"]);
+    const search = root.querySelector<HTMLInputElement>("input[type=search]")!;
+    input(search, "Question 2");
+    expect(rooms().map(expanded)).toEqual(["false"]);
+    focus().click();
+    input(search, "");
+    expect(rooms().map(expanded)).toEqual(["false", "true", "false"]);
+    focus().click();
+    rooms()[1].click();
+    expect(rooms().map(expanded)).toEqual(["false", "false", "false"]);
+    focus().click();
+    focus().click();
+    expect(rooms().map(expanded)).toEqual(["false", "false", "false"]);
+  });
+
+  it("keeps A on Enter failure and opens folded B with its own draft on retry", async () => {
+    await mount(question(3, "A"), question(2, "B"), question(1, "A"));
+    draft(2, "keep B");
+    const b = field(2);
+    focus().click();
+    const [ra, rb] = rooms();
+    const pb = projects()[1];
+    pb.click();
+    draft(3, "send A");
+    const a = field(3);
+    const pick = card(3).querySelector<HTMLInputElement>("input[type=radio]")!;
+    pick.click();
+    a.focus();
+    const send = () => a.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Enter", bubbles: true, cancelable: true,
+    }));
+    api.answer.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce({ ok: true });
+    send();
+    await tick();
+    expect(card(3).textContent).toContain("offline");
+    expect(document.activeElement).toBe(a);
+    expect(a.value).toBe("send A");
+    expect(pick.checked).toBe(true);
+    expect([ra, rb, pb].map(expanded)).toEqual(["true", "false", "false"]);
+    expect(card(2).hidden).toBe(true);
+    expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
+    send();
+    await tick();
+    expect(api.answer.mock.calls).toEqual([[3, ["Yes"], "send A"], [3, ["Yes"], "send A"]]);
+    expect([ra, rb, pb].map(expanded)).toEqual(["false", "true", "true"]);
+    expect(card(3).hidden).toBe(true);
+    expect(card(2).hidden).toBe(false);
+    expect(field(2)).toBe(b);
+    expect(b.value).toBe("keep B");
+    expect(document.activeElement).toBe(b);
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: "nearest" });
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts[0]).toBe(card(2));
+    ra.click();
+    card(3).querySelector<HTMLElement>(".qb-head")!.click();
+    expect(field(3).value).toBe("");
+    expect(card(3).querySelector("input:checked")).toBeNull();
+    expect(card(3).textContent).not.toContain("offline");
+  });
+
+  it("refreshes visible titles and live colors without remounting cards", async () => {
+    await mount(question(1, "A"));
+    draft(1, "keep");
+    const answer = field(1);
+    answer.focus();
+    const [room] = rooms();
+    const [project] = projects();
+    const label = project.querySelector<HTMLElement>(".qb-project-label")!;
+    const update = (color: string | null) => api.list.mockResolvedValue({
+      questions: [question(1, "A", { taskTitle: "Updated", projectColor: color })],
+    });
+    update(null);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(api.list).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(room.textContent).toContain("Updated");
+    expect(api.listen.mock.calls[0][0]).toBe("project_color_updated");
+    update("amber");
+    colorChanged();
+    await tick();
+    expect(project.style.getPropertyValue("--qb-project-color")).toBe("#fbbf24");
+    expect(label.style.color).toBe("rgb(0, 0, 0)");
+    update(null);
+    colorChanged();
+    await tick();
+    expect(project.style.getPropertyValue("--qb-project-color")).toBe("");
+    expect(label.style.background).toBe("");
+    expect(label.style.color).toBe("");
+    expect(field(1)).toBe(answer);
+    expect(document.activeElement).toBe(answer);
+    expect(answer.value).toBe("keep");
+  });
+
+  it("skips hidden and empty polls, retries on reconnect and coalesces updates", async () => {
+    const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+    await mount(question(1, "A"));
+    visibility();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(api.list).toHaveBeenCalledTimes(1);
+    api.list.mockRejectedValueOnce(new Error("offline"));
+    hidden.mockReturnValue(false);
+    visibility();
+    await tick();
+    expect(root.textContent).toContain("Could not refresh: offline");
+    expect(rooms()[0].textContent).toContain("Task A");
+    let finish!: () => void;
+    api.list.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ questions: [question(1, "A")] });
+    })).mockResolvedValue({ questions: [] });
+    reconnect();
+    colorChanged();
+    changed();
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(api.list).toHaveBeenCalledTimes(3);
+    finish();
+    await tick();
+    expect(root.textContent).not.toContain("offline");
+    expect(rooms()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(api.list).toHaveBeenCalledTimes(4);
+  });
+
+  it("removes late listeners and ignores pending triggers after disposal", async () => {
+    let finish!: () => void;
+    const off = vi.fn();
+    api.listen.mockReturnValueOnce(new Promise((resolve) => {
+      finish = () => resolve(off);
+    }));
+    await mount(question(1, "A"));
+    colorChanged();
+    changed();
+    dispose();
+    finish();
+    await tick();
+    expect(off).toHaveBeenCalledOnce();
+    colorChanged();
+    visibility();
+    reconnect();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(api.list).toHaveBeenCalledTimes(2);
+  });
+});

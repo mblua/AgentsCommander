@@ -615,3 +615,51 @@ fn status_tracks_blocking_origin_only_during_user_turns() {
     store.user_answer(id, &[], "done", now()).unwrap();
     assert_eq!(status_json(&store), empty);
 }
+
+#[test]
+fn board_rows_keep_descending_root_pairs_and_owned_wire_format() {
+    let (_dir, store) = fixture();
+    let first = post(&store, false);
+    let other = Owner {
+        fqn: OTHER.into(),
+        root: "/roots/ab".into(),
+    };
+    let last = store.post(&other, &new_question(false), now()).unwrap();
+    let rows = store.list_with_roots().unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|(q, root)| (q.id, root.as_str()))
+            .collect::<Vec<_>>(),
+        [(last, "/roots/ab"), (first, "/roots/a")]
+    );
+    let owned = store.get_owned(first, OWNER).unwrap();
+    assert_eq!(rows[1].0, owned);
+    assert_eq!(
+        serde_json::to_value(owned).unwrap(),
+        serde_json::json!({
+            "id": 1, "ownerFqn": "p:r/a", "project": "p", "room": "r", "agent": "a",
+            "question": "Which one?", "level1": "Short context.", "level2": "Long context.",
+            "options": ["yes","no","maybe"], "multiple": false, "blocking": true,
+            "state": "open", "turn": "user", "createdAt": "2026-12-08T10:00:00Z",
+            "closedAt": null, "messages": []
+        })
+    );
+    assert!(!serde_json::to_string(&store.list().unwrap())
+        .unwrap()
+        .contains("/roots/"));
+}
+
+#[test]
+fn board_project_paths_share_the_room_hash_rules() {
+    assert_eq!(path_key(r"C:\Foo"), path_key(r"\\?\c:\FOO"));
+    assert_eq!(
+        path_key(r"\\Server\Share\Foo"),
+        path_key("//?/UNC/server/share/foo")
+    );
+    assert_ne!(path_key("/Foo"), path_key("/foo"));
+    assert_ne!(path_key("/a/Foo"), path_key("/b/Foo"));
+    assert_eq!(
+        path_key("/a/Foo/.ac/room-1-x").unwrap(),
+        "439db738f9ae42e39c2a292e978450d0"
+    );
+}
