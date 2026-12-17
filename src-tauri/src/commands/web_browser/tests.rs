@@ -399,3 +399,94 @@ fn loads_update_optional_automation_page() {
     record_page_load(app.handle(), &away, PageLoadEvent::Finished);
     assert!(!page.is_live(ep));
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn embed_outcomes() {
+    if std::env::var_os("AC_5995_EMBED_CHILD").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("web_browser::tests::embed_outcomes")
+            .env("AC_5995_EMBED_CHILD", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    #[derive(Default)]
+    struct Capture(std::sync::Arc<Mutex<Vec<String>>>);
+    impl log::Log for Capture {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, r: &log::Record) {
+            let line = r.args().to_string();
+            if let Some((prefix, fields)) = line.split_once(" operation=") {
+                assert!(prefix.starts_with("[main-embed] label=main atMs="));
+                self.0.lock().unwrap().push(fields.to_owned());
+            }
+        }
+        fn flush(&self) {}
+    }
+    let capture = Capture::default();
+    let lines = capture.0.clone();
+    log::set_boxed_logger(Box::new(capture)).unwrap();
+    log::set_max_level(log::LevelFilter::Info);
+    let trace = EmbedLog("show");
+    let mut rollbacks = 0;
+    tauri::async_runtime::block_on(async {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        drop(tx);
+        for (result, error) in [
+            (trace.lookup(None), "Main window is not available"),
+            (
+                trace.dispatch(Err("dispatch failed".into())),
+                "dispatch failed",
+            ),
+            (Ok(Some(rx)), "embed callback dropped"),
+        ] {
+            assert_eq!(
+                trace.finish(result, || rollbacks += 1).await.unwrap_err(),
+                error
+            );
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tx.send(trace.complete(Err("inner".into()))).unwrap();
+        assert_eq!(
+            trace
+                .finish(Ok(Some(rx)), || rollbacks += 1)
+                .await
+                .unwrap_err(),
+            "inner"
+        );
+        trace
+            .finish(Ok(None), || panic!("no bounds"))
+            .await
+            .unwrap();
+    });
+    assert_eq!(rollbacks, 4);
+    let hide = EmbedLog("hide");
+    hide.hide(None::<()>, None, |_, _| panic!()).unwrap();
+    hide.hide(Some(()), Some(()), |_, _| hide.dispatch(Ok(())))
+        .unwrap();
+    let mut calls = 0;
+    for visible in [false, true, true] {
+        trace.show_page(true, visible, || calls += 1);
+    }
+    assert_eq!(calls, 3);
+    assert_eq!(
+        *lines.lock().unwrap(),
+        [
+            "show stage=lookup outcome=main-absent",
+            "show stage=dispatch outcome=error",
+            "show stage=await outcome=callback-dropped",
+            "show stage=gtk outcome=error",
+            "hide stage=lookup outcome=browser-absent",
+            "hide stage=lookup outcome=main-absent",
+            "hide stage=dispatch outcome=skip",
+            "hide stage=dispatch outcome=before",
+            "hide stage=dispatch outcome=accepted",
+            "show stage=page-show outcome=before",
+            "show stage=page-show outcome=done",
+        ]
+    );
+}

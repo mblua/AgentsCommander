@@ -46,6 +46,7 @@ use observation::{TickSnapshot, LOOP_OUTLIVED_MS};
 use report::{marker_only_block, record_block, silence_block, summary_line};
 
 pub trait IpcProbeEvents: Send + Sync {
+    fn main_silence(&self, now: u64);
     fn probe(&self, seq: u32, backend_now_ms: u64);
 }
 
@@ -619,6 +620,7 @@ fn tick(app: &impl IpcProbeEvents, observer: &IpcObserver, marker_warned: &mut b
             for line in silence_block(silent_for, last_invoke_at_ms, &snapshot, total_invokes) {
                 log::warn!("{line}");
             }
+            app.main_silence(now);
             write_marker(&marker, marker_warned);
             emit_probe(app, 1, now);
             observer.apply_tick(TickChange::Open {

@@ -4,6 +4,7 @@
 //! owns `WatchersScopeState` (the watchers window scope). Detach/attach run through the
 //! `SelectionCoordinator`; settings persistence goes to `crate::config::settings`.
 
+pub(crate) mod main_window_diagnostics;
 pub(crate) mod webview_data;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -559,6 +560,7 @@ pub async fn focus_main_window(app: AppHandle) -> Result<(), String> {
 
     // Already exists — show (may be hidden) and focus.
     if let Some(win) = app.get_webview_window("main") {
+        main_window_diagnostics::show_request(&app);
         win.show().map_err(|e| e.to_string())?;
         win.set_focus().map_err(|e| e.to_string())?;
         return Ok(());
@@ -593,6 +595,7 @@ pub async fn focus_main_window(app: AppHandle) -> Result<(), String> {
     }
 
     let win = builder.build().map_err(|e| e.to_string())?;
+    main_window_diagnostics::attach(&win);
     win.set_focus().map_err(|e| e.to_string())?;
 
     Ok(())

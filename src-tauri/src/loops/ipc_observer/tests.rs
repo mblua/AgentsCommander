@@ -491,9 +491,14 @@ fn issue_3260_marker_probe_shutdown_order() {
 
     struct ProbeRecording {
         observer: Arc<IpcObserver>,
+        episodes: Mutex<Vec<u64>>,
         observations: Mutex<Vec<ProbeObservation>>,
     }
     impl IpcProbeEvents for ProbeRecording {
+        fn main_silence(&self, now: u64) {
+            assert!(read_marker().is_none_or(|m| m.silence_ended_at_ms.is_some()));
+            self.episodes.lock().unwrap().push(now);
+        }
         fn probe(&self, seq: u32, backend_now_ms: u64) {
             let disk = read_marker().expect("marker exists at probe time");
             let open = self.observer.snapshot_for_tick(backend_now_ms).open_episode;
@@ -510,6 +515,7 @@ fn issue_3260_marker_probe_shutdown_order() {
     observer.last_invoke_at_ms.store(1, Ordering::Relaxed);
     let recording = ProbeRecording {
         observer: Arc::clone(&observer),
+        episodes: Mutex::new(Vec::new()),
         observations: Mutex::new(Vec::new()),
     };
     let mut warned = false;
@@ -556,4 +562,9 @@ fn issue_3260_marker_probe_shutdown_order() {
     assert_eq!(closed, expected);
     assert!(observer.snapshot_for_tick(now_ms()).open_episode.is_none());
     assert_eq!(recording.observations.lock().unwrap().len(), 2);
+    assert_eq!(*recording.episodes.lock().unwrap(), [first.1]);
+    tick(&recording, &observer, &mut warned);
+    let reopened = recording.observations.lock().unwrap()[2].clone();
+    assert_eq!(reopened.0, 1);
+    assert_eq!(*recording.episodes.lock().unwrap(), [first.1, reopened.1]);
 }
