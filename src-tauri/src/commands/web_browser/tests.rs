@@ -431,6 +431,64 @@ fn embed_outcomes() {
     let lines = capture.0.clone();
     log::set_boxed_logger(Box::new(capture)).unwrap();
     log::set_max_level(log::LevelFilter::Info);
+    exercise_embed_operations();
+    assert_eq!(
+        *lines.lock().unwrap(),
+        [
+            "show stage=scale outcome=error",
+            "show stage=lookup outcome=main-absent",
+            "show stage=dispatch outcome=error",
+            "show stage=await outcome=callback-dropped",
+            "show stage=gtk outcome=error",
+            "hide stage=lookup outcome=browser-absent",
+            "hide stage=lookup outcome=main-absent",
+            "hide stage=dispatch outcome=skip",
+            "hide stage=lookup outcome=main-absent",
+            "hide stage=dispatch outcome=skip",
+            "hide stage=lookup outcome=browser-absent",
+            "hide stage=dispatch outcome=skip",
+            "hide stage=dispatch outcome=before",
+            "hide stage=dispatch outcome=accepted",
+            "hide stage=gtk outcome=entry",
+            "hide stage=page-hide outcome=skip",
+            "hide stage=gtk outcome=entry",
+            "hide stage=focus-transfer outcome=skip",
+            "hide stage=page-hide outcome=before",
+            "hide stage=page-hide outcome=done",
+            "hide stage=gtk outcome=entry",
+            "hide stage=focus-transfer outcome=missing",
+            "hide stage=page-hide outcome=before",
+            "hide stage=page-hide outcome=done",
+            "hide stage=gtk outcome=entry",
+            "hide stage=focus-transfer outcome=before",
+            "hide stage=focus-transfer outcome=done",
+            "hide stage=page-hide outcome=before",
+            "hide stage=page-hide outcome=done",
+            "show stage=gtk outcome=entry",
+            "show stage=vbox-remove outcome=before",
+            "show stage=vbox-remove outcome=done",
+            "show stage=vbox-wrap outcome=before",
+            "show stage=vbox-wrap outcome=done",
+            "show stage=focus-restore outcome=before",
+            "show stage=focus-restore outcome=done",
+            "show stage=page-detach outcome=before",
+            "show stage=page-detach outcome=done",
+            "show stage=page-attach outcome=before",
+            "show stage=page-attach outcome=done",
+            "show stage=vbox-remove outcome=before",
+            "show stage=vbox-remove outcome=done",
+            "show stage=vbox-wrap outcome=before",
+            "show stage=vbox-wrap outcome=done",
+            "show stage=focus-restore outcome=skip",
+            "show stage=gtk outcome=entry",
+            "show stage=page-show outcome=before",
+            "show stage=page-show outcome=done",
+        ]
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn exercise_embed_operations() {
     let trace = EmbedLog("show");
     assert_eq!(trace.scale(Err("bad scale")).unwrap_err(), "bad scale");
     let mut rollbacks = 0;
@@ -500,57 +558,4 @@ fn embed_outcomes() {
         trace.show_page(true, visible, || calls += 1);
     }
     assert_eq!(calls, 3);
-    assert_eq!(
-        *lines.lock().unwrap(),
-        [
-            "show stage=scale outcome=error",
-            "show stage=lookup outcome=main-absent",
-            "show stage=dispatch outcome=error",
-            "show stage=await outcome=callback-dropped",
-            "show stage=gtk outcome=error",
-            "hide stage=lookup outcome=browser-absent",
-            "hide stage=lookup outcome=main-absent",
-            "hide stage=dispatch outcome=skip",
-            "hide stage=lookup outcome=main-absent",
-            "hide stage=dispatch outcome=skip",
-            "hide stage=lookup outcome=browser-absent",
-            "hide stage=dispatch outcome=skip",
-            "hide stage=dispatch outcome=before",
-            "hide stage=dispatch outcome=accepted",
-            "hide stage=gtk outcome=entry",
-            "hide stage=page-hide outcome=skip",
-            "hide stage=gtk outcome=entry",
-            "hide stage=focus-transfer outcome=skip",
-            "hide stage=page-hide outcome=before",
-            "hide stage=page-hide outcome=done",
-            "hide stage=gtk outcome=entry",
-            "hide stage=focus-transfer outcome=missing",
-            "hide stage=page-hide outcome=before",
-            "hide stage=page-hide outcome=done",
-            "hide stage=gtk outcome=entry",
-            "hide stage=focus-transfer outcome=before",
-            "hide stage=focus-transfer outcome=done",
-            "hide stage=page-hide outcome=before",
-            "hide stage=page-hide outcome=done",
-            "show stage=gtk outcome=entry",
-            "show stage=vbox-remove outcome=before",
-            "show stage=vbox-remove outcome=done",
-            "show stage=vbox-wrap outcome=before",
-            "show stage=vbox-wrap outcome=done",
-            "show stage=focus-restore outcome=before",
-            "show stage=focus-restore outcome=done",
-            "show stage=page-detach outcome=before",
-            "show stage=page-detach outcome=done",
-            "show stage=page-attach outcome=before",
-            "show stage=page-attach outcome=done",
-            "show stage=vbox-remove outcome=before",
-            "show stage=vbox-remove outcome=done",
-            "show stage=vbox-wrap outcome=before",
-            "show stage=vbox-wrap outcome=done",
-            "show stage=focus-restore outcome=skip",
-            "show stage=gtk outcome=entry",
-            "show stage=page-show outcome=before",
-            "show stage=page-show outcome=done",
-        ]
-    );
 }

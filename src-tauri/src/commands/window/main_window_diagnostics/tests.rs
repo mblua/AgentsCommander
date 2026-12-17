@@ -108,6 +108,12 @@ fn episode_evidence() {
     assert!(registered[0].contains("ageMs=1000 generation=1"));
     assert_eq!(registered.len(), 2, "mock UI runs one sample");
     assert!(registered[1].contains("[main-sample]"));
+    let c = check_pending_samples(&store, &take);
+    check_window_state(&store, c, &take);
+}
+
+#[cfg(target_os = "linux")]
+fn check_pending_samples(store: &Arc<Storage>, take: &impl Fn() -> Vec<String>) -> u64 {
     let b = store.begin();
     let pending = store.snapshot();
     assert_eq!(pending.last.fields.visible, None);
@@ -168,6 +174,11 @@ fn episode_evidence() {
         || panic!("dispatch rejected"),
     );
     assert!(take()[1].contains("outcome=unavailable"));
+    c
+}
+
+#[cfg(target_os = "linux")]
+fn check_window_state(store: &Arc<Storage>, c: u64, take: &impl Fn() -> Vec<String>) {
     use gtk::gdk::WindowState;
     let mask = WindowState::ICONIFIED.bits();
     for bits in [mask, 0] {
