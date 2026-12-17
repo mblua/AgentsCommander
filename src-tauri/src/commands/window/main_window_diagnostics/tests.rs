@@ -293,3 +293,80 @@ fn gtk_lifecycle_and_propagation() {
     assert_eq!(store.snapshot().last.event, "unrealize");
     widget.close();
 }
+
+#[test]
+fn renderer_dispatch_records_only_canonical_events_without_invokes() {
+    use tauri::Emitter;
+
+    let observer = crate::loops::ipc_observer::IpcObserver::new();
+    let tracked = observer.clone();
+    let app = tauri::test::mock_builder()
+        .invoke_handler(move |invoke| {
+            tracked.note_invoke(invoke.message.command());
+            true
+        })
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let before = observer.last_invoke_snapshot();
+    let (tx, rx) = std::sync::mpsc::channel();
+    listen_with(&app, move |line| tx.send(line).unwrap());
+    let dispatch = |payload: String| {
+        app.emit_str("main-window-diagnostic", payload).unwrap();
+        rx.try_iter().collect::<Vec<_>>()
+    };
+    for (caller, action) in [
+        ("Titlebar", "minimize"),
+        ("Titlebar", "maximize"),
+        ("Titlebar", "unmaximize"),
+        ("Titlebar", "close"),
+        ("WindowErrorBoundary", "destroy"),
+        ("WindowAPI.focusMain", "show"),
+        ("WindowAPI.ensureTerminal", "show"),
+    ] {
+        let payload = serde_json::json!({
+            "label":"main", "atMs":1, "caller":caller, "action":action
+        });
+        let line = format!("[main-call] label=main atMs=1 caller={caller} action={action}");
+        assert_eq!(
+            dispatch(payload.to_string()),
+            [format!("{line} source=renderer")]
+        );
+    }
+    for action in ["pagehide", "visibilitychange"] {
+        for state in ["visible", "hidden"] {
+            let payload = serde_json::json!({
+                "label":"main", "atMs":9007199254740991_u64, "caller":"MainPage",
+                "action":action, "state":state
+            });
+            let line = "[main-page] label=main atMs=9007199254740991 caller=MainPage";
+            let expected = format!("{line} action={action} state={state} source=renderer");
+            assert_eq!(dispatch(payload.to_string()), [expected]);
+        }
+    }
+    let valid = r#"{"label":"main","atMs":1,"caller":"Titlebar","action":"close"}"#;
+    let padded = format!("{valid:512}");
+    assert_eq!(dispatch(padded.clone()).len(), 1);
+    for payload in [
+        format!("{padded} "),
+        valid.replace("main", "secondary"),
+        valid.replace("close", "show"),
+        valid.replace("close", "close\\nforged"),
+        valid
+            .replace("Titlebar", "MainPage")
+            .replace("close", "pagehide"),
+        valid.replace('}', r#","state":null}"#),
+        valid.replace('}', r#","state":"hidden"}"#),
+        valid.replace('}', r#","url":"private"}"#),
+        valid.replace('}', r#","atMs":2}"#),
+        valid.replace('1', "0"),
+        valid.replace('1', "-1"),
+        valid.replace('1', "1.5"),
+        valid.replace('1', "9007199254740992"),
+        valid.replace('1', r#""1""#),
+        r#"["main",1,"Titlebar","close"]"#.into(),
+        "{".into(),
+    ] {
+        assert!(dispatch(payload.clone()).is_empty(), "{payload}");
+    }
+    assert_eq!(observer.last_invoke_snapshot(), before);
+}

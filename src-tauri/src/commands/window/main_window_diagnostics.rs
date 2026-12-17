@@ -131,6 +131,66 @@ fn emit(line: String) {
     log::info!("{line}");
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RendererEvent {
+    label: String,
+    at_ms: u64,
+    caller: String,
+    action: String,
+    #[serde(default, deserialize_with = "present_state")]
+    state: Option<String>,
+}
+
+// Only omission means no state. Explicit null is invalid.
+fn present_state<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    serde::Deserialize::deserialize(d).map(Some)
+}
+
+fn renderer_line(payload: &str) -> Option<String> {
+    if payload.len() > 512 || !payload.trim_start().starts_with('{') {
+        return None;
+    }
+    let RendererEvent {
+        label,
+        at_ms,
+        caller,
+        action,
+        state,
+    } = serde_json::from_str(payload).ok()?;
+    if label != "main" || !(1..=9_007_199_254_740_991).contains(&at_ms) {
+        return None;
+    }
+    let (kind, suffix) = match (caller.as_str(), action.as_str(), state.as_deref()) {
+        ("Titlebar", "minimize" | "maximize" | "unmaximize" | "close", None)
+        | ("WindowErrorBoundary", "destroy", None)
+        | ("WindowAPI.focusMain" | "WindowAPI.ensureTerminal", "show", None) => ("call", ""),
+        ("MainPage", "pagehide" | "visibilitychange", Some("visible")) => {
+            ("page", " state=visible")
+        }
+        ("MainPage", "pagehide" | "visibilitychange", Some("hidden")) => ("page", " state=hidden"),
+        _ => return None,
+    };
+    Some(format!(
+        "[main-{kind}] label=main atMs={at_ms} caller={caller} action={action}{suffix} \
+         source=renderer"
+    ))
+}
+
+pub(crate) fn register_listener<R: Runtime>(app: &tauri::App<R>) {
+    listen_with(app, emit);
+}
+
+fn listen_with<R: Runtime>(app: &tauri::App<R>, sink: impl Fn(String) + Send + Sync + 'static) {
+    use tauri::Listener;
+
+    app.listen("main-window-diagnostic", move |event| {
+        if let Some(line) = renderer_line(event.payload()) {
+            sink(line);
+        }
+    });
+}
+
 impl Storage {
     fn begin(&self) -> u64 {
         let mut guard = self.last.lock().unwrap_or_else(|e| e.into_inner());
