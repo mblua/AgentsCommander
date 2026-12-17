@@ -329,18 +329,18 @@ fn coordinator_template_no_longer_carries_inline_self_maintenance() {
 }
 
 #[test]
-fn coordinator_template_carries_raise_hand_guidance_and_shared_template_does_not() {
-    // The coordinator template gains a short raise-hand usage guide
-    // beside the screenshot guidance. It must be coordinator-only, so the
-    // shared agent template (every non-coordinator agent) must NOT carry it.
+fn default_templates_omit_raise_hand_guidance() {
+    for template in [
+        get_default_coordinator_template(),
+        get_default_agent_template(),
+    ] {
+        assert!(!template.contains("## Raising Your Hand"));
+        assert!(!template.contains("raise-hand"));
+        assert!(!template.contains("raised-hand indicator"));
+    }
     let coordinator = get_default_coordinator_template();
-    assert!(coordinator.contains("## Raising Your Hand"));
-    assert!(coordinator.contains("raise-hand --token <AGENTSCOMMANDER_TOKEN>"));
-    assert!(coordinator.contains("Sidebar raised-hand indicator for your orchestrator row"));
-
-    let shared = get_default_agent_template();
-    assert!(!shared.contains("## Raising Your Hand"));
-    assert!(!shared.contains("raise-hand --token"));
+    assert!(coordinator.contains("## Sending Screenshots"));
+    assert!(coordinator.ends_with("misleading.\n"));
 }
 
 #[test]

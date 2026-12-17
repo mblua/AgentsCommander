@@ -5,10 +5,10 @@
 use super::default_context::SELF_CLEAR_MANUAL_SECTION;
 use super::{
     build_direct_matrix_context, build_replica_context_with_activation,
-    build_root_agent_context_with_auto, ensure_session_context_with_config,
-    get_default_coordinator_template, is_canonical_agent_matrix_dir, is_replica_agent_dir,
-    read_context_local_override, read_or_create_context_recorded, root_context_candidate,
-    strip_legacy_self_maintenance, ManagedContextTarget, COORDINATOR_CONTEXT_TEMPLATE_FILENAME,
+    build_root_agent_context_with_auto, ensure_captured_context, get_default_coordinator_template,
+    is_canonical_agent_matrix_dir, is_replica_agent_dir, read_context_local_override,
+    read_or_create_context_recorded, root_context_candidate, strip_legacy_self_maintenance,
+    ManagedContextTarget, SessionParts, COORDINATOR_CONTEXT_TEMPLATE_FILENAME,
     MANAGED_CONTEXT_FILENAMES, PTY_INPUT_COORDINATOR_CONTEXT, SELF_MAINTENANCE_AUTO_SECTION,
     TEMP_ROOM_COORDINATOR_CONTEXT,
 };
@@ -42,21 +42,28 @@ pub(crate) fn resolve_session_context_content_with_activation(
     activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
 ) -> Result<Option<String>, String> {
     let is_root = root_context_candidate(cwd);
+    let mut parts = SessionParts::default();
+    let mut ordered = false;
     let context_path = if is_root {
         // Identity validation precedes config/template reads, including aliases
         // whose raw name would otherwise select the replica branch.
         build_root_agent_context_with_auto(cwd, repo_mounts, auto_self_clear)?
     } else if is_replica_agent_dir(cwd) {
-        match build_replica_context_with_activation(cwd, repo_mounts, activation) {
+        ordered = true;
+        match build_replica_context_with_activation(cwd, repo_mounts, activation, Some(&mut parts))
+        {
             Ok(Some(combined_path)) => {
                 log::info!("Using replica combined context for agent session: {combined_path}");
                 combined_path
             }
-            Ok(None) => ensure_session_context_with_config(cwd, None, repo_mounts, activation)?,
+            Ok(None) => {
+                ensure_captured_context(cwd, None, repo_mounts, activation, Some(&mut parts))?
+            }
             Err(e) => return Err(e),
         }
     } else if is_canonical_agent_matrix_dir(cwd) {
-        build_direct_matrix_context(cwd, repo_mounts, activation)?
+        ordered = true;
+        build_direct_matrix_context(cwd, repo_mounts, activation, Some(&mut parts))?
     } else if crate::config::temp_rooms::is_temp_room_path(cwd) {
         crate::config::temp_rooms::context::build_temp_room_context(
             cwd,
@@ -76,6 +83,11 @@ pub(crate) fn resolve_session_context_content_with_activation(
     // `Context.coordinator.md`. `is_coordinator` is false for Root today
     // (`is_coordinator_for_cwd` derives an FQN from the cwd and checks team
     // membership, teams.rs:802-805); this guard makes a wrong caller flag harmless.
+    let mut pty = false;
+    let mut temp = false;
+    if ordered {
+        content.clear();
+    }
     if is_coordinator && !is_root {
         let coordinator_body = read_or_create_context_recorded(
             cwd,
@@ -90,18 +102,40 @@ pub(crate) fn resolve_session_context_content_with_activation(
         let coordinator_body =
             read_context_local_override(cwd, COORDINATOR_CONTEXT_TEMPLATE_FILENAME)
                 .unwrap_or(coordinator_body);
+        let coordinator_body = if ordered {
+            strip_legacy_self_maintenance(&coordinator_body)
+        } else {
+            coordinator_body
+        };
         if !coordinator_body.trim().is_empty() {
             content.push_str("\n\n---\n\n# Orchestrator Context\n\n");
             content.push_str(&coordinator_body);
         }
-        if crate::config::teams::verify_pty_input_coordinator_root(Path::new(cwd)).is_ok() {
+        pty = crate::config::teams::verify_pty_input_coordinator_root(Path::new(cwd)).is_ok();
+        temp = is_replica_agent_dir(cwd);
+        if pty && !ordered {
             content.push_str("\n\n");
             content.push_str(PTY_INPUT_COORDINATOR_CONTEXT);
         }
-        if is_replica_agent_dir(cwd) {
+        if temp && !ordered {
             content.push_str("\n\n");
             content.push_str(TEMP_ROOM_COORDINATOR_CONTEXT);
         }
+    }
+
+    if ordered {
+        let auto = if auto_self_clear && !crate::config::temp_rooms::is_temp_room_path(cwd) {
+            SELF_MAINTENANCE_AUTO_SECTION
+        } else {
+            ""
+        };
+        return Ok(Some(parts.join(
+            temp,
+            pty,
+            SELF_CLEAR_MANUAL_SECTION,
+            auto,
+            &content,
+        )));
     }
 
     // Single-source the self-maintenance directive. Strip any legacy block

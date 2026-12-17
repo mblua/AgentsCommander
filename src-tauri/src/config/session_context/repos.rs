@@ -1,26 +1,38 @@
 //! Writes the combined context file and holds path checks for repos,
 //! Agent Matrix folders and the .ac root. It does not render templates.
 
-use super::detect_git_branch;
 use super::{
     canonical_or_original, display_path, find_ac_root, is_replica_agent_dir,
     managed_template_local_override, resolve_replica_matrix_root, simple_hash,
     strip_yaml_frontmatter, ROLE_MD_FILENAME,
 };
+use super::{detect_git_branch, strip_legacy_self_maintenance, SessionParts};
 use crate::config::instance_artifacts::CONTEXT_CACHE_DIR_NAME;
 use crate::filesystem::{directories, documents};
 use std::ffi::OsStr;
 use std::path::Path;
 
+#[cfg(test)]
 pub(crate) fn write_combined_context_file(
     cwd: &str,
     resolved_paths: &[(String, std::path::PathBuf)],
     filename_prefix: &str,
 ) -> Result<String, String> {
+    write_captured_context(cwd, resolved_paths, filename_prefix, None, &[], None)
+}
+
+pub(crate) fn write_captured_context(
+    cwd: &str,
+    resolved_paths: &[(String, std::path::PathBuf)],
+    filename_prefix: &str,
+    mut parts: Option<&mut SessionParts>,
+    globals: &[usize],
+    role: Option<&Path>,
+) -> Result<String, String> {
     let mut combined = String::new();
     let mut first = true;
 
-    for (label, path) in resolved_paths {
+    for (index, entry @ (label, path)) in resolved_paths.iter().enumerate() {
         // The base read still runs and still surfaces its error even when
         // an override exists, so an unreadable, non-UTF-8 or directory-shaped base is
         // reported exactly as it is today.
@@ -32,6 +44,17 @@ pub(crate) fn write_combined_context_file(
         } else {
             &content
         };
+        if let Some(parts) = parts.as_deref_mut().filter(|_| !globals.contains(&index)) {
+            let is_role = role
+                .is_some_and(|path| resolved_paths_include_path(std::slice::from_ref(entry), path));
+            let dest = if is_role {
+                &mut parts.roles
+            } else {
+                &mut parts.extras
+            };
+            dest.push_str(&format!("\n\n---\n\n# Context: {label}\n\n"));
+            dest.push_str(&strip_legacy_self_maintenance(content));
+        }
         if first {
             combined.push_str(content);
             first = false;

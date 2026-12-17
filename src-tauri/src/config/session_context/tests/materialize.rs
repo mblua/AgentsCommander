@@ -788,3 +788,187 @@ fn manual_clear_is_once_for_replica_roles_with_auto_on_or_off() {
         }
     }
 }
+
+#[test]
+fn embedded_tokens_keep_authored_fragments_and_cache_expansions() {
+    for local in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let (ac, _, replica, matrix) = make_valid_replica(temp.path());
+        ordered_replica(&ac, &matrix);
+        let root = display_path(&replica);
+        let path = ac.join(if local {
+            "Context.AgentsCommander.local.md"
+        } else {
+            GLOBAL_CONTEXT_TEMPLATE_FILENAME
+        });
+        let text = concat!(
+            "# Test title\nCUSTOM_ONLY {{WRITE_RESTRICTIONS}}\n",
+            "Before {{SKILLS_SECTION}} after\n",
+            "prefix {{WRITE_RESTRICTIONS}}{{WRITE_RESTRICTIONS}} suffix\n",
+            "x{{SKILLS_SECTION}}y{{SKILLS_SECTION}}z\n",
+            "## Answering\nAnswer exception {{SKILLS_SECTION}} stays\n",
+            "## Self-Maintenance\nREMOVE_THIS\n"
+        );
+        std::fs::write(&path, text).unwrap();
+        std::fs::write(ac.join("Context.coordinator.local.md"), "COORD_EXCEPTION").unwrap();
+        for auto in [false, true] {
+            let out = managed_session(&root, true, auto, None);
+            let cache = configured_cache(&root);
+            assert_session_order(
+                &out,
+                &[
+                    "# Test title",
+                    "\n## GOLDEN RULE",
+                    "CUSTOM_ONLY \n",
+                    "Before  after\n",
+                    "prefix  suffix\n",
+                    "xyz\n",
+                    "project-skills and its descendants",
+                    "team-skills and its descendants",
+                    "MAY READ exactly that one file",
+                    "## CLI executable",
+                    "## Session credentials",
+                    "## Inter-Agent Messaging",
+                    "## Delegated Task Reporting",
+                    "## Temporary Rooms",
+                    "## Manual context clear",
+                    "Answer exception  stays",
+                    "ROLE_5991",
+                    "ROLE_END",
+                    "# Orchestrator Context",
+                    "COORD_EXCEPTION",
+                    "## Skills\n",
+                    "## Project Skills",
+                    "## Team Skills",
+                ],
+            );
+            assert_eq!(out.contains("## Self-Maintenance"), auto);
+            assert!(!out.contains("REMOVE_THIS"));
+            assert!(!out.contains("{{SKILLS_SECTION}}") && !out.contains("{{WRITE_RESTRICTIONS}}"));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+            assert_eq!(cache, expected_global_cache(text, &root, &matrix));
+            assert_eq!(cache.matches("## GOLDEN RULE").count(), 3);
+            assert_eq!(cache.matches("## Skills\n").count(), 4);
+            assert!(cache.contains("REMOVE_THIS"));
+        }
+    }
+}
+
+#[test]
+fn current_layout_preserves_cache_and_skips_live_platform_rendering() {
+    for container in [false, true] {
+        for crlf in [false, true] {
+            let temp = tempfile::tempdir().unwrap();
+            let (ac, _, replica, matrix) = make_valid_replica(temp.path());
+            ordered_replica(&ac, &matrix);
+            let root = display_path(&replica);
+            let matrix = Some(matrix.as_str());
+            let index = discover_skill_index(matrix);
+            let skills = render_skills_section(&index);
+            let mut current = current_legacy_rendered_default_context(&root, matrix, &skills);
+            if crlf {
+                current = current.replace('\n', "\r\n");
+            }
+            assert!(matches!(
+                classify_legacy_rendered_default_context(&current, &root, matrix, &skills),
+                LegacyRenderedDefaultContext::Current
+            ));
+            let base = ac.join(GLOBAL_CONTEXT_TEMPLATE_FILENAME);
+            std::fs::write(&base, &current).unwrap();
+            let platform = ac.join(host_platform_rules_filename());
+            if container && crlf {
+                std::fs::write(&platform, "DISTINCT_HOST").unwrap();
+            }
+            let before = std::fs::read(&platform).ok();
+            let versions = platform_versions(&ac);
+            let mounts = crate::pty::container_repos::RepoMountResolution::default();
+            let mounts = container.then_some(&mounts);
+            let policy = WorkspaceRestrictions::Enforced;
+            let mut parts = SessionParts::default();
+            let raw = resolve_captured_context(
+                &root,
+                matrix,
+                &skills,
+                &replica,
+                None,
+                mounts,
+                None,
+                policy,
+                Some(&mut parts),
+            )
+            .unwrap();
+            assert!(!parts.live_render);
+            assert_eq!(raw, current);
+            let expected = format!(
+                "{}{}{}",
+                current,
+                project_skills_for_session(&root, matrix, &index, policy),
+                team_skills_for_session(&root, matrix, policy)
+            );
+            for _ in 0..2 {
+                let out = managed_session(&root, false, false, mounts);
+                assert_eq!(configured_cache(&root), expected);
+                assert_eq!(std::fs::read_to_string(&base).unwrap(), current);
+                assert_eq!(std::fs::read(&platform).ok(), before);
+                assert_eq!(platform_versions(&ac), versions);
+                assert_session_order(
+                    &out,
+                    &[
+                        "# AgentsCommander Context",
+                        "## GOLDEN RULE",
+                        "project-skills and its descendants",
+                        "team-skills and its descendants",
+                        "You are running inside an AgentsCommander session",
+                        "## CLI executable",
+                        "\n## Inter-Agent Messaging",
+                        "## Delegated Task Reporting",
+                        "## Manual context clear",
+                        "ROLE_5991",
+                        "## Skills",
+                        "## Project Skills",
+                        "## Team Skills",
+                    ],
+                );
+                for excluded in ["DISTINCT_HOST", "# Agent Repos", "## Host Platform Rules"] {
+                    assert!(!out.contains(excluded));
+                }
+            }
+            std::fs::write(ac.join("Context.AgentsCommander.local.md"), "LOCAL_ONLY").unwrap();
+            let out = managed_session(&root, false, false, mounts);
+            assert!(out.contains("LOCAL_ONLY"));
+            assert!(!out.contains("You are running inside"));
+            assert_eq!(platform.exists(), !container || crlf);
+        }
+    }
+}
+
+#[test]
+fn raw_context_list_preserves_explicit_selection_before_repair() {
+    let temp = tempfile::tempdir().unwrap();
+    let (_, _, replica, _) = make_valid_replica(temp.path());
+    let root = display_path(&replica);
+    let extra = "AgentsCommanderContext.md";
+    std::fs::write(replica.join(extra), "SUPPLEMENT").unwrap();
+    for count in [0, 2] {
+        let mut entries = vec![extra];
+        entries.extend(std::iter::repeat_n(CONTEXT_TOKEN_GLOBAL, count));
+        let mut parts = SessionParts::default();
+        let path = super::super::builders::build_replica_context_from_config(
+            &root,
+            &replica,
+            serde_json::json!({"context":entries}),
+            None,
+            None,
+            None,
+            Some(&mut parts),
+        )
+        .unwrap()
+        .unwrap();
+        let cache = std::fs::read_to_string(path).unwrap();
+        let ordered = parts.join(false, false, "", "", "");
+        assert_eq!(cache.matches("## GOLDEN RULE").count(), count);
+        assert_eq!(ordered.matches("## GOLDEN RULE").count(), count.min(1));
+        assert_eq!(ordered.matches("SUPPLEMENT").count(), 1);
+        assert_eq!(ordered.contains("## Project Skills"), count != 0);
+    }
+}
