@@ -649,13 +649,7 @@ impl SessionParts {
         }
     }
 
-    fn partition(
-        template: &str,
-        values: &[(&str, &str)],
-        fine: impl Fn(&str) -> String,
-        root: &str,
-        local: bool,
-    ) -> Self {
+    fn from_slots(template: &str, values: &[(&str, &str)]) -> Self {
         let mut parts = Self::default();
         #[cfg(test)]
         {
@@ -675,19 +669,19 @@ impl SessionParts {
                 .map_or("", |v| v.1)
                 .into();
         }
-        let default = get_default_agent_template();
-        let (title, body) = default.split_once('\n').unwrap_or((default, ""));
-        let intro = body
-            .split("{{WRITE_RESTRICTIONS}}")
-            .next()
-            .unwrap_or("")
-            .trim();
-        let is_token = |line: &str| values.iter().any(|v| v.0 == line.trim());
+        parts
+    }
+
+    fn is_token(line: &str, values: &[(&str, &str)]) -> bool {
+        values.iter().any(|v| v.0 == line.trim())
+    }
+
+    fn clean_template(template: &str, values: &[(&str, &str)]) -> String {
         let mut clean = String::with_capacity(template.len());
         let mut span = template;
         let mut len = 0;
         for line in template.split_inclusive('\n') {
-            if is_token(line) {
+            if Self::is_token(line, values) {
                 clean.push_str(&super::strip_legacy_self_maintenance(&span[..len]));
                 clean.push_str(line);
                 span = &span[len + line.len()..];
@@ -697,6 +691,54 @@ impl SessionParts {
             }
         }
         clean.push_str(&super::strip_legacy_self_maintenance(span));
+        clean
+    }
+
+    fn update_fence(fence: &mut Option<(char, usize)>, trimmed: &str) {
+        let marker = trimmed.chars().next().filter(|c| matches!(c, '~' | '`'));
+        if let Some(c) = marker {
+            let width = trimmed.chars().take_while(|v| *v == c).count();
+            if width >= 3 {
+                match *fence {
+                    None => *fence = Some((c, width)),
+                    Some((ch, n)) if c == ch && width >= n && width == trimmed.len() => {
+                        *fence = None;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn warn_duplicate(root: &str, local: bool) {
+        let base = Path::new(GLOBAL_CONTEXT_TEMPLATE_FILENAME);
+        let name = if local {
+            crate::config::local_overlay::markdown_override_path(base).map_or_else(
+                || format!("{} (local)", base.display()),
+                |path| path.display().to_string(),
+            )
+        } else {
+            base.display().to_string()
+        };
+        log::warn!("Ambiguous section in {root}/{name}");
+    }
+
+    fn partition(
+        template: &str,
+        values: &[(&str, &str)],
+        fine: impl Fn(&str) -> String,
+        root: &str,
+        local: bool,
+    ) -> Self {
+        let mut parts = Self::from_slots(template, values);
+        let default = get_default_agent_template();
+        let (title, body) = default.split_once('\n').unwrap_or((default, ""));
+        let intro = body
+            .split("{{WRITE_RESTRICTIONS}}")
+            .next()
+            .unwrap_or("")
+            .trim();
+        let clean = Self::clean_template(template, values);
         let mut source = clean.as_str();
         let mut section = "";
         let mut fence = None;
@@ -706,7 +748,7 @@ impl SessionParts {
             let line = source.split_inclusive('\n').next().unwrap_or(source);
             source = &source[line.len()..];
             let trimmed = line.trim();
-            let standalone = is_token(line);
+            let standalone = Self::is_token(line, values);
             let top_level = line.len() - line.trim_start_matches(' ').len() <= 3
                 && !line.trim_start_matches(' ').starts_with('\t');
             let mut literal = line.to_owned();
@@ -723,18 +765,8 @@ impl SessionParts {
                 continue;
             }
             leading &= trimmed.is_empty();
-            let marker = trimmed.chars().next().filter(|c| matches!(c, '~' | '`'));
-            if let Some(c) = marker.filter(|_| top_level) {
-                let width = trimmed.chars().take_while(|v| *v == c).count();
-                if width >= 3 {
-                    match fence {
-                        None => fence = Some((c, width)),
-                        Some((ch, n)) if c == ch && width >= n && width == trimmed.len() => {
-                            fence = None
-                        }
-                        _ => {}
-                    }
-                }
+            if top_level {
+                Self::update_fence(&mut fence, trimmed);
             }
             if top_level && fence.is_none() {
                 let discovery =
@@ -750,17 +782,7 @@ impl SessionParts {
                     }
                     if !section.is_empty() {
                         if seen.contains(&section) {
-                            let base = Path::new(GLOBAL_CONTEXT_TEMPLATE_FILENAME);
-                            let name = if local {
-                                crate::config::local_overlay::markdown_override_path(base)
-                                    .map_or_else(
-                                        || format!("{} (local)", base.display()),
-                                        |path| path.display().to_string(),
-                                    )
-                            } else {
-                                base.display().to_string()
-                            };
-                            log::warn!("Ambiguous section in {root}/{name}");
+                            Self::warn_duplicate(root, local);
                         }
                         seen.push(section);
                     }
