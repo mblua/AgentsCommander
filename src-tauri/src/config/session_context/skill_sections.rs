@@ -3,10 +3,11 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::{
-    collect_skill_index, display_path, is_canonical_agent_matrix_dir, root_context_candidate,
-    sanitize_skill_metadata_for_context, truncate_chars, SkillIndex, SkillMetadata,
-    WorkspaceRestrictions, GENERATED_SKILLS_SECTION_INTRO, GENERATED_SKILLS_SECTION_REPLICA_LINE,
+use super::default_context::WorkspaceRestrictions;
+use super::repos::{display_path, is_canonical_agent_matrix_dir, root_context_candidate};
+use super::skill_index::{
+    collect_skill_index, sanitize_skill_metadata_for_context, truncate_chars, SkillIndex,
+    SkillMetadata, GENERATED_SKILLS_SECTION_INTRO, GENERATED_SKILLS_SECTION_REPLICA_LINE,
     SKILL_INDEX_TOTAL_MAX_BYTES, SKILL_TRIGGER_TEXT_MAX_CHARS,
 };
 use std::path::{Path, PathBuf};

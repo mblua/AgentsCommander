@@ -1,11 +1,12 @@
 //! Dynamic values placed into the default context (paths, guidance text).
 //! It computes strings only; it does not write files.
 
-use super::{
-    display_path, render_project_shared_entry, render_room_shared_entry, render_room_task_rules,
-    replica_shared_roots, DefaultContextDynamicValues, DIRECT_MATRIX_GIT_SCOPE,
-    ROOT_AUTHORITY_SECTION, ROOT_GIT_SCOPE, ROOT_PROJECT_SCOPE_ENTRY, WORKGROUP_GIT_SCOPE,
+use super::default_context::{
+    render_project_shared_entry, render_room_shared_entry, render_room_task_rules,
+    DefaultContextDynamicValues, DIRECT_MATRIX_GIT_SCOPE, ROOT_AUTHORITY_SECTION, ROOT_GIT_SCOPE,
+    ROOT_PROJECT_SCOPE_ENTRY,
 };
+use super::repos::{display_path, replica_shared_roots};
 #[cfg(test)]
 use super::{
     render_default_agent_context, render_root_runtime_prologue_inner, WorkspaceRestrictions,
@@ -431,3 +432,8 @@ pub(crate) fn default_context_as_root(
         true,
     )
 }
+
+pub(crate) const WORKGROUP_GIT_SCOPE: &str =
+    "`room-*/` and `wg-*/` are gitignored; origin Agent Matrices are \
+    not and can be tracked. Git discovery above replica and Matrix roots is blocked. \
+    State-changing Git belongs in `repo-*`; read-only Git is allowed within scope.";
