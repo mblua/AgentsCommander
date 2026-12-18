@@ -14,6 +14,7 @@ mod naming;
 mod overlay;
 mod owner;
 mod project_path;
+pub(crate) mod project_skill_seeding;
 mod save;
 mod source;
 mod temp_room_agent;
@@ -141,10 +142,10 @@ pub(crate) use field::{
 };
 pub use field::{
     resolve_auto_self_clear, ConfigSeedConfig, MainSidebarSide, MainWindowDisplayState,
-    ProjectSkillSeeding, QuotaSourceConfig, QuotaSourceEntry, ResourceWatchdogAction,
-    TelegramNetworkPollErrorLogging, TelegramPollFailureLogLevel, TelegramPollRecoveryLogLevel,
-    WatcherConfig, WatcherDedupe, WatcherEntry, WatcherMode, WindowGeometry,
-    DEFAULT_TYPING_HOLD_SECONDS, TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
+    QuotaSourceConfig, QuotaSourceEntry, ResourceWatchdogAction, TelegramNetworkPollErrorLogging,
+    TelegramPollFailureLogLevel, TelegramPollRecoveryLogLevel, WatcherConfig, WatcherDedupe,
+    WatcherEntry, WatcherMode, WindowGeometry, DEFAULT_TYPING_HOLD_SECONDS,
+    TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
 };
 #[cfg(test)]
 pub(crate) use instance::settings_fixture_path;
@@ -239,6 +240,7 @@ pub(crate) use project_path::{
 pub(crate) use project_path::{
     reconcile_project_state_to_path, OVERLAY_MIGRATION_DESTINATION_KEYS,
 };
+pub use project_skill_seeding::ProjectSkillSeeding;
 use save::replace_settings_file_atomic;
 #[cfg(all(test, windows))]
 use save::replace_settings_file_atomic_with_retry;

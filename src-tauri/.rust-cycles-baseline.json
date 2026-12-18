@@ -31,10 +31,41 @@
       ]
     },
     {
-      "id": "51c5ac224a8738f8",
+      "id": "5d45f7cf5c8be6a7",
       "members": [
         "agentscommander_lib::commands::role_templates",
         "agentscommander_lib::config::agency_cache",
+        "agentscommander_lib::config::role_templates",
+        "agentscommander_lib::config::seeded_context_templates",
+        "agentscommander_lib::config::seeded_context_templates::overwrite",
+        "agentscommander_lib::config::seeded_context_templates::retire",
+        "agentscommander_lib::config::seeded_context_templates::specs",
+        "agentscommander_lib::config::seeded_context_templates::state",
+        "agentscommander_lib::config::seeded_context_templates::sync",
+        "agentscommander_lib::config::session_context",
+        "agentscommander_lib::config::session_context::agent_template",
+        "agentscommander_lib::config::session_context::builders",
+        "agentscommander_lib::config::session_context::default_context",
+        "agentscommander_lib::config::session_context::default_context_values",
+        "agentscommander_lib::config::session_context::legacy_detection",
+        "agentscommander_lib::config::session_context::materialize",
+        "agentscommander_lib::config::session_context::repos",
+        "agentscommander_lib::config::session_context::skill_index",
+        "agentscommander_lib::config::session_context::skill_sections",
+        "agentscommander_lib::config::session_context::templates"
+      ]
+    },
+    {
+      "id": "3e3c1a418c8baa73",
+      "members": [
+        "agentscommander_lib::commands::wg_delete_diagnostic",
+        "agentscommander_lib::commands::wg_delete_diagnostic::cwd",
+        "agentscommander_lib::commands::wg_delete_diagnostic::restart_manager"
+      ]
+    },
+    {
+      "id": "b0e7f5edb6ecf032",
+      "members": [
         "agentscommander_lib::config::agent_command",
         "agentscommander_lib::config::agent_command::instructions",
         "agentscommander_lib::config::agent_command::matching",
@@ -61,29 +92,6 @@
         "agentscommander_lib::config::config_seed",
         "agentscommander_lib::config::config_seed::copy",
         "agentscommander_lib::config::config_seed::perform",
-        "agentscommander_lib::config::placeholders",
-        "agentscommander_lib::config::role_templates",
-        "agentscommander_lib::config::root_agent",
-        "agentscommander_lib::config::root_agent::file_io",
-        "agentscommander_lib::config::root_agent::provisioning",
-        "agentscommander_lib::config::root_agent::skill_files",
-        "agentscommander_lib::config::seeded_context_templates",
-        "agentscommander_lib::config::seeded_context_templates::overwrite",
-        "agentscommander_lib::config::seeded_context_templates::retire",
-        "agentscommander_lib::config::seeded_context_templates::specs",
-        "agentscommander_lib::config::seeded_context_templates::state",
-        "agentscommander_lib::config::seeded_context_templates::sync",
-        "agentscommander_lib::config::session_context",
-        "agentscommander_lib::config::session_context::agent_template",
-        "agentscommander_lib::config::session_context::builders",
-        "agentscommander_lib::config::session_context::default_context",
-        "agentscommander_lib::config::session_context::default_context_values",
-        "agentscommander_lib::config::session_context::legacy_detection",
-        "agentscommander_lib::config::session_context::materialize",
-        "agentscommander_lib::config::session_context::repos",
-        "agentscommander_lib::config::session_context::skill_index",
-        "agentscommander_lib::config::session_context::skill_sections",
-        "agentscommander_lib::config::session_context::templates",
         "agentscommander_lib::config::settings",
         "agentscommander_lib::config::settings::agent",
         "agentscommander_lib::config::settings::agent::blocking_menu",
@@ -123,21 +131,16 @@
         "agentscommander_lib::config::settings::source::prepare",
         "agentscommander_lib::config::settings::source::publication",
         "agentscommander_lib::config::settings::source::read",
-        "agentscommander_lib::config::teams",
-        "agentscommander_lib::config::teams::discovery",
-        "agentscommander_lib::config::teams::membership",
-        "agentscommander_lib::config::teams::replica",
-        "agentscommander_lib::config::teams::routes",
-        "agentscommander_lib::logging",
-        "agentscommander_lib::phone::messaging"
+        "agentscommander_lib::logging"
       ]
     },
     {
-      "id": "3e3c1a418c8baa73",
+      "id": "29a8d12ed8780453",
       "members": [
-        "agentscommander_lib::commands::wg_delete_diagnostic",
-        "agentscommander_lib::commands::wg_delete_diagnostic::cwd",
-        "agentscommander_lib::commands::wg_delete_diagnostic::restart_manager"
+        "agentscommander_lib::config::root_agent",
+        "agentscommander_lib::config::root_agent::file_io",
+        "agentscommander_lib::config::root_agent::provisioning",
+        "agentscommander_lib::config::root_agent::skill_files"
       ]
     },
     {
@@ -168,6 +171,16 @@
         "agentscommander_lib::config::sessions_persistence::replacement",
         "agentscommander_lib::config::sessions_persistence::retained_prompt",
         "agentscommander_lib::config::sessions_persistence::write"
+      ]
+    },
+    {
+      "id": "705448b05c842e74",
+      "members": [
+        "agentscommander_lib::config::teams",
+        "agentscommander_lib::config::teams::discovery",
+        "agentscommander_lib::config::teams::membership",
+        "agentscommander_lib::config::teams::replica",
+        "agentscommander_lib::config::teams::routes"
       ]
     },
     {

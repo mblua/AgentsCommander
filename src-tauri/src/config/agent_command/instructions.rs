@@ -5,7 +5,7 @@
 //! Writing the instructions file lives in `crate::config::session_context`.
 
 use super::normalize_legacy_agent_command;
-use crate::config::session_context::ManagedContextTarget;
+use crate::config::instructions_filename::ManagedContextTarget;
 use crate::config::settings::{AgentConfig, AppSettings};
 use crate::session::profile::CodingAgentKind;
 
