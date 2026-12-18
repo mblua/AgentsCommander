@@ -1,4 +1,6 @@
-import { Component, createSignal, createEffect, onCleanup, Show, onMount } from "solid-js";
+import {
+  Component, createSignal, createEffect, createUniqueId, onCleanup, Show, onMount,
+} from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
 import { projectStore } from "../stores/project";
 import { sessionsStore } from "../stores/sessions";
@@ -21,6 +23,9 @@ import { centralViewStore } from "../../main/stores/centralView";
 import ThemeButton from "./ThemeButton";
 import SettingsModal from "./SettingsModal";
 import QuestionBoardButton from "./QuestionBoardButton";
+import "../styles/context-history.css";
+
+const VIEWS_LABEL = "Context history and Resource Monitor";
 
 const SELECTED_WORKGROUP_VISIBILITY_LABEL = "Always keep selected room visible";
 
@@ -231,6 +236,109 @@ const ActionBar: Component = () => {
     centralViewStore.toggleResourceMonitor();
   };
 
+  const monitorClass = (active: boolean) =>
+    `toolbar-gear-btn resource-monitor-btn state-${resourceBadgeState()} ${activeClass(active)}`;
+  const pickerEnabled = () => !isBrowser && settingsStore.current?.contextHistoryEnabled === true;
+  const viewActive = () => centralViewStore.isContextHistory || centralViewStore.isResourceMonitor;
+  const [viewsOpen, setViewsOpen] = createSignal(false);
+  const menuId = createUniqueId();
+  const descriptionId = createUniqueId();
+  let wrapper: HTMLDivElement | undefined;
+  let trigger: HTMLButtonElement | undefined;
+  let directMonitor: HTMLButtonElement | undefined;
+  let settings: HTMLButtonElement | undefined;
+  let contextItem: HTMLButtonElement | undefined;
+  let monitorItem: HTMLButtonElement | undefined;
+
+  const closeViews = () => {
+    setViewsOpen(false);
+    trigger?.focus();
+  };
+
+  // A separate WebView receives no document click. Wait for the main window to regain focus.
+  const [pendingReturn, setPendingReturn] = createSignal<HTMLButtonElement>();
+  createEffect(() => {
+    const target = pendingReturn();
+    if (!target) return;
+    const onReturn = () => {
+      setPendingReturn(undefined);
+      if (target !== trigger || !target.isConnected || viewsOpen()) return;
+      if (!sidebarCompact() && pickerEnabled() && document.activeElement === document.body) {
+        target.focus();
+      }
+    };
+    window.addEventListener("focus", onReturn);
+    onCleanup(() => window.removeEventListener("focus", onReturn));
+  });
+
+  createEffect(() => {
+    if (!sidebarCompact() && pickerEnabled()) return;
+    setPendingReturn(undefined);
+    if (!viewsOpen()) return;
+    setViewsOpen(false);
+    queueMicrotask(() => {
+      if (disposed || viewsOpen()) return;
+      const target = sidebarCompact() ? settings : directMonitor;
+      if (target?.isConnected) target.focus();
+    });
+  });
+
+  const onViewKey = (event: KeyboardEvent) => {
+    if (event.target !== contextItem && event.target !== monitorItem) return;
+    switch (event.key) {
+      case "Escape":
+        event.preventDefault();
+        event.stopPropagation();
+        closeViews();
+        return;
+      case "Tab":
+        closeViews();
+        return;
+      case "ArrowDown":
+      case "ArrowUp":
+        event.preventDefault();
+        (event.target === contextItem ? monitorItem : contextItem)?.focus();
+        return;
+      case "Home":
+      case "End":
+        event.preventDefault();
+        (event.key === "Home" ? contextItem : monitorItem)?.focus();
+    }
+  };
+
+  createEffect(() => {
+    if (!viewsOpen()) return;
+    contextItem?.focus();
+    // Disabled buttons can transfer focus on press without ever emitting click.
+    const onOutside = (event: MouseEvent) => {
+      if (!viewsOpen() || wrapper?.contains(event.target as Node)) return;
+      if (event.type === "pointerup") {
+        if (event.button !== 0 || !(event as PointerEvent).isPrimary) return;
+      }
+      closeViews();
+    };
+    const onBlur = () => {
+      setViewsOpen(false);
+      setPendingReturn(trigger);
+    };
+    document.addEventListener("keydown", onViewKey, true);
+    document.addEventListener("pointerup", onOutside, true);
+    document.addEventListener("click", onOutside, true);
+    window.addEventListener("blur", onBlur);
+    onCleanup(() => {
+      document.removeEventListener("keydown", onViewKey, true);
+      document.removeEventListener("pointerup", onOutside, true);
+      document.removeEventListener("click", onOutside, true);
+      window.removeEventListener("blur", onBlur);
+    });
+  });
+
+  const toggleViews = () => {
+    setPendingReturn(undefined);
+    if (viewsOpen()) closeViews();
+    else setViewsOpen(true);
+  };
+
   const homeLabel = () => (homeStore.visible ? "Hide Home" : "Show Home");
   const browserLabel = () => (centralViewStore.isBrowser ? "Hide web browser" : "Show web browser");
   const soundsLabel = () => soundButtonLabel(soundState());
@@ -333,22 +441,6 @@ const ActionBar: Component = () => {
               WWW
             </button>
           </Show>
-            {/* Context history in the central pane; desktop app only. */}
-            {/* Only while recording is on; hiding never closes an open pane. */}
-            <Show when={settingsStore.current?.contextHistoryEnabled === true}>
-              <button
-                class={`toolbar-gear-btn ${activeClass(centralViewStore.isContextHistory)}`}
-                onClick={() => centralViewStore.toggleContextHistory()}
-                title="Context history"
-                aria-label="Context history"
-                aria-pressed={centralViewStore.isContextHistory}
-                data-ac-testid="actionBar.contextHistory"
-                data-ac-role="button"
-                data-ac-state={centralViewStore.isContextHistory ? "visible" : "hidden"}
-              >
-                CTX
-              </button>
-            </Show>
           </Show>
           <button
             class={`toolbar-gear-btn coord-sort-activity-btn ${activeClass(sessionsStore.coordSortByActivity)}`}
@@ -402,18 +494,89 @@ const ActionBar: Component = () => {
           >
             &#x1F4CC;
           </button>
-          <button
-            class={`toolbar-gear-btn resource-monitor-btn state-${resourceBadgeState()} ${activeClass(centralViewStore.isResourceMonitor)}`}
-            onClick={handleToggleResourceMonitor}
-            title={resourceBadgeTitle()}
-            aria-label={resourceBadgeTitle()}
-            aria-pressed={centralViewStore.isResourceMonitor}
-            data-ac-testid="actionBar.resourceMonitor"
-            data-ac-role="button"
-            data-ac-state={resourceBadgeState()}
-          >
-            <span class="resource-monitor-glyph" aria-hidden="true">&#x25A6;</span>
-          </button>
+          <Show when={pickerEnabled()} fallback={
+            <button
+              ref={directMonitor}
+              class={monitorClass(centralViewStore.isResourceMonitor)}
+              onClick={handleToggleResourceMonitor}
+              title={resourceBadgeTitle()}
+              aria-label={resourceBadgeTitle()}
+              aria-pressed={centralViewStore.isResourceMonitor}
+              data-ac-testid="actionBar.resourceMonitor"
+              data-ac-role="button"
+              data-ac-state={resourceBadgeState()}
+            >
+              <span class="resource-monitor-glyph" aria-hidden="true">&#x25A6;</span>
+            </button>
+          }>
+            <div class="ctx-view-picker" ref={wrapper}>
+              <button
+                ref={trigger}
+                type="button"
+                class={monitorClass(viewActive())}
+                onClick={toggleViews}
+                title={`${VIEWS_LABEL}\n${resourceBadgeTitle()}`}
+                aria-label={VIEWS_LABEL}
+                aria-describedby={descriptionId}
+                aria-haspopup="menu"
+                aria-expanded={viewsOpen()}
+                aria-controls={viewsOpen() ? menuId : undefined}
+                data-ac-testid="actionBar.resourceMonitor"
+                data-ac-role="button"
+                data-ac-state={resourceBadgeState()}
+              >
+                <span class="resource-monitor-glyph" aria-hidden="true">&#x25A6;</span>
+                <svg aria-hidden="true" width="6" height="4" viewBox="0 0 6 4" fill="none">
+                  <path d="M.5.5 3 3l2.5-2.5" stroke="currentColor" />
+                </svg>
+              </button>
+              <span id={descriptionId} hidden>{resourceBadgeTitle()}</span>
+              <Show when={viewsOpen()}>
+                <div
+                  id={menuId}
+                  class="action-bar-menu"
+                  role="menu"
+                  aria-label={VIEWS_LABEL}
+                  data-ac-testid="actionBar.views"
+                  data-ac-role="menu"
+                >
+                  <button
+                    ref={contextItem}
+                    type="button"
+                    class="action-bar-menu-item"
+                    role="menuitemcheckbox"
+                    tabIndex={-1}
+                    aria-checked={centralViewStore.isContextHistory}
+                    onClick={() => { centralViewStore.toggleContextHistory(); closeViews(); }}
+                    data-ac-testid="actionBar.contextHistory"
+                    data-ac-role="menuitem"
+                    data-ac-state={centralViewStore.isContextHistory ? "visible" : "hidden"}
+                  >
+                    Context history
+                    <Show when={centralViewStore.isContextHistory}>
+                      <span aria-hidden="true">✓ Showing</span>
+                    </Show>
+                  </button>
+                  <button
+                    ref={monitorItem}
+                    type="button"
+                    class="action-bar-menu-item"
+                    role="menuitemcheckbox"
+                    tabIndex={-1}
+                    aria-checked={centralViewStore.isResourceMonitor}
+                    onClick={() => { handleToggleResourceMonitor(); closeViews(); }}
+                    data-ac-testid="actionBar.views.resourceMonitor"
+                    data-ac-role="menuitem"
+                  >
+                    Resource Monitor
+                    <Show when={centralViewStore.isResourceMonitor}>
+                      <span aria-hidden="true">✓ Showing</span>
+                    </Show>
+                  </button>
+                </div>
+              </Show>
+            </div>
+          </Show>
           </Show>
           <Show when={isBrowser}>
             <ThemeButton class="toolbar-gear-btn" onError={(msg) => showToast(msg, "error")} />
@@ -421,6 +584,7 @@ const ActionBar: Component = () => {
           <button
             class="toolbar-gear-btn"
             onClick={() => { setPendingSection(undefined); setShowSettings(true); }}
+            ref={settings}
             title="Settings"
             data-ac-testid="actionBar.settings"
             data-ac-role="button"

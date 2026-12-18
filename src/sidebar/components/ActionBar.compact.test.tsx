@@ -46,7 +46,6 @@ function setup(overrides: Partial<AppSettings> = {}): FakeTransport {
   const fake = new FakeTransport();
   fake.resolve(
     "get_settings",
-    // CTX is default-off; keep the original toolbar composition here.
     baseSettings({ contextHistoryEnabled: true, ...overrides }),
   );
   fake.resolve("get_resource_snapshot", null);
@@ -104,11 +103,14 @@ describe("ActionBar compact composition", () => {
     const fake = setup({ specBoardEnabled: true });
     const rendered = renderWithFakeTransport(() => <ActionBar />, fake);
     const ids = () => gearButtons(rendered.root).map((button) => button.dataset.acTestid);
+    const trigger = () => rendered.root.querySelector<HTMLButtonElement>(
+      '[data-ac-testid="actionBar.resourceMonitor"]',
+    )!;
+    const menu = () => rendered.root.querySelector('[data-ac-testid="actionBar.views"]');
     const expanded = [
       "actionBar.specBoard",
       "actionBar.home",
       "sidebar.questionBoard",
-      "actionBar.contextHistory",
       "actionBar.sortCoordinators",
       "actionBar.sounds",
       "actionBar.categories",
@@ -126,14 +128,20 @@ describe("ActionBar compact composition", () => {
       await waitFor(() => expect(board()?.textContent).toBe("1"));
       expect(rendered.root.textContent).not.toContain("Questions");
       registerCompactHostForTests();
+      trigger().click();
+      expect(menu()).not.toBeNull();
       setSidebarCompactMode(true);
       await waitFor(() => expect(ids()).toEqual(["actionBar.settings"]));
+      expect(menu()).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(gearButtons(rendered.root)[0]));
       expect(buttons()).toHaveLength(0);
       expect(rendered.root.textContent).not.toContain("Questions");
       expect(rendered.root.querySelector(".action-bar-expanded")).toBeNull();
       fake.resolve("question_board_status", { openCount: 2, hasBlocking: true, rooms: [] });
       setSidebarCompactMode(false);
       await waitFor(() => expect(ids()).toEqual(expanded));
+      expect(trigger().getAttribute("aria-expanded")).toBe("false");
+      expect(menu()).toBeNull();
       await waitFor(() => expect(board()?.textContent).toBe("2"));
       expect(buttons()).toHaveLength(1);
       expect(rendered.root.textContent).not.toContain("Questions");
