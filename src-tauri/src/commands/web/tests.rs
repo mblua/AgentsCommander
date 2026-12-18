@@ -98,6 +98,16 @@ impl QuestionBoardOperations for TestOperations {
         Box::pin(async { Err("not used".to_string()) })
     }
 
+    fn question_board_set_room_hidden(&self, key: String, hidden: bool) -> QuestionBoardResult<'_> {
+        Box::pin(async move {
+            if key == "valid" && hidden {
+                Ok(json!({"ok":true}))
+            } else {
+                Err("invalid room".into())
+            }
+        })
+    }
+
     fn question_board_status(&self) -> QuestionBoardResult<'_> {
         Box::pin(async { Err("not used".to_string()) })
     }
@@ -441,6 +451,17 @@ async fn question_board_commands_reach_their_dispatch() {
     let (state, _, _, _) = fixture(None, None);
     let status = dispatch(&state, 1, "question_board_status", &json!({})).await;
     assert_eq!(status, json!({"id": 1, "error": "not used"}));
+    let cmd = "question_board_set_room_hidden";
+    let args = json!({"roomKey":"valid","hidden":true});
+    assert_eq!(
+        dispatch(&state, 2, cmd, &args).await,
+        json!({"id":2,"result":{"ok":true}})
+    );
+    let args = json!({"roomKey":"bad","hidden":false});
+    assert_eq!(
+        dispatch(&state, 3, cmd, &args).await,
+        json!({"id":3,"error":"invalid room"})
+    );
 }
 
 #[tokio::test]

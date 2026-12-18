@@ -165,23 +165,40 @@ pub(crate) fn board_questions(
     color: impl Fn(&std::path::Path) -> Option<String>,
     read: impl Fn(&std::path::Path) -> Option<String>,
 ) -> Vec<QuestionView> {
-    use crate::question_board::store::path_key;
+    use crate::question_board::store::{board_room_key, path_key};
     let roots = rows.iter().map(|(_, root)| root.as_str());
     let hidden = crate::question_board::store::ArchivedProjects::new(&archived, &aliases, roots);
     let mut snapshot = crate::commands::ac_discovery::BoardSnapshot::new(projects, vec![]);
     rows.into_iter()
         .filter(|(_, root)| !hidden.excludes(root))
         .map(|(mut row, root)| {
+            row.room_key = row
+                .room
+                .as_deref()
+                .and_then(|room| board_room_key(&root, room));
             if let Some(data) = snapshot.metadata(root.as_ref(), row.room.as_deref(), &color, &read)
             {
                 row.project_key = path_key(data.project);
-                row.room_key = data.room.and_then(path_key);
+                if let Some(key) = &row.room_key {
+                    debug_assert_eq!(data.room.and_then(path_key).as_ref(), Some(key));
+                }
                 row.project_color = data.color;
                 row.task_title = data.title;
             }
             row
         })
         .collect()
+}
+
+pub(crate) fn board_list_json(
+    questions: Vec<QuestionView>,
+    mut hidden: std::collections::HashSet<String>,
+) -> Value {
+    let keys: Vec<_> = questions
+        .iter()
+        .filter_map(|q| hidden.take(q.room_key.as_ref()?))
+        .collect();
+    json!({ "questions": questions, "hiddenRoomKeys": keys })
 }
 
 impl QuestionBoardOperations for tauri::AppHandle {
@@ -196,8 +213,9 @@ impl QuestionBoardOperations for tauri::AppHandle {
                 )
             };
             let (list, _count) = question_board_call(self, move |store| {
-                Ok(board_questions(
-                    store.list_with_roots()?,
+                let (rows, hidden) = store.board_snapshot()?;
+                let questions = board_questions(
+                    rows,
                     projects,
                     archived,
                     aliases,
@@ -207,10 +225,11 @@ impl QuestionBoardOperations for tauri::AppHandle {
                             .flatten()
                     },
                     crate::commands::ac_discovery::read_board_task,
-                ))
+                );
+                Ok(board_list_json(questions, hidden))
             })
             .await?;
-            Ok(json!({ "questions": list }))
+            Ok(list)
         })
     }
 
@@ -258,6 +277,18 @@ impl QuestionBoardOperations for tauri::AppHandle {
     fn question_board_reopen(&self, id: i64) -> QuestionBoardResult<'_> {
         Box::pin(async move {
             let ((), count) = question_board_call(self, move |store| store.reopen(id)).await?;
+            self.question_board_changed(count);
+            Ok(json!({ "ok": true }))
+        })
+    }
+
+    fn question_board_set_room_hidden(&self, key: String, hidden: bool) -> QuestionBoardResult<'_> {
+        Box::pin(async move {
+            let store = QuestionHost::question_store(self)?;
+            let count = tokio::task::spawn_blocking(move || store.set_room_hidden(&key, hidden))
+                .await
+                .map_err(|e| format!("question board task failed: {e}"))?
+                .map_err(|e| e.to_string())?;
             self.question_board_changed(count);
             Ok(json!({ "ok": true }))
         })

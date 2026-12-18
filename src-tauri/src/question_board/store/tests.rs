@@ -525,6 +525,9 @@ fn status_matches_room_case_only_on_windows() {
             }]
         })
     );
+    let key = room_key("c:/foo/.ac/room-1-team/__agent_bob", "room-1-team").unwrap();
+    store.set_room_hidden(&key, true).unwrap();
+    assert!(store.status(&[], &[]).unwrap().rooms[0].hidden);
     let (_dir, store) = fixture();
     post_at(
         &store,
@@ -713,6 +716,8 @@ fn board_archive_status_skips_blocking_and_preserves_history() {
     let before = status_json(&store);
     assert_eq!(before["openCount"], 2);
     assert_eq!(before["hasBlocking"], true);
+    let key = room_key(a, "room-1").unwrap();
+    store.set_room_hidden(&key, true).unwrap();
     let paths = ["/a/foo".into(), "/b/foo".into()];
     let status = store.status(&paths[..1], &[]).unwrap();
     assert_eq!(status.open_count, 1);
@@ -725,6 +730,7 @@ fn board_archive_status_skips_blocking_and_preserves_history() {
     assert!(!empty.has_blocking && empty.rooms.is_empty());
     assert_eq!(store.list().unwrap().len(), 4);
     assert_eq!(store.open_count().unwrap(), 3);
+    store.set_room_hidden(&key, false).unwrap();
     assert_eq!(status_json(&store), before);
 }
 
@@ -848,34 +854,11 @@ fn board_archive_parent_components_use_disk_without_lexical_collapse() {
 const ROOM_ROOT: &str = "/p/.ac/room-1/__agent_a";
 
 fn room_post(store: &QuestionStore, root: &str) -> i64 {
-    let owner = Owner {
-        root: root.into(),
-        fqn: "p:room-1/a".into(),
-    };
-    store
-        .post(&owner, &new_question(false), now())
-        .expect("post")
-}
-
-fn hide(store: &QuestionStore, key: &str) {
-    store
-        .write(|tx| {
-            tx.execute("INSERT INTO hidden_question_rooms VALUES (?1)", [key])?;
-            Ok(())
-        })
-        .expect("hide");
+    post_at(store, "p:room-1/a", root, true)
 }
 
 fn hidden(store: &QuestionStore, key: &str) -> bool {
-    store
-        .write(|tx| {
-            Ok(tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM hidden_question_rooms WHERE room_key=?1)",
-                [key],
-                |row| row.get(0),
-            )?)
-        })
-        .expect("read membership")
+    store.board_snapshot().unwrap().1.contains(key)
 }
 
 #[test]
@@ -885,13 +868,25 @@ fn hidden_room_expires_only_on_last_close_in_either_order() {
         let path = dir.path().join("q.sqlite3");
         let key = board_room_key(ROOM_ROOT, "room-1").expect("key");
         let first = room_post(&store, ROOM_ROOT);
-        hide(&store, &key);
-        hide(&store, "stale");
+        for flag in [true, true, false, false, true] {
+            assert_eq!(store.set_room_hidden(&key, flag).unwrap(), 1);
+            assert_eq!(hidden(&store, &key), flag);
+        }
+        store
+            .write(|tx| {
+                tx.execute("INSERT INTO hidden_question_rooms VALUES ('stale')", [])?;
+                Ok(())
+            })
+            .unwrap();
         drop(store);
         let store = QuestionStore::open(path.clone()).expect("restart");
         assert!(hidden(&store, &key));
         assert!(!hidden(&store, "stale"));
         let second = room_post(&store, "/p/.ac/room-1/__agent_b");
+        let status = store.status(&[], &[]).unwrap();
+        assert_eq!((status.open_count, status.has_blocking), (0, false));
+        let group = &status.rooms[0];
+        assert!(group.hidden && !group.blocking && group.count == 2);
         room_post(&store, "/other/.ac/room-1/__agent_a");
         store
             .user_answer(second, &picks(&["yes"]), "", now())
@@ -904,6 +899,8 @@ fn hidden_room_expires_only_on_last_close_in_either_order() {
                 .expect("agent first");
         }
         assert!(hidden(&store, &key));
+        let status = store.status(&[], &[]).unwrap();
+        assert!(status.has_blocking && status.open_count == 1 && status.rooms.len() == 1);
         if agent_last {
             store
                 .agent_close(second, "p:room-1/a", now())
@@ -958,10 +955,20 @@ fn invalid_owners_cannot_keep_a_room_hidden() {
         assert_eq!(key, room_key(root, "wg-old"));
     }
     assert!(store.write(open_room_keys).expect("keys").is_empty());
+    let raw = room_key("/p/other/room-1/__agent_a", "room-1").unwrap();
+    let before = status_json(&store);
+    assert_eq!(before["hasBlocking"], true);
+    for flag in [true, false] {
+        let result = store.set_room_hidden(&raw, flag);
+        assert!(matches!(result, Err(QuestionBoardError::Invalid(_))));
+    }
+    assert_eq!(status_json(&store), before);
+    assert!(store.board_snapshot().unwrap().1.is_empty());
     let id = room_post(&store, ROOM_ROOT);
     let key = board_room_key(ROOM_ROOT, "room-1").expect("key");
-    hide(&store, &key);
+    store.set_room_hidden(&key, true).unwrap();
     store.user_close(id, now()).expect("close");
+    assert!(store.set_room_hidden(&key, true).is_err());
     assert!(!hidden(&store, &key));
 }
 
@@ -970,7 +977,7 @@ fn failed_expiration_rolls_back_close() {
     let (dir, store) = fixture();
     let id = room_post(&store, ROOM_ROOT);
     let key = board_room_key(ROOM_ROOT, "room-1").expect("key");
-    hide(&store, &key);
+    store.set_room_hidden(&key, true).unwrap();
     store
         .write(|tx| {
             tx.execute_batch(
@@ -980,6 +987,8 @@ fn failed_expiration_rolls_back_close() {
             Ok(())
         })
         .expect("trigger");
+    assert!(store.set_room_hidden(&key, false).is_err());
+    assert!(hidden(&store, &key));
     assert!(store.user_close(id, now()).is_err());
     drop(store);
     let store = QuestionStore::open(dir.path().join("q.sqlite3")).expect("restart");

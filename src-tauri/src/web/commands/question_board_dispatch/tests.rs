@@ -40,6 +40,10 @@ impl QuestionBoardOperations for FakeOperations {
         self.record(format!("reopen:{id}"), json!({"ok": true}))
     }
 
+    fn question_board_set_room_hidden(&self, key: String, hidden: bool) -> BoxResult<'_> {
+        self.record(format!("hide:{key}:{hidden}"), json!({"ok":true}))
+    }
+
     fn question_board_status(&self) -> BoxResult<'_> {
         self.record(
             "status".into(),
@@ -116,5 +120,25 @@ async fn bad_answer_args_are_errors_and_call_nothing() {
 async fn unknown_command_is_not_owned() {
     let ops = FakeOperations::default();
     assert_eq!(run(&ops, "list_sessions", json!({})).await, None);
+    assert!(ops.take().is_empty());
+}
+
+#[tokio::test]
+async fn room_visibility_requires_both_typed_arguments() {
+    let ops = FakeOperations::default();
+    let cmd = "question_board_set_room_hidden";
+    for hidden in [true, false] {
+        let args = json!({"roomKey":"key","hidden":hidden});
+        assert_eq!(run(&ops, cmd, args).await, Some(Ok(json!({"ok":true}))));
+        assert_eq!(ops.take(), [format!("hide:key:{hidden}")]);
+    }
+    for args in [
+        json!({"roomKey":"key"}),
+        json!({"hidden":true}),
+        json!({"roomKey":1,"hidden":true}),
+        json!({"roomKey":"key","hidden":"false"}),
+    ] {
+        assert!(matches!(run(&ops, cmd, args).await, Some(Err(_))));
+    }
     assert!(ops.take().is_empty());
 }

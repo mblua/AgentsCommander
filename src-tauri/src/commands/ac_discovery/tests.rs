@@ -1,5 +1,5 @@
 use super::*;
-use crate::commands::web::board_questions;
+use crate::commands::web::{board_list_json, board_questions};
 use crate::config::settings::AppSettings;
 use crate::pty::git_watcher::GitWatcher;
 use crate::pty::idle_detector::IdleDetector;
@@ -334,6 +334,14 @@ fn board_history_follows_current_registration_and_never_migrates() {
     let missing = board_list(&store, vec![path.clone()], vec![]);
     assert_eq!(before, inventory());
     assert!(missing.get("taskTitle").is_none() && missing.get("projectColor").is_none());
+    let key = missing["roomKey"].as_str().unwrap();
+    store.set_room_hidden(key, true).unwrap();
+    let (rows, hidden) = store.board_snapshot().unwrap();
+    let rows = board_questions(rows, vec![], vec![], vec![], |_| None, |_| None);
+    let list = board_list_json(rows, hidden);
+    assert_eq!(list["questions"][0]["roomKey"], key);
+    assert_eq!(list["hiddenRoomKeys"], json!([key]));
+    assert!(!list.to_string().contains("__agent_"));
     for (archived, title, color) in [
         (false, "First", "rose"),
         (true, "Archived", "blue"),
@@ -459,6 +467,13 @@ fn board_paths_reject_invalid_owners_and_cache_failed_reads() {
         assert!(q.room_key.is_none() && q.project_key.is_none());
     }
     assert_ne!(rows[8].project_key, rows[0].project_key);
+    let raw = crate::question_board::store::path_key(&format!("{path}/other/room-1")).unwrap();
+    let valid = rows[2].room_key.clone().unwrap();
+    let list = board_list_json(rows, [raw, valid.clone()].into());
+    assert_eq!(list["hiddenRoomKeys"], json!([valid]));
+    for index in 4..8 {
+        assert!(list["questions"][index].get("roomKey").is_none());
+    }
 }
 
 #[test]
@@ -544,7 +559,7 @@ fn archive_board_snapshot(store: &QuestionStore, settings: &AppSettings, ids: &[
     assert_eq!(status["openCount"], ids.len());
     assert_eq!(status["hasBlocking"], ids.iter().any(|id| *id <= 2));
     let rooms = status["rooms"].as_array().unwrap();
-    assert_eq!(rooms.len(), ids.len());
+    let mut valid_tiles = 0;
     for row in rows {
         let (_, root) = store
             .list_with_roots()
@@ -553,8 +568,16 @@ fn archive_board_snapshot(store: &QuestionStore, settings: &AppSettings, ids: &[
             .find(|(q, _)| q.id == row.id)
             .unwrap();
         let key = crate::question_board::store::path_key(root.rsplit_once('/').unwrap().0).unwrap();
+        if root.split('/').any(|part| part == "..") {
+            assert_eq!(row.id, 1);
+            assert!(row.room_key.is_none());
+            assert!(!rooms.iter().any(|room| room["roomKey"] == key));
+            continue;
+        }
+        valid_tiles += 1;
         assert!(rooms.contains(&json!({"roomKey":key, "count":1, "blocking":row.blocking})));
     }
+    assert_eq!(rooms.len(), valid_tiles);
     status
 }
 
