@@ -153,17 +153,6 @@
       ]
     },
     {
-      "id": "8cdd4383137427e2",
-      "members": [
-        "agentscommander_lib::session::manager",
-        "agentscommander_lib::session::manager::binding",
-        "agentscommander_lib::session::manager::carrier",
-        "agentscommander_lib::session::manager::commit",
-        "agentscommander_lib::session::manager::lookup",
-        "agentscommander_lib::session::manager::prompt"
-      ]
-    },
-    {
       "id": "ce594feeedc3a4e9",
       "members": [
         "agentscommander_lib::telegram::bridge",
