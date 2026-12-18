@@ -840,11 +840,32 @@ async fn project_color_registry_tracks_active_changes_on_both_transports() {
     assert!(desktop.try_recv().is_err() && rx.try_recv().is_err());
 }
 
+fn refresh_project_paths(root: &std::path::Path, alias: bool) -> (String, String) {
+    let a = root.join("a");
+    let path = rose_project(&a.join("foo"));
+    std::fs::create_dir(a.join("x")).unwrap();
+    let raw = if alias {
+        a.join("x/../foo").to_string_lossy().into_owned()
+    } else {
+        path.clone()
+    };
+    (path, raw)
+}
+
+fn registration_payload(path: &str) -> crate::phone::mailbox::refresh::ProjectRefreshEventPayload {
+    crate::phone::mailbox::refresh::ProjectRefreshEventPayload {
+        id: "cli".into(),
+        project_path: path.to_owned(),
+        changed_path: None,
+        changed_name: None,
+        reason: "projectRegistered".into(),
+    }
+}
+
 #[tokio::test]
 async fn project_refresh_snapshot_reopen_order_and_alias() {
     use crate::commands::config::settings_snapshot_helper;
     use crate::phone::events::MailboxRequestEvents;
-    use crate::phone::mailbox::refresh::ProjectRefreshEventPayload;
     let (app, state, mut rx, _, _) = archive_command_app(AppSettings::default());
     let handle = app.handle();
     let desktop = registry_listener(handle, "project_registry_changed");
@@ -859,14 +880,7 @@ async fn project_refresh_snapshot_reopen_order_and_alias() {
                 let root = temp.path();
                 let file = crate::config::settings::settings_fixture_path(root);
                 let target = SettingsFileTarget::for_test_path(&file);
-                let a = root.join("a");
-                let path = rose_project(&a.join("foo"));
-                std::fs::create_dir(a.join("x")).unwrap();
-                let raw = if alias {
-                    a.join("x/../foo").to_string_lossy().into_owned()
-                } else {
-                    path.clone()
-                };
+                let (path, raw) = refresh_project_paths(root, alias);
                 let mut paths = vec![rose_project(&root.join("other"))];
                 paths.truncate(initial);
                 std::fs::write(&file, br#"{"defaultShell":"sh","defaultShellArgs":[]}"#).unwrap();
@@ -882,13 +896,7 @@ async fn project_refresh_snapshot_reopen_order_and_alias() {
                 assert_eq!(rose_count(&state, &target).await, initial);
                 paths.push(raw.clone());
                 write(&paths);
-                let mut payload = ProjectRefreshEventPayload {
-                    id: "cli".into(),
-                    project_path: path.clone(),
-                    changed_path: None,
-                    changed_name: None,
-                    reason: "projectRegistered".into(),
-                };
+                let mut payload = registration_payload(&path);
                 let refresh = || settings_snapshot_helper(&state, Some(target.clone()));
                 if snapshot == 0 {
                     refresh().await;
