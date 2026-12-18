@@ -2,17 +2,25 @@
 //! file name the launched coding agent needs, removing stale copies.
 //! It does not build the context text itself.
 
-use super::default_context::SELF_CLEAR_MANUAL_SECTION;
-use super::{
-    build_direct_matrix_context, build_replica_context_with_activation,
-    build_root_agent_context_with_auto, ensure_captured_context, get_default_coordinator_template,
-    is_canonical_agent_matrix_dir, is_replica_agent_dir, read_context_local_override,
-    read_or_create_context_recorded, root_context_candidate, strip_legacy_self_maintenance,
-    ManagedContextTarget, SessionParts, COORDINATOR_CONTEXT_TEMPLATE_FILENAME,
-    MANAGED_CONTEXT_FILENAMES, PTY_INPUT_COORDINATOR_CONTEXT, SELF_MAINTENANCE_AUTO_SECTION,
-    TEMP_ROOM_COORDINATOR_CONTEXT,
+use super::agent_template::{
+    SessionParts, PTY_INPUT_COORDINATOR_CONTEXT, TEMP_ROOM_COORDINATOR_CONTEXT,
 };
+use super::builders::{
+    build_direct_matrix_context, build_replica_context_with_activation,
+    build_root_agent_context_with_auto, ensure_captured_context,
+};
+use super::default_context::SELF_CLEAR_MANUAL_SECTION;
+use super::default_context::{strip_legacy_self_maintenance, SELF_MAINTENANCE_AUTO_SECTION};
+use super::repos::{is_canonical_agent_matrix_dir, is_replica_agent_dir, root_context_candidate};
+use super::templates::defaults::{
+    get_default_coordinator_template, COORDINATOR_CONTEXT_TEMPLATE_FILENAME,
+};
+use super::templates::publication::read_context_local_override;
+use super::templates::read_or_create_context_recorded;
+use crate::config::instructions_filename::ManagedContextTarget;
+
 use crate::config::instance_artifacts::CONTEXT_CACHE_DIR_NAME;
+use crate::config::instructions_filename::{AGENTS_MD_FILE_NAME, CLAUDE_MD_FILE_NAME};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -435,11 +443,8 @@ pub(crate) fn is_generated_context_filename(name: &str) -> bool {
             || name.starts_with("matrix-context-"))
 }
 
-/// Simple deterministic hash for a string (for temp file naming).
-pub(crate) fn simple_hash(s: &str) -> u64 {
-    let mut hash: u64 = 5381;
-    for byte in s.bytes() {
-        hash = hash.wrapping_mul(33).wrapping_add(u64::from(byte));
-    }
-    hash
-}
+pub(crate) const MANAGED_CONTEXT_FILENAMES: &[&str] = &[
+    crate::config::instructions_filename::AC_CONTEXT_FILE_NAME,
+    CLAUDE_MD_FILE_NAME,
+    AGENTS_MD_FILE_NAME,
+];

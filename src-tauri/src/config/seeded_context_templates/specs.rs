@@ -4,8 +4,8 @@
 //! Owns only constant data; it reads and writes no files.
 //! Sync, state and retirement logic live in `sync.rs`, `state.rs` and `retire.rs`.
 
-use super::{
-    SeededContextTemplateSpec, COORDINATOR_CONTEXT_TEMPLATE_BEFORE_CROSS_WORKGROUP_RULE,
+use super::legacy_templates::{
+    COORDINATOR_CONTEXT_TEMPLATE_BEFORE_CROSS_WORKGROUP_RULE,
     COORDINATOR_CONTEXT_TEMPLATE_BEFORE_ORCHESTRATOR_RENAME,
     COORDINATOR_CONTEXT_TEMPLATE_BEFORE_ROOM_RENAME,
     COORDINATOR_CONTEXT_TEMPLATE_BEFORE_TOKEN_MINIMIZATION,
@@ -16,16 +16,25 @@ use super::{
     OLD_COORDINATOR_CONTEXT_TEMPLATE_BEFORE_RAISE_HAND,
     STANDALONE_GLOBAL_CONTEXT_BEFORE_CORE_CONCEPTS,
 };
+use super::state::SeededContextTemplateSpec;
+use crate::config::session_context::templates::defaults::{
+    get_default_agent_template, get_default_coordinator_template,
+    COORDINATOR_CONTEXT_TEMPLATE_FILENAME, DEFAULT_HOST_PLATFORM_RULES_LINUX,
+    DEFAULT_HOST_PLATFORM_RULES_MACOS, DEFAULT_HOST_PLATFORM_RULES_WINDOWS,
+    GLOBAL_CONTEXT_TEMPLATE_FILENAME, HOST_PLATFORM_RULES_FILENAME_LINUX,
+    HOST_PLATFORM_RULES_FILENAME_MACOS, HOST_PLATFORM_RULES_FILENAME_WINDOWS,
+    ROOT_AGENT_CONTEXT_TEMPLATE_FILENAME,
+};
 
 pub(crate) fn project_specs() -> [SeededContextTemplateSpec; 5] {
     let [windows, linux, macos] = platform_specs();
     [
         SeededContextTemplateSpec {
             id: "global",
-            filename: crate::config::session_context::GLOBAL_CONTEXT_TEMPLATE_FILENAME,
+            filename: GLOBAL_CONTEXT_TEMPLATE_FILENAME,
             label: "AgentsCommander shared context",
             current_version: 6,
-            current_content: crate::config::session_context::get_default_agent_template,
+            current_content: get_default_agent_template,
             is_known_generated: None,
             project_actionable: true,
             suppress_unknown_without_state: true,
@@ -33,10 +42,10 @@ pub(crate) fn project_specs() -> [SeededContextTemplateSpec; 5] {
         },
         SeededContextTemplateSpec {
             id: "coordinator",
-            filename: crate::config::session_context::COORDINATOR_CONTEXT_TEMPLATE_FILENAME,
+            filename: COORDINATOR_CONTEXT_TEMPLATE_FILENAME,
             label: "Orchestrator context",
             current_version: 7,
-            current_content: crate::config::session_context::get_default_coordinator_template,
+            current_content: get_default_coordinator_template,
             is_known_generated: Some(is_known_generated_coordinator_template),
             project_actionable: true,
             suppress_unknown_without_state: false,
@@ -68,10 +77,10 @@ pub(crate) fn platform_specs() -> [SeededContextTemplateSpec; 3] {
     [
         SeededContextTemplateSpec {
             id: "platform.windows",
-            filename: crate::config::session_context::HOST_PLATFORM_RULES_FILENAME_WINDOWS,
+            filename: HOST_PLATFORM_RULES_FILENAME_WINDOWS,
             label: "Windows host platform rules",
             current_version: 2,
-            current_content: || crate::config::session_context::DEFAULT_HOST_PLATFORM_RULES_WINDOWS,
+            current_content: || DEFAULT_HOST_PLATFORM_RULES_WINDOWS,
             is_known_generated: Some(is_known_generated_platform_windows),
             project_actionable: true,
             suppress_unknown_without_state: true,
@@ -79,10 +88,10 @@ pub(crate) fn platform_specs() -> [SeededContextTemplateSpec; 3] {
         },
         SeededContextTemplateSpec {
             id: "platform.linux",
-            filename: crate::config::session_context::HOST_PLATFORM_RULES_FILENAME_LINUX,
+            filename: HOST_PLATFORM_RULES_FILENAME_LINUX,
             label: "Linux host platform rules",
             current_version: 1,
-            current_content: || crate::config::session_context::DEFAULT_HOST_PLATFORM_RULES_LINUX,
+            current_content: || DEFAULT_HOST_PLATFORM_RULES_LINUX,
             is_known_generated: Some(is_known_generated_platform_linux),
             project_actionable: true,
             suppress_unknown_without_state: true,
@@ -90,10 +99,10 @@ pub(crate) fn platform_specs() -> [SeededContextTemplateSpec; 3] {
         },
         SeededContextTemplateSpec {
             id: "platform.macos",
-            filename: crate::config::session_context::HOST_PLATFORM_RULES_FILENAME_MACOS,
+            filename: HOST_PLATFORM_RULES_FILENAME_MACOS,
             label: "macOS host platform rules",
             current_version: 1,
-            current_content: || crate::config::session_context::DEFAULT_HOST_PLATFORM_RULES_MACOS,
+            current_content: || DEFAULT_HOST_PLATFORM_RULES_MACOS,
             is_known_generated: Some(is_known_generated_platform_macos),
             project_actionable: true,
             suppress_unknown_without_state: true,
@@ -105,7 +114,7 @@ pub(crate) fn platform_specs() -> [SeededContextTemplateSpec; 3] {
 pub(crate) fn root_spec() -> SeededContextTemplateSpec {
     SeededContextTemplateSpec {
         id: "rootAgent",
-        filename: crate::config::session_context::ROOT_AGENT_CONTEXT_TEMPLATE_FILENAME,
+        filename: ROOT_AGENT_CONTEXT_TEMPLATE_FILENAME,
         label: "Root agent context",
         current_version: 10,
         current_content: crate::config::root_agent::default_root_context_template,
@@ -158,7 +167,7 @@ pub(crate) fn actionable_project_spec_by_filename(
 /// `project_specs()`: a second consumer would make a future edit to it silently
 /// change project behavior.
 pub(crate) fn is_known_generated_standalone_global_template(content: &str) -> bool {
-    content == crate::config::session_context::get_default_agent_template()
+    content == get_default_agent_template()
         || content == GLOBAL_CONTEXT_TEMPLATE_BEFORE_ANSWERING_SECTION
         || content == GLOBAL_CONTEXT_TEMPLATE_BEFORE_TOKEN_MINIMIZATION
         || content == GLOBAL_CONTEXT_TEMPLATE_BEFORE_AGENT_REPOS
@@ -174,16 +183,16 @@ pub(crate) fn is_known_generated_standalone_global_template(content: &str) -> bo
 /// files auto-update and edited files are preserved with the pending-update
 /// offer.
 pub(crate) fn is_known_generated_platform_windows(content: &str) -> bool {
-    content == crate::config::session_context::DEFAULT_HOST_PLATFORM_RULES_WINDOWS
+    content == DEFAULT_HOST_PLATFORM_RULES_WINDOWS
         || content == HOST_PLATFORM_RULES_WINDOWS_BEFORE_GIT_BASH_DIRECT
 }
 
 pub(crate) fn is_known_generated_platform_linux(content: &str) -> bool {
-    content == crate::config::session_context::DEFAULT_HOST_PLATFORM_RULES_LINUX
+    content == DEFAULT_HOST_PLATFORM_RULES_LINUX
 }
 
 pub(crate) fn is_known_generated_platform_macos(content: &str) -> bool {
-    content == crate::config::session_context::DEFAULT_HOST_PLATFORM_RULES_MACOS
+    content == DEFAULT_HOST_PLATFORM_RULES_MACOS
 }
 
 // Frozen from 34d73e693. Only exact v6 bytes qualify for automatic replacement.
@@ -233,7 +242,7 @@ pub(super) fn coordinator_v6() -> &'static str {
 }
 
 pub(crate) fn is_known_generated_coordinator_template(content: &str) -> bool {
-    content == crate::config::session_context::get_default_coordinator_template()
+    content == get_default_coordinator_template()
         || content == COORDINATOR_V6
         || content == COORDINATOR_CONTEXT_TEMPLATE_BEFORE_CROSS_WORKGROUP_RULE
         || content == COORDINATOR_CONTEXT_TEMPLATE_BEFORE_TOKEN_MINIMIZATION

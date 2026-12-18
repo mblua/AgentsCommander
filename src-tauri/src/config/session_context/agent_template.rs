@@ -1,59 +1,26 @@
-//! Default agent and coordinator context templates and their rendering.
+//! Agent context rendering and coordinator instructions.
 //! It owns template text only; it does not write context files.
 
-use super::{
-    classify_legacy_rendered_default_context, coarse_section_dedup_safe,
-    default_context_dynamic_values, heal_stale_global_recorded, mandatory_placeholder_aliases,
-    mandatory_section_present_inline, read_context_local_override, read_or_create_context_recorded,
-    render_agent_repos_string, render_host_platform_rules_block,
-    render_inter_agent_messaging_block, render_workspace_rules_block, LegacyRenderedDefaultContext,
-    TemplateTokenSignals, WorkspaceRestrictions, DEFAULT_CLI_CONTEXT,
-    DEFAULT_DELEGATED_TASK_REPORTING, DEFAULT_SESSION_CREDENTIALS,
-    GLOBAL_CONTEXT_TEMPLATE_FILENAME, LEGACY_AGENT_REPOS_PLACEHOLDER,
+use super::default_context::{
+    render_host_platform_rules_block, render_inter_agent_messaging_block,
+    render_workspace_rules_block, strip_legacy_self_maintenance, WorkspaceRestrictions,
+    DEFAULT_CLI_CONTEXT, DEFAULT_DELEGATED_TASK_REPORTING, DEFAULT_SESSION_CREDENTIALS,
+};
+use super::default_context_values::default_context_dynamic_values;
+use super::legacy_detection::{
+    classify_legacy_rendered_default_context, LegacyRenderedDefaultContext,
+};
+use super::repos::render_agent_repos_string;
+use super::templates::defaults::{
+    get_default_agent_template, GLOBAL_CONTEXT_TEMPLATE_FILENAME, LEGACY_AGENT_REPOS_PLACEHOLDER,
+};
+use super::templates::publication::read_context_local_override;
+use super::templates::{
+    coarse_section_dedup_safe, heal_stale_global_recorded, mandatory_placeholder_aliases,
+    mandatory_section_present_inline, read_or_create_context_recorded, TemplateTokenSignals,
     MANDATORY_GLOBAL_CONTEXT_PLACEHOLDERS,
 };
 use std::path::Path;
-
-pub fn get_default_agent_template() -> &'static str {
-    concat!(
-        r#"# AgentsCommander Context
-
-You are in AgentsCommander, a terminal session manager coordinating multiple AI agents.
-
-## Core Concepts
-
-- **Team**: the logical capability and organization. It defines membership, who coordinates, and "#,
-        r#"which repos are available.
-- **Room**: a runtime replica of a team for a specific task. It contains replica agents and "#,
-        r#"`repo-*` working repos.
-
-{{WRITE_RESTRICTIONS}}
-
-{{DELEGATED_TASK_REPORTING}}
-
-{{SKILLS_SECTION}}
-
-{{AGENT_REPOS}}
-
-{{CLI_CONTEXT}}
-
-{{HOST_PLATFORM_RULES}}
-
-{{SESSION_CREDENTIALS}}
-
-{{INTER_AGENT_MESSAGING}}
-
-## Answering
-
-Draft, count words, then rewrite to half or fewer; report both counts. Paths, commands, digests, "#,
-        r#"figures, and quoted evidence are exempt: not counted, not cut. Never cut a "#,
-        r#"fact to reach half; stop at the smallest size that keeps every fact and "#,
-        r#"say so.
-
-Use plain, easy language.
-"#
-    )
-}
 
 pub(crate) const PTY_INPUT_COORDINATOR_CONTEXT: &str = concat!(
     r#"## Privileged PTY Input
@@ -95,42 +62,6 @@ pub(crate) const TEMP_ROOM_COORDINATOR_CONTEXT: &str = r#"## Temporary Rooms
 
 Find the Temporary Room with `list-peers-lean` and send your reply with
 `--to "agentscommander://temp-room/trNN"`. A send fails when the Temporary Room is not running."#;
-
-pub fn get_default_coordinator_template() -> &'static str {
-    "You are the orchestrator for your team. You must:\n\
-     - Keep your base role; coordination is an additional assignment, not a replacement.\n\
-     - Receive team work requests and clarify scope, outcome, constraints, and acceptance \
-     criteria.\n\
-     - Route each part of a request to the team member best prepared for it by role, skills, and \
-     current assignment; delegate instead of absorbing technical work when a more specialized \
-     agent is available.\n\
-     - To reach another room, message its orchestrator, never its members, and only when your \
-     role, the user, or the Root Agent authorizes it; replying to an orchestrator who messaged you \
-     first is always authorized.\n\
-     - Sequence work, track progress, surface blockers, and keep ownership clear.\n\
-     - Follow up after assignment to verify the assigned agent is active and working; contact \
-     silent or inactive assigned agents up to three total attempts.\n\
-     - Require assigned agents to explicitly report completion, outcome, blockers, and \
-     verification before treating delegated work as complete; never infer completion solely from \
-     files/logs/artifacts/status flags when the agent has not reported the outcome.\n\
-     - Give recommendations that help an agent work better without removing or overriding that \
-     agent's role/scope.\n\n\
-     ## Sending Screenshots\n\
-     Use the CLI subcommand:\n\
-         telegram-send-image --path <PATH> [--caption <CAPTION>] [--bot-id <ID> | --bot-label \
-         <LABEL>]\n\
-     --path is required; --caption is optional, max 1024 UTF-16 units. If multiple Telegram bots \
-     are configured, pick one with --bot-id or --bot-label. jpg/jpeg/png/webp up to 10 MB use \
-     sendPhoto; other formats including GIF use sendDocument up to 50 MB. Symlinks/junctions are \
-     rejected.\n\n\
-     **Screenshot Capture Paths:**\n\
-     - Interactive desktop orchestrator: PowerShell System.Drawing / CopyFromScreen can work; cast \
-     Measure-Object results to [int] before passing dimensions to Bitmap.\n\
-     - Sandboxed harness orchestrator: CopyFromScreen may return all-zero/black pixels; then ask \
-     the user to capture with Greenshot, use the latest file from C:\\Users\\maria\\0_greenshot\\, \
-     and visually inspect the image content before sending.\n\
-     - Do not judge Greenshot screenshot relevance by filename; names can be misleading.\n"
-}
 
 #[allow(
     clippy::too_many_arguments,
@@ -682,7 +613,7 @@ impl SessionParts {
         let mut len = 0;
         for line in template.split_inclusive('\n') {
             if Self::is_token(line, values) {
-                clean.push_str(&super::strip_legacy_self_maintenance(&span[..len]));
+                clean.push_str(&strip_legacy_self_maintenance(&span[..len]));
                 clean.push_str(line);
                 span = &span[len + line.len()..];
                 len = 0;
@@ -690,7 +621,7 @@ impl SessionParts {
                 len += line.len();
             }
         }
-        clean.push_str(&super::strip_legacy_self_maintenance(span));
+        clean.push_str(&strip_legacy_self_maintenance(span));
         clean
     }
 
