@@ -365,6 +365,10 @@ pub(crate) fn path_key(root: &str) -> Option<String> {
 
 fn board_room_key(root: &str, room: &str) -> Option<String> {
     let (_, project, windows) = owner_project(root)?;
+    // Both UNC spellings normalize to //server/share and need a project below the share.
+    if let Some(unc) = project.strip_prefix("//") {
+        unc.split('/').nth(2)?;
+    }
     if project.split('/').any(|part| part == "..") || !valid_room_name(room) {
         return None;
     }

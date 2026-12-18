@@ -924,6 +924,8 @@ fn hidden_room_expires_only_on_last_close_in_either_order() {
 fn invalid_owners_cannot_keep_a_room_hidden() {
     let (_dir, store) = fixture();
     for root in [
+        r"\\server\share\.ac\room-1\__agent_a",
+        r"\\?\UNC\server\share\.ac\room-1\__agent_a",
         "/p/other/room-1/__agent_a",
         "/p/x/../.ac/room-1/__agent_a",
         "/.ac/room-1/__agent_a",
@@ -949,6 +951,7 @@ fn invalid_owners_cannot_keep_a_room_hidden() {
         "/p/.ac/wg-old/__agent_a",
         "C:/p/.ac/wg-old/__agent_a",
         r"\\server\share\p\.ac\wg-old\__agent_a",
+        r"\\?\UNC\server\share\p\.ac\wg-old\__agent_a",
     ] {
         let key = board_room_key(root, "wg-old");
         assert!(key.is_some());
