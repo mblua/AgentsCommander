@@ -104,20 +104,6 @@
       ]
     },
     {
-      "id": "dcca0a4ab66c9c90",
-      "members": [
-        "agentscommander_lib::config::seed_manifest",
-        "agentscommander_lib::config::seed_manifest::guard",
-        "agentscommander_lib::config::seed_manifest::handles",
-        "agentscommander_lib::config::seed_manifest::lifecycle",
-        "agentscommander_lib::config::seed_manifest::path_identity",
-        "agentscommander_lib::config::seed_manifest::publish",
-        "agentscommander_lib::config::seed_manifest::state",
-        "agentscommander_lib::config::seed_manifest::windows",
-        "agentscommander_lib::config::seed_manifest::wire"
-      ]
-    },
-    {
       "id": "a66021f39a16ff44",
       "members": [
         "agentscommander_lib::config::sessions_persistence",
