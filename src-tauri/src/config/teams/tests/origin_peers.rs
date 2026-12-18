@@ -26,7 +26,7 @@ fn make_origin_peers_fixture(tmp: &Path) -> (PathBuf, PathBuf) {
     (parent, alpha)
 }
 
-fn sorted_peer_names(peers: &[PeerInfo]) -> Vec<String> {
+fn sorted_peer_names(peers: &[PeerRow]) -> Vec<String> {
     let mut names: Vec<String> = peers.iter().map(|p| p.name.clone()).collect();
     names.sort();
     names
