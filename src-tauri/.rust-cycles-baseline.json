@@ -16,21 +16,6 @@
       ]
     },
     {
-      "id": "3ce35b28052931af",
-      "members": [
-        "agentscommander_lib::commands::ac_discovery",
-        "agentscommander_lib::commands::ac_discovery::agent_discovery",
-        "agentscommander_lib::commands::ac_discovery::branch_watcher",
-        "agentscommander_lib::commands::ac_discovery::project_archive",
-        "agentscommander_lib::commands::ac_discovery::project_create",
-        "agentscommander_lib::commands::ac_discovery::project_discovery",
-        "agentscommander_lib::commands::ac_discovery::project_registry",
-        "agentscommander_lib::config::archive_gate",
-        "agentscommander_lib::config::coordinator_clocks",
-        "agentscommander_lib::config::projects"
-      ]
-    },
-    {
       "id": "3e3c1a418c8baa73",
       "members": [
         "agentscommander_lib::commands::wg_delete_diagnostic",
