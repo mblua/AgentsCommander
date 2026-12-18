@@ -696,86 +696,8 @@ echo "$@" >> '{}/calls'
             settings.agent_auto_update_by_command.clear();
         }
         let app = pacman_app(settings, file.clone());
-        let handle = app.handle();
-        let mut frames = handle.state::<WsBroadcaster>().subscribe();
-        use tauri::Listener;
-        let (tx, rx) = std::sync::mpsc::channel();
-        handle.listen_any("agent_updates_finished", move |event| {
-            tx.send(serde_json::from_str::<Value>(event.payload()).unwrap())
-                .unwrap();
-        });
         let gate = pacman_gate(&tool, &search);
-        let pass = PassSupervisor {
-            app: handle.clone(),
-            gate: gate.clone(),
-        };
-        let mut runtime = PassRuntime::default();
-        let answer = async {
-            if prompt {
-                while gate.snapshot().prompt.is_none() {
-                    tokio::task::yield_now().await;
-                }
-                assert!(answer_prompt(handle, &gate, command, true, || async {
-                    handle
-                        .update_settings()
-                        .write()
-                        .await
-                        .agent_auto_update_by_command
-                        .insert(command.into(), true);
-                    Ok(())
-                })
-                .await
-                .unwrap());
-            }
-        };
-        tokio::time::timeout(POLL_CAP, async {
-            tokio::join!(pass.run_body(&mut runtime), answer);
-        })
-        .await
-        .unwrap();
-        assert_eq!(runtime.updated_targets.len(), usize::from(mixed));
-        if mixed {
-            assert_eq!(runtime.updated_targets[0].command, "npm-agent");
-            assert!(root.join("npm-ran").exists());
-        }
-        pass.finalize(runtime).await;
-        let calls = std::fs::read_to_string(root.join("calls")).unwrap();
-        assert_eq!(
-            calls.lines().next().unwrap(),
-            format!("-Qo -- {}", expected.display())
-        );
-        assert_eq!(calls.lines().count(), 1 + usize::from(mixed));
-        assert!(!root.join("vendor").exists());
-        let snapshot = gate.snapshot();
-        assert!(gate.is_finished());
-        assert_eq!(snapshot.results.len(), usize::from(mixed));
-        assert_eq!(snapshot.pacman_skips.len(), 1);
-        assert_eq!(snapshot.pacman_skips[0].label, "First");
-        assert!(snapshot.pacman_skips[0].saved);
-        if prompt {
-            assert!(snapshot.answered[command]);
-        }
-        let events = drain_frames(&mut frames);
-        assert_eq!(
-            events
-                .iter()
-                .filter(|e| e["event"] == "agent_update_command_skipped")
-                .count(),
-            1
-        );
-        let finished = events.last().unwrap();
-        assert_eq!(rx.try_recv().unwrap(), finished["payload"]);
-        assert_eq!(finished["event"], "agent_updates_finished");
-        assert_eq!(
-            finished["payload"]["pacmanSkips"],
-            json!(snapshot.pacman_skips)
-        );
-        assert_eq!(
-            cancel_update(handle, &gate, command.into())
-                .await
-                .disposition,
-            AgentUpdateCancelDisposition::NotInPass
-        );
+        check_pacman_pass(&app, gate, command, root, &expected).await;
         let mut loaded = crate::config::settings::load_settings_from_path(&file);
         assert!(!loaded.agent_auto_update_by_command[command]);
         // Seed the isolated registry and catalog independently from the persisted preference.
@@ -800,6 +722,84 @@ echo "$@" >> '{}/calls'
             }
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+async fn check_pacman_pass(
+    app: &tauri::App<tauri::test::MockRuntime>,
+    gate: Arc<AgentUpdateGate>,
+    command: &str,
+    root: &Path,
+    expected: &Path,
+) {
+    let mixed = command == "codex";
+    let prompt = command == "opencode";
+    let handle = app.handle();
+    let mut frames = handle.state::<WsBroadcaster>().subscribe();
+    use tauri::Listener;
+    let (tx, rx) = std::sync::mpsc::channel();
+    handle.listen_any("agent_updates_finished", move |event| {
+        tx.send(serde_json::from_str::<Value>(event.payload()).unwrap())
+            .unwrap();
+    });
+    let pass = PassSupervisor {
+        app: handle.clone(),
+        gate: gate.clone(),
+    };
+    let mut runtime = PassRuntime::default();
+    let answer = async {
+        if prompt {
+            while gate.snapshot().prompt.is_none() {
+                tokio::task::yield_now().await;
+            }
+            assert!(answer_prompt(handle, &gate, command, true, || async {
+                let mut settings = handle.update_settings().write().await;
+                settings
+                    .agent_auto_update_by_command
+                    .insert(command.into(), true);
+                Ok(())
+            })
+            .await
+            .unwrap());
+        }
+    };
+    tokio::time::timeout(POLL_CAP, async {
+        tokio::join!(pass.run_body(&mut runtime), answer);
+    })
+    .await
+    .unwrap();
+    assert_eq!(runtime.updated_targets.len(), usize::from(mixed));
+    if mixed {
+        assert_eq!(runtime.updated_targets[0].command, "npm-agent");
+        assert!(root.join("npm-ran").exists());
+    }
+    pass.finalize(runtime).await;
+    let calls = std::fs::read_to_string(root.join("calls")).unwrap();
+    let argv = format!("-Qo -- {}", expected.display());
+    assert_eq!(calls.lines().next().unwrap(), argv);
+    assert_eq!(calls.lines().count(), 1 + usize::from(mixed));
+    assert!(!root.join("vendor").exists());
+    let snapshot = gate.snapshot();
+    assert!(gate.is_finished());
+    assert_eq!(snapshot.results.len(), usize::from(mixed));
+    assert_eq!(snapshot.pacman_skips.len(), 1);
+    assert_eq!(snapshot.pacman_skips[0].label, "First");
+    assert!(snapshot.pacman_skips[0].saved);
+    if prompt {
+        assert!(snapshot.answered[command]);
+    }
+    let events = drain_frames(&mut frames);
+    let skipped = events
+        .iter()
+        .filter(|e| e["event"] == "agent_update_command_skipped");
+    assert_eq!(skipped.count(), 1);
+    let finished = events.last().unwrap();
+    assert_eq!(rx.try_recv().unwrap(), finished["payload"]);
+    assert_eq!(finished["event"], "agent_updates_finished");
+    let skips = json!(snapshot.pacman_skips);
+    assert_eq!(finished["payload"]["pacmanSkips"], skips);
+    let cancel = cancel_update(handle, &gate, command.into()).await;
+    assert_eq!(cancel.disposition, AgentUpdateCancelDisposition::NotInPass);
 }
 
 #[cfg(target_os = "linux")]
@@ -969,7 +969,7 @@ async fn pacman_arch_omarchy_profile() {
         dir.display(),
         other.display()
     );
-    let output = std::process::Command::new(dir.join("codex"))
+    let output = tokio::process::Command::new(dir.join("codex"))
         .env_clear()
         .env("HOME", &home)
         .env("XDG_STATE_HOME", root.join("xdg"))
@@ -978,12 +978,11 @@ async fn pacman_arch_omarchy_profile() {
         .current_dir(root)
         .arg("--version")
         .output()
+        .await
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    eprintln!(
-        "Omarchy delegate: {}",
-        String::from_utf8_lossy(&output.stdout)
-    );
+    let version = String::from_utf8_lossy(&output.stdout);
+    eprintln!("Omarchy delegate: {version}");
     let file = root.join("settings.json");
     let app = pacman_app(pacman_catalog(root, "codex", false), file.clone());
     let gate = pacman_gate(Path::new("/usr/bin/pacman"), &search);

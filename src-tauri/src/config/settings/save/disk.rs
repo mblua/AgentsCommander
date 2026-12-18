@@ -303,8 +303,50 @@ pub(crate) fn compare_and_set_terminal_snapshots_enabled_at_path(
         return Err("terminal_snapshot_setting_conflict".to_string());
     }
 
+    let mut candidate = terminal_snapshot_candidate(current, path, disk)?;
+    candidate.terminal_snapshots_enabled = enabled;
+    if !disk_file_absent && disk_gate == enabled {
+        return Ok(candidate);
+    }
+
+    // Renumber in the candidate's current (effective) vector order
+    // right before the direct write; never re-sort from stored ordinals.
+    normalize_agent_order(&mut candidate.agents);
+    let written = match save_settings_value_locked(
+        &candidate,
+        path,
+        ProjectWriteMode::Preserve,
+        TerminalSnapshotGateWriteMode::Explicit(enabled),
+        MainWindowPlacementWriteMode::Preserve,
+    ) {
+        Ok(written) => written,
+        Err(error) => {
+            drop(lock_guard);
+            return Err(report_typed_persistence_failure(error));
+        }
+    };
+    let (bytes, _) = crate::path_identity::read_bounded_regular(path, 1024 * 1024)
+        .map_err(|_| "terminal_snapshot_setting_save_failed".to_string())?;
+    let value = crate::path_identity::parse_json_no_duplicates(&bytes)
+        .map_err(|_| "terminal_snapshot_setting_save_failed".to_string())?;
+    if value
+        .as_object()
+        .and_then(|object| object.get(FIELD_TERMINAL_SNAPSHOTS_ENABLED))
+        .and_then(Value::as_bool)
+        != Some(enabled)
+    {
+        return Err("terminal_snapshot_setting_save_failed".to_string());
+    }
+    Ok(written)
+}
+
+fn terminal_snapshot_candidate(
+    current: &AppSettings,
+    path: &Path,
+    disk: Option<Map<String, Value>>,
+) -> Result<AppSettings, String> {
     // The disk-decoded candidate must carry the overlay VALUES, not just
-    // the overlay state, because the `disk_gate == enabled` early return below adopts
+    // the overlay state, because the `disk_gate == enabled` early return in the caller adopts
     // it with no save and no re-decode. The `None` arm clones the live settings and
     // already carries both.
     let effective: Map<String, Value> = if current.local_overlay_state.is_empty() {
@@ -343,40 +385,7 @@ pub(crate) fn compare_and_set_terminal_snapshots_enabled_at_path(
         .pacman_disabled
         .clone_from(&current.pacman_disabled);
     candidate.agent_auto_update_edits.clear();
-    candidate.terminal_snapshots_enabled = enabled;
-    if !disk_file_absent && disk_gate == enabled {
-        return Ok(candidate);
-    }
-
-    // Renumber in the candidate's current (effective) vector order
-    // right before the direct write; never re-sort from stored ordinals.
-    normalize_agent_order(&mut candidate.agents);
-    let written = match save_settings_value_locked(
-        &candidate,
-        path,
-        ProjectWriteMode::Preserve,
-        TerminalSnapshotGateWriteMode::Explicit(enabled),
-        MainWindowPlacementWriteMode::Preserve,
-    ) {
-        Ok(written) => written,
-        Err(error) => {
-            drop(lock_guard);
-            return Err(report_typed_persistence_failure(error));
-        }
-    };
-    let (bytes, _) = crate::path_identity::read_bounded_regular(path, 1024 * 1024)
-        .map_err(|_| "terminal_snapshot_setting_save_failed".to_string())?;
-    let value = crate::path_identity::parse_json_no_duplicates(&bytes)
-        .map_err(|_| "terminal_snapshot_setting_save_failed".to_string())?;
-    if value
-        .as_object()
-        .and_then(|object| object.get(FIELD_TERMINAL_SNAPSHOTS_ENABLED))
-        .and_then(Value::as_bool)
-        != Some(enabled)
-    {
-        return Err("terminal_snapshot_setting_save_failed".to_string());
-    }
-    Ok(written)
+    Ok(candidate)
 }
 
 #[allow(

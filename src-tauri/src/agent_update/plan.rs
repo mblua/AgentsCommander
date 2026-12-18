@@ -44,7 +44,7 @@ pub trait AgentUpdateState: Send + Sync {
 }
 
 /// Every agent-update event reaches Tauri windows AND WebSocket clients.
-/// The guard test pins the sole managed_event call to this function.
+/// The guard test pins the sole `managed_event` call to this function.
 pub(super) fn emit_all<E: ManagedBroadcastEvents + ?Sized>(app: &E, event: &str, payload: Value) {
     let _ = app.managed_event(event, &payload);
 }

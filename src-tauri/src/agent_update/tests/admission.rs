@@ -801,6 +801,41 @@ async fn pacman_boundary(batch: bool, stage: &str) {
         std::fs::remove_file(&tool).unwrap();
     }
     let mut resume = Some(resume);
+    let handle = app.handle();
+    let cancel = cancel_probe(command, batch, stage, &gate, handle, &marker, &mut resume).await;
+    if !batch {
+        response.await.unwrap();
+        assert!(gate.answer_serial.try_lock().is_ok());
+        assert!(gate.snapshot().results.is_empty());
+        assert!(!probe.is_finished());
+        release.send(()).unwrap();
+    }
+    cancel.await.unwrap();
+    if let Some(resume) = resume {
+        resume.send(()).unwrap();
+    }
+    probe.await.unwrap();
+    if matches!(stage, "begin" | "spawn-failure") {
+        assert!(!marker.exists());
+    }
+    assert!(gate.snapshot().pacman_skips.is_empty());
+    assert!(!file.exists());
+    assert_eq!(
+        gate.snapshot().results[0].outcome,
+        AgentUpdateOutcome::Cancelled
+    );
+}
+
+#[cfg(target_os = "linux")]
+async fn cancel_probe(
+    command: &'static str,
+    batch: bool,
+    stage: &str,
+    gate: &Arc<AgentUpdateGate>,
+    handle: &tauri::AppHandle<tauri::test::MockRuntime>,
+    marker: &Path,
+    resume: &mut Option<tokio::sync::oneshot::Sender<()>>,
+) -> tokio::task::JoinHandle<()> {
     // Queue cancellation first on the serial mutex, then let the positive probe return.
     let serial = if stage == "returned" {
         Some(gate.answer_serial.lock().await)
@@ -815,7 +850,7 @@ async fn pacman_boundary(batch: bool, stage: &str) {
     }
     let cancel = tokio::spawn({
         let gate = gate.clone();
-        let handle = app.handle().clone();
+        let handle = handle.clone();
         async move {
             if batch {
                 assert_eq!(cancel_all_updates(&handle, &gate).await.requested.len(), 1);
@@ -846,27 +881,7 @@ async fn pacman_boundary(batch: bool, stage: &str) {
             .is_open());
         resume.take().unwrap().send(()).unwrap();
     }
-    if !batch {
-        response.await.unwrap();
-        assert!(gate.answer_serial.try_lock().is_ok());
-        assert!(gate.snapshot().results.is_empty());
-        assert!(!probe.is_finished());
-        release.send(()).unwrap();
-    }
-    cancel.await.unwrap();
-    if let Some(resume) = resume {
-        resume.send(()).unwrap();
-    }
-    probe.await.unwrap();
-    if matches!(stage, "begin" | "spawn-failure") {
-        assert!(!marker.exists());
-    }
-    assert!(gate.snapshot().pacman_skips.is_empty());
-    assert!(!file.exists());
-    assert_eq!(
-        gate.snapshot().results[0].outcome,
-        AgentUpdateOutcome::Cancelled
-    );
+    cancel
 }
 
 #[cfg(target_os = "linux")]
