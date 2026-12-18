@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex};
 /// Process-local gate: blocks every session open until the startup update run
 /// finishes or times out. Managed as `Arc<AgentUpdateGate>`.
 pub struct AgentUpdateGate {
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) pacman_fixture: Option<(std::path::PathBuf, std::ffi::OsString)>,
     pub(crate) state: Mutex<GateState>,
     pub(crate) release: tokio::sync::Notify,
     /// Serializes `answer_prompt` (classify -> persist -> settle) per gate.
@@ -36,6 +38,7 @@ pub(crate) struct PendingPrompt {
 pub(crate) struct GateState {
     pub(crate) started: bool,
     pub(crate) finished: bool,
+    pub(crate) pacman_skips: Vec<super::target::PacmanSkip>,
     pub(crate) results: Vec<AgentUpdateResult>,
     /// Commands prompted this boot (answer validity + late-answer persistence).
     pub(crate) prompted: HashSet<String>,
@@ -98,9 +101,12 @@ pub enum AnswerClaim {
 impl AgentUpdateGate {
     pub fn new() -> Self {
         AgentUpdateGate {
+            #[cfg(all(test, target_os = "linux"))]
+            pacman_fixture: None,
             state: Mutex::new(GateState {
                 started: false,
                 finished: false,
+                pacman_skips: Vec::new(),
                 results: Vec::new(),
                 prompted: HashSet::new(),
                 pending: HashMap::new(),
@@ -469,6 +475,7 @@ impl AgentUpdateGate {
         AgentUpdateStatus {
             in_progress: state.started && !state.finished,
             prompt: state.pending_prompt.clone(),
+            pacman_skips: state.pacman_skips.clone(),
             results: state.results.clone(),
             running: state.running.clone(),
             answered: state.answered.clone(),
@@ -476,6 +483,22 @@ impl AgentUpdateGate {
             verifying,
             cancel_requested,
             cancel_all_requested: state.cancel_all_requested,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn finish_pacman_probe(&self, command: &str, epoch: u64) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(control) = state.controls.get_mut(command) {
+            if control.phase == TargetPhase::SpawnCommitted(TargetWork::PreProbe, epoch) {
+                control.phase = TargetPhase::Pending;
+                if control.claim == TargetClaim::CancellationReserved {
+                    control.acceptance.open();
+                }
+            }
         }
     }
 

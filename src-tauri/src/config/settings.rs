@@ -253,9 +253,22 @@ pub(crate) use save::{
     read_terminal_snapshot_security_settings_strict_offloaded, set_main_window_placement,
 };
 #[cfg(test)]
+pub(crate) use save::{
+    compare_and_set_terminal_snapshots_enabled_at_path, refresh_and_decode_project_paths_from_path,
+    refresh_project_paths_from_path, save_settings_to_path_preserving_project_paths,
+    save_settings_with_project_paths_to_path, set_main_window_placement_at_path,
+    TerminalSnapshotSecuritySettings,
+};
 use save::{
-    compare_and_set_terminal_snapshots_enabled_at_path, preserve_main_window_placement_keys,
-    project_atomic_checkpoint, read_project_paths_from_disk,
+    io_error_kind_as_str, json_error_category_as_str, next_settings_save_op_id,
+    project_lists_from_projection, read_disk_object_for_write_typed, report_settings_save_error,
+    save_settings_value_with_startup, serialize_settings_component, write_value_atomic,
+    write_value_atomic_labeled, SettingsFileLock, SettingsSaveCause, SettingsSaveError,
+    SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveReportSurface, SettingsSaveStage,
+};
+#[cfg(test)]
+use save::{
+    preserve_main_window_placement_keys, project_atomic_checkpoint, read_project_paths_from_disk,
     read_pty_input_project_paths_strict_from_path,
     read_terminal_snapshot_security_settings_strict_from_path, render_diagnostic_path,
     render_settings_save_diagnostic, save_settings_to_path,
@@ -267,19 +280,6 @@ use save::{
     SETTINGS_LOCK_DEBUG_CAPACITY, SETTINGS_LOCK_DEBUG_PATH_BYTES, SETTINGS_LOCK_DEBUG_TEST_HOOKS,
     SETTINGS_LOCK_DEBUG_TEST_UNLOCK_ERROR, SETTINGS_LOCK_UNAVAILABLE_CODE,
     SETTINGS_SAVE_DIAGNOSTIC_CAPTURE,
-};
-use save::{
-    io_error_kind_as_str, json_error_category_as_str, next_settings_save_op_id,
-    project_lists_from_projection, read_disk_object_for_write_typed, report_settings_save_error,
-    save_settings_value_with_startup, serialize_settings_component, write_value_atomic,
-    write_value_atomic_labeled, SettingsFileLock, SettingsSaveCause, SettingsSaveError,
-    SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveReportSurface, SettingsSaveStage,
-};
-#[cfg(test)]
-pub(crate) use save::{
-    refresh_and_decode_project_paths_from_path, refresh_project_paths_from_path,
-    save_settings_to_path_preserving_project_paths, save_settings_with_project_paths_to_path,
-    set_main_window_placement_at_path, TerminalSnapshotSecuritySettings,
 };
 pub use save::{refresh_project_paths_from_disk, save_settings};
 use serde::{Deserialize, Serialize};
@@ -863,6 +863,10 @@ pub struct AppSettings {
     /// written by the #1327 startup update flow only.
     #[serde(default)]
     pub agent_auto_update_by_command: std::collections::BTreeMap<String, bool>,
+    #[serde(skip)]
+    pub(crate) pacman_disabled: std::collections::BTreeSet<String>,
+    #[serde(default, skip_serializing)]
+    pub(crate) agent_auto_update_edits: Vec<String>,
     /// #930 - when true (default), container coding-agent sessions copy the host
     /// user's credential file for that agent into the replica config dir at spawn
     /// and delete it on teardown. When false, the user supplies credentials

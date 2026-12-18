@@ -49,6 +49,7 @@ import type {
   UpdateInfo,
   AgentUpdateResult,
   AgentUpdateStatus,
+  PacmanSkip,
   AgentUpdatePrompt,
   AgentUpdateCommandRef,
   AgentUpdateNode,
@@ -1770,9 +1771,9 @@ export function onAgentUpdatePromptClosed(
 }
 
 export function onAgentUpdatesFinished(
-  callback: (payload: { results: AgentUpdateResult[] }) => void
+  callback: (payload: { results: AgentUpdateResult[]; pacmanSkips?: PacmanSkip[] }) => void
 ): Promise<UnlistenFn> {
-  return transport.listen<{ results: AgentUpdateResult[] }>(
+  return transport.listen<{ results: AgentUpdateResult[]; pacmanSkips?: PacmanSkip[] }>(
     "agent_updates_finished",
     (payload) => callback(payload)
   );

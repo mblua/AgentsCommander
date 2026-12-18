@@ -15,6 +15,26 @@ pub(crate) fn agent_program_is_file(path: &Path) -> bool {
     path.is_file()
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn agent_executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    path.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn matches_dispatcher(path: &Path, expected: &[u8]) -> io::Result<bool> {
+    use std::io::Read;
+    if !path.symlink_metadata()?.is_file() {
+        return Ok(false);
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(expected.len() as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes == expected)
+}
+
 pub(crate) fn registered_project_is_dir(path: &Path) -> bool {
     path.is_dir()
 }

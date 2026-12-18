@@ -339,6 +339,10 @@ pub(crate) fn compare_and_set_terminal_snapshots_enabled_at_path(
         }
     };
     candidate.local_overlay_state = current.local_overlay_state.clone();
+    candidate
+        .pacman_disabled
+        .clone_from(&current.pacman_disabled);
+    candidate.agent_auto_update_edits.clear();
     candidate.terminal_snapshots_enabled = enabled;
     if !disk_file_absent && disk_gate == enabled {
         return Ok(candidate);
