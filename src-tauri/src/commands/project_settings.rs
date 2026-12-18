@@ -73,7 +73,7 @@ async fn with_projects<T: Send + 'static>(
             .ok_or("Missing settings")?;
         let current = settings
             .blocking_current_read()
-            .map_err(|_| "Settings unavailable")?;
+            .map_err(|_error| "Settings unavailable")?;
         target.with_registered_projects(&current, allow_empty_read, |dir, projects| {
             run(
                 dir,
@@ -83,7 +83,7 @@ async fn with_projects<T: Send + 'static>(
         })
     })
     .await
-    .map_err(|_| "Project color operation failed")?
+    .map_err(|_error| "Project color operation failed")?
 }
 
 #[derive(serde::Serialize)]
@@ -131,7 +131,7 @@ async fn palette(
             Action::Remove => PaletteEdit::Remove(value),
         });
         let snapshot = palette_snapshot(dir, || registry, edit)
-            .map_err(|_| "Cannot read or edit project palette")?;
+            .map_err(|_error| "Cannot read or edit project palette")?;
         let colors = snapshot
             .colors
             .into_iter()
@@ -164,8 +164,8 @@ pub(crate) async fn edit_project_color_palette_inner(
     if !action.is_string() {
         return Err("Invalid palette action".into());
     }
-    let action = serde_json::from_value(action).map_err(|_| "Invalid palette action")?;
-    let color = serde_json::from_value(color).map_err(|_| "Invalid project color")?;
+    let action = serde_json::from_value(action).map_err(|_error| "Invalid palette action")?;
+    let color = serde_json::from_value(color).map_err(|_error| "Invalid project color")?;
     palette(settings, target, Some((action, color))).await
 }
 
@@ -214,7 +214,7 @@ pub(crate) async fn get_project_color_inner(
     let path = path.to_owned();
     with_projects(settings, target, false, move |dir, (active, _, _), ram| {
         let project = registered_project(ram, &active, &path)?;
-        registered_color(project, dir).map_err(|_| "Cannot read project color".into())
+        registered_color(project, dir).map_err(|_error| "Cannot read project color".into())
     })
     .await
 }
@@ -246,7 +246,7 @@ pub(crate) async fn set_project_color_inner(
     with_projects(settings, target, false, move |dir, (active, _, _), ram| {
         let project = registered_project(ram, &active, &path)?;
         save_project_color_with_palette(project, color.as_deref(), dir)
-            .map_err(|_| "Cannot save project color")?;
+            .map_err(|_error| "Cannot save project color")?;
         Ok(color)
     })
     .await

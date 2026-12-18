@@ -872,7 +872,7 @@ async fn project_refresh_snapshot_reopen_order_and_alias() {
                 std::fs::write(&file, br#"{"defaultShell":"sh","defaultShellArgs":[]}"#).unwrap();
                 let sidecar = root.join("project-paths.json");
                 let write = |paths: &[String]| {
-                    std::fs::write(&sidecar, json!({"projectPaths":paths}).to_string()).unwrap()
+                    std::fs::write(&sidecar, json!({"projectPaths":paths}).to_string()).unwrap();
                 };
                 write(&paths);
                 *state.write().await = AppSettings {
