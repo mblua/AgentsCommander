@@ -426,6 +426,20 @@ describe("ActionBar central views", () => {
     });
   }
 
+  it("updates the direct monitor title and accessible name when monitoring stops", async () => {
+    const value = settings({ contextHistoryEnabled: false, resourceMonitorEnabled: true });
+    const fake = await render(setup(value));
+    await settingsStore.load();
+    const direct = trigger();
+    expectDirect();
+
+    fake.resolve("get_settings", { ...value, resourceMonitorEnabled: false });
+    await settingsStore.load();
+    expect(trigger()).toBe(direct);
+    expect(direct.title).toBe("Resource Monitor disabled");
+    expect(direct.getAttribute("aria-label")).toBe("Resource Monitor disabled");
+  });
+
   it("keeps a direct monitor in the browser even when enabled", async () => {
     platform.tauri = false;
     await render();
