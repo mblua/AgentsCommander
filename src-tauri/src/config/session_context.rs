@@ -410,27 +410,7 @@ const MANAGED_CONTEXT_FILENAMES: &[&str] = &[
     AGENTS_MD_FILE_NAME,
 ];
 
-#[derive(Debug, Clone, Copy)]
-pub enum ManagedContextTarget {
-    Claude,
-    Antigravity,
-    Codex,
-    Pi,
-}
-
-impl ManagedContextTarget {
-    /// `pub` because the launch-time resolver in `agent_command.rs` and the
-    /// detection fallback in `commands/session.rs` map a detected target to its
-    /// filename.
-    pub fn filename(self) -> &'static str {
-        match self {
-            Self::Claude => CLAUDE_MD_FILE_NAME,
-            Self::Antigravity => AGENTS_MD_FILE_NAME,
-            Self::Codex => AGENTS_MD_FILE_NAME,
-            Self::Pi => AGENTS_MD_FILE_NAME,
-        }
-    }
-}
+pub use crate::config::instructions_filename::ManagedContextTarget;
 
 /// Special token in context[] that resolves to the global AgentsCommanderContext.md.
 /// `pub(crate)` so `root_agent.rs` migrates Root `context[]` arrays against this

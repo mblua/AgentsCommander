@@ -12,6 +12,7 @@ mod legacy_contexts;
 mod provisioning;
 mod skill_files;
 mod skill_snapshots;
+pub(crate) mod startup;
 
 use crate::config::shared_locations::SKILL_MD_FILENAME;
 pub use crate::config::ROOT_AGENT_DIR_NAME;
@@ -44,17 +45,17 @@ use legacy_contexts::{
     ROOT_CONTEXT_BEFORE_TOKEN_MINIMIZATION_MD, ROOT_CONTEXT_BEFORE_WORKSPACE_PROSE_MD,
     ROOT_COORDINATION_MESSAGING_PARAGRAPH, ROOT_ROLE_MD,
 };
+#[cfg(test)]
+pub(crate) use provisioning::is_root_agent_path_at;
 pub(crate) use provisioning::root_agent_path_requires_protection;
 #[cfg(test)]
 use provisioning::MINIMAL_ROOT_ROLE_MD;
 pub(crate) use provisioning::{ensure_default_root_agent_skills_at, verify_live_root_agent_path};
-pub use provisioning::{ensure_root_agent_dir, is_root_agent_dir_name, is_root_agent_path};
-#[cfg(test)]
-pub(crate) use provisioning::{ensure_root_agent_dir_at, is_root_agent_path_at};
 use provisioning::{
     is_link_or_reparse, validate_default_skill_directory, validate_root_agent_root_path,
     validate_root_agent_skills_root,
 };
+pub use provisioning::{is_root_agent_dir_name, is_root_agent_path};
 #[cfg(test)]
 use serde_json::Value;
 use skill_files::ensure_default_skill_file;
@@ -66,6 +67,8 @@ use skill_snapshots::{
     AGENCY_AGENTS_ROLES_BEFORE_TOKEN_MINIMIZATION, AGENCY_AGENTS_ROLES_SKILL_PRE_YAML_FIX,
     ROLE_SKILL_BOUNDARY_AUDIT_BEFORE_TOKEN_MINIMIZATION,
 };
+#[cfg(test)]
+pub(crate) use startup::{ensure_root_agent_dir, ensure_root_agent_dir_at};
 #[cfg(test)]
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -153,7 +156,7 @@ pub(crate) fn ensure_project_question_board_skill_at(ac_root: &Path) -> Result<(
 /// skill switched off leave the skill exactly as it is: never created, repaired or deleted.
 pub(crate) fn ensure_default_project_skills(
     ac_root: &Path,
-    seeding: Option<&crate::config::settings::ProjectSkillSeeding>,
+    seeding: Option<&crate::config::settings::project_skill_seeding::ProjectSkillSeeding>,
 ) {
     let Some(seeding) = seeding else {
         log::warn!(
@@ -191,7 +194,7 @@ pub(crate) fn ensure_default_project_skills(
 /// #5914 Boot backfill for one project's `.ac`: ensures `project-skills/`, then runs the gate.
 pub(crate) fn backfill_default_project_skills(
     ac_root: &Path,
-    seeding: &crate::config::settings::ProjectSkillSeeding,
+    seeding: &crate::config::settings::project_skill_seeding::ProjectSkillSeeding,
 ) {
     if let Err(error) = crate::config::shared_locations::ensure_project_skills_dir(ac_root) {
         log::warn!(

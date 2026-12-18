@@ -705,7 +705,7 @@ fn start_menu_guard_and_ipc_observer(
 
 fn provision_startup_messages(messages: &crate::config::injected_messages::MessageWarnings) {
     use crate::config::injected_messages as injected;
-    if let Err(e) = crate::config::root_agent::ensure_root_agent_dir() {
+    if let Err(e) = crate::config::root_agent::startup::ensure_root_agent_dir() {
         log::error!("[root-agent] Failed to provision root agent directory: {e}");
     }
 
