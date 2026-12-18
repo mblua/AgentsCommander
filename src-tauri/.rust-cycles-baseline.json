@@ -31,31 +31,6 @@
       ]
     },
     {
-      "id": "5d45f7cf5c8be6a7",
-      "members": [
-        "agentscommander_lib::commands::role_templates",
-        "agentscommander_lib::config::agency_cache",
-        "agentscommander_lib::config::role_templates",
-        "agentscommander_lib::config::seeded_context_templates",
-        "agentscommander_lib::config::seeded_context_templates::overwrite",
-        "agentscommander_lib::config::seeded_context_templates::retire",
-        "agentscommander_lib::config::seeded_context_templates::specs",
-        "agentscommander_lib::config::seeded_context_templates::state",
-        "agentscommander_lib::config::seeded_context_templates::sync",
-        "agentscommander_lib::config::session_context",
-        "agentscommander_lib::config::session_context::agent_template",
-        "agentscommander_lib::config::session_context::builders",
-        "agentscommander_lib::config::session_context::default_context",
-        "agentscommander_lib::config::session_context::default_context_values",
-        "agentscommander_lib::config::session_context::legacy_detection",
-        "agentscommander_lib::config::session_context::materialize",
-        "agentscommander_lib::config::session_context::repos",
-        "agentscommander_lib::config::session_context::skill_index",
-        "agentscommander_lib::config::session_context::skill_sections",
-        "agentscommander_lib::config::session_context::templates"
-      ]
-    },
-    {
       "id": "3e3c1a418c8baa73",
       "members": [
         "agentscommander_lib::commands::wg_delete_diagnostic",
@@ -155,6 +130,28 @@
         "agentscommander_lib::config::seed_manifest::state",
         "agentscommander_lib::config::seed_manifest::windows",
         "agentscommander_lib::config::seed_manifest::wire"
+      ]
+    },
+    {
+      "id": "6ec492289f8cd09d",
+      "members": [
+        "agentscommander_lib::config::seeded_context_templates",
+        "agentscommander_lib::config::seeded_context_templates::overwrite",
+        "agentscommander_lib::config::seeded_context_templates::retire",
+        "agentscommander_lib::config::seeded_context_templates::specs",
+        "agentscommander_lib::config::seeded_context_templates::state",
+        "agentscommander_lib::config::seeded_context_templates::sync",
+        "agentscommander_lib::config::session_context",
+        "agentscommander_lib::config::session_context::agent_template",
+        "agentscommander_lib::config::session_context::builders",
+        "agentscommander_lib::config::session_context::default_context",
+        "agentscommander_lib::config::session_context::default_context_values",
+        "agentscommander_lib::config::session_context::legacy_detection",
+        "agentscommander_lib::config::session_context::materialize",
+        "agentscommander_lib::config::session_context::repos",
+        "agentscommander_lib::config::session_context::skill_index",
+        "agentscommander_lib::config::session_context::skill_sections",
+        "agentscommander_lib::config::session_context::templates"
       ]
     },
     {
