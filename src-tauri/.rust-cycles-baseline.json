@@ -95,15 +95,6 @@
       ]
     },
     {
-      "id": "29a8d12ed8780453",
-      "members": [
-        "agentscommander_lib::config::root_agent",
-        "agentscommander_lib::config::root_agent::file_io",
-        "agentscommander_lib::config::root_agent::provisioning",
-        "agentscommander_lib::config::root_agent::skill_files"
-      ]
-    },
-    {
       "id": "a66021f39a16ff44",
       "members": [
         "agentscommander_lib::config::sessions_persistence",
