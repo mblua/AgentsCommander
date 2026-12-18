@@ -514,7 +514,7 @@ pub(crate) fn root_runtime_values(
         ("APP_CONFIG_DIR", display_path(config_dir)),
         (
             "AGENCY_CACHE_DIR",
-            display_path(&config_dir.join(crate::commands::role_templates::AGENCY_TEMPLATES_DIR)),
+            display_path(&config_dir.join(crate::config::instance_artifacts::AGENCY_TEMPLATES_DIR)),
         ),
         ("ROOT_SKILLS_DIR", display_path(&canonical.join("skills"))),
         ("SKILLS_LIST", render_root_skills_list(&index)),
