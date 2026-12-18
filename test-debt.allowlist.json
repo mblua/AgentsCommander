@@ -2,6 +2,14 @@
   "version": 1,
   "entries": [
     {
+      "id": "rust:src-tauri/src/agent_update/tests/pass_end.rs::pacman_arch_omarchy_profile",
+      "category": "ignored-rust-test",
+      "owner": "dev-rust",
+      "issue": 6009,
+      "reason": "Requires Omarchy and pacman-installed Codex on Arch Linux. CI has no Arch host.",
+      "resolution": "Run pacman_arch_omarchy_profile with --ignored in its isolated profile."
+    },
+    {
       "id": "rust:src-tauri/src/commands/window/main_window_diagnostics/tests.rs::gtk_lifecycle_and_propagation",
       "category": "ignored-rust-test",
       "owner": "dev-rust",
