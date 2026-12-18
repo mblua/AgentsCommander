@@ -920,6 +920,8 @@ const RoomGroupRail: Component<RoomGroupRailProps> = (props) => {
     onCleanup(() => document.removeEventListener("click", containContextMenuClick, false));
   });
   let dismissContextMenu: ((ev?: Event) => void) | null = null;
+  let contextMenuCloseTimer: number | undefined;
+  let contextMenuRegistrationTimer: number | undefined;
 
   createEffect(() => {
     workgroupGroupsStore.reconcileActiveProject(props.projects.map((project) => project.path));
@@ -938,7 +940,15 @@ const RoomGroupRail: Component<RoomGroupRailProps> = (props) => {
     previousProjects = projects;
   });
 
+  const cancelContextMenuClose = () => {
+    window.clearTimeout(contextMenuCloseTimer);
+    contextMenuCloseTimer = undefined;
+  };
+
   const cleanupContextMenu = () => {
+    cancelContextMenuClose();
+    window.clearTimeout(contextMenuRegistrationTimer);
+    contextMenuRegistrationTimer = undefined;
     if (!dismissContextMenu) return;
     window.removeEventListener("click", dismissContextMenu);
     window.removeEventListener("contextmenu", dismissContextMenu);
@@ -963,29 +973,42 @@ const RoomGroupRail: Component<RoomGroupRailProps> = (props) => {
     });
   };
 
+  const closeContextMenu = () => {
+    setContextTarget(null);
+    cleanupContextMenu();
+  };
+
+  const scheduleContextMenuClose = () => {
+    cancelContextMenuClose();
+    const timer = window.setTimeout(() => {
+      if (contextMenuCloseTimer !== timer) return;
+      contextMenuCloseTimer = undefined;
+      if (!contextMenuEl?.matches(":hover")) closeContextMenu();
+    }, 1500);
+    contextMenuCloseTimer = timer;
+  };
+
   const openContextMenu = (event: MouseEvent, target: RailContextTarget) => {
     event.preventDefault();
     event.stopPropagation();
     cleanupContextMenu();
     setContextMenuPos({ x: event.clientX, y: event.clientY });
     setContextTarget(target);
+    scheduleContextMenuClose();
     const dismiss = (ev?: Event) => {
       if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
-      setContextTarget(null);
-      cleanupContextMenu();
+      closeContextMenu();
     };
-    dismissContextMenu = dismiss;
-    setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      if (contextMenuRegistrationTimer !== timer) return;
+      contextMenuRegistrationTimer = undefined;
       positionContextMenu(event.clientX, event.clientY);
+      dismissContextMenu = dismiss;
       window.addEventListener("click", dismiss);
       window.addEventListener("contextmenu", dismiss);
       window.addEventListener("keydown", dismiss as EventListener);
-    });
-  };
-
-  const closeContextMenu = () => {
-    setContextTarget(null);
-    cleanupContextMenu();
+    }, 0);
+    contextMenuRegistrationTimer = timer;
   };
 
   createEffect(() => {
@@ -1082,6 +1105,8 @@ const RoomGroupRail: Component<RoomGroupRailProps> = (props) => {
             }}
             class="session-context-menu"
             style={{ left: `${contextMenuPos().x}px`, top: `${contextMenuPos().y}px` }}
+            onPointerEnter={cancelContextMenuClose}
+            onPointerLeave={scheduleContextMenuClose}
             data-ac-testid="workgroupGroups.contextMenu"
             data-ac-role="menu"
           >
