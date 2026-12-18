@@ -47,6 +47,8 @@ describe("createQuestionBoardAPI", () => {
     await api.status();
     await api.open();
     await api.list();
+    await api.setRoomHidden("abc", true);
+    await api.setRoomHidden("abc", false);
     await api.answer(7, ["A", "B"], "note");
     await api.close(8);
     await api.reopen(9);
@@ -54,6 +56,8 @@ describe("createQuestionBoardAPI", () => {
       { cmd: "question_board_status" },
       { cmd: "question_board_open" },
       { cmd: "question_board_list" },
+      { cmd: "question_board_set_room_hidden", args: { roomKey: "abc", hidden: true } },
+      { cmd: "question_board_set_room_hidden", args: { roomKey: "abc", hidden: false } },
       { cmd: "question_board_answer", args: { id: 7, picked: ["A", "B"], text: "note" } },
       { cmd: "question_board_close", args: { id: 8 } },
       { cmd: "question_board_reopen", args: { id: 9 } },

@@ -55,6 +55,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  document.documentElement.classList.remove("light-theme");
   dispose?.();
   dispose = undefined;
 });
@@ -118,6 +119,46 @@ describe("RoomQuestions", () => {
     expect(stopArchive).toHaveBeenCalledOnce();
     expect(stopChanged).toHaveBeenCalledOnce();
     expect(stopConnected).toHaveBeenCalledOnce();
+  });
+
+  it.each(["dark", "light"])("uses one neutral hidden badge in %s mode", async (theme) => {
+    document.documentElement.classList.toggle("light-theme", theme === "light");
+    status(2, false, { ...room(keyA, 1, true), hidden: true }, room(keyB, 2));
+    dispose = render(() => (
+      <>
+        <QuestionBoardButton onError={onError} />
+        <RoomQuestions path={a + "/__agent_a"} coord={true} />
+        <RoomQuestions path={a + "/__agent_b"} coord={false} />
+      </>
+    ), root);
+    await flush();
+    expect(root.querySelectorAll(".room-question-count")).toHaveLength(1);
+    expect(badge()?.classList.contains("room-hidden-count")).toBe(true);
+    expect(badge()?.classList.contains("blocking")).toBe(false);
+    expect(badge()?.title).toBe("1 question in this room needs your answer (hidden)");
+    expect(badge()?.getAttribute("aria-label")).toBe(badge()?.title);
+    expect(globalCount()?.textContent).toBe("2");
+    expect(globalCount()?.closest(".has-blocking")).toBeNull();
+
+    status(2, false, { ...room(keyA, 2), hidden: true }, room(keyB, 2));
+    emit({ openCount: 5 });
+    await flush();
+    expect(badge()?.textContent).toBe("2");
+    expect(globalCount()?.textContent).toBe("2");
+
+    status(3, true, room(keyA, 1, true), room(keyB, 2));
+    emit({ openCount: 3 });
+    await flush();
+    expect(globalCount()?.textContent).toBe("3");
+    expect(globalCount()?.closest(".has-blocking")).not.toBeNull();
+    expect(badge()?.classList.contains("room-hidden-count")).toBe(false);
+    expect(badge()?.classList.contains("blocking")).toBe(true);
+    expect(badge()?.title).toContain("(blocking)");
+
+    status(2, false, { ...room(keyA, 0), hidden: true }, room(keyB, 2));
+    emit({ openCount: 3 });
+    await flush();
+    expect(badge()).toBeNull();
   });
 
   it("tracks path and coordinator changes without matching a different project", async () => {

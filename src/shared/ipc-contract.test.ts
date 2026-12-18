@@ -20,6 +20,7 @@ const WS_ONLY_COMMANDS = [
   "get_pty_size",
   "subscribe_session",
   "question_board_list",
+  "question_board_set_room_hidden",
   "question_board_answer",
   "question_board_close",
   "question_board_reopen",

@@ -77,7 +77,6 @@ html[data-window="questions"] .qb-page .qb-action-label {
 }
 
 .qb-zoom button,
-.qb-project,
 .qb-empty button {
   background: var(--sidebar-surface);
   border: 1px solid var(--sidebar-border);
@@ -107,14 +106,85 @@ html[data-window="questions"] .qb-page .qb-action-label {
   scroll-margin-top: var(--qb-bar-h, 46px);
 }
 
-.qb-page .qb-project {
-  font-weight: 600;
+.qb-project-row,
+.qb-room-row {
+  display: flex;
+  align-items: center;
+}
+
+.qb-project-row {
+  border: 1px solid var(--sidebar-border);
+  border-radius: 6px;
   background: color-mix(in srgb, var(--qb-project-color, var(--sidebar-surface)) 14%,
     var(--sidebar-surface));
 }
 
-.qb-project:hover {
+.qb-page .qb-project {
+  min-width: 0;
+  flex: 1;
+  padding: 5px 9px;
+  font-weight: 600;
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+  cursor: pointer;
+}
+
+.qb-project-row:hover {
   border-color: var(--sidebar-fg-dim);
+}
+
+.qb-page .qb-eye,
+.qb-page .qb-room-hide {
+  margin-right: 8px;
+  padding: 3px 7px;
+  font-size: 12px;
+  background: transparent;
+  border: 1px solid var(--sidebar-border);
+  border-radius: 5px;
+  cursor: pointer;
+  scroll-margin-top: var(--qb-bar-h, 46px);
+}
+
+.qb-page .qb-eye {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-color: transparent;
+}
+
+.qb-eye svg {
+  width: 16px;
+  height: 16px;
+}
+
+.qb-page .qb-eye[aria-pressed="true"] {
+  background: var(--sidebar-active);
+}
+
+.qb-page .qb-eye:hover,
+.qb-page .qb-room-hide:enabled:hover {
+  background: var(--sidebar-hover);
+}
+
+.qb-page .qb-room-hide:disabled {
+  cursor: wait;
+}
+
+.qb-project-row button:focus-visible,
+.qb-room-row button:focus-visible {
+  outline: 2px solid var(--sidebar-fg);
+  outline-offset: -2px;
+}
+
+.qb-room-row {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.qb-page .qb-room-hide {
+  margin: 6px 8px 6px auto;
+  max-width: calc(100% - 16px);
 }
 
 .qb-project-label {
@@ -131,7 +201,8 @@ html[data-window="questions"] .qb-page .qb-action-label {
 
 .qb-room {
   box-sizing: border-box;
-  width: 100%;
+  min-width: 0;
+  flex: 1 1 220px;
   border: 0;
   border-radius: 10px 10px 0 0;
   background: transparent;
@@ -206,7 +277,8 @@ html[data-window="questions"] .qb-page .qb-action-label {
   border-left: 3px solid var(--status-blocked);
 }
 
-.qb-card-waiting {
+.qb-room-box.is-hidden-room:not(:hover, :focus-within),
+.qb-room-box:not(.is-hidden-room) .qb-card-waiting {
   opacity: 0.5;
 }
 
@@ -520,6 +592,8 @@ html[data-window="questions"] .qb-page .qb-action-label {
   }
 
   .qb-card,
+  .qb-page .qb-eye,
+  .qb-page .qb-room-hide,
   .qb-project,
   .qb-room {
     scroll-margin-top: 0;

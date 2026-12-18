@@ -128,10 +128,14 @@ interface ProjectGroup {
   name: string;
   color?: string | null;
   total: number;
+  hasHidden: boolean;
+  hiddenWaiting: number;
   rooms: string[];
 }
 
 interface RoomGroup {
+  hidden: boolean;
+  actionKey?: string;
   project: string;
   name: string;
   title: string;
@@ -141,23 +145,47 @@ interface RoomGroup {
 }
 
 /** Stable primitive keys let a single keyed list move headers and cards independently. */
-export function groupRows(order: readonly number[], byId: ReadonlyMap<number, QuestionView>) {
+export function groupRows(
+  order: readonly number[],
+  byId: ReadonlyMap<number, QuestionView>,
+  hiddenKeys: ReadonlySet<string> = new Set(),
+  filters: BoardFilters = DEFAULT_FILTERS,
+) {
+  const openKeys = new Set<string>();
+  for (const q of byId.values()) {
+    if (q.room !== null && q.roomKey && isOpen(q)) openKeys.add(q.roomKey);
+  }
   const projects = new Map<string, ProjectGroup>();
   const rooms = new Map<string, RoomGroup>();
   for (const id of order) {
     const q = byId.get(id);
     if (!q) continue;
+    const roomKey = q.room === null ? undefined : q.roomKey;
+    const hidden = !!roomKey && hiddenKeys.has(roomKey);
+    // mergeOrder retains stale cards. Only reveal hidden rows still matching this view.
+    if (hidden && !matches(q, filters)) continue;
     const key = groupKeys(q);
     let project = projects.get(key.project);
     if (!project) {
-      project = { name: q.project, color: q.projectColor, total: 0, rooms: [] };
+      project = {
+        name: q.project, color: q.projectColor, total: 0, rooms: [],
+        hasHidden: false, hiddenWaiting: 0,
+      };
       projects.set(key.project, project);
     }
-    project.total++;
+    const waiting = isOpen(q) && q.turn === "user";
+    if (hidden) {
+      project.hasHidden = true;
+      if (waiting) project.hiddenWaiting++;
+    } else {
+      project.total++;
+    }
     let room = rooms.get(key.room);
     if (!room) {
       room = {
         project: key.project,
+        hidden,
+        actionKey: roomKey && openKeys.has(roomKey) ? roomKey : undefined,
         name: q.room ?? "Project agents",
         title: q.room === null ? "No room" : q.taskTitle?.trim() || "Untitled task",
         waiting: 0,
@@ -168,7 +196,7 @@ export function groupRows(order: readonly number[], byId: ReadonlyMap<number, Qu
       rooms.set(key.room, room);
     }
     room.ids.push(id);
-    if (isOpen(q) && q.turn === "user") room.waiting++;
+    if (waiting) room.waiting++;
     if (isOpen(q) && q.blocking) room.blocking++;
   }
   const rows: (string | number)[] = [];

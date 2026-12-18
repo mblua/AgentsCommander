@@ -33,6 +33,10 @@ const errorText = (error: unknown): string =>
 const distinct = (values: (string | null)[]): string[] =>
   [...new Set(values.filter((v): v is string => !!v))].sort((a, b) => a.localeCompare(b));
 
+const revealLabel = "Reveal hidden questions in this project";
+const hideLabel = "Hide this room's questions for later";
+const unhideLabel = "Unhide this room's questions";
+
 const filtersKey = "agentscommander.questions.filters.v1";
 
 function readFilters() {
@@ -66,7 +70,15 @@ const QuestionsApp: Component = () => {
     projectSelect.value = projects().includes(project) ? project : "";
     roomSelect.value = rooms().includes(room) ? room : "";
   });
-  const groups = createMemo(() => groupRows(order(), byId()));
+  const [hiddenKeys, setHiddenKeys] = createSignal(new Set<string>());
+  const [revealed, setRevealed] = createSignal(new Set<string>());
+  const [pendingRooms, setPendingRooms] = createStore<Record<string, boolean>>({});
+  const [roomError, setRoomError] = createSignal<string>();
+  const groups = createMemo(() => groupRows(order(), byId(), hiddenKeys(), filters()));
+  const suppressed = (key: string) => {
+    const room = groups().rooms.get(key);
+    return !!room?.hidden && !revealed().has(room.project);
+  };
   const headerKeys = createMemo(() =>
     groups().rows.filter((key): key is string => typeof key === "string"),
   );
@@ -85,13 +97,21 @@ const QuestionsApp: Component = () => {
   const roomOpen = (key: string) => focus() ? activeRoom() === key : !collapsed().has(key);
   const hidden = (q: QuestionView) => {
     const { project, room } = groupKeys(q);
-    return collapsed().has(project) || !roomOpen(room);
+    return collapsed().has(project) || !roomOpen(room) || suppressed(room);
   };
   const setExpanded = (key: string, expanded: boolean) => {
     const next = new Set(collapsed());
     if (expanded) next.delete(key);
     else next.add(key);
     setCollapsed(next);
+  };
+  const toggleReveal = (project: string) => {
+    const next = new Set(revealed());
+    if (!next.delete(project)) {
+      next.add(project);
+      setExpanded(project, true);
+    }
+    setRevealed(next);
   };
   const expandRoom = (key: string) => {
     lastOpened = key;
@@ -105,7 +125,7 @@ const QuestionsApp: Component = () => {
   };
   const enterFocus = () => {
     const visible = groups().rows.filter((key): key is string => {
-      if (typeof key !== "string") return false;
+      if (typeof key !== "string" || suppressed(key)) return false;
       const room = groups().rooms.get(key);
       return !!room && !collapsed().has(room.project) && !collapsed().has(key);
     });
@@ -183,7 +203,18 @@ const QuestionsApp: Component = () => {
     }
   };
 
-  const apply = (next: QuestionView[]) => preservePosition(() => {
+  const apply = (next: QuestionView[], keys: string[] = []) => preservePosition(() => {
+    const hidden = new Set(keys);
+    setHiddenKeys(hidden);
+    if (revealed().size) {
+      const keep = new Set<string>();
+      for (const q of next) {
+        if (!q.roomKey || !hidden.has(q.roomKey)) continue;
+        const { project } = groupKeys(q);
+        if (revealed().has(project)) keep.add(project);
+      }
+      setRevealed(keep);
+    }
     const current = filters();
     const valid = reconcileFilters(current, next);
     if (valid !== current) {
@@ -213,27 +244,27 @@ const QuestionsApp: Component = () => {
   });
 
   // At most one list() in flight, plus one follow-up when a trigger arrived meanwhile.
-  let inFlight = false;
+  let inFlight: Promise<void> | undefined;
   let again = false;
   let archiveGeneration = 0;
   let disposed = false;
-  const refresh = async () => {
+  const refresh = () => {
     if (disposed) return;
-    if (inFlight) {
-      again = true;
-      return;
-    }
-    inFlight = true;
+    if (inFlight) again = true;
+    else inFlight = loadSnapshots();
+    return inFlight;
+  };
+  const loadSnapshots = async () => {
     try {
       do {
         again = false;
         const generation = archiveGeneration;
         try {
           const before = drafts.snapshot();
-          const { questions } = await QuestionBoardAPI.list();
+          const { questions, hiddenRoomKeys } = await QuestionBoardAPI.list();
           if (disposed) return;
           if (generation !== archiveGeneration) continue;
-          apply(questions);
+          apply(questions, hiddenRoomKeys);
           drafts.prune(before, questions);
           setRefreshError(null);
         } catch (error) {
@@ -242,8 +273,23 @@ const QuestionsApp: Component = () => {
         }
       } while (again && !disposed);
     } finally {
-      inFlight = false;
+      inFlight = undefined;
     }
+  };
+
+  const changeRoom = async (key: string, hidden: boolean) => {
+    if (pendingRooms[key]) return;
+    setPendingRooms(key, true);
+    setRoomError(undefined);
+    try {
+      await QuestionBoardAPI.setRoomHidden(key, hidden);
+    } catch (error) {
+      if (!disposed) setRoomError(`Could not update room: ${errorText(error)}`);
+    }
+    // A lost reply can still mean the write committed. Always await a fresh snapshot.
+    if (disposed) return;
+    await refresh();
+    if (!disposed) setPendingRooms(key, false);
   };
 
   const toggle = (id: number) => {
@@ -274,7 +320,11 @@ const QuestionsApp: Component = () => {
       if (!unchanged) return;
       setUi(id, { picks: [], draft: "", open: false, formOpen: false, error: null });
       resort();
-      const next = nextWaiting(order(), byId(), id);
+      const candidates = order().filter((candidate) => {
+        const q = byId().get(candidate);
+        return q && !suppressed(groupKeys(q).room);
+      });
+      const next = nextWaiting(candidates, byId(), id);
       if (next === undefined || disposed) return;
       const { project, room } = groupKeys(byId().get(next)!);
       batch(() => {
@@ -527,13 +577,16 @@ const QuestionsApp: Component = () => {
           >+</button>
         </div>
       </div>
+      <Show when={roomError()}>
+        <div class="qb-refresh-error" role="alert">{roomError()}</div>
+      </Show>
       <Show when={refreshError()}>
         <div
           data-ac-testid="questions.refreshError"
           class="qb-refresh-error" role="alert">{refreshError()}</div>
       </Show>
       <div class="qb-list" data-ac-testid="questions.list" ref={list}>
-        <Show when={loaded() && order().length === 0}>
+        <Show when={loaded() && groups().rows.length === 0}>
           <div class="qb-empty" data-ac-testid="questions.empty">
             No questions match these filters.
             <button type="button" onClick={() => setFilter(DEFAULT_FILTERS)}>Clear filters</button>
@@ -546,44 +599,84 @@ const QuestionsApp: Component = () => {
               const project = () => groups().projects.get(id);
               const style = createMemo(() => projectColorStyle(project()?.color));
               return (
-                <button
-                  type="button"
-                  class="qb-project"
-                  data-ac-testid={`questions.project.${encoded}`}
-                  aria-expanded={!collapsed().has(id)}
-                  style={{ "--qb-project-color": style()?.background }}
-                  onClick={() => setExpanded(id, collapsed().has(id))}
-                >
-                  <span aria-hidden="true">{collapsed().has(id) ? "▸" : "▾"}</span>
-                  <span class="qb-project-label" style={style()}>Project</span>
-                  <span>: {project()?.name} ({project()?.total})</span>
-                </button>
+                <div class="qb-project-row" style={{ "--qb-project-color": style()?.background }}>
+                  <button
+                    type="button"
+                    class="qb-project"
+                    data-ac-testid={`questions.project.${encoded}`}
+                    aria-expanded={!collapsed().has(id)}
+                    onClick={() => setExpanded(id, collapsed().has(id))}
+                  >
+                    <span aria-hidden="true">{collapsed().has(id) ? "▸" : "▾"}</span>
+                    <span class="qb-project-label" style={style()}>Project</span>
+                    <span>: {project()?.name} ({project()?.total})</span>
+                  </button>
+                  <Show when={project()?.hasHidden}>
+                    <button
+                      type="button"
+                      class="qb-eye"
+                      title={revealLabel}
+                      aria-label={revealLabel}
+                      aria-pressed={revealed().has(id)}
+                      onClick={() => toggleReveal(id)}
+                    >
+                      <svg
+                        viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        stroke-width="1.8" aria-hidden="true"
+                      >
+                        <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                        <circle cx="12" cy="12" r="3" />
+                        <Show when={!revealed().has(id)}><path d="M3 3l18 18" /></Show>
+                      </svg>
+                      {project()?.hiddenWaiting}
+                    </button>
+                  </Show>
+                </div>
               );
             }
             const room = () => groups().rooms.get(id);
-            const projectHidden = () => {
+            const roomHidden = () => {
               const current = room();
-              return !current || collapsed().has(current.project);
+              return !current || collapsed().has(current.project) || suppressed(id);
             };
+            const label = () => room()?.hidden ? unhideLabel : hideLabel;
             return (
-              <div class="qb-room-box" hidden={projectHidden()}>
-                <button
-                  type="button"
-                  class="qb-room"
-                  data-ac-testid={`questions.room.${encoded}`}
-                  hidden={projectHidden()}
-                  aria-expanded={roomOpen(id)}
-                  onClick={() => toggleRoom(id)}
-                >
-                  <span aria-hidden="true">{roomOpen(id) ? "▾" : "▸"}</span>
-                  <span>
-                    <strong>{room()?.title}</strong>
-                    <span class="qb-room-meta">
-                      {room()?.name} · {room()?.waiting} waiting for you ·
-                      {" "}{room()?.blocking} blocking
+              <div
+                class="qb-room-box"
+                classList={{ "is-hidden-room": room()?.hidden }}
+                hidden={roomHidden()}
+              >
+                <div class="qb-room-row">
+                  <button
+                    type="button"
+                    class="qb-room"
+                    data-ac-testid={`questions.room.${encoded}`}
+                    hidden={roomHidden()}
+                    aria-expanded={roomOpen(id)}
+                    onClick={() => toggleRoom(id)}
+                  >
+                    <span aria-hidden="true">{roomOpen(id) ? "▾" : "▸"}</span>
+                    <span>
+                      <strong>{room()?.title}</strong>
+                      <span class="qb-room-meta">
+                        {room()?.name} · {room()?.waiting} waiting for you ·
+                        {" "}{room()?.blocking} blocking
+                      </span>
                     </span>
-                  </span>
-                </button>
+                  </button>
+                  <Show when={room()?.actionKey}>
+                    {(key) => (
+                      <button
+                        type="button"
+                        class="qb-room-hide"
+                        title={label()}
+                        aria-label={label()}
+                        disabled={pendingRooms[key()]}
+                        onClick={() => void changeRoom(key(), !room()?.hidden)}
+                      >{label()}</button>
+                    )}
+                  </Show>
+                </div>
                 <div class="qb-room-cards" hidden={!roomOpen(id)}>
                   <For each={room()?.ids ?? []}>{renderCard}</For>
                 </div>
