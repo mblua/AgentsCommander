@@ -124,6 +124,78 @@ afterEach(() => {
 });
 
 describe("room groups", () => {
+  it("groups interleaved questions under each room even when names match", async () => {
+    await mount(
+      question(5, "A"),
+      question(4, "A", { roomKey: "room-2" }),
+      question(3, "A"),
+      question(2, "B"),
+    );
+    const list = root.querySelector(".qb-list")!;
+    const boxes = () => [...list.querySelectorAll(":scope > .qb-room-box")];
+    const checkGroups = () => {
+      const [a, b] = projects();
+      const [first, second, third] = boxes();
+      expect([...list.children]).toEqual([a, first, second, b, third]);
+      expect(a.textContent).toContain("A (3)");
+      expect(b.textContent).toContain("B (1)");
+      expect(list.querySelector("button article, .qb-list > article")).toBeNull();
+      expect(list.querySelectorAll("article")).toHaveLength(4);
+      const cards = [[card(5), card(3)], [card(4)], [card(2)]];
+      boxes().forEach((box, index) => {
+        const body = box.querySelector(".qb-room-cards")!;
+        expect([...box.children]).toEqual([rooms()[index], body]);
+        expect([...body.children]).toEqual(cards[index]);
+      });
+    };
+    checkGroups();
+    const search = root.querySelector<HTMLInputElement>("input[type=search]")!;
+    input(search, "Question 4");
+    expect([...list.children]).toEqual([projects()[0], boxes()[0]]);
+    expect(projects()[0].textContent).toContain("A (1)");
+    expect([...boxes()[0].querySelectorAll("article")]).toEqual([card(4)]);
+    input(search, "");
+    checkGroups();
+  });
+
+  it("keeps a draft mounted when folding its room by test ID and its project", async () => {
+    const q = question(2, "A");
+    await mount(q, question(1, "B"));
+    draft(2, "keep me");
+    const article = card(2);
+    const answer = field(2);
+    const projectKey = JSON.stringify(["project", "key", q.projectKey]);
+    const roomKey = JSON.stringify(["room", projectKey, "key", q.roomKey]);
+    const testId = "questions.room." + encodeURIComponent(roomKey);
+    const target = root.querySelector<HTMLButtonElement>(`[data-ac-testid="${testId}"]`)!;
+    const box = article.closest<HTMLElement>(".qb-room-box")!;
+    expect(box).not.toBeNull();
+    expect(target).toBe(box.querySelector("button.qb-room"));
+    const body = box.querySelector<HTMLElement>(".qb-room-cards")!;
+    const [project] = projects();
+    const checkFold = (roomFolded: boolean, projectFolded: boolean) => {
+      expect(expanded(target)).toBe(String(!roomFolded));
+      expect(expanded(project)).toBe(String(!projectFolded));
+      expect(box.hidden).toBe(projectFolded);
+      expect(target.hidden).toBe(projectFolded);
+      expect(body.hidden).toBe(roomFolded);
+      expect(article.hidden).toBe(roomFolded || projectFolded);
+      expect(card(1).hidden).toBe(false);
+      expect(expanded(rooms()[1])).toBe("true");
+      expect(card(2)).toBe(article);
+      expect(field(2)).toBe(answer);
+      expect(answer.value).toBe("keep me");
+    };
+    target.click();
+    checkFold(true, false);
+    target.click();
+    checkFold(false, false);
+    project.click();
+    checkFold(false, true);
+    project.click();
+    checkFold(false, false);
+  });
+
   it("restores focus on the first filtered room and respects a later fold", async () => {
     localStorage.setItem(filtersKey, JSON.stringify({ focus: true, text: "Question" }));
     await mount(question(1, "B"), question(2, "A"), question(3, "C", { question: "skip" }));
@@ -238,6 +310,9 @@ describe("room groups", () => {
     expect(room.textContent).toContain("Untitled task");
     expect(none.textContent).toContain("No room");
     expect(none.textContent).toContain("Project agents");
+    const noRoom = none.closest(".qb-room-box")!;
+    expect(noRoom).not.toBeNull();
+    expect([...noRoom.querySelectorAll("article")]).toEqual([card(3)]);
     room.click();
     expect(expanded(room)).toBe("false");
     expect(room.textContent).toContain("same name · 1 waiting for you · 1 blocking");

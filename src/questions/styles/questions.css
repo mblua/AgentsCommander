@@ -78,7 +78,6 @@ html[data-window="questions"] .qb-page .qb-action-label {
 
 .qb-zoom button,
 .qb-project,
-.qb-room,
 .qb-empty button {
   background: var(--sidebar-surface);
   border: 1px solid var(--sidebar-border);
@@ -114,14 +113,42 @@ html[data-window="questions"] .qb-page .qb-action-label {
     var(--sidebar-surface));
 }
 
-.qb-project:hover,
-.qb-room:hover {
+.qb-project:hover {
   border-color: var(--sidebar-fg-dim);
 }
 
 .qb-project-label {
   padding: 1px 6px;
   border-radius: 4px;
+}
+
+.qb-room-box {
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--sidebar-fg) 16%, transparent);
+  border-radius: 10px;
+  background: var(--sidebar-surface);
+}
+
+.qb-room {
+  box-sizing: border-box;
+  width: 100%;
+  border: 0;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.qb-room[aria-expanded="false"] {
+  border-radius: 10px;
+}
+
+.qb-room-cards:not([hidden]) {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 8px 8px 22px;
 }
 
 .qb-room-meta {
@@ -483,6 +510,10 @@ html[data-window="questions"] .qb-page .qb-action-label {
 
 /* Container width also reflects zoom on #root, unlike viewport media queries. */
 @container (max-width: 760px) {
+  .qb-room-cards:not([hidden]) {
+    padding: 0 4px 6px 10px;
+  }
+
   .qb-bar,
   .qb-head-open {
     position: static;
@@ -514,6 +545,10 @@ html[data-window="questions"] .qb-page .qb-action-label {
 }
 
 @container (max-width: 240px) {
+  .qb-room-cards:not([hidden]) {
+    padding: 0 2px 4px 6px;
+  }
+
   .qb-head,
   .qb-body,
   .qb-level-text,
