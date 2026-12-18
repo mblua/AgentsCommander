@@ -445,6 +445,7 @@ impl ReplacementFixtureControl {
             }
             .cleanup_stopped_source(manager, pty)
             .await
+            .is_ok()
         }
     }
     pub(super) async fn receive<T>(
@@ -598,5 +599,222 @@ impl ReplacementFixtureControl {
             Some(receiver) => receiver.await.is_ok(),
             None => true,
         }
+    }
+}
+
+pub(super) fn shutdown_work(message_id: String) -> super::OwnedReplacementWork {
+    super::OwnedReplacementWork::OrdinaryOwned {
+        message_id,
+        body: "private-body".into(),
+        payload: serde_json::json!("private-payload"),
+        recipient: "private-recipient".into(),
+        request: serde_json::json!("private-request"),
+    }
+}
+
+pub(super) fn shutdown_pty_work(injection: Uuid) -> super::OwnedReplacementWork {
+    super::OwnedReplacementWork::PtyDurableReference {
+        version: 1,
+        injection_id: injection.to_string(),
+        op_id: "private-op".into(),
+        sender: "private-sender".into(),
+        target: "private-target".into(),
+        source_plane: String::new(),
+        payload_sha256: String::new(),
+        payload_bytes: 0,
+        issued_at: String::new(),
+        expires_at: String::new(),
+        queued_at: String::new(),
+        lease_owner: String::new(),
+        attempt: 0,
+        authority_session_id: String::new(),
+        authority_client_id: None,
+        authority_client_generation: None,
+        sender_identity_fingerprint: String::new(),
+        target_identity_fingerprint: String::new(),
+        requested_agent_id: None,
+    }
+}
+
+pub(super) fn shutdown_owner(
+    coordinator: &SelectionCoordinator,
+    binding: PendingCreateBinding,
+    mut previous: crate::session::session::Session,
+    work: super::OwnedReplacementWork,
+    finalized: bool,
+) -> Arc<ReplacementOwner> {
+    use super::replacement::ReplacementStage::{FinalizedPublish, FinalizedRetire, PendingCreate};
+    use crate::config::sessions_persistence::PublishedCarrier;
+    previous.id = Uuid::new_v4();
+    let cwd = previous.working_directory.clone();
+    let descriptor = super::ResolvedReplacement {
+        target: "shutdown-target".into(),
+        directory: cwd.clone().into(),
+        carrier: PublishedCarrier::isolated_for_shutdown(previous.id, cwd.clone().into()),
+        shell: previous.shell.clone(),
+        shell_args: previous.shell_args.clone(),
+        requested_agent_id: None,
+        requested_profile: None,
+        launch_recipe: serde_json::Value::Null,
+        cwd_identity: crate::path_identity::verify_directory(std::path::Path::new(&cwd))
+            .unwrap()
+            .into(),
+        replica_identity: None,
+        cwd,
+        backend: previous.backend_kind,
+        previous,
+        work,
+    };
+    let mut owner = coordinator
+        .prepare_owned_replacement(descriptor, binding)
+        .owner;
+    Arc::get_mut(&mut owner).unwrap().started_at = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(2))
+        .unwrap();
+    coordinator.insert_lifecycle_entry(&owner).unwrap();
+    {
+        let mut state = owner.state.lock().unwrap();
+        state.retained_reason = Some("private-reason".into());
+        state.completion = Some(Err("private-error".into()));
+        let progress = state.replacement.as_mut().unwrap();
+        if finalized {
+            progress.preparing_released = true;
+            state.publication_observed = true;
+            state.envelope_released = true;
+            owner.transition(&mut state, FinalizedRetire);
+            owner.transition(&mut state, FinalizedPublish);
+        } else {
+            progress.source_executor = SourceExecutorObservation::Active;
+            owner.transition(&mut state, PendingCreate);
+            owner.transition(&mut state, PendingCreate);
+        }
+    }
+    owner
+}
+
+// Compare complete entries, allowing only elapsed time and vector order to vary.
+pub(super) struct ExpectedRetention {
+    pub(super) line: String,
+    pub(super) started: std::time::Instant,
+}
+
+impl ExpectedRetention {
+    pub(super) fn replacement(
+        owner: &ReplacementOwner,
+        session: Uuid,
+        wake: Uuid,
+        cleanup: bool,
+        finalized: bool,
+    ) -> Self {
+        let operation = owner.operation;
+        let (reason, state, detail) = if cleanup {
+            ("owned-entry-cleanup-authority", "retained", "source-active")
+        } else if finalized {
+            ("retained-lifecycle-entry", "unsafe", "terminal-unverified")
+        } else {
+            (
+                "retained-lifecycle-entry",
+                "unsafe",
+                "publication-unobserved",
+            )
+        };
+        let transition = if finalized {
+            "from=FinalizedRetire stage=FinalizedPublish"
+        } else {
+            "from=Admitted stage=PendingCreate"
+        };
+        let mut line = format!(
+            "reason={reason} operation={operation} state={state} session={session} wake={wake} \
+             age_ms=AGE {transition} detail={detail}"
+        );
+        if !cleanup {
+            line.push_str(&format!(
+                " publication={finalized} envelope={finalized} claim=false retained_reason=true \
+                 work_transferred=false terminal_verified=false reservations_released=false \
+                 preparing_released={finalized}"
+            ));
+        }
+        Self {
+            line,
+            started: owner.started_at,
+        }
+    }
+}
+
+pub(super) fn matches_retention(
+    actual: &[String],
+    expected: &[ExpectedRetention],
+    combined: bool,
+) -> bool {
+    if actual.len() != expected.len() {
+        return false;
+    }
+    let mut remaining: Vec<_> = expected.iter().collect();
+    let mut rendered = Vec::new();
+    for line in actual {
+        let Some(age) = line
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix("age_ms="))
+            .and_then(|age| age.parse::<u128>().ok())
+        else {
+            return false;
+        };
+        let prefix = if combined { "owner=selection " } else { "" };
+        let Some(index) = remaining.iter().position(|entry| {
+            (2000..=entry.started.elapsed().as_millis()).contains(&age)
+                && format!("{prefix}{}", entry.line.replace("AGE", &age.to_string())) == *line
+        }) else {
+            return false;
+        };
+        let entry = remaining.remove(index);
+        rendered.push(format!(
+            "{prefix}{}",
+            entry.line.replace("AGE", &age.to_string())
+        ));
+    }
+    rendered.join(", ") == actual.join(", ")
+}
+
+pub(super) fn reject_altered_retention(
+    actual: &[String],
+    expected: &[ExpectedRetention],
+    pending: Uuid,
+    wake: Uuid,
+    other: Uuid,
+    other_wake: Uuid,
+) {
+    let rejects = |lines: &[String]| assert!(!matches_retention(lines, expected, false));
+    for (index, line) in actual.iter().enumerate() {
+        let mut missing = actual.to_vec();
+        missing.remove(index);
+        rejects(&missing);
+        let mut duplicate = actual.to_vec();
+        duplicate.push(line.clone());
+        rejects(&duplicate);
+        for field in ["detail", "age_ms", "stage"] {
+            let mut changed = actual.to_vec();
+            let word = line
+                .split_whitespace()
+                .find(|w| w.starts_with(field))
+                .unwrap();
+            changed[index] = line.replace(word, &format!("{field}=0"));
+            rejects(&changed);
+        }
+        for suffix in [" private-body", " stage=PendingCreate", "\n"] {
+            let mut changed = actual.to_vec();
+            changed[index].push_str(suffix);
+            rejects(&changed);
+        }
+    }
+    for (a, b) in [(pending, other), (wake, other_wake)] {
+        let crossed: Vec<_> = actual
+            .iter()
+            .map(|line| {
+                line.replace(&a.to_string(), "SWAP")
+                    .replace(&b.to_string(), &a.to_string())
+                    .replace("SWAP", &b.to_string())
+            })
+            .collect();
+        rejects(&crossed);
     }
 }

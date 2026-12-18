@@ -300,7 +300,8 @@ impl OwnedReplacementContinuation {
                 return false;
             };
             progress.pending_carrier = Some(carrier.clone());
-            state.stage = ReplacementStage::FinalizedPendingReadback;
+            self.owner
+                .transition(&mut state, ReplacementStage::FinalizedPendingReadback);
         }
         // The rename is observed. Native recovery reads this same
         // publication only; it never repeats preparation or rename.
@@ -445,7 +446,8 @@ impl OwnedReplacementContinuation {
             progress.terminal_verified = true;
             state.publication_observed = true;
             state.envelope_released = true;
-            state.stage = ReplacementStage::RolledBack;
+            self.owner
+                .transition(&mut state, ReplacementStage::RolledBack);
             true
         });
         drop(permit);
@@ -552,7 +554,8 @@ impl OwnedReplacementContinuation {
             };
             progress.current_checkpoint = Some(current);
             progress.terminal_verified = true;
-            state.stage = ReplacementStage::Completed;
+            self.owner
+                .transition(&mut state, ReplacementStage::Completed);
             true
         });
         drop(permit);
@@ -587,13 +590,14 @@ impl OwnedReplacementContinuation {
             PendingCleanupEvidence::ActualSetupFailure(error),
         )
         .await
+        .is_ok()
     }
 
     pub(super) async fn cleanup_stopped_source(
         &self,
         manager: &SessionManager,
         pty: &Arc<Mutex<PtyManager>>,
-    ) -> bool {
+    ) -> Result<(), &'static str> {
         self.claim_and_cleanup_pending(
             manager,
             pty,
@@ -643,53 +647,68 @@ impl OwnedReplacementContinuation {
         launch_generation: Option<u64>,
         cleanup_nonce: Uuid,
         evidence: PendingCleanupEvidence<'_>,
-    ) -> Option<crate::config::sessions_persistence::PublishedCarrier> {
-        self.owner.state.lock().ok().and_then(|mut state| {
-            if state.executor_nonce != self.executor_nonce
-                || !matches!(
-                    state.stage,
-                    ReplacementStage::Admitted | ReplacementStage::PendingCreate
-                )
-                || state.effects.iter().any(|effect| {
-                    matches!(
-                        effect,
-                        OwnedEffectState::Running(_) | OwnedEffectState::Ambiguous(_)
-                    )
-                })
-            {
-                return None;
+    ) -> Result<crate::config::sessions_persistence::PublishedCarrier, &'static str> {
+        let mut state = self.owner.state.lock().map_err(|_| "claim-lock")?;
+        if state.executor_nonce != self.executor_nonce {
+            return Err("executor-nonce");
+        }
+        if !matches!(
+            state.stage,
+            ReplacementStage::Admitted | ReplacementStage::PendingCreate
+        ) {
+            return Err("claim-stage");
+        }
+        for effect in &state.effects {
+            match effect {
+                OwnedEffectState::Running(_) => return Err("effect-running"),
+                OwnedEffectState::Ambiguous(_) => return Err("effect-ambiguous"),
+                _ => {}
             }
-            let stage = state.stage;
-            let progress = state.replacement.as_mut()?;
-            let stopped = matches!(
-                progress.source_executor,
+        }
+        let stage = state.stage;
+        let progress = state.replacement.as_mut().ok_or("progress-missing")?;
+        if matches!(
+            evidence,
+            PendingCleanupEvidence::ObservedSourceStoppedOrReturnedFailure
+        ) {
+            match progress.source_executor {
+                SourceExecutorObservation::Active => return Err("source-active"),
+                SourceExecutorObservation::NotStarted => return Err("source-not-started"),
+                SourceExecutorObservation::Returned { failed: false } => {
+                    return Err("source-success")
+                }
                 SourceExecutorObservation::Stopped
-                    | SourceExecutorObservation::Returned { failed: true }
-            );
-            if matches!(
-                evidence,
-                PendingCleanupEvidence::ObservedSourceStoppedOrReturnedFailure
-            ) && (!stopped || stage != ReplacementStage::PendingCreate)
-            {
-                return None;
+                | SourceExecutorObservation::Returned { failed: true } => {}
             }
-            if progress.cleanup != ReplacementCleanupAuthority::Executor(self.executor_nonce)
-                || progress.initial_b.is_some()
-                || progress.committed.is_some()
-                || progress.pending_carrier.is_some()
-                || progress.launch.as_ref().map(|launch| launch.generation) != launch_generation
-                || (stage == ReplacementStage::PendingCreate && !pending_exists)
-            {
-                return None;
+            if stage != ReplacementStage::PendingCreate {
+                return Err("source-stage");
             }
-            progress.create_failed = true;
-            progress.cleanup = ReplacementCleanupAuthority::Claimed(cleanup_nonce);
-            let carrier = progress.previous_carrier.clone();
-            if let PendingCleanupEvidence::ActualSetupFailure(error) = evidence {
-                state.completion = Some(Err(error.to_owned()));
-            }
-            Some(carrier)
-        })
+        }
+        if progress.cleanup != ReplacementCleanupAuthority::Executor(self.executor_nonce) {
+            return Err("cleanup-authority");
+        }
+        if progress.initial_b.is_some() {
+            return Err("initial-b");
+        }
+        if progress.committed.is_some() {
+            return Err("committed-present");
+        }
+        if progress.pending_carrier.is_some() {
+            return Err("pending-carrier");
+        }
+        if progress.launch.as_ref().map(|launch| launch.generation) != launch_generation {
+            return Err("launch-generation");
+        }
+        if stage == ReplacementStage::PendingCreate && !pending_exists {
+            return Err("pending-missing");
+        }
+        progress.create_failed = true;
+        progress.cleanup = ReplacementCleanupAuthority::Claimed(cleanup_nonce);
+        let carrier = progress.previous_carrier.clone();
+        if let PendingCleanupEvidence::ActualSetupFailure(error) = evidence {
+            state.completion = Some(Err(error.to_owned()));
+        }
+        Ok(carrier)
     }
 
     pub(super) async fn claim_and_cleanup_pending(
@@ -697,32 +716,33 @@ impl OwnedReplacementContinuation {
         manager: &SessionManager,
         pty: &Arc<Mutex<PtyManager>>,
         evidence: PendingCleanupEvidence<'_>,
-    ) -> bool {
-        let Some(binding) = self.binding() else {
-            return false;
-        };
+    ) -> Result<(), &'static str> {
+        let binding = self.binding().ok_or("binding-missing")?;
         let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
         let pending = manager.get_pending_session(binding).await;
-        let launch = match self.owner.state.lock() {
-            Ok(state) => state
-                .replacement
-                .as_ref()
-                .and_then(|progress| progress.launch.clone()),
-            Err(_) => return false,
-        };
+        let launch = self
+            .owner
+            .state
+            .lock()
+            .map_err(|_| "launch-lock")?
+            .replacement
+            .as_ref()
+            .and_then(|progress| progress.launch.clone());
         if let Some(launch) = launch.as_ref() {
-            if !pending
-                .as_ref()
-                .is_some_and(|row| row.token == launch.token && row.backend_kind == launch.backend)
-            {
-                return false;
+            let row = pending.as_ref().ok_or("row-missing")?;
+            if row.token != launch.token {
+                return Err("row-token");
+            }
+            if row.backend_kind != launch.backend {
+                return Err("row-backend");
             }
         }
-        let runtime_matches = pty
-            .try_lock()
-            .is_ok_and(|pty| self.pending_cleanup_runtime_matches(binding, launch.as_ref(), &pty));
+        let runtime_matches = {
+            let pty = pty.try_lock().map_err(|_| "pty-lock")?;
+            self.pending_cleanup_runtime_matches(binding, launch.as_ref(), &pty)
+        };
         if !runtime_matches {
-            return false;
+            return Err("runtime-mismatch");
         }
         let cleanup_nonce = Uuid::new_v4();
         let claim = self.claim_pending_cleanup_state(
@@ -732,35 +752,33 @@ impl OwnedReplacementContinuation {
             evidence,
         );
         drop(permit);
-        let Some(carrier) = claim else {
-            return false;
-        };
+        let carrier = claim?;
         let Some(effect) = self.start_effect(LifecycleEffectSlot::PendingRollback) else {
-            return false;
+            return Err("effect-start");
         };
         let killed = self.kill_pending_runtime(binding, pending.as_ref(), launch.as_ref(), pty);
         if let Err(error) = killed {
             effect.complete(Err(error));
-            return false;
+            return Err("kill");
         }
         let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
         let claimed = self.pending_cleanup_is_claimed(cleanup_nonce);
         if !claimed {
-            return false;
+            return Err("claim-lost");
         }
         let runtime_absent = self.pending_cleanup_runtime_absent(binding, pty);
         if !runtime_absent {
             effect.complete(Err(
                 "replacement pending runtime changed after cleanup".into()
             ));
-            return false;
+            return Err("runtime-absence-unverified");
         }
         if let Err(error) = manager
             .rollback_pending_create_with_carrier_permit(&permit, binding)
             .await
         {
             effect.complete(Err(error));
-            return false;
+            return Err("manager-rollback");
         }
         let released = manager
             .with_current_carrier_snapshot(&permit, |current| {
@@ -777,7 +795,7 @@ impl OwnedReplacementContinuation {
             effect.complete(Err(
                 "replacement Preparing rollback requires reconciliation".into(),
             ));
-            return false;
+            return Err("carrier-release");
         }
         let reservations = self.owner.state.lock().ok().and_then(|mut state| {
             let progress = state.replacement.as_mut()?;
@@ -795,7 +813,7 @@ impl OwnedReplacementContinuation {
                 progress.rollback_completed = true;
             }
         }
-        true
+        Ok(())
     }
 
     pub(crate) fn start_effect(&self, slot: LifecycleEffectSlot) -> Option<LifecycleEffectGuard> {

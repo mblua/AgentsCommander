@@ -110,11 +110,6 @@ pub(crate) struct RootJobRequest {
 )]
 pub(crate) enum OwnedReplacementWork {
     OrdinaryOwned {
-        #[expect(
-            dead_code,
-            reason = "C20 requires complete inert retained source data; this field grants no \
-                replay authority"
-        )]
         message_id: String,
         #[expect(
             dead_code,
@@ -148,11 +143,6 @@ pub(crate) enum OwnedReplacementWork {
                 replay authority"
         )]
         version: u32,
-        #[expect(
-            dead_code,
-            reason = "C20 requires complete inert retained source data; this field grants no \
-                replay authority"
-        )]
         injection_id: String,
         #[expect(
             dead_code,
@@ -475,8 +465,9 @@ pub(super) enum OwnedReplacementDescriptor {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub(super) enum ReplacementStage {
-    Admitted,
+    Admitted = 1,
     PendingCreate,
     FinalizedCarry,
     FinalizedPreRename,
@@ -588,7 +579,8 @@ impl Drop for LifecycleEffectGuard {
                     if let Some(progress) = state.replacement.as_mut() {
                         progress.cleanup = ReplacementCleanupAuthority::Unknown;
                     }
-                    state.stage = ReplacementStage::Ambiguous;
+                    self.owner
+                        .transition(&mut state, ReplacementStage::Ambiguous);
                 }
             }
         }
@@ -638,31 +630,6 @@ pub(super) struct ReplacementState {
 }
 
 impl ReplacementState {
-    pub(super) fn retained_effect_diagnostic(&self) -> String {
-        let pending = self
-            .effects
-            .iter()
-            .enumerate()
-            .find_map(|(slot, effect)| match effect {
-                OwnedEffectState::Running(attempt) => Some((slot, "running", attempt)),
-                OwnedEffectState::Ambiguous(attempt) => Some((slot, "ambiguous", attempt)),
-                _ => None,
-            });
-        match pending {
-            Some((slot, outcome, attempt)) => format!(
-                "stage={:?} effect_slot={} effect_state={} attempt={}",
-                self.stage, slot, outcome, attempt
-            ),
-            None => format!(
-                "stage={:?} detail={}",
-                self.stage,
-                self.retained_reason
-                    .as_deref()
-                    .unwrap_or("terminal-proof-incomplete")
-            ),
-        }
-    }
-
     fn effects_are_terminal(&self) -> bool {
         self.effects.iter().all(|effect| {
             matches!(
@@ -672,85 +639,124 @@ impl ReplacementState {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn replacement_terminal_is_verified(&self) -> bool {
-        if !self.publication_observed || !self.envelope_released || !self.effects_are_terminal() {
-            return false;
+        self.replacement_proof().is_ok()
+    }
+
+    pub(super) fn replacement_proof(&self) -> Result<(), &'static str> {
+        self.publication_proof()?;
+        if !self.effects_are_terminal() {
+            return Err("effect-nonterminal");
         }
-        let Some(progress) = self.replacement.as_ref() else {
-            return false;
-        };
-        let released = progress.terminal_verified
-            && progress.work_transferred
-            && progress.reservations_released
-            && progress.preparing_released
-            && progress.create_reservation.is_none()
-            && progress.work_reservation.is_none()
-            && matches!(
-                progress.context_prerequisite,
-                None | Some(OwnedEffectState::Completed { .. })
-            );
-        if !released {
-            return false;
+        let p = self.replacement.as_ref().ok_or("progress-missing")?;
+        if !p.terminal_verified {
+            return Err("terminal-unverified");
+        }
+        if !p.work_transferred {
+            return Err("work-not-transferred");
+        }
+        if !p.reservations_released {
+            return Err("reservations-held");
+        }
+        if !p.preparing_released {
+            return Err("preparing-held");
+        }
+        if p.create_reservation.is_some() {
+            return Err("create-reservation-held");
+        }
+        if p.work_reservation.is_some() {
+            return Err("work-reservation-held");
+        }
+        if !matches!(
+            p.context_prerequisite,
+            None | Some(OwnedEffectState::Completed { .. })
+        ) {
+            return Err("context-prerequisite");
         }
         match self.stage {
-            ReplacementStage::Completed => {
-                progress.retired && progress.retirement_cleanup_completed
+            ReplacementStage::Completed if !p.retired => Err("not-retired"),
+            ReplacementStage::Completed if !p.retirement_cleanup_completed => {
+                Err("retirement-cleanup")
             }
-            ReplacementStage::RolledBack => {
-                progress.rollback_completed
-                    && progress.committed.is_none()
-                    && matches!(self.completion, Some(Err(_)))
+            ReplacementStage::RolledBack if !p.rollback_completed => Err("rollback-incomplete"),
+            ReplacementStage::RolledBack if p.committed.is_some() => Err("committed-present"),
+            ReplacementStage::RolledBack if !matches!(self.completion, Some(Err(_))) => {
+                Err("rollback-error-missing")
             }
-            _ => false,
+            ReplacementStage::Completed | ReplacementStage::RolledBack => Ok(()),
+            _ => Err("replacement-stage"),
         }
     }
 
+    fn publication_proof(&self) -> Result<(), &'static str> {
+        if !self.publication_observed {
+            return Err("publication-unobserved");
+        }
+        if !self.envelope_released {
+            return Err("envelope-held");
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub(super) fn entry_terminal_is_verified(&self, operation: Uuid) -> bool {
-        self.stage == ReplacementStage::EntryTerminal
-            && self.publication_observed
-            && self.envelope_released
-            && self.claim_released
-            && self.entry_terminal.as_ref().is_some_and(|terminal| {
-                matches!(
-                    (&terminal.disposition, &terminal.actual_result),
-                    (EntryTerminalDisposition::Success, Ok(_))
-                        | (
-                            EntryTerminalDisposition::Failure
-                                | EntryTerminalDisposition::RolledBack,
-                            Err(_)
-                        )
-                ) && terminal.release_receipt.operation == operation
-                    && self.prerequisite_attempt().ok()
-                        == Some(terminal.release_receipt.prerequisite_attempt)
-                    && self
-                        .entry_create
-                        .as_ref()
-                        .map(|create| (create.binding, create.stage))
-                        == terminal.release_receipt.binding
-                    && self
-                        .entry_create
-                        .as_ref()
-                        .and_then(|create| create.reader_demand)
-                        == terminal.release_receipt.reader_demand
-                    && terminal.release_receipt.executor_nonce == self.executor_nonce
-                    && (terminal.release_receipt.envelope_never_sent
-                        || terminal
-                            .release_receipt
-                            .worker_returned_and_sidecar_released)
-                    && self
-                        .effects
-                        .iter()
-                        .enumerate()
-                        .all(|(index, effect)| match effect {
-                            OwnedEffectState::NotStarted => {
-                                terminal.release_receipt.reached_effects[index].is_none()
-                            }
-                            OwnedEffectState::Completed { attempt, .. } => {
-                                terminal.release_receipt.reached_effects[index] == Some(*attempt)
-                            }
-                            _ => false,
-                        })
-            })
+        self.entry_proof(operation).is_ok()
+    }
+
+    pub(super) fn entry_proof(&self, operation: Uuid) -> Result<(), &'static str> {
+        if self.stage != ReplacementStage::EntryTerminal {
+            return Err("entry-stage");
+        }
+        self.publication_proof()?;
+        if !self.claim_released {
+            return Err("claim-held");
+        }
+        let terminal = self
+            .entry_terminal
+            .as_ref()
+            .ok_or("entry-terminal-missing")?;
+        if !matches!(
+            (&terminal.disposition, &terminal.actual_result),
+            (EntryTerminalDisposition::Success, Ok(_))
+                | (
+                    EntryTerminalDisposition::Failure | EntryTerminalDisposition::RolledBack,
+                    Err(_)
+                )
+        ) {
+            return Err("disposition-result");
+        }
+        let r = &terminal.release_receipt;
+        if r.operation != operation {
+            return Err("operation-mismatch");
+        }
+        if self.prerequisite_attempt().ok() != Some(r.prerequisite_attempt) {
+            return Err("attempt-mismatch");
+        }
+        let create = self.entry_create.as_ref();
+        if create.map(|c| (c.binding, c.stage)) != r.binding {
+            return Err("binding-mismatch");
+        }
+        if create.and_then(|c| c.reader_demand) != r.reader_demand {
+            return Err("demand-mismatch");
+        }
+        if r.executor_nonce != self.executor_nonce {
+            return Err("nonce-mismatch");
+        }
+        if !r.envelope_never_sent && !r.worker_returned_and_sidecar_released {
+            return Err("delivery-sidecar");
+        }
+        for (index, effect) in self.effects.iter().enumerate() {
+            let expected = match effect {
+                OwnedEffectState::NotStarted => None,
+                OwnedEffectState::Completed { attempt, .. } => Some(*attempt),
+                _ => return Err("effect-nonterminal"),
+            };
+            if r.reached_effects[index] != expected {
+                return Err("effect-receipt");
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn prerequisite_attempt(&self) -> Result<Option<Uuid>, ()> {
@@ -812,6 +818,10 @@ impl ReplacementState {
 }
 
 pub(super) struct ReplacementOwner {
+    pub(super) started_at: std::time::Instant,
+    pub(super) root_destination: std::sync::OnceLock<Uuid>,
+    pub(super) binding_session: std::sync::OnceLock<Uuid>,
+    pub(super) transition_pair: std::sync::atomic::AtomicU16,
     pub(super) changed: Notify,
     pub(super) operation: Uuid,
     pub(super) descriptor: OwnedReplacementDescriptor,
@@ -839,7 +849,8 @@ impl OwnedLifecycleEntry {
     pub(super) fn observe_authority_interruption(&self) {
         if let Ok(mut state) = self.owner.state.lock() {
             if state.executor_nonce == self.executor_nonce {
-                state.stage = ReplacementStage::Ambiguous;
+                self.owner
+                    .transition(&mut state, ReplacementStage::Ambiguous);
                 state.retained_reason = Some("lifecycle authority changed before teardown".into());
             }
         }
@@ -850,7 +861,8 @@ impl OwnedLifecycleEntry {
             if state.executor_nonce == self.executor_nonce
                 && state.stage == ReplacementStage::Executing
             {
-                state.stage = ReplacementStage::Returned;
+                self.owner
+                    .transition(&mut state, ReplacementStage::Returned);
                 state.body_result = Some(result.clone());
                 state.completion = Some(result.clone());
             }
@@ -876,7 +888,8 @@ impl Drop for OwnedLifecycleEntry {
                     ReplacementStage::Queued | ReplacementStage::Executing
                 )
             {
-                state.stage = ReplacementStage::Ambiguous;
+                self.owner
+                    .transition(&mut state, ReplacementStage::Ambiguous);
                 state.retained_reason =
                     Some("lifecycle executor ended without observed settlement".into());
             }

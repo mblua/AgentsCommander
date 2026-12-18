@@ -183,14 +183,10 @@ pub(super) async fn cleanup_pending_creates_after_join(
             match retained_entry_owns_binding(&cleanup_inner, binding) {
                 Ok(None) => {}
                 Ok(Some(owner)) => {
-                    let cleaned =
-                        cleanup_owned_pending_entry(&cleanup_inner, owner, &manager, &pty).await;
-                    if cleaned {
-                        continue;
-                    }
-                    retained.push(format!(
-                        "session={session_id} reason=owned-entry-cleanup-authority state=retained"
-                    ));
+                    let result =
+                        cleanup_owned_pending_entry(&cleanup_inner, owner.clone(), &manager, &pty)
+                            .await;
+                    record_owned_cleanup(&mut retained, &owner, binding, result);
                     continue;
                 }
                 Err(()) => {
@@ -253,31 +249,38 @@ pub(super) async fn cleanup_pending_creates_after_join(
     await_pending_create_cleanup(inner, deadline, cleanup).await
 }
 
+pub(super) fn record_owned_cleanup(
+    retained: &mut Vec<String>,
+    owner: &ReplacementOwner,
+    binding: PendingCreateBinding,
+    result: Result<(), &'static str>,
+) {
+    if let Err(detail) = result {
+        retained.push(owner.retained_line(Some(binding), owner.last_pair(), detail));
+    }
+}
+
 async fn cleanup_owned_pending_entry(
     cleanup_inner: &Arc<CoordinatorInner>,
     owner: Arc<ReplacementOwner>,
     manager: &SessionManager,
     pty: &Arc<Mutex<PtyManager>>,
-) -> bool {
-    let nonce = owner
-        .state
-        .lock()
-        .ok()
-        .and_then(|state| state.replacement.as_ref().map(|_| state.executor_nonce));
-    if let Some(executor_nonce) = nonce {
-        OwnedReplacementContinuation {
-            owner,
-            coordinator: Arc::downgrade(cleanup_inner),
-            executor_nonce,
-            source_validation: None,
-            #[cfg(test)]
-            fixture: None,
-        }
-        .cleanup_stopped_source(manager, pty)
-        .await
-    } else {
-        false
+) -> Result<(), &'static str> {
+    let executor_nonce = {
+        let state = owner.state.lock().map_err(|_| "nonce-lock")?;
+        state.replacement.as_ref().ok_or("ordinary-entry")?;
+        state.executor_nonce
+    };
+    OwnedReplacementContinuation {
+        owner,
+        coordinator: Arc::downgrade(cleanup_inner),
+        executor_nonce,
+        source_validation: None,
+        #[cfg(test)]
+        fixture: None,
     }
+    .cleanup_stopped_source(manager, pty)
+    .await
 }
 
 async fn await_pending_create_cleanup(

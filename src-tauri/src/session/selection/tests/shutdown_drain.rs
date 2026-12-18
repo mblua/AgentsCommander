@@ -668,3 +668,265 @@ async fn joined_worker_retains_no_coordinator_or_extra_pty_owner() {
     assert_eq!(Arc::strong_count(&backend), 2);
     drop(app);
 }
+
+use super::super::replacement_fixture::{
+    matches_retention, reject_altered_retention, shutdown_owner, shutdown_pty_work, shutdown_work,
+    ExpectedRetention,
+};
+use crate::pty::backend::SessionBackendKind;
+
+#[tokio::test]
+async fn retained_pending_create() {
+    tokio::time::timeout(Duration::from_secs(10), retained_close(false))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn retained_finalized_publish() {
+    tokio::time::timeout(Duration::from_secs(10), retained_close(true))
+        .await
+        .unwrap();
+}
+
+async fn retained_close(finalized: bool) {
+    use super::super::shutdown_cleanup::record_owned_cleanup;
+    use crate::pty::backend::PtyBackend;
+
+    let manager = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let backend = Arc::new(LifecycleTestBackend::default());
+    let pty = Arc::new(Mutex::new(PtyManager::new_for_test(backend.clone())));
+    let coordinator = SelectionCoordinator::new(manager.clone(), CancellationToken::new());
+    let app = build_selection_test_app(&manager, &pty, "retained shutdown");
+    coordinator.start(app.handle().clone()).unwrap();
+    coordinator.submit_restore_first().await.unwrap().finish();
+    let manager = manager.read().await.clone();
+    let cwd = tempfile::Builder::new()
+        .prefix("private-cwd")
+        .tempdir()
+        .unwrap();
+    let mut ticket = coordinator
+        .reserve_create(TrustedCreateIntent::Background)
+        .await
+        .unwrap();
+    let row = manager
+        .create_pending_session(
+            &mut ticket,
+            "shell".into(),
+            Vec::new(),
+            cwd.path().to_str().unwrap().into(),
+            None,
+            None,
+            Vec::new(),
+            false,
+            SessionBackendKind::LocalProcess,
+        )
+        .await
+        .unwrap();
+    let session = row.id;
+    let binding = manager
+        .pending_create_bindings()
+        .await
+        .into_iter()
+        .find(|b| b.session_id() == session)
+        .unwrap();
+    let empty = || {
+        assert!(!backend.has_session(session));
+        assert!(backend.live.lock().unwrap().is_empty());
+        assert_eq!(backend.kill_count(session), 0);
+        let pty = pty.lock().unwrap();
+        assert!(!pty.has_session(session));
+        assert!(pty.backend_kind(session).is_none());
+    };
+    empty();
+    let wake = Uuid::new_v4();
+    let owner = shutdown_owner(
+        &coordinator,
+        binding,
+        row.clone(),
+        shutdown_work(wake.to_string()),
+        false,
+    );
+    let mut expected = vec![ExpectedRetention::replacement(
+        &owner, session, wake, true, false,
+    )];
+    let mut probe = Vec::new();
+    record_owned_cleanup(&mut probe, &owner, binding, Ok(()));
+    assert!(probe.is_empty());
+    record_owned_cleanup(&mut probe, &owner, binding, Err("source-active"));
+    assert!(matches_retention(&probe, &expected, false));
+    expected.push(ExpectedRetention::replacement(
+        &owner, session, wake, false, false,
+    ));
+    let other = Uuid::new_v4();
+    let other_wake = Uuid::new_v4();
+    if finalized {
+        let published = shutdown_owner(
+            &coordinator,
+            port_test_binding(other),
+            row.clone(),
+            shutdown_work(other_wake.to_string()),
+            true,
+        );
+        expected.push(ExpectedRetention::replacement(
+            &published, other, other_wake, false, true,
+        ));
+    }
+    let report = coordinator
+        .close_and_join_with_budget(Duration::from_secs(5))
+        .await;
+    assert!(!report.persistence_safe);
+    assert!(!crate::shutdown_persistence_allowed(
+        report.persistence_safe,
+        true
+    ));
+    assert_eq!(manager.pending_create_bindings().await, vec![binding]);
+    assert_eq!(
+        manager.get_pending_session(binding).await.unwrap().token,
+        row.token
+    );
+    empty();
+    let lines = report.retained;
+    assert!(matches_retention(&lines, &expected, false), "{lines:?}");
+    reject_altered_retention(&lines, &expected, session, wake, other, other_wake);
+    let combined = crate::combined_shutdown_retained_diagnostics(lines, vec![]);
+    assert!(
+        matches_retention(&combined, &expected, true),
+        "{combined:?}"
+    );
+    drop(ticket);
+}
+
+#[tokio::test]
+async fn retained_root_identity() {
+    use replacement::OwnedReplacementDescriptor::EntryRoot;
+
+    let manager = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let backend = Arc::new(LifecycleTestBackend::default());
+    let pty = Arc::new(Mutex::new(PtyManager::new_for_test(backend)));
+    let app = build_selection_test_app(&manager, &pty, "root identity");
+    for bind in [false, true] {
+        let coordinator = SelectionCoordinator::new(manager.clone(), CancellationToken::new());
+        coordinator.port_test_running_unstarted();
+        let (owner, executor_nonce) =
+            SelectionCoordinator::prepare_lifecycle_owner(EntryRoot(RootJobRequest {
+                requested_agent_id: None,
+                requested_profile: None,
+                skip_auto_resume_for_new_session: false,
+                intent: TrustedCreateIntent::Background,
+                select_after: true,
+            }));
+        coordinator.insert_lifecycle_entry(&owner).unwrap();
+        owner.transition(&mut owner.state.lock().unwrap(), ReplacementStage::Queued);
+        let entry = OwnedLifecycleEntry {
+            owner: owner.clone(),
+            executor_nonce,
+            authority: None,
+        };
+        let transaction = coordinator
+            .port_test_transaction(app.handle().clone())
+            .for_lifecycle_entry(&entry);
+        let inspect = || {
+            let mut lines = Vec::new();
+            coordinator.inspect_retained_entries(&mut lines);
+            assert_eq!(lines.len(), 1);
+            lines.pop().unwrap()
+        };
+        assert!(inspect().contains(" session=none wake=none "));
+        let observed = Uuid::new_v4();
+        transaction.observe_root_destination(observed);
+        let session = if bind {
+            let binding = port_test_binding(Uuid::new_v4());
+            assert!(transaction.retain_entry_create_binding(binding));
+            binding.session_id()
+        } else {
+            let guard = transaction
+                .start_lifecycle_effect(LifecycleEffectSlot::Publication)
+                .unwrap();
+            let attempt = guard.attempt;
+            drop(guard);
+            let line = inspect();
+            assert!(line.contains("from=Executing stage=Ambiguous detail=entry-stage"));
+            assert!(line.ends_with(&format!(
+                "effect_slot=9 effect_state=ambiguous attempt={attempt}"
+            )));
+            observed
+        };
+        let valid = |line: &str| line.contains(&format!(" session={session} wake=none "));
+        let line = inspect();
+        assert!(valid(&line));
+        let wrong = if bind {
+            observed.to_string()
+        } else {
+            "none".into()
+        };
+        assert!(!valid(&line.replace(&session.to_string(), &wrong)));
+        assert!(!owner
+            .state
+            .lock()
+            .unwrap()
+            .entry_terminal_is_verified(owner.operation));
+    }
+}
+
+#[tokio::test]
+async fn retained_inspection() {
+    assert!(!crate::shutdown_persistence_allowed(true, false));
+    let cwd = tempfile::tempdir().unwrap();
+    let manager = SessionManager::new();
+    let previous = manager
+        .create_session(
+            "shell".into(),
+            Vec::new(),
+            cwd.path().to_str().unwrap().into(),
+            None,
+            None,
+            Vec::new(),
+            false,
+            SessionBackendKind::LocalProcess,
+        )
+        .await
+        .unwrap();
+    let injection = Uuid::new_v4();
+    for (work, wake) in [
+        (shutdown_work("private-message".into()), "invalid".into()),
+        (shutdown_pty_work(injection), injection.to_string()),
+    ] {
+        let coordinator = SelectionCoordinator::new(
+            Arc::new(tokio::sync::RwLock::new(manager.clone())),
+            CancellationToken::new(),
+        );
+        coordinator.port_test_running_unstarted();
+        let session = Uuid::new_v4();
+        let owner = shutdown_owner(
+            &coordinator,
+            port_test_binding(session),
+            previous.clone(),
+            work,
+            false,
+        );
+        let inspect = |detail: &str| {
+            let mut lines = Vec::new();
+            coordinator.inspect_retained_entries(&mut lines);
+            let operation = owner.operation;
+            let expected = ExpectedRetention {
+                started: owner.started_at,
+                line: format!(
+                    "reason=retained-lifecycle-entry operation={operation} state=unsafe \
+                     session={session} wake={wake} age_ms=AGE from=Admitted stage=PendingCreate \
+                     detail={detail} transition_source=last"
+                ),
+            };
+            assert!(matches_retention(&lines, &[expected], false), "{lines:?}");
+        };
+        let guard = owner.state.lock().unwrap();
+        inspect("owner-busy");
+        drop(guard);
+        assert!(catch_unwind(AssertUnwindSafe(|| {
+            let _guard = owner.state.lock().unwrap();
+            panic!("controlled poison");
+        }))
+        .is_err());
+        inspect("owner-poisoned");
+    }
+}

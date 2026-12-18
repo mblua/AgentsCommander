@@ -664,7 +664,8 @@ impl OwnedReplacementContinuation {
         {
             return false;
         }
-        state.stage = ReplacementStage::PendingCreate;
+        self.owner
+            .transition(&mut state, ReplacementStage::PendingCreate);
         true
     }
 
@@ -844,7 +845,8 @@ impl OwnedReplacementContinuation {
                 // as it stands and never overwritten by A's old carry.
                 effect.complete(Err("carry recapture: newer B preserved".into()));
                 if let Ok(mut state) = self.owner.state.lock() {
-                    state.stage = ReplacementStage::FinalizedPreRename;
+                    self.owner
+                        .transition(&mut state, ReplacementStage::FinalizedPreRename);
                 }
                 return true;
             }
@@ -858,7 +860,8 @@ impl OwnedReplacementContinuation {
                 // Consume Carry synchronously before any further await.
                 match self.owner.state.lock() {
                     Ok(mut state) => {
-                        state.stage = ReplacementStage::FinalizedPreRename;
+                        self.owner
+                            .transition(&mut state, ReplacementStage::FinalizedPreRename);
                     }
                     _ => {
                         return false;
