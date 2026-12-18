@@ -8,16 +8,14 @@
 
 mod tree;
 
-use super::agent_discovery::scan_project_context_templates_recorded;
+use super::agent_discovery::{next_discovery_call_id, scan_project_context_templates_recorded};
 use super::branch_watcher::DiscoveryBranchWatcher;
 use super::gitignore::ensure_ac_root_gitignore_with_names;
 use super::model::AcDiscoveryResult;
-use super::DISCOVERY_CALL_ID;
 use crate::config::ac_root::existing_ac_root;
 use crate::config::settings::SettingsState;
 use crate::session::manager::SessionManager;
 use std::path::Path;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::Emitter;
 use tauri::{AppHandle, State};
@@ -91,7 +89,7 @@ pub(crate) async fn discover_project_inner(
     // Placed AFTER the workspace-missing early return so non-AC folders don't
     // pay a wasted filesystem scan (§15 Finding F1).
     let teams_snapshot = crate::config::teams::discover_teams();
-    let call_id = DISCOVERY_CALL_ID.fetch_add(1, Ordering::Relaxed);
+    let call_id = next_discovery_call_id();
 
     let project_folder = base
         .file_name()

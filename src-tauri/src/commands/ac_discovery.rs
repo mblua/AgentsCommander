@@ -2,7 +2,7 @@
 //! Re-exports commands such as `discover_ac_agents`, `discover_project`, `open_project`,
 //! `create_ac_project`, `archive_project` and `task_get_snapshot`, plus the `AcDiscoveryResult`
 //! model types and `DiscoveryBranchWatcher`.
-//! Owns only the `DISCOVERY_CALL_ID` log counter; all logic lives in the submodules.
+//! Discovery state and logic live in the submodules.
 
 mod agent_discovery;
 mod branch_watcher;
@@ -29,7 +29,6 @@ use crate::session::session::{SessionInfo, SessionStatus};
 use std::collections::HashMap;
 #[cfg(test)]
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
 #[cfg(test)]
 use std::sync::{Arc, Mutex};
 #[cfg(test)]
@@ -127,11 +126,6 @@ use task_snapshot::{
     ReplicaBranchEntry,
 };
 pub(crate) use task_snapshot::{read_board_task, task_snapshot_inner, BoardSnapshot};
-
-/// Per-call monotonic ID partitioning concurrent `discover_*` invocations in the log
-/// stream. See plan §3 A0 (round-2 G5 + round-3 H1 placement-fix). Consumed only by
-/// `format!`-into-log; `Relaxed` is canonical for an observed-but-not-synchronizing counter.
-static DISCOVERY_CALL_ID: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(test)]
 mod tests;

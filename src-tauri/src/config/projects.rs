@@ -30,6 +30,24 @@ pub(crate) use super::settings::{
     ProjectSource, RawJsonField, RawStringField, ResolvedPair, SideStatus, StructuralIssue,
 };
 
+/// Ensure the Project AC Root .gitignore exists and contains all required exclusion patterns.
+/// Called during project creation, workgroup creation, and opportunistically during discovery.
+///
+/// Also ignores every configured agent's instructions filename, read
+/// from the saved settings. Callers that already hold an `AppSettings` call
+/// [`self::ac_root_gitignore::ensure_ac_root_gitignore_with_names`] directly.
+pub(crate) fn ensure_ac_root_gitignore(ac_root: &Path) -> Result<(), String> {
+    // Test builds never read the developer's real `settings.json` through this
+    // writer: they get the legacy floor rows only.
+    #[cfg(not(test))]
+    let configured = crate::config::agent_command::managed_instructions_filenames(
+        &crate::config::settings::load_settings_for_cli_strict()?,
+    );
+    #[cfg(test)]
+    let configured: Vec<String> = Vec::new();
+    self::ac_root_gitignore::ensure_ac_root_gitignore_with_names(ac_root, &configured)
+}
+
 pub(crate) fn configured_project_is_dir(path: &Path) -> bool {
     project_fs::project_path_is_dir(path)
 }
@@ -430,14 +448,14 @@ where
         .revalidate_owner()
         .map_err(|error| ProjectError::ProjectSetupChanged(abs.clone(), error.to_string()))?;
     if created {
-        if let Err(e) = crate::commands::ac_discovery::ensure_ac_root_gitignore(&ac_root) {
+        if let Err(e) = ensure_ac_root_gitignore(&ac_root) {
             return Err(ProjectError::AcRootGitignoreFailed(ac_root.clone(), e));
         }
     } else {
         // Gitignore sweep (Round-1 G15): best-effort when `.ac` pre-existed
         // because a transient FS error on someone else's gitignore should not
         // fail registration of a valid project.
-        if let Err(e) = crate::commands::ac_discovery::ensure_ac_root_gitignore(&ac_root) {
+        if let Err(e) = ensure_ac_root_gitignore(&ac_root) {
             log::warn!(
                 concat!(
                     "[projects] gitignore sweep failed on pre-existing ",
