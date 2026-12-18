@@ -170,6 +170,9 @@ fn set_state(
         "UPDATE questions SET state = ?2, closed_at = ?3 WHERE id = ?1",
         params![id, state.as_str(), closed_at],
     )?;
+    if !matches!(state, QuestionState::Open) {
+        prune_hidden_rooms(tx)?;
+    }
     Ok(())
 }
 
@@ -248,6 +251,12 @@ fn project_key(path: &str) -> Option<(String, bool)> {
     Some((key, windows))
 }
 
+fn valid_room_name(room: &str) -> bool {
+    room.strip_prefix("room-")
+        .or_else(|| room.strip_prefix("wg-"))
+        .is_some_and(|suffix| !suffix.is_empty())
+}
+
 fn owner_project(root: &str) -> Option<(&str, String, bool)> {
     let (path, windows) = project_key(root)?;
     let named = |s: &str, prefix: &str| s.starts_with(prefix) && s.len() > prefix.len();
@@ -255,7 +264,7 @@ fn owner_project(root: &str) -> Option<(&str, String, bool)> {
     let agent = parts.next()?;
     let depth = if named(agent, "__agent_") {
         let room = parts.next()?;
-        if !named(room, "room-") && !named(room, "wg-") {
+        if !valid_room_name(room) {
             return None;
         }
         3
@@ -352,6 +361,20 @@ impl ArchivedProjects {
 pub(crate) fn path_key(root: &str) -> Option<String> {
     let (path, _) = normalized_path(root, 0)?;
     Some(hash_path(&path))
+}
+
+fn board_room_key(root: &str, room: &str) -> Option<String> {
+    let (_, project, windows) = owner_project(root)?;
+    if project.split('/').any(|part| part == "..") || !valid_room_name(room) {
+        return None;
+    }
+    let mut parts = root
+        .rsplit(|c| c == '/' || (windows && c == '\\'))
+        .filter(|part| !part.is_empty());
+    if parts.next()?.strip_prefix("__agent_")?.is_empty() || !valid_room_name(parts.next()?) {
+        return None;
+    }
+    room_key(root, room)
 }
 
 fn room_key(root: &str, room: &str) -> Option<String> {
@@ -474,6 +497,40 @@ fn read_view(tx: &Transaction<'_>, id: i64) -> Result<QuestionView, QuestionBoar
     view(tx, row)
 }
 
+fn open_room_keys(tx: &Transaction<'_>) -> Result<HashSet<String>, QuestionBoardError> {
+    let mut statement = tx.prepare(
+        "SELECT DISTINCT owner_root, room FROM questions WHERE state='open' AND room IS NOT NULL",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut keys = HashSet::new();
+    while let Some(row) = rows.next()? {
+        if let Some(key) = board_room_key(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?) {
+            keys.insert(key);
+        }
+    }
+    Ok(keys)
+}
+
+fn prune_hidden_rooms(tx: &Transaction<'_>) -> Result<(), QuestionBoardError> {
+    let hidden = tx
+        .prepare("SELECT room_key FROM hidden_question_rooms")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    if hidden.is_empty() {
+        return Ok(());
+    }
+    let open = open_room_keys(tx)?;
+    for key in hidden {
+        if !open.contains(&key) {
+            tx.execute(
+                "DELETE FROM hidden_question_rooms WHERE room_key = ?1",
+                [key],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn migrate(conn: &Connection) -> Result<(), QuestionBoardError> {
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS question_board_schema(version INTEGER NOT NULL)")?;
@@ -500,6 +557,10 @@ fn migrate(conn: &Connection) -> Result<(), QuestionBoardError> {
         }
     }
     tx.execute_batch(PENDING_NOTICES)?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS hidden_question_rooms(room_key TEXT PRIMARY KEY NOT NULL)",
+    )?;
+    prune_hidden_rooms(&tx)?;
     tx.commit()?;
     Ok(())
 }
