@@ -3,11 +3,11 @@
 //! `Role.md` and the Root context template, and retires the old standalone global context.
 
 use super::provisioning::{
-    atomic_write_role, create_missing_role, ensure_default_root_agent_skills_at,
-    validate_root_agent_root_path, CreateMissingRole, MINIMAL_ROOT_ROLE_MD,
+    atomic_write_role, create_missing_role, CreateMissingRole, MINIMAL_ROOT_ROLE_MD,
 };
 use super::{
-    merge_root_agent_config, normalize_role_text, root_agent_dir, OLD_DEFERRED_MESSAGING_PARAGRAPH,
+    ensure_default_root_agent_skills_at, merge_root_agent_config, normalize_role_text,
+    root_agent_dir, validate_root_agent_root_path, OLD_DEFERRED_MESSAGING_PARAGRAPH,
     OLD_ROOT_ROLE_MD, ROOT_CONTEXT_BEFORE_AGENCY_SKILL_MD, ROOT_CONTEXT_BEFORE_BOUNDARY_AUDIT_MD,
     ROOT_CONTEXT_BEFORE_ORCHESTRATOR_RENAME_MD, ROOT_CONTEXT_BEFORE_ROOM_RENAME_MD,
     ROOT_CONTEXT_BEFORE_TOKEN_MINIMIZATION_MD, ROOT_CONTEXT_BEFORE_WORKSPACE_PROSE_MD,

@@ -1,18 +1,18 @@
 //! Team and peer discovery from the filesystem.
 //! Scans registered project paths for `_team_*/config.json` into `DiscoveredTeam` values, and
-//! builds `PeerInfo` lists for room replicas, origin agents, Root and temp rooms.
+//! builds `PeerRow` lists for room replicas, origin agents, Root and temp rooms.
 //! Each traversal reads peer status through a single session index.
 //! Membership and routing rules (`is_in_team`, `can_communicate`) live in `membership.rs`.
 //! Root and temp-room synthetic peers are built in `routes.rs`.
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+use super::identity::{
+    agent_fqn_from_path, extract_role_section, read_role, DiscoveredTeam, PeerRow, WgReplicaInfo,
+};
 use super::membership::resolve_agent_path;
 use super::membership::resolve_agent_ref;
-use super::note_missing_team_config;
 use super::routes::{build_root_agent_synthetic_peer, root_agent_peer, temp_room_peers};
-use super::DiscoveredTeam;
-use super::{extract_role_section, read_role, PeerInfo};
 use crate::config::ac_root::existing_ac_root;
 use crate::config::agent_config::read_agent_local_config;
 use crate::config::peer_status::PeerSessionIndex;
@@ -21,6 +21,19 @@ use crate::filesystem::projects::entities::roles;
 use std::ops::ControlFlow;
 use std::path::Path;
 use std::path::PathBuf;
+
+/// §3.4 — record whether the missing-config one-shot INFO has already
+/// fired for a given `(project, team_dir)` pair this process. Returns
+/// `true` on the first call for that pair, `false` thereafter. Resets on
+/// process restart. Process-local because the dedup is per-instance.
+pub(crate) fn note_missing_team_config(project: &str, team_dir: &str) -> bool {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
+    let m = SEEN.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut g = m.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    g.insert((project.to_string(), team_dir.to_string()))
+}
 
 /// Discover all teams from all known project paths.
 /// Scans `settings.project_paths` (and immediate children) for Project AC Root
@@ -296,16 +309,6 @@ pub(crate) fn create_test_junction(link: &Path, target: &Path) {
     );
 }
 
-pub(crate) struct WgReplicaInfo {
-    pub(crate) my_agent_name: String,
-    pub(crate) my_wg_name: String,
-    pub(crate) my_wg_dir: PathBuf,
-    pub(crate) ac_root: PathBuf,
-    /// Project folder name (the dir containing the Project AC Root). Forms the
-    /// LHS of the canonical FQN for WG replicas.
-    pub(crate) my_project: String,
-}
-
 /// Detect if `root` is a WG replica: path matches `*/<project_ac_root>/wg-*/__agent_*/`.
 ///
 /// Thin wrapper over the shared walk-up in
@@ -343,7 +346,7 @@ pub(crate) fn detect_wg_replica(root: &str) -> Result<Option<WgReplicaInfo>, Str
 /// paths against the team coordinator path in Project AC Root `_team_*/config.json`.
 /// Only checks the team whose name matches the WG suffix (e.g. `wg-1-ac-devs` → `_team_ac-devs`).
 pub(crate) fn resolve_wg_coordinator(ac_root: &Path, wg_dir: &Path) -> Option<String> {
-    crate::config::teams::resolve_wg_coordinator_replica(ac_root, wg_dir)
+    super::replica::resolve_wg_coordinator_replica(ac_root, wg_dir)
         .map(|replica| replica.agent_name)
 }
 
@@ -370,7 +373,7 @@ pub(crate) fn read_wg_role(replica_dir: &Path) -> String {
     }
 }
 
-/// Build a `PeerInfo` for a WG replica directory. Also bootstraps IPC dirs.
+/// Build a `PeerRow` for a WG replica directory. Also bootstraps IPC dirs.
 /// `project` is the project folder name (dir containing the Project AC Root) and forms
 /// the LHS of the canonical FQN.
 pub(crate) fn build_wg_peer(
@@ -380,7 +383,7 @@ pub(crate) fn build_wg_peer(
     agent_path: &Path,
     reachable: bool,
     session_index: &impl PeerSessionIndex,
-) -> PeerInfo {
+) -> PeerRow {
     let replica_ac = agent_path.join(crate::config::agent_local_dir_name());
     let _ = crate::filesystem::directories::ensure_cli_peer_mailbox(&replica_ac.join("inbox"));
     let _ = crate::filesystem::directories::ensure_cli_peer_mailbox(&replica_ac.join("outbox"));
@@ -391,24 +394,14 @@ pub(crate) fn build_wg_peer(
     let expected_session_name = format!("{wg_name}/{agent_name}");
     let ps = session_index.status(&agent_path.to_string_lossy(), Some(&expected_session_name));
 
-    PeerInfo {
+    PeerRow {
         name: format!("{project}:{wg_name}/{agent_name}"),
         path: agent_path.to_string_lossy().to_string(),
-        status: ps.status_legacy.to_string(),
+        session: ps,
         role: read_wg_role(agent_path),
         teams: vec![wg_name.to_string()],
         reachable,
         last_coding_agent: peer_config.tooling.last_coding_agent,
-        working: ps.working,
-        session_status: ps.session_status.to_string(),
-        session_id: ps.session_id,
-        waiting_for_input: ps.waiting_for_input,
-        blocked_menu: ps.blocked_menu,
-        blocked_menu_message: ps.blocked_menu_message,
-        exit_code: ps.exit_code,
-        context_percent: ps.context_percent,
-        agent: ps.agent_id,
-        profile: ps.effective_profile,
         coding_agents: peer_config.tooling.coding_agents,
     }
 }
@@ -420,10 +413,10 @@ pub(crate) fn build_wg_peer(
 pub(crate) fn discover_wg_peers<I: PeerSessionIndex>(
     wg: WgReplicaInfo,
     project_paths: &[String],
-) -> Vec<PeerInfo> {
+) -> Vec<PeerRow> {
     let session_index = I::load();
-    let mut peers: Vec<PeerInfo> = Vec::new();
-    let discovered = crate::config::teams::discover_teams_from_project_paths(project_paths);
+    let mut peers: Vec<PeerRow> = Vec::new();
+    let discovered = discover_teams_from_project_paths(project_paths);
     // Canonical FQN: `<project>:<wg>/<agent>`. All downstream routing checks
     // (`can_communicate`) compare project-qualified strings.
     let my_full_name = format!("{}:{}/{}", wg.my_project, wg.my_wg_name, wg.my_agent_name);
@@ -444,7 +437,7 @@ pub(crate) fn discover_wg_peers<I: PeerSessionIndex>(
         }
         let peer_full_name = format!("{}:{}/{}", wg.my_project, wg.my_wg_name, agent_name);
         let reachable =
-            crate::config::teams::can_communicate(&my_full_name, &peer_full_name, &discovered);
+            super::membership::can_communicate(&my_full_name, &peer_full_name, &discovered);
         peers.push(build_wg_peer(
             &wg.my_project,
             agent_name,
@@ -516,9 +509,9 @@ fn collect_wg_replicas(wg_dir: &Path) -> Vec<(String, PathBuf)> {
 fn append_other_wg_coordinators(
     wg: &WgReplicaInfo,
     my_full_name: &str,
-    discovered: &[crate::config::teams::DiscoveredTeam],
+    discovered: &[DiscoveredTeam],
     session_index: &impl PeerSessionIndex,
-    peers: &mut Vec<PeerInfo>,
+    peers: &mut Vec<PeerRow>,
 ) {
     let _ = crate::filesystem::directories::visit_cli_discovery_entries(&wg.ac_root, |entry| {
         let Ok((other_wg_dir, _)) = entry else {
@@ -544,7 +537,7 @@ fn append_other_wg_coordinators(
                 return ControlFlow::Continue(());
             }
             let reachable =
-                crate::config::teams::can_communicate(my_full_name, &peer_name, discovered);
+                super::membership::can_communicate(my_full_name, &peer_name, discovered);
             peers.push(build_wg_peer(
                 &wg.my_project,
                 &other_coord,
@@ -585,21 +578,21 @@ fn effective_wg_project_paths(wg: &WgReplicaInfo, project_paths: &[String]) -> V
 
 pub(crate) fn append_origin_team_peers(
     my_name: &str,
-    discovered: &[crate::config::teams::DiscoveredTeam],
+    discovered: &[DiscoveredTeam],
     session_index: &impl PeerSessionIndex,
-    peers: &mut Vec<PeerInfo>,
+    peers: &mut Vec<PeerRow>,
 ) {
     // Find teams where I'm a member, then list their other members.
     // Also: if I'm a coordinator, show other coordinators (cross-team).
     let i_am_coordinator = discovered.iter().any(|t| {
-        crate::config::teams::is_in_team(my_name, t)
+        super::membership::is_in_team(my_name, t)
             && t.coordinator_name
                 .as_deref()
                 .is_some_and(|cn| cn == my_name)
     });
 
     for team in discovered {
-        let i_am_in_team = crate::config::teams::is_in_team(my_name, team);
+        let i_am_in_team = super::membership::is_in_team(my_name, team);
 
         if !i_am_in_team && !i_am_coordinator {
             continue;
@@ -609,7 +602,7 @@ pub(crate) fn append_origin_team_peers(
             let member_path = team.agent_paths.get(i).and_then(|p| p.as_ref());
             let peer_name = member_path.map_or_else(
                 || display_name.clone(),
-                |p| crate::config::teams::agent_fqn_from_path(&p.to_string_lossy()),
+                |p| agent_fqn_from_path(&p.to_string_lossy()),
             );
 
             // Skip ourselves
@@ -618,7 +611,7 @@ pub(crate) fn append_origin_team_peers(
             }
 
             // Determine reachability using the canonical routing rules
-            let reachable = crate::config::teams::can_communicate(my_name, &peer_name, discovered);
+            let reachable = super::membership::can_communicate(my_name, &peer_name, discovered);
 
             // Skip duplicates — add team to existing peer, upgrade reachable if needed
             if let Some(existing) = peers.iter_mut().find(|p| p.name == peer_name) {
@@ -644,10 +637,10 @@ pub(crate) fn append_origin_team_peers(
             let peer_config = read_agent_local_config(&peer_ac).unwrap_or_default();
 
             let ps = session_index.status(&path_str, None);
-            peers.push(PeerInfo {
+            peers.push(PeerRow {
                 name: peer_name,
                 path: path_str,
-                status: ps.status_legacy.to_string(),
+                session: ps,
                 role: member_path.map_or_else(
                     || "No role description available.".to_string(),
                     |p| read_role(&p.to_string_lossy()),
@@ -655,16 +648,6 @@ pub(crate) fn append_origin_team_peers(
                 teams: vec![team.name.clone()],
                 reachable,
                 last_coding_agent: peer_config.tooling.last_coding_agent,
-                working: ps.working,
-                session_status: ps.session_status.to_string(),
-                session_id: ps.session_id,
-                waiting_for_input: ps.waiting_for_input,
-                blocked_menu: ps.blocked_menu,
-                blocked_menu_message: ps.blocked_menu_message,
-                exit_code: ps.exit_code,
-                context_percent: ps.context_percent,
-                agent: ps.agent_id,
-                profile: ps.effective_profile,
                 coding_agents: peer_config.tooling.coding_agents,
             });
         }
@@ -679,18 +662,18 @@ pub(crate) fn append_origin_team_peers(
 pub(crate) fn discover_origin_peers<I: PeerSessionIndex>(
     root: &str,
     project_paths: &[String],
-) -> Vec<PeerInfo> {
+) -> Vec<PeerRow> {
     // ── Standard discovery-based peer listing ────────────────────────
     //
     // `execute` is the non-WG-replica path (WG replicas return early above).
     // `root` is an origin matrix agent CWD → `agent_fqn_from_path` gives the
     // origin form `project/agent` (identical to the legacy behavior for
     // non-WG paths). Using the canonical helper eliminates the shadow.
-    let my_name = crate::config::teams::agent_fqn_from_path(root);
-    let discovered = crate::config::teams::discover_teams_from_project_paths(project_paths);
+    let my_name = agent_fqn_from_path(root);
+    let discovered = discover_teams_from_project_paths(project_paths);
     let session_index = I::load();
 
-    let mut peers: Vec<PeerInfo> = Vec::new();
+    let mut peers: Vec<PeerRow> = Vec::new();
 
     append_origin_team_peers(&my_name, &discovered, &session_index, &mut peers);
 
@@ -715,7 +698,7 @@ fn append_origin_project_peers(
     my_name: &str,
     discovered: &[DiscoveredTeam],
     session_index: &impl PeerSessionIndex,
-    peers: &mut Vec<PeerInfo>,
+    peers: &mut Vec<PeerRow>,
 ) {
     if !crate::filesystem::projects::project_path_is_dir(base) {
         return;
@@ -755,7 +738,7 @@ fn append_origin_ac_root_peers(
     my_name: &str,
     discovered: &[DiscoveredTeam],
     session_index: &impl PeerSessionIndex,
-    peers: &mut Vec<PeerInfo>,
+    peers: &mut Vec<PeerRow>,
 ) {
     let _ = crate::filesystem::directories::visit_cli_discovery_entries(ac_root, |entry| {
         let Ok((wg_path, _)) = entry else {
@@ -786,7 +769,7 @@ fn append_origin_wg_dir_peers(
     my_name: &str,
     discovered: &[DiscoveredTeam],
     session_index: &impl PeerSessionIndex,
-    peers: &mut Vec<PeerInfo>,
+    peers: &mut Vec<PeerRow>,
 ) {
     let wg_team = origin_wg_team(wg_name);
 
@@ -808,7 +791,7 @@ fn append_origin_wg_dir_peers(
             return ControlFlow::Continue(());
         }
 
-        let reachable = crate::config::teams::can_communicate(my_name, &peer_name, discovered);
+        let reachable = super::membership::can_communicate(my_name, &peer_name, discovered);
         let mut peer = build_wg_peer(
             project_folder,
             &agent_short,
@@ -863,15 +846,15 @@ fn origin_replica_short(agent_path: &Path) -> Option<String> {
 
 pub(crate) fn discover_root_coordinator_peers<I: PeerSessionIndex>(
     project_paths: &[String],
-) -> Vec<PeerInfo> {
+) -> Vec<PeerRow> {
     discover_root_coordinator_peers_from_project_paths::<I>(project_paths)
 }
 
 pub(crate) fn discover_root_coordinator_peers_from_project_paths<I: PeerSessionIndex>(
     project_paths: &[String],
-) -> Vec<PeerInfo> {
+) -> Vec<PeerRow> {
     let session_index = I::load();
-    let mut peers: Vec<PeerInfo> = Vec::new();
+    let mut peers: Vec<PeerRow> = Vec::new();
 
     for base_path in project_paths {
         let base = Path::new(base_path);
@@ -906,7 +889,7 @@ pub(crate) fn discover_root_coordinator_peers_from_project_paths<I: PeerSessionI
                     }
 
                     let Some(coord) =
-                        crate::config::teams::resolve_wg_coordinator_replica(&ac_root, &wg_path)
+                        super::replica::resolve_wg_coordinator_replica(&ac_root, &wg_path)
                     else {
                         return ControlFlow::Continue(());
                     };
@@ -937,7 +920,7 @@ pub(crate) fn discover_root_coordinator_peers_from_project_paths<I: PeerSessionI
 /// Run the shared discovery — WG-replica path when `root` is a replica, the
 /// origin-agent path otherwise. Factored so `execute` and `execute_lean`
 /// share the dispatch.
-pub(crate) fn discover_peers<I: PeerSessionIndex>(root: &str) -> Result<Vec<PeerInfo>, String> {
+pub(crate) fn discover_peers<I: PeerSessionIndex>(root: &str) -> Result<Vec<PeerRow>, String> {
     let settings = crate::config::settings::load_settings_for_cli_strict()?;
     if crate::config::temp_rooms::is_temp_room_path(root) {
         let mut peers = discover_root_coordinator_peers::<I>(&settings.project_paths);
