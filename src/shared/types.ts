@@ -1138,14 +1138,9 @@ export interface AgentUpdatePrompt {
 }
 
 /** A command in the startup update pass (start order); also the payload of `agent_update_prompt_closed`. */
-export interface PacmanSkip extends AgentUpdateCommandRef {
-  saved: boolean;
-}
+export interface AgentUpdateCommandRef { command: string; label: string; }
 
-export interface AgentUpdateCommandRef {
-  command: string;
-  label: string;
-}
+export interface PacmanSkip extends AgentUpdateCommandRef { saved: boolean; }
 
 export type InstallStatus = "checking" | "missing" | "installed" | "probeFailed" | "unprobed";
 
