@@ -31,7 +31,7 @@
       ]
     },
     {
-      "id": "e4104167aac1681c",
+      "id": "51c5ac224a8738f8",
       "members": [
         "agentscommander_lib::commands::role_templates",
         "agentscommander_lib::config::agency_cache",
@@ -67,15 +67,6 @@
         "agentscommander_lib::config::root_agent::file_io",
         "agentscommander_lib::config::root_agent::provisioning",
         "agentscommander_lib::config::root_agent::skill_files",
-        "agentscommander_lib::config::seed_manifest",
-        "agentscommander_lib::config::seed_manifest::guard",
-        "agentscommander_lib::config::seed_manifest::handles",
-        "agentscommander_lib::config::seed_manifest::lifecycle",
-        "agentscommander_lib::config::seed_manifest::path_identity",
-        "agentscommander_lib::config::seed_manifest::publish",
-        "agentscommander_lib::config::seed_manifest::state",
-        "agentscommander_lib::config::seed_manifest::windows",
-        "agentscommander_lib::config::seed_manifest::wire",
         "agentscommander_lib::config::seeded_context_templates",
         "agentscommander_lib::config::seeded_context_templates::overwrite",
         "agentscommander_lib::config::seeded_context_templates::retire",
@@ -138,9 +129,7 @@
         "agentscommander_lib::config::teams::replica",
         "agentscommander_lib::config::teams::routes",
         "agentscommander_lib::logging",
-        "agentscommander_lib::phone::messaging",
-        "agentscommander_lib::pty::backend",
-        "agentscommander_lib::pty::input_route"
+        "agentscommander_lib::phone::messaging"
       ]
     },
     {
@@ -149,6 +138,20 @@
         "agentscommander_lib::commands::wg_delete_diagnostic",
         "agentscommander_lib::commands::wg_delete_diagnostic::cwd",
         "agentscommander_lib::commands::wg_delete_diagnostic::restart_manager"
+      ]
+    },
+    {
+      "id": "dcca0a4ab66c9c90",
+      "members": [
+        "agentscommander_lib::config::seed_manifest",
+        "agentscommander_lib::config::seed_manifest::guard",
+        "agentscommander_lib::config::seed_manifest::handles",
+        "agentscommander_lib::config::seed_manifest::lifecycle",
+        "agentscommander_lib::config::seed_manifest::path_identity",
+        "agentscommander_lib::config::seed_manifest::publish",
+        "agentscommander_lib::config::seed_manifest::state",
+        "agentscommander_lib::config::seed_manifest::windows",
+        "agentscommander_lib::config::seed_manifest::wire"
       ]
     },
     {

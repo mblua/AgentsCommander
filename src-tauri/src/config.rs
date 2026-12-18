@@ -45,6 +45,7 @@ pub(crate) mod remote_activity_cache;
 pub(crate) mod replica_identity;
 pub(crate) mod role_templates;
 pub(crate) mod root_agent;
+pub(crate) mod seed_destination;
 pub(crate) mod seed_manifest;
 pub mod seeded_context_templates;
 pub mod session_context;

@@ -13,7 +13,7 @@ mod profile;
 
 use super::{default_true, AppSettings, ConfigSeedConfig};
 use crate::config::placeholders::AC_PLACEHOLDER_TOKENS;
-use crate::pty::backend::SessionBackendKind;
+use crate::pty::backend_kind::SessionBackendKind;
 pub(crate) use blocking_menu::{
     accept_remote_blocking_menus_response, export_blocking_menus_with_startup, pretty_json_bytes,
     read_remote_blocking_menus_check_stamp, write_remote_blocking_menus_cache,
