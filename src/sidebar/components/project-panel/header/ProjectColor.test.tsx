@@ -318,7 +318,8 @@ function fill(label: "Hex" | "Color", value: string) {
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-const badge = (token: string) => button(token).querySelector(".color-badge")?.textContent;
+const badge = (token: string) =>
+  button(token).querySelector('[data-ac-testid$=".badge"]')?.textContent;
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("project palette", () => {
@@ -434,7 +435,10 @@ describe("project palette", () => {
     action("Edit Colors...").click();
     expect(document.activeElement).toBe(action("Add color"));
     action("Remove blue").click();
-    await waitFor(() => expect(menu().querySelector(".color-grid div")).toBeNull());
+    await waitFor(() => {
+      const grid = menu().querySelector('[data-ac-testid$=".grid"]');
+      expect(grid?.querySelector("div")).toBeNull();
+    });
     expect(fake.lastCall(editPalette)?.args).toEqual({ action: "remove", color: "blue" });
     action("Done").click();
     expect(document.activeElement).toBe(button("reset"));

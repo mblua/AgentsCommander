@@ -40,20 +40,20 @@ export function ProjectColor(props: Props) {
   });
 
   return (
-    <div class="project-color">
+    <div data-project-color="">
       <style>{`
-        .project-color :is(button, input):focus-visible {
+        [data-project-color] :is(button, input):focus-visible {
           outline: 2px solid var(--sidebar-accent);
           outline-offset: -2px;
         }
-        .project-color button:disabled { cursor: not-allowed; }
-        .project-color .color-actions {
+        [data-project-color] button:disabled { cursor: not-allowed; }
+        [data-project-color] [data-color-actions] {
           display: flex;
           align-items: center;
           flex-wrap: wrap;
         }
-        .project-color .color-actions button { width: auto; flex-grow: 1; }
-        .project-color .color-grid {
+        [data-project-color] [data-color-actions] button { width: auto; flex-grow: 1; }
+        [data-project-color] [data-color-grid] {
           display: grid;
           grid-template-columns: repeat(4, minmax(0, 1fr));
           gap: var(--spacing-sm);
@@ -61,24 +61,24 @@ export function ProjectColor(props: Props) {
           max-height: 35vh;
           overflow-y: auto;
         }
-        .project-color .color-grid button {
+        [data-project-color] [data-color-grid] button {
           position: relative;
           width: 100%;
           height: 28px;
           border: 1px solid var(--sidebar-border);
           border-radius: var(--radius-sm);
         }
-        .project-color .color-grid .session-context-option {
+        [data-project-color] [data-color-grid] .session-context-option {
           justify-content: center;
           padding: 0;
           border-style: dashed;
         }
-        .project-color .color-grid button:enabled { cursor: pointer; }
-        .project-color .color-grid button:focus-visible {
+        [data-project-color] [data-color-grid] button:enabled { cursor: pointer; }
+        [data-project-color] [data-color-grid] button:focus-visible {
           outline-color: currentColor;
           outline-offset: -4px;
         }
-        .project-color .color-badge {
+        [data-project-color] [data-color-badge] {
           position: absolute;
           top: -5px;
           right: -5px;
@@ -89,16 +89,16 @@ export function ProjectColor(props: Props) {
           color: var(--sidebar-fg);
           font: bold 10px/14px var(--font-ui);
         }
-        .project-color .color-grid button:disabled { pointer-events: none; }
-        .project-color .color-grid button:disabled .color-badge { opacity: 0.7; }
-        .project-color .color-add {
+        [data-project-color] [data-color-grid] button:disabled { pointer-events: none; }
+        [data-project-color] [data-color-grid] button:disabled [data-color-badge] { opacity: 0.7; }
+        [data-project-color] [data-color-add] {
           display: flex;
           gap: var(--spacing-xs);
           align-items: center;
           padding: var(--spacing-sm);
         }
-        .project-color .color-add input[type=text] { min-width: 0; flex: 1; }
-        .project-color .color-add input[type=color] { width: 32px; }
+        [data-project-color] [data-color-add] input[type=text] { min-width: 0; flex: 1; }
+        [data-project-color] [data-color-add] input[type=color] { width: 32px; }
       `}</style>
       <button
         type="button"
@@ -248,7 +248,7 @@ function Palette(props: Props) {
       <Show when={loading() && !snapshot()}>
         <div class="session-context-note" role="status">Loading colors…</div>
       </Show>
-      <div class="color-grid">
+      <div data-color-grid="" data-ac-testid={`${props.id}.grid`}>
         <For each={Array.from(counts().keys())}>
           {(token) => {
             const count = () => counts().get(token);
@@ -275,7 +275,13 @@ function Palette(props: Props) {
                 >
                   {props.color === token ? "✓" : ""}
                   <Show when={editing() || (fresh() && count())}>
-                    <span class="color-badge" aria-hidden="true">{editing() ? "×" : count()}</span>
+                    <span
+                      data-color-badge=""
+                      data-ac-testid={`${props.id}.${token}.badge`}
+                      aria-hidden="true"
+                    >
+                      {editing() ? "×" : count()}
+                    </span>
                   </Show>
                 </button>
               </div>
@@ -285,6 +291,7 @@ function Palette(props: Props) {
         <Show when={editing()}>
           <button
             type="button"
+            data-ac-testid={`${props.id}.addColor`}
             ref={addButton}
             aria-label="Add color"
             class="session-context-option"
@@ -303,6 +310,7 @@ function Palette(props: Props) {
           Could not verify color usage.
           <button
             type="button"
+            data-ac-testid={`${props.id}.retry`}
             disabled={loading()}
             onClick={() => listenFailed() ? setAttempt(attempt() + 1) : void refresh()}
           >
@@ -312,7 +320,7 @@ function Palette(props: Props) {
       </Show>
       <Show when={editing()} fallback={
         <>
-          <div class="color-actions">
+          <div data-color-actions="">
             <button
               type="button"
               class="session-context-option"
@@ -326,6 +334,7 @@ function Palette(props: Props) {
             </button>
             <button
               type="button"
+              data-ac-testid={`${props.id}.close`}
               ref={closeButton}
               class="session-context-option"
               onClick={props.close}
@@ -336,6 +345,7 @@ function Palette(props: Props) {
           <button
             type="button"
             class="session-context-option"
+            data-ac-testid={`${props.id}.edit`}
             onClick={() => setEditing(true)}
           >
             Edit Colors...
@@ -343,9 +353,10 @@ function Palette(props: Props) {
         </>
       }>
         <Show when={draft() !== undefined}>
-          <form class="color-add" onSubmit={(e) => { e.preventDefault(); add(); }}>
+          <form data-color-add="" onSubmit={(e) => { e.preventDefault(); add(); }}>
             <input
               type="color"
+              data-ac-testid={`${props.id}.picker`}
               aria-label="Color"
               value={projectColorStyle(draft())?.background ?? "#e11d48"}
               disabled={saving()}
@@ -353,18 +364,22 @@ function Palette(props: Props) {
             />
             <input
               type="text"
+              data-ac-testid={`${props.id}.hex`}
               aria-label="Hex"
               size={7}
               value={draft()}
               disabled={saving()}
               onInput={(e) => { setEditError(""); setDraft(e.currentTarget.value); }}
             />
-            <button type="submit" disabled={busy()}>Add</button>
+            <button type="submit" data-ac-testid={`${props.id}.add`} disabled={busy()}>
+              Add
+            </button>
           </form>
         </Show>
         <div class="session-context-note">Colors in use can't be removed.</div>
         <button
           type="button"
+          data-ac-testid={`${props.id}.done`}
           ref={doneButton}
           class="session-context-option"
           onClick={() => {
