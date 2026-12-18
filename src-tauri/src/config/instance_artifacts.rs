@@ -76,7 +76,8 @@ pub(crate) use names::{
     LOCAL_MARKDOWN_OVERRIDE_GLOB, LOGS_DIR_NAME, LOOP_STATE_TARGET_NAME,
     LOOP_STATE_TMP_TARGET_GLOB, MESSAGE_BUS_DB_FILENAME, MESSAGE_BUS_DB_GLOB,
     NAMING_MIGRATION_LOCK_NAME, NAMING_MIGRATION_STATE_NAME, NAMING_MIGRATION_STATE_TMP_GLOB,
-    ORPHAN_ARCHIVE_FILENAME, ORPHAN_ARCHIVE_ROTATION_GLOB, PROJECT_PATHS_BACKUP_FILE_NAME,
+    ORPHAN_ARCHIVE_FILENAME, ORPHAN_ARCHIVE_ROTATION_GLOB, PROJECT_COLORS_FILE,
+    PROJECT_COLORS_LOCK, PROJECT_COLORS_TRANSACTION, PROJECT_PATHS_BACKUP_FILE_NAME,
     PROJECT_PATHS_BACKUP_TMP_GLOB, PROJECT_PATHS_FILE_NAME, PROJECT_PATHS_RECOVERED_GLOB,
     PROJECT_PATHS_TMP_GLOB, PROJECT_REFRESH_REQUESTS_DIR_NAME, PROJECT_SETTINGS_TARGET_NAME,
     PTY_INPUT_LOCKS_DIR_NAME, REMOTE_ACTIVITY_SNAPSHOT_FILE_NAME,
@@ -252,6 +253,18 @@ pub(crate) const INSTANCE_ARTIFACTS: &[InstanceArtifact] = &[
         disposition: Disposition::Ignore,
         comment: "# AgentsCommander: naming-migration journal writer lock; created once and never \
         deleted",
+    },
+    InstanceArtifact {
+        name: PROJECT_COLORS_LOCK,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: instance project color palette and locks",
+    },
+    InstanceArtifact {
+        name: PROJECT_COLORS_TRANSACTION,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: instance project color palette and locks",
     },
     InstanceArtifact {
         name: TEMP_ROOM_GROUPS_LOCK_NAME,
@@ -645,6 +658,12 @@ pub(crate) const INSTANCE_ARTIFACTS: &[InstanceArtifact] = &[
         comment:
             "# AgentsCommander: rotated generations of the archived orphaned-session records; \
         the same runtime artifact under a numeric suffix",
+    },
+    InstanceArtifact {
+        name: PROJECT_COLORS_FILE,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: instance project color palette and locks",
     },
     InstanceArtifact {
         name: PROJECT_PATHS_FILE_NAME,

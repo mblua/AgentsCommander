@@ -148,6 +148,11 @@ export function renderProjectHeader({
       menu = undefined;
     });
   };
+  const closeMenu = (restoreFocus: boolean) => {
+    setShowCtxMenu(false);
+    cleanupCtx();
+    if (restoreFocus) toggle.focus();
+  };
   const openMenu = (x: number, y: number) => {
     cleanupCtx();
     closeOtherMenus();
@@ -159,9 +164,7 @@ export function renderProjectHeader({
     });
     const dismiss = (ev?: Event) => {
       if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
-      setShowCtxMenu(false);
-      cleanupCtx();
-      if (ev instanceof KeyboardEvent) toggle.focus();
+      closeMenu(ev instanceof KeyboardEvent);
     };
     listenForDismiss(dismiss);
   };
@@ -298,6 +301,7 @@ export function renderProjectHeader({
               pending={!!pending()}
               failed={failed()}
               choose={(value) => void setProjectColor(proj.path, value)}
+              close={() => closeMenu(true)}
               reclamp={reclamp}
             />
             <div class="context-separator" />

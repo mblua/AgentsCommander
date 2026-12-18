@@ -24,6 +24,10 @@ use std::path::{Path, PathBuf};
 /// failing io/serde error as `source()`; the text equals the earlier `format!`.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ConfigJsonError {
+    #[error("Invalid palette JSON: {0}")]
+    Palette(String),
+    #[error("Palette changed before publication")]
+    Changed,
     #[error("Local config {} has no parent directory", path.display())]
     NoParent { path: PathBuf },
     #[error("Failed to create {}: {source}", parent.display())]
@@ -118,38 +122,58 @@ pub(crate) fn inspect_project_settings(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("Failed to inspect {}: {e}", path.display()))
 }
 
-fn read_regular_root(path: &Path, allow_create: bool) -> Result<Value, ConfigJsonError> {
+fn color_root(path: &Path, strict: bool) -> Result<Option<Value>, ConfigJsonError> {
     let content = crate::filesystem::local_config::read_regular_config(path).map_err(|source| {
         ConfigJsonError::Read {
             path: path.to_owned(),
             source,
         }
     })?;
-    match content {
-        Some(text) => parse_config_root(path, &text),
-        None if allow_create => Ok(Value::Object(Map::new())),
-        None => Err(ConfigJsonError::Missing {
-            path: path.to_owned(),
-        }),
+    let Some(text) = content else { return Ok(None) };
+    if !strict {
+        return parse_config_root(path, &text).map(Some);
     }
+    let value = crate::path_identity::parse_json_no_duplicates(text.as_bytes())
+        .map_err(ConfigJsonError::Palette)?;
+    if !value.is_object() {
+        return Err(ConfigJsonError::NotObject {
+            path: path.to_owned(),
+        });
+    }
+    Ok(Some(value))
 }
 
-pub(crate) fn read_project_color_object(path: &Path) -> Result<Value, String> {
-    read_regular_root(path, true).map_err(Into::into)
+pub(crate) fn read_optional_color_object(
+    path: &Path,
+    strict: bool,
+) -> Result<Option<Value>, String> {
+    color_root(path, strict).map_err(Into::into)
 }
 
+/// A palette must still match the validated snapshot, including absence and unknown keys.
 pub(crate) fn update_project_color_object(
     path: &Path,
-    allow_create: bool,
+    strict: bool,
+    expected: Option<&Value>,
     mutate: impl FnOnce(&mut Map<String, Value>) -> Result<(), String>,
 ) -> Result<Value, String> {
-    update_object(
-        path,
-        allow_create,
-        mutate,
-        publish_temp_config,
-        read_regular_root,
-    )
+    update_color_with_publish(path, strict, expected, mutate, publish_temp_config)
+}
+
+pub(crate) fn update_color_with_publish(
+    path: &Path,
+    strict: bool,
+    expected: Option<&Value>,
+    mutate: impl FnOnce(&mut Map<String, Value>) -> Result<(), String>,
+    publish: impl FnOnce(&Path, &Path) -> Result<(), String>,
+) -> Result<Value, String> {
+    update_object(path, true, mutate, publish, |path, _| {
+        let current = color_root(path, strict)?;
+        if strict && current.as_ref() != expected {
+            return Err(ConfigJsonError::Changed);
+        }
+        Ok(current.unwrap_or_else(|| Value::Object(Map::new())))
+    })
 }
 
 fn write_config_stage(
@@ -205,7 +229,7 @@ fn update_object(
     allow_create: bool,
     mutate: impl FnOnce(&mut Map<String, Value>) -> Result<(), String>,
     publish: impl FnOnce(&Path, &Path) -> Result<(), String>,
-    read_root: fn(&Path, bool) -> Result<Value, ConfigJsonError>,
+    read_root: impl FnOnce(&Path, bool) -> Result<Value, ConfigJsonError>,
 ) -> Result<Value, String> {
     let _writer = ConfigWriterActive::enter("update_config_json_object")?;
     let _guard = lock_local_config_writes();

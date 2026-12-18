@@ -773,10 +773,13 @@ fn color_fifo_refusal_releases_both_locks() {
     // SAFETY: fifo owns the NUL-terminated path for the duration of the call.
     let result = unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) };
     assert_eq!(result, 0, "{}", std::io::Error::last_os_error());
+    drop(palette_lock(dir.path()).unwrap());
     let before = color_inventory(dir.path());
     assert!(load_project_color(project).is_err());
     assert!(save_project_color_in(project, Some("rose"), journal).is_err());
-    assert!(update_project_color_object(&path, true, |_| panic!("unexpected mutation")).is_err());
+    assert!(
+        update_project_color_object(&path, false, None, |_| panic!("unexpected mutation")).is_err()
+    );
     assert!(std::fs::symlink_metadata(&path)
         .unwrap()
         .file_type()
@@ -805,4 +808,193 @@ fn color_write_lock_failure_preserves_original_bytes() {
     std::fs::create_dir(lock).unwrap();
     assert!(save_project_color_in(project, None, journal).is_err());
     assert_eq!(std::fs::read(path).unwrap(), bytes);
+}
+
+fn empty_registry() -> (Vec<PathBuf>, Vec<PathBuf>, bool) {
+    (vec![], vec![], true)
+}
+
+#[test]
+fn project_color_palette_empty_restart_and_canonical_values() {
+    use PaletteEdit::{Add, Remove};
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let file = dir.join("project-colors.json");
+    let query = |edit| palette_snapshot(dir, empty_registry, edit);
+    assert_eq!(query(None).unwrap().colors.len(), 8);
+    assert!(!file.exists());
+    assert!(query(Some(Add("#4338CA"))).is_err());
+    std::fs::write(&file, r#"{"colors":[],"other":3}"#).unwrap();
+    assert_eq!(
+        query(Some(Add("#4338CA"))).unwrap().colors,
+        [("indigo".into(), 0)]
+    );
+    assert!(query(Some(Add("green"))).is_err());
+    assert!(query(Some(Remove("blue"))).is_err());
+    query(Some(Remove("indigo"))).unwrap();
+    query(Some(Add("#ABCDef"))).unwrap();
+    assert_eq!(Palette::read(dir).unwrap().colors, ["#abcdef"]);
+    query(Some(Remove("#abcdef"))).unwrap();
+    assert!(Palette::read(dir).unwrap().colors.is_empty());
+    assert_eq!(
+        Palette::read(dir).unwrap().original,
+        Some(json!({"other":3,"colors":[]}))
+    );
+}
+
+#[test]
+fn project_color_palette_invalid_and_changed_under_writer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let file = dir.join("project-colors.json");
+    let project = project_with_ac_root();
+    std::fs::write(
+        settings_path(project.path()),
+        r##"{"projectColor":"#112233"}"##,
+    )
+    .unwrap();
+    let registry = || (vec![project.path().to_owned()], vec![], true);
+    let empty = r#"{"colors":[]}"#;
+    let nested = r#"{"colors":[],"x":{"a":1}}"#;
+    for (bad, valid) in [
+        (r#"{"colors":["rose"],"colors":[]}"#, empty),
+        (r#"{"colors":["rose"],"col\u006frs":[]}"#, empty),
+        (r#"{"colors":[],"x":{"a":0,"a":1}}"#, nested),
+        (r##"{"colors":["rose","#BE123C"]}"##, empty),
+        (r#"{"colors":["__proto__"]}"#, empty),
+        (r#"{"colors":["rgb(1,2,3)"]}"#, empty),
+        ("{", empty),
+        ("[]", empty),
+        ("{}", empty),
+        (r#"{"colors":null}"#, empty),
+        (r#"{"colors":[3]}"#, empty),
+    ] {
+        std::fs::write(&file, valid).unwrap();
+        let captured = Palette::read(dir).unwrap();
+        std::fs::write(&file, bad).unwrap();
+        assert!(captured.publish(dir).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), bad.as_bytes());
+        assert!(Palette::read(dir).is_err());
+        for edit in [
+            None,
+            Some(PaletteEdit::Add("#123456")),
+            Some(PaletteEdit::Remove("rose")),
+        ] {
+            assert!(palette_snapshot(dir, registry, edit).is_err());
+            assert_eq!(std::fs::read(&file).unwrap(), bad.as_bytes());
+        }
+        assert_eq!(
+            load_project_color(project.path()).unwrap().as_deref(),
+            Some("#112233")
+        );
+    }
+}
+
+#[test]
+fn project_color_palette_counts_and_reconciliation() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let projects = [
+        project_with_ac_root(),
+        project_with_ac_root(),
+        project_with_ac_root(),
+    ];
+    let [a, b, c] = projects.each_ref().map(|p| p.path().to_owned());
+    assert!(save_project_color_in(&a, Some("#abcdef"), Some(dir)).is_err());
+    for path in [&a, &b, &c] {
+        std::fs::write(settings_path(path), r##"{"projectColor":"#ABCDEF","x":1}"##).unwrap();
+    }
+    let registry = || (vec![a.clone(), b.clone()], vec![a.clone(), c.clone()], true);
+    let before = color_inventory(&a);
+    let snapshot = palette_snapshot(dir, registry, None).unwrap();
+    assert!(snapshot.complete && snapshot.changed);
+    assert_eq!(snapshot.colors.last(), Some(&("#abcdef".into(), 3)));
+    assert_eq!(before, color_inventory(&a));
+    assert!(!palette_snapshot(dir, registry, None).unwrap().changed);
+    let remove = || Some(PaletteEdit::Remove("rose"));
+    assert!(palette_snapshot(dir, || (vec![], vec![], false), remove()).is_err());
+    std::fs::write(settings_path(&b), "{").unwrap();
+    let partial = palette_snapshot(dir, registry, None).unwrap();
+    assert!(!partial.complete);
+    assert_eq!(partial.colors.last().unwrap().1, 2);
+    assert!(palette_snapshot(dir, registry, remove()).is_err());
+    save_project_color_in(&a, None, Some(dir)).unwrap();
+    assert_eq!(load_project_color(&a).unwrap(), None);
+    assert!(std::fs::read_to_string(settings_path(&a))
+        .unwrap()
+        .contains("\"x\""));
+}
+
+#[test]
+fn project_color_palette_lock_and_publication_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let lock = palette_lock(dir).unwrap();
+    assert!(palette_snapshot(dir, empty_registry, None).is_err());
+    drop(lock);
+    let path = dir.join("project-colors.json");
+    let original = r#"{"colors":[]}"#;
+    std::fs::write(&path, original).unwrap();
+    let palette = Palette::read(dir).unwrap();
+    let result = crate::config::local_config_io::update_color_with_publish(
+        &path,
+        true,
+        palette.original.as_ref(),
+        |obj| {
+            obj.insert("colors".into(), json!(["blue"]));
+            Ok(())
+        },
+        |_, _| Err("publish failed".into()),
+    );
+    assert_eq!(result.unwrap_err(), "publish failed");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), original);
+}
+
+#[test]
+fn project_color_palette_set_remove_race() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let project = project_with_ac_root();
+    let path = project.path();
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let set = scope.spawn(|| {
+            barrier.wait();
+            save_project_color_in(path, Some("rose"), Some(dir))
+        });
+        barrier.wait();
+        let removed = palette_snapshot(
+            dir,
+            || (vec![path.to_owned()], vec![], true),
+            Some(PaletteEdit::Remove("rose")),
+        )
+        .is_ok();
+        assert_ne!(set.join().unwrap().is_ok(), removed);
+        assert_eq!(load_project_color(path).unwrap().is_none(), removed);
+        assert_eq!(
+            Palette::read(dir).unwrap().colors.contains(&"rose".into()),
+            !removed
+        );
+    });
+}
+
+#[test]
+fn project_color_rejected_remove_defers_reconciliation() {
+    let (a, b) = (project_with_ac_root(), project_with_ac_root());
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let file = dir.join("project-colors.json");
+    let original = r#"{"colors":["rose"]}"#;
+    let registry = || (vec![a.path().to_owned(), b.path().to_owned()], vec![], true);
+    let custom = r##"{"projectColor":"#112233"}"##;
+    std::fs::write(settings_path(a.path()), custom).unwrap();
+    for second in ["{", r#"{"projectColor":"rose"}"#] {
+        std::fs::write(settings_path(b.path()), second).unwrap();
+        std::fs::write(&file, original).unwrap();
+        assert!(palette_snapshot(dir, registry, Some(PaletteEdit::Remove("rose"))).is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), original.as_bytes());
+        assert!(palette_snapshot(dir, registry, None).unwrap().changed);
+        assert!(!palette_snapshot(dir, registry, None).unwrap().changed);
+        assert_eq!(Palette::read(dir).unwrap().colors, ["rose", "#112233"]);
+    }
 }
