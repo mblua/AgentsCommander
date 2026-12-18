@@ -242,12 +242,13 @@ Paste this block into Bash. Run one invocation at a time: a second test run of t
 (
   set -eu
   disk=$(mktemp -d "$HOME/t.XXXXXX")
-  trap 'rm -rf -- "$disk" "${links:-}"' EXIT
+  trap 'rm -rf -- "$disk"' EXIT
   links=$(mktemp -d /tmp/t.XXXXXX)
+  trap 'rm -rf -- "$disk" "$links"' EXIT
   echo "$disk $links"
   empty=$disk/empty.toml
   : > "$empty"
-  # disk: same device as the Cargo target, and hard links work there.
+  # disk: same device number as ../target, and one hard link inside it works.
   test "$(stat -c %d "$disk")" = "$(stat -c %d ../target)" ||
     { echo "error: $disk must be on the same device as ../target" >&2; exit 1; }
   ln "$empty" "$disk/link"
@@ -276,14 +277,16 @@ The block prints the two directories it creates, then makes two serial runs: pac
 
 The block exits 0 when both runs pass. The two runs cover the whole workspace. At that commit, that is 43 + 8706 = 8749 tests run and 23 `#[ignore]` tests skipped: the same 8772 tests in 46 binaries that `cargo test --locked --workspace -- --list` lists.
 
-Before any test starts, the block checks both directories. If a check fails, it stops with one of these messages:
+Before any test starts, the block checks both directories. Two of the checks stop it with a message of their own:
 
 | Message | Fix |
 |---|---|
 | `error: <dir> must be on the same device as ../target` | In the first `mktemp` line, replace `$HOME` with a directory on the same mount as the Cargo target directory. |
-| `error: creating a subdirectory must change the link count of <dir>` | In the second `mktemp` line, replace `/tmp` with a directory on tmpfs. |
+| `error: creating a subdirectory must change the link count of <dir>` | In the second `mktemp` line, replace `/tmp` with a directory that passes this check. The tmpfs `/tmp` of the verified host passes it. |
 
-On exit, including after a failure or Ctrl+C, the block removes only the two directories it created. Never sweep shared `/tmp` to free space: other programs and test runs keep live files there.
+Any other setup command that fails also stops the block, with the error that the command prints. This includes the `ln` probe, which fails when it cannot create a hard link inside `disk`.
+
+On exit, the `EXIT` trap removes only directories that the block created: each `trap` line names paths that `mktemp` has already returned in this run. Cleanup is not guaranteed. If you interrupt the block while it creates the directories, or the shell is killed, a directory can stay behind; remove only a path that the block printed. Never sweep shared `/tmp` to free space: other programs and test runs keep live files there.
 
 Verified on Linux x86_64 with Hyprland on Wayland, btrfs `/home` and tmpfs `/tmp`, at `main` `9aa7b82e2`. Three pairs took 41 to 44 minutes each: two passed in full, and one had the intermittent failure of [#6034](https://github.com/mblua/AgentsCommander/issues/6034).
 
@@ -292,31 +295,31 @@ Verified on Linux x86_64 with Hyprland on Wayland, btrfs `/home` and tmpfs `/tmp
 | Setting | Why |
 |---|---|
 | `DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent/ac-4599-no-session-bus`, `NO_AT_BRIDGE=1` | CI uses the same values ([#4599](https://github.com/mblua/AgentsCommander/issues/4599)). The address names a socket that does not exist, so the tests cannot reach your session bus. Without the two settings, 22 tests failed with `An object is already exported for the interface org.gtk.Application`; with them, none. The block exports them inside its subshell only, so your own shell keeps its session bus. |
-| `disk`, the `TMPDIR` of every package except `session-bridge` | A private directory on the same mount as the Cargo target directory; the block compares their device numbers (`stat -c %d`). The CLI test fixture (`link_or_copy_with` in `crates/cli-test-fixture/src/lib.rs`) places the `agentscommander` binary, about 950 MB, in a run root `ac-cli-run-*` under the temp directory. On the same mount it hard-links the binary; otherwise each test process copies it. With the default `/tmp`, a tmpfs with a user quota on the verified host, the copies of parallel runs caused 103 to 152 `Disk quota exceeded` failures. |
-| `links`, the `TMPDIR` of `session-bridge` | A private directory on a filesystem where creating a subdirectory changes the link count of its parent, such as tmpfs `/tmp`; the block compares `stat -c %h` before and after `mkdir`. The test `terminal_snapshot_unix_helper_parent_link_churn_preserves_object_proof` (`crates/session-bridge/src/bin/agentscommander-api-helper/filesystem/tests.rs`) asserts that change and fails on btrfs ([#6027](https://github.com/mblua/AgentsCommander/issues/6027)). |
+| `disk`, the `TMPDIR` of every package except `session-bridge` | A private directory on the same mount as the Cargo target directory. The CLI test fixture (`link_or_copy_with` in `crates/cli-test-fixture/src/lib.rs`) places the `agentscommander` binary, about 950 MB, in a run root `ac-cli-run-*` under the temp directory: it attempts a hard link and, if the link fails for any reason, copies the file. A hard link needs both paths on one mount. The block compares the device numbers of `disk` and `../target` (`stat -c %d`) and creates one hard link inside `disk`; these checks do not prove that the fixture's link succeeds. On the verified host it succeeded: both paths had the same inode. With the default `/tmp`, a tmpfs with a user quota on the verified host, the copies of parallel runs caused 103 to 152 `Disk quota exceeded` failures. |
+| `links`, the `TMPDIR` of `session-bridge` | A private directory on a filesystem where creating a subdirectory changes the link count of its parent, such as the tmpfs `/tmp` of the verified host; the block compares `stat -c %h` before and after `mkdir`. The test `terminal_snapshot_unix_helper_parent_link_churn_preserves_object_proof` (`crates/session-bridge/src/bin/agentscommander-api-helper/filesystem/tests.rs`) asserts that change, so it fails wherever the count stays the same. That was observed with the temp directory on btrfs ([#6027](https://github.com/mblua/AgentsCommander/issues/6027)). |
 | `--test-threads 1` | One test process at a time. In parallel runs, mailbox tests interfere with each other ([#6023](https://github.com/mblua/AgentsCommander/issues/6023)). |
 | `--config-file "$empty"`, `--ignore-default-filter`, `--profile default`, `--user-config-file none`, `--retries 0` | The run ignores repository and user nextest configuration and runs each test once, as the engineering standards prescribe. |
 
 ### If a test fails
 
-A failing run lists each failed test in a `FAIL` line after its `Summary` line and ends with `error: test run failed`. The block stops there with exit status 100.
+When a test fails, the run lists it in a `FAIL` line after its `Summary` line and ends with `error: test run failed`, and the block stops there with exit status 100. This is confirmed for an ordinary test failure. A build error, a setup error or a timeout can end a run in another way.
 
-Rerun the failing test alone before you treat it as a regression. Paste the block again with its two `TMPDIR=` lines replaced by the two lines below, and put the last field of your `FAIL` line in place of this test name. For a `session-bridge` test (its `FAIL` line names a binary that starts with `session-bridge`), use `"$links"` instead of `"$disk"`.
+Rerun the failing test alone before you treat it as a regression. Paste the block again with its two `TMPDIR=` lines replaced by the two lines below, and put the last field of your `FAIL` line in place of this test name. For a `session-bridge` test (its `FAIL` line names a binary that starts with `session-bridge`), use `"$links"` instead of `"$disk"`. `--exact` selects every test with that name, in any binary. At `main` `9aa7b82e2` the 8772 test names were all different, so one name selected one test.
 
 ```bash
   TMPDIR="$disk" "${suite[@]}" -- --exact \
     commands::session::reader_demand_tests::tests::restart::a_live_restart_transfers_the_reader_to_the_new_uuid
 ```
 
-A pass ends with a `Summary` line that contains `1 test run: 1 passed`.
+When the name selects one test, a pass ends with a `Summary` line that contains `1 test run: 1 passed`.
 
 These open defects can fail a run:
 
 | Issue | Test | When it fails |
 |---|---|---|
 | [#6034](https://github.com/mblua/AgentsCommander/issues/6034) | `commands::session::reader_demand_tests::tests::restart::a_live_restart_transfers_the_reader_to_the_new_uuid` | Intermittently on this route: once in four full serial runs, with `left: 2` and `right: 1`. It passed alone right after. |
-| [#6023](https://github.com/mblua/AgentsCommander/issues/6023) | `session_request_result_sidecar_written_on_success` and `session_request_result_sidecar_written_on_rejection` in `phone::mailbox::tests::deliver_wake` | Only in parallel runs. `--test-threads 1` avoids it. |
-| [#6027](https://github.com/mblua/AgentsCommander/issues/6027) | `filesystem::tests::terminal_snapshot_unix_helper_parent_link_churn_preserves_object_proof` | Only when its temp directory is on btrfs. The `links` directory avoids it. |
+| [#6023](https://github.com/mblua/AgentsCommander/issues/6023) | `session_request_result_sidecar_written_on_success` and `session_request_result_sidecar_written_on_rejection` in `phone::mailbox::tests::deliver_wake` | Observed in parallel runs, where these tests interfere with each other. Not seen in any serial run. |
+| [#6027](https://github.com/mblua/AgentsCommander/issues/6027) | `filesystem::tests::terminal_snapshot_unix_helper_parent_link_churn_preserves_object_proof` | When creating a subdirectory leaves the link count of its temp directory unchanged. Observed with the temp directory on btrfs. With `TMPDIR="$links"` the test passed in every verified run. |
 
 ## Coding-Agent Compatibility Matrices
 
