@@ -189,15 +189,6 @@
       ]
     },
     {
-      "id": "1032f8eb744230f0",
-      "members": [
-        "agentscommander_lib::pty::watchers",
-        "agentscommander_lib::pty::watchers::evaluation",
-        "agentscommander_lib::pty::watchers::history",
-        "agentscommander_lib::pty::watchers::resolution"
-      ]
-    },
-    {
       "id": "8cdd4383137427e2",
       "members": [
         "agentscommander_lib::session::manager",
