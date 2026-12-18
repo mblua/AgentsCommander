@@ -205,6 +205,12 @@ const INVENTORY: &[Row] = &[
         &[(ContainerInternal, 1)],
     ),
     (
+        "src-tauri/src/agent_update/tests/pass_end.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
+    ),
+    (
         "src-tauri/src/agent_update/tests/update_cancellation.rs",
         4,
         0,

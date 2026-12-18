@@ -3,23 +3,10 @@ import { createStore, produce } from "solid-js/store";
 import { isTauri, isWindows } from "../../shared/platform";
 import { trimTrailingSlashes } from "../../shared/path-extractors";
 import type {
-  AppSettings,
-  AgentConfig,
-  CodingAgentEnv,
-  CodingAgentDefinition,
-  LogLevel,
-  TelegramBotConfig,
-  ProfileCellConfig,
-  ApiClientMintResponse,
-  ApiClientMintScope,
-  SessionBackendKind,
-  Session,
-  SettingsSnapshot,
-  WatcherConfig,
-  WatcherEntry,
-  WatcherReachEntry,
-  WatcherReachRow,
-  QuotaSourceConfig,
+  AppSettings, AgentConfig, CodingAgentEnv, CodingAgentDefinition, LogLevel,
+  TelegramBotConfig, ProfileCellConfig, ApiClientMintResponse, ApiClientMintScope,
+  SessionBackendKind, Session, SettingsSnapshot, WatcherConfig, WatcherEntry,
+  WatcherReachEntry, WatcherReachRow, QuotaSourceConfig,
 } from "../../shared/types";
 import { agentsUnreadableNotice } from "../../shared/types";
 import { SettingsAPI, TelegramAPI, ReposAPI, CodingAgentsAPI, PtyAPI, assertCodingAgentMoveOrder,
@@ -79,24 +66,15 @@ import {
   withWatcherInvariant,
 } from "./settings-watchers";
 import {
-  AC_MATRIX_ROOT_PLACEHOLDER,
-  AC_REPLICA_ROOT_PLACEHOLDER,
-  AC_WORKSPACE_ROOT_PLACEHOLDER,
-  commandExecutableBasename,
-  defaultInstructionsFilename,
-  defaultQuotaSourceForNewAgent,
-  executableTokenBasename,
-  hasAcPlaceholder,
-  hasEnabledEnvKey,
-  isCodexAgent,
-  nextAvailableProfileLetter,
-  parseArgvText,
-  profileBadgeKind,
-  profileCellHoldsData,
-  profileEnvOrigin,
-  profileSlotHolders,
-  resolveProfileLabel,
-  resolveProfilePreview,
+  AC_MATRIX_ROOT_PLACEHOLDER, AC_REPLICA_ROOT_PLACEHOLDER,
+  AC_WORKSPACE_ROOT_PLACEHOLDER, commandExecutableBasename,
+  defaultInstructionsFilename, defaultQuotaSourceForNewAgent,
+  executableTokenBasename, hasAcPlaceholder,
+  hasEnabledEnvKey, isCodexAgent,
+  nextAvailableProfileLetter, parseArgvText,
+  profileBadgeKind, profileCellHoldsData,
+  profileEnvOrigin, profileSlotHolders,
+  resolveProfileLabel, resolveProfilePreview,
   shouldMaskEnvValue,
   sortedProfileLetters,
   suggestedContextRegex,
@@ -526,6 +504,17 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     return apiServerRunning() ? `Running on ${apiServerStatusAddress()}` : "Stopped";
   };
 
+  const autoUpdateEdits = new Map<string, number>();
+  let editRevision = 0;
+  const withPendingEdits = (saved: AppSettings) => {
+    const draft = cloneSettings(saved);
+    for (const command of autoUpdateEdits.keys()) {
+      const value = settings.data?.agentAutoUpdateByCommand[command];
+      if (draft && value !== undefined) draft.agentAutoUpdateByCommand[command] = value;
+    }
+    return draft;
+  };
+
   const saveCurrentSettingsDraft = async (): Promise<AppSettings> => {
     if (!settings.data) throw new Error("Settings are not loaded.");
     const terminalSnapshotsDraft = settings.data.terminalSnapshotsEnabled;
@@ -534,9 +523,15 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       await SettingsAPI.get(),
       modalSeed(),
     );
-    await saveSkillAwareDraft(nextSettings, settings.data, modalSeed(), SettingsAPI);
+    const captured = new Map(autoUpdateEdits);
+    await saveSkillAwareDraft(
+      nextSettings, settings.data, modalSeed(), SettingsAPI, [...captured.keys()],
+    );
+    for (const [command, revision] of captured) {
+      if (autoUpdateEdits.get(command) === revision) autoUpdateEdits.delete(command);
+    }
     const nextModalSeed = cloneSettings(nextSettings);
-    const nextDraft = cloneSettings({
+    const nextDraft = withPendingEdits({
       ...nextSettings,
       terminalSnapshotsEnabled: terminalSnapshotsDraft,
     });
@@ -549,7 +544,9 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     );
     setModalSeed(nextModalSeed);
     adoptBackendAgentOrder(nextSettings.agents);
-    setDraftDirty(terminalSnapshotsDraft !== terminalSnapshotsOpeningValue());
+    setDraftDirty(
+      autoUpdateEdits.size > 0 || terminalSnapshotsDraft !== terminalSnapshotsOpeningValue(),
+    );
     return nextSettings;
   };
 
@@ -909,6 +906,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       const nextSettings = cloneSettings(appSettingsOnly(loaded));
       if (nextSettings) {
         nextSettings.apiServerEnabled = apiServerRunning();
+        autoUpdateEdits.clear();
         setSettings("data", nextSettings);
         setModalSeed(cloneSettings(appSettingsOnly(loaded)));
       }
@@ -1182,6 +1180,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     if (!draftDirty()) {
       const nextSettings = cloneSettings(appSettingsOnly(loaded));
       if (nextSettings) nextSettings.apiServerEnabled = apiRunning;
+      autoUpdateEdits.clear();
       setSettings("data", nextSettings);
       dropPreflightTimeoutDrafts(() => true);
       const loadedSeed = cloneSettings(appSettingsOnly(loaded));
@@ -1592,6 +1591,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     if (!settings.data) return;
     const command = settings.data.agents[index]?.command;
     if (!command) return; // never write an empty-string key
+    autoUpdateEdits.set(command, ++editRevision);
     setDraftDirty(true);
     setSettings("data", "agentAutoUpdateByCommand", (map) => ({
       ...map,
@@ -2253,11 +2253,11 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       terminalSnapshotsEnabled: authoritative.terminalSnapshotsEnabled,
     };
     const reloadedSeed = cloneSettings(reloadedSettings);
-    setSettings("data", cloneSettings(reloadedSettings));
+    setSettings("data", withPendingEdits(reloadedSettings));
     setModalSeed(reloadedSeed);
     adoptBackendAgentOrder(reloadedSettings.agents);
     setTerminalSnapshotsOpeningValue(authoritative.terminalSnapshotsEnabled);
-    setDraftDirty(false);
+    setDraftDirty(autoUpdateEdits.size > 0);
     setSaveError(TERMINAL_SNAPSHOT_CONFLICT_MESSAGE);
     // #1173 — the draft above already persisted the new bind/port, so the
     // conflict must not skip the restart the success path runs; otherwise the
@@ -2274,11 +2274,11 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     wasApiServerRunning: boolean,
   ) => {
     const nextModalSeed = cloneSettings(nextSettings);
-    setSettings("data", cloneSettings(nextSettings));
+    setSettings("data", withPendingEdits(nextSettings));
     setModalSeed(nextModalSeed);
     adoptBackendAgentOrder(nextSettings.agents);
     setTerminalSnapshotsOpeningValue(nextSettings.terminalSnapshotsEnabled);
-    setDraftDirty(false);
+    setDraftDirty(autoUpdateEdits.size > 0);
     if (wasApiServerRunning && apiServerEndpointChanged(nextSettings, seedBeforeSave)) {
       await restartApiServerAfterEndpointSave(nextSettings);
     }
@@ -2329,7 +2329,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
         : draftSettings;
       await applySavedSettings(nextSettings, seedBeforeSave, wasApiServerRunning);
       setSaving(false);
-      closeSettings();
+      if (!autoUpdateEdits.size) closeSettings();
     } catch (err: unknown) {
       setSaveError(errorMessage(err));
       setSaving(false);

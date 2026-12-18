@@ -768,3 +768,40 @@ describe("project skill seeding save", () => {
     expect(retry.projectSkillSeeding.saveChanges).toStrictEqual({ questionBoard: true });
   });
 });
+
+it("sends touched commands only on Save and adopts the persisted map after retry", async () => {
+  const draft = settings({ agentAutoUpdateByCommand: { codex: true, opencode: true } });
+  const fresh = settings({ ...draft, mainSidebarWidth: 390 });
+  const next = mergeSettingsForSavePreservingProjects(draft, fresh, draft);
+  const saved = { codex: true, opencode: false };
+  const api = {
+    saveDraft: vi.fn(async (_payload: AppSettings) => {}),
+    get: vi.fn(async () => settings({ agentAutoUpdateByCommand: saved })),
+  };
+  api.saveDraft.mockRejectedValueOnce(new Error("full"));
+  const save = () => saveSkillAwareDraft(next, draft, draft, api, ["codex"]);
+  await expect(save()).rejects.toThrow("full");
+  expect(next.agentAutoUpdateByCommand.opencode).toBe(true);
+  await save();
+  expect(api.saveDraft).toHaveBeenCalledTimes(2);
+  for (const [payload] of api.saveDraft.mock.calls) {
+    expect(payload).toMatchObject({
+      agentAutoUpdateEdits: ["codex"], mainSidebarWidth: 390,
+      agentAutoUpdateByCommand: { codex: true, opencode: true },
+    });
+  }
+  expect(next.agentAutoUpdateByCommand).toEqual(saved);
+  for (const value of [draft, next, fresh]) {
+    expect(value).not.toHaveProperty("agentAutoUpdateEdits");
+  }
+});
+
+it("untouched legacy draft adopts a concurrent No without carrying edit metadata", async () => {
+  const next = settings({ agentAutoUpdateByCommand: { codex: true } });
+  const saveDraft = vi.fn(async (_payload: AppSettings) => {});
+  await saveSkillAwareDraft(next, next, next, {
+    saveDraft, get: async () => settings({ agentAutoUpdateByCommand: { codex: false } }),
+  });
+  expect(next.agentAutoUpdateByCommand.codex).toBe(false);
+  expect(saveDraft.mock.calls[0]?.[0]).not.toHaveProperty("agentAutoUpdateEdits");
+});

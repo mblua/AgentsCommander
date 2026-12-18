@@ -281,6 +281,25 @@ pub(crate) fn merge_live_agent_order(current: &AppSettings, incoming: &mut AppSe
     normalize_agent_order(&mut incoming.agents);
 }
 
+// Whole settings payloads may predate a pacman transition, even after a later explicit Yes.
+fn preserve_auto_updates(current: &AppSettings, incoming: &mut AppSettings) {
+    let edits = std::mem::take(&mut incoming.agent_auto_update_edits);
+    incoming
+        .pacman_disabled
+        .clone_from(&current.pacman_disabled);
+    let map = &mut incoming.agent_auto_update_by_command;
+    for command in &current.pacman_disabled {
+        if edits.contains(command) && map.contains_key(command) {
+            continue;
+        }
+        if let Some(value) = current.agent_auto_update_by_command.get(command) {
+            map.insert(command.clone(), *value);
+        } else {
+            map.remove(command);
+        }
+    }
+}
+
 pub(crate) fn build_protected_settings_candidate(
     current: &AppSettings,
     new_settings: AppSettings,
@@ -322,6 +341,7 @@ pub(crate) fn build_protected_settings_candidate(
     candidate.rail_favorites_collapsed = current.rail_favorites_collapsed;
     // #1173: terminal snapshot disclosure is owned only by its dedicated CAS.
     candidate.terminal_snapshots_enabled = current.terminal_snapshots_enabled;
+    preserve_auto_updates(current, &mut candidate);
     merge_live_agent_order(current, &mut candidate);
     validate_and_repair_settings(&mut candidate)?;
     Ok(candidate)
@@ -392,6 +412,7 @@ pub(crate) async fn persist_settings_draft_update_with_saver_and_publication(
     draft.rail_favorites_collapsed = current.rail_favorites_collapsed;
     // #1173: a stale whole-settings draft has no disclosure-gate authority.
     draft.terminal_snapshots_enabled = current.terminal_snapshots_enabled;
+    preserve_auto_updates(&current, &mut draft);
     merge_live_agent_order(&current, &mut draft);
     validate_and_repair_settings(&mut draft)?;
     let mut events = settings_draft_update_events(&current, &draft);

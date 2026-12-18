@@ -303,42 +303,7 @@ pub(crate) fn compare_and_set_terminal_snapshots_enabled_at_path(
         return Err("terminal_snapshot_setting_conflict".to_string());
     }
 
-    // The disk-decoded candidate must carry the overlay VALUES, not just
-    // the overlay state, because the `disk_gate == enabled` early return below adopts
-    // it with no save and no re-decode. The `None` arm clones the live settings and
-    // already carries both.
-    let effective: Map<String, Value> = if current.local_overlay_state.is_empty() {
-        Map::new()
-    } else {
-        match serde_json::to_value(current) {
-            Ok(Value::Object(object)) => object,
-            _ => Map::new(),
-        }
-    };
-    let mut candidate = match disk {
-        Some(object) => decode_disk_settings_for_terminal_snapshot_cas(
-            object,
-            path,
-            &current.local_overlay_state,
-            &effective,
-        )
-        .map_err(|_| "terminal_snapshot_setting_save_failed".to_string())?,
-        None => {
-            let mut fresh = current.clone();
-            let projection = select_project_source_at_locked_path(path)
-                .map_err(|error| {
-                    report_settings_save_error(
-                        error,
-                        SettingsSaveReportSurface::TerminalSnapshotCompareAndSet,
-                    )
-                })?
-                .projection;
-            apply_selected_project_state(&mut fresh, &projection);
-            fresh.normalize_context_history_sessions();
-            fresh
-        }
-    };
-    candidate.local_overlay_state = current.local_overlay_state.clone();
+    let mut candidate = terminal_snapshot_candidate(current, path, disk)?;
     candidate.terminal_snapshots_enabled = enabled;
     if !disk_file_absent && disk_gate == enabled {
         return Ok(candidate);
@@ -373,6 +338,54 @@ pub(crate) fn compare_and_set_terminal_snapshots_enabled_at_path(
         return Err("terminal_snapshot_setting_save_failed".to_string());
     }
     Ok(written)
+}
+
+fn terminal_snapshot_candidate(
+    current: &AppSettings,
+    path: &Path,
+    disk: Option<Map<String, Value>>,
+) -> Result<AppSettings, String> {
+    // The disk-decoded candidate must carry the overlay VALUES, not just
+    // the overlay state, because the `disk_gate == enabled` early return in the caller adopts
+    // it with no save and no re-decode. The `None` arm clones the live settings and
+    // already carries both.
+    let effective: Map<String, Value> = if current.local_overlay_state.is_empty() {
+        Map::new()
+    } else {
+        match serde_json::to_value(current) {
+            Ok(Value::Object(object)) => object,
+            _ => Map::new(),
+        }
+    };
+    let mut candidate = match disk {
+        Some(object) => decode_disk_settings_for_terminal_snapshot_cas(
+            object,
+            path,
+            &current.local_overlay_state,
+            &effective,
+        )
+        .map_err(|_| "terminal_snapshot_setting_save_failed".to_string())?,
+        None => {
+            let mut fresh = current.clone();
+            let projection = select_project_source_at_locked_path(path)
+                .map_err(|error| {
+                    report_settings_save_error(
+                        error,
+                        SettingsSaveReportSurface::TerminalSnapshotCompareAndSet,
+                    )
+                })?
+                .projection;
+            apply_selected_project_state(&mut fresh, &projection);
+            fresh.normalize_context_history_sessions();
+            fresh
+        }
+    };
+    candidate.local_overlay_state = current.local_overlay_state.clone();
+    candidate
+        .pacman_disabled
+        .clone_from(&current.pacman_disabled);
+    candidate.agent_auto_update_edits.clear();
+    Ok(candidate)
 }
 
 #[allow(
