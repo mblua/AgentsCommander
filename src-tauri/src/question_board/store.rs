@@ -170,6 +170,9 @@ fn set_state(
         "UPDATE questions SET state = ?2, closed_at = ?3 WHERE id = ?1",
         params![id, state.as_str(), closed_at],
     )?;
+    if !matches!(state, QuestionState::Open) {
+        prune_hidden_rooms(tx)?;
+    }
     Ok(())
 }
 
@@ -208,6 +211,8 @@ pub(crate) struct RoomCount {
     room_key: String,
     count: u64,
     blocking: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    hidden: bool,
 }
 
 fn normalized_path(root: &str, depth: usize) -> Option<(String, bool)> {
@@ -248,6 +253,12 @@ fn project_key(path: &str) -> Option<(String, bool)> {
     Some((key, windows))
 }
 
+fn valid_room_name(room: &str) -> bool {
+    room.strip_prefix("room-")
+        .or_else(|| room.strip_prefix("wg-"))
+        .is_some_and(|suffix| !suffix.is_empty())
+}
+
 fn owner_project(root: &str) -> Option<(&str, String, bool)> {
     let (path, windows) = project_key(root)?;
     let named = |s: &str, prefix: &str| s.starts_with(prefix) && s.len() > prefix.len();
@@ -255,7 +266,7 @@ fn owner_project(root: &str) -> Option<(&str, String, bool)> {
     let agent = parts.next()?;
     let depth = if named(agent, "__agent_") {
         let room = parts.next()?;
-        if !named(room, "room-") && !named(room, "wg-") {
+        if !valid_room_name(room) {
             return None;
         }
         3
@@ -352,6 +363,24 @@ impl ArchivedProjects {
 pub(crate) fn path_key(root: &str) -> Option<String> {
     let (path, _) = normalized_path(root, 0)?;
     Some(hash_path(&path))
+}
+
+pub(crate) fn board_room_key(root: &str, room: &str) -> Option<String> {
+    let (_, project, windows) = owner_project(root)?;
+    // Both UNC spellings normalize to //server/share and need a project below the share.
+    if let Some(unc) = project.strip_prefix("//") {
+        unc.split('/').nth(2)?;
+    }
+    if project.split('/').any(|part| part == "..") || !valid_room_name(room) {
+        return None;
+    }
+    let mut parts = root
+        .rsplit(|c| c == '/' || (windows && c == '\\'))
+        .filter(|part| !part.is_empty());
+    if parts.next()?.strip_prefix("__agent_")?.is_empty() || !valid_room_name(parts.next()?) {
+        return None;
+    }
+    room_key(root, room)
 }
 
 fn room_key(root: &str, room: &str) -> Option<String> {
@@ -474,6 +503,43 @@ fn read_view(tx: &Transaction<'_>, id: i64) -> Result<QuestionView, QuestionBoar
     view(tx, row)
 }
 
+fn open_room_keys(tx: &Transaction<'_>) -> Result<HashSet<String>, QuestionBoardError> {
+    let mut statement = tx.prepare(
+        "SELECT DISTINCT owner_root, room FROM questions WHERE state='open' AND room IS NOT NULL",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut keys = HashSet::new();
+    while let Some(row) = rows.next()? {
+        if let Some(key) = board_room_key(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?) {
+            keys.insert(key);
+        }
+    }
+    Ok(keys)
+}
+
+fn hidden_rooms(tx: &Transaction<'_>) -> Result<HashSet<String>, QuestionBoardError> {
+    let mut statement = tx.prepare("SELECT room_key FROM hidden_question_rooms")?;
+    let keys = statement.query_map([], |row| row.get(0))?;
+    Ok(keys.collect::<rusqlite::Result<_>>()?)
+}
+
+fn prune_hidden_rooms(tx: &Transaction<'_>) -> Result<(), QuestionBoardError> {
+    let hidden = hidden_rooms(tx)?;
+    if hidden.is_empty() {
+        return Ok(());
+    }
+    let open = open_room_keys(tx)?;
+    for key in hidden {
+        if !open.contains(&key) {
+            tx.execute(
+                "DELETE FROM hidden_question_rooms WHERE room_key = ?1",
+                [key],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 fn migrate(conn: &Connection) -> Result<(), QuestionBoardError> {
     let tx = conn.unchecked_transaction()?;
     tx.execute_batch("CREATE TABLE IF NOT EXISTS question_board_schema(version INTEGER NOT NULL)")?;
@@ -500,9 +566,15 @@ fn migrate(conn: &Connection) -> Result<(), QuestionBoardError> {
         }
     }
     tx.execute_batch(PENDING_NOTICES)?;
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS hidden_question_rooms(room_key TEXT PRIMARY KEY NOT NULL)",
+    )?;
+    prune_hidden_rooms(&tx)?;
     tx.commit()?;
     Ok(())
 }
+
+type BoardSnapshot = (Vec<(QuestionView, String)>, HashSet<String>);
 
 pub(crate) struct QuestionStore {
     conn: Mutex<Connection>,
@@ -745,19 +817,48 @@ impl QuestionStore {
             .collect())
     }
 
+    #[cfg(test)]
     pub(crate) fn list_with_roots(
         &self,
     ) -> Result<Vec<(QuestionView, String)>, QuestionBoardError> {
+        self.write(Self::rooted_rows)
+    }
+
+    pub(crate) fn board_snapshot(&self) -> Result<BoardSnapshot, QuestionBoardError> {
+        self.write(|tx| Ok((Self::rooted_rows(tx)?, hidden_rooms(tx)?)))
+    }
+
+    fn rooted_rows(
+        tx: &Transaction<'_>,
+    ) -> Result<Vec<(QuestionView, String)>, QuestionBoardError> {
+        let sql = format!("SELECT {QUESTION_COLUMNS}, owner_root FROM questions ORDER BY id DESC");
+        let mut statement = tx.prepare(&sql)?;
+        let rows = statement
+            .query_map([], |row| Ok((question_row(row)?, row.get(14)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.into_iter()
+            .map(|(row, root)| Ok((view(tx, row)?, root)))
+            .collect()
+    }
+
+    pub(crate) fn set_room_hidden(
+        &self,
+        key: &str,
+        hidden: bool,
+    ) -> Result<u64, QuestionBoardError> {
         self.write(|tx| {
-            let sql =
-                format!("SELECT {QUESTION_COLUMNS}, owner_root FROM questions ORDER BY id DESC");
-            let mut statement = tx.prepare(&sql)?;
-            let rows = statement
-                .query_map([], |row| Ok((question_row(row)?, row.get(14)?)))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows.into_iter()
-                .map(|(row, root)| Ok((view(tx, row)?, root)))
-                .collect()
+            if !open_room_keys(tx)?.contains(key) {
+                return Err(QuestionBoardError::Invalid(
+                    "No open questions for this room".into(),
+                ));
+            }
+            let sql = if hidden {
+                "INSERT OR IGNORE INTO hidden_question_rooms(room_key) VALUES (?1)"
+            } else {
+                "DELETE FROM hidden_question_rooms WHERE room_key = ?1"
+            };
+            tx.execute(sql, [key])?;
+            Self::count_open(tx)
         })
     }
 
@@ -766,7 +867,7 @@ impl QuestionStore {
         registry: &[String],
         aliases: &[String],
     ) -> Result<BoardStatus, QuestionBoardError> {
-        let pending = self.write(|tx| {
+        let (pending, hidden) = self.write(|tx| {
             let mut statement = tx.prepare(
                 "SELECT q.owner_root, q.room, q.blocking, \
                  (SELECT author FROM question_messages \
@@ -786,7 +887,7 @@ impl QuestionStore {
                 let room: Option<String> = row.get(1)?;
                 pending.push((root, room, blocking));
             }
-            Ok(pending)
+            Ok((pending, hidden_rooms(tx)?))
         })?;
         let roots = pending.iter().map(|(root, _, _)| root.as_str());
         let archived = ArchivedProjects::new(registry, aliases, roots);
@@ -797,17 +898,21 @@ impl QuestionStore {
             if archived.excludes(&root) {
                 continue;
             }
-            open_count += 1;
-            has_blocking |= blocking;
-            if let Some(key) = room.and_then(|name| room_key(&root, &name)) {
+            if let Some(key) = room.and_then(|name| board_room_key(&root, &name)) {
                 let group = rooms.entry(key).or_insert_with_key(|key| RoomCount {
                     room_key: key.clone(),
                     count: 0,
                     blocking: false,
+                    hidden: hidden.contains(key),
                 });
                 group.count += 1;
+                if group.hidden {
+                    continue;
+                }
                 group.blocking |= blocking;
             }
+            open_count += 1;
+            has_blocking |= blocking;
         }
         Ok(BoardStatus {
             open_count,
@@ -817,14 +922,16 @@ impl QuestionStore {
     }
 
     pub(crate) fn open_count(&self) -> Result<u64, QuestionBoardError> {
-        self.write(|tx| {
-            let count: i64 = tx.query_row(
-                "SELECT COUNT(*) FROM questions WHERE state = ?1",
-                params![QuestionState::Open.as_str()],
-                |row| row.get(0),
-            )?;
-            u64::try_from(count).map_err(|error| QuestionBoardError::Storage(error.to_string()))
-        })
+        self.write(Self::count_open)
+    }
+
+    fn count_open(tx: &Transaction<'_>) -> Result<u64, QuestionBoardError> {
+        let count: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM questions WHERE state = ?1",
+            params![QuestionState::Open.as_str()],
+            |row| row.get(0),
+        )?;
+        u64::try_from(count).map_err(|error| QuestionBoardError::Storage(error.to_string()))
     }
 }
 

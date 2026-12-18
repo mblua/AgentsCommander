@@ -7,6 +7,7 @@ import QuestionsApp from "./App";
 const api = vi.hoisted(() => ({
   list: vi.fn(),
   answer: vi.fn(),
+  setRoomHidden: vi.fn(),
   onChanged: vi.fn(),
   onArchive: vi.fn(),
   listen: vi.fn(),
@@ -117,6 +118,7 @@ afterEach(() => {
   dispose();
   root.remove();
   delete document.documentElement.dataset.window;
+  document.documentElement.classList.remove("light-theme");
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.resetAllMocks();
@@ -136,7 +138,9 @@ describe("room groups", () => {
     const checkGroups = () => {
       const [a, b] = projects();
       const [first, second, third] = boxes();
-      expect([...list.children]).toEqual([a, first, second, b, third]);
+      expect([...list.children]).toEqual([
+        a.parentElement, first, second, b.parentElement, third,
+      ]);
       expect(a.textContent).toContain("A (3)");
       expect(b.textContent).toContain("B (1)");
       expect(list.querySelector("button article, .qb-list > article")).toBeNull();
@@ -144,14 +148,14 @@ describe("room groups", () => {
       const cards = [[card(5), card(3)], [card(4)], [card(2)]];
       boxes().forEach((box, index) => {
         const body = box.querySelector(".qb-room-cards")!;
-        expect([...box.children]).toEqual([rooms()[index], body]);
+        expect([...box.children]).toEqual([rooms()[index].parentElement, body]);
         expect([...body.children]).toEqual(cards[index]);
       });
     };
     checkGroups();
     const search = root.querySelector<HTMLInputElement>("input[type=search]")!;
     input(search, "Question 4");
-    expect([...list.children]).toEqual([projects()[0], boxes()[0]]);
+    expect([...list.children]).toEqual([projects()[0].parentElement, boxes()[0]]);
     expect(projects()[0].textContent).toContain("A (1)");
     expect([...boxes()[0].querySelectorAll("article")]).toEqual([card(4)]);
     input(search, "");
@@ -411,7 +415,7 @@ describe("room groups", () => {
     const answer = field(1);
     answer.focus();
     const [room] = rooms();
-    const [project] = projects();
+    const project = projects()[0].parentElement!;
     const label = project.querySelector<HTMLElement>(".qb-project-label")!;
     const update = (color: string | null) => api.list.mockResolvedValue({
       questions: [question(1, "A", { taskTitle: "Updated", projectColor: color })],
@@ -515,5 +519,299 @@ describe("room groups", () => {
     reconnect();
     await vi.advanceTimersByTimeAsync(30_000);
     expect(api.list).toHaveBeenCalledTimes(2);
+  });
+});
+
+const eye = () => buttons(".qb-eye")[0];
+const box = (id: number) => card(id).closest<HTMLElement>(".qb-room-box")!;
+const action = (id: number) => box(id).querySelector<HTMLButtonElement>(".qb-room-hide");
+const stateFilter = () => root.querySelector<HTMLSelectElement>('[aria-label="State"]')!;
+const search = () => root.querySelector<HTMLInputElement>("input[type=search]")!;
+const hiddenSnapshot = (...questions: QuestionView[]) => ({
+  questions, hiddenRoomKeys: ["room-1"],
+});
+
+function checkLabel(button: HTMLButtonElement, label: string) {
+  expect(button.title).toBe(label);
+  expect(button.getAttribute("aria-label")).toBe(label);
+  expect(button.closest("button button")).toBeNull();
+}
+
+describe("hidden rooms", () => {
+  it.each(["dark", "light"])("hides, reveals and restores in place in %s mode", async (theme) => {
+    document.documentElement.classList.toggle("light-theme", theme === "light");
+    const waiting = question(3, "A", { blocking: true });
+    const other = question(2, "A", { roomKey: "room-2" });
+    const sibling = question(1, "A", { roomKey: "room-2" });
+    const questions = [waiting, other, sibling];
+    await mount(...questions);
+    draft(3, "unfinished");
+    const answer = field(3);
+    const original = box(3);
+    const toggle = action(3)!;
+    checkLabel(toggle, "Hide this room's questions for later");
+    expect(toggle.parentElement).toBe(rooms()[0].parentElement);
+    api.list.mockResolvedValueOnce(hiddenSnapshot(...questions));
+    toggle.click();
+    expect(toggle.disabled).toBe(true);
+    expect(original.hidden).toBe(false);
+    await tick();
+    expect(api.setRoomHidden.mock.calls).toEqual([["room-1", true]]);
+    expect(original.hidden).toBe(true);
+    expect(card(3).hidden).toBe(true);
+    expect(projects()[0].textContent).toContain("A (2)");
+    expect(eye().textContent).toBe("1");
+    checkLabel(eye(), "Reveal hidden questions in this project");
+    expect(eye().parentElement).toBe(projects()[0].parentElement);
+    expect(eye().getAttribute("aria-pressed")).toBe("false");
+    projects()[0].click();
+    eye().click();
+    expect(expanded(projects()[0])).toBe("true");
+    expect(eye().getAttribute("aria-pressed")).toBe("true");
+    expect(original.classList.contains("is-hidden-room")).toBe(true);
+    expect(original.hidden).toBe(false);
+    expect(original.nextElementSibling).toBe(box(2));
+    expect(projects()[0].textContent).toContain("A (2)");
+    checkLabel(toggle, "Unhide this room's questions");
+    rooms()[0].click();
+    eye().click();
+    expect(original.hidden).toBe(true);
+    eye().click();
+    expect(expanded(rooms()[0])).toBe("false");
+    rooms()[0].click();
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(api.setRoomHidden).toHaveBeenCalledOnce();
+    toggle.click();
+    await tick();
+    expect(api.setRoomHidden.mock.calls[1]).toEqual(["room-1", false]);
+    expect(eye()).toBeUndefined();
+    expect(projects()[0].textContent).toContain("A (3)");
+    expect(original.classList.contains("is-hidden-room")).toBe(false);
+    expect(box(3)).toBe(original);
+    expect(field(3)).toBe(answer);
+    expect(answer.value).toBe("unfinished");
+  });
+
+  it("reveals only the chosen project and forgets reveal after its last unhide", async () => {
+    const questions = [question(2, "A"), question(1, "B", { roomKey: "b" })];
+    const both = { questions, hiddenRoomKeys: ["room-1", "b"] };
+    api.list.mockResolvedValueOnce(both);
+    await mount();
+    expect(buttons(".qb-eye")).toHaveLength(2);
+    eye().click();
+    expect(box(2).hidden).toBe(false);
+    expect(box(1).hidden).toBe(true);
+    api.list.mockResolvedValueOnce({ questions, hiddenRoomKeys: ["b"] });
+    action(2)!.click();
+    await tick();
+    expect(buttons(".qb-eye")).toHaveLength(1);
+    api.list.mockResolvedValueOnce(both);
+    changed();
+    await tick();
+    expect(box(2).hidden).toBe(true);
+    expect(box(1).hidden).toBe(true);
+  });
+
+  it("keeps new posts hidden and limits reveal to matching turns", async () => {
+    const control = question(1, "A", { roomKey: "room-2", question: "pear plum banana" });
+    const first = question(2, "A", { question: "pear" });
+    const second = question(3, "A", { question: "apple" });
+    const agent = question(4, "A", { question: "plum", turn: "agent" });
+    api.list.mockResolvedValueOnce(hiddenSnapshot(first, control));
+    await mount();
+    expect(eye().textContent).toBe("1");
+    api.list.mockResolvedValue(hiddenSnapshot(control, first, second, agent));
+    changed();
+    await tick();
+    expect(eye().textContent).toBe("2");
+    expect(box(3).hidden).toBe(true);
+    expect(card(4).hidden).toBe(true);
+    select(project(), "A");
+    select(room(), "same name");
+    input(search(), "pear");
+    expect(eye().textContent).toBe("1");
+    eye().click();
+    expect(card(2).hidden).toBe(false);
+    expect(card(3)).toBeNull();
+    expect(card(4)).toBeNull();
+    expect(search().value).toBe("pear");
+    expect(project().value).toBe("A");
+    expect(room().value).toBe("same name");
+    input(search(), "plum");
+    expect(eye().textContent).toBe("0");
+    expect(card(2)).toBeNull();
+    expect(card(4).hidden).toBe(false);
+    eye().click();
+    expect(card(4).hidden).toBe(true);
+    input(search(), "banana");
+    expect(eye()).toBeUndefined();
+    expect(card(4)).toBeNull();
+    expect(card(1).hidden).toBe(false);
+    expect(api.setRoomHidden).not.toHaveBeenCalled();
+  });
+
+  it("rechecks stale hidden ids after remote close and reopen", async () => {
+    const open = question(1, "A", { question: "target" });
+    const sibling = question(2, "A");
+    const closed = question(1, "A", {
+      question: "target", state: "closed-by-user", turn: null,
+    });
+    api.list.mockResolvedValueOnce(hiddenSnapshot(open, sibling));
+    await mount();
+    input(search(), "target");
+    eye().click();
+    api.list.mockResolvedValue(hiddenSnapshot(closed, sibling));
+    changed();
+    await tick();
+    expect(eye()).toBeUndefined();
+    expect(card(1)).toBeNull();
+    expect(root.querySelector(".qb-empty")).not.toBeNull();
+    select(stateFilter(), "closed");
+    expect(eye().textContent).toBe("0");
+    expect(action(1)?.title).toBe("Unhide this room's questions");
+    api.list.mockResolvedValue(hiddenSnapshot({ ...open, state: "open", turn: "user" }, sibling));
+    changed();
+    await tick();
+    expect(eye()).toBeUndefined();
+    expect(card(1)).toBeNull();
+    expect(stateFilter().value).toBe("closed");
+    expect(search().value).toBe("target");
+  });
+
+  it("keeps an all-hidden agent turn recoverable and resets reveal on archive", async () => {
+    const agent = question(1, "A", { turn: "agent" });
+    api.list.mockResolvedValueOnce(hiddenSnapshot(agent));
+    await mount();
+    expect(projects()[0].textContent).toContain("A (0)");
+    expect(eye().textContent).toBe("0");
+    expect(box(1).hidden).toBe(true);
+    eye().click();
+    expect(box(1).hidden).toBe(false);
+    archive();
+    await tick();
+    expect(projects()).toHaveLength(0);
+    api.list.mockResolvedValue(hiddenSnapshot(agent));
+    archive();
+    await tick();
+    expect(eye().getAttribute("aria-pressed")).toBe("false");
+    expect(box(1).hidden).toBe(true);
+    expect(api.setRoomHidden).not.toHaveBeenCalled();
+  });
+
+  it("follows last close, new post and restart without persisting reveal", async () => {
+    const q = question(1, "A");
+    api.list.mockResolvedValueOnce(hiddenSnapshot(q));
+    await mount();
+    eye().click();
+    dispose();
+    api.list.mockResolvedValueOnce(hiddenSnapshot(q));
+    await mount();
+    expect(box(1).hidden).toBe(true);
+    expect(eye().getAttribute("aria-pressed")).toBe("false");
+    const closed = question(1, "A", { state: "closed-by-agent", turn: null });
+    api.list.mockResolvedValue({ questions: [closed] });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(eye()).toBeUndefined();
+    select(stateFilter(), "all");
+    expect(action(1)).toBeNull();
+    api.list.mockResolvedValue({ questions: [closed, question(2, "A")] });
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(card(2).hidden).toBe(false);
+    expect(projects()[0].textContent).toContain("A (2)");
+    expect(action(1)?.title).toBe("Hide this room's questions for later");
+  });
+
+  it("never hides fallback groups, project agents or a namesake in another project", async () => {
+    api.list.mockResolvedValueOnce(hiddenSnapshot(
+      question(4, "A"),
+      question(3, "A", { roomKey: null }),
+      question(2, "A", { room: null }),
+      question(1, "B", { roomKey: "other-project" }),
+    ));
+    await mount();
+    expect(buttons(".qb-eye")).toHaveLength(1);
+    expect(box(4).hidden).toBe(true);
+    expect(box(3).hidden).toBe(false);
+    expect(action(3)).toBeNull();
+    expect(box(2).hidden).toBe(false);
+    expect(action(2)).toBeNull();
+    expect(box(1).hidden).toBe(false);
+    expect(action(1)).not.toBeNull();
+    expect(projects()[0].textContent).toContain("A (2)");
+    expect(projects()[1].textContent).toContain("B (1)");
+  });
+
+  it("skips suppressed rooms for focus mode and for the next answer", async () => {
+    localStorage.setItem(filtersKey, JSON.stringify({ focus: true }));
+    api.list.mockResolvedValueOnce(hiddenSnapshot(
+      question(4, "A"),
+      question(3, "A", { roomKey: "b" }),
+      question(2, "A", { roomKey: "c" }),
+    ));
+    await mount();
+    expect(rooms().map(expanded)).toEqual(["false", "true", "false"]);
+    draft(3, "sent");
+    field(3).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await tick();
+    expect(expanded(box(2).querySelector(".qb-room")!)).toBe("true");
+    expect(card(3).hidden).toBe(true);
+    expect(card(4).hidden).toBe(true);
+    expect(document.activeElement).toBe(field(2));
+  });
+
+  it("keeps confirmed state on failure and retries a lost response through list", async () => {
+    const q = question(1, "A");
+    await mount(q);
+    api.setRoomHidden.mockRejectedValueOnce(new Error("offline"));
+    api.list.mockRejectedValueOnce(new Error("no snapshot"));
+    action(1)!.click();
+    await tick();
+    expect(root.textContent).toContain("no snapshot");
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain("offline");
+    expect(box(1).hidden).toBe(false);
+    expect(action(1)?.disabled).toBe(false);
+    api.setRoomHidden.mockRejectedValueOnce(new Error("lost reply"));
+    api.list.mockResolvedValue(hiddenSnapshot(q));
+    action(1)!.click();
+    await tick();
+    expect(box(1).hidden).toBe(true);
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain("lost reply");
+    expect(api.setRoomHidden.mock.calls).toEqual([["room-1", true], ["room-1", true]]);
+  });
+
+  it("keeps the action disabled until a stale event read and its retry finish", async () => {
+    const q = question(1, "A");
+    await mount(q);
+    const stale = pendingList();
+    let finish!: () => void;
+    api.setRoomHidden.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    const button = action(1)!;
+    button.click();
+    button.click();
+    changed();
+    finish();
+    await tick();
+    expect(api.setRoomHidden).toHaveBeenCalledOnce();
+    expect(button.disabled).toBe(true);
+    expect(box(1).hidden).toBe(false);
+    api.list.mockResolvedValue(hiddenSnapshot(q));
+    stale.finish([q]);
+    await tick();
+    expect(api.list).toHaveBeenCalledTimes(3);
+    expect(box(1).hidden).toBe(true);
+    eye().click();
+    expect(button.disabled).toBe(false);
+  });
+
+  it("ignores a late write after disposal", async () => {
+    await mount(question(1, "A"));
+    let fail!: (error: Error) => void;
+    api.setRoomHidden.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+    action(1)!.click();
+    dispose();
+    fail(new Error("late"));
+    await tick();
+    expect(api.list).toHaveBeenCalledOnce();
+    expect(root.textContent).toBe("");
   });
 });

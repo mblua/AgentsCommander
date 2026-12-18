@@ -43,7 +43,7 @@ export interface QuestionView {
 export interface QuestionBoardStatus {
   openCount: number;
   hasBlocking?: boolean;
-  rooms: Array<{ roomKey: string; count: number; blocking: boolean }>;
+  rooms: Array<{ roomKey: string; count: number; blocking: boolean; hidden?: boolean }>;
 }
 
 /** Legacy events count all open questions, regardless of whose turn it is. */
@@ -66,7 +66,11 @@ export function createQuestionBoardAPI(transport: Pick<Transport, "invoke" | "li
   return {
     status: () => transport.invoke<QuestionBoardStatus>("question_board_status"),
     open: () => (isTauri ? transport.invoke<void>("question_board_open") : openInNewTab()),
-    list: () => transport.invoke<{ questions: QuestionView[] }>("question_board_list"),
+    list: () => transport.invoke<{ questions: QuestionView[]; hiddenRoomKeys?: string[] }>(
+      "question_board_list",
+    ),
+    setRoomHidden: (roomKey: string, hidden: boolean) =>
+      transport.invoke<{ ok: true }>("question_board_set_room_hidden", { roomKey, hidden }),
     answer: (id: number, picked: string[], text: string) =>
       transport.invoke<{ ok: true }>("question_board_answer", { id, picked, text }),
     close: (id: number) => transport.invoke<{ ok: true }>("question_board_close", { id }),

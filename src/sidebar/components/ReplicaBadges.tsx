@@ -51,16 +51,20 @@ function RoomCount(props: { path: string }) {
     <Show when={room()}>
       {(current) => {
         const title = () => {
-          const { count, blocking } = current();
+          const { count, blocking, hidden } = current();
           const text = count === 1
             ? "1 question in this room needs your answer"
             : count + " questions in this room need your answer";
+          if (hidden) return text + " (hidden)";
           return text + (blocking ? " (blocking)" : "");
         };
         return (
           <span
             class="question-board-count room-question-count"
-            classList={{ blocking: current().blocking }}
+            classList={{
+              "room-hidden-count": current().hidden,
+              blocking: !current().hidden && current().blocking,
+            }}
             title={title()}
             aria-label={title()}
           >
