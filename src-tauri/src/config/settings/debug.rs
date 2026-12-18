@@ -201,6 +201,7 @@ fn all_fields_listed(s: &AppSettings) {
         coordinator_cascade_close_enabled: _, npm_update_notifications_enabled: _,
         remote_blocking_menus_enabled: _, remote_agent_help_enabled: _, auto_self_clear_enabled: _,
         auto_self_clear_by_agent: _, agent_auto_update_by_command: _,
+        pacman_disabled: _, agent_auto_update_edits: _,
         container_credentials_from_host: _, watchers: _, watchers_geometry: _, quota_sources: _,
         menu_guard_enabled: _, typing_hold_seconds: _, response_close_enabled: _,
         response_close_idle_seconds: _, room_idle_confirmation_seconds: _,

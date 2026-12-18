@@ -715,6 +715,10 @@ fn decode_written_settings(
     written.project_path_state = Arc::new(fresh_state);
     written.coding_agent_identity_physical = Some(Arc::new(identity_physical));
     written.local_overlay_state = settings.local_overlay_state.clone();
+    written
+        .pacman_disabled
+        .clone_from(&settings.pacman_disabled);
+    written.agent_auto_update_edits.clear();
     repair_loaded_response_close_settings(&mut written, &path.display().to_string());
     repair_loaded_room_idle_confirmation_settings(&mut written, &path.display().to_string());
     Ok(written)

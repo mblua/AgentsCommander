@@ -20,6 +20,7 @@ import type {
   AgentUpdateResult,
   AgentUpdateResultWire,
   AgentUpdateStatus,
+  PacmanSkip,
   InstallState,
 } from "../shared/types";
 import { toastStore } from "../shared/stores/toasts";
@@ -92,12 +93,41 @@ export const BATCH_CANCEL_FAILED_TOAST = "Could not cancel coding agent updates.
  * event and snapshot paths; `resetAgentUpdateForTests` clears it.
  */
 const shownFailures = new Set<string>();
+const shownPacman = new Set<string>();
+const pacmanTag = "agent-update-pacman";
+let pacmanMessages: string[] = [];
+
+function showPacmanSkips(skips: PacmanSkip[] = []): void {
+  if (!skips.length) return;
+  if (!toastStore.items.some((item) => item.tag === pacmanTag && !item.exiting)) {
+    pacmanMessages = [];
+  }
+  const previous = pacmanMessages.length;
+  for (const { command, label, saved } of skips) {
+    if (shownPacman.has(command)) continue;
+    shownPacman.add(command);
+    const action = saved ? "turned off" : "skipped";
+    const failure = saved ? "" : " Could not save the setting.";
+    pacmanMessages.push(
+      `Auto-update ${action} for ${label} (${command}) because pacman manages it.${failure} ` +
+      `Update ${label} with your system (sudo pacman -Syu).`,
+    );
+  }
+  if (pacmanMessages.length > previous) {
+    toastStore.warning(pacmanMessages.join("\n"), {
+      tag: pacmanTag, durationMs: null, pinned: true,
+    });
+  }
+}
+
 
 /** Full store reset plus the failure-toast dedup set (tests only). */
 export function resetAgentUpdateForTests(): void {
   const [, setAgentUpdateState] = agentUpdateStore;
   setAgentUpdateState(agentUpdateInitialState());
   shownFailures.clear();
+  shownPacman.clear();
+  pacmanMessages = [];
 }
 
 /**
@@ -538,7 +568,8 @@ export async function wireAgentUpdateListeners(): Promise<UnlistenFn[]> {
         results: upsertResult(state.results, normalized),
       });
     }),
-    await onAgentUpdatesFinished(({ results }) => {
+    await onAgentUpdatesFinished(({ results, pacmanSkips }) => {
+      showPacmanSkips(pacmanSkips);
       // Authoritative. A surface that showed the pass with at least
       // one result enters the persistent summary and defers its failure toasts to
       // the close; every other surface keeps the immediate toasts.
@@ -568,6 +599,7 @@ export async function wireAgentUpdateListeners(): Promise<UnlistenFn[]> {
   AgentUpdateAPI.getStatus()
     .then((status) => {
       if (!status) return;
+      showPacmanSkips(status.pacmanSkips);
       setAgentUpdateState(mergeSnapshot(state, status));
       // Classify on the normalized results, never on the raw payload.
       if (!status.inProgress) {

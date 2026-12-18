@@ -15,6 +15,32 @@ pub(crate) fn agent_program_is_file(path: &Path) -> bool {
     path.is_file()
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn agent_executable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: name stays alive and NUL-terminated during this synchronous access check.
+    unsafe { libc::faccessat(libc::AT_FDCWD, name.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0 }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn matches_dispatcher(path: &Path, expected: &[u8]) -> io::Result<bool> {
+    use std::io::Read;
+    if !path.symlink_metadata()?.is_file() {
+        return Ok(false);
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(expected.len() as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes == expected)
+}
+
 pub(crate) fn registered_project_is_dir(path: &Path) -> bool {
     path.is_dir()
 }

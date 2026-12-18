@@ -35,12 +35,62 @@ pub(crate) async fn persist_narrow_settings_update_with_saver(
     mutate_candidate: impl FnOnce(&mut AppSettings),
     save: impl FnOnce(&AppSettings) -> Result<AppSettings, String>,
 ) -> Result<(), String> {
+    persist_conditional(settings, |_| Ok(true), mutate_candidate, save)
+        .await
+        .map(|_| ())
+}
+
+async fn persist_conditional(
+    settings: &SettingsState,
+    check: impl FnOnce(&AppSettings) -> Result<bool, String>,
+    mutate_candidate: impl FnOnce(&mut AppSettings),
+    save: impl FnOnce(&AppSettings) -> Result<AppSettings, String>,
+) -> Result<bool, String> {
     let mut s = settings.write().await;
+    if !check(&s)? {
+        return Ok(false);
+    }
     let mut candidate = s.clone();
     mutate_candidate(&mut candidate);
-    let written = save(&candidate)?;
-    *s = written;
-    Ok(())
+    *s = save(&candidate)?;
+    Ok(true)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) async fn disable_auto_update_with_saver(
+    settings: &SettingsState,
+    command: &str,
+    save: impl FnOnce(&AppSettings) -> Result<AppSettings, String>,
+) -> Result<bool, String> {
+    persist_conditional(
+        settings,
+        |live| {
+            if live.agent_auto_update_by_command.get(command) != Some(&true) {
+                return Ok(false);
+            }
+            if live
+                .local_overlay_state
+                .owns_top_level("agentAutoUpdateByCommand")
+            {
+                return Err("Auto-update controlled by settings overlay".into());
+            }
+            Ok(true)
+        },
+        |candidate| {
+            candidate
+                .agent_auto_update_by_command
+                .insert(command.into(), false);
+        },
+        |candidate| {
+            let mut written = save(candidate)?;
+            if written.agent_auto_update_by_command.get(command) != Some(&false) {
+                return Err("Auto-update preference was not saved".into());
+            }
+            written.pacman_disabled.insert(command.into());
+            Ok(written)
+        },
+    )
+    .await
 }
 
 /// The ordered-move rejection while the local overlay owns the whole

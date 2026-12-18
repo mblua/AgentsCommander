@@ -20,6 +20,7 @@ const SKILL_FLAGS: SkillFlag[] = ["questionBoard", "selfHandoff"];
 
 /** #5914 Save payload: the backend applies only the flags named in `saveChanges`. */
 export type SkillSeedingSavePayload = AppSettings & {
+  agentAutoUpdateEdits?: string[];
   projectSkillSeeding: ProjectSkillSeeding & { saveChanges: Partial<ProjectSkillSeeding> };
 };
 
@@ -55,11 +56,15 @@ export function withSkillSeedingChanges(
 export async function saveSkillAwareDraft(
   next: AppSettings, draft: AppSettings | null | undefined, modalSeed: AppSettings | null,
   api: { saveDraft(s: AppSettings): Promise<void>; get(): Promise<AppSettings> },
+  edits: string[] = [],
 ): Promise<void> {
-  await api.saveDraft(withSkillSeedingChanges(next, draft, modalSeed));
+  const payload = withSkillSeedingChanges(next, draft, modalSeed);
+  if (edits.length) payload.agentAutoUpdateEdits = edits;
+  await api.saveDraft(payload);
   let saved: AppSettings | null | undefined = draft;
   try {
     saved = await api.get();
+    next.agentAutoUpdateByCommand = { ...saved.agentAutoUpdateByCommand };
   } catch {
     // Committed save, unreadable refresh: keep the draft's flags (see above).
   }

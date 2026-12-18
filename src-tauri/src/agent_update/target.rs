@@ -117,10 +117,19 @@ pub struct AgentUpdateResult {
     pub verification_error: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PacmanSkip {
+    pub command: String,
+    pub label: String,
+    pub saved: bool,
+}
+
 /// Snapshot of the whole startup run, served to a late-mounting sidebar.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentUpdateStatus {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pacman_skips: Vec<PacmanSkip>,
     pub in_progress: bool,
     /// The currently registered-but-unanswered prompt (the sequential prompt
     /// phase has AT MOST one), so a late mount restores a prompt that was
