@@ -7,10 +7,9 @@
 use super::{
     adopt_orphaned_profiles, normalize_agent_backend_configs, refresh_agent_id_hashes,
     refresh_pair_id_hashes, repair_coding_agent_profiles_config, validate_agent_commands,
-    validate_preflight_timeouts, AppSettings, IpAddr, SocketAddr,
-    RESPONSE_CLOSE_IDLE_SECONDS_MAX, RESPONSE_CLOSE_IDLE_SECONDS_MIN,
-    ROOM_IDLE_CONFIRMATION_SECONDS_MAX, ROOM_IDLE_CONFIRMATION_SECONDS_MIN,
-    TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
+    validate_preflight_timeouts, AppSettings, IpAddr, SocketAddr, RESPONSE_CLOSE_IDLE_SECONDS_MAX,
+    RESPONSE_CLOSE_IDLE_SECONDS_MIN, ROOM_IDLE_CONFIRMATION_SECONDS_MAX,
+    ROOM_IDLE_CONFIRMATION_SECONDS_MIN, TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
 };
 
 pub fn validate_and_repair_settings(settings: &mut AppSettings) -> Result<(), String> {
