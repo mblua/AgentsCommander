@@ -277,7 +277,7 @@ html[data-window="questions"] .qb-page .qb-action-label {
   border-left: 3px solid var(--status-blocked);
 }
 
-.qb-room-box.is-hidden-room:not(:hover, :focus-within),
+.qb-room-box.is-hidden-room:not(:hover):not(:focus-within),
 .qb-room-box:not(.is-hidden-room) .qb-card-waiting {
   opacity: 0.5;
 }
