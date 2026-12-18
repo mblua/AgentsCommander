@@ -118,13 +118,13 @@ pub async fn discover_ac_agents(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .snapshot();
-    let call_id = next_discovery_call_id();
+    // Discovery-wide team snapshot — used per-replica for is_coordinator
     // and at the end for refresh_coordinator_flags. Computed once so a
     // single discovery pass presents a coherent coordinator view.
     // Lock-safe: the settings snapshot is owned and the read guard was dropped
     // before any filesystem scan.
     let teams_snapshot = crate::config::teams::discover_teams();
-    let call_id = DISCOVERY_CALL_ID.fetch_add(1, Ordering::Relaxed);
+    let call_id = next_discovery_call_id();
     let DiscoveryScan {
         agents,
         teams,
