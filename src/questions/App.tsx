@@ -67,6 +67,9 @@ const QuestionsApp: Component = () => {
     roomSelect.value = rooms().includes(room) ? room : "";
   });
   const groups = createMemo(() => groupRows(order(), byId()));
+  const headerKeys = createMemo(() =>
+    groups().rows.filter((key): key is string => typeof key === "string"),
+  );
   const [collapsed, setCollapsed] = createSignal(new Set<string>());
   const [focus, setFocus] = createSignal(saved.focus);
   const saveFilters = () => {
@@ -437,6 +440,23 @@ const QuestionsApp: Component = () => {
     });
   });
 
+  const renderCard = (id: number) => (
+    <Show when={byId().get(id)}>
+      {(q) => (
+        <QuestionCard
+          q={q()}
+          hidden={hidden(q())}
+          ui={uiOf(id)}
+          patch={(p) => patch(id, p)}
+          onToggle={() => toggle(id)}
+          onSend={() => void send(id)}
+          onClose={() => void changeState(id, "close")}
+          onReopen={() => void changeState(id, "reopen")}
+        />
+      )}
+    </Show>
+  );
+
   return (
     <div class="qb-page" data-ac-testid="questions.root" ref={page}>
       <div class="qb-bar" ref={bar}>
@@ -519,24 +539,8 @@ const QuestionsApp: Component = () => {
             <button type="button" onClick={() => setFilter(DEFAULT_FILTERS)}>Clear filters</button>
           </div>
         </Show>
-        <For each={groups().rows}>
+        <For each={headerKeys()}>
           {(id) => {
-            if (typeof id === "number") return (
-              <Show when={byId().get(id)}>
-                {(q) => (
-                  <QuestionCard
-                    q={q()}
-                    hidden={hidden(q())}
-                    ui={uiOf(id)}
-                    patch={(p) => patch(id, p)}
-                    onToggle={() => toggle(id)}
-                    onSend={() => void send(id)}
-                    onClose={() => void changeState(id, "close")}
-                    onReopen={() => void changeState(id, "reopen")}
-                  />
-                )}
-              </Show>
-            );
             const encoded = encodeURIComponent(id);
             if (groups().projects.has(id)) {
               const project = () => groups().projects.get(id);
@@ -557,23 +561,33 @@ const QuestionsApp: Component = () => {
               );
             }
             const room = () => groups().rooms.get(id);
+            const projectHidden = () => {
+              const current = room();
+              return !current || collapsed().has(current.project);
+            };
             return (
-              <button
-                type="button"
-                class="qb-room"
-                data-ac-testid={`questions.room.${encoded}`}
-                hidden={collapsed().has(room()!.project)}
-                aria-expanded={roomOpen(id)}
-                onClick={() => toggleRoom(id)}
-              >
-                <span aria-hidden="true">{roomOpen(id) ? "▾" : "▸"}</span>
-                <span>
-                  <strong>{room()?.title}</strong>
-                  <span class="qb-room-meta">
-                    {room()?.name} · {room()?.waiting} waiting for you · {room()?.blocking} blocking
+              <div class="qb-room-box" hidden={projectHidden()}>
+                <button
+                  type="button"
+                  class="qb-room"
+                  data-ac-testid={`questions.room.${encoded}`}
+                  hidden={projectHidden()}
+                  aria-expanded={roomOpen(id)}
+                  onClick={() => toggleRoom(id)}
+                >
+                  <span aria-hidden="true">{roomOpen(id) ? "▾" : "▸"}</span>
+                  <span>
+                    <strong>{room()?.title}</strong>
+                    <span class="qb-room-meta">
+                      {room()?.name} · {room()?.waiting} waiting for you ·
+                      {" "}{room()?.blocking} blocking
+                    </span>
                   </span>
-                </span>
-              </button>
+                </button>
+                <div class="qb-room-cards" hidden={!roomOpen(id)}>
+                  <For each={room()?.ids ?? []}>{renderCard}</For>
+                </div>
+              </div>
             );
           }}
         </For>
