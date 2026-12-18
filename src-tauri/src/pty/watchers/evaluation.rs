@@ -1,47 +1,34 @@
 //! Evaluates watcher patterns against one session frame: `state` mode over the whole frame
-//! and `occurrence` mode over the diff rows, plus the end-of-tick status. Gate changes are
+//! and `occurrence` mode over the diff rows. Gate changes are
 //! returned as `StateGateCommit` and applied only when the match is emitted. Frame diffing,
 //! history and dedupe live in their own sibling modules.
 
 use crate::config::settings::WatcherDedupe;
+use crate::pty::watchers::dedupe::DedupeKeys;
 use crate::pty::watchers::frame;
-use crate::pty::watchers::history;
 use crate::pty::watchers::pattern;
-use crate::pty::watchers::resolution::AgentResolution;
 use crate::pty::watchers::resolution::ResolvedWatcher;
-use crate::pty::watchers::truncate_row;
-use crate::pty::watchers::RegisteredSession;
-use crate::pty::watchers::WatcherSessionState;
 use std::time::Duration;
 
 /// What a match contributes to a payload, before the engine stamps identity on it.
 pub(super) type Found = (Vec<Option<String>>, String, bool);
 
-/// The status of one session at the end of a tick.
+/// The `row` field of a payload is capped at this many bytes, on a char boundary.
+pub const MAX_ROW_BYTES: usize = 256;
+
+/// Cap a row at `MAX_ROW_BYTES`, never splitting a character.
 ///
-/// Built from the RESOLVED watcher set rather than from the state map, so a watcher that
-/// reaches this agent but has never matched is still listed with a count of 0 - which is what
-/// lets the window say "configured and waiting" instead of "nothing reaches this session".
-pub(super) fn status_of(
-    session: &RegisteredSession,
-    agent: &AgentResolution,
-) -> history::SessionStatus {
-    history::SessionStatus {
-        possibly_missed_frames: session.diff.possibly_missed_frames(),
-        active_watchers: agent
-            .running
-            .iter()
-            .map(|watcher| {
-                let state = session.watchers.get(&watcher.id);
-                history::WatcherActivityCounter {
-                    watcher_id: watcher.id.clone(),
-                    mode: watcher.mode,
-                    count: state.map(|state| state.count).unwrap_or(0),
-                    degraded: state.is_some_and(|state| state.degraded),
-                }
-            })
-            .collect(),
+/// `pub(crate)` so `preview_watcher_pattern` shows the user exactly the string a real payload
+/// would carry, rather than a second truncation rule that happens to agree today.
+pub(crate) fn truncate_row(text: &str) -> (String, bool) {
+    if text.len() <= MAX_ROW_BYTES {
+        return (text.to_string(), false);
     }
+    let mut end = MAX_ROW_BYTES;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (text[..end].to_string(), true)
 }
 
 /// Pull the capture groups 1..n out of a match, in order, without group 0.
@@ -67,7 +54,21 @@ pub(super) struct StateGateCommit {
     pub(super) last: (Vec<Option<String>>, String, u64),
 }
 
-impl WatcherSessionState {
+/// **The `state` gate is NOT `(captures, row)` alone.** With only that pair, a second instance
+/// of a condition appearing while the first is still visible never emits: the lowest match
+/// still reads the same text, so the tuple never changes. That is the failure mode of the
+/// permission-prompt watcher, which is the strongest argument for this engine existing.
+#[derive(Default)]
+pub(crate) struct StateGate {
+    last: Option<(Vec<Option<String>>, String, u64)>,
+    /// Incremented whenever the number of matching logical rows RISES. Incrementing only on a
+    /// rise is what makes the gate scroll-stable: the count of a persistent condition does not
+    /// change as the screen moves under it.
+    generation: u64,
+    last_match_count: usize,
+}
+
+impl StateGate {
     /// Record that this `state` match was emitted. Called only after the caps let it through.
     pub(super) fn commit_gate(&mut self, commit: StateGateCommit) {
         self.last = Some(commit.last);
@@ -92,7 +93,7 @@ impl WatcherSessionState {
 /// really goes out; otherwise a match dropped by the cap would match the gate on the next tick
 /// and the activation would never reappear.
 pub(super) fn evaluate_state(
-    state: &mut WatcherSessionState,
+    state: &mut StateGate,
     compiled: &pattern::WatcherPattern,
     logical: &[frame::LogicalRow],
 ) -> Option<(Found, StateGateCommit)> {
@@ -133,7 +134,7 @@ pub(super) fn evaluate_state(
 ///
 /// Returns the matches to emit and whether the cap cut the tick short.
 pub(super) fn evaluate_occurrence(
-    state: &mut WatcherSessionState,
+    keys: &mut DedupeKeys,
     watcher: &ResolvedWatcher,
     compiled: &pattern::WatcherPattern,
     selected: &[&frame::LogicalRow],
@@ -154,14 +155,14 @@ pub(super) fn evaluate_occurrence(
         // 256-byte payload row: two rows that differ only past the cap are two rows.
         let admitted = match watcher.dedupe {
             WatcherDedupe::None => true,
-            WatcherDedupe::Row => state.keys.admit(&row.text, now, window),
+            WatcherDedupe::Row => keys.admit(&row.text, now, window),
             WatcherDedupe::Capture => {
                 let key = captures
                     .iter()
                     .map(|group| group.as_deref().unwrap_or("\u{0}"))
                     .collect::<Vec<_>>()
                     .join("\u{1f}");
-                state.keys.admit(&key, now, window)
+                keys.admit(&key, now, window)
             }
         };
         if !admitted {
