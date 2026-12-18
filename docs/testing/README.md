@@ -241,6 +241,11 @@ Paste this block into Bash. Run one invocation at a time: a second test run of t
 ```bash
 (
   set -eu
+  # An inherited attribute such as declare -l can change the path that disk or links stores.
+  if declare -p disk >/dev/null 2>&1 || declare -p links >/dev/null 2>&1; then
+    echo "error: this shell already declares disk or links; unset them or use a new shell" >&2
+    exit 1
+  fi
   disk=$(mktemp -d "$HOME/t.XXXXXX")
   trap 'rm -rf -- "$disk"' EXIT
   links=$(mktemp -d /tmp/t.XXXXXX)
