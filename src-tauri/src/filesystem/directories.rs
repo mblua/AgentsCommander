@@ -17,9 +17,15 @@ pub(crate) fn agent_program_is_file(path: &Path) -> bool {
 
 #[cfg(target_os = "linux")]
 pub(crate) fn agent_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.metadata()
-        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    use std::os::unix::ffi::OsStrExt;
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: name stays alive and NUL-terminated during this synchronous access check.
+    unsafe { libc::faccessat(libc::AT_FDCWD, name.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0 }
 }
 
 #[cfg(target_os = "linux")]

@@ -829,12 +829,21 @@ async fn pacman_resolution_controls() {
     for dir in ["bin", "npm", "."] {
         executable(&root.join(dir).join("codex"), "#!/bin/sh\nexit 1\n");
     }
+    use std::os::unix::fs::PermissionsExt;
+    let local = "private/codex";
+    let private = root.join(local);
+    executable(&private, "#!/bin/sh\nexit 1\n");
+    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o655)).unwrap();
+    // SAFETY: geteuid has no preconditions. Root can execute via the other bits.
+    let is_root = unsafe { libc::geteuid() } == 0;
+    let delegate = if is_root { local } else { "bin/codex" };
     let prefix = format!("{}:{}", first.display(), second.display());
     let query = |path: &str| plan::pacman_query(&target, Some(&(tool.clone(), path.into())));
     for path in ["", ".", "bin", ":bin"] {
         assert!(query(path).is_none());
     }
     for (path, expected) in [
+        (format!("{}:private:bin", first.display()), delegate),
         (format!("{prefix}:bin"), "bin/codex"),
         (format!("{prefix}:npm:bin"), "npm/codex"),
         ("npm:bin".into(), "npm/codex"),
@@ -853,6 +862,7 @@ async fn pacman_resolution_controls() {
         );
         let spec = query(&path).unwrap();
         assert_eq!(spec.program, tool.to_str().unwrap());
+        assert_eq!(spec.args, ["-Qo", "--", expected.to_str().unwrap()]);
         let (_tx, cancel) = tokio::sync::watch::channel(false);
         assert!(plan::pacman_managed(spec, cancel).await);
         assert_eq!(
