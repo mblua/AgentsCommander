@@ -449,7 +449,7 @@ pub(crate) fn parse_config_scope(scope: &str) -> Result<Vec<String>, SeedManifes
         ))
     })?;
     validate_existing_name(agent, "Agent").map_err(SeedManifestError::Validation)?;
-    crate::config::settings::validate_config_seed_dest(&components[3])
+    crate::config::seed_destination::validate_config_seed_dest(&components[3])
         .map_err(SeedManifestError::Validation)?;
     Ok(components)
 }
