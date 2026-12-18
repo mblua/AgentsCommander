@@ -574,6 +574,8 @@ fn migrate(conn: &Connection) -> Result<(), QuestionBoardError> {
     Ok(())
 }
 
+type BoardSnapshot = (Vec<(QuestionView, String)>, HashSet<String>);
+
 pub(crate) struct QuestionStore {
     conn: Mutex<Connection>,
 }
@@ -822,9 +824,7 @@ impl QuestionStore {
         self.write(Self::rooted_rows)
     }
 
-    pub(crate) fn board_snapshot(
-        &self,
-    ) -> Result<(Vec<(QuestionView, String)>, HashSet<String>), QuestionBoardError> {
+    pub(crate) fn board_snapshot(&self) -> Result<BoardSnapshot, QuestionBoardError> {
         self.write(|tx| Ok((Self::rooted_rows(tx)?, hidden_rooms(tx)?)))
     }
 
