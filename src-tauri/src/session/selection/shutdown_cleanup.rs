@@ -267,7 +267,9 @@ async fn cleanup_owned_pending_entry(
     pty: &Arc<Mutex<PtyManager>>,
 ) -> Result<(), &'static str> {
     let executor_nonce = {
-        let state = owner.state.lock().map_err(|_| "nonce-lock")?;
+        let Ok(state) = owner.state.lock() else {
+            return Err("nonce-lock");
+        };
         state.replacement.as_ref().ok_or("ordinary-entry")?;
         state.executor_nonce
     };

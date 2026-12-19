@@ -5,15 +5,11 @@ use super::container_shutdown::{
 };
 use super::*;
 
-async fn create_live_local_pending(
+async fn create_local_pending(
     coordinator: &SelectionCoordinator,
     manager_handle: &SessionManager,
-    backend: &LifecycleTestBackend,
-    pty: &Mutex<PtyManager>,
     working_directory: &str,
 ) -> (CreateFinalizationTicket, crate::session::session::Session) {
-    use crate::pty::backend::SessionBackendKind;
-
     let mut ticket = coordinator
         .reserve_create(TrustedCreateIntent::Background)
         .await
@@ -32,6 +28,18 @@ async fn create_live_local_pending(
         )
         .await
         .unwrap();
+    (ticket, session)
+}
+
+async fn create_live_local_pending(
+    coordinator: &SelectionCoordinator,
+    manager_handle: &SessionManager,
+    backend: &LifecycleTestBackend,
+    pty: &Mutex<PtyManager>,
+    working_directory: &str,
+) -> (CreateFinalizationTicket, crate::session::session::Session) {
+    let (ticket, session) =
+        create_local_pending(coordinator, manager_handle, working_directory).await;
     backend.set_live(session.id, true);
     pty.lock()
         .unwrap()
@@ -705,24 +713,8 @@ async fn retained_close(finalized: bool) {
         .prefix("private-cwd")
         .tempdir()
         .unwrap();
-    let mut ticket = coordinator
-        .reserve_create(TrustedCreateIntent::Background)
-        .await
-        .unwrap();
-    let row = manager
-        .create_pending_session(
-            &mut ticket,
-            "shell".into(),
-            Vec::new(),
-            cwd.path().to_str().unwrap().into(),
-            None,
-            None,
-            Vec::new(),
-            false,
-            SessionBackendKind::LocalProcess,
-        )
-        .await
-        .unwrap();
+    let (ticket, row) =
+        create_local_pending(&coordinator, &manager, cwd.path().to_str().unwrap()).await;
     let session = row.id;
     let binding = manager
         .pending_create_bindings()

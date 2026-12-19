@@ -648,7 +648,9 @@ impl OwnedReplacementContinuation {
         cleanup_nonce: Uuid,
         evidence: PendingCleanupEvidence<'_>,
     ) -> Result<crate::config::sessions_persistence::PublishedCarrier, &'static str> {
-        let mut state = self.owner.state.lock().map_err(|_| "claim-lock")?;
+        let Ok(mut state) = self.owner.state.lock() else {
+            return Err("claim-lock");
+        };
         if state.executor_nonce != self.executor_nonce {
             return Err("executor-nonce");
         }
@@ -720,14 +722,13 @@ impl OwnedReplacementContinuation {
         let binding = self.binding().ok_or("binding-missing")?;
         let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
         let pending = manager.get_pending_session(binding).await;
-        let launch = self
-            .owner
-            .state
-            .lock()
-            .map_err(|_| "launch-lock")?
-            .replacement
-            .as_ref()
-            .and_then(|progress| progress.launch.clone());
+        let launch = match self.owner.state.lock() {
+            Ok(state) => state
+                .replacement
+                .as_ref()
+                .and_then(|progress| progress.launch.clone()),
+            Err(_) => return Err("launch-lock"),
+        };
         if let Some(launch) = launch.as_ref() {
             let row = pending.as_ref().ok_or("row-missing")?;
             if row.token != launch.token {
@@ -737,9 +738,9 @@ impl OwnedReplacementContinuation {
                 return Err("row-backend");
             }
         }
-        let runtime_matches = {
-            let pty = pty.try_lock().map_err(|_| "pty-lock")?;
-            self.pending_cleanup_runtime_matches(binding, launch.as_ref(), &pty)
+        let runtime_matches = match pty.try_lock() {
+            Ok(pty) => self.pending_cleanup_runtime_matches(binding, launch.as_ref(), &pty),
+            Err(_) => return Err("pty-lock"),
         };
         if !runtime_matches {
             return Err("runtime-mismatch");
