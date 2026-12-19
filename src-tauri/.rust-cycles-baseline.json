@@ -95,14 +95,6 @@
       ]
     },
     {
-      "id": "4ff8741ece02515f",
-      "members": [
-        "agentscommander_lib::pty::container_backend",
-        "agentscommander_lib::pty::container_backend::retained_cleanup",
-        "agentscommander_lib::pty::container_backend::shutdown_work"
-      ]
-    },
-    {
       "id": "3ca711065c89842f",
       "members": [
         "agentscommander_lib::pty::manager",
