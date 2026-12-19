@@ -3,10 +3,7 @@
 //! attempt succeeds; attempts are deduped per epoch and record their last error. It does not
 //! schedule attempts; `cleanup` and `sweep` decide when they run.
 
-use super::{
-    lock_mutex_until_with_clock, ContainerSweepClock, RemovedSessionResources, RouteRemovalError,
-    RouteRemover,
-};
+use super::shutdown_work::{lock_mutex_until_with_clock, ContainerSweepClock};
 use crate::errors::AppError;
 use crate::pty::container_runtime::{
     ContainerRuntime, ContainerRuntimeControl, ContainerRuntimeHandle,
@@ -21,6 +18,36 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::Instant;
 use uuid::Uuid;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RouteRemovalError {
+    Deadline(&'static str),
+    LockPoisoned(&'static str),
+}
+
+impl std::fmt::Display for RouteRemovalError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Deadline(owner) => {
+                write!(formatter, "route removal deadline reached owner={owner}")
+            }
+            Self::LockPoisoned(owner) => {
+                write!(formatter, "route removal lock poisoned owner={owner}")
+            }
+        }
+    }
+}
+
+pub(crate) type RouteRemover =
+    Arc<dyn Fn(Uuid, Instant) -> Result<(), RouteRemovalError> + Send + Sync>;
+
+pub(crate) struct RemovedSessionResources {
+    pub(crate) session_id: Uuid,
+    pub(crate) runtime_handle: Option<ContainerRuntimeHandle>,
+    pub(crate) api_client_id: Option<String>,
+    pub(crate) logical_resource_slot: Option<ResourceLogicalAgentSlot>,
+    pub(crate) container_credential_path: Option<PathBuf>,
+}
 
 #[derive(Default)]
 pub(super) struct RetainedContainerCleanupRegistry {
