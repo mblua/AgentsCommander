@@ -901,10 +901,7 @@ impl ReplacementOwner {
 }
 
 struct RetainedFlags {
-    publication: bool,
-    envelope: bool,
-    claim: bool,
-    reason_present: bool,
+    common: [bool; 4],
     progress: Option<[bool; 4]>,
     effect: Option<(usize, &'static str, Uuid)>,
 }
@@ -921,10 +918,12 @@ impl RetainedFlags {
                 _ => None,
             });
         Self {
-            publication: state.publication_observed,
-            envelope: state.envelope_released,
-            claim: state.claim_released,
-            reason_present: state.retained_reason.is_some(),
+            common: [
+                state.publication_observed,
+                state.envelope_released,
+                state.claim_released,
+                state.retained_reason.is_some(),
+            ],
             progress: state.replacement.as_ref().map(|p| {
                 [
                     p.work_transferred,
@@ -939,10 +938,11 @@ impl RetainedFlags {
 
     fn append(self, line: &mut String) {
         use std::fmt::Write;
+        let [publication, envelope, claim, retained_reason] = self.common;
         let _ = write!(
             line,
-            " publication={} envelope={} claim={} retained_reason={}",
-            self.publication, self.envelope, self.claim, self.reason_present
+            " publication={publication} envelope={envelope} claim={claim} \
+             retained_reason={retained_reason}"
         );
         if let Some([work, verified, reservations, preparing]) = self.progress {
             let _ = write!(
