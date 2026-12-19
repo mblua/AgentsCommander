@@ -857,39 +857,47 @@ async fn exercise(reason: &'static str, worker: bool, case: &str) {
             break;
         }
         if retry || case == "recover" {
-            tokio::time::resume();
-            tokio::time::timeout(WAIT, async {
-                if let Some(result) = probe.result.take() {
-                    result
-                } else {
-                    probe.delivery.await
+            let body = msg.body.as_bytes();
+            let body_write = |w: &[u8]| w.windows(body.len()).any(|s| s == body);
+            if retry {
+                tokio::time::resume();
+                tokio::time::timeout(WAIT, probe.delivery.as_mut())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            } else {
+                // Freeze setup time until the body reaches the PTY, then drive submit timers.
+                let started = std::time::Instant::now();
+                let mut submitting = false;
+                while probe.result.is_none() {
+                    assert!(started.elapsed() < WAIT, "worker completion");
+                    probe.poll(32).await;
+                    if !submitting {
+                        let binding = {
+                            let receipts = child.control.receipts.lock().unwrap();
+                            receipts.iter().rev().find_map(|r| r.binding)
+                        };
+                        submitting = binding.is_some_and(|b| {
+                            let writes = mock_pty_writes_for(app, b.session_id());
+                            writes.iter().any(|w| body_write(w))
+                        });
+                    }
+                    if submitting && Instant::now() < end {
+                        advance((end - Instant::now()).min(10 * MS)).await;
+                    }
                 }
-            })
-            .await
-            .unwrap()
-            .unwrap();
+                probe.result.take().unwrap().unwrap();
+                tokio::time::resume();
+            }
             let returned = retained_source_wait_cut(&child.control, Cut::AdapterReturned).await;
             let id = returned.binding.unwrap().session_id();
             let writes = mock_pty_writes_for(app, id);
             assert_eq!(
-                writes
-                    .iter()
-                    .filter(|w| w.windows(msg.body.len()).any(|s| s == msg.body.as_bytes()))
-                    .count(),
+                writes.iter().filter(|w| body_write(w)).count(),
                 1,
                 "{writes:?}"
             );
-            assert_eq!(
-                hooks
-                    .replacement
-                    .lock()
-                    .unwrap()
-                    .events
-                    .iter()
-                    .filter(|e| e.point == "accepted")
-                    .count(),
-                1
-            );
+            assert_eq!(probe.events("accepted").len(), 1);
             assert!(receipt.exists() && !claim.exists() && !source.exists());
             window.cut(None);
             close_child(&child.coordinator).await;
