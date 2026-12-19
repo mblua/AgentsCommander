@@ -246,7 +246,9 @@ impl<C: SelectionContext> SelectionTransaction<C> {
             if state.executor_nonce == entry.executor_nonce
                 && state.stage == ReplacementStage::Queued
             {
-                state.stage = ReplacementStage::Executing;
+                entry
+                    .owner
+                    .transition(&mut state, ReplacementStage::Executing);
             }
         }
         transaction
@@ -335,6 +337,14 @@ impl<C: SelectionContext> SelectionTransaction<C> {
         }
     }
 
+    pub(crate) fn observe_root_destination(&self, session: Uuid) {
+        if let Some((owner, _)) = &self.lifecycle_entry {
+            if matches!(owner.descriptor, OwnedReplacementDescriptor::EntryRoot(_)) {
+                let _ = owner.root_destination.set(session);
+            }
+        }
+    }
+
     pub(crate) fn retain_entry_create_binding(&self, binding: PendingCreateBinding) -> bool {
         let Some((owner, nonce)) = self.lifecycle_entry.as_ref() else {
             return true;
@@ -362,6 +372,7 @@ impl<C: SelectionContext> SelectionTransaction<C> {
             preparation_receipt,
             reader_demand: None,
         });
+        let _ = owner.binding_session.set(binding.session_id());
         true
     }
 
@@ -461,11 +472,11 @@ impl<C: SelectionContext> SelectionTransaction<C> {
                     }
                     Some(create) => {
                         create.stage = EntryCreateStage::Unknown;
-                        state.stage = ReplacementStage::Ambiguous;
+                        owner.transition(&mut state, ReplacementStage::Ambiguous);
                         false
                     }
                     None => {
-                        state.stage = ReplacementStage::Ambiguous;
+                        owner.transition(&mut state, ReplacementStage::Ambiguous);
                         false
                     }
                 }
@@ -496,7 +507,7 @@ impl<C: SelectionContext> SelectionTransaction<C> {
             || state.stage != ReplacementStage::Executing
             || !matches!(state.effects[slot as usize], OwnedEffectState::NotStarted)
         {
-            state.stage = ReplacementStage::Ambiguous;
+            owner.transition(&mut state, ReplacementStage::Ambiguous);
             return None;
         }
         let attempt = Uuid::new_v4();

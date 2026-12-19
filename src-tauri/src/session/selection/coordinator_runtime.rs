@@ -352,7 +352,7 @@ impl SelectionCoordinator {
             authority: Some(authority),
         };
         if let Ok(mut state) = owner.state.lock() {
-            state.stage = ReplacementStage::Queued;
+            owner.transition(&mut state, ReplacementStage::Queued);
         }
         let job = match &owner.descriptor {
             OwnedReplacementDescriptor::EntryRestart(request) => CoordinatorJob::RestartLifecycle {
@@ -484,7 +484,7 @@ impl SelectionCoordinator {
 
     fn retain_ambiguous_entry(owner: &Arc<ReplacementOwner>) {
         if let Ok(mut state) = owner.state.lock() {
-            state.stage = ReplacementStage::Ambiguous;
+            owner.transition(&mut state, ReplacementStage::Ambiguous);
             state
                 .retained_reason
                 .get_or_insert_with(|| "lifecycle internal result lost".into());
