@@ -59,18 +59,8 @@ async fn questions_request_reaches_only_the_bound_board_connection() {
         command(&mut a, ready, &window).await,
         json!({"id":1,"result":null})
     );
-    let mut guests = Vec::new();
     for token in [None, Some("wrong")] {
-        if !cfg!(debug_assertions) {
-            ws_handshake(port, token, 401).await;
-            continue;
-        }
-        let mut guest = ws_connect(port, token).await;
-        let enabled = command(&mut guest, "ui_automation_enabled", &json!({})).await;
-        assert_eq!(enabled["result"], false);
-        let reply = command(&mut guest, ready, &window).await;
-        assert_eq!(reply["error"], "automation_not_enabled");
-        guests.push(guest);
+        ws_handshake(port, token, 404).await;
     }
     assert!(page.is_live(ep));
     let mut request = json!({
@@ -84,7 +74,7 @@ async fn questions_request_reaches_only_the_bound_board_connection() {
     assert_eq!(frame["event"], "ui_automation_request");
     assert_eq!(frame["payload"], request);
     ws.broadcast_event("probe", &json!(1));
-    for socket in [&mut a, &mut b].into_iter().chain(&mut guests) {
+    for socket in [&mut a, &mut b] {
         assert_eq!(ws_read_json(socket).await["event"], "probe");
     }
     let response = UiAutomationResponse::minimal_error(

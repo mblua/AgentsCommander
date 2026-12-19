@@ -17,7 +17,9 @@ use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{Query, State, WebSocketUpgrade};
-use axum::response::IntoResponse;
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::{from_fn_with_state, Next};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
@@ -139,6 +141,11 @@ pub(super) fn build_router(
     generation_token: CancellationToken,
     dist_path: Option<std::path::PathBuf>,
 ) -> Router {
+    let access = Arc::new(HttpAccess {
+        token: web_token.clone(),
+        cookie_name: format!("sid_{}", uuid::Uuid::new_v4().simple()),
+        cookie_value: WebAccessToken::new(uuid::Uuid::new_v4().to_string()),
+    });
     let state = AppState {
         web_token,
         session_mgr,
@@ -175,7 +182,93 @@ pub(super) fn build_router(
         }
     }
 
-    app
+    Router::new()
+        .fallback_service(app)
+        .layer(from_fn_with_state(access, authorize))
+}
+
+struct HttpAccess {
+    token: Arc<WebAccessToken>,
+    cookie_name: String,
+    cookie_value: WebAccessToken,
+}
+
+const PRIVATE: HeaderValue = HeaderValue::from_static("private, no-store");
+
+fn rejected() -> Response {
+    (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, PRIVATE)]).into_response()
+}
+
+impl HttpAccess {
+    fn valid_cookie(&self, headers: &HeaderMap) -> bool {
+        let mut found = false;
+        for field in headers.get_all(header::COOKIE) {
+            let Ok(cookies) = field.to_str() else {
+                return false;
+            };
+            for pair in cookies.split(';') {
+                let Some((name, value)) = pair.trim().split_once('=') else {
+                    return false;
+                };
+                if name.trim() == self.cookie_name {
+                    if found || !self.cookie_value.matches(value.trim()) {
+                        return false;
+                    }
+                    found = true;
+                }
+            }
+        }
+        found
+    }
+
+    // None denies access. Only an explicit static GET may issue a cookie.
+    fn issue_cookie(&self, request: &axum::extract::Request) -> Option<bool> {
+        let uri = request.uri();
+        let dynamic = matches!(uri.path(), "/ws" | "/api/sessions");
+        let key = if dynamic { "token" } else { "remoteToken" };
+        let Query(params) = Query::<Vec<(String, String)>>::try_from_uri(uri).ok()?;
+        let mut credentials = params.iter().filter(|(name, _)| name == key);
+        if let Some((_, value)) = credentials.next() {
+            if credentials.next().is_some() || value.is_empty() || !self.token.matches(value) {
+                return None;
+            }
+            return Some(!dynamic && request.method() == Method::GET);
+        }
+        (!dynamic
+            && matches!(*request.method(), Method::GET | Method::HEAD)
+            && self.valid_cookie(request.headers()))
+        .then_some(false)
+    }
+}
+
+async fn authorize(
+    State(access): State<Arc<HttpAccess>>,
+    request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    let Some(issue) = access.issue_cookie(&request) else {
+        return rejected();
+    };
+    let mut response = next.run(request).await;
+    let status = response.status();
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, PRIVATE);
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    if issue && (status.is_success() || status == StatusCode::NOT_MODIFIED) {
+        let cookie = format!(
+            "{}={}; Path=/; HttpOnly; SameSite=Strict",
+            access.cookie_name,
+            access.cookie_value.value()
+        );
+        headers.insert(
+            header::SET_COOKIE,
+            HeaderValue::from_str(&cookie).expect("UUID cookie"),
+        );
+    }
+    response
 }
 
 pub(super) fn spawn_server_on_listener<F>(
@@ -219,8 +312,8 @@ async fn ws_handler(
     let authenticated = state
         .web_token
         .matches(params.get("token").map_or("", String::as_str));
-    if !cfg!(debug_assertions) && !authenticated {
-        return (axum::http::StatusCode::UNAUTHORIZED, "Invalid token").into_response();
+    if !authenticated {
+        return rejected();
     }
 
     let connection_guard = match acquire_websocket_upgrade_guard(&state.admission) {
@@ -259,12 +352,11 @@ async fn api_sessions_handler(
     Query(params): Query<HashMap<String, String>>,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    // Token validation (same as WS: skip in dev)
-    if !cfg!(debug_assertions) {
-        let token = params.get("token").cloned().unwrap_or_default();
-        if !state.web_token.matches(&token) {
-            return (axum::http::StatusCode::UNAUTHORIZED, "Invalid token").into_response();
-        }
+    if !state
+        .web_token
+        .matches(params.get("token").map_or("", String::as_str))
+    {
+        return rejected();
     }
 
     let mgr = state.session_mgr.read().await;

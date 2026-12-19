@@ -9,6 +9,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Semaphore};
 
 mod automation_page;
+mod static_access;
 // §1453 D2: Display preserva byte a byte los strings historicos de app.log,
 // incluida la forma IPv6 bracketed que solo el SocketAddr produce bien.
 #[test]
@@ -904,24 +905,12 @@ async fn command_replies_reach_only_the_requesting_connection() {
 #[tokio::test]
 async fn automation_commands_need_the_web_token() {
     let (port, stop) = start_ws_server(Arc::new(EchoPage), WsBroadcaster::new()).await;
-    for token in [Some(TOKEN), None, Some("not-the-token")] {
-        if !cfg!(debug_assertions) && token != Some(TOKEN) {
-            ws_handshake(port, token, 401).await;
-            continue;
-        }
-        let mut socket = ws_connect(port, token).await;
-        ws_send_text(&mut socket, r#"{"id":1,"cmd":"ui_automation_enabled"}"#).await;
-        let data = &ws_read_json(&mut socket).await["payload"]["data"];
-        assert_eq!(data["result"], token == Some(TOKEN));
-        if token != Some(TOKEN) {
-            ws_send_text(
-                &mut socket,
-                r#"{"id":2,"cmd":"ui_automation_frontend_ready"}"#,
-            )
-            .await;
-            let data = &ws_read_json(&mut socket).await["payload"]["data"];
-            assert_eq!(data["error"], "automation_not_enabled");
-        }
+    for token in [None, Some("not-the-token")] {
+        ws_handshake(port, token, 404).await;
     }
+    let mut socket = ws_connect(port, Some(TOKEN)).await;
+    ws_send_text(&mut socket, r#"{"id":1,"cmd":"ui_automation_enabled"}"#).await;
+    let data = &ws_read_json(&mut socket).await["payload"]["data"];
+    assert_eq!(data["result"], true);
     stop.cancel();
 }
