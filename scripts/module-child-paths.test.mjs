@@ -49,6 +49,13 @@ ${body}`;
 }
 
 const CASES = [
+  ...['0085', '200e', '200f'].flatMap((hex) => {
+    const ws = String.fromCodePoint(parseInt(hex, 16));
+    return [
+      visibilityCase(hex + 'before', `pub${ws}(in crate::a) fn g() {}`),
+      visibilityCase(hex + 'inside', `pub(${ws}in crate::a) fn g() {}`),
+    ];
+  }),
   visibilityCase('inline', 'mod nested { pub(in crate::a) fn f() {} }'),
   ...['crate::a', 'super::super', 'self::child'].flatMap((scope, i) => {
     const vis = `pub(in ${scope})`;

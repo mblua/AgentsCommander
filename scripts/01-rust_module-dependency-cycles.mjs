@@ -1642,7 +1642,8 @@ function qualifiedPathRegex(target) {
 
 function visibilityRanges(masked) {
   const ranges = [];
-  const scopes = /(?<![\p{XID_Continue}#])pub\s*\(\s*in(?!\p{XID_Continue})/gu;
+  // Rust uses Unicode Pattern_White_Space (Pat_WS) between tokens.
+  const scopes = /(?<![\p{XID_Continue}#])pub\p{Pat_WS}*\(\p{Pat_WS}*in(?!\p{XID_Continue})/gu;
   for (const match of masked.matchAll(scopes)) {
     const open = masked.indexOf('(', match.index);
     const end = skipVisibilityScope(masked, open, masked.length);
