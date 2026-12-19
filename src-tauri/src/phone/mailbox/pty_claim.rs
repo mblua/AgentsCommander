@@ -499,6 +499,7 @@ pub(crate) type MailboxAttachCalls = Arc<Mutex<Vec<(Uuid, Option<String>)>>>;
 #[cfg(test)]
 #[derive(Clone, Default)]
 pub(crate) struct MailboxTestHooks {
+    pub(crate) replacement: Arc<Mutex<ReplacementScript>>,
     /// Consumed only by an actual accepted replacement; None keeps ticket mode.
     pub(crate) replacement_fixture:
         Arc<Mutex<Option<Arc<crate::session::selection::ReplacementFixtureControl>>>>,
@@ -927,4 +928,59 @@ pub(crate) struct ResponseWakeWork {
     // P05 creates the nonce-bound context at the actual pre-write boundary.
     #[allow(dead_code, reason = "dormant until P05; read only by tests")]
     pub(crate) delivery_context: Option<crate::pty::manager::ResponseDeliveryContext>,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct ReplacementScript {
+    pub slow_worker: bool,
+    pub signal: Option<crate::shutdown::ShutdownSignal>,
+    pub mode: &'static str,
+    pub cancel: &'static str,
+    pub events: Vec<WaitEvent>,
+    pub barrier: Option<tokio::sync::oneshot::Receiver<()>>,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WaitEvent {
+    pub id: String,
+    pub at: tokio::time::Instant,
+    pub deadline: tokio::time::Instant,
+    pub delay: std::time::Duration,
+    pub point: &'static str,
+}
+
+#[cfg(test)]
+impl super::poller::MailboxPoller {
+    pub(super) fn observe_wait(
+        &self,
+        w: &super::poller::ReplacementWait<'_>,
+        point: &'static str,
+    ) -> &'static str {
+        let Some(h) = self.test_hooks.as_ref() else {
+            return "";
+        };
+        let mut script = h.replacement.lock().unwrap();
+        script.events.push(WaitEvent {
+            id: w.msg.id.clone(),
+            at: tokio::time::Instant::now(),
+            deadline: w.deadline.0,
+            delay: w.delay,
+            point,
+        });
+        if point == "callback" && script.cancel == "expired" {
+            // Poll once to move the paused clock before the synchronous admission check.
+            let left = w.deadline.0 - tokio::time::Instant::now();
+            let _ = futures::FutureExt::now_or_never(tokio::time::advance(left));
+            script.events.last_mut().unwrap().point = "expired";
+        }
+        if script.cancel == point && matches!(point, "inject" | "callback") {
+            script.signal.as_ref().unwrap().trigger();
+        }
+        if point == script.cancel && matches!(point, "exact" | "permit") {
+            script.events.last_mut().unwrap().point = "blocked";
+        }
+        script.mode
+    }
 }

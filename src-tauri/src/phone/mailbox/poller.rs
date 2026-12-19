@@ -114,33 +114,112 @@ pub(crate) fn collect_project_refresh_requests(requests_dir: &Path) -> ProjectRe
 pub(crate) const WAKE_DELIVERY_DEADLINE: Duration = Duration::from_secs(300);
 pub(crate) const ERR_WAKE_DELIVERY_TIMEOUT: &str = "wake delivery timed out";
 
+pub(super) type WakeDeadline = (tokio::time::Instant, Duration);
+
+impl MailboxPoller {
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::unused_self,
+            reason = "The timeout override belongs to the test poller"
+        )
+    )]
+    pub(super) fn wake_deadline(&self) -> WakeDeadline {
+        #[cfg(test)]
+        let duration = self
+            .test_hooks
+            .as_ref()
+            .and_then(|hooks| *hooks.wake_delivery_deadline.lock().unwrap())
+            .unwrap_or(WAKE_DELIVERY_DEADLINE);
+        #[cfg(not(test))]
+        let duration = WAKE_DELIVERY_DEADLINE;
+        (tokio::time::Instant::now() + duration, duration)
+    }
+}
+
+fn wake_end(msg: &OutboxMessage, duration: Duration, shutdown: bool) -> String {
+    let error = if shutdown {
+        "wake replacement cancelled: stage=shutdown".into()
+    } else {
+        format!(
+            "{ERR_WAKE_DELIVERY_TIMEOUT}: stage=deadline after {}s",
+            duration.as_secs()
+        )
+    };
+    log_wake_ended_without_input(&msg.id, &msg.to, None, &error);
+    error
+}
+
+pub(super) struct ReplacementWait<'a> {
+    pub msg: &'a OutboxMessage,
+    pub deadline: WakeDeadline,
+    pub shutdown: Option<tokio_util::sync::CancellationToken>,
+    pub delay: Duration,
+    pub source: Option<(
+        crate::session::create_contracts::OwnedReplacementCreateRequest,
+        crate::path_identity::VerifiedPathIdentity,
+    )>,
+}
+
+impl ReplacementWait<'_> {
+    pub fn check(&self) -> Result<(), String> {
+        let shutdown = self.shutdown.as_ref().is_some_and(|s| s.is_cancelled());
+        if shutdown || tokio::time::Instant::now() >= self.deadline.0 {
+            return Err(wake_end(self.msg, self.deadline.1, shutdown));
+        }
+        Ok(())
+    }
+
+    pub async fn run<T>(&self, future: impl std::future::Future<Output = T>) -> Result<T, String> {
+        self.check()?;
+        let cancelled = async {
+            match &self.shutdown {
+                Some(token) => token.cancelled().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = cancelled => Err(wake_end(self.msg, self.deadline.1, true)),
+            _ = tokio::time::sleep_until(self.deadline.0) =>
+                Err(wake_end(self.msg, self.deadline.1, false)),
+            value = future => Ok(value),
+        }
+    }
+
+    pub async fn pause(&mut self, reason: &str) -> Result<(), String> {
+        if self.delay == Duration::from_millis(500) {
+            log::debug!(
+                "[mailbox] replacement pause message={} reason={reason}",
+                self.msg.id
+            );
+        }
+        self.run(tokio::time::sleep(self.delay)).await?;
+        self.check()?;
+        self.delay = (self.delay * 2).min(Duration::from_secs(2));
+        Ok(())
+    }
+}
+
 /// #3263 - bounds the waiter only; a detached owned core keeps running.
 async fn deliver_within_deadline<S: MailboxHost>(
     delivery: &MailboxPoller,
     app: &S,
     validated: &ValidatedWake,
 ) -> Result<OutboxMessage, String> {
+    let deadline = delivery.wake_deadline();
     #[cfg(test)]
-    let deadline = delivery
+    if delivery
         .test_hooks
         .as_ref()
-        .and_then(|hooks| *hooks.wake_delivery_deadline.lock().unwrap())
-        .unwrap_or(WAKE_DELIVERY_DEADLINE);
-    #[cfg(not(test))]
-    let deadline = WAKE_DELIVERY_DEADLINE;
-    let delivered = delivery.deliver_validated_wake(app, validated, false);
-    match tokio::time::timeout(deadline, delivered).await {
-        Ok(result) => result,
-        Err(_elapsed) => {
-            let error = format!(
-                "{ERR_WAKE_DELIVERY_TIMEOUT}: stage=deadline after {}s",
-                deadline.as_secs()
-            );
-            let msg = &validated.message;
-            log_wake_ended_without_input(&msg.id, &msg.to, None, &error);
-            Err(error)
-        }
+        .is_some_and(|h| h.replacement.lock().unwrap().slow_worker)
+    {
+        tokio::time::advance(Duration::from_millis(500)).await;
     }
+    let delivered = delivery.deliver_validated_wake(app, validated, false, Some(deadline));
+    tokio::time::timeout_at(deadline.0, delivered)
+        .await
+        .map_err(|_| wake_end(&validated.message, deadline.1, false))?
 }
 
 /// (#1399) The detached delivery tail: deliver, archive on success, and on
