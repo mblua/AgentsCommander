@@ -788,41 +788,37 @@ impl Probe<'_> {
             rounds.push(counts);
         }
     }
-    async fn success(&mut self, child: &ChildFixture, msg: &OutboxMessage, retry: bool) {
+    async fn success(&mut self, child: &ChildFixture, msg: &OutboxMessage) {
         let app = child.fixture.app.handle();
         let end = self.start + BUDGET;
         let body = msg.body.as_bytes();
         let body_write = |w: &[u8]| w.windows(body.len()).any(|s| s == body);
-        if retry {
-            tokio::time::resume();
-            tokio::time::timeout(WAIT, self.delivery.as_mut())
-                .await
-                .unwrap()
-                .unwrap();
-        } else {
-            // Freeze setup time until the body reaches the PTY, then drive submit timers.
-            let started = std::time::Instant::now();
-            let mut submitting = false;
-            while self.result.is_none() {
-                assert!(started.elapsed() < WAIT, "worker completion");
-                self.poll(32).await;
-                if !submitting {
-                    let binding = {
-                        let receipts = child.control.receipts.lock().unwrap();
-                        receipts.iter().rev().find_map(|r| r.binding)
-                    };
-                    submitting = binding.is_some_and(|b| {
-                        let writes = mock_pty_writes_for(app, b.session_id());
-                        writes.iter().any(|w| body_write(w))
-                    });
-                }
-                if submitting && Instant::now() < end {
-                    advance((end - Instant::now()).min(10 * MS)).await;
-                }
+        // Freeze setup time until the body reaches the PTY, then drive submit timers.
+        let started = std::time::Instant::now();
+        let mut submitting = false;
+        while self.result.is_none() {
+            assert!(started.elapsed() < WAIT, "worker completion");
+            self.poll(32).await;
+            if !submitting {
+                // Earlier PTY reads can contend with the creation worker’s try_lock.
+                let binding = {
+                    let receipts = child.control.receipts.lock().unwrap();
+                    receipts
+                        .iter()
+                        .find(|r| r.cut == Cut::AdapterReturned)
+                        .and_then(|r| r.binding)
+                };
+                submitting = binding.is_some_and(|b| {
+                    let writes = mock_pty_writes_for(app, b.session_id());
+                    writes.iter().any(|w| body_write(w))
+                });
             }
-            self.result.take().unwrap().unwrap();
-            tokio::time::resume();
+            if submitting && Instant::now() < end {
+                advance((end - Instant::now()).min(10 * MS)).await;
+            }
         }
+        self.result.take().unwrap().unwrap();
+        tokio::time::resume();
         let returned = retained_source_wait_cut(&child.control, Cut::AdapterReturned).await;
         let id = returned.binding.unwrap().session_id();
         let writes = mock_pty_writes_for(app, id);
@@ -899,7 +895,7 @@ async fn exercise(reason: &'static str, worker: bool, case: &'static str) {
             break;
         }
         if retry || case == "recover" {
-            probe.success(&child, msg, retry).await;
+            probe.success(&child, msg).await;
             assert!(receipt.exists() && !claim.exists() && !source.exists());
             window.cut(None);
             close_child(&child.coordinator).await;
