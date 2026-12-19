@@ -1640,13 +1640,25 @@ function qualifiedPathRegex(target) {
   );
 }
 
+function visibilityRanges(masked) {
+  const ranges = [];
+  const scopes = /(?<![\p{XID_Continue}#])pub\s*\(\s*in(?!\p{XID_Continue})/gu;
+  for (const match of masked.matchAll(scopes)) {
+    const open = masked.indexOf('(', match.index);
+    const end = skipVisibilityScope(masked, open, masked.length);
+    if (end > open) ranges.push([open, end]);
+  }
+  return ranges;
+}
+
 function extractQualifiedPaths(masked, skipRanges, target) {
   const re = qualifiedPathRegex(target);
+  const visibility = visibilityRanges(masked);
   const found = [];
   let m;
   while ((m = re.exec(masked)) !== null) {
     const start = m.index;
-    if (inAnyRange(start, skipRanges)) continue;
+    if (inAnyRange(start, skipRanges) || inAnyRange(start, visibility)) continue;
     const segments = m[0]
       .split('::')
       .map((s) => s.trim().replace(/^r#/, ''))

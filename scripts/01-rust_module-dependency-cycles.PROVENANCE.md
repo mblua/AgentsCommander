@@ -24,6 +24,7 @@ against the current module, so parent-to-child arcs are recorded).
 - SHA-256 after #4709 B4d: `f93d29528adcbfb1091e04529eb54a2f003aef68c53cccd4c577102752adda38`
 - SHA-256 after #4710 B4e: `094d5029af6145b8628810cd8408f11e66632a32b56154d87fe72bde0a434917`
 - SHA-256 after #4727: `63f9564e3a172f389b4dc7afdce73494f34ae3c939aa683bfbe089285945eda7`
+- SHA-256 after #6062: `a8b99be5680a1d3d7dd6656c94de4d9f491718d9fc96410379ed8a8b030eb403`
 
 Edit it here, through a reviewed fix with tests, and update the hash above. Do not re-copy
 the vault source over it: that would drop these fixes. The vault is not refreshed from here.
