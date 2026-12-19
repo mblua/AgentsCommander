@@ -16,14 +16,6 @@
       ]
     },
     {
-      "id": "3e3c1a418c8baa73",
-      "members": [
-        "agentscommander_lib::commands::wg_delete_diagnostic",
-        "agentscommander_lib::commands::wg_delete_diagnostic::cwd",
-        "agentscommander_lib::commands::wg_delete_diagnostic::restart_manager"
-      ]
-    },
-    {
       "id": "b0e7f5edb6ecf032",
       "members": [
         "agentscommander_lib::config::agent_command",
