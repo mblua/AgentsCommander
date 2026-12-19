@@ -119,14 +119,6 @@
       ]
     },
     {
-      "id": "716aa785f2e64d81",
-      "members": [
-        "agentscommander_lib::pty::local_backend",
-        "agentscommander_lib::pty::local_backend::git_guard",
-        "agentscommander_lib::pty::local_backend::liveness"
-      ]
-    },
-    {
       "id": "3ca711065c89842f",
       "members": [
         "agentscommander_lib::pty::manager",
