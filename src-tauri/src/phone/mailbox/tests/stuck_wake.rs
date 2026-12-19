@@ -531,6 +531,16 @@ impl Probe<'_> {
         }
     }
 
+    // Stop at the first poll that records the pause, before sampling idle work.
+    async fn poll_to_pause(&mut self, previous: usize) {
+        for _ in 0..64 {
+            self.poll(1).await;
+            if self.result.is_some() || self.events(self.reason).len() > previous {
+                break;
+            }
+        }
+    }
+
     async fn pending(&mut self, n: usize) {
         self.poll(32).await;
         assert_eq!(
@@ -551,7 +561,11 @@ impl Probe<'_> {
         window.quiet();
         for _ in 0..2 {
             advance(MS).await;
-            self.poll(64).await;
+            if point == self.reason {
+                self.poll_to_pause(n).await;
+            } else {
+                self.poll(64).await;
+            }
             if point.is_empty() {
                 if self.result.is_some() {
                     return;
@@ -656,8 +670,9 @@ async fn exercise(reason: &'static str, worker: bool, case: &str) {
         let end = probe.start + budget;
         let mut expected = "stage=deadline";
         if !retry {
-            probe.pending(1).await;
+            probe.poll_to_pause(0).await;
             let first = window.cut(delay);
+            assert_eq!(probe.events(reason).len(), 1, "{:?}", probe.result);
             assert!(first.get("discovery").is_some_and(|n| *n > 0), "{first:?}");
             assert!(
                 first
@@ -749,11 +764,17 @@ async fn exercise(reason: &'static str, worker: bool, case: &str) {
                         hooks.pty_presence.lock().unwrap().insert(id, true);
                     }
                     window.cut(None);
-                    if matches!(case, "callback" | "live_shutdown" | "expired") {
-                        hooks.replacement.lock().unwrap().cancel = match case {
+                    {
+                        let mut script = hooks.replacement.lock().unwrap();
+                        if matches!(case, "callback" | "expired") {
+                            script.mode = "";
+                        }
+                        script.cancel = match case {
                             "live_shutdown" => "inject",
+                            "live_success" => "injected",
                             "expired" => "expired",
-                            _ => "callback",
+                            "callback" => "callback",
+                            _ => "",
                         };
                     }
                     if matches!(case, "permit" | "exact") {
@@ -776,6 +797,8 @@ async fn exercise(reason: &'static str, worker: bool, case: &str) {
                         std::fs::rename(away, cwd).unwrap();
                     } else if case == "live_success" {
                         probe.result.take().unwrap().unwrap();
+                        assert!(app.state::<ShutdownSignal>().is_cancelled());
+                        assert_eq!(probe.events("injected").len(), 1);
                         assert_eq!(hooks.inject_calls.lock().unwrap().len(), 1);
                         assert!(probe.events("accepted").is_empty());
                         break;

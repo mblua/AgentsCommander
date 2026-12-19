@@ -975,7 +975,7 @@ impl super::poller::MailboxPoller {
             let _ = futures::FutureExt::now_or_never(tokio::time::advance(left));
             script.events.last_mut().unwrap().point = "expired";
         }
-        if script.cancel == point && matches!(point, "inject" | "callback") {
+        if script.cancel == point && matches!(point, "inject" | "injected" | "callback") {
             script.signal.as_ref().unwrap().trigger();
         }
         if point == script.cancel && matches!(point, "exact" | "permit") {

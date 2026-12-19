@@ -822,11 +822,12 @@ impl MailboxPoller {
                 let admission = wait
                     .run(manager.with_current_carrier_snapshot(&permit, |current| {
                         #[cfg(test)]
-                        if self.observe_wait(wait, "callback") == "waiting" {
-                            wait.check()?;
+                        let waiting = self.observe_wait(wait, "callback") == "waiting";
+                        wait.check()?;
+                        #[cfg(test)]
+                        if waiting {
                             return Ok(ReplacementAdmissionStep::Waiting(candidate));
                         }
-                        wait.check()?;
                         coordinator
                             .admit_owned_replacement(&permit, current, &tracker, &pty, candidate)
                     }))

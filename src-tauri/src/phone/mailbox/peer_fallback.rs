@@ -484,7 +484,13 @@ impl MailboxPoller {
                         )
                         .await?
                     {
-                        Some(delivered) => return Ok(std::ops::ControlFlow::Break(delivered)),
+                        Some(delivered) => {
+                            #[cfg(test)]
+                            if let Some(w) = wait {
+                                self.observe_wait(w, "injected");
+                            }
+                            return Ok(std::ops::ControlFlow::Break(delivered));
+                        }
                         None => {
                             if let Some(w) = wait {
                                 w.check()?;
