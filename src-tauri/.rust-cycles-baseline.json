@@ -8,14 +8,6 @@
   },
   "moduleCycles": [
     {
-      "id": "968ecc5e44f5f096",
-      "members": [
-        "agentscommander_lib::api::message_store",
-        "agentscommander_lib::api::message_store::locks",
-        "agentscommander_lib::api::message_store::rows"
-      ]
-    },
-    {
       "id": "b0e7f5edb6ecf032",
       "members": [
         "agentscommander_lib::config::agent_command",
