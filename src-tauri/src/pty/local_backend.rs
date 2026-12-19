@@ -77,6 +77,20 @@ impl GitGuardTempSequence {
     }
 }
 
+#[cfg(windows)]
+impl self::git_guard::TempSequence for GitGuardTempSequence {
+    fn next(&self) -> u64 {
+        GitGuardTempSequence::next(self)
+    }
+}
+
+#[cfg(all(test, windows))]
+impl self::git_guard::TempSequence for Arc<GitGuardTempSequence> {
+    fn next(&self) -> u64 {
+        GitGuardTempSequence::next(self.as_ref())
+    }
+}
+
 // P02: the two Git brakes of a spawn (GIT_CEILING_DIRECTORIES and the Windows git.cmd
 // guard on PATH). An unleashed replica gets neither; both variables are removed because
 // CommandBuilder::new copies the whole parent env.

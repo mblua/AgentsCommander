@@ -627,7 +627,7 @@ impl SelectionCoordinator {
             replacement::OwnedReplacementDescriptor::EntryRestart(request),
         );
         self.insert_lifecycle_entry(&owner)?;
-        owner.state.lock().unwrap().stage = ReplacementStage::Queued;
+        owner.transition(&mut owner.state.lock().unwrap(), ReplacementStage::Queued);
         Ok(SelectionPortTestEntry {
             entry: Some(OwnedLifecycleEntry {
                 owner: owner.clone(),

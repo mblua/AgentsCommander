@@ -354,6 +354,7 @@ pub(crate) async fn execute_root_transaction_in_context<R: tauri::Runtime>(
 
     if let Some(existing) = existing {
         let session_id = Uuid::parse_str(&existing.id).map_err(|error| error.to_string())?;
+        transaction.observe_root_destination(session_id);
         session_mgr
             .read()
             .await

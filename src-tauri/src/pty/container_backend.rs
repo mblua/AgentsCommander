@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Notify};
 use uuid::Uuid;
@@ -41,8 +41,17 @@ mod sweep;
 mod test_support;
 mod transport;
 
-use retained_cleanup::RetainedContainerCleanupRegistry;
-use shutdown_work::ContainerShutdownWorkRegistry;
+pub(crate) use retained_cleanup::RouteRemovalError;
+use retained_cleanup::{RemovedSessionResources, RetainedContainerCleanupRegistry, RouteRemover};
+pub use shutdown_work::ContainerShutdownReport;
+use shutdown_work::{
+    ContainerShutdownWorkRegistry, ContainerSweepClock, CONTAINER_SHUTDOWN_POLL,
+    CONTAINER_SHUTDOWN_QUEUE_CAPACITY,
+};
+#[cfg(test)]
+use shutdown_work::{
+    SweepIdleAck, SweepIdleObserver, SweepProbe, CONTAINER_SHUTDOWN_WORKER_CAPACITY,
+};
 pub(crate) use start_request::container_child_env;
 
 pub const TRANSPORT_PROTOCOL_VERSION: u32 = 2;
@@ -50,108 +59,10 @@ pub const MAX_TRANSPORT_FRAME_BYTES: usize = crate::pty::backend::PTY_INPUT_MAX_
 const TRANSPORT_LOST_EXIT_CODE: i32 = 1;
 const CLEANUP_TASK_TIMEOUT: Duration = Duration::from_secs(10);
 const CONTAINER_DIAGNOSTIC_LOG_TAIL_LINES: usize = 80;
-const CONTAINER_SHUTDOWN_WORKER_CAPACITY: usize = 4;
-const CONTAINER_SHUTDOWN_QUEUE_CAPACITY: usize = 64;
-const CONTAINER_SHUTDOWN_FALLBACK_CAPACITY: usize = 1;
-const CONTAINER_SHUTDOWN_POLL: Duration = Duration::from_millis(2);
-const CONTAINER_SHUTDOWN_IDLE_RECHECK: Duration = Duration::from_secs(1);
-const CONTAINER_SHUTDOWN_DROP_GRACE: Duration = Duration::from_secs(1);
 const CONTAINER_GLOBAL_SWEEP_RETRY_BACKOFF: Duration = Duration::from_millis(10);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RouteRemovalError {
-    Deadline(&'static str),
-    LockPoisoned(&'static str),
-}
-
-impl std::fmt::Display for RouteRemovalError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Deadline(owner) => {
-                write!(formatter, "route removal deadline reached owner={owner}")
-            }
-            Self::LockPoisoned(owner) => {
-                write!(formatter, "route removal lock poisoned owner={owner}")
-            }
-        }
-    }
-}
 
 pub(crate) trait ContainerBackgroundTasks {
     fn spawn_background(future: BoxFuture<'static, ()>);
-}
-
-type RouteRemover = Arc<dyn Fn(Uuid, Instant) -> Result<(), RouteRemovalError> + Send + Sync>;
-
-type SweepNow = Arc<dyn Fn() -> Instant + Send + Sync>;
-type SweepWait = Arc<dyn Fn(&'static str, Duration) + Send + Sync>;
-
-/// Clock read and bounded wait of one global sweep invocation. Production uses
-/// `Instant::now` and `std::thread::sleep`; tests pass a logical clock by invocation.
-#[derive(Clone)]
-pub(super) struct ContainerSweepClock {
-    now: SweepNow,
-    wait: SweepWait,
-    #[cfg(test)]
-    probe: Option<Arc<dyn Fn(SweepProbe) + Send + Sync>>,
-}
-
-/// Test-only marks published by the sweep at its admission decisions.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SweepProbe {
-    TransferCut,
-    TransferAttempt(Uuid),
-    DrainCut,
-    EpochStartEntered,
-    EpochOpened,
-}
-
-/// First idle decision a real worker takes in a GlobalSweep epoch, sent once per epoch.
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct SweepIdleAck {
-    pub(super) global_sweep: bool,
-    pub(super) observed: Instant,
-    pub(super) live: bool,
-    pub(super) terminating: bool,
-    pub(super) producers: usize,
-    pub(super) remaining: Option<Duration>,
-}
-
-#[cfg(test)]
-pub(super) struct SweepIdleObserver {
-    sender: std::sync::mpsc::Sender<SweepIdleAck>,
-    acked: bool,
-}
-
-#[cfg(test)]
-impl shutdown_work::ContainerShutdownWorkState {
-    pub(super) fn rearm_idle_ack(&mut self) {
-        if let Some(observer) = self.idle_observer.as_mut() {
-            observer.acked = false;
-        }
-    }
-
-    /// Non-blocking send under the state guard; `remaining` is the Condvar operand.
-    pub(super) fn ack_idle(&mut self, observed: Instant, remaining: Option<Duration>) {
-        let ack = SweepIdleAck {
-            global_sweep: self.phase == shutdown_work::ContainerShutdownPhase::GlobalSweep,
-            observed,
-            live: remaining.is_some(),
-            terminating: self.terminating,
-            producers: self.active_producers,
-            remaining,
-        };
-        if let Some(observer) = self
-            .idle_observer
-            .as_mut()
-            .filter(|observer| !observer.acked)
-        {
-            observer.acked = true;
-            let _ = observer.sender.send(ack);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -166,68 +77,32 @@ impl ContainerShutdownWorkRegistry {
             acked: false,
         });
     }
-}
 
-impl ContainerSweepClock {
-    pub(super) fn native() -> Self {
-        Self {
-            now: Arc::new(Instant::now),
-            wait: Arc::new(|_, step| std::thread::sleep(step)),
-            #[cfg(test)]
-            probe: None,
-        }
+    fn snapshot(&self) -> (bool, usize, usize) {
+        let state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            state.phase.is_sealed(),
+            state.active_producers,
+            state.queued.len() + state.retained.len() + state.active.len(),
+        )
     }
 
-    #[cfg(test)]
-    pub(super) fn for_test(
-        now: SweepNow,
-        wait: SweepWait,
-        probe: Option<Arc<dyn Fn(SweepProbe) + Send + Sync>>,
-    ) -> Self {
-        Self { now, wait, probe }
-    }
-
-    pub(super) fn now(&self) -> Instant {
-        (self.now)()
-    }
-
-    /// Waits `step`, capped to what is left before `deadline`; `false` when nothing is left.
-    pub(super) fn wait_until(&self, site: &'static str, deadline: Instant, step: Duration) -> bool {
-        let remaining = deadline.saturating_duration_since(self.now());
-        if remaining.is_zero() {
-            return false;
-        }
-        (self.wait)(site, step.min(remaining));
-        true
-    }
-
-    #[cfg(test)]
-    pub(super) fn probe(&self, mark: SweepProbe) {
-        if let Some(probe) = &self.probe {
-            probe(mark);
-        }
-    }
-}
-
-fn lock_mutex_until<T>(mutex: &Mutex<T>, deadline: Instant) -> Option<MutexGuard<'_, T>> {
-    lock_mutex_until_with_clock(mutex, deadline, &ContainerSweepClock::native())
-}
-
-fn lock_mutex_until_with_clock<'a, T>(
-    mutex: &'a Mutex<T>,
-    deadline: Instant,
-    clock: &ContainerSweepClock,
-) -> Option<MutexGuard<'a, T>> {
-    loop {
-        match mutex.try_lock() {
-            Ok(guard) => return Some(guard),
-            Err(TryLockError::Poisoned(error)) => return Some(error.into_inner()),
-            Err(TryLockError::WouldBlock) => {
-                if !clock.wait_until("lockMutex", deadline, CONTAINER_SHUTDOWN_POLL) {
-                    return None;
-                }
-            }
-        }
+    fn observation(&self) -> (bool, usize, usize, usize) {
+        let state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            state.phase.is_sealed(),
+            state.active_producers,
+            state.queued.len() + state.retained.len() + state.active.len(),
+            state.worker_count,
+        )
     }
 }
 
@@ -378,20 +253,6 @@ impl std::fmt::Debug for ContainerCredentialBinding {
             .field("credential_token_hash", &"[REDACTED]")
             .finish()
     }
-}
-
-struct RemovedSessionResources {
-    session_id: Uuid,
-    runtime_handle: Option<ContainerRuntimeHandle>,
-    api_client_id: Option<String>,
-    logical_resource_slot: Option<ResourceLogicalAgentSlot>,
-    container_credential_path: Option<PathBuf>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContainerShutdownReport {
-    pub terminal: bool,
-    pub retained: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -1,3 +1,9 @@
+use super::blocker::win32_error;
+#[cfg(windows)]
+use super::paths::path_is_under_windows;
+use super::paths::strip_long_prefix_str;
+#[cfg(windows)]
+use super::restart_manager::collect_files_to_probe;
 use super::*;
 
 /// §7.23 (covers G.4.8): `strip_long_prefix_str` handles drive paths,

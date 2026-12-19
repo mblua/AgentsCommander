@@ -3,13 +3,20 @@
 //! threads with their fallback path. It runs the closures it is given but does not decide
 //! what to clean; `cleanup`, `retained_cleanup` and `sweep` supply that work.
 
-use super::{
-    lock_mutex_until, lock_mutex_until_with_clock, ContainerShutdownReport, ContainerSweepClock,
-    CONTAINER_SHUTDOWN_DROP_GRACE, CONTAINER_SHUTDOWN_FALLBACK_CAPACITY,
-    CONTAINER_SHUTDOWN_IDLE_RECHECK, CONTAINER_SHUTDOWN_POLL, CONTAINER_SHUTDOWN_QUEUE_CAPACITY,
-    CONTAINER_SHUTDOWN_WORKER_CAPACITY,
-};
+mod policy;
+
 use crate::pty::container_runtime::ContainerRuntimeControl;
+pub use policy::ContainerShutdownReport;
+use policy::{
+    lock_mutex_until, CONTAINER_SHUTDOWN_DROP_GRACE, CONTAINER_SHUTDOWN_FALLBACK_CAPACITY,
+    CONTAINER_SHUTDOWN_IDLE_RECHECK,
+};
+pub(crate) use policy::{
+    lock_mutex_until_with_clock, ContainerSweepClock, CONTAINER_SHUTDOWN_POLL,
+    CONTAINER_SHUTDOWN_QUEUE_CAPACITY, CONTAINER_SHUTDOWN_WORKER_CAPACITY,
+};
+#[cfg(test)]
+pub(crate) use policy::{SweepIdleAck, SweepIdleObserver, SweepProbe};
 use std::collections::{HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, TryLockError};
@@ -62,7 +69,36 @@ pub(super) struct ContainerShutdownWorkState {
     #[cfg(test)]
     pub(super) fail_worker_spawn: bool,
     #[cfg(test)]
-    pub(super) idle_observer: Option<super::SweepIdleObserver>,
+    pub(super) idle_observer: Option<SweepIdleObserver>,
+}
+
+#[cfg(test)]
+impl ContainerShutdownWorkState {
+    fn rearm_idle_ack(&mut self) {
+        if let Some(observer) = self.idle_observer.as_mut() {
+            observer.acked = false;
+        }
+    }
+
+    /// Non-blocking send under the state guard; `remaining` is the Condvar operand.
+    fn ack_idle(&mut self, observed: Instant, remaining: Option<Duration>) {
+        let ack = SweepIdleAck {
+            global_sweep: self.phase == ContainerShutdownPhase::GlobalSweep,
+            observed,
+            live: remaining.is_some(),
+            terminating: self.terminating,
+            producers: self.active_producers,
+            remaining,
+        };
+        if let Some(observer) = self
+            .idle_observer
+            .as_mut()
+            .filter(|observer| !observer.acked)
+        {
+            observer.acked = true;
+            let _ = observer.sender.send(ack);
+        }
+    }
 }
 
 pub(super) struct ContainerShutdownWorkRegistry {
@@ -307,7 +343,7 @@ impl ContainerShutdownWorkRegistry {
         clock: &ContainerSweepClock,
     ) -> bool {
         #[cfg(test)]
-        clock.probe(super::SweepProbe::EpochStartEntered);
+        clock.probe(SweepProbe::EpochStartEntered);
         if clock.now() >= deadline {
             return false;
         }
@@ -720,35 +756,6 @@ impl ContainerShutdownWorkRegistry {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .worker_count
-    }
-
-    #[cfg(test)]
-    pub(super) fn snapshot(&self) -> (bool, usize, usize) {
-        let state = self
-            .shared
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        (
-            state.phase.is_sealed(),
-            state.active_producers,
-            state.queued.len() + state.retained.len() + state.active.len(),
-        )
-    }
-
-    #[cfg(test)]
-    pub(super) fn observation(&self) -> (bool, usize, usize, usize) {
-        let state = self
-            .shared
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        (
-            state.phase.is_sealed(),
-            state.active_producers,
-            state.queued.len() + state.retained.len() + state.active.len(),
-            state.worker_count,
-        )
     }
 }
 

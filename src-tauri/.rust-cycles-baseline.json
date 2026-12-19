@@ -8,22 +8,6 @@
   },
   "moduleCycles": [
     {
-      "id": "968ecc5e44f5f096",
-      "members": [
-        "agentscommander_lib::api::message_store",
-        "agentscommander_lib::api::message_store::locks",
-        "agentscommander_lib::api::message_store::rows"
-      ]
-    },
-    {
-      "id": "3e3c1a418c8baa73",
-      "members": [
-        "agentscommander_lib::commands::wg_delete_diagnostic",
-        "agentscommander_lib::commands::wg_delete_diagnostic::cwd",
-        "agentscommander_lib::commands::wg_delete_diagnostic::restart_manager"
-      ]
-    },
-    {
       "id": "b0e7f5edb6ecf032",
       "members": [
         "agentscommander_lib::config::agent_command",
@@ -108,22 +92,6 @@
         "agentscommander_lib::config::sessions_persistence::replacement",
         "agentscommander_lib::config::sessions_persistence::retained_prompt",
         "agentscommander_lib::config::sessions_persistence::write"
-      ]
-    },
-    {
-      "id": "4ff8741ece02515f",
-      "members": [
-        "agentscommander_lib::pty::container_backend",
-        "agentscommander_lib::pty::container_backend::retained_cleanup",
-        "agentscommander_lib::pty::container_backend::shutdown_work"
-      ]
-    },
-    {
-      "id": "716aa785f2e64d81",
-      "members": [
-        "agentscommander_lib::pty::local_backend",
-        "agentscommander_lib::pty::local_backend::git_guard",
-        "agentscommander_lib::pty::local_backend::liveness"
       ]
     },
     {
