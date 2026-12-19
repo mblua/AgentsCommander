@@ -415,6 +415,41 @@ impl MailboxPoller {
         }
     }
 
+    async fn exited_candidate_carry<S: MailboxHost>(
+        &self,
+        app: &S,
+        session_id: Uuid,
+        wait: Option<&super::poller::ReplacementWait<'_>>,
+    ) -> Result<
+        (
+            Option<String>,
+            Option<crate::session::session::SessionCommunication>,
+        ),
+        String,
+    > {
+        let session_mgr = app.pty_sessions();
+        let carry = peer_candidate_carry(session_mgr, session_id);
+        Ok(if let Some(w) = wait {
+            #[cfg(test)]
+            {
+                let barrier = self
+                    .test_hooks
+                    .as_ref()
+                    .and_then(|h| h.replacement.lock().unwrap().barrier.take());
+                if let Some(gate) = barrier {
+                    self.observe_wait(w, "between");
+                    w.run(gate).await?.unwrap();
+                }
+                self.observe_wait(w, "carry");
+            }
+            let value = w.run(carry).await?;
+            w.check()?;
+            value
+        } else {
+            carry.await
+        })
+    }
+
     pub(super) async fn select_peer_wake_candidate<S: MailboxHost>(
         &self,
         app: &S,
@@ -507,27 +542,8 @@ impl MailboxPoller {
                     // semantic.
                     if pending_exited_destroy.is_none() {
                         pending_exited_destroy = Some(session_id);
-                        let session_mgr = app.pty_sessions();
-                        let carry = peer_candidate_carry(session_mgr, session_id);
-                        let (bot_id, communication) = if let Some(w) = wait {
-                            #[cfg(test)]
-                            {
-                                let barrier = self
-                                    .test_hooks
-                                    .as_ref()
-                                    .and_then(|h| h.replacement.lock().unwrap().barrier.take());
-                                if let Some(gate) = barrier {
-                                    self.observe_wait(w, "between");
-                                    w.run(gate).await?.unwrap();
-                                }
-                                self.observe_wait(w, "carry");
-                            }
-                            let value = w.run(carry).await?;
-                            w.check()?;
-                            value
-                        } else {
-                            carry.await
-                        };
+                        let (bot_id, communication) =
+                            self.exited_candidate_carry(app, session_id, wait).await?;
                         pending_exited_telegram_bot_id = bot_id;
                         // (#747) carry a restored raised hand across the
                         // destroy+respawn; the wake injection is not user input

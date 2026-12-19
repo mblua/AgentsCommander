@@ -217,9 +217,10 @@ async fn deliver_within_deadline<S: MailboxHost>(
         tokio::time::advance(Duration::from_millis(500)).await;
     }
     let delivered = delivery.deliver_validated_wake(app, validated, false, Some(deadline));
-    tokio::time::timeout_at(deadline.0, delivered)
-        .await
-        .map_err(|_| wake_end(&validated.message, deadline.1, false))?
+    match tokio::time::timeout_at(deadline.0, delivered).await {
+        Ok(result) => result,
+        Err(_elapsed) => Err(wake_end(&validated.message, deadline.1, false)),
+    }
 }
 
 /// (#1399) The detached delivery tail: deliver, archive on success, and on

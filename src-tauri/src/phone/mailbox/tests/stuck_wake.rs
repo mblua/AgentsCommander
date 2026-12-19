@@ -603,18 +603,248 @@ async fn resources(child: &ChildFixture) {
     task.await.unwrap();
 }
 
-async fn exercise(reason: &'static str, worker: bool, case: &str) {
+impl Probe<'_> {
+    async fn blocked_reader(
+        &mut self,
+        child: &ChildFixture,
+        case: &'static str,
+        next: Instant,
+        window: &mut Window,
+    ) {
+        let app = child.fixture.app.handle();
+        let sessions = app.state::<Arc<tokio::sync::RwLock<SessionManager>>>();
+        let writer = if case.starts_with("carry") {
+            let (open, barrier) = tokio::sync::oneshot::channel();
+            self.hooks.replacement.lock().unwrap().barrier = Some(barrier);
+            self.until(next, 1, "between", window).await;
+            let writer = sessions.write().await;
+            open.send(()).unwrap();
+            self.pending(1).await;
+            assert_eq!(self.events("carry").len(), 1);
+            writer
+        } else {
+            let writer = sessions.write().await;
+            self.until(next, 1, "list", window).await;
+            writer
+        };
+        self.pending(1).await;
+        window.cut(None);
+        if case.ends_with("shutdown") {
+            app.state::<ShutdownSignal>().trigger();
+            self.poll(64).await;
+            assert!(Instant::now() <= next + MS);
+        } else {
+            self.until(self.start + BUDGET, 1, "", window).await;
+        }
+        assert!(self.result.is_some());
+        drop(writer);
+    }
+    async fn admission(
+        &mut self,
+        child: &ChildFixture,
+        msg: &OutboxMessage,
+        case: &'static str,
+        next: Instant,
+        window: &mut Window,
+    ) {
+        let app = child.fixture.app.handle();
+        let hooks = self.hooks;
+        let store = app.state::<crate::api::message_store::MessageStoreState>();
+        let gate = store.target_gate.as_ref().unwrap();
+        let _exact = match case {
+            "exact" => Some(gate.acquire_exact(&msg.to).await),
+            _ => None,
+        };
+        let _permit = if case == "permit" {
+            Some(crate::session::manager::acquire_carrier_mutation_permit().await)
+        } else {
+            None
+        };
+        let cwd = &child.fixture.target_cwd;
+        let away = cwd.with_extension("away");
+        if case.ends_with("authority") {
+            std::fs::rename(cwd, &away).unwrap();
+            std::fs::create_dir(cwd).unwrap();
+        }
+        if case.starts_with("live") {
+            let id =
+                add_mailbox_session_with_shell(app, cwd, "live", "bash", SessionStatus::Idle).await;
+            hooks.pty_presence.lock().unwrap().insert(id, true);
+        }
+        window.cut(None);
+        {
+            let mut script = hooks.replacement.lock().unwrap();
+            if matches!(case, "callback" | "expired") {
+                script.mode = "";
+            }
+            script.cancel = match case {
+                "live_shutdown" => "inject",
+                "live_success" => "injected",
+                "expired" | "callback" | "permit" | "exact" => case,
+                _ => "",
+            };
+        }
+        if matches!(case, "permit" | "exact") {
+            self.until(next, 1, "blocked", window).await;
+            self.pending(1).await;
+            app.state::<ShutdownSignal>().trigger();
+            self.poll(64).await;
+            assert!(self.result.is_some());
+        } else if case == "expired" {
+            self.until(next, 1, "expired", window).await;
+            assert_eq!(Instant::now(), self.start + BUDGET);
+        } else {
+            self.until(next, 1, "", window).await;
+        }
+        if case.ends_with("authority") {
+            std::fs::remove_dir(cwd).unwrap();
+            std::fs::rename(away, cwd).unwrap();
+        } else if case == "live_success" {
+            self.result.take().unwrap().unwrap();
+            assert!(app.state::<ShutdownSignal>().is_cancelled());
+            assert_eq!(self.events("injected").len(), 1);
+            assert_eq!(hooks.inject_calls.lock().unwrap().len(), 1);
+            assert!(self.events("accepted").is_empty());
+            return;
+        }
+        window.cut(None);
+    }
+
+    async fn rounds(
+        &mut self,
+        child: &ChildFixture,
+        msg: &OutboxMessage,
+        case: &'static str,
+        window: &mut Window,
+        baseline: &mut Vec<Counts>,
+        first: Counts,
+    ) {
+        let app = child.fixture.app.handle();
+        let reason = self.reason;
+        let end = self.start + BUDGET;
+        assert_eq!(self.events(reason).len(), 1, "{:?}", self.result);
+        for op in ["discovery", "capture_project_settings"] {
+            assert!(first.get(op).is_some_and(|n| *n > 0), "{first:?}");
+        }
+        let elapsed = if case == "slow" { 500 } else { 0 };
+        assert_eq!(self.events(reason)[0].at, self.start + MS * elapsed);
+        resources(child).await;
+        let mut rounds = vec![first.clone()];
+        for (i, ms) in [500, 1000, 2000, 2000].into_iter().enumerate() {
+            let pause = self.events(reason)[i].clone();
+            assert_eq!(pause.delay, MS * ms);
+            assert_eq!(pause.deadline, end);
+            assert_eq!(pause.id, msg.id);
+            self.pending(i + 1).await;
+            window.quiet();
+            let next = pause.at + pause.delay;
+            match case {
+                "list_shutdown" | "list_deadline" | "carry_shutdown" | "carry_deadline" => {
+                    self.blocked_reader(child, case, next, window).await;
+                    break;
+                }
+                "permit" | "exact" | "callback" | "expired" | "authority" | "live_authority"
+                | "live_shutdown" | "live_success" => {
+                    self.admission(child, msg, case, next, window).await;
+                    break;
+                }
+                "shutdown" => {
+                    app.state::<ShutdownSignal>().trigger();
+                    break;
+                }
+                "recover" => {
+                    self.hooks.replacement.lock().unwrap().mode = "";
+                    self.until(next, 1, "accepted", window).await;
+                    break;
+                }
+                _ => {}
+            }
+            if i == 3 {
+                self.until(end, 4, "", window).await;
+                assert!((end..=end + MS).contains(&Instant::now()));
+                assert_eq!(self.events("authority").len(), 4);
+                assert_eq!(self.events(reason).len(), 4);
+                let lists = if reason == "relist" { 3 } else { 0 };
+                assert_eq!(self.events("list").len(), lists);
+                let prepared = usize::from(reason == "waiting");
+                assert_eq!(self.events("prepared").len(), prepared);
+                for (op, limit) in &first {
+                    let total: usize = rounds.iter().filter_map(|r| r.get(op)).sum();
+                    assert!(total <= 4 * limit, "{op}: {total}");
+                }
+                if baseline.is_empty() {
+                    *baseline = rounds;
+                } else {
+                    assert_eq!(*baseline, rounds);
+                }
+                break;
+            }
+            self.until(next, i + 1, reason, window).await;
+            let counts = window.cut(None);
+            for (op, n) in &counts {
+                let limit = first.get(op).unwrap_or(&0);
+                assert!(n <= limit, "{counts:?} vs {first:?}");
+            }
+            rounds.push(counts);
+        }
+    }
+    async fn success(&mut self, child: &ChildFixture, msg: &OutboxMessage, retry: bool) {
+        let app = child.fixture.app.handle();
+        let end = self.start + BUDGET;
+        let body = msg.body.as_bytes();
+        let body_write = |w: &[u8]| w.windows(body.len()).any(|s| s == body);
+        if retry {
+            tokio::time::resume();
+            tokio::time::timeout(WAIT, self.delivery.as_mut())
+                .await
+                .unwrap()
+                .unwrap();
+        } else {
+            // Freeze setup time until the body reaches the PTY, then drive submit timers.
+            let started = std::time::Instant::now();
+            let mut submitting = false;
+            while self.result.is_none() {
+                assert!(started.elapsed() < WAIT, "worker completion");
+                self.poll(32).await;
+                if !submitting {
+                    let binding = {
+                        let receipts = child.control.receipts.lock().unwrap();
+                        receipts.iter().rev().find_map(|r| r.binding)
+                    };
+                    submitting = binding.is_some_and(|b| {
+                        let writes = mock_pty_writes_for(app, b.session_id());
+                        writes.iter().any(|w| body_write(w))
+                    });
+                }
+                if submitting && Instant::now() < end {
+                    advance((end - Instant::now()).min(10 * MS)).await;
+                }
+            }
+            self.result.take().unwrap().unwrap();
+            tokio::time::resume();
+        }
+        let returned = retained_source_wait_cut(&child.control, Cut::AdapterReturned).await;
+        let id = returned.binding.unwrap().session_id();
+        let writes = mock_pty_writes_for(app, id);
+        let count = writes.iter().filter(|w| body_write(w)).count();
+        assert_eq!(count, 1, "{writes:?}");
+        assert_eq!(self.events("accepted").len(), 1);
+    }
+}
+
+const BUDGET: Duration = Duration::from_secs(5);
+async fn exercise(reason: &'static str, worker: bool, case: &'static str) {
     let mut window = Window::install();
     let child = child_fixture(None).await;
     let app = child.fixture.app.handle();
+    let poller = &child.poller;
     if case != "no_token" {
         assert!(app.manage(ShutdownSignal::new()));
     } else {
         assert!(app.shutdown_opt().is_none());
     }
-    let hooks = child.poller.test_hooks.as_ref().unwrap();
-    let budget = Duration::from_secs(5);
-    *hooks.wake_delivery_deadline.lock().unwrap() = Some(budget);
+    let hooks = poller.test_hooks.as_ref().unwrap();
+    *hooks.wake_delivery_deadline.lock().unwrap() = Some(BUDGET);
     let validated = ValidatedWake {
         message: wake_message_to_target(),
         response: None,
@@ -631,17 +861,12 @@ async fn exercise(reason: &'static str, worker: bool, case: &str) {
     window.cut(None);
     tokio::time::pause();
     let mut baseline = Vec::new();
-    for iteration in 0..if matches!(case, "stable" | "retry") {
-        2
-    } else {
-        1
-    } {
+    for iteration in 0..=usize::from(matches!(case, "stable" | "retry")) {
         let retry = case == "retry" && iteration == 1;
-        let mode = if retry { "" } else { reason };
         {
             let mut script = hooks.replacement.lock().unwrap();
             script.events.clear();
-            script.mode = mode;
+            script.mode = if retry { "" } else { reason };
             script.slow_worker = case == "slow";
             script.signal = app.shutdown_opt().cloned();
         }
@@ -657,253 +882,36 @@ async fn exercise(reason: &'static str, worker: bool, case: &str) {
             result: None,
             delivery: if worker {
                 Box::pin(deliver_claimed_wake(
-                    &child.poller,
-                    app,
-                    &claim,
-                    &source,
-                    &validated,
+                    poller, app, &claim, &source, &validated,
                 ))
             } else {
-                Box::pin(async { child.poller.deliver_wake(app, msg).await.map(|_| ()) })
+                Box::pin(async { poller.deliver_wake(app, msg).await.map(|_| ()) })
             },
         };
-        let end = probe.start + budget;
-        let mut expected = "stage=deadline";
         if !retry {
             probe.poll_to_pause(0).await;
             let first = window.cut(delay);
-            assert_eq!(probe.events(reason).len(), 1, "{:?}", probe.result);
-            assert!(first.get("discovery").is_some_and(|n| *n > 0), "{first:?}");
-            assert!(
-                first
-                    .get("capture_project_settings")
-                    .is_some_and(|n| *n > 0),
-                "{first:?}"
-            );
-            assert_eq!(
-                probe.events(reason)[0].at,
-                probe.start
-                    + if case == "slow" {
-                        MS * 500
-                    } else {
-                        Duration::ZERO
-                    }
-            );
-            resources(&child).await;
-            let mut rounds = vec![first.clone()];
-            for (i, ms) in [500, 1000, 2000, 2000].into_iter().enumerate() {
-                let pause = probe.events(reason)[i].clone();
-                assert_eq!(pause.delay, MS * ms);
-                assert_eq!(pause.deadline, end);
-                assert_eq!(pause.id, msg.id);
-                probe.pending(i + 1).await;
-                window.quiet();
-                let next = pause.at + pause.delay;
-                if case.starts_with("list") || case.starts_with("carry") {
-                    let sessions = app.state::<Arc<tokio::sync::RwLock<SessionManager>>>();
-                    let writer = if case.starts_with("carry") {
-                        let (open, barrier) = tokio::sync::oneshot::channel();
-                        hooks.replacement.lock().unwrap().barrier = Some(barrier);
-                        probe.until(next, 1, "between", &mut window).await;
-                        let writer = sessions.write().await;
-                        open.send(()).unwrap();
-                        probe.pending(1).await;
-                        assert_eq!(probe.events("carry").len(), 1);
-                        writer
-                    } else {
-                        let writer = sessions.write().await;
-                        probe.until(next, 1, "list", &mut window).await;
-                        writer
-                    };
-                    probe.pending(1).await;
-                    window.cut(None);
-                    if case.ends_with("shutdown") {
-                        expected = "stage=shutdown";
-                        app.state::<ShutdownSignal>().trigger();
-                        probe.poll(64).await;
-                        assert!(Instant::now() <= next + MS);
-                    } else {
-                        probe.until(end, 1, "", &mut window).await;
-                    }
-                    assert!(probe.result.is_some());
-                    drop(writer);
-                    break;
-                }
-                if matches!(
-                    case,
-                    "permit" | "exact" | "callback" | "expired" | "authority"
-                ) || case.starts_with("live")
-                {
-                    let store = app.state::<crate::api::message_store::MessageStoreState>();
-                    let gate = store.target_gate.as_ref().unwrap();
-                    let _exact = if case == "exact" {
-                        Some(gate.acquire_exact(&msg.to).await)
-                    } else {
-                        None
-                    };
-                    let _permit = if case == "permit" {
-                        Some(crate::session::manager::acquire_carrier_mutation_permit().await)
-                    } else {
-                        None
-                    };
-                    let cwd = &child.fixture.target_cwd;
-                    let away = cwd.with_extension("away");
-                    if case.ends_with("authority") {
-                        std::fs::rename(cwd, &away).unwrap();
-                        std::fs::create_dir(cwd).unwrap();
-                    }
-                    if case.starts_with("live") {
-                        let id = add_mailbox_session_with_shell(
-                            app,
-                            cwd,
-                            "live",
-                            "bash",
-                            SessionStatus::Idle,
-                        )
-                        .await;
-                        hooks.pty_presence.lock().unwrap().insert(id, true);
-                    }
-                    window.cut(None);
-                    {
-                        let mut script = hooks.replacement.lock().unwrap();
-                        if matches!(case, "callback" | "expired") {
-                            script.mode = "";
-                        }
-                        script.cancel = match case {
-                            "live_shutdown" => "inject",
-                            "live_success" => "injected",
-                            "expired" => "expired",
-                            "callback" => "callback",
-                            _ => "",
-                        };
-                    }
-                    if matches!(case, "permit" | "exact") {
-                        hooks.replacement.lock().unwrap().cancel =
-                            if case == "permit" { "permit" } else { "exact" };
-                        probe.until(next, 1, "blocked", &mut window).await;
-                        probe.pending(1).await;
-                        app.state::<ShutdownSignal>().trigger();
-                        probe.poll(64).await;
-                        assert!(probe.result.is_some());
-                    } else if case == "expired" {
-                        probe.until(next, 1, "expired", &mut window).await;
-                        assert_eq!(Instant::now(), end);
-                    } else {
-                        probe.until(next, 1, "", &mut window).await;
-                    }
-                    if case.ends_with("authority") {
-                        expected = "Wake source authority changed before replacement";
-                        std::fs::remove_dir(cwd).unwrap();
-                        std::fs::rename(away, cwd).unwrap();
-                    } else if case == "live_success" {
-                        probe.result.take().unwrap().unwrap();
-                        assert!(app.state::<ShutdownSignal>().is_cancelled());
-                        assert_eq!(probe.events("injected").len(), 1);
-                        assert_eq!(hooks.inject_calls.lock().unwrap().len(), 1);
-                        assert!(probe.events("accepted").is_empty());
-                        break;
-                    } else if case != "expired" {
-                        expected = "stage=shutdown";
-                    }
-                    window.cut(None);
-                    break;
-                }
-                if case == "shutdown" {
-                    app.state::<ShutdownSignal>().trigger();
-                    expected = "stage=shutdown";
-                    break;
-                }
-                if case == "recover" {
-                    hooks.replacement.lock().unwrap().mode = "";
-                    probe.until(next, 1, "accepted", &mut window).await;
-                    break;
-                }
-                if i == 3 {
-                    probe.until(end, 4, "", &mut window).await;
-                    assert!((end..=end + MS).contains(&Instant::now()));
-                    assert_eq!(probe.events("authority").len(), 4);
-                    assert_eq!(probe.events(reason).len(), 4);
-                    assert_eq!(
-                        probe.events("list").len(),
-                        if reason == "relist" { 3 } else { 0 }
-                    );
-                    assert_eq!(
-                        probe.events("prepared").len(),
-                        usize::from(reason == "waiting")
-                    );
-                    for (op, limit) in &first {
-                        let total: usize = rounds.iter().filter_map(|r| r.get(op)).sum();
-                        assert!(total <= 4 * limit, "{op}: {total}");
-                    }
-                    if iteration == 0 {
-                        baseline = rounds.clone();
-                    } else {
-                        assert_eq!(baseline, rounds);
-                    }
-                    break;
-                }
-                probe.until(next, i + 1, reason, &mut window).await;
-                let counts = window.cut(None);
-                for (op, n) in &counts {
-                    assert!(
-                        *n <= *first.get(op).unwrap_or(&0),
-                        "{counts:?} vs {first:?}"
-                    );
-                }
-                rounds.push(counts);
-            }
+            probe
+                .rounds(&child, msg, case, &mut window, &mut baseline, first)
+                .await;
         }
         if case == "live_success" {
             break;
         }
         if retry || case == "recover" {
-            let body = msg.body.as_bytes();
-            let body_write = |w: &[u8]| w.windows(body.len()).any(|s| s == body);
-            if retry {
-                tokio::time::resume();
-                tokio::time::timeout(WAIT, probe.delivery.as_mut())
-                    .await
-                    .unwrap()
-                    .unwrap();
-            } else {
-                // Freeze setup time until the body reaches the PTY, then drive submit timers.
-                let started = std::time::Instant::now();
-                let mut submitting = false;
-                while probe.result.is_none() {
-                    assert!(started.elapsed() < WAIT, "worker completion");
-                    probe.poll(32).await;
-                    if !submitting {
-                        let binding = {
-                            let receipts = child.control.receipts.lock().unwrap();
-                            receipts.iter().rev().find_map(|r| r.binding)
-                        };
-                        submitting = binding.is_some_and(|b| {
-                            let writes = mock_pty_writes_for(app, b.session_id());
-                            writes.iter().any(|w| body_write(w))
-                        });
-                    }
-                    if submitting && Instant::now() < end {
-                        advance((end - Instant::now()).min(10 * MS)).await;
-                    }
-                }
-                probe.result.take().unwrap().unwrap();
-                tokio::time::resume();
-            }
-            let returned = retained_source_wait_cut(&child.control, Cut::AdapterReturned).await;
-            let id = returned.binding.unwrap().session_id();
-            let writes = mock_pty_writes_for(app, id);
-            assert_eq!(
-                writes.iter().filter(|w| body_write(w)).count(),
-                1,
-                "{writes:?}"
-            );
-            assert_eq!(probe.events("accepted").len(), 1);
+            probe.success(&child, msg, retry).await;
             assert!(receipt.exists() && !claim.exists() && !source.exists());
             window.cut(None);
             close_child(&child.coordinator).await;
             return;
         }
         probe.poll(128).await;
+        let expected = match case {
+            "authority" | "live_authority" => "Wake source authority changed before replacement",
+            "permit" | "exact" | "callback" | "live_shutdown" | "shutdown" | "list_shutdown"
+            | "carry_shutdown" => "stage=shutdown",
+            _ => "stage=deadline",
+        };
         let error = probe.result.take().expect("termination").unwrap_err();
         assert!(error.contains(expected), "{error}");
         assert!(!is_permanent_delivery_error(&error));
@@ -912,7 +920,7 @@ async fn exercise(reason: &'static str, worker: bool, case: &str) {
         assert!(!receipt.exists() && !claim.exists());
         resources(&child).await;
         let events = hooks.replacement.lock().unwrap().events.clone();
-        advance(budget * 2).await;
+        advance(BUDGET * 2).await;
         tokio::task::yield_now().await;
         window.quiet();
         assert_eq!(hooks.replacement.lock().unwrap().events, events);
@@ -931,11 +939,8 @@ macro_rules! wake_case {
         #[tokio::test(flavor = "current_thread")]
         async fn $name() {
             if std::env::var_os(CHILD).is_none() {
-                run_child(concat!(
-                    "phone::mailbox::tests::stuck_wake::",
-                    stringify!($name)
-                ))
-                .await;
+                let name = concat!("phone::mailbox::tests::stuck_wake::", stringify!($name));
+                run_child(name).await;
             } else {
                 exercise($reason, $worker, $case).await;
             }

@@ -18,11 +18,16 @@ use super::poller::{
 use super::pty_claim::MailboxTestHooks;
 use super::pty_claim::{ResponseWakeWork, WakeDelivery};
 use crate::config::teams;
+use crate::path_identity::VerifiedPathIdentity;
 use crate::phone::mailbox::host::MailboxHost;
 use crate::phone::types::OutboxMessage;
 use crate::pty::backend::SessionBackendKind;
 use crate::pty::manager::PtyManager;
+use crate::session::create_contracts::OwnedReplacementCreateRequest;
 use crate::session::manager::SessionManager;
+use crate::session::selection::{
+    PreparedOwnedReplacement, ReplacementAdmissionStep, ResolvedReplacement, SelectionCoordinator,
+};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -43,14 +48,8 @@ fn owned_replacement_work(
 }
 
 fn owned_replacement_directories(
-    request: &crate::session::create_contracts::OwnedReplacementCreateRequest,
-) -> Result<
-    (
-        crate::path_identity::VerifiedPathIdentity,
-        crate::path_identity::VerifiedPathIdentity,
-    ),
-    String,
-> {
+    request: &OwnedReplacementCreateRequest,
+) -> Result<(VerifiedPathIdentity, VerifiedPathIdentity), String> {
     let physical = crate::path_identity::verify_directory(Path::new(&request.cwd))
         .map_err(|_| "targetCreateGateUnavailable".to_string())?;
     let replica = teams::strict_wg_replica_anchor_from_cwd(Path::new(&request.cwd))
@@ -65,10 +64,10 @@ fn owned_replacement_request(
     plan: super::notice::ResolvedWakeSpawnPlan,
     skip_tooling_save: bool,
 ) -> (
-    crate::session::create_contracts::OwnedReplacementCreateRequest,
+    OwnedReplacementCreateRequest,
     super::notice::ResolvedWakeAgentCommand,
 ) {
-    let request = crate::session::create_contracts::OwnedReplacementCreateRequest {
+    let request = OwnedReplacementCreateRequest {
         shell: plan.spawn_shell,
         shell_args: plan.spawn_args,
         cwd: crate::path_utils::normalize_windows_verbatim_path(&plan.cwd),
@@ -87,7 +86,7 @@ async fn owned_snapshot(
     manager: &SessionManager,
     directory: &Path,
     msg: &OutboxMessage,
-    physical: &crate::path_identity::VerifiedPathIdentity,
+    physical: &VerifiedPathIdentity,
     previous_id: Uuid,
 ) -> (
     bool,
@@ -624,8 +623,8 @@ impl MailboxPoller {
         &self,
         app: &S,
         msg: &OutboxMessage,
-        request: &crate::session::create_contracts::OwnedReplacementCreateRequest,
-        physical: &crate::path_identity::VerifiedPathIdentity,
+        request: &OwnedReplacementCreateRequest,
+        physical: &VerifiedPathIdentity,
     ) -> bool {
         if app
             .pty_purge()
@@ -714,11 +713,65 @@ impl MailboxPoller {
         }
     }
 
+    async fn admit_prepared_peer(
+        &self,
+        coordinator: &SelectionCoordinator,
+        manager: &SessionManager,
+        pty: &Arc<Mutex<PtyManager>>,
+        candidate: PreparedOwnedReplacement,
+        wait: &ReplacementWait<'_>,
+    ) -> Result<ReplacementAdmissionStep, String> {
+        let tracker = pty
+            .lock()
+            .map_err(|_| "targetCreateGateUnavailable".to_string())?
+            .response_close_state();
+        let permit = wait
+            .run(crate::session::manager::acquire_carrier_mutation_permit())
+            .await?;
+        let admission = wait
+            .run(manager.with_current_carrier_snapshot(&permit, |current| {
+                #[cfg(test)]
+                let waiting = self.observe_wait(wait, "callback") == "waiting";
+                wait.check()?;
+                #[cfg(test)]
+                if waiting {
+                    return Ok(ReplacementAdmissionStep::Waiting(candidate));
+                }
+                coordinator.admit_owned_replacement(&permit, current, &tracker, pty, candidate)
+            }))
+            .await?;
+        drop(permit);
+        admission
+    }
+
+    async fn check_replacement_source<S: MailboxHost>(
+        &self,
+        app: &S,
+        coordinator: &SelectionCoordinator,
+        msg: &OutboxMessage,
+        request: &OwnedReplacementCreateRequest,
+        physical: &VerifiedPathIdentity,
+        wait: &ReplacementWait<'_>,
+    ) -> Result<(), String> {
+        wait.check()?;
+        wait.run(coordinator.wait_for_restore_release()).await??;
+        wait.check()?;
+        #[cfg(test)]
+        self.observe_wait(wait, "authority");
+        if !wait
+            .run(self.owned_peer_source_is_current(app, msg, request, physical))
+            .await?
+        {
+            return Err("Wake source authority changed before replacement".into());
+        }
+        wait.check()
+    }
+
     async fn admit_owned_peer_replacement<S: MailboxHost>(
         &self,
         app: &S,
         msg: &OutboxMessage,
-        request: &crate::session::create_contracts::OwnedReplacementCreateRequest,
+        request: &OwnedReplacementCreateRequest,
         previous_id: Uuid,
         wait: &mut ReplacementWait<'_>,
     ) -> Result<Option<OwnedPeerTarget>, String> {
@@ -732,7 +785,7 @@ impl MailboxPoller {
                 return Ok(None);
             }
         }
-        use crate::session::selection::{ReplacementAdmissionStep, ResolvedReplacement};
+
         let coordinator = app.selection();
         let manager = wait.run(app.pty_sessions().read()).await?.clone();
         let pty = app.pty_routes().clone();
@@ -746,20 +799,11 @@ impl MailboxPoller {
         let work = owned_replacement_work(msg)?;
         let mut prepared = None;
         loop {
-            wait.check()?;
-            wait.run(coordinator.wait_for_restore_release()).await??;
-            wait.check()?;
-            #[cfg(test)]
-            self.observe_wait(wait, "authority");
-            if !wait
-                .run(self.owned_peer_source_is_current(app, msg, request, &physical))
-                .await?
-            {
-                return Err("Wake source authority changed before replacement".into());
-            }
-            wait.check()?;
+            self.check_replacement_source(app, coordinator, msg, request, &physical, wait)
+                .await?;
+            let lock = gate.acquire_target_lock(&msg.to);
             let stripe = wait
-                .run(gate.acquire_target_lock(&msg.to))
+                .run(lock)
                 .await?
                 .map_err(|_| "targetCreateGateUnavailable".to_string())?;
             #[cfg(test)]
@@ -767,15 +811,8 @@ impl MailboxPoller {
             let exact = wait.run(gate.acquire_exact(&msg.to)).await?;
             #[cfg(test)]
             self.observe_wait(wait, "permit");
-            let captured = wait
-                .run(owned_snapshot(
-                    &manager,
-                    &directory,
-                    msg,
-                    &physical,
-                    previous_id,
-                ))
-                .await?;
+            let snapshot = owned_snapshot(&manager, &directory, msg, &physical, previous_id);
+            let captured = wait.run(snapshot).await?;
             #[cfg(test)]
             let captured = match self.observe_wait(wait, "snapshot") {
                 "no_carrier" => (false, None),
@@ -812,27 +849,9 @@ impl MailboxPoller {
                 }
             }
             if let Some(candidate) = prepared.take() {
-                let tracker = pty
-                    .lock()
-                    .map_err(|_| "targetCreateGateUnavailable".to_string())?
-                    .response_close_state();
-                let permit = wait
-                    .run(crate::session::manager::acquire_carrier_mutation_permit())
-                    .await?;
-                let admission = wait
-                    .run(manager.with_current_carrier_snapshot(&permit, |current| {
-                        #[cfg(test)]
-                        let waiting = self.observe_wait(wait, "callback") == "waiting";
-                        wait.check()?;
-                        #[cfg(test)]
-                        if waiting {
-                            return Ok(ReplacementAdmissionStep::Waiting(candidate));
-                        }
-                        coordinator
-                            .admit_owned_replacement(&permit, current, &tracker, &pty, candidate)
-                    }))
-                    .await?;
-                drop(permit);
+                let admission = self
+                    .admit_prepared_peer(coordinator, &manager, &pty, candidate, wait)
+                    .await;
                 match admission? {
                     ReplacementAdmissionStep::Accepted(continuation) => {
                         #[cfg(test)]
@@ -850,11 +869,7 @@ impl MailboxPoller {
             }
             drop(exact);
             drop(stripe);
-            let reason = if prepared.is_some() {
-                "waiting"
-            } else {
-                "no_carrier"
-            };
+            let reason = prepared.as_ref().map_or("no_carrier", |_| "waiting");
             #[cfg(test)]
             self.observe_wait(wait, reason);
             wait.pause(reason).await?;
@@ -955,9 +970,9 @@ impl MailboxPoller {
         &self,
         app: &S,
         msg: &OutboxMessage,
-        request: &crate::session::create_contracts::OwnedReplacementCreateRequest,
+        request: &OwnedReplacementCreateRequest,
         continuation: crate::session::selection::OwnedReplacementContinuation,
-        physical: crate::path_identity::VerifiedPathIdentity,
+        physical: VerifiedPathIdentity,
     ) -> crate::session::selection::OwnedReplacementContinuation {
         let validation_messages = Arc::clone(&self.messages);
         let validation_app = app.clone();
