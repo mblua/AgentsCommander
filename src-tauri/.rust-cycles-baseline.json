@@ -93,20 +93,6 @@
         "agentscommander_lib::config::sessions_persistence::retained_prompt",
         "agentscommander_lib::config::sessions_persistence::write"
       ]
-    },
-    {
-      "id": "3ca711065c89842f",
-      "members": [
-        "agentscommander_lib::pty::manager",
-        "agentscommander_lib::pty::manager::route_proof"
-      ]
-    },
-    {
-      "id": "ce594feeedc3a4e9",
-      "members": [
-        "agentscommander_lib::telegram::bridge",
-        "agentscommander_lib::telegram::bridge::poll"
-      ]
     }
   ],
   "functionCycles": []

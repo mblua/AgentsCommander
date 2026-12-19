@@ -1,7 +1,7 @@
 //! Session manager: `PtyManager` routes each session to its local or container `PtyBackend`
 //! by `SessionBackendKind`, tracks pending spawns, and forwards writes, kills and screen reads.
-//! Owns route registry access, `SpawnMark` and route proofs (`route_proof`
-//! submodule) used for verified writes and snapshots. It holds no PTY I/O of its own.
+//! Owns the route registry, prepares input writers and resolves backends for snapshot proofs.
+//! The private route_proof module handles proof reads and permit-checked writes.
 
 #[cfg(test)]
 use std::collections::HashMap;
@@ -34,8 +34,8 @@ pub(crate) use response_close::{
     ReturnObservationContext, WorkAdmission, WorkDeliveryReservation,
 };
 pub(crate) use route_proof::lock_route_for_verified_write;
-pub use route_proof::{acquire_input_writer, lock_route_for_write, write_with_permit};
-use route_proof::{authority_route_proof, snapshot_route_proof};
+pub(crate) use route_proof::PtySnapshotRouteProof;
+pub use route_proof::{lock_route_for_write, write_with_permit};
 
 use crate::pty::ArchiveLiveness;
 pub(crate) use crate::pty::PendingSpawn;
@@ -50,13 +50,22 @@ impl ArchiveLiveness for Arc<Mutex<PtyManager>> {
 }
 
 pub use crate::pty::input_route::{BackendWriteAuthority, PtyInputPermit, PtyRouteWriteGuard};
-use crate::pty::input_route::{NonWritingRouteProof, PendingRegistration, RouteRegistry};
+use crate::pty::input_route::{PendingRegistration, RouteRegistry};
 pub(crate) use crate::pty::input_route::{PtyAuthorityRouteProof, PtyRouteRemovalError};
 
-pub(crate) struct PtySnapshotRouteProof {
-    proof: NonWritingRouteProof,
-    backend: Arc<dyn PtyBackend>,
+pub async fn acquire_input_writer(
+    manager: &Arc<std::sync::Mutex<PtyManager>>,
     session_id: Uuid,
+) -> Result<PtyInputPermit, AppError> {
+    let preparation = {
+        let manager = manager
+            .lock()
+            .map_err(|_| AppError::PtyError("pty_manager_poisoned".to_string()))?;
+        manager
+            .registry
+            .prepare(session_id, &manager.response_close)?
+    };
+    preparation.acquire().await
 }
 
 pub(crate) struct SpawnMark {
@@ -533,14 +542,35 @@ impl PtyManager {
         manager: &Arc<std::sync::Mutex<PtyManager>>,
         session_id: Uuid,
     ) -> Result<PtyAuthorityRouteProof, AppError> {
-        authority_route_proof(manager, session_id)
+        let manager = manager
+            .lock()
+            .map_err(|_| AppError::PtyError("pty_manager_poisoned".to_string()))?;
+        manager.registry.authority_route_proof(session_id)
     }
 
     pub(crate) fn snapshot_route_proof(
         manager: &Arc<std::sync::Mutex<PtyManager>>,
         session_id: Uuid,
     ) -> Result<PtySnapshotRouteProof, AppError> {
-        snapshot_route_proof(manager, session_id)
+        let manager = manager
+            .lock()
+            .map_err(|_| AppError::PtyError("pty_manager_poisoned".to_string()))?;
+        #[allow(
+            clippy::expect_used,
+            reason = "with `require_route = true` and one session id the registry returns one \
+                      `Some` proof or an `Err`, never `None`"
+        )]
+        let proof = manager
+            .registry
+            .snapshot_route_proof(&[session_id], true)?
+            .pop()
+            .flatten()
+            .expect("required route proof");
+        Ok(route_proof::assemble_snapshot_proof(
+            manager.backend_for_kind(proof.backend_kind()),
+            proof,
+            session_id,
+        ))
     }
 
     pub(crate) fn snapshot_route_proofs(
@@ -555,10 +585,12 @@ impl PtyManager {
             .iter()
             .zip(proofs)
             .map(|(id, proof)| {
-                proof.map(|proof| PtySnapshotRouteProof {
-                    backend: manager_guard.backend_for_kind(proof.backend_kind()),
-                    proof,
-                    session_id: *id,
+                proof.map(|proof| {
+                    route_proof::assemble_snapshot_proof(
+                        manager_guard.backend_for_kind(proof.backend_kind()),
+                        proof,
+                        *id,
+                    )
                 })
             })
             .collect())

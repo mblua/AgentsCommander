@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::settings::TelegramNetworkPollErrorLogging;
 
 #[test]
 fn poll_backoff_uses_plan_bounds_and_session_salt() {
