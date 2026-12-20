@@ -6,8 +6,8 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use super::normalize_legacy_agent_command;
 use crate::config::coding_agent_profiles::ProfileResolution;
+use crate::config::command_text::normalize_legacy_agent_command;
 use crate::config::placeholders::{
     ac_placeholder_error, expand_placeholders_in_args, placeholder_context_for_launch_root,
     reject_unexpanded_markers, value_contains_ac_placeholder, PlaceholderContext,
