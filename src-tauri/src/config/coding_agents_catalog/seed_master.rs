@@ -225,7 +225,7 @@ pub fn ensure_seeded_masters(ac_dir: &Path, legacy_catalog_dir: Option<&Path>) {
             let legacy_master = legacy.join(SEED_MASTERS_DIR_NAME).join(master.dest);
             match config_seed::inspect_seed_destination(&legacy_master) {
                 Ok(meta) if meta.is_dir() => {
-                    match crate::config::config_seed::copy_tree(
+                    match crate::config::config_seed::copy::copy_tree(
                         &legacy_master,
                         &dir,
                         0,
@@ -403,7 +403,7 @@ pub(crate) fn backup_master_dir(dir: &Path) -> Result<PathBuf, String> {
         if catalog::catalog_path_exists(&bak) {
             continue;
         }
-        crate::config::config_seed::copy_tree(dir, &bak, 0, None, false)
+        crate::config::config_seed::copy::copy_tree(dir, &bak, 0, None, false)
             .map_err(|e| format!("backup {} -> {}: {e}", dir.display(), bak.display()))?;
         return Ok(bak);
     }

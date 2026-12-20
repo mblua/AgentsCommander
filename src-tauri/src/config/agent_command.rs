@@ -799,7 +799,7 @@ fn resolve_spawn_config_seed(
     // #2162: the host OS token drives the `.<os>` refinement of every tier.
     let os_token = crate::config::config_seed::host_os_token();
     let mut resolved = crate::config::config_seed::resolve_config_seed(
-        cfg,
+        &cfg.dest,
         effective_profile,
         placeholder_context,
         os_token,
