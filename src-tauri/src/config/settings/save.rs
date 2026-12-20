@@ -43,9 +43,9 @@ pub(crate) use disk::{
     set_main_window_placement_at_path, TerminalSnapshotSecuritySettings,
 };
 pub(crate) use error::{
-    io_error_kind_as_str, json_error_category_as_str,
-    report_settings_save_error, SettingsSaveCause, SettingsSaveError, SettingsSaveLegacyOutward,
-    SettingsSaveReason, SettingsSaveReportSurface, SettingsSaveStage,
+    io_error_kind_as_str, json_error_category_as_str, report_settings_save_error,
+    SettingsSaveCause, SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason,
+    SettingsSaveReportSurface, SettingsSaveStage,
 };
 #[cfg(test)]
 pub(crate) use error::{
