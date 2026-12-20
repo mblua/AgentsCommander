@@ -8,17 +8,6 @@
   },
   "moduleCycles": [
     {
-      "id": "e808e8b844412881",
-      "members": [
-        "agentscommander_lib::config::coding_agent_profiles",
-        "agentscommander_lib::config::coding_agent_profiles::paths",
-        "agentscommander_lib::config::coding_agent_profiles::replica_profile",
-        "agentscommander_lib::config::coding_agent_profiles::resolve",
-        "agentscommander_lib::config::coding_agent_profiles::selection_write",
-        "agentscommander_lib::config::coding_agent_profiles::source_selection"
-      ]
-    },
-    {
       "id": "78bdf2097d24790c",
       "members": [
         "agentscommander_lib::config::coding_agents_catalog",

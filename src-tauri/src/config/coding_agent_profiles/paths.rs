@@ -4,15 +4,26 @@
 //! Also lists configured AC roots and normalizes profile letters from each source.
 //! It reads replica identity but writes nothing; profile resolution lives in `resolve`.
 
-use super::{read_json_object, ValidatedProfileAgentPath};
 use crate::config::ac_root::{
     ensure_authoritative_ac_root, is_ac_root_name, CANONICAL_AC_ROOT_DIR,
 };
 use crate::config::settings::{normalize_profile_letter, AppSettings};
 use crate::filesystem::coding_agent_profiles::{
-    canonical_profile_path, profile_path_is_dir, profile_path_symlink_metadata,
+    canonical_profile_path, profile_path_is_dir, profile_path_symlink_metadata, read_profile_text,
 };
+use serde_json::Value;
 use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedProfileAgentPath {
+    pub launch_path: PathBuf,
+    pub origin_matrix_dir: PathBuf,
+}
+
+fn read_json_object(path: &Path) -> Option<Value> {
+    let content = read_profile_text(path).ok()?;
+    serde_json::from_str::<Value>(&content).ok()
+}
 
 pub(super) fn strip_extended_prefix(path: PathBuf) -> PathBuf {
     crate::path_utils::normalize_windows_verbatim_path_buf(&path)
