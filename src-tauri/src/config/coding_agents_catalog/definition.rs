@@ -20,10 +20,9 @@ use crate::config::settings::{
 };
 
 use super::{
-    catalog_dir, load_catalog_report_for_settings_with_config_dir, local_catalog_path,
-    parse_strict_json, project_catalog_path, validate_catalog_key, validate_update_command_string,
-    CatalogUnavailable, BUILTIN_TESTED_LEVEL, CATALOG_MANIFEST_FILENAME, CATALOG_SCHEMA_VERSION,
-    EMBEDDED_DEFAULT_CATALOG_JSON,
+    catalog_dir, load_catalog_report_for_settings_with_config_dir, parse_strict_json,
+    validate_catalog_key, validate_update_command_string, CatalogUnavailable, BUILTIN_TESTED_LEVEL,
+    CATALOG_MANIFEST_FILENAME, CATALOG_SCHEMA_VERSION, EMBEDDED_DEFAULT_CATALOG_JSON,
 };
 
 /// Wire strings are `"high" | "medium" | "low"`.
@@ -525,20 +524,6 @@ pub(crate) fn parse_independent_catalog(
     })
 }
 
-#[allow(dead_code, reason = "P02 reader; production activation is a later cut")]
-pub(crate) fn independent_catalog_path(
-    ac_dir: &Path,
-    kind: crate::config::settings::SourceKind,
-) -> Option<PathBuf> {
-    use crate::config::settings::SourceKind;
-    match kind {
-        SourceKind::CatalogBase => Some(catalog_dir(ac_dir).join(CATALOG_MANIFEST_FILENAME)),
-        SourceKind::CatalogProject => Some(project_catalog_path(ac_dir)),
-        SourceKind::CatalogPersonal => Some(local_catalog_path(ac_dir)),
-        SourceKind::RegisteredInstance => None,
-    }
-}
-
 pub(crate) fn manifest_path(ac_dir: &Path) -> PathBuf {
     catalog_dir(ac_dir).join(CATALOG_MANIFEST_FILENAME)
 }
@@ -651,27 +636,6 @@ pub(crate) fn is_supported_builtin(key: &str, table: &[(&str, bool)]) -> bool {
 #[cfg(test)]
 pub fn load_catalog(ac_dir: &Path) -> Result<Vec<CodingAgentDefinition>, CatalogUnavailable> {
     load_catalog_report(ac_dir).into_result()
-}
-
-/// The first non-empty trimmed entry of `project_paths`, else the legacy
-/// `project_path` (non-empty trimmed), else `None`. Single deterministic head
-/// rule, mirroring the canonical `selected_head: project_paths.first()`
-/// semantics (`settings.rs`). No canonicalization: a stale raw path is reported
-/// as `baseUnavailable` at read time (absent file -> unavailable, absent dir ->
-/// fail-soft seed skip). Archived projects are never the primary.
-pub(crate) fn primary_project_root(settings: &AppSettings) -> Option<PathBuf> {
-    for entry in &settings.project_paths {
-        let trimmed = entry.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed));
-        }
-    }
-    settings
-        .project_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|entry| !entry.is_empty())
-        .map(PathBuf::from)
 }
 
 /// Every non-empty trimmed `project_paths` entry (order preserved); when the

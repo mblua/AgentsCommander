@@ -59,6 +59,10 @@ use crate::config::seed_manifest::{
 #[cfg(test)]
 use crate::config::settings::{AppSettings, CodingAgentEnvSource};
 
+#[cfg(test)]
+pub(crate) use crate::config::settings::independent_catalog_path;
+pub(crate) use crate::config::settings::{command_executable_basename, primary_project_root};
+
 mod definition;
 mod initialization;
 mod layer_local;
@@ -85,8 +89,7 @@ use definition::{
     parse_independent_catalog, tested_level_for, welcome_status_for_with,
 };
 pub(crate) use definition::{
-    embedded_default_catalog, independent_catalog_path, primary_project_root,
-    registered_project_roots, resolve_install_command,
+    embedded_default_catalog, registered_project_roots, resolve_install_command,
 };
 use definition::{
     is_supported_builtin, manifest_path, validate_definition, validate_idle_burst_config,
@@ -155,8 +158,8 @@ pub use report::{
 #[cfg(test)]
 use seed_master::{all_masters_present, EmbeddedSeedMaster, EMBEDDED_SEED_MASTERS};
 pub(crate) use seed_master::{
-    command_account_key, command_executable_basename, ensure_seeded_for_project,
-    publish_selected_personal, replace_selected_personal_bytes,
+    command_account_key, ensure_seeded_for_project, publish_selected_personal,
+    replace_selected_personal_bytes,
 };
 pub use seed_master::{
     ensure_seeded_masters, master_dir_for_dest, reseed_master_for_command,

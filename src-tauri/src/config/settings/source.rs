@@ -2,6 +2,8 @@ use super::{
     IdentityReferenceCompleteProof, IdentityReferenceError, IdentityReferencePhysicalState,
     IdentityReferenceProtectedRevision, ProfileCellConfig,
 };
+use crate::config::coding_agents_catalog::publication as catalog_publication;
+use crate::config::instance_artifacts::CODING_AGENTS_BASE_FILENAME;
 use crate::filesystem::settings_sources;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -130,6 +132,38 @@ pub enum SourceKind {
     CatalogProject,
     CatalogPersonal,
     RegisteredInstance,
+}
+
+/// The first non-empty trimmed entry of `project_paths`, else the legacy
+/// `project_path` (non-empty trimmed), else `None`. Single deterministic head
+/// rule, mirroring the canonical `selected_head: project_paths.first()`
+/// semantics (`settings.rs`). No canonicalization: a stale raw path is reported
+/// as `baseUnavailable` at read time (absent file -> unavailable, absent dir ->
+/// fail-soft seed skip). Archived projects are never the primary.
+pub(crate) fn primary_project_root(settings: &super::AppSettings) -> Option<PathBuf> {
+    for entry in &settings.project_paths {
+        let trimmed = entry.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    settings
+        .project_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(PathBuf::from)
+}
+
+pub(crate) fn independent_catalog_path(ac_dir: &Path, kind: SourceKind) -> Option<PathBuf> {
+    match kind {
+        SourceKind::CatalogBase => {
+            Some(catalog_publication::catalog_dir(ac_dir).join(CODING_AGENTS_BASE_FILENAME))
+        }
+        SourceKind::CatalogProject => Some(catalog_publication::project_catalog_path(ac_dir)),
+        SourceKind::CatalogPersonal => Some(catalog_publication::local_catalog_path(ac_dir)),
+        SourceKind::RegisteredInstance => None,
+    }
 }
 
 /// Logical source only. A backend resolver must derive and authorize its locator

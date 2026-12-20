@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::config::seed_manifest::ManifestActivationToken;
+use crate::config::settings::command_executable_basename;
 use crate::filesystem::{catalog, config_seed};
 
 use super::{
@@ -131,25 +132,9 @@ pub fn reseedable_command_basenames() -> Vec<String> {
         .collect()
 }
 
-/// Reduce a coding-agent command to its executable basename (lowercase), mirroring
-/// the settings save path. `None` if the command does not tokenize.
-///
-/// Promoted this from private to `pub(crate)`. It is now the ONLY stem rule in the
-/// tree and a second one must not be written, in Rust or in TypeScript: the `starts_with`
-/// rule in the frontend's `suggestedContextRegex` must not be ported here or reused, for the
-/// reason `reseed_master_for_command` states below - `pi` and `agent` false-match under a
-/// prefix rule. The watcher Settings UI gets its reach from `preview_watcher_reach` rather
-/// than reimplementing this.
-pub(crate) fn command_executable_basename(command: &str) -> Option<String> {
-    let normalized = crate::config::agent_command::normalize_legacy_agent_command(command).ok()?;
-    Some(crate::config::settings::command_token_basename(
-        &normalized.shell,
-    ))
-}
-
 /// The ACCOUNT identity of a configured agent command: its program token,
 /// verbatim. Same key means same account and one shared weekly-quota reading. NOT
-/// `command_executable_basename` above, whose basename step folds `/a/claude` onto
+/// `command_executable_basename`, whose basename step folds `/a/claude` onto
 /// `claude`, and NOT resolved through PATH or the filesystem.
 pub(crate) fn command_account_key(command: &str) -> Option<String> {
     let normalized = crate::config::agent_command::normalize_legacy_agent_command(command).ok()?;
