@@ -2,12 +2,15 @@
 //! Owns canonical vs legacy `command` selection (`select_configuration_command`), leaf
 //! retention on save, duplicate-row correspondence via `StartupAgentRows`, and
 //! `validate_agent_commands`, which rejects manual resume flags for Claude, Codex and Antigravity.
-//! It does not compose or launch commands; composition lives in `crate::config::agent_command`.
+//! Command composition lives in `crate::config::command_text`.
 
 use super::super::{config_seed_dest_os_token_stem, validate_config_seed_dest, AppSettings};
 use super::{
     agent_order_permutation, finalize_agent_order, is_valid_profile_letter, validate_env_map,
     validate_env_rows, AgentConfig,
+};
+use crate::config::command_text::{
+    command_token_basename, compose_effective_command, normalize_legacy_agent_command,
 };
 use crate::config::local_overlay::PairedLeaf;
 use crate::session::profile::CodingAgentKind;
@@ -461,24 +464,8 @@ fn retain_candidate_row(
 /// prefix rule. The watcher Settings UI gets its reach from `preview_watcher_reach` rather
 /// than reimplementing this.
 pub(crate) fn command_executable_basename(command: &str) -> Option<String> {
-    let normalized = crate::config::agent_command::normalize_legacy_agent_command(command).ok()?;
+    let normalized = normalize_legacy_agent_command(command).ok()?;
     Some(command_token_basename(&normalized.shell))
-}
-
-/// The tree's only executable-stem rule, and the byte-for-byte twin of
-/// `executableTokenBasename` in `src/shared/profile-utils.ts`. It deliberately does
-/// not use `std::path::Path`, which ignores `\` off Windows.
-pub(crate) fn command_token_basename(token: &str) -> String {
-    let normalized = token.replace('\\', "/");
-    let leaf = match normalized.rsplit('/').next() {
-        Some(segment) if !segment.is_empty() => segment,
-        _ => normalized.as_str(),
-    };
-    let stem = match leaf.rsplit_once('.') {
-        Some((stem, ext)) if !ext.is_empty() => stem,
-        _ => leaf,
-    };
-    stem.to_lowercase()
 }
 
 pub(crate) fn token_has_unclosed_quote(token: &str, quote: char) -> bool {
@@ -571,7 +558,8 @@ fn validate_agent_row(agent: &AgentConfig) -> Result<(), String> {
     // is allowed (means "use the command-derived default").
     if let Some(f) = agent.instructions_filename.as_deref() {
         let f = f.trim();
-        if !f.is_empty() && !crate::config::agent_command::is_safe_instructions_filename(f) {
+        if !f.is_empty() && !crate::config::instructions_filename::is_safe_instructions_filename(f)
+        {
             return Err(format!(
                 "Agent \"{}\" instructions filename is invalid: must be a bare .md filename \
                     with no path separators",
@@ -641,8 +629,7 @@ fn validate_profile_cells(settings: &AppSettings) -> Result<(), String> {
                     .iter()
                     .find(|a| a.id == *agent_id)
                     .map_or("", |a| a.command.as_str());
-                let effective =
-                    crate::config::agent_command::compose_effective_command(base, &cell.command);
+                let effective = compose_effective_command(base, &cell.command);
                 validate_agent_command_text(
                     &format!("Coding agent profile '{agent_id}:{letter}'"),
                     &effective,
@@ -655,7 +642,7 @@ fn validate_profile_cells(settings: &AppSettings) -> Result<(), String> {
 }
 
 pub(crate) fn validate_agent_command_text(context: &str, command: &str) -> Result<(), String> {
-    let normalized = crate::config::agent_command::normalize_legacy_agent_command(command)
+    let normalized = normalize_legacy_agent_command(command)
         .map_err(|e| format!("{context}: invalid command: {e}. command={command:?}"))?;
 
     // Pi selectors are user-authored configuration and intentionally outrank AC
