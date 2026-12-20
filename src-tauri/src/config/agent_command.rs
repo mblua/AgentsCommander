@@ -35,7 +35,27 @@ mod seed_candidates;
 mod seed_warning;
 mod spawn_stamp;
 
-pub use seed_warning::compute_config_dir_warning;
+/// Compares folder names to warn about a missing, mismatched or overwritten config directory.
+/// This heuristic only logs a warning and never blocks launch.
+pub fn compute_config_dir_warning(
+    dest: &Path,
+    shell: &str,
+    shell_args: &[String],
+    agent_env: &BTreeMap<String, String>,
+    profile_env: &BTreeMap<String, String>,
+    effective_codex_home: Option<&Path>,
+) -> Option<String> {
+    let key = match CodingAgentKind::detect(shell, shell_args) {
+        Some(CodingAgentKind::Claude) => "CLAUDE_CONFIG_DIR",
+        Some(CodingAgentKind::Codex) => "CODEX_HOME",
+        Some(CodingAgentKind::Antigravity | CodingAgentKind::Pi | CodingAgentKind::Muse) => {
+            return None
+        }
+        None if command_runs_opencode(shell, shell_args) => "OPENCODE_CONFIG_DIR",
+        None => return None,
+    };
+    self::seed_warning::warning_for_key(key, dest, agent_env, profile_env, effective_codex_home)
+}
 
 pub use preflight::{
     configured_preflight, preflight_identity_frame, resolve_preflight_stages, PreflightStage,
