@@ -446,6 +446,7 @@ pub(super) struct SessionParts {
     answering: String,
     pub(super) extras: String,
     pub(super) roles: String,
+    shared_skills: String,
     skills: String,
     #[cfg(test)]
     pub(super) live_render: bool,
@@ -455,11 +456,11 @@ impl SessionParts {
     pub(super) fn add_index(&mut self, indexes: &str, grants: Vec<std::ops::Range<usize>>) {
         let mut cursor = 0;
         for range in grants {
-            self.skills.push_str(&indexes[cursor..range.start]);
+            self.shared_skills.push_str(&indexes[cursor..range.start]);
             self.grants.push_str(&indexes[range.clone()]);
             cursor = range.end;
         }
-        self.skills.push_str(&indexes[cursor..]);
+        self.shared_skills.push_str(&indexes[cursor..]);
     }
 
     pub(super) fn join(
@@ -500,6 +501,7 @@ impl SessionParts {
             &self.extras,
             &self.roles,
             coordinator,
+            &self.shared_skills,
             &self.skills,
         ] {
             if section.trim().is_empty() {
