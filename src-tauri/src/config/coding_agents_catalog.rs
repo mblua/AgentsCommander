@@ -28,7 +28,7 @@
 //! memory.
 //!
 //! Code-level support switch for the built-in coding agents:
-//! `BUILTIN_AGENT_SUPPORT` below is the ONLY place a built-in is turned on or
+//! `catalog_format::BUILTIN_AGENT_SUPPORT` is the ONLY place a built-in is turned on or
 //! off. A `false` row is enforced by the persisted READ GATE in the report
 //! resolver (the key disappears from every persisted read path: the project and
 //! legacy manifests; the embedded table is seed material only) and by the SEED GATE on
@@ -38,7 +38,7 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use std::sync::atomic::AtomicU64;
+#[cfg(test)]
 use std::time::Duration;
 
 #[cfg(test)]
@@ -59,36 +59,51 @@ use crate::config::seed_manifest::{
 #[cfg(test)]
 use crate::config::settings::{AppSettings, CodingAgentEnvSource};
 
+#[cfg(test)]
+pub(crate) use crate::config::settings::independent_catalog_path;
+pub(crate) use crate::config::settings::{command_executable_basename, primary_project_root};
+
 mod definition;
 mod initialization;
 mod layer_local;
 mod layer_managed;
 mod migration;
-mod publication;
+pub(crate) mod publication;
 mod report;
 mod seed_master;
 mod snapshot;
 
-use definition::{
-    catalog_dir, is_supported_builtin, manifest_path, validate_definition,
-    validate_idle_burst_config, validate_install_commands,
+#[cfg(test)]
+use self::publication::CATALOG_LOCK_TIMEOUT;
+use self::publication::{
+    acquire_catalog_lock, catalog_dir, ensure_catalog_dir, local_catalog_path,
+    project_catalog_path, publish_exclusive, publish_replace, CatalogPaths,
 };
+use crate::config::catalog_format::validate_update_command_string;
+pub(crate) use crate::config::catalog_format::{
+    parse_strict_json, validate_catalog_key, BUILTIN_AGENT_SUPPORT,
+};
+pub(crate) use crate::config::settings::{
+    parse_catalog_schema2, CodingAgentDefinition, IdleBurstConfig, InstallCommands,
+};
+use crate::config::settings::{
+    validate_definition, validate_idle_burst_config, validate_install_commands,
+};
+#[cfg(test)]
+pub(crate) use crate::config::settings::{CodingAgentCatalogSchema2, IdentityCatalogError};
 #[cfg(test)]
 use definition::{
     command_is_present_with, install_command_for_os, load_catalog_for_settings_with_config_dir,
     parse_independent_catalog, tested_level_for, welcome_status_for_with,
 };
 pub(crate) use definition::{
-    embedded_default_catalog, independent_catalog_path, primary_project_root,
-    registered_project_roots, resolve_install_command, validate_catalog_key,
+    embedded_default_catalog, registered_project_roots, resolve_install_command,
 };
+use definition::{is_supported_builtin, manifest_path};
 #[cfg(test)]
-pub(crate) use definition::{
-    load_catalog, CodingAgentCatalog, CodingAgentCatalogSchema2, IdentityCatalogError,
-};
+pub(crate) use definition::{load_catalog, CodingAgentCatalog};
 pub use definition::{
-    load_catalog_for_settings, parse_catalog_schema2, welcome_status_for, CodingAgentDefinition,
-    CodingAgentWelcomeStatus, IdleBurstConfig, InstallCommands, TestedLevel,
+    load_catalog_for_settings, welcome_status_for, CodingAgentWelcomeStatus, TestedLevel,
 };
 #[cfg(test)]
 pub(crate) use initialization::ensure_seeded;
@@ -102,23 +117,21 @@ use initialization::{
     CATALOG_FAMILY_RENAMES, RETIRED_CATALOG_LOCK_FILENAME,
 };
 use layer_local::{
-    apply_support_gate, compose_local_layer, parse_local_layer, validate_update_command_string,
-    ConfigSeedPatch, InstallCommandsPatch, LOCAL_IDLE_BURST_FIELDS,
+    apply_support_gate, compose_local_layer, parse_local_layer, ConfigSeedPatch,
+    InstallCommandsPatch, LOCAL_IDLE_BURST_FIELDS,
 };
 #[cfg(test)]
 use layer_local::{build_new_definition, parse_local_fields};
-pub(crate) use layer_managed::parse_strict_json;
 use layer_managed::{
     build_managed_base_bytes, build_managed_base_bytes_with_original, expect_json_object,
-    expect_json_string, local_catalog_path, managed_content_sha256, migration_journal_path,
-    original_catalog_command, project_catalog_path, publication_temp_name_for_destination,
+    expect_json_string, managed_content_sha256, migration_journal_path, original_catalog_command,
     reject_unknown_json_fields, sha256_hex, supported_shipped_definitions, CatalogReadScope,
     LayerDescription, LocalFieldPatch, ManagedCatalogMarker, CATALOG_LOCK_FILENAME,
-    CATALOG_LOCK_POLL_INTERVAL, CATALOG_LOCK_TIMEOUT, LOCAL_CATALOG_FILENAME, LOCAL_STUB_BYTES,
-    MANAGED_MARKER_FIELDS, MANAGED_OWNER, MANAGED_VERSION, MIGRATION_BACKUP_FILENAME,
-    MIGRATION_JOURNAL_FILENAME, MIGRATION_JOURNAL_VERSION, REPORT_CODE_LOCAL_INVALID,
-    REPORT_CODE_MANAGED_BASE_EDITED, REPORT_CODE_MIGRATION_CONFLICT, REPORT_CODE_PROJECT_INVALID,
-    REPORT_CODE_PUBLICATION_UNTRACKED, REPORT_CODE_REFRESH_FAILED,
+    LOCAL_CATALOG_FILENAME, LOCAL_STUB_BYTES, MANAGED_MARKER_FIELDS, MANAGED_OWNER,
+    MANAGED_VERSION, MIGRATION_BACKUP_FILENAME, MIGRATION_JOURNAL_FILENAME,
+    MIGRATION_JOURNAL_VERSION, REPORT_CODE_LOCAL_INVALID, REPORT_CODE_MANAGED_BASE_EDITED,
+    REPORT_CODE_MIGRATION_CONFLICT, REPORT_CODE_PROJECT_INVALID, REPORT_CODE_PUBLICATION_UNTRACKED,
+    REPORT_CODE_REFRESH_FAILED,
 };
 #[cfg(test)]
 use migration::{
@@ -131,11 +144,8 @@ use migration::{
     recover_interrupted_migration, refresh_managed_base, resume_backup_only_migration,
     CatalogInitOutcome, MIGRATION_SOURCE_INSTANCE, MIGRATION_SOURCE_PROJECT,
 };
-use publication::{
-    acquire_catalog_lock, ensure_catalog_dir, publish_exclusive, publish_replace, CatalogPaths,
-};
 use report::{
-    catalog_diagnostic, is_reparse_point, load_catalog_report_for_settings_with_config_dir,
+    catalog_diagnostic, load_catalog_report_for_settings_with_config_dir,
     read_instance_legacy_source, read_optional_regular_file, CatalogSourceContext,
     KNOWN_CONFIG_SEED_FIELDS, KNOWN_DEFINITION_FIELDS, KNOWN_ENV_FIELDS,
     KNOWN_INSTALL_COMMANDS_FIELDS, KNOWN_ROOT_FIELDS, REPORT_CODE_BASE_INVALID,
@@ -149,10 +159,7 @@ pub use report::{
 };
 #[cfg(test)]
 use seed_master::{all_masters_present, EmbeddedSeedMaster, EMBEDDED_SEED_MASTERS};
-pub(crate) use seed_master::{
-    command_account_key, command_executable_basename, ensure_seeded_for_project,
-    publish_selected_personal, replace_selected_personal_bytes,
-};
+pub(crate) use seed_master::{command_account_key, ensure_seeded_for_project};
 pub use seed_master::{
     ensure_seeded_masters, master_dir_for_dest, reseed_master_for_command,
     reseedable_command_basenames, ReseedResult,
@@ -182,26 +189,6 @@ const CATALOG_SCHEMA_VERSION: u32 = 1;
 const EMBEDDED_DEFAULT_CATALOG_JSON: &str =
     include_str!("../../resources/coding-agents/agents.default.json");
 
-/// The ONLY place a built-in coding agent is turned on or off. One row
-/// per key in `agents.default.json`, same order (a test pins both). `false` =
-/// de-supported: dropped by the persisted read gate on EVERY read path (the
-/// project and legacy persisted manifests; the embedded table is seed material
-/// only), omitted from the embedded bytes `ensure_seeded` writes, and its
-/// config-folder master is neither seeded nor re-seedable. Already-seeded files
-/// are never rewritten or trimmed; the read gate covers them. A key absent from
-/// this table (a user-authored entry) is always kept.
-pub(crate) const BUILTIN_AGENT_SUPPORT: &[(&str, bool)] = &[
-    ("claude", true),
-    ("codex", true),
-    ("hermes", true),
-    ("cursor", true),
-    ("pi", true),
-    ("opencode", true),
-    ("antigravity", true),
-    ("grok", true),
-    ("muse", false),
-];
-
 /// How thoroughly `AgentsCommander` has tested each SUPPORTED built-in.
 /// CODE ONLY: never read from, and never patchable through, any catalog file.
 /// One row per ENABLED row of `BUILTIN_AGENT_SUPPORT`, in the same order (a test
@@ -216,10 +203,6 @@ pub(crate) const BUILTIN_TESTED_LEVEL: &[(&str, TestedLevel)] = &[
     ("antigravity", TestedLevel::Medium),
     ("grok", TestedLevel::Low),
 ];
-
-/// Unique-suffix counter for the seed temp file (mirrors the pattern in
-/// `seeded_context_templates::unique_state_temp_path`).
-static SEED_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// The table in force: the shipped const, or the test override on this thread.
 fn active_builtin_agent_support() -> &'static [(&'static str, bool)] {
@@ -262,8 +245,8 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
 fn catalog_lock_timeout() -> Duration {
-    #[cfg(test)]
     if let Some(timeout) = CATALOG_LOCK_TIMEOUT_OVERRIDE.with(std::cell::Cell::get) {
         return timeout;
     }

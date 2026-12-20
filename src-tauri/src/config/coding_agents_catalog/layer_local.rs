@@ -15,9 +15,9 @@ use super::{
     active_builtin_agent_support, catalog_diagnostic, definition_problem_reason,
     expect_json_object, expect_json_string, is_supported_builtin, parse_catalog_schema2,
     parse_strict_json, reject_unknown_json_fields, validate_catalog_key, validate_definition,
-    validate_install_commands, CatalogDiagnostic, CodingAgentDefinition, IdleBurstConfig,
-    InstallCommands, LayerDescription, LocalFieldPatch, CATALOG_SCHEMA_VERSION,
-    REPORT_CODE_INVALID_DEFINITION,
+    validate_install_commands, validate_update_command_string, CatalogDiagnostic,
+    CodingAgentDefinition, IdleBurstConfig, InstallCommands, LayerDescription, LocalFieldPatch,
+    CATALOG_SCHEMA_VERSION, REPORT_CODE_INVALID_DEFINITION,
 };
 
 /// A local `installCommands` patch. For the three per-OS keys,
@@ -95,26 +95,6 @@ pub(crate) const LOCAL_ENV_FIELDS: &[&str] = &["key", "value", "source", "enable
 pub(crate) const LOCAL_CONFIG_SEED_FIELDS: &[&str] = &["enabled", "dest"];
 pub(crate) const LOCAL_IDLE_BURST_FIELDS: &[&str] = &["maxBytes", "maxSecs", "priorSilenceSecs"];
 pub(crate) const LOCAL_INSTALL_COMMANDS_FIELDS: &[&str] = &["default", "windows", "macos", "linux"];
-
-pub(crate) fn validate_update_command_string(
-    command: &str,
-    context: &str,
-    index: usize,
-) -> Result<(), String> {
-    if command.trim().is_empty() {
-        return Err(format!("{context}: updateCommands item {index} is blank"));
-    }
-    if command
-        .chars()
-        .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}')
-    {
-        return Err(format!(
-            "{context}: updateCommands item {index} contains a Unicode control character, U+2028 \
-                or U+2029"
-        ));
-    }
-    Ok(())
-}
 
 pub(crate) fn parse_update_commands_value(
     value: &serde_json::Value,

@@ -3,7 +3,7 @@
 //! context, `SettingsOwner::read_agent_files`, and `CatalogSourceOperationGuard`, the proof a
 //! personal catalog save runs under.
 //! It never builds an adoptable `AppSettings` projection; edits are prepared in `edit` and the
-//! catalog bytes are published by `crate::config::coding_agents_catalog`.
+//! catalog bytes are published here through the catalog publication primitives.
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
@@ -22,6 +22,9 @@ use super::{
     agent_file_sources_reply, prepare_agent_file_edits, snapshot_from_captured_source,
     AgentFileEdits, AgentFileSaveOutcome, AgentFileSaveReply, AgentFileSourceOption,
     AgentFileSourcePreferences, AgentFileSources, SelectedAgentFileSnapshot,
+};
+use crate::config::coding_agents_catalog::publication::{
+    acquire_catalog_lock, publish_replace, CatalogPaths,
 };
 use crate::config::instance_artifacts::SETTINGS_LOCAL_OVERRIDE_FILE_NAME;
 use crate::config::settings::project_path as projects;
@@ -298,18 +301,18 @@ impl SettingsOwner {
 }
 
 // Constructed only while the closed catalog operation holds owner authority.
-pub(crate) struct CatalogSourceOperationGuard<'op, 'lease> {
-    pub(crate) owner: &'op SettingsOwner,
-    pub(crate) guard: &'op mut SettingsOperationGuard<'lease>,
-    pub(crate) authority: AgentFileAuthority,
-    pub(crate) source: SourceRef,
-    pub(crate) path: PathBuf,
-    pub(crate) expected: SourceRevision,
-    pub(crate) adopted: AppSettings,
+struct CatalogSourceOperationGuard<'op, 'lease> {
+    owner: &'op SettingsOwner,
+    guard: &'op mut SettingsOperationGuard<'lease>,
+    authority: AgentFileAuthority,
+    source: SourceRef,
+    path: PathBuf,
+    expected: SourceRevision,
+    adopted: AppSettings,
 }
 
 impl CatalogSourceOperationGuard<'_, '_> {
-    pub(crate) fn target(&self) -> &Path {
+    fn target(&self) -> &Path {
         &self.path
     }
 
@@ -318,16 +321,16 @@ impl CatalogSourceOperationGuard<'_, '_> {
         clippy::expect_used,
         reason = "the agent file path is built under a parent directory"
     )]
-    pub(crate) fn verify_target_parent_chain(&self) -> Result<(), String> {
+    fn verify_target_parent_chain(&self) -> Result<(), String> {
         crate::path_identity::verify_component_chain(self.path.parent().expect("parent"))
             .map_err(|_| "sourceContextUnavailable".to_owned())
     }
 
-    pub(crate) fn effect(&self) -> OperationEffect {
+    fn effect(&self) -> OperationEffect {
         self.guard.effect()
     }
 
-    pub(crate) fn prepare(&self, edits: &AgentFileEdits) -> Result<Vec<u8>, String> {
+    fn prepare(&self, edits: &AgentFileEdits) -> Result<Vec<u8>, String> {
         let observation = observe_agent_file(&self.path);
         let snapshot = snapshot_from_captured_source(
             &self.authority.context,
@@ -341,7 +344,7 @@ impl CatalogSourceOperationGuard<'_, '_> {
         if !snapshot.capabilities.editable_save {
             return Err("sourceReadOnlyOrUnavailable".into());
         }
-        let before = crate::config::coding_agents_catalog::parse_strict_json(
+        let before = crate::config::catalog_format::parse_strict_json(
             observation.bytes().ok_or("sourceReadFailed")?,
         )?;
         let candidate = prepare_agent_file_edits(&before, false, edits)?;
@@ -352,7 +355,7 @@ impl CatalogSourceOperationGuard<'_, '_> {
         Ok(encoded)
     }
 
-    pub(crate) fn recheck(&self) -> Result<(), String> {
+    fn recheck(&self) -> Result<(), String> {
         agent_file_checkpoint("catalog_pre_recheck", &self.path);
         self.authority.recheck(self.guard)?;
         self.owner
@@ -374,15 +377,15 @@ impl CatalogSourceOperationGuard<'_, '_> {
         Ok(())
     }
 
-    pub(crate) fn publish(&mut self, bytes: &[u8]) -> Result<(), String> {
+    fn publish(&mut self, bytes: &[u8]) -> Result<(), String> {
         let path = &self.path;
         self.guard.publish(SettingsPublisher::AgentsSave, |_| {
             agent_file_checkpoint("catalog_publish", path);
-            crate::config::coding_agents_catalog::replace_selected_personal_bytes(path, bytes)
+            replace_selected_personal_bytes(path, bytes)
         })
     }
 
-    pub(crate) fn finish(
+    fn finish(
         &self,
         mut outcome: AgentFileSaveOutcome,
         reason: Option<&str>,
@@ -457,7 +460,7 @@ impl CatalogSourceOperationGuard<'_, '_> {
         }
     }
 
-    pub(crate) fn interrupted(&self) -> AgentFileSaveReply {
+    fn interrupted(&self) -> AgentFileSaveReply {
         AgentFileSaveReply {
             outcome: if self.effect() == OperationEffect::Possible {
                 AgentFileSaveOutcome::PartialOrUnknown
@@ -469,6 +472,62 @@ impl CatalogSourceOperationGuard<'_, '_> {
             diagnostics: vec![source_diagnostic("catalogRereadUnavailable")],
         }
     }
+}
+
+// E2432: narrow physical IO, no catalog initialization, migration or refresh.
+fn replace_selected_personal_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let paths = CatalogPaths::new(path.parent().ok_or("sourceContextUnavailable")?);
+    if path != paths.local {
+        return Err("sourceReadOnly".into());
+    }
+    publish_replace(path, bytes)
+}
+
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the authorized catalog path always has a parent directory"
+)]
+fn publish_selected_personal(
+    proof: &mut CatalogSourceOperationGuard<'_, '_>,
+    edits: &AgentFileEdits,
+) -> AgentFileSaveReply {
+    let path = proof.target().to_path_buf();
+    let paths = CatalogPaths::new(path.parent().expect("authorized catalog parent"));
+    let lock = (|| {
+        if path != paths.local {
+            return Err("sourceReadOnly".into());
+        }
+        proof.verify_target_parent_chain()?;
+        // Locking never initializes a catalog or creates its parent directory.
+        acquire_catalog_lock(&paths)
+    })();
+    let _lock = match lock {
+        Ok(lock) => lock,
+        Err(reason) => return proof.finish(AgentFileSaveOutcome::Rejected, Some(&reason)),
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let bytes = proof.prepare(edits)?;
+        proof.recheck()?;
+        proof.publish(&bytes)
+    }));
+    let reason = match result {
+        Ok(Ok(())) => None,
+        Ok(Err(reason)) => Some(reason),
+        Err(_) => Some("catalogPublicationPanicked".into()),
+    };
+    let outcome = if reason.is_none() {
+        AgentFileSaveOutcome::Committed
+    } else if proof.effect() == OperationEffect::Possible {
+        AgentFileSaveOutcome::PartialOrUnknown
+    } else {
+        AgentFileSaveOutcome::Rejected
+    };
+    // Both panic containment and recovery remain INSIDE the catalog lock scope.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        proof.finish(outcome, reason.as_deref())
+    }))
+    .unwrap_or_else(|_| proof.interrupted())
 }
 
 impl SettingsOwner {
@@ -541,7 +600,7 @@ impl SettingsOwner {
                 adopted: (*state).clone(),
             };
             agent_file_checkpoint("catalog_authorized", proof.target());
-            Ok(crate::config::coding_agents_catalog::publish_selected_personal(&mut proof, &edits))
+            Ok(publish_selected_personal(&mut proof, &edits))
         }))
         .unwrap_or_else(|_| {
             Ok(AgentFileSaveReply {

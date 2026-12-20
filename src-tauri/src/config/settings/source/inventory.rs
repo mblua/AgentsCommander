@@ -194,7 +194,7 @@ fn decode_source_after_agents(
             profiles.profiles_by_agent,
         ))
     } else {
-        let catalog = crate::config::coding_agents_catalog::parse_catalog_schema2(serialized_after)
+        let catalog = crate::config::settings::parse_catalog_schema2(serialized_after)
             .map_err(|_| SourcePreparationError::InvalidCandidate)?;
         Ok((
             catalog
@@ -281,7 +281,7 @@ pub(crate) fn source_original_mappings(
         if old_calculated_id != new_calculated_id || !profiles.is_empty() {
             let unavailable = new_calculated_id.is_none()
                 || !registered
-                    && crate::config::coding_agents_catalog::BUILTIN_AGENT_SUPPORT
+                    && crate::config::catalog_format::BUILTIN_AGENT_SUPPORT
                         .iter()
                         .any(|(builtin, supported)| *builtin == key && !supported);
             mappings.push(SourceIdentityMapping {

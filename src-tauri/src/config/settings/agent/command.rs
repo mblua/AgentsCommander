@@ -451,6 +451,20 @@ fn retain_candidate_row(
     Ok(())
 }
 
+/// Reduce a coding-agent command to its executable basename (lowercase), mirroring
+/// the settings save path. `None` if the command does not tokenize.
+///
+/// Promoted this from private to `pub(crate)`. It is now the ONLY stem rule in the
+/// tree and a second one must not be written, in Rust or in TypeScript: the `starts_with`
+/// rule in the frontend's `suggestedContextRegex` must not be ported here or reused, for the
+/// reason `reseed_master_for_command` states - `pi` and `agent` false-match under a
+/// prefix rule. The watcher Settings UI gets its reach from `preview_watcher_reach` rather
+/// than reimplementing this.
+pub(crate) fn command_executable_basename(command: &str) -> Option<String> {
+    let normalized = crate::config::agent_command::normalize_legacy_agent_command(command).ok()?;
+    Some(command_token_basename(&normalized.shell))
+}
+
 /// The tree's only executable-stem rule, and the byte-for-byte twin of
 /// `executableTokenBasename` in `src/shared/profile-utils.ts`. It deliberately does
 /// not use `std::path::Path`, which ignores `\` off Windows.

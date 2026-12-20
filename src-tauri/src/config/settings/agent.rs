@@ -36,15 +36,17 @@ pub(crate) use blocking_menu::{
 pub(crate) use command::known_agent_field;
 pub use command::validate_agent_commands;
 pub(crate) use command::{
-    command_token_basename, comparable_agent, deserialize_present_command,
-    raw_configuration_command, retain_configuration_commands,
+    command_executable_basename, command_token_basename, comparable_agent,
+    deserialize_present_command, raw_configuration_command, retain_configuration_commands,
     retain_configuration_commands_with_startup, select_configuration_command,
     validate_agent_command_text, StartupAgentRows, CONFIGURATION_COMMAND_PAIRS,
 };
 pub(crate) use file::{
-    agent_file_projection, deserialize_agent_file_source_preferences, persist_agent_file_edits,
-    remember_agent_file_locked, AgentFileReadReply, AgentFileReadRequest,
-    CatalogSourceOperationGuard,
+    agent_file_projection, decode_physical_catalog, deserialize_agent_file_source_preferences,
+    parse_catalog_schema2, persist_agent_file_edits, remember_agent_file_locked,
+    validate_definition, validate_idle_burst_config, validate_install_commands, AgentFileReadReply,
+    AgentFileReadRequest, CodingAgentCatalogSchema2, CodingAgentDefinition, IdentityCatalogError,
+    IdleBurstConfig, InstallCommands,
 };
 #[cfg(test)]
 pub(crate) use file::{
@@ -96,8 +98,8 @@ pub(crate) use profile::{
     capture_registered_profile_gate, captured_registered_profile_object,
     classify_registered_profile_inputs, coding_agent_identity_physical_from_raw,
     coding_agent_identity_with_physical_overlay, collect_registered_profile_gate,
-    decode_physical_catalog, duplicate_profile_document, normalized_profile_cells,
-    physical_profile_rows, physical_profile_sets, profile_container, project_physical_profiles,
+    duplicate_profile_document, normalized_profile_cells, physical_profile_rows,
+    physical_profile_sets, profile_container, project_physical_profiles,
     recheck_registered_profile_gate, refresh_coding_agent_identity_at_locked_path,
     refresh_physical_source_rows, registered_profile_raw_gate, registered_profiles_for_read,
     selected_registered_profile_owner, write_identity_rows, RegisteredProfileCapture,

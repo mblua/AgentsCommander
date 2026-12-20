@@ -1,16 +1,13 @@
-//! Building blocks of the managed catalog base: constants, content hash and strict JSON.
+//! Building blocks of the managed catalog base: constants, content hash and JSON helpers.
 //! Defines file names, report codes and the managed marker; builds managed base bytes and
 //! the `managed_content_sha256` revision of the shipped definitions.
-//! Holds `parse_strict_json` (rejects duplicate members) and the `LocalFieldPatch` type.
+//! Defines the shared `LocalFieldPatch` type.
 //! It writes no files; publishing lives in `publication`, migration in `migration`.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
-use serde::de::Visitor;
-use serde::{de, Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fmt;
 
 use crate::config::settings::{CodingAgentEnv, ConfigSeedConfig};
 
@@ -63,19 +60,6 @@ pub(crate) const LOCAL_STUB_BYTES: &[u8] = b"{\"schemaVersion\":1,\"agents\":[]}
 
 pub(crate) const MIGRATION_JOURNAL_VERSION: u32 = 1;
 
-/// The catalog write lock's polling interval and whole acquire deadline,
-/// mirroring `local_config_io`'s existing sidecar-lock behavior.
-pub(crate) const CATALOG_LOCK_POLL_INTERVAL: Duration = Duration::from_millis(50);
-pub(crate) const CATALOG_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
-
-pub(crate) fn local_catalog_path(ac_dir: &Path) -> PathBuf {
-    catalog_dir(ac_dir).join(LOCAL_CATALOG_FILENAME)
-}
-
-pub(crate) fn project_catalog_path(ac_dir: &Path) -> PathBuf {
-    catalog_dir(ac_dir).join(crate::config::instance_artifacts::CODING_AGENTS_PROJECT_TARGET_NAME)
-}
-
 #[derive(Clone, Copy)]
 pub(crate) enum LayerDescription {
     Project,
@@ -105,23 +89,6 @@ pub(crate) enum CatalogReadScope {
 
 pub(crate) fn migration_journal_path(ac_dir: &Path) -> PathBuf {
     catalog_dir(ac_dir).join(MIGRATION_JOURNAL_FILENAME)
-}
-
-/// The four publication temporaries share one formula,
-/// `.{destination}.{pid}.{counter}.tmp`, published into the destination's own
-/// directory and named from its own file name. The formula itself lives in the
-/// leaf registry (which also renders the ignore rows); this alias keeps the
-/// writer and the policy on the same single source.
-pub(crate) fn publication_temp_name_for_destination(
-    destination_file_name: &str,
-    pid: u32,
-    counter: u64,
-) -> String {
-    crate::config::instance_artifacts::publication_temp_name_for_destination(
-        destination_file_name,
-        pid,
-        counter,
-    )
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
@@ -283,113 +250,6 @@ pub(crate) struct ManagedCatalogMarker {
     pub(crate) version: u32,
     pub(crate) revision: String,
     pub(crate) content_sha256: String,
-}
-
-// ---------------------------------------------------------------------------
-// Strict JSON: duplicate object members are rejected at every depth.
-// ---------------------------------------------------------------------------
-
-pub(crate) struct StrictValue(serde_json::Value);
-
-impl<'de> Deserialize<'de> for StrictValue {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        deserializer.deserialize_any(StrictValueVisitor)
-    }
-}
-
-pub(crate) struct StrictValueVisitor;
-
-impl<'de> Visitor<'de> for StrictValueVisitor {
-    type Value = StrictValue;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("a JSON value whose objects have no duplicate members")
-    }
-
-    fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
-        Ok(StrictValue(serde_json::Value::Bool(value)))
-    }
-
-    fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
-        Ok(StrictValue(serde_json::Value::Number(value.into())))
-    }
-
-    fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
-        Ok(StrictValue(serde_json::Value::Number(value.into())))
-    }
-
-    fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E> {
-        Ok(StrictValue(serde_json::Number::from_f64(value).map_or(
-            serde_json::Value::Null,
-            serde_json::Value::Number,
-        )))
-    }
-
-    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
-        Ok(StrictValue(serde_json::Value::String(value.to_string())))
-    }
-
-    fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
-        Ok(StrictValue(serde_json::Value::String(value)))
-    }
-
-    fn visit_unit<E>(self) -> Result<Self::Value, E> {
-        Ok(StrictValue(serde_json::Value::Null))
-    }
-
-    fn visit_none<E>(self) -> Result<Self::Value, E> {
-        Ok(StrictValue(serde_json::Value::Null))
-    }
-
-    fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        StrictValue::deserialize(deserializer)
-    }
-
-    fn visit_seq<A>(self, mut access: A) -> Result<Self::Value, A::Error>
-    where
-        A: serde::de::SeqAccess<'de>,
-    {
-        let mut items = Vec::new();
-        while let Some(item) = access.next_element::<StrictValue>()? {
-            items.push(item.0);
-        }
-        Ok(StrictValue(serde_json::Value::Array(items)))
-    }
-
-    fn visit_map<A>(self, mut access: A) -> Result<Self::Value, A::Error>
-    where
-        A: serde::de::MapAccess<'de>,
-    {
-        let mut members = serde_json::Map::new();
-        while let Some(key) = access.next_key::<String>()? {
-            if members.contains_key(&key) {
-                return Err(de::Error::custom(format!(
-                    "duplicate JSON object member '{key}'"
-                )));
-            }
-            let value = access.next_value::<StrictValue>()?;
-            members.insert(key, value.0);
-        }
-        Ok(StrictValue(serde_json::Value::Object(members)))
-    }
-}
-
-/// Parse JSON while rejecting duplicate object members at every depth. A raw
-/// `Value` parse cannot detect those, and a duplicate member makes the document
-/// ambiguous, which is exactly the case a destructive migration must refuse.
-pub(crate) fn parse_strict_json(bytes: &[u8]) -> Result<serde_json::Value, String> {
-    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
-    let value = StrictValue::deserialize(&mut deserializer).map_err(|error| error.to_string())?;
-    deserializer
-        .end()
-        .map_err(|error| format!("trailing data after the JSON document ({error})"))?;
-    Ok(value.0)
 }
 
 pub(crate) fn expect_json_object<'a>(

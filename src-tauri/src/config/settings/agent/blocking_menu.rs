@@ -258,8 +258,7 @@ pub fn shipped_blocking_menus() -> &'static BlockingMenusFile {
 
 /// The shipped patterns for a command, by executable stem.
 pub fn default_blocking_menus_for_command(command: &str) -> Vec<BlockingMenuEntry> {
-    let Some(stem) = crate::config::coding_agents_catalog::command_executable_basename(command)
-    else {
+    let Some(stem) = super::command::command_executable_basename(command) else {
         return Vec::new();
     };
     shipped_blocking_menus()
@@ -461,10 +460,7 @@ pub fn apply_issue_1757_migration(settings: &mut AppSettings) -> bool {
     }
     let mut changed = false;
     for agent in &mut settings.agents {
-        if crate::config::coding_agents_catalog::command_executable_basename(&agent.command)
-            .as_deref()
-            != Some("codex")
-        {
+        if super::command::command_executable_basename(&agent.command).as_deref() != Some("codex") {
             continue;
         }
         let Some(entries) = agent.blocking_menus.as_mut() else {
@@ -772,8 +768,7 @@ impl BlockingMenusStore {
         if let Some(entries) = self.local.by_agent.get(agent_id) {
             return entries.clone();
         }
-        let Some(stem) = crate::config::coding_agents_catalog::command_executable_basename(command)
-        else {
+        let Some(stem) = super::command::command_executable_basename(command) else {
             return Vec::new();
         };
         if let Some(entries) = self.local.by_command.get(&stem) {

@@ -53,12 +53,14 @@ pub(crate) use agent::{
     accept_remote_agent_help_response, accept_remote_blocking_menus_response,
     adopt_orphaned_profiles, agent_file_projection, agents_layer_unreadable_for_dir,
     agents_unreadable_cli_error, agents_unreadable_session_error, bootstrap_binding_revision,
-    canonical_profile_source, command_token_basename, deserialize_present_command,
-    export_agents_to_instance_file, persist_agent_file_edits, physical_profile_sets,
-    project_physical_profiles, remember_agent_file_locked, retain_configuration_commands,
-    select_configuration_command, try_with_agents_layer_publication_state,
-    validate_agent_command_text, validate_env_rows, AgentFileReadReply, AgentFileReadRequest,
-    AgentsLayerState, CatalogSourceOperationGuard, REMOTE_AGENT_HELP_MAX_BYTES,
+    canonical_profile_source, command_executable_basename, command_token_basename,
+    deserialize_present_command, export_agents_to_instance_file, parse_catalog_schema2,
+    persist_agent_file_edits, physical_profile_sets, project_physical_profiles,
+    remember_agent_file_locked, retain_configuration_commands, select_configuration_command,
+    try_with_agents_layer_publication_state, validate_agent_command_text, validate_definition,
+    validate_env_rows, validate_idle_burst_config, validate_install_commands, AgentFileReadReply,
+    AgentFileReadRequest, AgentsLayerState, CodingAgentCatalogSchema2, CodingAgentDefinition,
+    IdentityCatalogError, IdleBurstConfig, InstallCommands, REMOTE_AGENT_HELP_MAX_BYTES,
     REMOTE_BLOCKING_MENUS_MAX_BYTES,
 };
 #[cfg(test)]
@@ -286,6 +288,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use serde_json::Map;
 use serde_json::Value;
+#[cfg(test)]
+pub(crate) use source::independent_catalog_path;
 pub use source::{
     configuration_identity, identity_persisted_name, profile_identity, refresh_agent_id_hashes,
     validate_identity_snapshot, ConfigurationRef, IdentitySnapshotEntry, IdentityValidationCode,
@@ -311,11 +315,12 @@ pub(crate) use source::{
 pub(crate) use source::{
     execute_identity_reference_pair_guarded, identity_reference_pair_paths,
     identity_violation_message, list_active_sources, pair_identity, pair_identity_debug,
-    prepare_source_candidate_with_original_links, publish_source_intent_with_validation,
-    read_identity_reference_physical, read_own_source_journal, read_source_snapshot,
-    read_source_transition, recover_source_target_packet, release_identity_reference_pair_guarded,
-    source_complete_proof, source_inventory_target, source_original_mappings,
-    source_protocol_active, source_transition_digest, source_transition_digest_bytes,
+    prepare_source_candidate_with_original_links, primary_project_root,
+    publish_source_intent_with_validation, read_identity_reference_physical,
+    read_own_source_journal, read_source_snapshot, read_source_transition,
+    recover_source_target_packet, release_identity_reference_pair_guarded, source_complete_proof,
+    source_inventory_target, source_original_mappings, source_protocol_active,
+    source_transition_digest, source_transition_digest_bytes,
     update_own_source_journal_with_validation, verify_completed_source_target,
     verify_identity_reference_pair_guarded, IdentityWriteLease, LegacyCompatibilityOrigin,
     OriginInputs, RawSourceSnapshot, SourceCoordinationError, SourceDiscoveredTargetEvidence,

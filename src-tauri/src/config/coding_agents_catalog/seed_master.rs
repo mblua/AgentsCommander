@@ -7,17 +7,16 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 
 use serde::Serialize;
 
 use crate::config::seed_manifest::ManifestActivationToken;
+use crate::config::settings::command_executable_basename;
 use crate::filesystem::{catalog, config_seed};
 
 use super::{
-    acquire_catalog_lock, active_builtin_agent_support, catalog_dir,
-    ensure_seeded_for_project_with_token, is_supported_builtin, publish_replace, CatalogPaths,
-    CatalogReseedState, SEED_TEMP_COUNTER,
+    active_builtin_agent_support, catalog_dir, ensure_seeded_for_project_with_token,
+    is_supported_builtin, CatalogReseedState,
 };
 
 // ---------------------------------------------------------------------------
@@ -132,25 +131,9 @@ pub fn reseedable_command_basenames() -> Vec<String> {
         .collect()
 }
 
-/// Reduce a coding-agent command to its executable basename (lowercase), mirroring
-/// the settings save path. `None` if the command does not tokenize.
-///
-/// Promoted this from private to `pub(crate)`. It is now the ONLY stem rule in the
-/// tree and a second one must not be written, in Rust or in TypeScript: the `starts_with`
-/// rule in the frontend's `suggestedContextRegex` must not be ported here or reused, for the
-/// reason `reseed_master_for_command` states below - `pi` and `agent` false-match under a
-/// prefix rule. The watcher Settings UI gets its reach from `preview_watcher_reach` rather
-/// than reimplementing this.
-pub(crate) fn command_executable_basename(command: &str) -> Option<String> {
-    let normalized = crate::config::agent_command::normalize_legacy_agent_command(command).ok()?;
-    Some(crate::config::settings::command_token_basename(
-        &normalized.shell,
-    ))
-}
-
 /// The ACCOUNT identity of a configured agent command: its program token,
 /// verbatim. Same key means same account and one shared weekly-quota reading. NOT
-/// `command_executable_basename` above, whose basename step folds `/a/claude` onto
+/// `command_executable_basename`, whose basename step folds `/a/claude` onto
 /// `claude`, and NOT resolved through PATH or the filesystem.
 pub(crate) fn command_account_key(command: &str) -> Option<String> {
     let normalized = crate::config::agent_command::normalize_legacy_agent_command(command).ok()?;
@@ -417,7 +400,7 @@ pub(crate) fn unique_suffix() -> String {
     format!(
         "{}-{}",
         std::process::id(),
-        SEED_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        crate::config::coding_agents_catalog::publication::next_counter()
     )
 }
 
@@ -435,61 +418,4 @@ pub(crate) fn staging_sibling(dir: &Path, tag: &str, sfx: &str) -> PathBuf {
 pub(crate) fn rename_into_place(staging: &Path, dest: &Path) -> Result<(), String> {
     config_seed::rename_seed_tree(staging, dest)
         .map_err(|e| format!("install {} ({e})", dest.display()))
-}
-
-// E2432: narrow physical IO, no catalog initialization, migration or refresh.
-pub(crate) fn replace_selected_personal_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let paths = CatalogPaths::new(path.parent().ok_or("sourceContextUnavailable")?);
-    if path != paths.local {
-        return Err("sourceReadOnly".into());
-    }
-    publish_replace(path, bytes)
-}
-
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "the authorized catalog path always has a parent directory"
-)]
-pub(crate) fn publish_selected_personal(
-    proof: &mut crate::config::settings::CatalogSourceOperationGuard<'_, '_>,
-    edits: &crate::config::settings::AgentFileEdits,
-) -> crate::config::settings::AgentFileSaveReply {
-    use crate::config::settings::{AgentFileSaveOutcome, OperationEffect};
-    let path = proof.target().to_path_buf();
-    let paths = CatalogPaths::new(path.parent().expect("authorized catalog parent"));
-    let lock = (|| {
-        if path != paths.local {
-            return Err("sourceReadOnly".into());
-        }
-        proof.verify_target_parent_chain()?;
-        // Locking never initializes a catalog or creates its parent directory.
-        acquire_catalog_lock(&paths)
-    })();
-    let _lock = match lock {
-        Ok(lock) => lock,
-        Err(reason) => return proof.finish(AgentFileSaveOutcome::Rejected, Some(&reason)),
-    };
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let bytes = proof.prepare(edits)?;
-        proof.recheck()?;
-        proof.publish(&bytes)
-    }));
-    let reason = match result {
-        Ok(Ok(())) => None,
-        Ok(Err(reason)) => Some(reason),
-        Err(_) => Some("catalogPublicationPanicked".into()),
-    };
-    let outcome = if reason.is_none() {
-        AgentFileSaveOutcome::Committed
-    } else if proof.effect() == OperationEffect::Possible {
-        AgentFileSaveOutcome::PartialOrUnknown
-    } else {
-        AgentFileSaveOutcome::Rejected
-    };
-    // Both panic containment and recovery remain INSIDE the catalog lock scope.
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        proof.finish(outcome, reason.as_deref())
-    }))
-    .unwrap_or_else(|_| proof.interrupted())
 }
