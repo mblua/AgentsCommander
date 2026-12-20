@@ -21,8 +21,8 @@ use crate::config::settings::{
 
 use super::{
     load_catalog_report_for_settings_with_config_dir, local_catalog_path, parse_strict_json,
-    project_catalog_path, validate_update_command_string, CatalogUnavailable, BUILTIN_TESTED_LEVEL,
-    CATALOG_DIR_NAME, CATALOG_MANIFEST_FILENAME, CATALOG_SCHEMA_VERSION,
+    project_catalog_path, validate_catalog_key, validate_update_command_string, CatalogUnavailable,
+    BUILTIN_TESTED_LEVEL, CATALOG_DIR_NAME, CATALOG_MANIFEST_FILENAME, CATALOG_SCHEMA_VERSION,
     EMBEDDED_DEFAULT_CATALOG_JSON,
 };
 
@@ -562,25 +562,6 @@ pub(crate) fn embedded_default_catalog() -> CodingAgentCatalog {
             agents: Vec::new(),
         }
     })
-}
-
-/// G6: a catalog `key` must be a non-empty `^[a-z0-9-]+$` token. Stricter than
-/// `validate_config_seed_dest` on purpose: the key is used verbatim as a testid,
-/// a JSON object key, and a CSS token on the frontend (and, in the Full phase, a
-/// directory name), so it is restricted to an unambiguous ASCII allowlist.
-pub(crate) fn validate_catalog_key(key: &str) -> Result<(), String> {
-    if key.is_empty() {
-        return Err("coding-agent key must not be empty".to_string());
-    }
-    if !key
-        .bytes()
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    {
-        return Err(format!(
-            "coding-agent key '{key}' must match ^[a-z0-9-]+$ (lowercase letters, digits, hyphen)"
-        ));
-    }
-    Ok(())
 }
 
 /// Per-entry validation (G7). Reuses the same validators the settings save path

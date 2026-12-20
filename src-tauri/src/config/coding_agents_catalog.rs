@@ -28,7 +28,7 @@
 //! memory.
 //!
 //! Code-level support switch for the built-in coding agents:
-//! `BUILTIN_AGENT_SUPPORT` below is the ONLY place a built-in is turned on or
+//! `catalog_format::BUILTIN_AGENT_SUPPORT` is the ONLY place a built-in is turned on or
 //! off. A `false` row is enforced by the persisted READ GATE in the report
 //! resolver (the key disappears from every persisted read path: the project and
 //! legacy manifests; the embedded table is seed material only) and by the SEED GATE on
@@ -69,6 +69,10 @@ mod report;
 mod seed_master;
 mod snapshot;
 
+use crate::config::catalog_format::validate_update_command_string;
+pub(crate) use crate::config::catalog_format::{
+    parse_strict_json, validate_catalog_key, BUILTIN_AGENT_SUPPORT,
+};
 use definition::{
     catalog_dir, is_supported_builtin, manifest_path, validate_definition,
     validate_idle_burst_config, validate_install_commands,
@@ -80,7 +84,7 @@ use definition::{
 };
 pub(crate) use definition::{
     embedded_default_catalog, independent_catalog_path, primary_project_root,
-    registered_project_roots, resolve_install_command, validate_catalog_key,
+    registered_project_roots, resolve_install_command,
 };
 #[cfg(test)]
 pub(crate) use definition::{
@@ -102,12 +106,11 @@ use initialization::{
     CATALOG_FAMILY_RENAMES, RETIRED_CATALOG_LOCK_FILENAME,
 };
 use layer_local::{
-    apply_support_gate, compose_local_layer, parse_local_layer, validate_update_command_string,
-    ConfigSeedPatch, InstallCommandsPatch, LOCAL_IDLE_BURST_FIELDS,
+    apply_support_gate, compose_local_layer, parse_local_layer, ConfigSeedPatch,
+    InstallCommandsPatch, LOCAL_IDLE_BURST_FIELDS,
 };
 #[cfg(test)]
 use layer_local::{build_new_definition, parse_local_fields};
-pub(crate) use layer_managed::parse_strict_json;
 use layer_managed::{
     build_managed_base_bytes, build_managed_base_bytes_with_original, expect_json_object,
     expect_json_string, local_catalog_path, managed_content_sha256, migration_journal_path,
@@ -181,26 +184,6 @@ const CATALOG_SCHEMA_VERSION: u32 = 1;
 /// cannot fall back to these bytes.
 const EMBEDDED_DEFAULT_CATALOG_JSON: &str =
     include_str!("../../resources/coding-agents/agents.default.json");
-
-/// The ONLY place a built-in coding agent is turned on or off. One row
-/// per key in `agents.default.json`, same order (a test pins both). `false` =
-/// de-supported: dropped by the persisted read gate on EVERY read path (the
-/// project and legacy persisted manifests; the embedded table is seed material
-/// only), omitted from the embedded bytes `ensure_seeded` writes, and its
-/// config-folder master is neither seeded nor re-seedable. Already-seeded files
-/// are never rewritten or trimmed; the read gate covers them. A key absent from
-/// this table (a user-authored entry) is always kept.
-pub(crate) const BUILTIN_AGENT_SUPPORT: &[(&str, bool)] = &[
-    ("claude", true),
-    ("codex", true),
-    ("hermes", true),
-    ("cursor", true),
-    ("pi", true),
-    ("opencode", true),
-    ("antigravity", true),
-    ("grok", true),
-    ("muse", false),
-];
 
 /// How thoroughly `AgentsCommander` has tested each SUPPORTED built-in.
 /// CODE ONLY: never read from, and never patchable through, any catalog file.

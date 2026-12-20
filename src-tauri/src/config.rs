@@ -17,6 +17,7 @@ pub(crate) mod agent_creation;
 pub(crate) mod agent_memory;
 pub(crate) mod agent_path;
 pub(crate) mod archive_gate;
+mod catalog_format;
 pub(crate) mod co_managed;
 pub(crate) mod coding_agent_mutations;
 pub(crate) mod coding_agent_profiles;
