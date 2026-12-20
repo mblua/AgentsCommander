@@ -37,7 +37,7 @@ pub fn agent_profile_identity(agent: &AgentConfig) -> String {
         .filter(|row| row.enabled)
         .map(|row| (row.key.clone(), row.value.clone()))
         .collect();
-    let mut buf = crate::config::agent_command::profile_hash_preimage(&agent.command, &env);
+    let mut buf = crate::config::command_text::profile_hash_preimage(&agent.command, &env);
     buf.push_str("label\u{0}");
     buf.push_str(&agent.label.to_ascii_lowercase());
     buf.push('\u{0}');

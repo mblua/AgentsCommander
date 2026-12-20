@@ -30,7 +30,7 @@ use self::context_history::{
 };
 pub use self::context_history::{ContextHistoryRetentionDays, ContextHistorySessionWindows};
 #[cfg(test)]
-use super::projects;
+use super::{command_text::command_token_basename, projects};
 #[cfg(test)]
 use crate::config::instance_artifacts::{
     AGENTS_INSTANCE_FILE_NAME, BLOCKING_MENUS_REMOTE_FILE_NAME, SETTINGS_FILE_NAME,
@@ -53,10 +53,10 @@ pub(crate) use agent::{
     accept_remote_agent_help_response, accept_remote_blocking_menus_response,
     adopt_orphaned_profiles, agent_file_projection, agents_layer_unreadable_for_dir,
     agents_unreadable_cli_error, agents_unreadable_session_error, bootstrap_binding_revision,
-    canonical_profile_source, command_executable_basename, command_token_basename,
-    deserialize_present_command, export_agents_to_instance_file, parse_catalog_schema2,
-    persist_agent_file_edits, physical_profile_sets, project_physical_profiles,
-    remember_agent_file_locked, retain_configuration_commands, select_configuration_command,
+    canonical_profile_source, command_executable_basename, deserialize_present_command,
+    export_agents_to_instance_file, parse_catalog_schema2, persist_agent_file_edits,
+    physical_profile_sets, project_physical_profiles, remember_agent_file_locked,
+    retain_configuration_commands, select_configuration_command,
     try_with_agents_layer_publication_state, validate_agent_command_text, validate_definition,
     validate_env_rows, validate_idle_burst_config, validate_install_commands, AgentFileReadReply,
     AgentFileReadRequest, AgentsLayerState, CodingAgentCatalogSchema2, CodingAgentDefinition,

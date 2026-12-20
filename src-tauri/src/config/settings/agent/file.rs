@@ -26,10 +26,10 @@ use super::{
     physical_profile_sets, profile_container, project_physical_profiles, validate_agent_commands,
     AgentBackendConfig, AgentConfig, ProfileSlotConfig, RegisteredProfileCapture,
 };
-use crate::config::agent_command::is_safe_instructions_filename;
 use crate::config::catalog_format::{
     parse_strict_json, validate_catalog_key, validate_update_command_string,
 };
+use crate::config::instructions_filename::is_safe_instructions_filename;
 #[cfg(test)]
 pub(crate) use authority::AGENT_FILE_CHECKPOINT;
 pub(crate) use authority::{
