@@ -3,7 +3,7 @@
 //! profile and generated env, picks `CODEX_HOME`, and returns an `AgentSpawnCommand`.
 //! `prepare_agent_spawn_command` does the only disk work: it creates an isolated `CODEX_HOME`
 //! and, best-effort, an opencode `OPENCODE_CONFIG_DIR`.
-//! Also holds command tokenizing (`normalize_legacy_agent_command`) and `resolve_program`.
+//! Re-exports command parsing from command_text and provides `resolve_program`.
 //! It does not spawn the PTY or run the config-folder seed copy; the session layer does.
 
 use std::collections::BTreeMap;
@@ -62,6 +62,11 @@ pub use preflight::{
     PreflightStageSource, DEFAULT_PREFLIGHT_TIMEOUT_SECONDS,
 };
 
+#[cfg(test)]
+use crate::config::command_text::profile_hash_preimage;
+pub use crate::config::command_text::{
+    compose_effective_command, normalize_legacy_agent_command, NormalizedAgentCommand,
+};
 pub use instructions::{
     default_instructions_filename_for_command, is_safe_instructions_filename,
     managed_instructions_filenames, resolve_instructions_filename, resolve_target_filename,
@@ -71,12 +76,10 @@ use matching::resolve_portable_reference_logged;
 pub use matching::{
     resolve_portable_reference, AgentMatch, MatchOutcome, MatchTier, StoredReference,
 };
-pub(crate) use profile_hash::profile_hash_preimage;
 #[cfg(test)]
 use profile_hash::render_command_token;
 pub use profile_hash::{
-    canonical_command_text, cell_identity, compose_effective_command, profile_content_hash,
-    raw_merged_profile_env,
+    canonical_command_text, cell_identity, profile_content_hash, raw_merged_profile_env,
 };
 
 pub(crate) fn resolve_configured_agent_spawn_for_cwd(
@@ -168,12 +171,6 @@ pub fn resolve_program_in(token: &str, search_path: &OsStr) -> Option<PathBuf> {
     .ok()
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct NormalizedAgentCommand {
-    pub shell: String,
-    pub shell_args: Vec<String>,
-}
-
 #[derive(Debug, Clone)]
 pub struct AgentSpawnCommand {
     pub shell: String,
@@ -240,89 +237,6 @@ impl AgentSpawnCommand {
 
 fn env_key_matches_platform(left: &str, right: &str) -> bool {
     normalize_env_key_for_platform(left) == normalize_env_key_for_platform(right)
-}
-
-pub fn normalize_legacy_agent_command(command: &str) -> Result<NormalizedAgentCommand, String> {
-    let input = command.trim_matches(|c: char| c.is_ascii_whitespace());
-    if input.is_empty() {
-        return Err("agent command is empty".to_string());
-    }
-
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut quote: Option<char> = None;
-    let mut token_started = false;
-
-    let mut chars = input.chars().peekable();
-    while let Some(ch) = chars.next() {
-        match (quote, ch) {
-            (Some(q), '\\') => {
-                let mut slash_count = 1;
-                while matches!(chars.peek(), Some('\\')) {
-                    slash_count += 1;
-                    chars.next();
-                }
-                if chars.peek().copied() == Some(q) {
-                    current.extend(std::iter::repeat_n('\\', slash_count / 2));
-                    if slash_count % 2 == 1 {
-                        current.push(q);
-                        chars.next();
-                    } else {
-                        quote = None;
-                        chars.next();
-                    }
-                } else {
-                    current.extend(std::iter::repeat_n('\\', slash_count));
-                }
-                token_started = true;
-            }
-            (Some(q), c) if c == q => {
-                quote = None;
-                token_started = true;
-            }
-            (Some(_), c) => {
-                current.push(c);
-                token_started = true;
-            }
-            (None, '\'' | '"') => {
-                quote = Some(ch);
-                token_started = true;
-            }
-            (None, c) if c.is_ascii_whitespace() => {
-                if token_started {
-                    tokens.push(std::mem::take(&mut current));
-                    token_started = false;
-                }
-            }
-            (None, c) => {
-                current.push(c);
-                token_started = true;
-            }
-        }
-    }
-
-    if let Some(q) = quote {
-        return Err(format!(
-            "unclosed {} quote",
-            if q == '"' { "double" } else { "single" }
-        ));
-    }
-
-    if token_started {
-        tokens.push(current);
-    }
-
-    let Some((shell, args)) = tokens.split_first() else {
-        return Err("agent command is empty".to_string());
-    };
-    if shell.is_empty() {
-        return Err("agent executable is empty".to_string());
-    }
-
-    Ok(NormalizedAgentCommand {
-        shell: shell.clone(),
-        shell_args: args.to_vec(),
-    })
 }
 
 // ---------------------------------------------------------------------------

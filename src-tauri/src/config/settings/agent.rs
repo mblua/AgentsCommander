@@ -36,8 +36,8 @@ pub(crate) use blocking_menu::{
 pub(crate) use command::known_agent_field;
 pub use command::validate_agent_commands;
 pub(crate) use command::{
-    command_executable_basename, command_token_basename, comparable_agent,
-    deserialize_present_command, raw_configuration_command, retain_configuration_commands,
+    command_executable_basename, comparable_agent, deserialize_present_command,
+    raw_configuration_command, retain_configuration_commands,
     retain_configuration_commands_with_startup, select_configuration_command,
     validate_agent_command_text, StartupAgentRows, CONFIGURATION_COMMAND_PAIRS,
 };

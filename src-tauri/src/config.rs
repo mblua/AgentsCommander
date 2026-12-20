@@ -22,6 +22,7 @@ pub(crate) mod co_managed;
 pub(crate) mod coding_agent_mutations;
 pub(crate) mod coding_agent_profiles;
 pub(crate) mod coding_agents_catalog;
+pub(crate) mod command_text;
 pub(crate) mod config_seed;
 pub(crate) mod coordinator_clocks;
 pub(crate) mod coordinator_replica;
