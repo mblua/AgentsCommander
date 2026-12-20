@@ -488,7 +488,7 @@ async fn run_config_seed_work(
         let activation = Some(crate::config::seed_manifest::ManifestActivationToken::production());
         #[cfg(test)]
         let activation: Option<crate::config::seed_manifest::ManifestActivationToken> = None;
-        let report = crate::config::config_seed::perform_config_seed_recorded(
+        let report = crate::config::config_seed::perform::perform_config_seed_recorded(
             &seed,
             &id.to_string(),
             activation.as_ref(),
