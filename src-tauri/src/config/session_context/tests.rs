@@ -973,7 +973,10 @@ fn session_parts_order_all_skill_combinations() {
             let grant = if project { "\n\nGRANT" } else { "" };
             let mut shared = String::new();
             if project {
-                parts.add_index(&format!("ProGRANTject{nl}Body"), std::iter::once(3..8).collect());
+                parts.add_index(
+                    &format!("ProGRANTject{nl}Body"),
+                    std::iter::once(3..8).collect(),
+                );
                 shared.push_str(&format!("Project{nl}Body"));
             }
             if team {
