@@ -8,7 +8,7 @@
   },
   "moduleCycles": [
     {
-      "id": "c2a3b0da55f99794",
+      "id": "93175d6690b333a0",
       "members": [
         "agentscommander_lib::config::agent_command",
         "agentscommander_lib::config::agent_command::instructions",
@@ -22,15 +22,6 @@
         "agentscommander_lib::config::coding_agent_profiles::selection_state",
         "agentscommander_lib::config::coding_agent_profiles::selection_write",
         "agentscommander_lib::config::coding_agent_profiles::source_selection",
-        "agentscommander_lib::config::coding_agents_catalog",
-        "agentscommander_lib::config::coding_agents_catalog::definition",
-        "agentscommander_lib::config::coding_agents_catalog::initialization",
-        "agentscommander_lib::config::coding_agents_catalog::layer_local",
-        "agentscommander_lib::config::coding_agents_catalog::layer_managed",
-        "agentscommander_lib::config::coding_agents_catalog::migration",
-        "agentscommander_lib::config::coding_agents_catalog::report",
-        "agentscommander_lib::config::coding_agents_catalog::seed_master",
-        "agentscommander_lib::config::coding_agents_catalog::snapshot",
         "agentscommander_lib::config::settings",
         "agentscommander_lib::config::settings::agent",
         "agentscommander_lib::config::settings::agent::blocking_menu",
@@ -69,6 +60,20 @@
         "agentscommander_lib::config::settings::source::publication",
         "agentscommander_lib::config::settings::source::read",
         "agentscommander_lib::logging"
+      ]
+    },
+    {
+      "id": "78bdf2097d24790c",
+      "members": [
+        "agentscommander_lib::config::coding_agents_catalog",
+        "agentscommander_lib::config::coding_agents_catalog::definition",
+        "agentscommander_lib::config::coding_agents_catalog::initialization",
+        "agentscommander_lib::config::coding_agents_catalog::layer_local",
+        "agentscommander_lib::config::coding_agents_catalog::layer_managed",
+        "agentscommander_lib::config::coding_agents_catalog::migration",
+        "agentscommander_lib::config::coding_agents_catalog::report",
+        "agentscommander_lib::config::coding_agents_catalog::seed_master",
+        "agentscommander_lib::config::coding_agents_catalog::snapshot"
       ]
     }
   ],
