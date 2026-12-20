@@ -77,22 +77,6 @@
         "agentscommander_lib::config::settings::source::read",
         "agentscommander_lib::logging"
       ]
-    },
-    {
-      "id": "a66021f39a16ff44",
-      "members": [
-        "agentscommander_lib::config::sessions_persistence",
-        "agentscommander_lib::config::sessions_persistence::carrier",
-        "agentscommander_lib::config::sessions_persistence::carrier::discard_diagnostics",
-        "agentscommander_lib::config::sessions_persistence::carrier::publication",
-        "agentscommander_lib::config::sessions_persistence::live_update",
-        "agentscommander_lib::config::sessions_persistence::orphan",
-        "agentscommander_lib::config::sessions_persistence::persist",
-        "agentscommander_lib::config::sessions_persistence::persist::snapshot",
-        "agentscommander_lib::config::sessions_persistence::replacement",
-        "agentscommander_lib::config::sessions_persistence::retained_prompt",
-        "agentscommander_lib::config::sessions_persistence::write"
-      ]
     }
   ],
   "functionCycles": []
