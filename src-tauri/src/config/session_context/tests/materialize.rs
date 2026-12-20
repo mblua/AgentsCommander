@@ -837,9 +837,9 @@ fn embedded_tokens_keep_authored_fragments_and_cache_expansions() {
                     "ROLE_END",
                     "# Orchestrator Context",
                     "COORD_EXCEPTION",
-                    "## Skills\n",
                     "## Project Skills",
                     "## Team Skills",
+                    "## Skills\n",
                 ],
             );
             assert_eq!(out.contains("## Self-Maintenance"), auto);
@@ -924,9 +924,9 @@ fn current_layout_preserves_cache_and_skips_live_platform_rendering() {
                         "## Delegated Task Reporting",
                         "## Manual context clear",
                         "ROLE_5991",
-                        "## Skills",
                         "## Project Skills",
                         "## Team Skills",
+                        "## Skills",
                     ],
                 );
                 for excluded in ["DISTINCT_HOST", "# Agent Repos", "## Host Platform Rules"] {

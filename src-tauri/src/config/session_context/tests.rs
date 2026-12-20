@@ -713,9 +713,9 @@ fn direct_session_keeps_selected_supplements_before_role_and_skills() {
             "B_EXTRA",
             "A_EXTRA",
             "ROLE_5991",
-            "## Skills\n",
             "## Project Skills\n",
             "## Team Skills",
+            "## Skills\n",
         ],
     );
     assert!(!out.contains("REMOVE_EXTRA"));
@@ -945,4 +945,54 @@ fn ordered_hybrid_keeps_discovery_with_inline_cli() {
             "\n## Inter-Agent Messaging",
         ],
     );
+}
+
+#[test]
+fn session_parts_order_all_skill_combinations() {
+    let report = concat!(
+        "## Delegated Task Reporting\n\n",
+        "When finishing a delegated task or getting blocked, you must explicitly reply ",
+        "to the coordinator or peer with a concrete artifact or message. Do not just ",
+        "remain idle, waiting, or set working to false."
+    );
+    let cli = concat!(
+        "## CLI executable\n\n",
+        "Your AgentsCommander session credentials are available as environment variables:"
+    );
+    for nl in ["\n", "\r\n"] {
+        let report = report.replace('\n', nl);
+        let cli = cli.replace('\n', nl);
+        for mask in 0..8 {
+            let project = mask & 1 != 0;
+            let team = mask & 2 != 0;
+            let agent = mask & 4 != 0;
+            let skills = if agent { "Agent" } else { "" };
+            let raw = format!("Title{nl}## GOLDEN RULE{report}{nl}{nl}{skills}{nl}{nl}{cli}");
+            let mut parts = SessionParts::current(&raw, skills);
+            parts.roles = "Role".into();
+            let grant = if project { "\n\nGRANT" } else { "" };
+            let mut shared = String::new();
+            if project {
+                parts.add_index(
+                    &format!("ProGRANTject{nl}Body"),
+                    std::iter::once(3..8).collect(),
+                );
+                shared.push_str(&format!("Project{nl}Body"));
+            }
+            if team {
+                parts.add_index("\n\nTeam", vec![]);
+                shared.push_str(if project { "\n\nTeam" } else { "Team" });
+            }
+            let mut want =
+                format!("Title{nl}\n## GOLDEN RULE{grant}\n\n{cli}\n\n{report}\n\nRole\n\nCoord");
+            if !shared.is_empty() {
+                want.push_str(&format!("\n\n{shared}"));
+            }
+            if agent {
+                let pad = if nl == "\r\n" { "\n\n" } else { "" };
+                want.push_str(&format!("{pad}{nl}{nl}Agent{nl}{nl}"));
+            }
+            assert_eq!(parts.join(false, false, "", "", "Coord"), want);
+        }
+    }
 }
