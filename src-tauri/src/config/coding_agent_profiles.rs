@@ -1,7 +1,6 @@
 //! Coding-agent profile resolution and per-replica profile selection.
-//! Defines the request and result types (`ProfileResolutionRequest`, `ProfileResolution`,
-//! `ProfileSelectionResolution`) and re-exports the resolver and selection submodules.
-//! Reads and writes `tooling` strings in an agent's config pair (decisions or state file).
+//! Re-exports path validation, resolution types and profile selection operations.
+//! The replica_profile module owns tooling reads and writes.
 //! Also owns the pure in-memory edits of profile cells and slots used by the coding-agent op
 //! layer (add, update, clear, slot remove), the GUI holder rule and a read-only view; these
 //! never touch disk.
@@ -10,11 +9,9 @@ use crate::config::settings::{
     empty_profile_cell, is_valid_profile_letter, normalize_profile_letter, AppSettings,
     CodingAgentProfilesConfig, ProfileCellConfig, ProfileSlotConfig,
 };
-use crate::filesystem::coding_agent_profiles::{profile_path_symlink_metadata, read_profile_text};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
 
 mod paths;
 mod replica_profile;
@@ -23,14 +20,22 @@ mod selection_state;
 mod selection_write;
 mod source_selection;
 
-pub use paths::validate_profile_selection_agent_path;
-pub(crate) use paths::{agent_name_from_dir, configured_ac_roots};
+// Preserve the facade path for callers that currently infer the return type.
+pub use self::paths::validate_profile_selection_agent_path;
+#[allow(unused_imports)]
+pub use self::paths::ValidatedProfileAgentPath;
+pub(crate) use self::paths::{agent_name_from_dir, configured_ac_roots};
 pub use replica_profile::{
     read_replica_current_coding_agent, read_replica_profile, read_replica_profile_content_hash,
     read_replica_profile_result, set_agent_default_profile, set_instance_profile_override,
     set_replica_profile_content_hash,
 };
-pub use resolve::{resolve_profile, resolve_profile_selection};
+// Preserve the facade path for callers that currently infer the return type.
+#[allow(unused_imports)]
+pub use self::resolve::ProfileSelectionResolution;
+pub use self::resolve::{
+    resolve_profile, resolve_profile_selection, ProfileResolution, ProfileResolutionRequest,
+};
 #[cfg(test)]
 pub(crate) use selection_state::PreparedSourceSelection;
 #[cfg(test)]
@@ -49,112 +54,6 @@ pub(crate) use source_selection::{
     SourceSelectionTarget,
 };
 use source_selection::{identity_reference_value, plan_identity_reference_patch};
-
-#[derive(Debug, Clone)]
-pub struct ProfileResolutionRequest<'a> {
-    pub coding_agent_id: &'a str,
-    pub launch_path: Option<&'a Path>,
-    pub agent_matrix_name: Option<&'a str>,
-    pub requested_profile: Option<&'a str>,
-    /// When true and `requested_profile` is present, the explicit request
-    /// outranks the instance override (replica pin) for this resolution only.
-    /// Wake dispatch sets this; all other callers leave it false.
-    pub requested_profile_authoritative: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProfileResolution {
-    pub requested_profile: String,
-    pub effective_profile: String,
-    pub fallback_chain: Vec<String>,
-    pub fallback_applied: bool,
-    pub cell: ProfileCellConfig,
-    pub warnings: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ValidatedProfileAgentPath {
-    pub launch_path: PathBuf,
-    pub origin_matrix_dir: PathBuf,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ProfileSelectionResolution {
-    pub requested_profile_input: Option<String>,
-    pub instance_profile_override: Option<String>,
-    pub origin_default_profile: Option<String>,
-    pub agent_default_profile: Option<String>,
-    pub resolution: ProfileResolution,
-}
-
-fn read_json_object(path: &Path) -> Option<Value> {
-    let content = read_profile_text(path).ok()?;
-    serde_json::from_str::<Value>(&content).ok()
-}
-
-/// (C1) - through the shared loader, so a state key such as
-/// `profileContentHash` is served from the state file first.
-fn read_tooling_string(agent_dir: &Path, key: &str) -> Option<String> {
-    crate::config::agent_config::read_agent_local_config_json(agent_dir)
-        .ok()??
-        .get("tooling")?
-        .get(key)?
-        .as_str()
-        .map(str::to_string)
-}
-
-/// (C3) - which file of the config pair a `tooling` string lives in.
-#[derive(Clone, Copy)]
-enum ToolingSide {
-    Decisions,
-    State,
-}
-
-fn write_tooling_string(
-    agent_dir: &Path,
-    side: ToolingSide,
-    key: &str,
-    value: Option<&str>,
-) -> Result<(), String> {
-    let metadata = profile_path_symlink_metadata(agent_dir).map_err(|e| {
-        format!(
-            "Agent config dir '{}' is not readable: {}",
-            agent_dir.display(),
-            e
-        )
-    })?;
-    if !metadata.is_dir() || metadata.file_type().is_symlink() {
-        return Err(format!(
-            "Agent config dir '{}' is not a real directory",
-            agent_dir.display()
-        ));
-    }
-    let config_path = crate::config::config_file_path(agent_dir);
-    crate::config::agent_config::update_agent_config(&config_path, |decisions, state| {
-        let obj = match side {
-            ToolingSide::Decisions => decisions,
-            ToolingSide::State => state,
-        };
-        let tooling_value = obj
-            .entry("tooling".to_string())
-            .or_insert_with(|| serde_json::json!({}));
-        // A malformed `tooling` is never silently reset: the write fails
-        // with the stored bytes untouched (shape-based, like agent_config).
-        let tooling = tooling_value
-            .as_object_mut()
-            .ok_or_else(|| format!("tooling must be a JSON object at {}", config_path.display()))?;
-        match value {
-            Some(value) => {
-                tooling.insert(key.to_string(), Value::String(value.to_string()));
-            }
-            None => {
-                tooling.remove(key);
-            }
-        }
-        Ok(())
-    })?;
-    Ok(())
-}
 
 /// Complete semantic slots captured from the SAME original physical snapshots.
 pub(crate) fn source_original_slots(

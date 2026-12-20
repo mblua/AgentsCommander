@@ -4,18 +4,48 @@
 //! Read-only: it writes nothing; it only collects warnings in the result.
 //! Reading replica fields lives in `replica_profile`; path validation lives in `paths`.
 
-use super::paths::{
+use crate::config::coding_agent_profiles::paths::{
     agent_name_from_dir, normalize_profile_from_source, origin_matrix_dir_for_launch_path,
     validate_profile_selection_agent_path,
 };
-use super::replica_profile::read_replica_profile_result;
-use super::{
-    read_tooling_string, ProfileResolution, ProfileResolutionRequest, ProfileSelectionResolution,
+use crate::config::coding_agent_profiles::replica_profile::{
+    read_replica_profile_result, read_tooling_string,
 };
 use crate::config::settings::{
     empty_profile_cell, normalize_profile_letter, AppSettings, ProfileCellConfig,
 };
 use std::path::Path;
+
+#[derive(Debug, Clone)]
+pub struct ProfileResolutionRequest<'a> {
+    pub coding_agent_id: &'a str,
+    pub launch_path: Option<&'a Path>,
+    pub agent_matrix_name: Option<&'a str>,
+    pub requested_profile: Option<&'a str>,
+    /// When true and `requested_profile` is present, the explicit request
+    /// outranks the instance override (replica pin) for this resolution only.
+    /// Wake dispatch sets this; all other callers leave it false.
+    pub requested_profile_authoritative: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileResolution {
+    pub requested_profile: String,
+    pub effective_profile: String,
+    pub fallback_chain: Vec<String>,
+    pub fallback_applied: bool,
+    pub cell: ProfileCellConfig,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileSelectionResolution {
+    pub requested_profile_input: Option<String>,
+    pub instance_profile_override: Option<String>,
+    pub origin_default_profile: Option<String>,
+    pub agent_default_profile: Option<String>,
+    pub resolution: ProfileResolution,
+}
 
 pub fn resolve_profile_selection(
     settings: &AppSettings,
