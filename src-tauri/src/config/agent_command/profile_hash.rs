@@ -8,8 +8,9 @@
 
 use std::collections::BTreeMap;
 
-use super::compose_effective_command;
-use crate::config::command_text::{canonical_command_tokens, profile_hash_preimage};
+use crate::config::command_text::{
+    canonical_command_tokens, compose_effective_command, profile_hash_preimage,
+};
 use crate::config::settings::{AgentConfig, ProfileCellConfig};
 use sha2::{Digest, Sha256};
 
