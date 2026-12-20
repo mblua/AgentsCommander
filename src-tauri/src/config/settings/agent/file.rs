@@ -34,7 +34,7 @@ use crate::config::catalog_format::{
 pub(crate) use authority::AGENT_FILE_CHECKPOINT;
 pub(crate) use authority::{
     agent_file_checkpoint, observe_agent_file, AgentFileReadReply, AgentFileReadRequest,
-    BoundedSourceObservation, CatalogSourceOperationGuard,
+    BoundedSourceObservation,
 };
 #[cfg(test)]
 pub(crate) use edit::save_agent_file_locked;

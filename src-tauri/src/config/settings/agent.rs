@@ -45,8 +45,8 @@ pub(crate) use file::{
     agent_file_projection, decode_physical_catalog, deserialize_agent_file_source_preferences,
     parse_catalog_schema2, persist_agent_file_edits, remember_agent_file_locked,
     validate_definition, validate_idle_burst_config, validate_install_commands, AgentFileReadReply,
-    AgentFileReadRequest, CatalogSourceOperationGuard, CodingAgentCatalogSchema2,
-    CodingAgentDefinition, IdentityCatalogError, IdleBurstConfig, InstallCommands,
+    AgentFileReadRequest, CodingAgentCatalogSchema2, CodingAgentDefinition, IdentityCatalogError,
+    IdleBurstConfig, InstallCommands,
 };
 #[cfg(test)]
 pub(crate) use file::{

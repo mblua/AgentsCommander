@@ -159,10 +159,7 @@ pub use report::{
 };
 #[cfg(test)]
 use seed_master::{all_masters_present, EmbeddedSeedMaster, EMBEDDED_SEED_MASTERS};
-pub(crate) use seed_master::{
-    command_account_key, ensure_seeded_for_project, publish_selected_personal,
-    replace_selected_personal_bytes,
-};
+pub(crate) use seed_master::{command_account_key, ensure_seeded_for_project};
 pub use seed_master::{
     ensure_seeded_masters, master_dir_for_dest, reseed_master_for_command,
     reseedable_command_basenames, ReseedResult,

@@ -15,9 +15,8 @@ use crate::config::settings::command_executable_basename;
 use crate::filesystem::{catalog, config_seed};
 
 use super::{
-    acquire_catalog_lock, active_builtin_agent_support, catalog_dir,
-    ensure_seeded_for_project_with_token, is_supported_builtin, publish_replace, CatalogPaths,
-    CatalogReseedState,
+    active_builtin_agent_support, catalog_dir, ensure_seeded_for_project_with_token,
+    is_supported_builtin, CatalogReseedState,
 };
 
 // ---------------------------------------------------------------------------
@@ -419,61 +418,4 @@ pub(crate) fn staging_sibling(dir: &Path, tag: &str, sfx: &str) -> PathBuf {
 pub(crate) fn rename_into_place(staging: &Path, dest: &Path) -> Result<(), String> {
     config_seed::rename_seed_tree(staging, dest)
         .map_err(|e| format!("install {} ({e})", dest.display()))
-}
-
-// E2432: narrow physical IO, no catalog initialization, migration or refresh.
-pub(crate) fn replace_selected_personal_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let paths = CatalogPaths::new(path.parent().ok_or("sourceContextUnavailable")?);
-    if path != paths.local {
-        return Err("sourceReadOnly".into());
-    }
-    publish_replace(path, bytes)
-}
-
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "the authorized catalog path always has a parent directory"
-)]
-pub(crate) fn publish_selected_personal(
-    proof: &mut crate::config::settings::CatalogSourceOperationGuard<'_, '_>,
-    edits: &crate::config::settings::AgentFileEdits,
-) -> crate::config::settings::AgentFileSaveReply {
-    use crate::config::settings::{AgentFileSaveOutcome, OperationEffect};
-    let path = proof.target().to_path_buf();
-    let paths = CatalogPaths::new(path.parent().expect("authorized catalog parent"));
-    let lock = (|| {
-        if path != paths.local {
-            return Err("sourceReadOnly".into());
-        }
-        proof.verify_target_parent_chain()?;
-        // Locking never initializes a catalog or creates its parent directory.
-        acquire_catalog_lock(&paths)
-    })();
-    let _lock = match lock {
-        Ok(lock) => lock,
-        Err(reason) => return proof.finish(AgentFileSaveOutcome::Rejected, Some(&reason)),
-    };
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let bytes = proof.prepare(edits)?;
-        proof.recheck()?;
-        proof.publish(&bytes)
-    }));
-    let reason = match result {
-        Ok(Ok(())) => None,
-        Ok(Err(reason)) => Some(reason),
-        Err(_) => Some("catalogPublicationPanicked".into()),
-    };
-    let outcome = if reason.is_none() {
-        AgentFileSaveOutcome::Committed
-    } else if proof.effect() == OperationEffect::Possible {
-        AgentFileSaveOutcome::PartialOrUnknown
-    } else {
-        AgentFileSaveOutcome::Rejected
-    };
-    // Both panic containment and recovery remain INSIDE the catalog lock scope.
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        proof.finish(outcome, reason.as_deref())
-    }))
-    .unwrap_or_else(|_| proof.interrupted())
 }

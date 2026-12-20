@@ -59,9 +59,9 @@ pub(crate) use agent::{
     remember_agent_file_locked, retain_configuration_commands, select_configuration_command,
     try_with_agents_layer_publication_state, validate_agent_command_text, validate_definition,
     validate_env_rows, validate_idle_burst_config, validate_install_commands, AgentFileReadReply,
-    AgentFileReadRequest, AgentsLayerState, CatalogSourceOperationGuard, CodingAgentCatalogSchema2,
-    CodingAgentDefinition, IdentityCatalogError, IdleBurstConfig, InstallCommands,
-    REMOTE_AGENT_HELP_MAX_BYTES, REMOTE_BLOCKING_MENUS_MAX_BYTES,
+    AgentFileReadRequest, AgentsLayerState, CodingAgentCatalogSchema2, CodingAgentDefinition,
+    IdentityCatalogError, IdleBurstConfig, InstallCommands, REMOTE_AGENT_HELP_MAX_BYTES,
+    REMOTE_BLOCKING_MENUS_MAX_BYTES,
 };
 #[cfg(test)]
 pub(crate) use agent::{
