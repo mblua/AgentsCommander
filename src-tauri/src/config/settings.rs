@@ -54,11 +54,13 @@ pub(crate) use agent::{
     adopt_orphaned_profiles, agent_file_projection, agents_layer_unreadable_for_dir,
     agents_unreadable_cli_error, agents_unreadable_session_error, bootstrap_binding_revision,
     canonical_profile_source, command_executable_basename, command_token_basename,
-    deserialize_present_command, export_agents_to_instance_file, persist_agent_file_edits,
-    physical_profile_sets, project_physical_profiles, remember_agent_file_locked,
-    retain_configuration_commands, select_configuration_command,
-    try_with_agents_layer_publication_state, validate_agent_command_text, validate_env_rows,
-    AgentFileReadReply, AgentFileReadRequest, AgentsLayerState, CatalogSourceOperationGuard,
+    deserialize_present_command, export_agents_to_instance_file, parse_catalog_schema2,
+    persist_agent_file_edits, physical_profile_sets, project_physical_profiles,
+    remember_agent_file_locked, retain_configuration_commands, select_configuration_command,
+    try_with_agents_layer_publication_state, validate_agent_command_text, validate_definition,
+    validate_env_rows, validate_idle_burst_config, validate_install_commands, AgentFileReadReply,
+    AgentFileReadRequest, AgentsLayerState, CatalogSourceOperationGuard, CodingAgentCatalogSchema2,
+    CodingAgentDefinition, IdentityCatalogError, IdleBurstConfig, InstallCommands,
     REMOTE_AGENT_HELP_MAX_BYTES, REMOTE_BLOCKING_MENUS_MAX_BYTES,
 };
 #[cfg(test)]

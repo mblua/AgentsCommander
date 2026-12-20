@@ -79,7 +79,7 @@ fn apply_agent_row_edits(
             return Err("duplicateOrInvalidRowEdit".into());
         }
         if !registered {
-            crate::config::coding_agents_catalog::validate_catalog_key(&edit.entry_hint)?;
+            crate::config::catalog_format::validate_catalog_key(&edit.entry_hint)?;
         }
         if edit.patch.contains_key("command") && edit.patch.contains_key("baseCommand") {
             return Err("ambiguousCommandEdit".into());
@@ -108,7 +108,7 @@ fn apply_agent_row_edits(
         }
         if index.is_none() && !registered {
             let complete = serde_json::json!({"schemaVersion":2,"agents":[row.clone()]});
-            crate::config::coding_agents_catalog::parse_catalog_schema2(
+            super::parse_catalog_schema2(
                 &serde_json::to_vec(&complete).map_err(|_| "invalidAgentRow")?,
             )
             .map_err(|_| "incompleteNewCatalogRow")?;
@@ -341,7 +341,7 @@ pub(crate) fn save_agent_file_locked(
     if &source_bytes_revision(&bytes) != expected {
         return Err("staleSourceRevision".into());
     }
-    let before = crate::config::coding_agents_catalog::parse_strict_json(&bytes)?;
+    let before = crate::config::catalog_format::parse_strict_json(&bytes)?;
     let candidate = prepare_agent_file_edits(&before, registered, edits)?;
     if serde_json::to_vec_pretty(&candidate)
         .map_err(|_| "invalidSource")?

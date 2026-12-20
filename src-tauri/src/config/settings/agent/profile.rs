@@ -1,7 +1,7 @@
 //! Coding-agent profile cells and their physical storage by base hash.
 //! Owns `ProfileCellConfig`, `ProfileSlotConfig`, `PhysicalProfileSets`, the read-only ID
 //! projection `project_physical_profiles`, regrouping edits in `canonical_profile_source`,
-//! orphan quarantine, catalog decode and `repair_coding_agent_profiles_config`.
+//! orphan quarantine and `repair_coding_agent_profiles_config`.
 //! Identity and orphan adoption live in `identity`; the registered raw gate lives in `registered`.
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
@@ -11,7 +11,7 @@ mod registered;
 
 use super::super::{
     configuration_identity, configuration_identity_debug, default_profiles_schema_version,
-    default_true, refresh_agent_id_hashes, refresh_pair_id_hashes, CodingAgentProfilesConfig,
+    default_true, CodingAgentProfilesConfig,
 };
 use super::{
     deserialize_agent_id_hash, deserialize_agent_id_hash_debug, raw_configuration_command,
@@ -251,7 +251,7 @@ pub(crate) fn physical_profile_rows(
             return Err("invalidAgentKey".into());
         }
         if !registered {
-            crate::config::coding_agents_catalog::validate_catalog_key(id)?;
+            crate::config::catalog_format::validate_catalog_key(id)?;
         }
         if !seen.insert(id.to_owned()) {
             return Err(format!("duplicateAgentKey: {id}"));
@@ -756,60 +756,9 @@ pub(crate) fn refresh_physical_source_rows(
     Ok(())
 }
 
-/// Catalog keys become transient IDs; physical definitions remain untouched.
-pub(crate) fn decode_physical_catalog(
-    value: &Value,
-) -> Result<(Vec<AgentConfig>, CodingAgentProfilesConfig), String> {
-    if !matches!(
-        value.get("schemaVersion").and_then(Value::as_u64),
-        Some(1 | 2)
-    ) {
-        return Err("unsupportedCatalogSchema".into());
-    }
-    if value.get("schemaVersion").and_then(Value::as_u64) == Some(2) {
-        crate::config::coding_agents_catalog::parse_catalog_schema2(
-            &serde_json::to_vec(value).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    let sets = physical_profile_sets(value, false)?;
-    let projected = project_physical_profiles(value, false)?;
-    let mut agents = Vec::new();
-    for raw in value
-        .get("agents")
-        .and_then(Value::as_array)
-        .ok_or("invalidAgentsArray")?
-    {
-        let key = raw
-            .get("key")
-            .and_then(Value::as_str)
-            .ok_or("invalidAgentKey")?;
-        if !sets.rows.contains_key(key) {
-            continue;
-        }
-        crate::config::coding_agents_catalog::validate_catalog_key(key)?;
-        let mut row = raw.as_object().cloned().ok_or("invalidAgentRow")?;
-        row.insert("id".into(), Value::String(key.to_owned()));
-        row.entry("label".to_owned())
-            .or_insert_with(|| Value::String(String::new()));
-        row.entry("color".to_owned())
-            .or_insert_with(|| Value::String(String::new()));
-        agents.push(serde_json::from_value(Value::Object(row)).map_err(|e| e.to_string())?);
-    }
-    let profiles = serde_json::json!({
-        "profilesByAgent":projected.get("codingAgentProfiles"),
-        "profileLabelsByAgent":projected.get("profileLabels"),
-        "profileSlots":value.get("profileSlots").cloned().unwrap_or_else(|| serde_json::json!({}))
-    });
-    let mut profiles = serde_json::from_value(profiles).map_err(|e| e.to_string())?;
-    refresh_agent_id_hashes(&mut agents);
-    refresh_pair_id_hashes(&agents, &mut profiles);
-    Ok((agents, profiles))
-}
-
 pub(crate) fn duplicate_profile_document(bytes: &[u8], path: &Path) -> Option<String> {
     serde_json::from_slice::<Value>(bytes).ok()?;
-    crate::config::coding_agents_catalog::parse_strict_json(bytes)
+    crate::config::catalog_format::parse_strict_json(bytes)
         .err()
         .map(|reason| {
             format!(

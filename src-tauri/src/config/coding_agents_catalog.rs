@@ -83,6 +83,14 @@ use crate::config::catalog_format::validate_update_command_string;
 pub(crate) use crate::config::catalog_format::{
     parse_strict_json, validate_catalog_key, BUILTIN_AGENT_SUPPORT,
 };
+pub(crate) use crate::config::settings::{
+    parse_catalog_schema2, CodingAgentDefinition, IdleBurstConfig, InstallCommands,
+};
+use crate::config::settings::{
+    validate_definition, validate_idle_burst_config, validate_install_commands,
+};
+#[cfg(test)]
+pub(crate) use crate::config::settings::{CodingAgentCatalogSchema2, IdentityCatalogError};
 #[cfg(test)]
 use definition::{
     command_is_present_with, install_command_for_os, load_catalog_for_settings_with_config_dir,
@@ -91,17 +99,11 @@ use definition::{
 pub(crate) use definition::{
     embedded_default_catalog, registered_project_roots, resolve_install_command,
 };
-use definition::{
-    is_supported_builtin, manifest_path, validate_definition, validate_idle_burst_config,
-    validate_install_commands,
-};
+use definition::{is_supported_builtin, manifest_path};
 #[cfg(test)]
-pub(crate) use definition::{
-    load_catalog, CodingAgentCatalog, CodingAgentCatalogSchema2, IdentityCatalogError,
-};
+pub(crate) use definition::{load_catalog, CodingAgentCatalog};
 pub use definition::{
-    load_catalog_for_settings, parse_catalog_schema2, welcome_status_for, CodingAgentDefinition,
-    CodingAgentWelcomeStatus, IdleBurstConfig, InstallCommands, TestedLevel,
+    load_catalog_for_settings, welcome_status_for, CodingAgentWelcomeStatus, TestedLevel,
 };
 #[cfg(test)]
 pub(crate) use initialization::ensure_seeded;
