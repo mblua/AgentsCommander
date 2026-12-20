@@ -330,3 +330,663 @@ async fn issue_3263_stalled_wake_delivery_ends_at_deadline() {
     release.send(()).unwrap();
     close_child(&child.coordinator).await;
 }
+
+use crate::phone::mailbox::host::MailboxHost;
+use crate::phone::mailbox::poller::{deliver_claimed_wake, ValidatedWake};
+use crate::phone::mailbox::pty_claim::WaitEvent;
+use crate::shutdown::ShutdownSignal;
+use std::collections::BTreeMap;
+use std::sync::mpsc;
+use tokio::time::{advance, Instant};
+
+type Counts = BTreeMap<String, usize>;
+const REAL: Duration = Duration::from_secs(2);
+const MS: Duration = Duration::from_millis(1);
+
+struct WakeLog {
+    lines: Mutex<Vec<String>>,
+    release: mpsc::Sender<(String, usize)>,
+    stall: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
+}
+
+impl log::Log for WakeLog {
+    fn enabled(&self, m: &log::Metadata<'_>) -> bool {
+        let t = m.target();
+        t.ends_with("teams::discovery")
+            || t.ends_with("settings::save::lock")
+            || t.contains("phone::mailbox")
+    }
+    fn flush(&self) {}
+    fn log(&self, record: &log::Record<'_>) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+        let line = record.args().to_string();
+        if line.starts_with("settings-lock phase=acquired") {
+            let gate = self.stall.lock().unwrap().take();
+            if let Some((ready, resume)) = gate {
+                ready.send(()).unwrap();
+                resume.recv_timeout(REAL).unwrap();
+            }
+        }
+        let mut lines = self.lines.lock().unwrap();
+        lines.push(line.clone());
+        if line.starts_with("settings-lock phase=release")
+            && line.contains("operation=read_project_paths_from_disk ")
+        {
+            let _ = self.release.send((line, lines.len()));
+        }
+    }
+}
+
+struct Window {
+    log: &'static WakeLog,
+    rx: mpsc::Receiver<(String, usize)>,
+    dir: tempfile::TempDir,
+    serial: usize,
+    offset: usize,
+    seen: HashSet<Vec<String>>,
+    initial: usize,
+}
+
+impl Window {
+    fn install() -> Self {
+        let (release, rx) = mpsc::channel();
+        let log = Box::leak(Box::new(WakeLog {
+            lines: Mutex::default(),
+            release,
+            stall: Mutex::default(),
+        }));
+        log::set_logger(log).unwrap();
+        log::set_max_level(log::LevelFilter::Debug);
+        Self {
+            log,
+            rx,
+            dir: tempfile::tempdir().unwrap(),
+            serial: 0,
+            offset: 0,
+            seen: HashSet::new(),
+            initial: 0,
+        }
+    }
+
+    fn delay(&self) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (ready, entered) = mpsc::channel();
+        let (resume, gate) = mpsc::channel();
+        *self.log.stall.lock().unwrap() = Some((ready, gate));
+        // Wait for the emitter only after polling delivery.
+        (entered, resume)
+    }
+
+    fn cut(&mut self, delayed: Option<(mpsc::Receiver<()>, mpsc::Sender<()>)>) -> Counts {
+        self.serial += 1;
+        let path = self.dir.path().join(format!("m{}", self.serial));
+        let marker = format!("target={path:?} ");
+        if let Some((entered, _)) = &delayed {
+            entered.recv_timeout(REAL).unwrap();
+        }
+        crate::config::settings::refresh_project_paths_from_path(
+            &mut AppSettings::default(),
+            &path,
+        )
+        .unwrap();
+        if let Some((_, resume)) = delayed {
+            resume.send(()).unwrap();
+        }
+        let end = loop {
+            let (line, n) = self.rx.recv_timeout(REAL).expect("missing settings marker");
+            if line.contains(&marker) {
+                break n;
+            }
+            let parent = format!("{:?}", self.dir.path());
+            assert!(
+                !line.contains(parent.trim_end_matches('"')),
+                "duplicate marker {line}"
+            );
+        };
+        let lines = self.log.lines.lock().unwrap();
+        let mut counts = Counts::new();
+        let mut releases = 0;
+        for line in &lines[self.offset..end] {
+            if line.starts_with("[teams] discovered ") {
+                *counts.entry("discovery".into()).or_default() += 1;
+            }
+            if !line.starts_with("settings-lock ") {
+                continue;
+            }
+            assert!(line.ends_with("lost_events=0"), "{line}");
+            if line.contains(&marker) {
+                assert!(line.contains("path_truncated=false"));
+                releases += usize::from(line.contains("phase=release "));
+            } else if line.contains("phase=acquired ") {
+                let key: Vec<_> = ["instance=", "attempt=", "operation="]
+                    .into_iter()
+                    .map(|k| {
+                        line.split_whitespace()
+                            .find_map(|s| s.strip_prefix(k))
+                            .unwrap()
+                            .to_string()
+                    })
+                    .collect();
+                *counts.entry(key[2].clone()).or_default() += 1;
+                assert!(self.seen.insert(key), "duplicate {line}");
+            }
+        }
+        assert_eq!(releases, 1);
+        self.offset = end;
+        counts
+    }
+
+    fn quiet(&mut self) {
+        assert_eq!(self.cut(None), Counts::new());
+    }
+
+    fn diagnostics(&self, reason: &str, stage: &str) {
+        let lines = self.log.lines.lock().unwrap();
+        let lines = &lines[self.initial..self.offset];
+        for (prefix, value) in [
+            ("replacement pause", reason),
+            ("wake ended without input", stage),
+        ] {
+            let found: Vec<_> = lines.iter().filter(|l| l.contains(prefix)).collect();
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(found[0].contains(value) && found[0].contains("consume-verdict"));
+        }
+    }
+}
+
+type Delivery<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + 'a>>;
+
+struct Probe<'a> {
+    hooks: &'a MailboxTestHooks,
+    delivery: Delivery<'a>,
+    result: Option<Result<(), String>>,
+    start: Instant,
+    reason: &'static str,
+}
+
+impl Probe<'_> {
+    fn events(&self, point: &str) -> Vec<WaitEvent> {
+        self.hooks
+            .replacement
+            .lock()
+            .unwrap()
+            .events
+            .iter()
+            .filter(|e| e.point == point)
+            .cloned()
+            .collect()
+    }
+
+    async fn poll(&mut self, n: usize) {
+        for _ in 0..n {
+            if self.result.is_some() {
+                return;
+            }
+            if let std::task::Poll::Ready(r) = futures::poll!(self.delivery.as_mut()) {
+                self.result = Some(r);
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+    }
+
+    // Stop at the first poll that records the pause, before sampling idle work.
+    async fn poll_to_pause(&mut self, previous: usize) {
+        for _ in 0..64 {
+            self.poll(1).await;
+            if self.result.is_some() || self.events(self.reason).len() > previous {
+                break;
+            }
+        }
+    }
+
+    async fn pending(&mut self, n: usize) {
+        self.poll(32).await;
+        assert_eq!(
+            self.events(self.reason).len(),
+            n,
+            "{} attempts at fixed time",
+            self.reason
+        );
+        assert!(self.result.is_none(), "{:?}", self.result);
+    }
+
+    async fn until(&mut self, t: Instant, n: usize, point: &str, window: &mut Window) {
+        advance((t - MS).duration_since(Instant::now())).await;
+        self.pending(n).await;
+        if !point.is_empty() && point != self.reason {
+            assert!(self.events(point).is_empty());
+        }
+        window.quiet();
+        for _ in 0..2 {
+            advance(MS).await;
+            if point == self.reason {
+                self.poll_to_pause(n).await;
+            } else {
+                self.poll(64).await;
+            }
+            if point.is_empty() {
+                if self.result.is_some() {
+                    return;
+                }
+            } else if let Some(event) =
+                self.events(point)
+                    .get(if point == self.reason { n } else { 0 })
+            {
+                assert!((t..=t + MS).contains(&event.at));
+                return;
+            }
+        }
+        panic!("missing {point} at {t:?}: {:?}", self.result);
+    }
+}
+
+async fn resources(child: &ChildFixture) {
+    let app = child.fixture.app.handle().clone();
+    let task = tokio::spawn(async move {
+        let store = app.state::<crate::api::message_store::MessageStoreState>();
+        let gate = store.target_gate.as_ref().unwrap();
+        let target = wake_message_to_target().to;
+        let _stripe = gate.acquire_target_lock(&target).await.unwrap();
+        let _exact = gate.acquire_exact(&target).await;
+        let _permit = crate::session::manager::acquire_carrier_mutation_permit().await;
+        drop(app.state::<Arc<Mutex<PtyManager>>>().try_lock().unwrap());
+    });
+    for _ in 0..128 {
+        if task.is_finished() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(task.is_finished(), "resources held");
+    task.await.unwrap();
+}
+
+impl Probe<'_> {
+    async fn blocked_reader(
+        &mut self,
+        child: &ChildFixture,
+        case: &'static str,
+        next: Instant,
+        window: &mut Window,
+    ) {
+        let app = child.fixture.app.handle();
+        let sessions = app.state::<Arc<tokio::sync::RwLock<SessionManager>>>();
+        let writer = if case.starts_with("carry") {
+            let (open, barrier) = tokio::sync::oneshot::channel();
+            self.hooks.replacement.lock().unwrap().barrier = Some(barrier);
+            self.until(next, 1, "between", window).await;
+            let writer = sessions.write().await;
+            open.send(()).unwrap();
+            self.pending(1).await;
+            assert_eq!(self.events("carry").len(), 1);
+            writer
+        } else {
+            let writer = sessions.write().await;
+            self.until(next, 1, "list", window).await;
+            writer
+        };
+        self.pending(1).await;
+        window.cut(None);
+        if case.ends_with("shutdown") {
+            app.state::<ShutdownSignal>().trigger();
+            self.poll(64).await;
+            assert!(Instant::now() <= next + MS);
+        } else {
+            self.until(self.start + BUDGET, 1, "", window).await;
+        }
+        assert!(self.result.is_some());
+        drop(writer);
+    }
+    async fn admission(
+        &mut self,
+        child: &ChildFixture,
+        msg: &OutboxMessage,
+        case: &'static str,
+        next: Instant,
+        window: &mut Window,
+    ) {
+        let app = child.fixture.app.handle();
+        let hooks = self.hooks;
+        let store = app.state::<crate::api::message_store::MessageStoreState>();
+        let gate = store.target_gate.as_ref().unwrap();
+        let _exact = match case {
+            "exact" => Some(gate.acquire_exact(&msg.to).await),
+            _ => None,
+        };
+        let _permit = if case == "permit" {
+            Some(crate::session::manager::acquire_carrier_mutation_permit().await)
+        } else {
+            None
+        };
+        let cwd = &child.fixture.target_cwd;
+        let away = cwd.with_extension("away");
+        if case.ends_with("authority") {
+            std::fs::rename(cwd, &away).unwrap();
+            std::fs::create_dir(cwd).unwrap();
+        }
+        if case.starts_with("live") {
+            let id =
+                add_mailbox_session_with_shell(app, cwd, "live", "bash", SessionStatus::Idle).await;
+            hooks.pty_presence.lock().unwrap().insert(id, true);
+        }
+        window.cut(None);
+        {
+            let mut script = hooks.replacement.lock().unwrap();
+            if matches!(case, "callback" | "expired") {
+                script.mode = "";
+            }
+            script.cancel = match case {
+                "live_shutdown" => "inject",
+                "live_success" => "injected",
+                "expired" | "callback" | "permit" | "exact" => case,
+                _ => "",
+            };
+        }
+        if matches!(case, "permit" | "exact") {
+            self.until(next, 1, "blocked", window).await;
+            self.pending(1).await;
+            app.state::<ShutdownSignal>().trigger();
+            self.poll(64).await;
+            assert!(self.result.is_some());
+        } else if case == "expired" {
+            self.until(next, 1, "expired", window).await;
+            assert_eq!(Instant::now(), self.start + BUDGET);
+        } else {
+            self.until(next, 1, "", window).await;
+        }
+        if case.ends_with("authority") {
+            std::fs::remove_dir(cwd).unwrap();
+            std::fs::rename(away, cwd).unwrap();
+        } else if case == "live_success" {
+            self.result.take().unwrap().unwrap();
+            assert!(app.state::<ShutdownSignal>().is_cancelled());
+            assert_eq!(self.events("injected").len(), 1);
+            assert_eq!(hooks.inject_calls.lock().unwrap().len(), 1);
+            assert!(self.events("accepted").is_empty());
+            return;
+        }
+        window.cut(None);
+    }
+
+    async fn rounds(
+        &mut self,
+        child: &ChildFixture,
+        msg: &OutboxMessage,
+        case: &'static str,
+        window: &mut Window,
+        baseline: &mut Vec<Counts>,
+        first: Counts,
+    ) {
+        let app = child.fixture.app.handle();
+        let reason = self.reason;
+        let end = self.start + BUDGET;
+        assert_eq!(self.events(reason).len(), 1, "{:?}", self.result);
+        for op in ["discovery", "capture_project_settings"] {
+            assert!(first.get(op).is_some_and(|n| *n > 0), "{first:?}");
+        }
+        let elapsed = if case == "slow" { 500 } else { 0 };
+        assert_eq!(self.events(reason)[0].at, self.start + MS * elapsed);
+        resources(child).await;
+        let mut rounds = vec![first.clone()];
+        for (i, ms) in [500, 1000, 2000, 2000].into_iter().enumerate() {
+            let pause = self.events(reason)[i].clone();
+            assert_eq!(pause.delay, MS * ms);
+            assert_eq!(pause.deadline, end);
+            assert_eq!(pause.id, msg.id);
+            self.pending(i + 1).await;
+            window.quiet();
+            let next = pause.at + pause.delay;
+            match case {
+                "list_shutdown" | "list_deadline" | "carry_shutdown" | "carry_deadline" => {
+                    self.blocked_reader(child, case, next, window).await;
+                    break;
+                }
+                "permit" | "exact" | "callback" | "expired" | "authority" | "live_authority"
+                | "live_shutdown" | "live_success" => {
+                    self.admission(child, msg, case, next, window).await;
+                    break;
+                }
+                "shutdown" => {
+                    app.state::<ShutdownSignal>().trigger();
+                    break;
+                }
+                "recover" => {
+                    self.hooks.replacement.lock().unwrap().mode = "";
+                    self.until(next, 1, "accepted", window).await;
+                    break;
+                }
+                _ => {}
+            }
+            if i == 3 {
+                self.until(end, 4, "", window).await;
+                assert!((end..=end + MS).contains(&Instant::now()));
+                assert_eq!(self.events("authority").len(), 4);
+                assert_eq!(self.events(reason).len(), 4);
+                let lists = if reason == "relist" { 3 } else { 0 };
+                assert_eq!(self.events("list").len(), lists);
+                let prepared = usize::from(reason == "waiting");
+                assert_eq!(self.events("prepared").len(), prepared);
+                for (op, limit) in &first {
+                    let total: usize = rounds.iter().filter_map(|r| r.get(op)).sum();
+                    assert!(total <= 4 * limit, "{op}: {total}");
+                }
+                if baseline.is_empty() {
+                    *baseline = rounds;
+                } else {
+                    assert_eq!(*baseline, rounds);
+                }
+                break;
+            }
+            self.until(next, i + 1, reason, window).await;
+            let counts = window.cut(None);
+            for (op, n) in &counts {
+                let limit = first.get(op).unwrap_or(&0);
+                assert!(n <= limit, "{counts:?} vs {first:?}");
+            }
+            rounds.push(counts);
+        }
+    }
+    async fn success(&mut self, child: &ChildFixture, msg: &OutboxMessage) {
+        let app = child.fixture.app.handle();
+        let end = self.start + BUDGET;
+        let body = msg.body.as_bytes();
+        let body_write = |w: &[u8]| w.windows(body.len()).any(|s| s == body);
+        // Freeze setup time until the body reaches the PTY, then drive submit timers.
+        let started = std::time::Instant::now();
+        let mut submitting = false;
+        while self.result.is_none() {
+            assert!(started.elapsed() < WAIT, "worker completion");
+            self.poll(32).await;
+            if !submitting {
+                // Earlier PTY reads can contend with the creation worker’s try_lock.
+                let binding = {
+                    let receipts = child.control.receipts.lock().unwrap();
+                    receipts
+                        .iter()
+                        .find(|r| r.cut == Cut::AdapterReturned)
+                        .and_then(|r| r.binding)
+                };
+                submitting = binding.is_some_and(|b| {
+                    let writes = mock_pty_writes_for(app, b.session_id());
+                    writes.iter().any(|w| body_write(w))
+                });
+            }
+            if submitting && Instant::now() < end {
+                advance((end - Instant::now()).min(10 * MS)).await;
+            }
+        }
+        self.result.take().unwrap().unwrap();
+        tokio::time::resume();
+        let returned = retained_source_wait_cut(&child.control, Cut::AdapterReturned).await;
+        let id = returned.binding.unwrap().session_id();
+        let writes = mock_pty_writes_for(app, id);
+        let count = writes.iter().filter(|w| body_write(w)).count();
+        assert_eq!(count, 1, "{writes:?}");
+        assert_eq!(self.events("accepted").len(), 1);
+    }
+}
+
+const BUDGET: Duration = Duration::from_secs(5);
+async fn exercise(reason: &'static str, worker: bool, case: &'static str) {
+    let mut window = Window::install();
+    let child = child_fixture(None).await;
+    let app = child.fixture.app.handle();
+    let poller = &child.poller;
+    if case != "no_token" {
+        assert!(app.manage(ShutdownSignal::new()));
+    } else {
+        assert!(app.shutdown_opt().is_none());
+    }
+    let hooks = poller.test_hooks.as_ref().unwrap();
+    *hooks.wake_delivery_deadline.lock().unwrap() = Some(BUDGET);
+    let validated = ValidatedWake {
+        message: wake_message_to_target(),
+        response: None,
+    };
+    let msg = &validated.message;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join(format!("{}.json", msg.id));
+    let claim = crate::phone::mailbox::handoff::wake_claim_path(&source);
+    let receipt = crate::phone::types::outbox_delivered_receipt(dir.path(), &msg.id);
+    let original = serde_json::to_vec(msg).unwrap();
+    std::fs::write(&source, &original).unwrap();
+    // Complete first-load migrations before comparing normal and delayed logging.
+    let _ = crate::config::teams::discover_teams();
+    window.cut(None);
+    tokio::time::pause();
+    let mut baseline = Vec::new();
+    for iteration in 0..=usize::from(matches!(case, "stable" | "retry")) {
+        let retry = case == "retry" && iteration == 1;
+        {
+            let mut script = hooks.replacement.lock().unwrap();
+            script.events.clear();
+            script.mode = if retry { "" } else { reason };
+            script.slow_worker = case == "slow";
+            script.signal = app.shutdown_opt().cloned();
+        }
+        if worker {
+            std::fs::rename(&source, &claim).unwrap();
+        }
+        window.initial = window.offset;
+        let delay = (case == "stable" && iteration == 1).then(|| window.delay());
+        let mut probe = Probe {
+            hooks,
+            reason,
+            start: Instant::now(),
+            result: None,
+            delivery: if worker {
+                Box::pin(deliver_claimed_wake(
+                    poller, app, &claim, &source, &validated,
+                ))
+            } else {
+                Box::pin(async { poller.deliver_wake(app, msg).await.map(|_| ()) })
+            },
+        };
+        if !retry {
+            probe.poll_to_pause(0).await;
+            let first = window.cut(delay);
+            probe
+                .rounds(&child, msg, case, &mut window, &mut baseline, first)
+                .await;
+        }
+        if case == "live_success" {
+            break;
+        }
+        if retry || case == "recover" {
+            probe.success(&child, msg).await;
+            assert!(receipt.exists() && !claim.exists() && !source.exists());
+            window.cut(None);
+            close_child(&child.coordinator).await;
+            return;
+        }
+        probe.poll(128).await;
+        let expected = match case {
+            "authority" | "live_authority" => "Wake source authority changed before replacement",
+            "permit" | "exact" | "callback" | "live_shutdown" | "shutdown" | "list_shutdown"
+            | "carry_shutdown" => "stage=shutdown",
+            _ => "stage=deadline",
+        };
+        let error = probe.result.take().expect("termination").unwrap_err();
+        assert!(error.contains(expected), "{error}");
+        assert!(!is_permanent_delivery_error(&error));
+        window.quiet();
+        assert_eq!(std::fs::read(&source).unwrap(), original);
+        assert!(!receipt.exists() && !claim.exists());
+        resources(&child).await;
+        let events = hooks.replacement.lock().unwrap().events.clone();
+        advance(BUDGET * 2).await;
+        tokio::task::yield_now().await;
+        window.quiet();
+        assert_eq!(hooks.replacement.lock().unwrap().events, events);
+        assert!(probe.events("accepted").is_empty());
+        assert!(hooks.inject_calls.lock().unwrap().is_empty());
+        if !case.ends_with("authority") {
+            window.diagnostics(reason, expected);
+        }
+    }
+    tokio::time::resume();
+    close_child(&child.coordinator).await;
+}
+
+macro_rules! wake_case {
+    ($name:ident,$reason:literal,$worker:literal,$case:literal) => {
+        #[tokio::test(flavor = "current_thread")]
+        async fn $name() {
+            if std::env::var_os(CHILD).is_none() {
+                let name = concat!("phone::mailbox::tests::stuck_wake::", stringify!($name));
+                run_child(name).await;
+            } else {
+                exercise($reason, $worker, $case).await;
+            }
+        }
+    };
+}
+wake_case!(issue_6041_no_carrier, "no_carrier", false, "stable");
+wake_case!(issue_6041_waiting, "waiting", false, "stable");
+wake_case!(issue_6041_relist, "relist", false, "stable");
+wake_case!(issue_6041_worker_no_carrier, "no_carrier", true, "stable");
+wake_case!(issue_6041_worker_waiting, "waiting", true, "stable");
+wake_case!(issue_6041_worker_relist, "relist", true, "stable");
+wake_case!(issue_6041_no_token, "waiting", false, "no_token");
+wake_case!(issue_6041_shutdown, "waiting", true, "shutdown");
+wake_case!(issue_6041_recover, "waiting", true, "recover");
+wake_case!(issue_6041_retry, "no_carrier", true, "retry");
+wake_case!(issue_6041_list_shutdown, "relist", false, "list_shutdown");
+wake_case!(
+    issue_6041_worker_list_shutdown,
+    "relist",
+    true,
+    "list_shutdown"
+);
+wake_case!(issue_6041_list_deadline, "relist", false, "list_deadline");
+wake_case!(
+    issue_6041_worker_list_deadline,
+    "relist",
+    true,
+    "list_deadline"
+);
+wake_case!(issue_6041_carry_shutdown, "relist", false, "carry_shutdown");
+wake_case!(
+    issue_6041_worker_carry_shutdown,
+    "relist",
+    true,
+    "carry_shutdown"
+);
+wake_case!(issue_6041_carry_deadline, "relist", false, "carry_deadline");
+wake_case!(
+    issue_6041_worker_carry_deadline,
+    "relist",
+    true,
+    "carry_deadline"
+);
+wake_case!(issue_6041_authority, "waiting", false, "authority");
+wake_case!(issue_6041_live_authority, "relist", false, "live_authority");
+wake_case!(issue_6041_live_shutdown, "relist", false, "live_shutdown");
+wake_case!(issue_6041_live_success, "relist", false, "live_success");
+wake_case!(issue_6041_exact, "waiting", false, "exact");
+wake_case!(issue_6041_permit, "waiting", false, "permit");
+wake_case!(issue_6041_callback, "waiting", false, "callback");
+wake_case!(issue_6041_expired, "waiting", false, "expired");
+wake_case!(issue_6041_worker_budget, "waiting", true, "slow");
