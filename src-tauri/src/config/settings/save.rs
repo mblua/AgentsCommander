@@ -7,13 +7,14 @@
 //! `save/lock.rs`, narrow disk operations in `save/disk.rs`, the value builder in `save/value.rs`.
 
 use super::{
-    normalize_agent_order, write_pre_384_v1_backup, AppSettings, ProjectWriteMode, StartupAgentRows,
+    normalize_agent_order, validate_non_project_settings, write_pre_384_v1_backup, AppSettings,
+    ProjectWriteMode, StartupAgentRows,
 };
 #[cfg(test)]
 use super::{project_migration_error, reconcile_project_state_to_path};
 use crate::config::instance_artifacts::SETTINGS_FILE_NAME;
 use crate::filesystem::settings_file;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
@@ -43,7 +44,6 @@ pub(crate) use disk::{
 };
 pub(crate) use error::{
     io_error_kind_as_str, json_error_category_as_str,
-    read_disk_object_and_contents_for_write_typed, read_disk_object_for_write_typed,
     report_settings_save_error, SettingsSaveCause, SettingsSaveError, SettingsSaveLegacyOutward,
     SettingsSaveReason, SettingsSaveReportSurface, SettingsSaveStage,
 };
@@ -525,6 +525,85 @@ pub(crate) fn persist_loaded_settings_migrations(
             Err(error) => {
                 let _ =
                     report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings);
+            }
+        }
+    }
+}
+
+pub(crate) fn read_disk_object_for_write_typed(
+    path: &Path,
+    stage: SettingsSaveStage,
+) -> Result<Option<Map<String, Value>>, SettingsSaveError> {
+    read_disk_object_and_contents_for_write_typed(path, stage).map(|disk| disk.map(|(map, _)| map))
+}
+
+/// Same read and gates as `read_disk_object_for_write_typed`, plus the raw file
+/// contents, so a Preserve save can back up a legacy-shaped file verbatim.
+#[allow(
+    clippy::type_complexity,
+    reason = "returns parsed object plus raw text; used once, alias not worth it"
+)]
+pub(crate) fn read_disk_object_and_contents_for_write_typed(
+    path: &Path,
+    stage: SettingsSaveStage,
+) -> Result<Option<(Map<String, Value>, String)>, SettingsSaveError> {
+    match settings_file::read_settings_text(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => {
+            let outward = format!(
+                "Failed to read {} for a project-preserving save (aborting to avoid dropping a \
+                    project): {source}",
+                path.display()
+            );
+            Err(SettingsSaveError::io(
+                stage,
+                path,
+                None,
+                source,
+                SettingsSaveLegacyOutward::DiskRead(outward),
+            ))
+        }
+        Ok(contents) => {
+            let value: Value = serde_json::from_str(&contents).map_err(|source| {
+                let outward = format!(
+                    "Refusing to overwrite {}: the existing settings file is not valid JSON \
+                        ({source})",
+                    path.display()
+                );
+                SettingsSaveError::json(
+                    stage,
+                    path,
+                    None,
+                    source,
+                    SettingsSaveLegacyOutward::DiskJson(outward),
+                )
+            })?;
+            match value {
+                Value::Object(map) => {
+                    if let Err(outward) = validate_non_project_settings(&map) {
+                        return Err(SettingsSaveError::semantic(
+                            stage,
+                            path,
+                            None,
+                            SettingsSaveReason::DiskSettingsValidationRejected,
+                            SettingsSaveLegacyOutward::DiskValidation(outward),
+                        ));
+                    }
+                    Ok(Some((map, contents)))
+                }
+                _ => {
+                    let outward = format!(
+                        "Refusing to overwrite {}: the existing settings root is not a JSON object",
+                        path.display()
+                    );
+                    Err(SettingsSaveError::semantic(
+                        stage,
+                        path,
+                        None,
+                        SettingsSaveReason::DiskJsonNotObject,
+                        SettingsSaveLegacyOutward::DiskJsonNotObject(outward),
+                    ))
+                }
             }
         }
     }
