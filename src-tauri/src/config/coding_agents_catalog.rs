@@ -38,7 +38,7 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use std::sync::atomic::AtomicU64;
+#[cfg(test)]
 use std::time::Duration;
 
 #[cfg(test)]
@@ -64,18 +64,18 @@ mod initialization;
 mod layer_local;
 mod layer_managed;
 mod migration;
-mod publication;
+pub(crate) mod publication;
 mod report;
 mod seed_master;
 mod snapshot;
 
+use self::publication::{
+    acquire_catalog_lock, catalog_dir, ensure_catalog_dir, local_catalog_path,
+    project_catalog_path, publish_exclusive, publish_replace, CatalogPaths,
+};
 use crate::config::catalog_format::validate_update_command_string;
 pub(crate) use crate::config::catalog_format::{
     parse_strict_json, validate_catalog_key, BUILTIN_AGENT_SUPPORT,
-};
-use definition::{
-    catalog_dir, is_supported_builtin, manifest_path, validate_definition,
-    validate_idle_burst_config, validate_install_commands,
 };
 #[cfg(test)]
 use definition::{
@@ -85,6 +85,10 @@ use definition::{
 pub(crate) use definition::{
     embedded_default_catalog, independent_catalog_path, primary_project_root,
     registered_project_roots, resolve_install_command,
+};
+use definition::{
+    is_supported_builtin, manifest_path, validate_definition, validate_idle_burst_config,
+    validate_install_commands,
 };
 #[cfg(test)]
 pub(crate) use definition::{
@@ -113,15 +117,14 @@ use layer_local::{
 use layer_local::{build_new_definition, parse_local_fields};
 use layer_managed::{
     build_managed_base_bytes, build_managed_base_bytes_with_original, expect_json_object,
-    expect_json_string, local_catalog_path, managed_content_sha256, migration_journal_path,
-    original_catalog_command, project_catalog_path, publication_temp_name_for_destination,
+    expect_json_string, managed_content_sha256, migration_journal_path, original_catalog_command,
     reject_unknown_json_fields, sha256_hex, supported_shipped_definitions, CatalogReadScope,
     LayerDescription, LocalFieldPatch, ManagedCatalogMarker, CATALOG_LOCK_FILENAME,
-    CATALOG_LOCK_POLL_INTERVAL, CATALOG_LOCK_TIMEOUT, LOCAL_CATALOG_FILENAME, LOCAL_STUB_BYTES,
-    MANAGED_MARKER_FIELDS, MANAGED_OWNER, MANAGED_VERSION, MIGRATION_BACKUP_FILENAME,
-    MIGRATION_JOURNAL_FILENAME, MIGRATION_JOURNAL_VERSION, REPORT_CODE_LOCAL_INVALID,
-    REPORT_CODE_MANAGED_BASE_EDITED, REPORT_CODE_MIGRATION_CONFLICT, REPORT_CODE_PROJECT_INVALID,
-    REPORT_CODE_PUBLICATION_UNTRACKED, REPORT_CODE_REFRESH_FAILED,
+    LOCAL_CATALOG_FILENAME, LOCAL_STUB_BYTES, MANAGED_MARKER_FIELDS, MANAGED_OWNER,
+    MANAGED_VERSION, MIGRATION_BACKUP_FILENAME, MIGRATION_JOURNAL_FILENAME,
+    MIGRATION_JOURNAL_VERSION, REPORT_CODE_LOCAL_INVALID, REPORT_CODE_MANAGED_BASE_EDITED,
+    REPORT_CODE_MIGRATION_CONFLICT, REPORT_CODE_PROJECT_INVALID, REPORT_CODE_PUBLICATION_UNTRACKED,
+    REPORT_CODE_REFRESH_FAILED,
 };
 #[cfg(test)]
 use migration::{
@@ -134,11 +137,8 @@ use migration::{
     recover_interrupted_migration, refresh_managed_base, resume_backup_only_migration,
     CatalogInitOutcome, MIGRATION_SOURCE_INSTANCE, MIGRATION_SOURCE_PROJECT,
 };
-use publication::{
-    acquire_catalog_lock, ensure_catalog_dir, publish_exclusive, publish_replace, CatalogPaths,
-};
 use report::{
-    catalog_diagnostic, is_reparse_point, load_catalog_report_for_settings_with_config_dir,
+    catalog_diagnostic, load_catalog_report_for_settings_with_config_dir,
     read_instance_legacy_source, read_optional_regular_file, CatalogSourceContext,
     KNOWN_CONFIG_SEED_FIELDS, KNOWN_DEFINITION_FIELDS, KNOWN_ENV_FIELDS,
     KNOWN_INSTALL_COMMANDS_FIELDS, KNOWN_ROOT_FIELDS, REPORT_CODE_BASE_INVALID,
@@ -200,10 +200,6 @@ pub(crate) const BUILTIN_TESTED_LEVEL: &[(&str, TestedLevel)] = &[
     ("grok", TestedLevel::Low),
 ];
 
-/// Unique-suffix counter for the seed temp file (mirrors the pattern in
-/// `seeded_context_templates::unique_state_temp_path`).
-static SEED_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
-
 /// The table in force: the shipped const, or the test override on this thread.
 fn active_builtin_agent_support() -> &'static [(&'static str, bool)] {
     #[cfg(test)]
@@ -245,12 +241,12 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
 fn catalog_lock_timeout() -> Duration {
-    #[cfg(test)]
     if let Some(timeout) = CATALOG_LOCK_TIMEOUT_OVERRIDE.with(std::cell::Cell::get) {
         return timeout;
     }
-    CATALOG_LOCK_TIMEOUT
+    self::publication::CATALOG_LOCK_TIMEOUT
 }
 
 // Failure injection is catalog-local test plumbing, not a production runner

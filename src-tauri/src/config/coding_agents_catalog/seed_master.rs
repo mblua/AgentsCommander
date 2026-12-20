@@ -7,7 +7,6 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
 
 use serde::Serialize;
 
@@ -17,7 +16,7 @@ use crate::filesystem::{catalog, config_seed};
 use super::{
     acquire_catalog_lock, active_builtin_agent_support, catalog_dir,
     ensure_seeded_for_project_with_token, is_supported_builtin, publish_replace, CatalogPaths,
-    CatalogReseedState, SEED_TEMP_COUNTER,
+    CatalogReseedState,
 };
 
 // ---------------------------------------------------------------------------
@@ -417,7 +416,7 @@ pub(crate) fn unique_suffix() -> String {
     format!(
         "{}-{}",
         std::process::id(),
-        SEED_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        crate::config::coding_agents_catalog::publication::next_counter()
     )
 }
 

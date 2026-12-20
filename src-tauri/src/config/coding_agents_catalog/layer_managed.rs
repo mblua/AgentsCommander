@@ -5,7 +5,6 @@
 //! It writes no files; publishing lives in `publication`, migration in `migration`.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -61,19 +60,6 @@ pub(crate) const LOCAL_STUB_BYTES: &[u8] = b"{\"schemaVersion\":1,\"agents\":[]}
 
 pub(crate) const MIGRATION_JOURNAL_VERSION: u32 = 1;
 
-/// The catalog write lock's polling interval and whole acquire deadline,
-/// mirroring `local_config_io`'s existing sidecar-lock behavior.
-pub(crate) const CATALOG_LOCK_POLL_INTERVAL: Duration = Duration::from_millis(50);
-pub(crate) const CATALOG_LOCK_TIMEOUT: Duration = Duration::from_secs(5);
-
-pub(crate) fn local_catalog_path(ac_dir: &Path) -> PathBuf {
-    catalog_dir(ac_dir).join(LOCAL_CATALOG_FILENAME)
-}
-
-pub(crate) fn project_catalog_path(ac_dir: &Path) -> PathBuf {
-    catalog_dir(ac_dir).join(crate::config::instance_artifacts::CODING_AGENTS_PROJECT_TARGET_NAME)
-}
-
 #[derive(Clone, Copy)]
 pub(crate) enum LayerDescription {
     Project,
@@ -103,23 +89,6 @@ pub(crate) enum CatalogReadScope {
 
 pub(crate) fn migration_journal_path(ac_dir: &Path) -> PathBuf {
     catalog_dir(ac_dir).join(MIGRATION_JOURNAL_FILENAME)
-}
-
-/// The four publication temporaries share one formula,
-/// `.{destination}.{pid}.{counter}.tmp`, published into the destination's own
-/// directory and named from its own file name. The formula itself lives in the
-/// leaf registry (which also renders the ignore rows); this alias keeps the
-/// writer and the policy on the same single source.
-pub(crate) fn publication_temp_name_for_destination(
-    destination_file_name: &str,
-    pid: u32,
-    counter: u64,
-) -> String {
-    crate::config::instance_artifacts::publication_temp_name_for_destination(
-        destination_file_name,
-        pid,
-        counter,
-    )
 }
 
 pub(crate) fn sha256_hex(bytes: &[u8]) -> String {

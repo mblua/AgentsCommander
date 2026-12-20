@@ -20,9 +20,9 @@ use crate::config::settings::{
 };
 
 use super::{
-    load_catalog_report_for_settings_with_config_dir, local_catalog_path, parse_strict_json,
-    project_catalog_path, validate_catalog_key, validate_update_command_string, CatalogUnavailable,
-    BUILTIN_TESTED_LEVEL, CATALOG_DIR_NAME, CATALOG_MANIFEST_FILENAME, CATALOG_SCHEMA_VERSION,
+    catalog_dir, load_catalog_report_for_settings_with_config_dir, local_catalog_path,
+    parse_strict_json, project_catalog_path, validate_catalog_key, validate_update_command_string,
+    CatalogUnavailable, BUILTIN_TESTED_LEVEL, CATALOG_MANIFEST_FILENAME, CATALOG_SCHEMA_VERSION,
     EMBEDDED_DEFAULT_CATALOG_JSON,
 };
 
@@ -537,11 +537,6 @@ pub(crate) fn independent_catalog_path(
         SourceKind::CatalogPersonal => Some(local_catalog_path(ac_dir)),
         SourceKind::RegisteredInstance => None,
     }
-}
-
-/// The catalog subdirectory of a project's `.ac` dir.
-pub(crate) fn catalog_dir(ac_dir: &Path) -> PathBuf {
-    ac_dir.join(CATALOG_DIR_NAME)
 }
 
 pub(crate) fn manifest_path(ac_dir: &Path) -> PathBuf {
