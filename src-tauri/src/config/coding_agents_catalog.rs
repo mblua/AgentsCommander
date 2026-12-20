@@ -69,6 +69,8 @@ mod report;
 mod seed_master;
 mod snapshot;
 
+#[cfg(test)]
+use self::publication::CATALOG_LOCK_TIMEOUT;
 use self::publication::{
     acquire_catalog_lock, catalog_dir, ensure_catalog_dir, local_catalog_path,
     project_catalog_path, publish_exclusive, publish_replace, CatalogPaths,
@@ -246,7 +248,7 @@ fn catalog_lock_timeout() -> Duration {
     if let Some(timeout) = CATALOG_LOCK_TIMEOUT_OVERRIDE.with(std::cell::Cell::get) {
         return timeout;
     }
-    self::publication::CATALOG_LOCK_TIMEOUT
+    CATALOG_LOCK_TIMEOUT
 }
 
 // Failure injection is catalog-local test plumbing, not a production runner
