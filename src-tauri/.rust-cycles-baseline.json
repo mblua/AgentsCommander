@@ -8,14 +8,13 @@
   },
   "moduleCycles": [
     {
-      "id": "b0e7f5edb6ecf032",
+      "id": "7581e8afb4de6525",
       "members": [
         "agentscommander_lib::config::agent_command",
         "agentscommander_lib::config::agent_command::instructions",
         "agentscommander_lib::config::agent_command::matching",
         "agentscommander_lib::config::agent_command::preflight",
         "agentscommander_lib::config::agent_command::profile_hash",
-        "agentscommander_lib::config::agent_command::seed_warning",
         "agentscommander_lib::config::coding_agent_profiles",
         "agentscommander_lib::config::coding_agent_profiles::paths",
         "agentscommander_lib::config::coding_agent_profiles::replica_profile",
