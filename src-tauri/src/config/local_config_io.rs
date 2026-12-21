@@ -5,6 +5,7 @@
 
 mod config_pair;
 mod json_object;
+pub(crate) use self::json_object::pretty_json_bytes;
 #[cfg(test)]
 pub(super) use json_object::update_color_with_publish;
 mod pair_image;
