@@ -85,7 +85,7 @@ This matrix seeds issue #497 acceptance coverage. It tracks user-visible screen/
 
 ## New Room (#2788)
 
-P = automationIdPart(project.path), C = automationIdPart(rowContext), W = automationIdPart(workgroup.name). Confirm P with a direct query of the unique project.header.<P>. See [the isolated R2 fixture, five cases and separate gates](2788-new-room-black-box.md).
+P = automationIdPart(project.path), C = automationIdPart(rowContext), W = automationIdPart(workgroup.name). Confirm P with a direct query of the unique project.header.<P>.
 
 Approved source: option A in .ac/project-shared/i2788-visual-comparison/prototype-approved-option-B.html, SHA-256 fe72515f6145e6632d48fb05c5fbf2a9e01458b6b69d34e164740519477f2da5. User decision “D1-b y D2-b”: prototype-d1-d2-v1.html in the same directory, SHA-256 92708798c12d4527b2ed74cb7179260547f908859550bd9c37be89bae2056af9. D1-b keeps visible English confirmation “Selected team: <team>” / “No team selected.” D2-b preconfirms a sole team, suppresses opening only around synchronous initial mount focus, and first normal Enter creates once with taskTitle:"". Later focus, arrows, editing and Escape follow A; refresh never autoselects.
 

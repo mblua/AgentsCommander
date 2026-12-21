@@ -24,7 +24,7 @@ import { projectStore } from "./stores/project";
 function refreshPayload(reason: AcProjectRefreshReason) {
   return {
     id: "request-1",
-    projectPath: "C:\\Users\\Maria\\Project",
+    projectPath: "C:\\Users\\Tester\\Project",
     changedPath: null,
     changedName: null,
     reason,
@@ -40,7 +40,7 @@ describe("handleProjectRefreshRequested", () => {
 
     handleProjectRefreshRequested(refreshPayload("projectRegistered"), store);
 
-    expect(store.loadProject).toHaveBeenCalledWith("C:\\Users\\Maria\\Project");
+    expect(store.loadProject).toHaveBeenCalledWith("C:\\Users\\Tester\\Project");
     expect(store.reloadProjectIfLoaded).not.toHaveBeenCalled();
   });
 
@@ -59,7 +59,7 @@ describe("handleProjectRefreshRequested", () => {
 
     handleProjectRefreshRequested(refreshPayload(reason), store);
 
-    expect(store.reloadProjectIfLoaded).toHaveBeenCalledWith("C:\\Users\\Maria\\Project");
+    expect(store.reloadProjectIfLoaded).toHaveBeenCalledWith("C:\\Users\\Tester\\Project");
     expect(store.loadProject).not.toHaveBeenCalled();
   });
 });

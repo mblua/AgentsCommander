@@ -9,7 +9,7 @@ vi.mock("../../shared/ipc", () => ipcMock);
 import { projectStore } from "./project";
 import { replicaVolatileStore } from "./replica-volatile";
 
-const PROJECT_PATH = "C:\\Users\\Maria\\Project";
+const PROJECT_PATH = "C:\\Users\\Tester\\Project";
 const REPLICA_PATH = `${PROJECT_PATH}\\.ac\\wg-1-dev-team\\__agent_dev-webpage-ui`;
 
 function discovery() {

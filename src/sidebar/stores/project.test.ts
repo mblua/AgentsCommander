@@ -53,7 +53,7 @@ import { projectStore } from "./project";
 import { normalizeProjectPathForCompare } from "./project-refresh";
 import { effectiveAutoClosedAt, replicaVolatileStore } from "./replica-volatile";
 
-const PROJECT_PATH = "C:\\Users\\Maria\\Project";
+const PROJECT_PATH = "C:\\Users\\Tester\\Project";
 
 function makeReplica(
   path: string,
@@ -108,7 +108,7 @@ describe("projectStore", () => {
     projectStore.clear();
     m.connection = { state: "connected", generation: 0 };
     m.getConnection.mockImplementation(() => m.connection);
-    m.open.mockResolvedValue({ path: "C:\\Users\\Maria\\Project" });
+    m.open.mockResolvedValue({ path: "C:\\Users\\Tester\\Project" });
     m.discover.mockResolvedValue({ workgroups: [], agents: [], teams: [], loops: [] });
   });
 
@@ -278,15 +278,15 @@ describe("projectStore", () => {
 
   it("shares concurrent loadProject calls for equivalent paths", async () => {
     await Promise.all([
-      projectStore.loadProject("C:\\Users\\Maria\\Project\\"),
-      projectStore.loadProject("c:/users/maria/project"),
-      projectStore.loadProject("\\\\?\\C:\\Users\\Maria\\Project"),
+      projectStore.loadProject("C:\\Users\\Tester\\Project\\"),
+      projectStore.loadProject("c:/users/tester/project"),
+      projectStore.loadProject("\\\\?\\C:\\Users\\Tester\\Project"),
     ]);
 
     expect(m.open).toHaveBeenCalledTimes(1);
     expect(m.discover).toHaveBeenCalledTimes(1);
     expect(projectStore.projects).toHaveLength(1);
-    expect(projectStore.projects[0].path).toBe("C:\\Users\\Maria\\Project");
+    expect(projectStore.projects[0].path).toBe("C:\\Users\\Tester\\Project");
     expect(projectStore.projects[0].loops).toEqual([]);
   });
 
@@ -301,10 +301,10 @@ describe("projectStore", () => {
 
   it("clears lastLoadError after a subsequent successful load", async () => {
     m.open.mockRejectedValueOnce("boom");
-    await projectStore.loadProject("C:\\Users\\Maria\\Project");
+    await projectStore.loadProject("C:\\Users\\Tester\\Project");
     expect(projectStore.lastLoadError).toBe("boom");
 
-    await projectStore.loadProject("C:\\Users\\Maria\\Project");
+    await projectStore.loadProject("C:\\Users\\Tester\\Project");
     expect(projectStore.projects).toHaveLength(1);
     expect(projectStore.lastLoadError).toBeNull();
   });
@@ -312,7 +312,7 @@ describe("projectStore", () => {
   it("records initState so an empty tree can be triaged", async () => {
     expect(projectStore.initState).toEqual({ attempted: false, pathCount: 0 });
 
-    await projectStore.initFromSettings(["C:\\Users\\Maria\\Project"], null);
+    await projectStore.initFromSettings(["C:\\Users\\Tester\\Project"], null);
 
     expect(projectStore.initState).toEqual({ attempted: true, pathCount: 1 });
   });
@@ -540,7 +540,7 @@ describe("projectStore", () => {
     const COORD_B = `${PROJECT_PATH}\\.ac\\wg-2-team\\__agent_coord-b`;
     // Event/task paths arrive with the session working_directory shape, which
     // can differ in slash/case from the discovery path on Windows.
-    const WG_1_EVENT = "c:/users/maria/project/.ac/wg-1-team";
+    const WG_1_EVENT = "c:/users/tester/project/.ac/wg-1-team";
 
     function twoWorkgroups(coordAOverrides: Partial<AcAgentReplica> = {}): AcWorkgroup[] {
       return [
@@ -844,7 +844,7 @@ describe("project diagnostic operation controls with real gate/FakeTransport", (
     fake.clearCalls(); m.connection.state = "disconnected";
     await projectStore.refreshTaskSnapshot(rooms[0].path);
     expect(records()[1].outcome).toBe("disconnected");
-    expect(JSON.stringify(records())).not.toMatch(/Maria|PRIVATE|room-/);
+    expect(JSON.stringify(records())).not.toMatch(/Tester|PRIVATE|room-/);
   });
 
   it("correlates coalesced reload/discover attempts, discarded result, applied/no-op, task/loop and purges only removed projects", async () => {
@@ -869,7 +869,7 @@ describe("project diagnostic operation controls with real gate/FakeTransport", (
     projectStore.removeLoop(PROJECT_PATH, "PRIVATE LOOP");
     expect(records().map(record => record.event)).toEqual(["task-start", "task-end", "loop-start", "loop-end"]);
     expect(records().filter(record => record.event.endsWith("-end")).every(record => record.outcome === "unchanged")).toBe(true);
-    expect(JSON.stringify(records())).not.toMatch(/PRIVATE|Maria|missing-secret/);
+    expect(JSON.stringify(records())).not.toMatch(/PRIVATE|Tester|missing-secret/);
     await projectStore.removeProject(PROJECT_PATH);
     expect(railEntity(PROJECT_PATH).projectId).toBeUndefined();
   });
@@ -937,7 +937,7 @@ describe("project diagnostic operation controls with real gate/FakeTransport", (
     expect(railEntity(survivor).projectId).toBe(survivorId);
     await projectStore.removeProject(PROJECT_PATH);
     expect(railEntity(survivor).projectId).toBe(survivorId);
-    expect(JSON.stringify(records())).not.toMatch(/PRIVATE|Maria|room-/);
+    expect(JSON.stringify(records())).not.toMatch(/PRIVATE|Tester|room-/);
     projectStore.clear();
     expect(railEntity(survivor).projectId).toBeUndefined();
   });
