@@ -64,21 +64,21 @@ function renderIntegrations(overrides: Partial<AppSettings> = {}) {
   return { ...rendered, fake };
 }
 
-/** `src-tauri/src/config/settings.rs`, the authority for every default below. */
+/** `src-tauri/src/config/settings/field.rs` defines the five named Jev defaults. */
 function rustSource(): string {
   // Vite rewrites the literal-string form of new URL(..., import.meta.url) into a
   // served asset URL under jsdom; a variable base keeps the real file: URL that
   // node:fs accepts (AgentUpdateOverlay.test.tsx).
   const moduleUrl = import.meta.url;
   return readFileSync(
-    new URL("../../../src-tauri/src/config/settings.rs", moduleUrl),
+    new URL("../../../src-tauri/src/config/settings/field.rs", moduleUrl),
     "utf8"
   );
 }
 
 function rustStringDefault(source: string, fn: string): string {
   const match = new RegExp(`fn ${fn}\\(\\)\\s*->\\s*String\\s*\\{[^"]*"([^"]*)"`).exec(source);
-  if (!match) throw new Error(`settings.rs: ${fn} not found`);
+  if (!match) throw new Error(`settings/field.rs: ${fn} not found`);
   return match[1];
 }
 
@@ -86,7 +86,7 @@ function rustNumberDefault(source: string, fn: string): number {
   const match = new RegExp(`fn ${fn}\\(\\)\\s*->\\s*[A-Za-z0-9_]+\\s*\\{\\s*([0-9.]+)\\s*\\}`).exec(
     source
   );
-  if (!match) throw new Error(`settings.rs: ${fn} not found`);
+  if (!match) throw new Error(`settings/field.rs: ${fn} not found`);
   return Number.parseFloat(match[1]);
 }
 
@@ -145,7 +145,7 @@ describe("SettingsModal Jev group", () => {
     }
   });
 
-  it("2. every form default matches the value compiled in settings.rs", async () => {
+  it("2. every form default matches the value compiled in field.rs", async () => {
     const rust = rustSource();
     const r = renderIntegrations();
     try {
