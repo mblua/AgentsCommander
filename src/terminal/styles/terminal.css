@@ -208,7 +208,18 @@ html.light-theme .titlebar-version {
 }
 
 .last-prompt-row {
+  position: relative;
   display: flex;
+}
+
+/* Keep the board error below its row, clear of persistent bottom-center toasts. */
+.last-prompt-row > .toast-error {
+  position: absolute;
+  top: 100%;
+  bottom: auto;
+  margin-top: var(--spacing-sm);
+  width: max-content;
+  max-width: calc(100% - 2 * var(--spacing-sm));
 }
 
 .last-prompt-panel {
