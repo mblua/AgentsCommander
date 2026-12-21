@@ -116,12 +116,5 @@ pub fn get_default_coordinator_template() -> &'static str {
      --path is required; --caption is optional, max 1024 UTF-16 units. If multiple Telegram bots \
      are configured, pick one with --bot-id or --bot-label. jpg/jpeg/png/webp up to 10 MB use \
      sendPhoto; other formats including GIF use sendDocument up to 50 MB. Symlinks/junctions are \
-     rejected.\n\n\
-     **Screenshot Capture Paths:**\n\
-     - Interactive desktop orchestrator: PowerShell System.Drawing / CopyFromScreen can work; cast \
-     Measure-Object results to [int] before passing dimensions to Bitmap.\n\
-     - Sandboxed harness orchestrator: CopyFromScreen may return all-zero/black pixels; then ask \
-     the user to capture with Greenshot, use the latest file from C:\\Users\\maria\\0_greenshot\\, \
-     and visually inspect the image content before sending.\n\
-     - Do not judge Greenshot screenshot relevance by filename; names can be misleading.\n"
+     rejected.\n"
 }

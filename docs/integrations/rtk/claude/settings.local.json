@@ -4,7 +4,7 @@
   "enabledMcpjsonServers": [],
   "mcpServers": {},
   "claudeMdExcludes": [
-    "C:/Users/maria/.claude/CLAUDE.md"
+    "C:/Users/tester/.claude/CLAUDE.md"
   ],
   "hooks": {
     "PreToolUse": [

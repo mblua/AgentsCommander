@@ -14,7 +14,7 @@ import {
 import { projectStore } from "../stores/project";
 import type { AcAgentReplica, AcWorkgroup } from "../../shared/types";
 
-const PROJECT_PATH = "C:\\Users\\Maria\\Project";
+const PROJECT_PATH = "C:\\Users\\Tester\\Project";
 const WORKGROUP_NAME = "wg-11-dev-v4-team";
 const WORKGROUP_PATH = `${PROJECT_PATH}\\.ac\\${WORKGROUP_NAME}`;
 const REPLICA_PATH = `${WORKGROUP_PATH}\\__agent_dev-webpage-ui`;
