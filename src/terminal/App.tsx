@@ -24,7 +24,7 @@ import { terminalStore } from "./stores/terminal";
 import { homeStore } from "../main/stores/home";
 import Titlebar from "./components/Titlebar";
 import WorkgroupTask from "./components/WorkgroupTask";
-import LastPrompt from "./components/LastPrompt";
+import LastPromptRow from "./components/LastPromptRow";
 import TerminalView from "./components/TerminalView";
 import StatusBar from "./components/StatusBar";
 import HomeView from "../main/components/HomeView";
@@ -432,7 +432,7 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
       <Show when={!terminalStore.activeIsRootAgent}>
         <WorkgroupTask />
       </Show>
-      <LastPrompt sessionId={props.lockedSessionId} />
+      <LastPromptRow sessionId={props.lockedSessionId} />
       <div class="terminal-content-area">
         <Show
           when={shouldMountTerminal()}

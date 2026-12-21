@@ -34,7 +34,6 @@ const EXPANDED_ONLY_TEST_IDS = [
   "actionBar.newOpen",
   "actionBar.specBoard",
   "actionBar.home",
-  "sidebar.questionBoard",
   "actionBar.sortCoordinators",
   "actionBar.sounds",
   "actionBar.categories",
@@ -49,8 +48,12 @@ function setup(overrides: Partial<AppSettings> = {}): FakeTransport {
     baseSettings({ contextHistoryEnabled: true, ...overrides }),
   );
   fake.resolve("get_resource_snapshot", null);
-  fake.resolve("question_board_status", { openCount: 1, hasBlocking: false, rooms: [] });
   return fake;
+}
+
+function expectNoBoard(root: ParentNode) {
+  expect(root.textContent).not.toContain("Questions");
+  expect(root.querySelector('[data-ac-testid="sidebar.questionBoard"]')).toBeNull();
 }
 
 function gearButtons(root: ParentNode): HTMLButtonElement[] {
@@ -80,8 +83,9 @@ describe("ActionBar compact composition", () => {
     const rendered = renderWithFakeTransport(() => <ActionBar />, fake);
     try {
       await settingsStore.load();
-      await waitFor(() => expect(gearButtons(rendered.root)).toHaveLength(10));
+      await waitFor(() => expect(gearButtons(rendered.root)).toHaveLength(9));
 
+      expectNoBoard(rendered.root);
       registerCompactHostForTests();
       setSidebarCompactMode(true);
       expect(sidebarCompact()).toBe(true);
@@ -90,6 +94,7 @@ describe("ActionBar compact composition", () => {
       expect(
         gearButtons(rendered.root).map((button) => button.getAttribute("data-ac-testid")),
       ).toEqual([...COMPACT_TEST_IDS]);
+      expectNoBoard(rendered.root);
       for (const testId of EXPANDED_ONLY_TEST_IDS) {
         expect(rendered.root.querySelector(`[data-ac-testid="${testId}"]`)).toBeNull();
       }
@@ -110,7 +115,6 @@ describe("ActionBar compact composition", () => {
     const expanded = [
       "actionBar.specBoard",
       "actionBar.home",
-      "sidebar.questionBoard",
       "actionBar.sortCoordinators",
       "actionBar.sounds",
       "actionBar.categories",
@@ -121,12 +125,7 @@ describe("ActionBar compact composition", () => {
     try {
       await settingsStore.load();
       await waitFor(() => expect(ids()).toEqual(expanded));
-      const buttons = () =>
-        rendered.root.querySelectorAll('[data-ac-testid="sidebar.questionBoard"]');
-      const board = () => buttons().item(0);
-      expect(buttons()).toHaveLength(1);
-      await waitFor(() => expect(board()?.textContent).toBe("1"));
-      expect(rendered.root.textContent).not.toContain("Questions");
+      expectNoBoard(rendered.root);
       registerCompactHostForTests();
       trigger().click();
       expect(menu()).not.toBeNull();
@@ -134,74 +133,43 @@ describe("ActionBar compact composition", () => {
       await waitFor(() => expect(ids()).toEqual(["actionBar.settings"]));
       expect(menu()).toBeNull();
       await waitFor(() => expect(document.activeElement).toBe(gearButtons(rendered.root)[0]));
-      expect(buttons()).toHaveLength(0);
-      expect(rendered.root.textContent).not.toContain("Questions");
+      expectNoBoard(rendered.root);
       expect(rendered.root.querySelector(".action-bar-expanded")).toBeNull();
-      fake.resolve("question_board_status", { openCount: 2, hasBlocking: true, rooms: [] });
       setSidebarCompactMode(false);
       await waitFor(() => expect(ids()).toEqual(expanded));
       expect(trigger().getAttribute("aria-expanded")).toBe("false");
       expect(menu()).toBeNull();
-      await waitFor(() => expect(board()?.textContent).toBe("2"));
-      expect(buttons()).toHaveLength(1);
-      expect(rendered.root.textContent).not.toContain("Questions");
-      expect(board()?.closest(".action-bar-expanded")).not.toBeNull();
-      expect(fake.callsFor("question_board_status")).toHaveLength(2);
-      fake.setConnectionState({ state: "connected", generation: 2 });
-      await waitFor(() => expect(fake.callsFor("question_board_status")).toHaveLength(3));
+      expectNoBoard(rendered.root);
     } finally {
       rendered.cleanup();
     }
   });
 
-  it("keeps nine toolbar buttons expanded with Spec Board disabled", async () => {
+  it("keeps eight toolbar buttons expanded with Spec Board disabled", async () => {
     const fake = setup({ specBoardEnabled: false });
     const rendered = renderWithFakeTransport(() => <ActionBar />, fake);
     try {
       await settingsStore.load();
-      await waitFor(() => expect(gearButtons(rendered.root)).toHaveLength(9));
+      await waitFor(() => expect(gearButtons(rendered.root)).toHaveLength(8));
+      expectNoBoard(rendered.root);
       expect(rendered.root.querySelector('[data-ac-testid="actionBar.specBoard"]')).toBeNull();
     } finally {
       rendered.cleanup();
     }
   });
 
-  it("places questions after Home in the expanded browser toolbar", async () => {
+  it("keeps the expanded browser toolbar in order without the question board", async () => {
     const fake = setup({ specBoardEnabled: true });
     const rendered = renderWithFakeTransport(() => <ActionBar />, fake);
     try {
       await settingsStore.load();
-      await waitFor(() => expect(gearButtons(rendered.root)).toHaveLength(10));
+      await waitFor(() => expect(gearButtons(rendered.root)).toHaveLength(9));
       const buttons = gearButtons(rendered.root);
       expect(buttons.map((button) => button.dataset.acTestid)).toEqual([
         ...EXPANDED_ONLY_TEST_IDS.slice(1),
         ...COMPACT_TEST_IDS,
       ]);
-      expect(rendered.root.querySelectorAll('[data-ac-testid="sidebar.questionBoard"]'))
-        .toHaveLength(1);
-      expect(rendered.root.textContent).not.toContain("Questions");
-    } finally {
-      rendered.cleanup();
-    }
-  });
-
-  it("shows the settings hint as a toast if the desktop board cannot open", async () => {
-    platform.isBrowser = false;
-    const fake = setup();
-    fake.reject("question_board_open", "raw backend failure");
-    const rendered = renderWithFakeTransport(() => <ActionBar />, fake);
-    try {
-      await settingsStore.load();
-      const board = rendered.root.querySelector<HTMLButtonElement>(
-        '[data-ac-testid="sidebar.questionBoard"]',
-      );
-      board!.click();
-      const hint = "Enable the web server in Settings to open the question board.";
-      await waitFor(() => expect(rendered.root.querySelector(".toast-error")?.textContent)
-        .toBe(hint));
-      expect(rendered.root.textContent?.split(hint)).toHaveLength(2);
-      expect(rendered.root.innerHTML).not.toContain("raw backend failure");
-      expect(fake.callsFor("question_board_open")).toHaveLength(1);
+      expectNoBoard(rendered.root);
     } finally {
       rendered.cleanup();
     }

@@ -18,39 +18,6 @@
   flex-shrink: 1;
 }
 
-.toolbar-gear-btn.question-board-button {
-  padding: 0;
-}
-
-.question-board-button path {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linejoin: round;
-}
-
-.question-board-button text {
-  fill: var(--sidebar-fg);
-  font: 700 11px var(--font-ui);
-}
-
-.question-board-button .has-questions path {
-  fill: var(--status-pending);
-  stroke: none;
-}
-
-.question-board-button .has-blocking path {
-  fill: var(--status-exited);
-}
-
-.question-board-button .has-questions text {
-  fill: #000;
-}
-
-html.light-theme .question-board-button .has-questions text {
-  fill: #fff;
-}
-
 .question-board-count {
   min-width: 18px;
   padding: 0 6px;

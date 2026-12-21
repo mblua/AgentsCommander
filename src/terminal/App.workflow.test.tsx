@@ -209,7 +209,7 @@ function setupTerminalTransport(fake: FakeTransport, sessions = [session()]): vo
   fake.resolve("pty_write", undefined);
   fake.resolve("pty_resize", undefined);
   fake.resolve("set_last_prompt", undefined);
-
+  fake.resolve("question_board_status", { openCount: 0, rooms: [] });
   // The selection path attaches and seeds from the snapshot the attach
   // resolves to. The default payload is an empty snapshot at the terminal's
   // own size; the legacy getScreenSnapshot surface is never consulted.
@@ -1223,7 +1223,7 @@ describe("TerminalApp workflow", () => {
     await waitFor(() => expect(terminalStore.activeSessionId).toBe(SESSION_A));
     rendered.cleanup();
     expect(fake.selectionUnlisten).toHaveBeenCalledOnce();
-    expect(fake.connectionUnlisten).toHaveBeenCalledOnce();
+    expect(fake.connectionUnlisten).toHaveBeenCalledTimes(2);
   });
 
   it("immediately disposes a selection listener that resolves after terminal unmount", async () => {
@@ -1237,7 +1237,7 @@ describe("TerminalApp workflow", () => {
     try {
       gate.resolve(undefined);
       await waitFor(() => expect(fake.selectionUnlisten).toHaveBeenCalledOnce());
-      expect(fake.connectionUnlisten).not.toHaveBeenCalled();
+      expect(fake.connectionUnlisten).toHaveBeenCalledOnce();
       expect(fake.callsFor("get_active_session")).toHaveLength(0);
       expect(terminalStore.activeSessionId).toBeNull();
     } finally {
