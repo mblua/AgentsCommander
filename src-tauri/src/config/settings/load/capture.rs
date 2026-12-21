@@ -2,7 +2,7 @@
 //! Owns `capture_project_settings`: verify and retain the parent directory, run the raw profile
 //! gate, optionally migrate project paths, select the project source, then decode it or fall
 //! back to defaults or an unavailable-project state.
-//! Parsing and composition live in the parent `load` module; this module only picks the path.
+//! Test parsers select the projection here. Production parsing and composition stay in load.
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
@@ -23,6 +23,55 @@ use super::{
 };
 use crate::config::settings::agent::RegisteredProfileCapture;
 use crate::filesystem::settings_file;
+
+#[cfg(test)]
+use crate::config::settings::select_project_source_locked;
+
+/// (D5): `settings_path` is `Some` on every production loader and `None` on
+/// the in-module test call sites. `None` means "no overlay lookup".
+#[cfg(test)]
+pub(crate) fn parse_settings_json(
+    contents: &str,
+    source: &str,
+    settings_path: Option<&Path>,
+) -> Result<(AppSettings, bool), String> {
+    match settings_path {
+        None => crate::config::settings::load::parse_settings_json_with_projection(
+            contents, source, None, None,
+        ),
+        Some(path) => {
+            let transaction =
+                empty_project_transaction(path, "parse_settings_json").map_err(|error| {
+                    report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings)
+                })?;
+            let selected = select_project_source_locked(&transaction).map_err(|error| {
+                report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings)
+            })?;
+            crate::config::settings::load::parse_settings_json_with_projection(
+                contents,
+                source,
+                Some(path),
+                Some(&selected.projection),
+            )
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn parse_settings_json_with_projection(
+    contents: &str,
+    source: &str,
+    settings_path: Option<&Path>,
+    projection: Option<&Map<String, Value>>,
+) -> Result<(AppSettings, bool), String> {
+    parse_settings_json_with_projection_labeled(
+        contents,
+        source,
+        settings_path,
+        settings_path,
+        projection,
+    )
+}
 
 pub(crate) fn capture_project_settings(
     path: &Path,
