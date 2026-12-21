@@ -97,6 +97,9 @@ pub(crate) async fn create_session_inner_core<R: tauri::Runtime>(
     )
     .await?
     else {
+        if let Some(c) = owned_replacement.as_ref() {
+            c.log_create_retained("branch=destination_admission_none");
+        }
         return Ok(CreateCompletion::Retained);
     };
     let session_label = session_name.as_deref().unwrap_or(&shell).to_string();
@@ -355,6 +358,9 @@ pub(crate) async fn create_pending<R: tauri::Runtime>(
     // Reuse retained B capability; publication must not mint another binding.
     let prepared_binding = create_owner.lock().ok().map(|owner| owner.binding);
     let Some(prepared_binding) = prepared_binding else {
+        if let Some(c) = ctx.owned_replacement {
+            c.log_create_retained("branch=binding_lock");
+        }
         return Ok(CreateCompletion::Retained);
     };
     let carrier_u0 = pending_carrier(ctx, mgr, resource_monitor, resource_permit).await?;
@@ -373,7 +379,12 @@ pub(crate) async fn create_pending<R: tauri::Runtime>(
     .await?
     {
         Some(permit) => permit,
-        None => return Ok(CreateCompletion::Retained),
+        None => {
+            if let Some(c) = ctx.owned_replacement {
+                c.log_create_retained("branch=target_bind_none");
+            }
+            return Ok(CreateCompletion::Retained);
+        }
     };
     let spawn_mark = {
         let pty = pty_mgr
@@ -408,6 +419,9 @@ pub(crate) async fn create_pending<R: tauri::Runtime>(
     if !context::pending_is_observed(ctx, pending_binding) {
         drop(carrier_u0);
         release_resource_launch_permit(resource_monitor, resource_permit);
+        if let Some(c) = ctx.owned_replacement {
+            c.log_create_retained("branch=pending_observation");
+        }
         return Ok(CreateCompletion::Retained);
     }
     let carrier_u0 = match creation::apply_pending_binding(
@@ -424,6 +438,11 @@ pub(crate) async fn create_pending<R: tauri::Runtime>(
         Ok(Some(permit)) => permit,
         result => {
             release_resource_launch_permit(resource_monitor, resource_permit);
+            if result.is_ok() {
+                if let Some(c) = ctx.owned_replacement {
+                    c.log_create_retained("branch=pending_binding_none");
+                }
+            }
             return result.map(|_| CreateCompletion::Retained);
         }
     };
@@ -449,6 +468,12 @@ pub(crate) async fn prepare_metadata<R: tauri::Runtime>(
     state: PendingState,
 ) -> Result<CreateCompletion, String> {
     let (input, mut state) = recheck_pending_archive(ctx, input, state).await?;
+    #[cfg(test)]
+    if let Some(c) = ctx.owned_replacement {
+        let _ = c
+            .fixture_reached(crate::session::selection::ReplacementFixtureCut::BeforeMetadata)
+            .await;
+    }
     let mgr = &state.mgr;
     let resource_monitor = &state.resource_monitor;
     let resource_permit = &mut state.resource_permit;
@@ -527,6 +552,7 @@ pub(crate) async fn prepare_metadata<R: tauri::Runtime>(
     if let Some(continuation) = ctx.owned_replacement {
         if !continuation.validate_source().await {
             release_resource_launch_permit(resource_monitor, resource_permit);
+            continuation.log_create_retained("branch=metadata_source");
             return Ok(CreateCompletion::Retained);
         }
     }

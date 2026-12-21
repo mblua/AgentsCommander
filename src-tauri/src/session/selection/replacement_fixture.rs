@@ -31,6 +31,8 @@ pub(crate) enum ReplacementFixtureCut {
     Inserted,
     BeforeSourceValidation,
     BeforeBackendSpawn,
+    BeforeMetadata,
+    BeforeRollback,
     ContextNativeEnter,
     ContextNativeReturned,
     SeedNativeEnter,
@@ -175,6 +177,9 @@ pub(crate) struct ReplacementFixtureControl {
     pub(crate) source_panic: Mutex<Option<oneshot::Receiver<()>>>,
     pub(crate) live_receiver_drop: Mutex<Option<oneshot::Receiver<()>>>,
     pub(crate) actions: Mutex<Vec<ReplacementFixtureAction>>,
+    pub(crate) collision: Mutex<Option<&'static str>>,
+    pub(crate) armed: std::sync::atomic::AtomicBool,
+    pub(crate) consumed: std::sync::atomic::AtomicBool,
     pub(crate) mock_backend: std::sync::atomic::AtomicBool,
     pub(super) identity: Mutex<Option<(Uuid, Uuid, PendingCreateBinding)>>,
     pub(crate) receipts: Mutex<Vec<ReplacementFixtureReceipt>>,
@@ -816,5 +821,27 @@ pub(super) fn reject_altered_retention(
             })
             .collect();
         rejects(&crossed);
+    }
+}
+
+impl OwnedReplacementContinuation {
+    pub(crate) fn arm_collision(&self) {
+        if let Some(c) = &self.fixture {
+            c.armed
+                .store(c.collision.lock().unwrap().is_some(), Ordering::Release);
+        }
+    }
+
+    pub(super) fn collide<'a>(
+        &self,
+        site: &str,
+        pty: &'a Mutex<PtyManager>,
+    ) -> Option<std::sync::MutexGuard<'a, PtyManager>> {
+        let c = self.fixture.as_ref()?;
+        if *c.collision.lock().unwrap() != Some(site) || !c.armed.swap(false, Ordering::AcqRel) {
+            return None;
+        }
+        assert!(!c.consumed.swap(true, Ordering::AcqRel));
+        Some(pty.lock().unwrap())
     }
 }

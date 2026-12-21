@@ -355,6 +355,7 @@ impl log::Log for WakeLog {
         t.ends_with("teams::discovery")
             || t.ends_with("settings::save::lock")
             || t.contains("phone::mailbox")
+            || t.contains("session::selection::continuation_launch")
     }
     fn flush(&self) {}
     fn log(&self, record: &log::Record<'_>) {
@@ -990,3 +991,5 @@ wake_case!(issue_6041_permit, "waiting", false, "permit");
 wake_case!(issue_6041_callback, "waiting", false, "callback");
 wake_case!(issue_6041_expired, "waiting", false, "expired");
 wake_case!(issue_6041_worker_budget, "waiting", true, "slow");
+
+mod retained_create;

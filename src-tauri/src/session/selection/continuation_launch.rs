@@ -223,6 +223,18 @@ impl OwnedReplacementContinuation {
         self
     }
 
+    pub(crate) fn log_create_retained(&self, branch: &str) {
+        let session = self
+            .owner
+            .binding_session
+            .get()
+            .map_or_else(|| "unavailable".to_string(), ToString::to_string);
+        log::warn!(
+            "create_retained {branch} operation={} session={session}",
+            self.operation()
+        );
+    }
+
     pub(super) fn reservation_release_is_observed(&self, pty: &Arc<Mutex<PtyManager>>) -> bool {
         let tracker = self
             .owner
@@ -246,9 +258,24 @@ impl OwnedReplacementContinuation {
         if !self.validate_source().await {
             return false;
         }
-        let tracker = match pty.try_lock() {
-            Ok(pty) => pty.response_close_state(),
-            Err(_) => return false,
+        #[cfg(test)]
+        let collision = self.collide("snapshot", pty);
+        let observed = pty
+            .try_lock()
+            .map(|p| p.response_close_state())
+            .map_err(|e| matches!(e, std::sync::TryLockError::WouldBlock));
+        #[cfg(test)]
+        drop(collision);
+        let tracker = match observed {
+            Ok(t) => t,
+            Err(busy) => {
+                self.log_create_retained(if busy {
+                    "validation=pty_snapshot_busy"
+                } else {
+                    "validation=pty_snapshot_poison"
+                });
+                return false;
+            }
         };
         let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
         manager
@@ -583,10 +610,23 @@ impl OwnedReplacementContinuation {
         else {
             return false;
         };
-        if !pty.try_lock().is_ok_and(|pty| {
-            pty.backend_kind(actual.session_id).is_none()
-                && tracker.generation(actual.session_id).is_none()
-        }) {
+        #[cfg(test)]
+        let collision = self.collide("previous", pty);
+        let reason = match pty.try_lock() {
+            Ok(p)
+                if p.backend_kind(actual.session_id).is_none()
+                    && tracker.generation(actual.session_id).is_none() =>
+            {
+                None
+            }
+            Ok(_) => Some("validation=previous_route_or_generation_present"),
+            Err(std::sync::TryLockError::WouldBlock) => Some("validation=pty_previous_busy"),
+            Err(_) => Some("validation=pty_previous_poison"),
+        };
+        #[cfg(test)]
+        drop(collision);
+        if let Some(reason) = reason {
+            self.log_create_retained(reason);
             return false;
         }
         let epoch = match crate::config::sessions_persistence::classify_create_carrier_scope(

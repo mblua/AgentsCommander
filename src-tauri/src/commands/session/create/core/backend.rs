@@ -85,6 +85,7 @@ pub(crate) async fn spawn<'a: 'b, 'b, R: tauri::Runtime>(
     if let Some(continuation) = owned_replacement {
         if !continuation.validate_source().await {
             release_resource_launch_permit(&pending.resource_monitor, &mut pending.resource_permit);
+            continuation.log_create_retained("branch=spawn_source");
             return Ok(CreateCompletion::Retained);
         }
     }
@@ -118,7 +119,12 @@ pub(crate) async fn spawn<'a: 'b, 'b, R: tauri::Runtime>(
     // it because it discards the spawn. Per Q2 this runs on EVERY spawn,
     // including loop/scheduler resume-wakes (overwrite every spawn).
     let seed_report = match prepare_config_seed_stage(ctx, &mut pending).await? {
-        None => return Ok(CreateCompletion::Retained),
+        None => {
+            if let Some(c) = owned_replacement {
+                c.log_create_retained("branch=seed_none");
+            }
+            return Ok(CreateCompletion::Retained);
+        }
         Some(Ok(report)) => report,
         Some(Err(error)) => {
             release_resource_launch_permit(&pending.resource_monitor, &mut pending.resource_permit);
@@ -130,7 +136,12 @@ pub(crate) async fn spawn<'a: 'b, 'b, R: tauri::Runtime>(
     let seed = seed_report.as_ref();
     match gate_launch(ctx, &mut pending, stages, &spawn_cwd, &environment, seed).await? {
         LaunchGate::Passed => {}
-        LaunchGate::Superseded => return Ok(CreateCompletion::Retained),
+        LaunchGate::Superseded => {
+            if let Some(c) = owned_replacement {
+                c.log_create_retained("branch=gate_superseded");
+            }
+            return Ok(CreateCompletion::Retained);
+        }
         LaunchGate::Refused(message) => return fail_launch(ctx, pending, message).await,
     }
 
@@ -252,7 +263,8 @@ async fn gate_launch<R: tauri::Runtime>(
             &pending.mgr,
             pty_mgr,
         )
-        .await?;
+        .await
+        .inspect_err(|_| continuation.log_create_retained("revalidate=chain"))?;
         Ok(true)
     };
     let outcome = match run_chain_if_current(revalidate, pty_mgr, stages, &chain_env).await? {
@@ -319,10 +331,13 @@ async fn spawn_backend<R: tauri::Runtime>(
     if let Some(continuation) = owned_replacement {
         if !continuation.validate_source().await {
             release_resource_launch_permit(&input.resource_monitor, &mut input.resource_permit);
+            continuation.log_create_retained("branch=backend_source");
             return Ok(CreateCompletion::Retained);
         }
     }
-    if owned_replacement.is_some() {
+    if let Some(continuation) = owned_replacement {
+        #[cfg(test)]
+        continuation.arm_collision();
         revalidate_owned_create_effect(
             create_owner,
             &mut input.resource_permit,
@@ -330,7 +345,8 @@ async fn spawn_backend<R: tauri::Runtime>(
             &input.mgr,
             pty_mgr,
         )
-        .await?;
+        .await
+        .inspect_err(|_| continuation.log_create_retained("revalidate=backend"))?;
     }
     let backend_effect = match start_create_effect(
         inline_transaction,
@@ -340,11 +356,17 @@ async fn spawn_backend<R: tauri::Runtime>(
         CreateEffectStart::Started(effect) => effect,
         CreateEffectStart::Retain => {
             release_resource_launch_permit(&input.resource_monitor, &mut input.resource_permit);
+            if let Some(c) = owned_replacement {
+                c.log_create_retained("branch=effect_refused");
+            }
             return Ok(CreateCompletion::Retained);
         }
     };
     #[cfg(test)]
     if !backend_spawn_fixture_ready(owned_replacement).await {
+        if let Some(c) = owned_replacement {
+            c.log_create_retained("branch=fixture_stop");
+        }
         return Ok(CreateCompletion::Retained);
     }
     let spawn_result = PtyManager::spawn(pty_mgr, input.session.backend_kind, spawn_spec).await;
