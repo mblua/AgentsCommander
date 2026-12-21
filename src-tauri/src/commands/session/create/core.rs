@@ -345,12 +345,17 @@ pub(crate) async fn reserve_launch<R: tauri::Runtime>(
     create_pending(ctx, input, state).await
 }
 
-pub(crate) async fn create_pending<R: tauri::Runtime>(
+async fn bind_pending_target<R: tauri::Runtime>(
     ctx: &CreateBodyContext<'_, R>,
-    mut input: CreateInput,
-    mut state: LaunchState,
-) -> Result<CreateCompletion, String> {
-    let (pty_mgr, shell, cwd) = (ctx.pty_mgr, ctx.shell, ctx.cwd);
+    input: &CreateInput,
+    state: &mut LaunchState,
+) -> Result<
+    Option<(
+        crate::session::manager::PendingCreateBinding,
+        crate::session::manager::CarrierMutationPermit,
+    )>,
+    String,
+> {
     let create_owner = ctx.create_owner;
     let resource_monitor = &state.resource_monitor;
     let resource_permit = &mut state.resource_permit;
@@ -361,7 +366,7 @@ pub(crate) async fn create_pending<R: tauri::Runtime>(
         if let Some(c) = ctx.owned_replacement {
             c.log_create_retained("branch=binding_lock");
         }
-        return Ok(CreateCompletion::Retained);
+        return Ok(None);
     };
     let carrier_u0 = pending_carrier(ctx, mgr, resource_monitor, resource_permit).await?;
     let carrier_u0 = match context::bind_and_check_target(
@@ -383,9 +388,25 @@ pub(crate) async fn create_pending<R: tauri::Runtime>(
             if let Some(c) = ctx.owned_replacement {
                 c.log_create_retained("branch=target_bind_none");
             }
-            return Ok(CreateCompletion::Retained);
+            return Ok(None);
         }
     };
+    Ok(Some((prepared_binding, carrier_u0)))
+}
+
+pub(crate) async fn create_pending<R: tauri::Runtime>(
+    ctx: &CreateBodyContext<'_, R>,
+    mut input: CreateInput,
+    mut state: LaunchState,
+) -> Result<CreateCompletion, String> {
+    let (pty_mgr, shell, cwd) = (ctx.pty_mgr, ctx.shell, ctx.cwd);
+    let Some((prepared_binding, carrier_u0)) = bind_pending_target(ctx, &input, &mut state).await?
+    else {
+        return Ok(CreateCompletion::Retained);
+    };
+    let resource_monitor = &state.resource_monitor;
+    let resource_permit = &mut state.resource_permit;
+    let mgr = &state.mgr;
     let spawn_mark = {
         let pty = pty_mgr
             .lock()

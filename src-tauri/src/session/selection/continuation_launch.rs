@@ -541,6 +541,34 @@ impl OwnedReplacementContinuation {
             && carrier.matches_owned_work_snapshot(current, launch.cwd_identity.canonical_path())
     }
 
+    fn previous_route_absent(
+        &self,
+        session_id: Uuid,
+        tracker: &crate::pty::manager::ResponseCloseState,
+        pty: &Mutex<PtyManager>,
+    ) -> bool {
+        #[cfg(test)]
+        let collision = self.collide("previous", pty);
+        let reason = match pty.try_lock() {
+            Ok(p)
+                if p.backend_kind(session_id).is_none()
+                    && tracker.generation(session_id).is_none() =>
+            {
+                None
+            }
+            Ok(_) => Some("validation=previous_route_or_generation_present"),
+            Err(std::sync::TryLockError::WouldBlock) => Some("validation=pty_previous_busy"),
+            Err(_) => Some("validation=pty_previous_poison"),
+        };
+        #[cfg(test)]
+        drop(collision);
+        if let Some(reason) = reason {
+            self.log_create_retained(reason);
+            return false;
+        }
+        true
+    }
+
     pub(crate) fn validate_create_region(
         &self,
         permit: &crate::session::manager::CarrierMutationPermit,
@@ -610,23 +638,7 @@ impl OwnedReplacementContinuation {
         else {
             return false;
         };
-        #[cfg(test)]
-        let collision = self.collide("previous", pty);
-        let reason = match pty.try_lock() {
-            Ok(p)
-                if p.backend_kind(actual.session_id).is_none()
-                    && tracker.generation(actual.session_id).is_none() =>
-            {
-                None
-            }
-            Ok(_) => Some("validation=previous_route_or_generation_present"),
-            Err(std::sync::TryLockError::WouldBlock) => Some("validation=pty_previous_busy"),
-            Err(_) => Some("validation=pty_previous_poison"),
-        };
-        #[cfg(test)]
-        drop(collision);
-        if let Some(reason) = reason {
-            self.log_create_retained(reason);
+        if !self.previous_route_absent(actual.session_id, tracker, pty) {
             return false;
         }
         let epoch = match crate::config::sessions_persistence::classify_create_carrier_scope(

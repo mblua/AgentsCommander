@@ -44,6 +44,28 @@ use tauri::Manager;
 
 use super::publication;
 
+fn pending_environment<R: tauri::Runtime>(
+    ctx: &CreateBodyContext<'_, R>,
+    pending: &mut PendingLaunch,
+    injected_claude_config_dir: Option<&str>,
+    session_env_warnings: &mut Vec<crate::pty::container_paths::ContainerEnvWarning>,
+) -> SpawnEnvironment {
+    prepare_environment(
+        ctx,
+        SpawnEnvironmentInput {
+            session: &pending.session,
+            agent_id: &pending.agent_id,
+            agent_label: &pending.agent_label,
+            is_root_agent: pending.is_root_agent,
+            injected_claude_config_dir,
+            container_path_context: pending.container_path_context.as_ref(),
+            resource_monitor: &pending.resource_monitor,
+            resource_permit: &mut pending.resource_permit,
+            session_env_warnings,
+        },
+    )
+}
+
 pub(crate) async fn spawn<'a: 'b, 'b, R: tauri::Runtime>(
     ctx: &'b CreateBodyContext<'a, R>,
     input: ContextReady,
@@ -98,19 +120,11 @@ pub(crate) async fn spawn<'a: 'b, 'b, R: tauri::Runtime>(
         Err(message) => return fail_launch(ctx, pending, message).await,
     };
 
-    let environment = prepare_environment(
+    let environment = pending_environment(
         ctx,
-        SpawnEnvironmentInput {
-            session: &pending.session,
-            agent_id: &pending.agent_id,
-            agent_label: &pending.agent_label,
-            is_root_agent: pending.is_root_agent,
-            injected_claude_config_dir: injected_claude_config_dir.as_deref(),
-            container_path_context: pending.container_path_context.as_ref(),
-            resource_monitor: &pending.resource_monitor,
-            resource_permit: &mut pending.resource_permit,
-            session_env_warnings: &mut session_env_warnings,
-        },
+        &mut pending,
+        injected_claude_config_dir.as_deref(),
+        &mut session_env_warnings,
     );
     // Seed the config folder before the PTY starts so the agent sees the
     // templated config. Best-effort: never aborts the spawn. This is the single
