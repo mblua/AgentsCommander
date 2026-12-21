@@ -8,20 +8,6 @@
   },
   "moduleCycles": [
     {
-      "id": "78bdf2097d24790c",
-      "members": [
-        "agentscommander_lib::config::coding_agents_catalog",
-        "agentscommander_lib::config::coding_agents_catalog::definition",
-        "agentscommander_lib::config::coding_agents_catalog::initialization",
-        "agentscommander_lib::config::coding_agents_catalog::layer_local",
-        "agentscommander_lib::config::coding_agents_catalog::layer_managed",
-        "agentscommander_lib::config::coding_agents_catalog::migration",
-        "agentscommander_lib::config::coding_agents_catalog::report",
-        "agentscommander_lib::config::coding_agents_catalog::seed_master",
-        "agentscommander_lib::config::coding_agents_catalog::snapshot"
-      ]
-    },
-    {
       "id": "774c60e319769002",
       "members": [
         "agentscommander_lib::config::settings",

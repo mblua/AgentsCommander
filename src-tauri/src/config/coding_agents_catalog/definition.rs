@@ -6,23 +6,124 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::settings::{
-    parse_catalog_schema2, validate_definition, AppSettings, CodingAgentCatalogSchema2,
-    CodingAgentDefinition, IdentityCatalogError, InstallCommands,
-};
+use crate::config::agent_command::is_safe_instructions_filename;
 
-#[cfg(test)]
-use super::load_catalog_report;
 #[cfg(test)]
 use crate::config::settings::{
     validate_identity_snapshot, IdentitySnapshotEntry, IdentityValidationError,
 };
 
-use super::{
-    catalog_dir, load_catalog_report_for_settings_with_config_dir, parse_strict_json,
-    CatalogUnavailable, BUILTIN_TESTED_LEVEL, CATALOG_MANIFEST_FILENAME, CATALOG_SCHEMA_VERSION,
-    EMBEDDED_DEFAULT_CATALOG_JSON,
+use crate::config::catalog_format::{
+    parse_strict_json, validate_catalog_key, BUILTIN_AGENT_SUPPORT,
 };
+use crate::config::coding_agents_catalog::publication::catalog_dir;
+use crate::config::instance_artifacts::CODING_AGENTS_BASE_FILENAME as CATALOG_MANIFEST_FILENAME;
+use crate::config::settings::{
+    parse_catalog_schema2, validate_agent_command_text, validate_config_seed_dest,
+    validate_definition, validate_env_rows, validate_idle_burst_config, validate_install_commands,
+    AppSettings, CodingAgentCatalogSchema2, CodingAgentDefinition, IdentityCatalogError,
+    InstallCommands,
+};
+
+/// Current manifest schema version.
+pub(crate) const CATALOG_SCHEMA_VERSION: u32 = 1;
+
+/// The embedded default catalog, authored byte-equal to the
+/// frontend presets. This is the single source of truth AC ships; it is written
+/// to disk once (seed) and, is NEVER a runtime command donor:
+/// every read resolves the persisted file through the report resolver and
+/// cannot fall back to these bytes.
+pub(crate) const EMBEDDED_DEFAULT_CATALOG_JSON: &str =
+    include_str!("../../../resources/coding-agents/agents.default.json");
+
+/// How thoroughly `AgentsCommander` has tested each SUPPORTED built-in.
+/// CODE ONLY: never read from, and never patchable through, any catalog file.
+/// One row per ENABLED row of `BUILTIN_AGENT_SUPPORT`, in the same order (a test
+/// pins both). A key absent here (every user-authored key) has NO level.
+pub(crate) const BUILTIN_TESTED_LEVEL: &[(&str, TestedLevel)] = &[
+    ("claude", TestedLevel::High),
+    ("codex", TestedLevel::High),
+    ("hermes", TestedLevel::Low),
+    ("cursor", TestedLevel::Low),
+    ("pi", TestedLevel::High),
+    ("opencode", TestedLevel::Low),
+    ("antigravity", TestedLevel::Medium),
+    ("grok", TestedLevel::Low),
+];
+
+/// The table in force: the shipped const, or the test override on this thread.
+pub(crate) fn active_builtin_agent_support() -> &'static [(&'static str, bool)] {
+    #[cfg(test)]
+    if let Some(table) = BUILTIN_AGENT_SUPPORT_OVERRIDE.with(std::cell::Cell::get) {
+        return table;
+    }
+    BUILTIN_AGENT_SUPPORT
+}
+
+#[cfg(test)]
+thread_local! {
+    static BUILTIN_AGENT_SUPPORT_OVERRIDE:
+        std::cell::Cell<Option<&'static [(&'static str, bool)]>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Test-only: run `f` with `table` in force instead of
+/// `BUILTIN_AGENT_SUPPORT` on the CURRENT THREAD; the previous value is
+/// restored when `f` returns or panics. Sync closures only: never use it from
+/// a multi-thread `#[tokio::test]`.
+#[cfg(test)]
+pub(crate) fn with_builtin_agent_support_for_test<R>(
+    table: &'static [(&'static str, bool)],
+    f: impl FnOnce() -> R,
+) -> R {
+    struct Restore(Option<&'static [(&'static str, bool)]>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BUILTIN_AGENT_SUPPORT_OVERRIDE.with(|cell| cell.set(self.0));
+        }
+    }
+    let _restore = Restore(BUILTIN_AGENT_SUPPORT_OVERRIDE.with(|cell| cell.replace(Some(table))));
+    f()
+}
+
+/// A sanitized reason for a definition the existing validator rejects. The
+/// validator's own message can embed the command text, which must never appear
+/// in a diagnostic; this classifier only names the failing field category.
+pub(crate) fn definition_problem_reason(def: &CodingAgentDefinition) -> String {
+    if validate_catalog_key(&def.key).is_err() {
+        return "its key is invalid (keys must be non-empty and match ^[a-z0-9-]+$)".to_string();
+    }
+    let context = format!("Coding agent '{}'", def.key);
+    if validate_agent_command_text(&context, &def.command).is_err() {
+        return "its command is rejected by the current coding-agent command rules".to_string();
+    }
+    if validate_env_rows(&def.envs, &context).is_err() {
+        return "its environment rows are invalid (duplicate or unsafe keys)".to_string();
+    }
+    if let Some(name) = def.instructions_filename.as_deref() {
+        if !is_safe_instructions_filename(name) {
+            return "its instructions filename is not a safe file name".to_string();
+        }
+    }
+    if let Some(cfg) = def.config_seed.as_ref() {
+        if !cfg.dest.trim().is_empty() && validate_config_seed_dest(&cfg.dest).is_err() {
+            return "its config-seed destination is not a valid folder name".to_string();
+        }
+    }
+    if let Some(burst) = def.idle_burst.as_ref() {
+        if validate_idle_burst_config(burst, "Coding agent").is_err() {
+            return "its idleBurst values are invalid (numbers must be finite and >= 0)"
+                .to_string();
+        }
+    }
+    if let Some(install) = def.install_commands.as_ref() {
+        if validate_install_commands(install, "Coding agent").is_err() {
+            return "its installCommands values are invalid (blank or control characters)"
+                .to_string();
+        }
+    }
+    "it failed the current catalog definition validation rules".to_string()
+}
 
 /// Wire strings are `"high" | "medium" | "low"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,21 +336,6 @@ pub(crate) fn is_supported_builtin(key: &str, table: &[(&str, bool)]) -> bool {
     !table.iter().any(|(k, on)| *k == key && !*on)
 }
 
-/// The array-returning read adapter over the persisted-only report.
-/// `Ok` carries the validated persisted definitions exactly as the report
-/// selected them (a valid empty list is honored verbatim: the user removed all
-/// built-ins); `Err` carries the report's unavailability diagnostic (code +
-/// path + reason). The embedded default is NEVER substituted on this path and
-/// nothing is written, seeded or created. Every report warning is logged so
-/// array consumers get the same diagnostics the report IPC carries
-/// structurally. `ac_dir` is the project's `.ac` directory (or, in
-/// no-project mode, the legacy config dir, which yields
-/// `<config_dir>/coding-agents/agents.json` through the same relative layout).
-#[cfg(test)]
-pub fn load_catalog(ac_dir: &Path) -> Result<Vec<CodingAgentDefinition>, CatalogUnavailable> {
-    load_catalog_report(ac_dir).into_result()
-}
-
 /// Every non-empty trimmed `project_paths` entry (order preserved); when the
 /// list is empty, the legacy `project_path` alone (non-empty). Archived projects
 /// are never seeded.
@@ -273,32 +359,4 @@ pub(crate) fn registered_project_roots(settings: &AppSettings) -> Vec<PathBuf> {
         }
     }
     roots
-}
-
-/// The catalog read root for the UI/CLI read commands. With a primary project
-/// root the primary project's `.ac/coding-agents` catalog is served and the
-/// legacy location is NEVER consulted (a user who deletes the primary file gets
-/// `baseUnavailable`, never the legacy copy or the embedded default). With NO
-/// registered project the LEGACY `<config_dir>/coding-agents` catalog is served
-/// when one exists (read-only, never written; pre-migration installs with zero
-/// projects keep today's read behavior); an absent instance catalog is
-/// `baseUnavailable`, never the embedded default.
-///
-/// Result adapter over `load_catalog_report_for_settings`: one
-/// settings snapshot selects the root and the untouched report drives both the
-/// selection and the diagnostics. P5 extends the resolver behind this
-/// same adapter.
-pub fn load_catalog_for_settings(
-    settings: &AppSettings,
-) -> Result<Vec<CodingAgentDefinition>, CatalogUnavailable> {
-    load_catalog_for_settings_with_config_dir(settings, crate::config::config_dir())
-}
-
-/// Testable twin of [`load_catalog_for_settings`] with the resolved config dir
-/// injected, mirroring `load_catalog_report_for_settings_with_config_dir`.
-pub(crate) fn load_catalog_for_settings_with_config_dir(
-    settings: &AppSettings,
-    config_dir: Option<PathBuf>,
-) -> Result<Vec<CodingAgentDefinition>, CatalogUnavailable> {
-    load_catalog_report_for_settings_with_config_dir(settings, config_dir).into_result()
 }

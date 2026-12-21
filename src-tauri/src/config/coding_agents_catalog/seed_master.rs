@@ -10,14 +10,39 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::config::seed_manifest::ManifestActivationToken;
 use crate::config::settings::command_executable_basename;
 use crate::filesystem::{catalog, config_seed};
 
-use super::{
-    active_builtin_agent_support, catalog_dir, ensure_seeded_for_project_with_token,
-    is_supported_builtin, CatalogReseedState,
+use crate::config::coding_agents_catalog::definition::{
+    active_builtin_agent_support, is_supported_builtin,
 };
+use crate::config::coding_agents_catalog::publication::catalog_dir;
+
+/// Serialize all re-seeds (rare, user-initiated) so two never race on a master
+/// mid-swap. Stricter than strictly per-dest, which is safe (never a partial or
+/// racy state).
+pub struct CatalogReseedState {
+    lock: std::sync::Mutex<()>,
+}
+
+impl CatalogReseedState {
+    pub(crate) fn new() -> Self {
+        Self {
+            lock: std::sync::Mutex::new(()),
+        }
+    }
+
+    pub(crate) fn with_reseed<T>(
+        &self,
+        operation: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| "re-seed lock poisoned".to_string())?;
+        operation()
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Dest-keyed config-folder masters + the re-seed button.
@@ -274,25 +299,6 @@ pub fn ensure_seeded_masters(ac_dir: &Path, legacy_catalog_dir: Option<&Path>) {
 pub(crate) fn all_masters_present(ac_dir: &Path) -> bool {
     supported_embedded_masters()
         .all(|m| config_seed::inspect_seed_destination(master_dir_for_dest(ac_dir, m.dest)).is_ok())
-}
-
-/// Seed the catalog + masters for one registered project root, then record the
-/// catalog publication in that project's seed manifest.
-///
-/// Preconditions (enforced before ANY filesystem effect, in both entry points):
-/// a non-absolute root (a hand-edited relative settings entry must never seed
-/// relative to the process CWD) or a missing root (a deleted/stale registered
-/// root must never be resurrected by the seed's `create_dir_all`) is logged and
-/// skipped. The CATALOG has no existence shortcut: every startup/registration
-/// takes the catalog lock (and, in production, the soft project gate) to
-/// validate ownership/revision and to recover, refresh or migrate. Only the
-/// MASTER staging keeps its existence optimization.
-pub(crate) fn ensure_seeded_for_project(project_root: &Path) {
-    #[cfg(not(test))]
-    let activation = Some(ManifestActivationToken::production());
-    #[cfg(test)]
-    let activation: Option<ManifestActivationToken> = None;
-    ensure_seeded_for_project_with_token(project_root, activation.as_ref());
 }
 
 pub(crate) fn tree_byte_count(dir: &Path) -> u64 {

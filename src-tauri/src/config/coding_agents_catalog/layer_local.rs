@@ -9,16 +9,62 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::config::settings::{CodingAgentEnv, CodingAgentEnvSource, ConfigSeedConfig};
-
-use super::{
-    active_builtin_agent_support, catalog_diagnostic, definition_problem_reason,
-    expect_json_object, expect_json_string, is_supported_builtin, parse_catalog_schema2,
-    parse_strict_json, reject_unknown_json_fields, validate_catalog_key, validate_definition,
-    validate_install_commands, validate_update_command_string, CatalogDiagnostic,
-    CodingAgentDefinition, IdleBurstConfig, InstallCommands, LayerDescription, LocalFieldPatch,
-    CATALOG_SCHEMA_VERSION, REPORT_CODE_INVALID_DEFINITION,
+use crate::config::catalog_format::{
+    parse_strict_json, validate_catalog_key, validate_update_command_string,
 };
+use crate::config::coding_agents_catalog::definition::{
+    active_builtin_agent_support, definition_problem_reason, is_supported_builtin,
+    CATALOG_SCHEMA_VERSION,
+};
+use crate::config::coding_agents_catalog::layer_managed::{
+    catalog_diagnostic, expect_json_object, expect_json_string, reject_unknown_json_fields,
+    CatalogDiagnostic, LayerDescription, REPORT_CODE_INVALID_DEFINITION,
+};
+use crate::config::settings::{
+    parse_catalog_schema2, validate_definition, validate_install_commands, CodingAgentDefinition,
+    CodingAgentEnv, CodingAgentEnvSource, ConfigSeedConfig, IdleBurstConfig, InstallCommands,
+};
+
+// ---------------------------------------------------------------------------
+// The strict local layer schema and its composition.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LocalFieldPatch {
+    pub(crate) label: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) color: Option<String>,
+    pub(crate) command: Option<String>,
+    /// `None` = absent; `Some(None)` = explicit `null`.
+    #[expect(
+        clippy::option_option,
+        reason = "Absent inherits/omits; null clears; value replaces; keep patch/wire historic JSON"
+    )]
+    pub(crate) instructions_filename: Option<Option<String>>,
+    pub(crate) envs: Option<Vec<CodingAgentEnv>>,
+    pub(crate) isolated_home: Option<bool>,
+    /// `None` = absent; `Some(None)` = explicit `null`; `Some(Some(_))` = object.
+    #[expect(
+        clippy::option_option,
+        reason = "Absent inherits/omits; null clears; value replaces; keep patch/wire historic JSON"
+    )]
+    pub(crate) config_seed: Option<Option<ConfigSeedPatch>>,
+    pub(crate) removable: Option<bool>,
+    pub(crate) update_commands: Option<Vec<String>>,
+    pub(crate) auto_update: Option<bool>,
+    /// `None` = absent; `Some(None)` = explicit `null`; `Some(Some(_))` = object.
+    #[expect(
+        clippy::option_option,
+        reason = "Absent inherits/omits; null clears; value replaces; keep patch/wire historic JSON"
+    )]
+    pub(crate) idle_burst: Option<Option<IdleBurstConfig>>,
+    /// `None` = absent; `Some(None)` = explicit `null`; `Some(Some(_))` = object.
+    #[expect(
+        clippy::option_option,
+        reason = "Absent inherits/omits; null clears; value replaces; keep patch/wire historic JSON"
+    )]
+    pub(crate) install_commands: Option<Option<InstallCommandsPatch>>,
+}
 
 /// A local `installCommands` patch. For the three per-OS keys,
 /// `None` = absent (inherit), `Some(None)` = explicit `null` (clear).
