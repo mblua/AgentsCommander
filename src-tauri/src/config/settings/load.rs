@@ -44,8 +44,12 @@ use std::sync::Arc;
 
 mod backup;
 mod capture;
-mod cli;
 mod validate;
+pub use self::capture::{load_settings_for_cli, load_settings_for_cli_strict};
+#[cfg(test)]
+pub(crate) use self::capture::{
+    load_settings_for_cli_from_path, load_settings_for_cli_strict_from_path,
+};
 #[cfg(test)]
 pub(crate) use self::capture::{parse_settings_json, parse_settings_json_with_projection};
 pub(crate) use self::validate::parse_api_server_socket_addr;
@@ -60,9 +64,6 @@ pub(crate) use backup::{
 #[cfg(test)]
 pub(crate) use backup::{settings_backup_path, SETTINGS_BACKUP_KEEP};
 pub(crate) use capture::{capture_project_settings, capture_project_settings_with_startup};
-pub use cli::{load_settings_for_cli, load_settings_for_cli_strict};
-#[cfg(test)]
-pub(crate) use cli::{load_settings_for_cli_from_path, load_settings_for_cli_strict_from_path};
 
 pub fn validate_and_repair_settings(settings: &mut AppSettings) -> Result<(), String> {
     settings.normalize_context_history_sessions();
