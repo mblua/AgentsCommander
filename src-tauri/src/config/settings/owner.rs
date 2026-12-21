@@ -2,8 +2,8 @@
 //! Owns availability, epoch, read permits, managed operations and the lifecycle lease.
 //! `with_operation_blocking` runs a locked builder and adopts the effective on-disk result.
 //! `StagedCompatibility` owners keep plain lock forwarding for consumers not yet migrated.
-//! Source capture lives in `owner/capture.rs`, the lease in `owner/lease.rs`, and the actual
-//! file writers in `save.rs`.
+//! Source capture lives in `owner/capture.rs`, lease path preparation in `owner/lease.rs`, and file
+//! writers in `save.rs`.
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
@@ -11,7 +11,9 @@ use super::{
     empty_project_transaction, io_error_kind_as_str, json_error_category_as_str, AppSettings,
     ProjectPathsWriteTransaction, SettingsSaveCause, SettingsSaveError, SourceReadContext,
 };
-use std::path::Path;
+use crate::config::instance_artifacts::SETTINGS_OWNER_LOCK_FILE_NAME;
+use crate::config::settings::{SettingsFileLock, SettingsSaveReason};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -19,15 +21,65 @@ use tokio::sync::RwLock;
 mod capture;
 mod lease;
 
+#[cfg(all(test, windows))]
+pub(crate) use self::lease::SettingsOwnerLeaseVerifyFaultGuard;
 #[cfg(test)]
 pub(crate) use capture::OWNER_CAPTURE_PANIC;
 pub(crate) use capture::{
     capture_source_file, capture_sources_locked, compose_captured_sources, recover_composition,
     CapturedSource, SETTINGS_CAPTURE_LIMIT,
 };
-pub(crate) use lease::SettingsOwnerLease;
-#[cfg(all(test, windows))]
-pub(crate) use lease::{SettingsOwnerLeaseVerifyFaultGuard, SETTINGS_OWNER_LEASE_VERIFY_FAULT};
+
+/// The lifecycle lease: an exclusive lock on the stable owner sidecar inside a
+/// retained physical directory. Dropping it unlocks; the sidecar is never
+/// unlinked.
+pub(crate) struct SettingsOwnerLease {
+    pub(crate) _lock: SettingsFileLock,
+    pub(crate) retained: crate::path_identity::RetainedDirectory,
+    pub(crate) settings_path: PathBuf,
+}
+
+impl SettingsOwnerLease {
+    pub(crate) fn acquire(
+        settings_path: &Path,
+        wait: std::time::Duration,
+    ) -> Result<Self, SettingsOwnerError> {
+        let identity = |reason: &str| SettingsOwnerError::Lifecycle(reason.to_string());
+        let (retained, physical) = self::lease::prepare_path(settings_path).map_err(identity)?;
+        let lock = SettingsFileLock::acquire_named(
+            &physical,
+            SETTINGS_OWNER_LOCK_FILE_NAME,
+            wait,
+            "settings_owner_lifecycle",
+        )
+        .map_err(|error| match error.cause {
+            SettingsSaveCause::Semantic(SettingsSaveReason::LockTimedOut) => {
+                SettingsOwnerError::LifecycleTimedOut
+            }
+            _ => SettingsOwnerError::Lifecycle(owner_save_error_text(&error)),
+        })?;
+        retained
+            .verify_current()
+            .map_err(|_| identity("lock_identity_rejected"))?;
+        Ok(Self {
+            _lock: lock,
+            retained,
+            settings_path: physical,
+        })
+    }
+
+    pub(crate) fn verify(&self) -> Result<(), SettingsOwnerError> {
+        #[cfg(all(test, windows))]
+        if self::lease::take_verify_fault(&self.settings_path) {
+            return Err(SettingsOwnerError::Lifecycle(
+                "lock_identity_rejected".to_string(),
+            ));
+        }
+        self.retained
+            .verify_current()
+            .map_err(|_| SettingsOwnerError::Lifecycle("lock_identity_rejected".to_string()))
+    }
+}
 
 // ---------------------------------------------------------------------------
 // (E2992 P41) - the settings owner
