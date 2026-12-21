@@ -6,6 +6,7 @@
 //! It only records and gates; it grants no product authority and changes no finalizer
 //! accounting. The real replacement state lives in `replacement`.
 
+mod retained_create;
 use std::sync::atomic::Ordering;
 
 use std::sync::{Arc, Mutex, Weak};
@@ -131,6 +132,8 @@ impl ReplacementFixtureOwnerWeak {
 #[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct ReplacementFixtureOwnerObservation {
+    pub(crate) preparing_released: bool,
+    pub(crate) reservations: (bool, bool),
     pub(crate) source_stop: Option<OwnedSourceStop>,
     pub(crate) source_unwound: bool,
     pub(crate) source_stopped: bool,
@@ -164,6 +167,7 @@ pub(crate) struct ReplacementFixtureReceipt {
 #[cfg(test)]
 #[derive(Debug, Default)]
 pub(crate) struct ReplacementFixtureControl {
+    probe: Mutex<retained_create::Probe>,
     pub(crate) native_await_panic: Mutex<Option<NativeAwaitPanicOnce>>,
     pub(crate) context_notification: Mutex<FixtureContextNotification>,
     pub(crate) restoration_failed: std::sync::atomic::AtomicBool,
@@ -358,6 +362,11 @@ impl ReplacementFixtureControl {
         let state = owner.state.lock().ok()?;
         let progress = state.replacement.as_ref()?;
         Some(ReplacementFixtureOwnerObservation {
+            preparing_released: progress.preparing_released,
+            reservations: (
+                progress.create_reservation.is_some(),
+                progress.work_reservation.is_some(),
+            ),
             source_stop: progress.source_stop,
             source_unwound: progress.source_executor == SourceExecutorObservation::Stopped,
             source_stopped: matches!(
@@ -533,6 +542,7 @@ impl ReplacementFixtureControl {
             ReplacementFixtureAction::Pause { cut: selected, .. } |
             ReplacementFixtureAction::PanicOnce { cut: selected } if *selected == cut)
         });
+        self.capture_at(cut, owned);
         self.record(owned, cut);
         match action {
             Some(ReplacementFixtureAction::Pause { resume, .. }) => resume.await.is_ok(),

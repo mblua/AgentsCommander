@@ -279,6 +279,19 @@ impl MailboxPoller {
         };
 
         if let crate::session::create_contracts::OwnedReplacementCreateStep::Retained = created? {
+            let base = format!("{ERR_WAKE_RETAINED}: stage=create_retained");
+            match continuation
+                .rollback_retained_wake(&manager, pty, &base)
+                .await
+            {
+                Ok(()) => {
+                    #[cfg(test)]
+                    continuation.fixture_milestone("peer");
+                    return Err(format!("{base} rollback=done"));
+                }
+                Err(reason) => continuation
+                    .log_create_retained(&format!("rollback=refused stage=peer reason={reason}")),
+            }
             return retained("create_retained", None);
         }
         let Some((info, id, effect)) =

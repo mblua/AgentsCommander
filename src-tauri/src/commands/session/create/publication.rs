@@ -252,12 +252,16 @@ pub(crate) async fn finish_create_core_result<R: tauri::Runtime>(
                 .await;
             let manager = session_mgr.read().await.clone();
             continuation
-                .rollback_failed_create(&manager, pty_mgr, error)
+                .rollback_create_error(&manager, pty_mgr, error)
                 .await;
         }
     }
     if let Some(continuation) = owned_replacement {
         if let Some(stop) = continuation.source_stop() {
+            #[cfg(test)]
+            if incoming == "Err" {
+                continuation.fixture_milestone("coercion");
+            }
             continuation.log_create_retained(&format!(
                 "final=source_stop stop={stop:?} incoming={incoming}"
             ));

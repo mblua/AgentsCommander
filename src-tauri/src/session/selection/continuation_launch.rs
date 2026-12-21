@@ -236,18 +236,44 @@ impl OwnedReplacementContinuation {
     }
 
     pub(super) fn reservation_release_is_observed(&self, pty: &Arc<Mutex<PtyManager>>) -> bool {
+        self.observe_release(pty) == Ok(true)
+    }
+
+    pub(super) fn observe_release(&self, pty: &Mutex<PtyManager>) -> Result<bool, &'static str> {
         let tracker = self
             .owner
             .state
             .lock()
-            .ok()
-            .and_then(|state| state.replacement.as_ref()?.tracker.clone());
-        let Some(tracker) = tracker else {
-            return false;
-        };
-        pty.try_lock().is_ok_and(|pty| {
-            pty.response_close_state().same_state(&tracker) && tracker.publishers_bound()
+            .map_err(|_| "owner-lock")?
+            .replacement
+            .as_ref()
+            .and_then(|p| p.tracker.clone())
+            .ok_or("tracker")?;
+        self.probe_pty(pty, "reservation", |_, p| {
+            p.response_close_state().same_state(&tracker) && tracker.publishers_bound()
         })
+    }
+
+    pub(super) fn probe_pty<T>(
+        &self,
+        pty: &Mutex<PtyManager>,
+        stage: &'static str,
+        probe: impl FnOnce(&Self, &PtyManager) -> T,
+    ) -> Result<T, &'static str> {
+        use std::sync::TryLockError;
+        #[cfg(test)]
+        self.fixture_probe(stage, false);
+        let result = match pty.try_lock() {
+            Ok(p) => Ok(probe(self, &p)),
+            Err(TryLockError::WouldBlock) => Err("busy"),
+            Err(TryLockError::Poisoned(_)) => Err("poison"),
+        };
+        #[cfg(test)]
+        if matches!(result, Err("busy")) {
+            self.fixture_probe(stage, true);
+        }
+        let _ = stage;
+        result
     }
 
     pub(crate) async fn validate_pre_effect_region(
