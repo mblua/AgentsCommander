@@ -177,6 +177,7 @@ pub(crate) struct ReplacementFixtureControl {
     pub(crate) source_panic: Mutex<Option<oneshot::Receiver<()>>>,
     pub(crate) live_receiver_drop: Mutex<Option<oneshot::Receiver<()>>>,
     pub(crate) actions: Mutex<Vec<ReplacementFixtureAction>>,
+    pub(crate) collision_visits: Mutex<Option<Vec<&'static str>>>,
     pub(crate) collision: Mutex<Option<&'static str>>,
     pub(crate) armed: std::sync::atomic::AtomicBool,
     pub(crate) consumed: std::sync::atomic::AtomicBool,
@@ -567,6 +568,12 @@ impl ReplacementFixtureControl {
         ))
     }
 
+    fn visit_collision(&self, site: &'static str) {
+        if let Some(visits) = self.collision_visits.lock().unwrap().as_mut() {
+            visits.push(site);
+        }
+    }
+
     pub(super) fn record(&self, owned: &OwnedReplacementContinuation, cut: ReplacementFixtureCut) {
         self.record_outcome(owned, cut, None);
     }
@@ -578,6 +585,9 @@ impl ReplacementFixtureControl {
         outcome: Option<ReplacementFixtureOutcome>,
     ) {
         self.validate_identity(owned);
+        if cut == ReplacementFixtureCut::BeforeBackendSpawn {
+            self.visit_collision("spawn");
+        }
         let receipt = ReplacementFixtureReceipt {
             operation: owned.owner.operation,
             binding: owned.binding(),
@@ -827,6 +837,7 @@ pub(super) fn reject_altered_retention(
 impl OwnedReplacementContinuation {
     pub(crate) fn arm_collision(&self) {
         if let Some(c) = &self.fixture {
+            c.visit_collision("arm");
             c.armed
                 .store(c.collision.lock().unwrap().is_some(), Ordering::Release);
         }
@@ -834,10 +845,11 @@ impl OwnedReplacementContinuation {
 
     pub(super) fn collide<'a>(
         &self,
-        site: &str,
+        site: &'static str,
         pty: &'a Mutex<PtyManager>,
     ) -> Option<std::sync::MutexGuard<'a, PtyManager>> {
         let c = self.fixture.as_ref()?;
+        c.visit_collision(site);
         if *c.collision.lock().unwrap() != Some(site) || !c.armed.swap(false, Ordering::AcqRel) {
             return None;
         }

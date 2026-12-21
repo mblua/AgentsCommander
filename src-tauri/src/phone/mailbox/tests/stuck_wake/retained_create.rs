@@ -16,6 +16,7 @@ async fn issue_6094_unarmed() {
     }
 
     let child = child_fixture(None).await;
+    *child.control.collision_visits.lock().unwrap() = Some(Vec::new());
     let app = child.fixture.app.handle();
     set_mock_pty_write_failure(app, true);
     let msg = wake_message_to_target();
@@ -25,9 +26,23 @@ async fn issue_6094_unarmed() {
         .unwrap_err();
     let control = &child.control;
     let receipts = control.receipts.lock().unwrap().clone();
-    let inserted = receipts.iter().find(|r| r.cut == Cut::Inserted).unwrap();
+    let mut ordered = receipts.iter();
+    let inserted = ordered.find(|r| r.cut == Cut::Inserted).unwrap();
     assert!(inserted.binding.is_some());
-    assert!(receipts.iter().any(|r| r.cut == Cut::BeforeBackendSpawn));
+    for cut in [Cut::BeforeMetadata, Cut::BeforeBackendSpawn] {
+        let receipt = ordered.find(|r| r.cut == cut).expect("missing ordered cut");
+        assert_eq!(receipt.operation, inserted.operation);
+        assert_eq!(receipt.binding, inserted.binding);
+    }
+    let visits = control.collision_visits.lock().unwrap().take().unwrap();
+    let arm = visits
+        .iter()
+        .position(|&v| v == "arm")
+        .expect("missing arm");
+    assert_eq!(
+        visits.get(arm..arm + 4),
+        Some(&["arm", "snapshot", "previous", "spawn"][..])
+    );
     assert!(control.mock_backend.load(Ordering::Acquire));
     assert!(error.contains("stage=inject_failed"), "{error}");
     assert!(!control.consumed.load(Ordering::Acquire));
