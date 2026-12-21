@@ -1,6 +1,6 @@
 import { Component, onCleanup } from "solid-js";
 import { QuestionBoardAPI } from "../../shared/question-board";
-import { useQuestionBoardCounts } from "./QuestionBoardCounts";
+import { useQuestionBoardCounts } from "../../shared/question-board-counts";
 
 const OPEN_ERROR = "Enable the web server in Settings to open the question board.";
 
@@ -25,7 +25,7 @@ const QuestionBoardButton: Component<{ onError: (message: string) => void }> = (
   return (
     <button
       type="button"
-      class="toolbar-gear-btn question-board-button"
+      class="question-board-button"
       data-ac-testid="sidebar.questionBoard"
       title="Open the question board"
       aria-label="Open the question board"

@@ -22,7 +22,6 @@ import { homeStore } from "../../main/stores/home";
 import { centralViewStore } from "../../main/stores/centralView";
 import ThemeButton from "./ThemeButton";
 import SettingsModal from "./SettingsModal";
-import QuestionBoardButton from "./QuestionBoardButton";
 import "../styles/context-history.css";
 
 const VIEWS_LABEL = "Context history and Resource Monitor";
@@ -423,7 +422,6 @@ const ActionBar: Component = () => {
           >
             &#x1F3E0;
           </button>
-          <QuestionBoardButton onError={(msg) => showToast(msg, "error")} />
           {/* Native window over the pane; desktop app only. */}
           <Show when={!isBrowser}>
           {/* Opt-in via webBrowserEnabled in settings.json; off by default. */}
