@@ -1,5 +1,5 @@
 import { createMemo, Show } from "solid-js";
-import { useQuestionBoardCounts } from "./QuestionBoardCounts";
+import { useQuestionBoardCounts } from "../../shared/question-board-counts";
 
 export function idleTitle(autoClose: boolean) {
   return (

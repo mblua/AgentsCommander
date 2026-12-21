@@ -1,5 +1,5 @@
 import { createSignal, onCleanup, onMount } from "solid-js";
-import { QuestionBoardAPI, type QuestionBoardStatus } from "../../shared/question-board";
+import { QuestionBoardAPI, type QuestionBoardStatus } from "./question-board";
 
 type Room = QuestionBoardStatus["rooms"][number];
 type Counts = {

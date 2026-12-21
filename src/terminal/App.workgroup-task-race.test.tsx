@@ -181,6 +181,7 @@ function setupTransport(fake: FakeTransport, listSessions: () => unknown): void 
   fake.resolve("get_settings", baseSettings());
   fake.resolve("get_active_session", liveSelection(SESSION_A));
   fake.onInvoke("list_sessions", listSessions);
+  fake.resolve("question_board_status", { openCount: 0, rooms: [] });
   fake.resolve("pty_write", undefined);
   fake.resolve("pty_resize", undefined);
   fake.resolve("set_last_prompt", undefined);

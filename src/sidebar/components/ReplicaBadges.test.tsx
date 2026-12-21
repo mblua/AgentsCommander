@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSignal, Show } from "solid-js";
 import { render } from "solid-js/web";
 import type { QuestionBoardChanged, QuestionBoardStatus } from "../../shared/question-board";
-import QuestionBoardButton from "./QuestionBoardButton";
+import QuestionBoardButton from "../../terminal/components/QuestionBoardButton";
 import { idleTitle, RoomQuestions } from "./ReplicaBadges";
 
 const api = vi.hoisted(() => ({
