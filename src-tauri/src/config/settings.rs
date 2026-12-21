@@ -977,11 +977,11 @@ fn default_profile_slots() -> BTreeMap<String, ProfileSlotConfig> {
 }
 
 fn repair_loaded_response_close_settings(settings: &mut AppSettings, source: &str) {
-    self::field::repair_response_close(&mut settings.response_close_idle_seconds, source)
+    self::field::repair_response_close(&mut settings.response_close_idle_seconds, source);
 }
 
 fn repair_loaded_room_idle_confirmation_settings(settings: &mut AppSettings, source: &str) {
-    self::field::repair_room_idle(&mut settings.room_idle_confirmation_seconds, source)
+    self::field::repair_room_idle(&mut settings.room_idle_confirmation_seconds, source);
 }
 
 impl From<&AppSettings> for ResourceLimits {
