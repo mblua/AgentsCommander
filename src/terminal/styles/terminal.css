@@ -208,18 +208,16 @@ html.light-theme .titlebar-version {
 }
 
 .last-prompt-row {
-  position: relative;
   display: flex;
 }
 
-/* Keep the board error below its row, clear of persistent bottom-center toasts. */
+/* Keep the fixed alert below the titlebar even when the prompt extends past the viewport. */
 .last-prompt-row > .toast-error {
-  position: absolute;
-  top: 100%;
+  top: 40px;
   bottom: auto;
-  margin-top: var(--spacing-sm);
   width: max-content;
   max-width: calc(100% - 2 * var(--spacing-sm));
+  z-index: 2001; /* Above the persistent toast host if the window is very short. */
 }
 
 .last-prompt-panel {
