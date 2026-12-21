@@ -29,6 +29,8 @@ use self::context_history::{
     effective_color_sessions,
 };
 pub use self::context_history::{ContextHistoryRetentionDays, ContextHistorySessionWindows};
+#[cfg(all(test, windows))]
+use self::owner::SettingsOwnerLeaseVerifyFaultGuard;
 #[cfg(test)]
 use super::{command_text::command_token_basename, projects};
 #[cfg(test)]
@@ -197,8 +199,6 @@ pub use owner::{
     SettingsOwnerIdentity, SettingsPublisher, SettingsReadGuard, SettingsReadPermit,
     SettingsRetention, SettingsState,
 };
-#[cfg(all(test, windows))]
-use owner::{SettingsOwnerLeaseVerifyFaultGuard, SETTINGS_OWNER_LEASE_VERIFY_FAULT};
 #[cfg(test)]
 use project_path::{
     absent_side, ensure_project_paths_migrated_locked, ensure_project_paths_migrated_with,
