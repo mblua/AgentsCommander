@@ -27,6 +27,7 @@ use super::{
 };
 use crate::config::local_overlay::LocalSettingsOverlay;
 use crate::config::settings::project_path as projects;
+use crate::logging::payload_panic::{catch_payload_unwind, collapse_payload_task};
 use serde_json::{Map, Value};
 use std::path::Path;
 use std::sync::Arc;
@@ -230,10 +231,10 @@ pub(crate) fn read_terminal_snapshot_security_settings_strict_from_path(
 pub(crate) async fn read_terminal_snapshot_security_settings_strict_offloaded(
 ) -> Result<TerminalSnapshotSecuritySettings, String> {
     let joined = tokio::task::spawn_blocking(|| {
-        crate::logging::catch_payload_unwind(read_terminal_snapshot_security_settings_strict)
+        catch_payload_unwind(read_terminal_snapshot_security_settings_strict)
     })
     .await;
-    match crate::logging::collapse_payload_task(joined) {
+    match collapse_payload_task(joined) {
         Ok(result) => result,
         Err(_) => {
             log::error!("[terminal-snapshot] stage=gate_read_task code=internal");
