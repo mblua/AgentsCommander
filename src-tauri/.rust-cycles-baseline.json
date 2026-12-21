@@ -8,7 +8,7 @@
   },
   "moduleCycles": [
     {
-      "id": "105489ede34f6ab6",
+      "id": "6f1ef6b58b3a9e5c",
       "members": [
         "agentscommander_lib::config::settings",
         "agentscommander_lib::config::settings::agent",
@@ -18,7 +18,6 @@
         "agentscommander_lib::config::settings::agent::file::authority",
         "agentscommander_lib::config::settings::agent::file::edit",
         "agentscommander_lib::config::settings::agent::instance",
-        "agentscommander_lib::config::settings::agent::instance::layer",
         "agentscommander_lib::config::settings::agent::instance::overlay",
         "agentscommander_lib::config::settings::agent::profile",
         "agentscommander_lib::config::settings::agent::profile::identity",
