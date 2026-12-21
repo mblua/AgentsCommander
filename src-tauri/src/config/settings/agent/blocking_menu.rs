@@ -11,6 +11,7 @@ use crate::config::instance_artifacts::{
     BLOCKING_MENUS_LOCAL_FILE_NAME, BLOCKING_MENUS_REMOTE_CHECK_FILE_NAME,
     BLOCKING_MENUS_REMOTE_FILE_NAME, BLOCKING_MENUS_SHIPPED_FILE_NAME,
 };
+use crate::config::local_config_io::pretty_json_bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -278,13 +279,6 @@ pub(crate) fn blocking_menus_local_path(settings_path: &Path) -> PathBuf {
 
 pub(crate) fn blocking_menus_remote_path(settings_path: &Path) -> PathBuf {
     settings_path.with_file_name(BLOCKING_MENUS_REMOTE_FILE_NAME)
-}
-
-/// Pretty JSON plus one trailing newline: the only byte shape AC writes for both files.
-pub(crate) fn pretty_json_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>, serde_json::Error> {
-    let mut bytes = serde_json::to_vec_pretty(value)?;
-    bytes.push(b'\n');
-    Ok(bytes)
 }
 
 /// Make the on-disk shipped file equal to the embedded content. True when written.
