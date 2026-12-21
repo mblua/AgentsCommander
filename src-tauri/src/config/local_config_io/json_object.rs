@@ -16,9 +16,17 @@ use crate::filesystem::local_config::{
     read_local_config_text, remove_local_config_stage, sync_local_config_stage,
     write_local_config_stage, LocalConfigStage,
 };
+use serde::Serialize;
 use serde_json::Map;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+
+/// Pretty JSON plus one trailing newline: the only byte shape AC writes for both files.
+pub(crate) fn pretty_json_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>, serde_json::Error> {
+    let mut bytes = serde_json::to_vec_pretty(value)?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
 
 /// Internal errors of the local config JSON writer. Each variant keeps the
 /// failing io/serde error as `source()`; the text equals the earlier `format!`.

@@ -12,10 +12,12 @@ mod instance;
 mod profile;
 
 use super::{default_true, AppSettings, ConfigSeedConfig};
+#[cfg(test)]
+pub(crate) use crate::config::local_config_io::pretty_json_bytes;
 use crate::config::placeholders::AC_PLACEHOLDER_TOKENS;
 use crate::pty::backend_kind::SessionBackendKind;
 pub(crate) use blocking_menu::{
-    accept_remote_blocking_menus_response, export_blocking_menus_with_startup, pretty_json_bytes,
+    accept_remote_blocking_menus_response, export_blocking_menus_with_startup,
     read_remote_blocking_menus_check_stamp, write_remote_blocking_menus_cache,
     write_remote_blocking_menus_check_stamp, REMOTE_BLOCKING_MENUS_MAX_BYTES,
 };
@@ -72,9 +74,15 @@ pub(crate) use help::{
     EMBEDDED_AGENT_HELP_JSON, REMOTE_AGENT_HELP_SOURCE_REF,
 };
 pub use help::{
-    refresh_shipped_agent_help_from_config_dir, shipped_agent_help, AgentHelpEntry, AgentHelpFile,
-    AgentHelpLink, AgentHelpTip, AGENT_HELP_SCHEMA_VERSION,
+    shipped_agent_help, AgentHelpEntry, AgentHelpFile, AgentHelpLink, AgentHelpTip,
+    AGENT_HELP_SCHEMA_VERSION,
 };
+
+/// The startup entry point; the only agent-help function that resolves the config dir.
+pub fn refresh_shipped_agent_help_from_config_dir() {
+    self::help::refresh_shipped_agent_help_at(crate::config::settings::settings_path());
+}
+
 #[cfg(test)]
 pub(crate) use instance::{
     absent_main_overlay_comparison, agents_unreadable_startup_notice,
