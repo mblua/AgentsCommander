@@ -338,7 +338,7 @@ fn frozen_pre_room_rename_coordinator_template_is_recognized() {
 fn seeded_template_versions_were_bumped() {
     let [global, coordinator, ..] = project_specs();
     assert_eq!(global.current_version, 6, "global 5 -> 6");
-    assert_eq!(coordinator.current_version, 7, "coordinator 6 -> 7");
+    assert_eq!(coordinator.current_version, 8, "coordinator 7 -> 8");
     assert_eq!(root_spec().current_version, 10, "rootAgent 9 -> 10");
 }
 
@@ -434,7 +434,7 @@ fn project_specs_bump_global_to_v6_and_add_platform_specs() {
     );
 
     assert_eq!(coordinator.id, "coordinator");
-    assert_eq!(coordinator.current_version, 7);
+    assert_eq!(coordinator.current_version, 8);
     assert_eq!(
         (coordinator.current_content)(),
         get_default_coordinator_template()
@@ -496,4 +496,18 @@ fn coordinator_v6_matches_frozen_bytes_and_requires_an_exact_match() {
     );
     assert!(is_known_generated_coordinator_template(v6));
     assert!(!is_known_generated_coordinator_template(&v6[1..]));
+}
+
+#[test]
+fn coordinator_v7_matches_frozen_bytes_and_requires_an_exact_match() {
+    use sha2::{Digest, Sha256};
+
+    let v7 = super::super::specs::coordinator_v7();
+    assert_eq!(v7.len(), 2173);
+    assert_eq!(
+        format!("{:x}", Sha256::digest(v7.as_bytes())),
+        "139b03e4e07505013d09c8e1c3e6b32fc4102c216f73610cd1aff765e56866f3"
+    );
+    assert!(is_known_generated_coordinator_template(v7));
+    assert!(!is_known_generated_coordinator_template(&v7[1..]));
 }

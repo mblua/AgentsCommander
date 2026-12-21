@@ -7,7 +7,7 @@ vi.mock("../../shared/ipc", () => ipcMock);
 
 import { projectStore } from "./project";
 
-const PROJECT_PATH = "C:\\Users\\Maria\\Project";
+const PROJECT_PATH = "C:\\Users\\Tester\\Project";
 
 function discovery() {
   return {
@@ -75,14 +75,14 @@ describe("projectStore archive operations", () => {
     await projectStore.initFromSettings([], null, [PROJECT_PATH]);
     expect(projectStore.archivedPaths).toEqual([PROJECT_PATH]);
     m.unarchive.mockResolvedValueOnce({
-      path: "C:\\Users\\Maria\\Project",
+      path: "C:\\Users\\Tester\\Project",
       registered: true,
       created: false,
     });
 
-    await projectStore.unarchiveProject("c:/users/maria/project");
+    await projectStore.unarchiveProject("c:/users/tester/project");
 
-    expect(m.unarchive).toHaveBeenCalledWith("c:/users/maria/project");
+    expect(m.unarchive).toHaveBeenCalledWith("c:/users/tester/project");
     expect(m.discover).toHaveBeenCalledWith(PROJECT_PATH);
     expect(projectStore.archivedPaths).toEqual([]);
     expect(projectStore.projects).toHaveLength(1);

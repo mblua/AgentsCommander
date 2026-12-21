@@ -40,7 +40,7 @@ Pi is a tuned `CodingAgentKind` for the auto-resume, profile, and wire behavior 
 
 Welcome can run installation commands from your persisted catalog after you opt in. Installation actions are **off by default**: close AC, set `codingAgentInstallEnabled` to `true` in the active configuration directory's `settings.30.instance.no-git.json`, then restart. See [the setting reference](../reference/settings.md#window--ui). The setting controls UI visibility and click dispatch; it is not backend authorization or proof that an installer works. You can also install manually using the official links below.
 
-The shipped routes cover eight enabled catalog agents. Muse remains disabled. **Native installation is unverified on Windows, macOS and Linux**; the user owns future testing after opt-in. [Installer acceptance](../testing/02-onboarding-and-coding-agents.md#native-installer-acceptance) lists the missing evidence. Route availability does not establish runtime compatibility.
+The shipped routes cover eight enabled catalog agents. Muse remains disabled. **Native installation is unverified on Windows, macOS and Linux**; the user owns future testing after opt-in. Route availability does not establish runtime compatibility.
 
 This table names the exact command blocks below; macOS and Linux currently share each Unix command. Scripts need network access, a writable user installation directory, and the upstream archive/checksum tools and platform requirements. Check the linked vendor guide before installing.
 

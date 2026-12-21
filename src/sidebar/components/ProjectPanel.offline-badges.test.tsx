@@ -19,8 +19,8 @@ import type { AcAgentReplica, AgentConfig } from "../../shared/types";
 // A shut-down replica (gray, no live session) must still advertise its
 // last Coding Agent + Profile. The row's three badge helpers now fall back to the
 // persisted replica config (currentCodingAgentId/currentProfile, filled at
-// discovery from disk) when session() is undefined, mirroring repoBadges(). Per
-// Maria's scope decision this applies to ALL dormant replicas — coordinators AND
+// discovery from disk) when session() is undefined, mirroring repoBadges().
+// This applies to ALL dormant replicas — coordinators AND
 // members (no isCoord() gate) — and the live-session branch stays byte-identical.
 
 const projectPath = "C:\\Project";

@@ -313,15 +313,14 @@ fn privileged_pty_context_is_added_only_to_verified_workgroup_coordinator() {
 fn coordinator_template_no_longer_carries_inline_self_maintenance() {
     // The coordinator's self-maintenance directive moved OUT of the raw
     // template into the gated SELF_MAINTENANCE_AUTO_SECTION (single source).
-    // The raw template must no longer carry it, must keep the screenshot
-    // guidance that preceded the removed block, and stay em-dash-free.
     let tpl = get_default_coordinator_template();
     assert!(!tpl.contains("## Self-Maintenance"));
     assert!(!tpl.contains("self-handoff-and-clear"));
-    // Screenshot guidance (the content immediately before the removed block)
-    // must survive the removal: this is the §8.C3 DRIFT guard for :1905.
     assert!(tpl.contains("## Sending Screenshots"));
-    assert!(tpl.contains("names can be misleading."));
+    assert!(tpl.contains("telegram-send-image"));
+    assert!(!tpl.contains("Screenshot Capture Paths"));
+    assert!(!tpl.contains("CopyFromScreen"));
+    assert!(!tpl.contains("Greenshot"));
     assert!(
         !tpl.contains('\u{2014}'),
         "coordinator template must stay em-dash-free"
@@ -340,7 +339,7 @@ fn default_templates_omit_raise_hand_guidance() {
     }
     let coordinator = get_default_coordinator_template();
     assert!(coordinator.contains("## Sending Screenshots"));
-    assert!(coordinator.ends_with("misleading.\n"));
+    assert!(coordinator.ends_with("rejected.\n"));
 }
 
 #[test]

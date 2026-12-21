@@ -85,8 +85,8 @@ pub(crate) struct EmbeddedSeedMaster {
 
 /// The built-in default config-folder masters. Only agents with a real, minimal,
 /// non-intrusive default ship one; Hermes/Pi/Cursor CLI ship none (no verified
-/// convention) and therefore get no re-seed button. Content is provisional
-/// (Maria approves before land); swapping it is a resource-file-only change.
+/// convention) and therefore get no re-seed button. Content is provisional;
+/// swapping it is a resource-file-only change.
 pub(crate) const EMBEDDED_SEED_MASTERS: &[EmbeddedSeedMaster] = &[
     EmbeddedSeedMaster {
         key: "claude",

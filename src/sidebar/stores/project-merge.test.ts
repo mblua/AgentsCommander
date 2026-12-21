@@ -7,7 +7,7 @@ import { deepEqual, mergeDiscoveryResult } from "./project-merge";
 // reference-keyed <For>s in ProjectPanel: every ref preserved here is a DOM row
 // NOT disposed/re-created on reload (and a click over it NOT lost).
 
-const PROJECT_PATH = "C:\\Users\\Maria\\Project";
+const PROJECT_PATH = "C:\\Users\\Tester\\Project";
 
 function makeReplica(path: string, overrides: Partial<AcAgentReplica> = {}): AcAgentReplica {
   return {
@@ -139,9 +139,9 @@ describe("mergeDiscoveryResult", () => {
     const existing = makeProject(snapshot());
     const next = snapshot();
     next.workgroups[1] = makeWorkgroup("wg-2-team", [
-      makeReplica("c:/users/maria/project/.ac/wg-2-team/__agent_coord-c"),
+      makeReplica("c:/users/tester/project/.ac/wg-2-team/__agent_coord-c"),
     ]);
-    next.workgroups[1].path = "c:/users/maria/project/.ac/wg-2-team";
+    next.workgroups[1].path = "c:/users/tester/project/.ac/wg-2-team";
 
     const merged = mergeDiscoveryResult(existing, next);
 
@@ -151,7 +151,7 @@ describe("mergeDiscoveryResult", () => {
     // workgroup keeps identity.
     expect(merged.workgroups).toHaveLength(2);
     expect(merged.workgroups[1]).not.toBe(existing.workgroups[1]);
-    expect(merged.workgroups[1].path).toBe("c:/users/maria/project/.ac/wg-2-team");
+    expect(merged.workgroups[1].path).toBe("c:/users/tester/project/.ac/wg-2-team");
     expect(merged.workgroups[0]).toBe(existing.workgroups[0]);
   });
 
