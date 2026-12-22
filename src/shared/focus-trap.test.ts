@@ -40,14 +40,17 @@ describe("trapTabFocus", () => {
     expect(document.activeElement).toBe(els[0]);
   });
 
-  it("moves focus to the last focusable on Shift+Tab when the active element is outside the set", () => {
-    const els = buttons(2);
-    document.body.focus();
-    const e = tab(true);
-    trapTabFocus(e, els);
-    expect(e.defaultPrevented).toBe(true);
-    expect(document.activeElement).toBe(els[1]);
-  });
+  it(
+    "moves focus to the last focusable on Shift+Tab when the active element is outside the set",
+    () => {
+      const els = buttons(2);
+      document.body.focus();
+      const e = tab(true);
+      trapTabFocus(e, els);
+      expect(e.defaultPrevented).toBe(true);
+      expect(document.activeElement).toBe(els[1]);
+    }
+  );
 
   it("wraps Tab on the last focusable back to the first", () => {
     const els = buttons(3, 2);

@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { declProps, declValue, scanRules, soleRuleBody as ruleFor, type ScannedRule } from "../../sidebar/styles/css-test-helpers";
+import {
+  declProps,
+  declValue,
+  scanRules,
+  soleRuleBody as ruleFor,
+  type ScannedRule
+} from "../../sidebar/styles/css-test-helpers";
 
 // #2579 - one Noir thin scrollbar for every scroller in every window. The
 // values live only in scrollbars.css; the two standard scrollbar properties are
@@ -32,8 +38,12 @@ describe("global Noir scrollbars", () => {
     expect(declValue(bar, "width")).toBe("4px");
     expect(declValue(bar, "height")).toBe("4px");
     expect(declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-button"), "display")).toBe("none");
-    expect(declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-track"), "background")).toBe("transparent");
-    expect(declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-corner"), "background")).toBe("transparent");
+    expect(
+      declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-track"), "background")
+    ).toBe("transparent");
+    expect(
+      declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-corner"), "background")
+    ).toBe("transparent");
     const thumb = ruleFor(GLOBAL, "::-webkit-scrollbar-thumb");
     expect(declValue(thumb, "background")).toBe("var(--sidebar-border)");
     expect(declValue(thumb, "border-radius")).toBe("2px");

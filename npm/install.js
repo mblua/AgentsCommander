@@ -36,7 +36,8 @@ if (!fs.existsSync(binDir)) {
 
 const targetPath = path.join(binDir, assetName);
 const tmpPath = targetPath + '.tmp';
-const shasumUrl = `https://github.com/${OWNER}/${REPO}/releases/download/v${VERSION}/SHASUMS256.txt`;
+const shasumUrl =
+  `https://github.com/${OWNER}/${REPO}/releases/download/v${VERSION}/SHASUMS256.txt`;
 const assetUrl = `https://github.com/${OWNER}/${REPO}/releases/download/v${VERSION}/${assetName}`;
 
 function fetchUrl(url, redirectCount = 0) {
@@ -96,7 +97,11 @@ async function verifyChecksum(filePath, fileName, expectedShasums) {
       }
       const expectedHash = expectedLine.split(/\s+/)[0];
       if (fileHash !== expectedHash) {
-        return reject(new Error(`Checksum mismatch for ${fileName}. Expected: ${expectedHash}, Actual: ${fileHash}`));
+        return reject(
+          new Error(
+            `Checksum mismatch for ${fileName}. Expected: ${expectedHash}, Actual: ${fileHash}`
+          )
+        );
       }
       resolve();
     });
@@ -155,7 +160,10 @@ function createPlatformShortcut(finalBinPath) {
 }
 
 function installBinary() {
-  const finalBinPath = path.join(binDir, platform === 'win32' ? 'agentscommander.exe' : 'agentscommander');
+  const finalBinPath = path.join(
+    binDir,
+    platform === 'win32' ? 'agentscommander.exe' : 'agentscommander'
+  );
   if (platform !== 'win32') {
     fs.chmodSync(tmpPath, 0o755);
   }

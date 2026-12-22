@@ -169,24 +169,27 @@ describe("ProjectPanel sidebar order lock", () => {
     document.body.replaceChildren();
   });
 
-  it("keeps the coordinator order frozen while a context menu is open even with the pointer outside", async () => {
-    await setupPanel();
-    await openCoordinatorMenu();
+  it(
+    "keeps the coordinator order frozen while a context menu is open even with the pointer outside",
+    async () => {
+      await setupPanel();
+      await openCoordinatorMenu();
 
-    vi.useFakeTimers();
-    try {
-      sessionsStore.markActivity(SESSION_A);
-      vi.advanceTimersByTime(1000);
-      sessionsStore.setSidebarPointerInside(false);
-      sessionsStore.markActivity(SESSION_B);
-      vi.advanceTimersByTime(1000);
-      await Promise.resolve();
-      expect(quickOrder()).toEqual([coordARowTestId, coordBRowTestId]);
-      expect(sessionsStore.sidebarMenuOpen).toBe(true);
-    } finally {
-      vi.useRealTimers();
+      vi.useFakeTimers();
+      try {
+        sessionsStore.markActivity(SESSION_A);
+        vi.advanceTimersByTime(1000);
+        sessionsStore.setSidebarPointerInside(false);
+        sessionsStore.markActivity(SESSION_B);
+        vi.advanceTimersByTime(1000);
+        await Promise.resolve();
+        expect(quickOrder()).toEqual([coordARowTestId, coordBRowTestId]);
+        expect(sessionsStore.sidebarMenuOpen).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
     }
-  });
+  );
 
   it("releases on Escape", async () => {
     await setupPanel();
@@ -242,37 +245,40 @@ describe("ProjectPanel sidebar order lock", () => {
     }
   });
 
-  it("releases when a menu action closes the menu and opens a modal (modals are out of scope)", async () => {
-    await setupPanel();
-    await openCoordinatorMenu();
+  it(
+    "releases when a menu action closes the menu and opens a modal (modals are out of scope)",
+    async () => {
+      await setupPanel();
+      await openCoordinatorMenu();
 
-    vi.useFakeTimers();
-    try {
-      sessionsStore.markActivity(SESSION_A);
-      vi.advanceTimersByTime(1000);
-      sessionsStore.markActivity(SESSION_B);
-      vi.advanceTimersByTime(1000);
-      await Promise.resolve();
-      expect(quickOrder()).toEqual([coordARowTestId, coordBRowTestId]);
+      vi.useFakeTimers();
+      try {
+        sessionsStore.markActivity(SESSION_A);
+        vi.advanceTimersByTime(1000);
+        sessionsStore.markActivity(SESSION_B);
+        vi.advanceTimersByTime(1000);
+        await Promise.resolve();
+        expect(quickOrder()).toEqual([coordARowTestId, coordBRowTestId]);
 
-      const codingAgentButton = Array.from(
-        menu()!.querySelectorAll<HTMLButtonElement>(".session-context-option")
-      ).find((button) => (button.textContent ?? "").includes("Coding Agent"));
-      expect(codingAgentButton).toBeDefined();
-      click(codingAgentButton!);
-      await Promise.resolve();
-      expect(menu()).toBeNull();
-      expect(document.querySelector(".modal-overlay")).not.toBeNull();
-      expect(sessionsStore.sidebarMenuOpen).toBe(false);
+        const codingAgentButton = Array.from(
+          menu()!.querySelectorAll<HTMLButtonElement>(".session-context-option")
+        ).find((button) => (button.textContent ?? "").includes("Coding Agent"));
+        expect(codingAgentButton).toBeDefined();
+        click(codingAgentButton!);
+        await Promise.resolve();
+        expect(menu()).toBeNull();
+        expect(document.querySelector(".modal-overlay")).not.toBeNull();
+        expect(sessionsStore.sidebarMenuOpen).toBe(false);
 
-      sessionsStore.markActivity(SESSION_B);
-      vi.advanceTimersByTime(1000);
-      await Promise.resolve();
-      expect(quickOrder()).toEqual([coordBRowTestId, coordARowTestId]);
-    } finally {
-      vi.useRealTimers();
+        sessionsStore.markActivity(SESSION_B);
+        vi.advanceTimersByTime(1000);
+        await Promise.resolve();
+        expect(quickOrder()).toEqual([coordBRowTestId, coordARowTestId]);
+      } finally {
+        vi.useRealTimers();
+      }
     }
-  });
+  );
 
   it("keeps the lock across menu replacement", async () => {
     await setupPanel();
@@ -330,31 +336,34 @@ describe("ProjectPanel sidebar order lock", () => {
     }
   });
 
-  it("releases through the replica-menu grace timer (250 ms) with the pointer outside", async () => {
-    await setupPanel();
-    await openCoordinatorMenu();
+  it(
+    "releases through the replica-menu grace timer (250 ms) with the pointer outside",
+    async () => {
+      await setupPanel();
+      await openCoordinatorMenu();
 
-    vi.useFakeTimers();
-    try {
-      sessionsStore.markActivity(SESSION_A);
-      vi.advanceTimersByTime(1000);
-      sessionsStore.setSidebarPointerInside(false); // the menu alone holds the lock
-      mouse(menu()!, "mouseleave"); // arms scheduleReplicaCtxMenuClose (250 ms)
-      expect(menu()).not.toBeNull(); // the close is only scheduled
+      vi.useFakeTimers();
+      try {
+        sessionsStore.markActivity(SESSION_A);
+        vi.advanceTimersByTime(1000);
+        sessionsStore.setSidebarPointerInside(false); // the menu alone holds the lock
+        mouse(menu()!, "mouseleave"); // arms scheduleReplicaCtxMenuClose (250 ms)
+        expect(menu()).not.toBeNull(); // the close is only scheduled
 
-      vi.advanceTimersByTime(300);
-      await Promise.resolve();
-      expect(menu()).toBeNull();
-      expect(sessionsStore.sidebarMenuOpen).toBe(false);
+        vi.advanceTimersByTime(300);
+        await Promise.resolve();
+        expect(menu()).toBeNull();
+        expect(sessionsStore.sidebarMenuOpen).toBe(false);
 
-      sessionsStore.markActivity(SESSION_B);
-      vi.advanceTimersByTime(1000);
-      await Promise.resolve();
-      expect(quickOrder()).toEqual([coordBRowTestId, coordARowTestId]);
-    } finally {
-      vi.useRealTimers();
+        sessionsStore.markActivity(SESSION_B);
+        vi.advanceTimersByTime(1000);
+        await Promise.resolve();
+        expect(quickOrder()).toEqual([coordBRowTestId, coordARowTestId]);
+      } finally {
+        vi.useRealTimers();
+      }
     }
-  });
+  );
 
   it("releases the group flyout on its 180 ms timer while the parent menu lock holds, then releases the parent on its own timer", async () => {
     await setupPanel();

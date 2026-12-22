@@ -239,59 +239,62 @@ describe("SidebarApp primary-project catalog invalidation", () => {
     }
   });
 
-  it("does not invalidate an early adopted report while startup is still loading projects", async () => {
-    let served = PROJECT_B;
-    // Case-specific: only A is registered and the report/list follow `served`.
-    resolveSidebarTransport(fake, [PROJECT_A]);
-    fake.onInvoke(LIST_CMD, () =>
-      served === PROJECT_A ? ["alpha"] : ["bravo"],
-    );
-    fake.onInvoke(REPORT_CMD, () =>
-      served === PROJECT_A
-        ? catalogReport(PROJECT_A, ["alpha"])
-        : catalogReport(PROJECT_B, ["bravo"]),
-    );
-    // Hold the first project open so App's own initFromSettings cannot complete.
-    let releaseOpenProject!: () => void;
-    const openProjectGate = new Promise<void>((resolve) => {
-      releaseOpenProject = resolve;
-    });
-    fake.onInvoke("open_project", async (args) => {
-      await openProjectGate;
-      return { path: args.path as string, registered: true, created: false };
-    });
+  it(
+    "does not invalidate an early adopted report while startup is still loading projects",
+    async () => {
+      let served = PROJECT_B;
+      // Case-specific: only A is registered and the report/list follow `served`.
+      resolveSidebarTransport(fake, [PROJECT_A]);
+      fake.onInvoke(LIST_CMD, () =>
+        served === PROJECT_A ? ["alpha"] : ["bravo"],
+      );
+      fake.onInvoke(REPORT_CMD, () =>
+        served === PROJECT_A
+          ? catalogReport(PROJECT_A, ["alpha"])
+          : catalogReport(PROJECT_B, ["bravo"]),
+      );
+      // Hold the first project open so App's own initFromSettings cannot complete.
+      let releaseOpenProject!: () => void;
+      const openProjectGate = new Promise<void>((resolve) => {
+        releaseOpenProject = resolve;
+      });
+      fake.onInvoke("open_project", async (args) => {
+        await openProjectGate;
+        return { path: args.path as string, registered: true, created: false };
+      });
 
-    const rendered = renderSidebar(fake);
-    try {
-      // Startup is provably mid-flight: the project open is awaited on the gate.
-      await waitFor(() => expect(fake.callsFor("open_project")).toHaveLength(1));
+      const rendered = renderSidebar(fake);
+      try {
+        // Startup is provably mid-flight: the project open is awaited on the gate.
+        await waitFor(() => expect(fake.callsFor("open_project")).toHaveLength(1));
 
-      // An early Settings/Onboarding read adopts the catalog it can see.
-      await codingAgentsStore.ensureLoaded();
-      expect(catalogKeys()).toEqual(["bravo"]);
-      expect(codingAgentsStore.loaded()).toBe(true);
+        // An early Settings/Onboarding read adopts the catalog it can see.
+        await codingAgentsStore.ensureLoaded();
+        expect(catalogKeys()).toEqual(["bravo"]);
+        expect(codingAgentsStore.loaded()).toBe(true);
 
-      // Startup is still loading: the observer must not treat the empty project
-      // list as the no-project identity and reject the adopted report.
-      expect(projectStore.projects).toHaveLength(0);
-      expect(projectStore.isLoading).toBe(true);
-      expect(setPrimary).not.toHaveBeenCalled();
-      expect(codingAgentsStore.error()).toBeNull();
-      expect(catalogKeys()).toEqual(["bravo"]);
+        // Startup is still loading: the observer must not treat the empty project
+        // list as the no-project identity and reject the adopted report.
+        expect(projectStore.projects).toHaveLength(0);
+        expect(projectStore.isLoading).toBe(true);
+        expect(setPrimary).not.toHaveBeenCalled();
+        expect(codingAgentsStore.error()).toBeNull();
+        expect(catalogKeys()).toEqual(["bravo"]);
 
-      // The backend settles on A; startup completes and the identity reconciles,
-      // clearing the stale selectable state.
-      served = PROJECT_A;
-      releaseOpenProject();
-      await waitFor(() => expect(codingAgentsStore.loaded()).toBe(true));
-      await waitFor(() => expect(catalogKeys()).toEqual(["alpha"]));
-      expect(setPrimary).toHaveBeenCalledWith(PROJECT_A);
-      expect(codingAgentsStore.reseedableCommands()).toEqual(["alpha"]);
-      expect(codingAgentsStore.error()).toBeNull();
-    } finally {
-      rendered.cleanup();
+        // The backend settles on A; startup completes and the identity reconciles,
+        // clearing the stale selectable state.
+        served = PROJECT_A;
+        releaseOpenProject();
+        await waitFor(() => expect(codingAgentsStore.loaded()).toBe(true));
+        await waitFor(() => expect(catalogKeys()).toEqual(["alpha"]));
+        expect(setPrimary).toHaveBeenCalledWith(PROJECT_A);
+        expect(codingAgentsStore.reseedableCommands()).toEqual(["alpha"]);
+        expect(codingAgentsStore.error()).toBeNull();
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("claims the no-project identity when the last project is removed", async () => {
     let head: string | null = PROJECT_A;
