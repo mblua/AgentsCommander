@@ -415,6 +415,7 @@ impl Drop for SourceExecutorGuard {
 }
 
 pub(super) enum PendingCleanupEvidence<'a> {
+    WakeRetainedBeforeSpawn(&'a str),
     ActualSetupFailure(&'a str),
     ObservedSourceStoppedOrReturnedFailure,
 }
@@ -630,7 +631,7 @@ pub(super) struct ReplacementState {
 }
 
 impl ReplacementState {
-    fn effects_are_terminal(&self) -> bool {
+    pub(super) fn effects_are_terminal(&self) -> bool {
         self.effects.iter().all(|effect| {
             matches!(
                 effect,

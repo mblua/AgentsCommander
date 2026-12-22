@@ -56,6 +56,24 @@ async fn prepare_replacement_context(
     Ok(true)
 }
 
+async fn rollback_retained_create(
+    continuation: &crate::session::selection::OwnedReplacementContinuation,
+    manager: &SessionManager,
+    pty: &Arc<Mutex<PtyManager>>,
+) -> Option<String> {
+    let base = format!("{ERR_WAKE_RETAINED}: stage=create_retained");
+    if let Err(reason) = continuation
+        .rollback_retained_wake(manager, pty, &base)
+        .await
+    {
+        continuation.log_create_retained(&format!("rollback=refused stage=peer reason={reason}"));
+        return None;
+    }
+    #[cfg(test)]
+    continuation.fixture_milestone("peer");
+    Some(format!("{base} rollback=done"))
+}
+
 fn retained(stage: &'static str, session: Option<Uuid>) -> Result<OwnedPeerWakeStep, String> {
     Ok(RetainedExit::step(stage, session))
 }
@@ -279,6 +297,9 @@ impl MailboxPoller {
         };
 
         if let crate::session::create_contracts::OwnedReplacementCreateStep::Retained = created? {
+            if let Some(error) = rollback_retained_create(continuation, &manager, pty).await {
+                return Err(error);
+            }
             return retained("create_retained", None);
         }
         let Some((info, id, effect)) =
