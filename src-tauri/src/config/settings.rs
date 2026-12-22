@@ -4,6 +4,7 @@
 //! Load, validation, migration and atomic save live in those submodules, not here.
 
 mod agent;
+pub(crate) mod agent_file_edit;
 mod app_defaults;
 pub(crate) mod context_history;
 mod debug;
@@ -88,9 +89,8 @@ pub(crate) use agent::{
     adopt_orphaned_profiles, agent_file_projection, agents_layer_unreadable_for_dir,
     agents_unreadable_cli_error, agents_unreadable_session_error, bootstrap_binding_revision,
     canonical_profile_source, command_executable_basename, deserialize_present_command,
-    export_agents_to_instance_file, parse_catalog_schema2, persist_agent_file_edits,
-    physical_profile_sets, project_physical_profiles, remember_agent_file_locked,
-    retain_configuration_commands, select_configuration_command,
+    export_agents_to_instance_file, parse_catalog_schema2, physical_profile_sets,
+    project_physical_profiles, retain_configuration_commands, select_configuration_command,
     try_with_agents_layer_publication_state, validate_agent_command_text, validate_definition,
     validate_env_rows, validate_idle_burst_config, validate_install_commands, AgentFileReadReply,
     AgentFileReadRequest, AgentsLayerState, CodingAgentCatalogSchema2, CodingAgentDefinition,
@@ -107,12 +107,12 @@ pub(crate) use agent::{
     load_remote_blocking_menus_file, parse_agent_help_file, parse_blocking_menus_file,
     prepare_agent_file_edits, pretty_json_bytes, read_agent_file_snapshot,
     read_remote_agent_help_check_stamp, read_remote_blocking_menus_check_stamp,
-    refresh_shipped_agent_help_file, refresh_shipped_blocking_menus_file, save_agent_file_locked,
-    validate_remote_agent_help_file, validate_remote_blocking_menus_file,
-    write_remote_agent_help_cache, write_remote_agent_help_check_stamp,
-    write_remote_blocking_menus_cache, write_remote_blocking_menus_check_stamp,
-    AgentsPublicationLockError, CODEX_HOOKS_REVIEW_PATTERN, REMOTE_AGENT_HELP_SOURCE_REF,
-    REMOTE_BLOCKING_MENUS_SOURCE_REF,
+    refresh_shipped_agent_help_file, refresh_shipped_blocking_menus_file,
+    remember_agent_file_locked, save_agent_file_locked, validate_remote_agent_help_file,
+    validate_remote_blocking_menus_file, write_remote_agent_help_cache,
+    write_remote_agent_help_check_stamp, write_remote_blocking_menus_cache,
+    write_remote_blocking_menus_check_stamp, AgentsPublicationLockError,
+    CODEX_HOOKS_REVIEW_PATTERN, REMOTE_AGENT_HELP_SOURCE_REF, REMOTE_BLOCKING_MENUS_SOURCE_REF,
 };
 pub use agent::{
     agent_profile_identity, apply_issue_1757_migration, default_blocking_menus_for_command,
