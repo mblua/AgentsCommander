@@ -128,7 +128,8 @@ function favoriteRowKeys(): string[] {
 }
 
 function lastUpdatedGroupIds(fake: FakeTransport): string[] | undefined {
-  const config = fake.lastCall("update_project_groups")?.args.config as WorkgroupGroupsConfig | undefined;
+  const config = fake.lastCall("update_project_groups")?.args.config as
+    WorkgroupGroupsConfig | undefined;
   return config?.groups.map((group) => group.id);
 }
 
@@ -207,7 +208,8 @@ async function mountFavoritedUiRail() {
   const fake = railFake(
     groupsConfig({
       groups: [
-        { id: "ui", name: "UI", regex: exactGroupRegexForWorkgroup("wg-1-dev-team"), favorite: true },
+        { id: "ui", name: "UI", regex: exactGroupRegexForWorkgroup("wg-1-dev-team"),
+          favorite: true },
         { id: "rust", name: "Rust", regex: exactGroupRegexForWorkgroup("wg-2-rust-team") },
       ],
     })
@@ -223,7 +225,8 @@ async function mountFavoritedUiRail() {
 }
 
 async function prepareReorderTargets() {
-  await waitFor(() => expect(railButtonOrder()).toEqual(["all", "ungrouped", "ui", "rust", "docs"]));
+  await waitFor(() =>
+    expect(railButtonOrder()).toEqual(["all", "ungrouped", "ui", "rust", "docs"]));
   const rail = target<HTMLElement>("workgroupGroups.rail.Project");
   const ui = target<HTMLElement>("workgroupGroups.button.ui");
   const rust = target<HTMLElement>("workgroupGroups.button.rust");
@@ -262,8 +265,10 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
 
         // The rail did not fold, and nothing was persisted.
         expect(fake.callsFor("set_rail_collapse")).toEqual([]);
-        expect(target("workgroupGroups.projectLabel.Project").getAttribute("aria-expanded")).toBe("true");
-        expect(target("workgroupGroups.projectLabel.OtherProject").getAttribute("aria-expanded")).toBe(
+        expect(target("workgroupGroups.projectLabel.Project")
+          .getAttribute("aria-expanded")).toBe("true");
+        expect(target("workgroupGroups.projectLabel.OtherProject")
+          .getAttribute("aria-expanded")).toBe(
           "true"
         );
         expect(target("workgroupGroups.button.ui")).toBeTruthy();
@@ -279,9 +284,11 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
   });
 
   describe("collapsible headers", () => {
-    it("folds a project section on header click, persists the snapshot, and restores aria-expanded", async () => {
+    it("folds a project section on header click, persists the snapshot, and restores aria-expanded",
+      async () => {
       const fake = railFake();
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() => expect(target("workgroupGroups.button.ui")).toBeTruthy());
         const header = target<HTMLElement>("workgroupGroups.projectLabel.Project");
@@ -312,7 +319,8 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
     it("keeps the config error badge visible while the section is collapsed", async () => {
       const fake = railFake();
       fake.reject("get_project_groups", "disk denied");
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() =>
           expect(document.querySelector(".workgroup-group-rail-error")).toBeTruthy()
@@ -357,7 +365,8 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
   describe("favorite / unfavorite via the context menu", () => {
     it("offers Favorite on a user group, renders it in Favorites, and KEEPS it in its project section", async () => {
       const fake = railFake();
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() => expect(target("workgroupGroups.button.rust")).toBeTruthy());
         expect(maybeTarget("workgroupGroups.favorites")).toBeNull();
@@ -400,11 +409,13 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
       const fake = railFake(
         groupsConfig({
           groups: [
-            { id: "ui", name: "UI", regex: exactGroupRegexForWorkgroup("wg-1-dev-team"), favorite: true },
+            { id: "ui", name: "UI", regex: exactGroupRegexForWorkgroup("wg-1-dev-team"),
+              favorite: true },
           ],
         })
       );
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() => expect(favoriteButtonKeys()).toEqual(["Project.ui"]));
 
@@ -421,7 +432,8 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
 
     it("exposes no favorite option on All / Ungrouped or the project header", async () => {
       const fake = railFake(groupsConfig({ nonStop: { ...defaultNonStop(), show: true } }));
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() => expect(target("workgroupGroups.button.nonstop")).toBeTruthy());
 
@@ -447,7 +459,8 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
   describe("the Non-stop pseudo-group is favoritable", () => {
     it("offers Favorite on the Non-stop entry, renders it in Favorites, and KEEPS it in its project section", async () => {
       const fake = railFake(groupsConfig({ nonStop: { ...defaultNonStop(), show: true } }));
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() => expect(target("workgroupGroups.button.nonstop")).toBeTruthy());
         expect(maybeTarget("workgroupGroups.favorites")).toBeNull();
@@ -482,7 +495,8 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
       const fake = railFake(
         groupsConfig({ nonStop: { ...defaultNonStop(), show: true, favorite: true } })
       );
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() => expect(nonStopFavoriteKeys()).toEqual(["Project"]));
 
@@ -503,7 +517,8 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
       const fake = railFake(
         groupsConfig({ nonStop: { ...defaultNonStop(), show: false, favorite: true } })
       );
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() => expect(target("workgroupGroups.button.ui")).toBeTruthy());
 
@@ -517,9 +532,11 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
       }
     });
 
-    it("auto-closes the Non-stop context menu when Non-stop is switched off underneath it", async () => {
+    it("auto-closes the Non-stop context menu when Non-stop is switched off underneath it",
+      async () => {
       const fake = railFake(groupsConfig({ nonStop: { ...defaultNonStop(), show: true } }));
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() => expect(target("workgroupGroups.button.nonstop")).toBeTruthy());
         await openMenuOn(target("workgroupGroups.button.nonstop"));
@@ -537,7 +554,8 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
       }
     });
 
-    it("keeps the FAVORITES test-id namespaces disjoint when a group is literally named `nonstop`", async () => {
+    it("keeps the FAVORITES test-id namespaces disjoint when a group is literally named `nonstop`",
+      async () => {
       const fake = railFake(
         groupsConfig({
           groups: [
@@ -551,7 +569,8 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
           nonStop: { ...defaultNonStop(), show: true, favorite: true },
         })
       );
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() => expect(nonStopFavoriteKeys()).toEqual(["Project"]));
 
@@ -564,10 +583,14 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
         // asserted here. Do not "fix" it as part of this issue.
         expect(favoriteButtonKeys()).toEqual(["Project.nonstop"]);
         expect(
-          document.querySelectorAll('[data-ac-testid="workgroupGroups.favoriteButton.Project.nonstop"]')
+          document.querySelectorAll(
+            '[data-ac-testid="workgroupGroups.favoriteButton.Project.nonstop"]'
+          )
         ).toHaveLength(1);
         expect(
-          document.querySelectorAll('[data-ac-testid="workgroupGroups.favoriteNonStopButton.Project"]')
+          document.querySelectorAll(
+            '[data-ac-testid="workgroupGroups.favoriteNonStopButton.Project"]'
+          )
         ).toHaveLength(1);
       } finally {
         rendered.cleanup();
@@ -594,7 +617,8 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
           nonStop: { ...defaultNonStop(), show: true, favorite: true },
         })
       );
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         // (D4) First within its own project's block, mirroring the project
         // section's own order (All, Ungrouped, Non-stop, then groups).
@@ -614,7 +638,8 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
       const fake = railFake(
         groupsConfig({ nonStop: { ...defaultNonStop(), show: true, favorite: true } })
       );
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() => expect(nonStopFavoriteKeys()).toEqual(["Project"]));
 
@@ -633,11 +658,13 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
       }
     });
 
-    it("restores the hidden favorite when Non-stop is switched back on, with no save in between", async () => {
+    it("restores the hidden favorite when Non-stop is switched back on, with no save in between",
+      async () => {
       const fake = railFake(
         groupsConfig({ nonStop: { ...defaultNonStop(), show: false, favorite: true } })
       );
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() => expect(target("workgroupGroups.button.ui")).toBeTruthy());
         expect(maybeTarget("workgroupGroups.favorites")).toBeNull();
@@ -663,7 +690,8 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
       const fake = railFake(
         groupsConfig({
           groups: [
-            { id: "ui", name: "UI", regex: exactGroupRegexForWorkgroup("wg-1-dev-team"), favorite: true },
+            { id: "ui", name: "UI", regex: exactGroupRegexForWorkgroup("wg-1-dev-team"),
+              favorite: true },
             { id: "rust", name: "Rust", regex: exactGroupRegexForWorkgroup("wg-2-rust-team") },
           ],
         })
@@ -700,10 +728,12 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
   });
 
   describe("testid namespaces (the automation bridge THROWS on duplicates)", () => {
-    it("keeps the project-section testid namespaces byte-identical when a group is favorited", async () => {
+    it("keeps the project-section testid namespaces byte-identical when a group is favorited",
+      async () => {
       const fake = railFake();
       sessionsStore.setSessions([replicaSession("wg-1-dev-team")]);
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() => expect(target("workgroupGroups.button.ui")).toBeTruthy());
         const orderBefore = railButtonOrder();
@@ -721,7 +751,8 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
         // scan and what the automation bridge resolves against.
         expect(railButtonOrder()).toEqual(orderBefore);
         expect(railDotKeys()).toEqual(dotsBefore);
-        expect(document.querySelectorAll('[data-ac-testid="workgroupGroups.button.ui"]')).toHaveLength(1);
+        expect(document.querySelectorAll('[data-ac-testid="workgroupGroups.button.ui"]'))
+          .toHaveLength(1);
         expect(
           document.querySelectorAll('[data-ac-testid="workgroupGroups.favoriteDot.Project.ui"]')
         ).toHaveLength(1);
@@ -773,9 +804,11 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
     // `return candidates.length`, so with every candidate gone it returns 0 — "drop
     // at the top", not "nowhere". A drag in flight whose buttons unmount would splice
     // the group to the front and PERSIST it.
-    it("does not reorder when the header is clicked mid-drag (G3 cancels the gesture)", async () => {
+    it("does not reorder when the header is clicked mid-drag (G3 cancels the gesture)",
+      async () => {
       const fake = railFake();
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         const { rail, ui, rust, docs } = await prepareReorderTargets();
         mockRect(ui, 80);
@@ -819,7 +852,8 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
     // `if (candidates.length === 0) return null`, this reorders `docs` to index 0.
     it("does not reorder when every drop candidate has collapsed away (G1)", async () => {
       const fake = railFake();
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         const { ui, rust, docs } = await prepareReorderTargets();
         mockRect(ui, 80, 0); // zero-height == detached, filtered out of the candidates
@@ -848,12 +882,14 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
         groupsConfig({
           groups: [
             { id: "ui", name: "UI", regex: exactGroupRegexForWorkgroup("wg-1-dev-team") },
-            { id: "rust", name: "Rust", regex: exactGroupRegexForWorkgroup("wg-2-rust-team"), favorite: true },
+            { id: "rust", name: "Rust", regex: exactGroupRegexForWorkgroup("wg-2-rust-team"),
+              favorite: true },
             { id: "docs", name: "Docs", regex: exactGroupRegexForWorkgroup("wg-3-docs-team") },
           ],
         })
       );
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() => expect(favoriteButtonKeys()).toEqual(["Project.rust"]));
         expect(railButtonOrder()).toEqual(["all", "ungrouped", "ui", "rust", "docs"]);
@@ -877,7 +913,8 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
         // Rendered order and persisted order agree, despite `rust` also rendering
         // up in Favorites.
         await waitFor(() => expect(lastUpdatedGroupIds(fake)).toEqual(["docs", "ui", "rust"]));
-        await waitFor(() => expect(railButtonOrder()).toEqual(["all", "ungrouped", "docs", "ui", "rust"]));
+        await waitFor(() =>
+          expect(railButtonOrder()).toEqual(["all", "ungrouped", "docs", "ui", "rust"]));
       } finally {
         rendered.cleanup();
       }
@@ -909,12 +946,14 @@ describe("RoomGroupRail favorites + collapsible rail", () => {
       const fake = railFake(
         groupsConfig({
           groups: [
-            { id: "ui", name: "UI", regex: exactGroupRegexForWorkgroup("wg-1-dev-team"), favorite: true },
+            { id: "ui", name: "UI", regex: exactGroupRegexForWorkgroup("wg-1-dev-team"),
+              favorite: true },
           ],
         })
       );
       sessionsStore.setSessions([replicaSession("wg-1-dev-team")]);
-      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />,
+        fake);
       try {
         await waitFor(() => expect(favoriteButtonKeys()).toEqual(["Project.ui"]));
 
