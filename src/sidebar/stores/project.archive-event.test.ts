@@ -83,7 +83,8 @@ describe("projectStore archive event reconciliation", () => {
     vi.restoreAllMocks();
   });
 
-  it("keeps the archive echo idempotent after archiveProject already mutated the store", async () => {
+  it("keeps the archive echo idempotent after archiveProject already mutated the store",
+    async () => {
     const clearSpy = vi.spyOn(replicaVolatileStore, "clearForPaths");
     await projectStore.loadProject(PROJECT_PATH);
     clearSpy.mockClear();
@@ -137,7 +138,8 @@ describe("projectStore archive event reconciliation", () => {
     expect(projectStore.archivedPaths).toEqual([]);
   });
 
-  it("does not render a loadProject result after an archive event lands during discover", async () => {
+  it("does not render a loadProject result after an archive event lands during discover",
+    async () => {
     const pendingDiscover = deferred<ReturnType<typeof discovery>>();
     m.discover.mockReturnValueOnce(pendingDiscover.promise);
 
@@ -166,7 +168,8 @@ describe("projectStore archive event reconciliation", () => {
     expect(projectStore.archivedPaths).toEqual([PROJECT_PATH]);
   });
 
-  it("does not render a createAndLoad result after an archive event lands during discover", async () => {
+  it("does not render a createAndLoad result after an archive event lands during discover",
+    async () => {
     const pendingDiscover = deferred<ReturnType<typeof discovery>>();
     m.discover.mockReturnValueOnce(pendingDiscover.promise);
 
@@ -203,7 +206,8 @@ describe("projectStore archive event reconciliation", () => {
     expect(projectStore.archivedPaths).toEqual([]);
   });
 
-  it("does not re-add a project when an archive event lands during an open-event discover", async () => {
+  it("does not re-add a project when an archive event lands during an open-event discover",
+    async () => {
     const pendingDiscover = deferred<ReturnType<typeof discovery>>();
     m.discover.mockReturnValueOnce(pendingDiscover.promise);
 
@@ -253,7 +257,8 @@ describe("projectStore archive event reconciliation", () => {
     expect(projectStore.archivedPaths).toEqual([]);
   });
 
-  it("keeps a concurrent archive event authoritative while direct unarchive is in flight", async () => {
+  it("keeps a concurrent archive event authoritative while direct unarchive is in flight",
+    async () => {
     await projectStore.initFromSettings([], null, [PROJECT_PATH]);
     const pendingUnarchive = deferred<{ path: string; registered: boolean; created: boolean }>();
     m.unarchive.mockReturnValueOnce(pendingUnarchive.promise);
@@ -271,7 +276,8 @@ describe("projectStore archive event reconciliation", () => {
     expect(projectStore.archivedPaths).toEqual([PROJECT_PATH]);
   });
 
-  it("preserves a concurrent boot-time archive when initFromSettings runs with a stale snapshot", async () => {
+  it("preserves a concurrent boot-time archive when initFromSettings runs with a stale snapshot",
+    async () => {
     // FE-F11 (G4): a second window/CLI archived P during this window's boot -
     // applyArchiveChange committed it before initFromSettings ran with the
     // already-read (stale) settings snapshot. A wholesale replace would drop

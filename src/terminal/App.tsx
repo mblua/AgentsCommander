@@ -79,11 +79,13 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
       const writeSeq = terminalStore.taskWriteSeq;
       const current = () => !disposed && terminalStore.activeSessionId === id &&
         terminalStore.activeWorkingDirectory === cwd && terminalStore.bindingState === "bound" &&
-        terminalStore.connectionGeneration === connection && terminalStore.selectionEpoch === epoch &&
+        terminalStore.connectionGeneration === connection &&
+        terminalStore.selectionEpoch === epoch &&
         terminalStore.appliedRevision === revision;
       void TaskAPI.getSnapshot(id).then(snapshot => {
         if (!current()) return;
-        if (!terminalStore.acceptTaskSnapshot(snapshot, request, writeSeq)) terminalStore.failTaskRead(request);
+        if (!terminalStore.acceptTaskSnapshot(snapshot, request, writeSeq))
+          terminalStore.failTaskRead(request);
       }).catch(() => { if (current()) terminalStore.failTaskRead(request); });
     });
   });
@@ -257,7 +259,8 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
       // See reconcileSelection.
       const expectedTaskSeq = terminalStore.taskWriteSeq;
       const sessions = await SessionAPI.list();
-      if (disposed || observedConnection.generation !== generation || observedConnection.state !== "connected") return;
+      if (disposed || observedConnection.generation !== generation ||
+        observedConnection.state !== "connected") return;
       const session = sessions.find((candidate) => candidate.id === props.lockedSessionId);
       if (session && typeof session.status === "string") {
         terminalStore.bindLockedSession(session, expectedTaskSeq);
@@ -272,7 +275,9 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
     }
   };
 
-  const handleSessionDestroyed = ({ id }: Parameters<Parameters<typeof onSessionDestroyed>[0]>[0]) => {
+  const handleSessionDestroyed = (
+    { id }: Parameters<Parameters<typeof onSessionDestroyed>[0]>[0]
+  ) => {
     voiceRecorder.revokeSession(id);
     if (props.lockedSessionId && id === props.lockedSessionId) {
       if (isTauri) {
@@ -287,7 +292,9 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
     if (isCentral()) terminalStore.safetySuspendDestroyed(id);
   };
 
-  const handleWorkgroupTaskUpdated = (data: Parameters<Parameters<typeof onWorkgroupTaskUpdated>[0]>[0]) => {
+  const handleWorkgroupTaskUpdated = (
+    data: Parameters<Parameters<typeof onWorkgroupTaskUpdated>[0]>[0]
+  ) => {
     if (data.source === "poll") {
       const targetId = props.lockedSessionId ?? terminalStore.activeSessionId;
       if (!targetId || !data.sessionIds.includes(targetId)) return;
@@ -296,7 +303,8 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
     if (!cwd || !data.workgroupRoot) return;
     const path = normalizePathForCompare(cwd);
     const root = normalizePathForCompare(data.workgroupRoot);
-    if (path === root || path.startsWith(root + "/")) terminalStore.invalidateTask(data.workgroupRoot);
+    if (path === root || path.startsWith(root + "/"))
+      terminalStore.invalidateTask(data.workgroupRoot);
   };
 
   // The mount steps below return false where onMount must stop (the window was disposed).

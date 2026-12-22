@@ -14,7 +14,11 @@ import {
   exactGroupRegexForWorkgroup,
 } from "../stores/workgroup-groups";
 import RoomGroupRail from "./RoomGroupRail";
-import { createRailProject as project, createIndicatorGroupsConfig as groupsConfig, defaultIndicatorRooms } from "./room-group-rail-fixtures";
+import {
+  createRailProject as project,
+  createIndicatorGroupsConfig as groupsConfig,
+  defaultIndicatorRooms
+} from "./room-group-rail-fixtures";
 import { roomHasRaisedHand } from "./room-session";
 
 const projectPath = "C:\\Project";
@@ -128,43 +132,46 @@ describe("RoomGroupRail raise-hand badge (render + aggregation)", () => {
     document.body.replaceChildren();
   });
 
-  it("lights the amber badge on the group whose coordinator raised a hand, never on All", async () => {
-    const fake = new FakeTransport();
-    fake.resolve("get_project_groups", groupsConfig());
-    sessionsStore.setSessions([raisedSession("wg-1-dev-team")]);
+  it(
+    "lights the amber badge on the group whose coordinator raised a hand, never on All",
+    async () => {
+      const fake = new FakeTransport();
+      fake.resolve("get_project_groups", groupsConfig());
+      sessionsStore.setSessions([raisedSession("wg-1-dev-team")]);
 
-    const rendered = renderWithFakeTransport(
-      () => <RoomGroupRail projects={[project(defaultWorkgroups())]} />,
-      fake
-    );
-    try {
-      await waitFor(() => expect(railButtonOrder()).toEqual(["all", "ungrouped", "ui", "rust"]));
-      // Lights the matching group; All never lights; the rest stay dark.
-      await waitFor(() => expect(railRaiseHands()).toEqual(["ui"]));
+      const rendered = renderWithFakeTransport(
+        () => <RoomGroupRail projects={[project(defaultWorkgroups())]} />,
+        fake
+      );
+      try {
+        await waitFor(() => expect(railButtonOrder()).toEqual(["all", "ungrouped", "ui", "rust"]));
+        // Lights the matching group; All never lights; the rest stay dark.
+        await waitFor(() => expect(railRaiseHands()).toEqual(["ui"]));
 
-      const badge = target<HTMLElement>("workgroupGroups.raiseHand.ui");
-      expect(badge.classList.contains("workgroup-group-rail-raise-hand")).toBe(true);
-      // A raised-hand SVG glyph, not the old amber "!".
-      expect(
-        badge.querySelector("svg.workgroup-group-rail-raise-hand-icon")
-      ).not.toBeNull();
-      expect(badge.textContent ?? "").not.toContain("!");
-      expect(badge.getAttribute("aria-label")).toBe("An orchestrator raised its hand");
+        const badge = target<HTMLElement>("workgroupGroups.raiseHand.ui");
+        expect(badge.classList.contains("workgroup-group-rail-raise-hand")).toBe(true);
+        // A raised-hand SVG glyph, not the old amber "!".
+        expect(
+          badge.querySelector("svg.workgroup-group-rail-raise-hand-icon")
+        ).not.toBeNull();
+        expect(badge.textContent ?? "").not.toContain("!");
+        expect(badge.getAttribute("aria-label")).toBe("An orchestrator raised its hand");
 
-      // Rule 3 (Option B): the hand renders inline, to the LEFT of the
-      // title — first child of the title line, ahead of the title text.
-      const button = target<HTMLElement>("workgroupGroups.button.ui");
-      const titleLine = button.querySelector(".workgroup-group-rail-title-line");
-      const title = button.querySelector<HTMLElement>(".workgroup-group-rail-title");
-      expect(titleLine?.firstElementChild).toBe(badge);
-      expect(title?.textContent).toBe("UI");
-      expect(
-        Boolean(badge.compareDocumentPosition(title!) & Node.DOCUMENT_POSITION_FOLLOWING)
-      ).toBe(true);
-    } finally {
-      rendered.cleanup();
+        // Rule 3 (Option B): the hand renders inline, to the LEFT of the
+        // title — first child of the title line, ahead of the title text.
+        const button = target<HTMLElement>("workgroupGroups.button.ui");
+        const titleLine = button.querySelector(".workgroup-group-rail-title-line");
+        const title = button.querySelector<HTMLElement>(".workgroup-group-rail-title");
+        expect(titleLine?.firstElementChild).toBe(badge);
+        expect(title?.textContent).toBe("UI");
+        expect(
+          Boolean(badge.compareDocumentPosition(title!) & Node.DOCUMENT_POSITION_FOLLOWING)
+        ).toBe(true);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("never lights All even when every member workgroup has a raised hand", async () => {
     const fake = new FakeTransport();
@@ -189,23 +196,26 @@ describe("RoomGroupRail raise-hand badge (render + aggregation)", () => {
     }
   });
 
-  it("aggregates onto Ungrouped (never All) when an ungrouped workgroup's coordinator raised", async () => {
-    const fake = new FakeTransport();
-    fake.resolve("get_project_groups", groupsConfig());
-    sessionsStore.setSessions([raisedSession("wg-3-docs-team")]);
+  it(
+    "aggregates onto Ungrouped (never All) when an ungrouped workgroup's coordinator raised",
+    async () => {
+      const fake = new FakeTransport();
+      fake.resolve("get_project_groups", groupsConfig());
+      sessionsStore.setSessions([raisedSession("wg-3-docs-team")]);
 
-    const rendered = renderWithFakeTransport(
-      () => <RoomGroupRail projects={[project(defaultWorkgroups())]} />,
-      fake
-    );
-    try {
-      await waitFor(() => expect(railButtonOrder()).toEqual(["all", "ungrouped", "ui", "rust"]));
-      // Ungrouped still aggregates the ungrouped raise; All never lights.
-      await waitFor(() => expect(railRaiseHands()).toEqual(["ungrouped"]));
-    } finally {
-      rendered.cleanup();
+      const rendered = renderWithFakeTransport(
+        () => <RoomGroupRail projects={[project(defaultWorkgroups())]} />,
+        fake
+      );
+      try {
+        await waitFor(() => expect(railButtonOrder()).toEqual(["all", "ungrouped", "ui", "rust"]));
+        // Ungrouped still aggregates the ungrouped raise; All never lights.
+        await waitFor(() => expect(railRaiseHands()).toEqual(["ungrouped"]));
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("shows no badge anywhere when no coordinator has a hand up", async () => {
     const fake = new FakeTransport();
