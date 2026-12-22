@@ -461,7 +461,7 @@ impl OwnedReplacementContinuation {
         });
         drop(permit);
         if verified {
-            self.remove_verified().await
+            self.remove_verified().await;
         }
         verified
     }

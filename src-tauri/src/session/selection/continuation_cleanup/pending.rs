@@ -184,7 +184,9 @@ impl OwnedReplacementContinuation {
             let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
             deadline.check("final")?;
             let (previous, tracker) = {
-                let s = self.owner.state.lock().map_err(|_| "snapshot-lock")?;
+                let Ok(s) = self.owner.state.lock() else {
+                    return Err("snapshot-lock");
+                };
                 let p = s.replacement.as_ref().ok_or("progress")?;
                 if !s.effects_are_terminal()
                     || proof(&s) != mark
@@ -239,7 +241,9 @@ impl OwnedReplacementContinuation {
                 Ok(true) => deadline.check("final")?,
                 _ => return Err("final"),
             }
-            let mut state = self.owner.state.lock().map_err(|_| "terminal-lock")?;
+            let Ok(mut state) = self.owner.state.lock() else {
+                return Err("terminal-lock");
+            };
             if proof(&state) != mark {
                 return Err("terminal-proof");
             }
@@ -411,7 +415,9 @@ impl OwnedReplacementContinuation {
             return Err("foreign-work");
         }
         {
-            let s = self.owner.state.lock().map_err(|_| "owner-lock")?;
+            let Ok(s) = self.owner.state.lock() else {
+                return Err("owner-lock");
+            };
             let p = s.replacement.as_ref().ok_or("progress")?;
             if p.cleanup != ReplacementCleanupAuthority::Executor(self.executor_nonce) {
                 return (p.source_stop.is_some()
@@ -455,14 +461,12 @@ impl OwnedReplacementContinuation {
                 let guard = permit().await;
                 let pending = manager.get_pending_session(b).await;
                 deadline.check(stage)?;
-                let launch = self
-                    .owner
-                    .state
-                    .lock()
-                    .map_err(|_| "launch-lock")?
-                    .replacement
-                    .as_ref()
-                    .and_then(|p| p.launch.clone());
+                let launch = {
+                    let Ok(s) = self.owner.state.lock() else {
+                        return Err("launch-lock");
+                    };
+                    s.replacement.as_ref().and_then(|p| p.launch.clone())
+                };
                 if let Some(l) = &launch {
                     if wake {
                         return Err("launch-present");
@@ -555,7 +559,7 @@ impl OwnedReplacementContinuation {
         effect.complete(Ok(Some("wake-before-spawn".into())));
         if let Ok(mut s) = self.owner.state.lock() {
             if let Some(p) = s.replacement.as_mut() {
-                p.rollback_completed = true
+                p.rollback_completed = true;
             }
             if s.wake_rollback(self.executor_nonce, binding, None) != Some((claim, attempt)) {
                 if let Some(p) = s.replacement.as_mut() {
@@ -645,7 +649,9 @@ impl OwnedReplacementContinuation {
         use LifecycleEffectSlot::{PendingRollback, WorkTransfer};
         use OwnedEffectState::{Completed, NotStarted, Running};
         {
-            let s = self.owner.state.lock().map_err(|_| "claimed-lock")?;
+            let Ok(s) = self.owner.state.lock() else {
+                return Err("claimed-lock");
+            };
             let p = s.replacement.as_ref().ok_or("progress")?;
             if !s.wake_pre_spawn(self.executor_nonce, binding)
                 || p.cleanup != ReplacementCleanupAuthority::Claimed(claim)
@@ -666,10 +672,13 @@ impl OwnedReplacementContinuation {
                 return Err("claimed-state");
             }
         }
-        manager
+        if manager
             .rollback_pending_create_with_carrier_permit(&guard, binding)
             .await
-            .map_err(|_| "manager-rollback")?;
+            .is_err()
+        {
+            return Err("manager-rollback");
+        }
         let released = manager
             .with_current_carrier_snapshot(&guard, |current| {
                 use crate::config::sessions_persistence::{

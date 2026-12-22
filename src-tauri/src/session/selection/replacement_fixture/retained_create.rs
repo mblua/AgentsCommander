@@ -121,7 +121,7 @@ impl OwnedReplacementContinuation {
             p.retry.take()
         };
         if let Some(rx) = gate {
-            rx.await.unwrap()
+            rx.await.unwrap();
         }
     }
     pub(in crate::session::selection) fn fixture_context(&self, slot: Slot) {
@@ -298,7 +298,7 @@ impl OwnedReplacementContinuation {
                     }
                     "executor" => c.executor_nonce = Uuid::new_v4(),
                     "ambiguous" => {
-                        s.effects[Slot::ConfigSeed as usize] = Effect::Ambiguous(attempt)
+                        s.effects[Slot::ConfigSeed as usize] = Effect::Ambiguous(attempt);
                     }
                     _ => s.replacement.as_mut().unwrap().cleanup = Authority::Claimed(attempt),
                 }

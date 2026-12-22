@@ -240,15 +240,13 @@ impl OwnedReplacementContinuation {
     }
 
     pub(super) fn observe_release(&self, pty: &Mutex<PtyManager>) -> Result<bool, &'static str> {
-        let tracker = self
-            .owner
-            .state
-            .lock()
-            .map_err(|_| "owner-lock")?
-            .replacement
-            .as_ref()
-            .and_then(|p| p.tracker.clone())
-            .ok_or("tracker")?;
+        let tracker = {
+            let Ok(s) = self.owner.state.lock() else {
+                return Err("owner-lock");
+            };
+            let tracker = s.replacement.as_ref().and_then(|p| p.tracker.clone());
+            tracker.ok_or("tracker")?
+        };
         self.probe_pty(pty, "reservation", |_, p| {
             p.response_close_state().same_state(&tracker) && tracker.publishers_bound()
         })

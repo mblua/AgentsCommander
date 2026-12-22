@@ -74,21 +74,17 @@ use super::{
 use crate::config::sessions_persistence::{
     classify_create_carrier_scope, manual_discard_carrier, CreateCarrierScope,
 };
+use crate::phone::mailbox::pty_observation::PtyAuthorityState;
 use crate::pty::backend_kind::SessionBackendKind;
 use crate::pty::manager::PtyManager;
 use crate::session::manager::{acquire_carrier_mutation_permit, SessionManager};
 use std::sync::{Arc, Mutex};
-use tauri::Manager;
-use tokio::sync::{oneshot, RwLock};
+use tokio::sync::oneshot;
 use uuid::Uuid;
 
 impl ChildFixture {
     fn routes(&self) -> Arc<Mutex<PtyManager>> {
-        self.fixture
-            .app
-            .state::<Arc<Mutex<PtyManager>>>()
-            .inner()
-            .clone()
+        self.fixture.app.handle().pty_routes().clone()
     }
     fn activity(&self) -> (usize, u32, Vec<Uuid>) {
         let backend = self
@@ -111,7 +107,8 @@ impl ChildFixture {
     async fn manager(&self) -> SessionManager {
         self.fixture
             .app
-            .state::<Arc<RwLock<SessionManager>>>()
+            .handle()
+            .pty_sessions()
             .read()
             .await
             .clone()
@@ -239,7 +236,7 @@ fn counted(error: &str) {
 fn events(c: &Control, prior: bool) {
     let mut expected = vec!["claim", "abort", "drop"];
     if prior {
-        expected.push("coercion")
+        expected.push("coercion");
     }
     expected.extend(["peer", "transfer"]);
     assert_eq!(c.events(), expected);
@@ -276,7 +273,7 @@ async fn success(site: &'static str, second: bool, busy: bool) {
     let c = &child.control;
     let before = child.activity();
     if busy {
-        c.contend(child.routes(), STEPS.map(|s| (s, 10)).to_vec())
+        c.contend(child.routes(), STEPS.map(|s| (s, 10)).to_vec());
     }
     let resume = pause(c, Cut::BeforeTerminalRemoval);
     let (error, binding) = tokio::time::timeout(WAIT, async {
@@ -314,9 +311,9 @@ async fn success(site: &'static str, second: bool, busy: bool) {
         .is_none());
     child.protected(None).await;
     if second {
-        tokio::time::timeout(WAIT, child.second()).await.unwrap()
+        tokio::time::timeout(WAIT, child.second()).await.unwrap();
     } else {
-        child.shutdown(true).await
+        child.shutdown(true).await;
     }
 }
 isolated!(issue_6094_snapshot_busy, success("snapshot", false, false));
@@ -353,7 +350,7 @@ async fn deadline(stage: &'static str) {
     let handoff = matches!(stage, "reservation" | "final");
     if handoff {
         counted(&error);
-        events(c, false)
+        events(c, false);
     } else {
         assert!(error.contains("rollback=none"), "{error}");
     }
@@ -426,7 +423,7 @@ async fn overlap(site: &'static str) {
     child.shutdown(true).await;
 }
 async fn bounded_overlap(site: &'static str) {
-    tokio::time::timeout(WAIT, overlap(site)).await.unwrap()
+    tokio::time::timeout(WAIT, overlap(site)).await.unwrap();
 }
 isolated!(
     issue_6094_successor_overlap_snapshot,
@@ -437,10 +434,7 @@ isolated!(issue_6094_successor_overlap_prior, bounded_overlap("prior"));
 async fn context() {
     let log = Window::install();
     let child = child_fixture(None).await;
-    let config = child
-        .fixture
-        .app
-        .state::<crate::config::settings::SettingsState>();
+    let config = child.fixture.app.handle().pty_settings();
     for agent in &mut config.write().await.agents {
         agent.instructions_filename = Some("AGENTS.md".into());
     }
@@ -511,9 +505,9 @@ async fn no_release(cut: Cut) {
     .await
     .unwrap();
     if transferred {
-        assert!(result.is_ok())
+        assert!(result.is_ok());
     } else {
-        assert!(result.unwrap_err().contains("inject_failed"))
+        assert!(result.unwrap_err().contains("inject_failed"));
     }
     close_child(&child.coordinator).await;
 }
