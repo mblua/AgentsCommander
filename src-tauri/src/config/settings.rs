@@ -9,7 +9,7 @@ mod app_defaults;
 pub(crate) mod context_history;
 mod debug;
 mod field;
-mod instance;
+pub(crate) mod instance;
 mod load;
 mod naming;
 mod overlay;
@@ -21,9 +21,11 @@ mod save;
 mod source;
 mod temp_room_agent;
 
-#[cfg(test)]
-pub(crate) use naming::INSTANCE_FAMILIES_RENAMES;
+#[cfg(not(test))]
+use naming::settings_path;
 pub(crate) use naming::{migrate_instance_settings_families, SettingsNamingError};
+#[cfg(test)]
+pub(crate) use naming::{settings_path, INSTANCE_FAMILIES_RENAMES};
 
 use self::context_history::{
     deserialize_context_history_color_sessions, deserialize_context_history_enabled,
@@ -152,14 +154,10 @@ use agent::{
     AGENTS_INSTANCE_KEYS, CONFIGURATION_COMMAND_PAIRS,
 };
 #[cfg(test)]
-pub(crate) use instance::settings_fixture_path;
-#[cfg(not(test))]
-use instance::settings_path;
-#[cfg(test)]
-pub(crate) use instance::settings_path;
 pub(crate) use instance::{
     instance_settings_display_path, instance_settings_target, persisted_instance_token_matches,
-    SettingsFileTarget, SettingsProjectCheckpoint, SettingsProjectTransaction,
+    settings_fixture_path, SettingsFileTarget, SettingsProjectCheckpoint,
+    SettingsProjectTransaction,
 };
 pub(crate) use load::parse_api_server_socket_addr;
 #[cfg(test)]

@@ -4,7 +4,7 @@
 //! Defines `get_agent_help` and `fetch_home_markdown` (size- and time-bounded fetch) here.
 //! Owns no settings state; persistence is delegated to `crate::config::settings`.
 
-use crate::config::settings::SettingsFileTarget;
+use crate::config::settings::instance::{instance_settings_target, SettingsFileTarget};
 use std::time::Duration;
 use tauri::State;
 
@@ -260,7 +260,7 @@ pub struct AgentHelpOverlayPayload {
 pub(crate) fn agent_help_overlay_payload(
     target: Option<SettingsFileTarget>,
 ) -> AgentHelpOverlayPayload {
-    let Some(target) = target.or_else(crate::config::settings::instance_settings_target) else {
+    let Some(target) = target.or_else(instance_settings_target) else {
         return AgentHelpOverlayPayload {
             local: None,
             remote: None,

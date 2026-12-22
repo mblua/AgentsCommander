@@ -1,17 +1,13 @@
-//! Instance settings location and typed access to its existing persistence operations.
+//! Instance settings target and typed access to its existing persistence operations.
 
 use crate::config::instance_artifacts::SETTINGS_FILE_NAME;
 use std::path::PathBuf;
 
+use super::{settings_path, AppSettings, ProjectPathsRepairStage, ProjectPathsWriteTransaction};
 use super::{AgentHelpFile, BlockingMenusFile};
-use super::{AppSettings, ProjectPathsRepairStage, ProjectPathsWriteTransaction};
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
 use std::path::Path;
-
-pub(crate) fn settings_path() -> Option<PathBuf> {
-    super::super::config_dir().map(|d| d.join(SETTINGS_FILE_NAME))
-}
 
 #[derive(Clone)]
 pub(crate) struct SettingsFileTarget {

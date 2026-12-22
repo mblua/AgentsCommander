@@ -267,7 +267,7 @@ async fn dispatch_with_target(
     state: &WsState,
     cmd: &str,
     args: &Value,
-    target: Option<crate::config::settings::SettingsFileTarget>,
+    target: Option<crate::config::settings::instance::SettingsFileTarget>,
 ) -> Result<Value, String> {
     let operations = state.operations.as_ref();
     if let Some(result) =
@@ -555,7 +555,7 @@ async fn dispatch_project_palette(
     state: &WsState,
     cmd: &str,
     args: &Value,
-    target: Option<crate::config::settings::SettingsFileTarget>,
+    target: Option<crate::config::settings::instance::SettingsFileTarget>,
 ) -> Result<Value, String> {
     use crate::commands::project_settings::{
         edit_project_color_palette_inner, get_project_color_palette_inner, palette_updated,
@@ -578,7 +578,7 @@ async fn dispatch_project_palette(
 async fn get_project_color_value(
     state: &WsState,
     args: &Value,
-    target: Option<crate::config::settings::SettingsFileTarget>,
+    target: Option<crate::config::settings::instance::SettingsFileTarget>,
 ) -> Result<Value, String> {
     let path = require_str(args, "path")?;
     let (result, changed) =
@@ -596,7 +596,7 @@ async fn dispatch_browser_project_command(
     state: &WsState,
     cmd: BrowserProjectCommand,
     args: &Value,
-    target: Option<crate::config::settings::SettingsFileTarget>,
+    target: Option<crate::config::settings::instance::SettingsFileTarget>,
 ) -> Result<Value, String> {
     let operations = state.operations.as_ref();
     match cmd {
