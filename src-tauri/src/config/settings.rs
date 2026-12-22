@@ -199,9 +199,10 @@ pub use owner::{
 };
 #[cfg(test)]
 use project_path::{
-    absent_side, ensure_project_paths_migrated_locked, ensure_project_paths_migrated_with,
-    project_migration_error, raw_project_projection, read_raw_project_source,
-    select_project_source_at_path, OVERLAY_PREMIGRATION_UNSAFE_KEYS,
+    absent_side, begin_project_paths_transaction_at_path, ensure_project_paths_migrated_locked,
+    ensure_project_paths_migrated_with, project_migration_error, raw_project_projection,
+    read_raw_project_source, repair_fresh_project_paths_at_path, select_project_source_at_path,
+    OVERLAY_PREMIGRATION_UNSAFE_KEYS,
 };
 pub(crate) use project_path::{
     apply_project_decode_to_value, decode_project_state, resync_project_state_from_runtime,
@@ -219,13 +220,10 @@ use project_path::{
     select_project_source_at_labeled_path_with_limit, select_project_source_at_locked_path,
     select_project_source_at_locked_path_with_limit, select_project_source_from_raw,
     select_project_source_locked, validate_non_project_settings, MainWindowPlacementWriteMode,
-    TerminalSnapshotGateWriteMode, FIELD_ARCHIVED, FIELD_ARCHIVED_REL, FIELD_MAIN_DISPLAY_STATE,
-    FIELD_MAIN_GEOMETRY, FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL,
-    FIELD_PROJECT_PATH_REL, FIELD_TERMINAL_SNAPSHOTS_ENABLED,
-};
-use project_path::{
-    begin_project_paths_transaction_at_path, repair_fresh_project_paths_at_path,
-    ProjectPathsWriteTransaction,
+    ProjectPathsWriteTransaction, TerminalSnapshotGateWriteMode, FIELD_ARCHIVED,
+    FIELD_ARCHIVED_REL, FIELD_MAIN_DISPLAY_STATE, FIELD_MAIN_GEOMETRY, FIELD_PROJECT_PATH,
+    FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,
+    FIELD_TERMINAL_SNAPSHOTS_ENABLED,
 };
 #[cfg(test)]
 pub(crate) use project_path::{

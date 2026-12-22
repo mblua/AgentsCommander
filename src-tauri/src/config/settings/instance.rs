@@ -127,15 +127,17 @@ impl SettingsFileTarget {
         &self,
         current: &AppSettings,
     ) -> Result<SettingsProjectTransaction, String> {
-        super::begin_project_paths_transaction_at_path(current, &self.path)
-            .map(|transaction| SettingsProjectTransaction { transaction })
+        super::project_path::transaction::begin_project_paths_transaction_at_path(
+            current, &self.path,
+        )
+        .map(|transaction| SettingsProjectTransaction { transaction })
     }
 
     pub(crate) fn repair_project_paths(
         &self,
         current: &mut AppSettings,
     ) -> Result<(), (ProjectPathsRepairStage, String)> {
-        super::repair_fresh_project_paths_at_path(current, &self.path)
+        super::project_path::transaction::repair_fresh_project_paths_at_path(current, &self.path)
     }
 
     pub(crate) fn read_agent_help_layers(&self) -> (AgentHelpFile, Option<String>, AgentHelpFile) {
