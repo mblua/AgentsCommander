@@ -45,7 +45,8 @@ export function loopToastFromEvent(data: LoopEventPayload): LoopToast | null {
     case "unresolved":
     case "targetUnresolved":
       return {
-        message: `Loop "${name}" paused on this machine: ${data.message ?? "its room was not found"}`,
+        message:
+          `Loop "${name}" paused on this machine: ${data.message ?? "its room was not found"}`,
         className: "toast-warning",
       };
     case "coalesced":
