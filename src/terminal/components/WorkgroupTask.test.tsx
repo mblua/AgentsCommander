@@ -24,11 +24,15 @@ import {
 
 /** The two buttons F6 gates, in render order: Edit then Clean. */
 function actionButtons(): HTMLButtonElement[] {
-  return ["edit", "clean"].flatMap(id => Array.from(document.querySelectorAll<HTMLButtonElement>(`[data-ac-testid="workgroupTask.${id}"]`)));
+  return ["edit", "clean"].flatMap(id => Array.from(
+    document.querySelectorAll<HTMLButtonElement>(`[data-ac-testid="workgroupTask.${id}"]`)
+  ));
 }
 
 /** Bind a live session whose cwd is `cwd`, then render the component. */
-async function renderWithCwd(cwd: string, fake = new FakeTransport()): Promise<{ cleanup: () => void }> {
+async function renderWithCwd(
+  cwd: string, fake = new FakeTransport()
+): Promise<{ cleanup: () => void }> {
   terminalStore.bindLockedSession(
     session({
       id: "session-1614",
@@ -123,8 +127,12 @@ describe("WorkgroupTask, frontmatter title parsing", () => {
     try {
       terminalStore.setActiveWorkgroupTask(task);
       actionButtons()[0].click();
-      await waitFor(() => expect(document.querySelector('[data-ac-testid="workgroupTask.titleInput"]')).toBeTruthy());
-      return document.querySelector<HTMLInputElement>('[data-ac-testid="workgroupTask.titleInput"]')?.value || null;
+      await waitFor(() => expect(
+        document.querySelector('[data-ac-testid="workgroupTask.titleInput"]')
+      ).toBeTruthy());
+      return document
+        .querySelector<HTMLInputElement>('[data-ac-testid="workgroupTask.titleInput"]')
+        ?.value || null;
     } finally {
       rendered.cleanup();
     }
@@ -161,10 +169,17 @@ describe("P4 authoritative description and accessible status", () => {
     revision: "topic:4", statusRecord: null, tailIncomplete: false, ...overrides,
   });
   function publish(overrides = {}) {
-    terminalStore.acceptTaskSnapshot(snapshot(overrides), terminalStore.beginTaskRead(), terminalStore.taskWriteSeq);
+    terminalStore.acceptTaskSnapshot(
+      snapshot(overrides), terminalStore.beginTaskRead(), terminalStore.taskWriteSeq
+    );
   }
   beforeEach(() => { terminalStore.resetForTests(); resetUiStoresForTests(); });
-  afterEach(() => { vi.useRealTimers(); terminalStore.resetForTests(); resetUiStoresForTests(); document.body.replaceChildren(); });
+  afterEach(() => {
+    vi.useRealTimers();
+    terminalStore.resetForTests();
+    resetUiStoresForTests();
+    document.body.replaceChildren();
+  });
 
 
   it("exposes unique semantic targets through editor, mutation and disposal", async () => {
@@ -185,32 +200,44 @@ describe("P4 authoritative description and accessible status", () => {
       expect(target("tooltip", "overlay").style.display).toBe("none");
       target("historyIncomplete", "status");
       target<HTMLButtonElement>("edit", "button").click();
-      await waitFor(() => expect(document.querySelector('[data-ac-testid="workgroupTask.titleInput"]')).toBeTruthy());
+      await waitFor(() => expect(
+        document.querySelector('[data-ac-testid="workgroupTask.titleInput"]')
+      ).toBeTruthy());
       const input = target<HTMLInputElement>("titleInput", "textbox");
       input.value = ""; input.dispatchEvent(new Event("input", { bubbles: true }));
       expect(target<HTMLButtonElement>("save", "button").disabled).toBe(true);
       target<HTMLButtonElement>("cancel", "button").click();
       expect(fake.callsFor("task_set_title")).toHaveLength(0);
       target<HTMLButtonElement>("edit", "button").click();
-      await waitFor(() => expect(document.querySelector('[data-ac-testid="workgroupTask.titleInput"]')).toBeTruthy());
+      await waitFor(() => expect(
+        document.querySelector('[data-ac-testid="workgroupTask.titleInput"]')
+      ).toBeTruthy());
       const draft = target<HTMLInputElement>("titleInput", "textbox");
       draft.value = "New title"; draft.dispatchEvent(new Event("input", { bubbles: true }));
       target<HTMLButtonElement>("save", "button").click();
       await waitFor(() => expect(fake.callsFor("task_set_title")).toHaveLength(1));
-      expect(fake.callsFor("task_set_title")[0].args).toEqual({ sessionId: "session-1614", title: "New title" });
+      expect(fake.callsFor("task_set_title")[0].args).toEqual({
+        sessionId: "session-1614", title: "New title"
+      });
       expect(target<HTMLButtonElement>("edit", "button").disabled).toBe(true);
       expect(target<HTMLButtonElement>("clean", "button").disabled).toBe(true);
       expect(target<HTMLButtonElement>("save", "button").disabled).toBe(true);
       settle({ workgroupRoot: root, task: "New title" });
-      await waitFor(() => expect(document.querySelector('[data-ac-testid="workgroupTask.titleInput"]')).toBeNull());
+      await waitFor(() => expect(
+        document.querySelector('[data-ac-testid="workgroupTask.titleInput"]')
+      ).toBeNull());
       expect(fake.callsFor("task_clean")).toHaveLength(0);
       expect(fake.callsFor("task_clean_at")).toHaveLength(0);
       publish();
       fake.reject("task_set_title", "Title failed");
       target<HTMLButtonElement>("edit", "button").click();
-      await waitFor(() => expect(document.querySelector('[data-ac-testid="workgroupTask.titleInput"]')).toBeTruthy());
+      await waitFor(() => expect(
+        document.querySelector('[data-ac-testid="workgroupTask.titleInput"]')
+      ).toBeTruthy());
       target<HTMLButtonElement>("save", "button").click();
-      await waitFor(() => expect(target("mutationError", "status").textContent).toContain("Title failed"));
+      await waitFor(() => expect(
+        target("mutationError", "status").textContent
+      ).toContain("Title failed"));
     } finally { view.cleanup(); }
     expect(document.querySelectorAll('[data-ac-testid^="workgroupTask."]')).toHaveLength(0);
   });
@@ -224,13 +251,21 @@ describe("P4 authoritative description and accessible status", () => {
       const title = document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.title"]')!;
       expect(title.textContent).toBe("Human title");
       expect(title.tabIndex).toBe(0);
-      expect(document.querySelector('[data-ac-testid="workgroupTask.description"]')?.textContent).toBe(snapshot().description);
+      expect(
+        document.querySelector('[data-ac-testid="workgroupTask.description"]')?.textContent
+      ).toBe(snapshot().description);
       expect(document.querySelector(".workgroup-task-text b")).toBeNull();
-      const tooltip = document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')!;
+      const tooltip =
+        document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')!;
       expect(tooltip.textContent).toBe(snapshot().status);
       expect(title.getAttribute("aria-describedby")).toBe(tooltip.id);
-      expect(document.querySelector('[data-ac-testid="workgroupTask.root"]')?.contains(tooltip)).toBe(false);
-      title.getBoundingClientRect = () => ({ left: 20, right: 120, top: 20, bottom: 40, width: 100, height: 20, x: 20, y: 20, toJSON: () => ({}) });
+      expect(
+        document.querySelector('[data-ac-testid="workgroupTask.root"]')?.contains(tooltip)
+      ).toBe(false);
+      title.getBoundingClientRect = () => ({
+        left: 20, right: 120, top: 20, bottom: 40,
+        width: 100, height: 20, x: 20, y: 20, toJSON: () => ({})
+      });
       title.focus();
       await waitFor(() => expect(tooltip.style.display).toBe("block"));
       expect(tooltip.style.display).toBe("block");
@@ -238,10 +273,19 @@ describe("P4 authoritative description and accessible status", () => {
       expect(tooltip.style.display).toBe("none");
       window.dispatchEvent(new Event("resize"));
       publish({ status: "Refreshed status" });
-      expect(document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')!.style.display).toBe("none");
+      expect(
+        document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')!
+          .style.display
+      ).toBe("none");
       title.blur(); title.focus();
-      await waitFor(() => expect(document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')!.style.display).toBe("block"));
-      expect(document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')!.style.display).toBe("block");
+      await waitFor(() => expect(
+        document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')!
+          .style.display
+      ).toBe("block"));
+      expect(
+        document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')!
+          .style.display
+      ).toBe("block");
     } finally { view.cleanup(); }
   });
 
@@ -252,13 +296,20 @@ describe("P4 authoritative description and accessible status", () => {
       terminalStore.invalidateTask(root);
       expect(document.body.textContent).toContain("Refreshing task…");
       expect(document.querySelector('[data-ac-testid="workgroupTask.tooltip"]')).toBeNull();
-      expect(document.querySelector('[data-ac-testid="workgroupTask.description"]')?.textContent).toBe(snapshot().description);
+      expect(
+        document.querySelector('[data-ac-testid="workgroupTask.description"]')?.textContent
+      ).toBe(snapshot().description);
       terminalStore.failTaskRead(terminalStore.beginTaskRead());
       expect(document.body.textContent).toContain("Could not refresh the task.");
       expect(document.querySelector('[data-ac-testid="workgroupTask.tooltip"]')).toBeNull();
       publish({ taskTitle: null, status: null, revision: "legacy:0", tailIncomplete: true });
-      expect(document.querySelector('[data-ac-testid="workgroupTask.title"]')?.textContent).toBe("--No title specified--");
-      expect(document.querySelector('[data-ac-testid="workgroupTask.title"]')?.hasAttribute("aria-describedby")).toBe(false);
+      expect(
+        document.querySelector('[data-ac-testid="workgroupTask.title"]')?.textContent
+      ).toBe("--No title specified--");
+      expect(
+        document.querySelector('[data-ac-testid="workgroupTask.title"]')
+          ?.hasAttribute("aria-describedby")
+      ).toBe(false);
       expect(document.body.textContent).toContain("Task history is incomplete.");
     } finally { view.cleanup(); }
   });
@@ -269,7 +320,9 @@ describe("P4 authoritative description and accessible status", () => {
       terminalStore.failTaskRead(terminalStore.beginTaskRead());
       expect(document.body.textContent).toContain("Could not read the task.");
       publish({ task: null, taskTitle: null, description: "", status: null });
-      expect(document.querySelector('[data-ac-testid="workgroupTask.title"]')?.textContent).toBe("--No title specified--");
+      expect(
+        document.querySelector('[data-ac-testid="workgroupTask.title"]')?.textContent
+      ).toBe("--No title specified--");
       expect(document.body.textContent).not.toContain("Could not read");
     } finally { view.cleanup(); }
   });
@@ -279,8 +332,12 @@ describe("P4 authoritative description and accessible status", () => {
     try {
       publish(); vi.useFakeTimers();
       const title = document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.title"]')!;
-      const tooltip = document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')!;
-      title.getBoundingClientRect = () => ({ left: 20, right: 120, top: 20, bottom: 40, width: 100, height: 20, x: 20, y: 20, toJSON: () => ({}) });
+      const tooltip =
+        document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')!;
+      title.getBoundingClientRect = () => ({
+        left: 20, right: 120, top: 20, bottom: 40,
+        width: 100, height: 20, x: 20, y: 20, toJSON: () => ({})
+      });
       title.dispatchEvent(new Event("pointerenter"));
       title.dispatchEvent(new Event("pointerleave"));
       vi.advanceTimersByTime(149);
@@ -288,16 +345,25 @@ describe("P4 authoritative description and accessible status", () => {
       tooltip.dispatchEvent(new Event("pointerenter"));
       vi.advanceTimersByTime(200);
       expect(tooltip.style.display).toBe("block");
-      Object.defineProperties(tooltip, { scrollHeight: { value: 500 }, clientHeight: { value: 100 } });
-      for (const [key, expected] of [["ArrowDown", 32], ["PageDown", 132], ["Home", 0], ["End", 500]] as const) {
+      Object.defineProperties(tooltip, {
+        scrollHeight: { value: 500 }, clientHeight: { value: 100 }
+      });
+      for (
+        const [key, expected] of
+        [["ArrowDown", 32], ["PageDown", 132], ["Home", 0], ["End", 500]] as const
+      ) {
         const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
-        title.dispatchEvent(event); expect(event.defaultPrevented).toBe(true); expect(tooltip.scrollTop).toBe(expected);
+        title.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(true);
+        expect(tooltip.scrollTop).toBe(expected);
       }
       const tab = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
       title.dispatchEvent(tab); expect(tab.defaultPrevented).toBe(false);
       tooltip.dispatchEvent(new Event("pointerleave")); vi.advanceTimersByTime(150);
       expect(tooltip.style.display).toBe("none");
-      view.cleanup(); vi.runAllTimers(); expect(document.querySelector('[data-ac-testid="workgroupTask.tooltip"]')).toBeNull();
+      view.cleanup();
+      vi.runAllTimers();
+      expect(document.querySelector('[data-ac-testid="workgroupTask.tooltip"]')).toBeNull();
     } finally { view.cleanup(); }
   });
   it("B3 hover Escape closes the tooltip while the focused terminal receives its key", async () => {
@@ -305,31 +371,52 @@ describe("P4 authoritative description and accessible status", () => {
     try {
       publish();
       const title = document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.title"]')!;
-      title.getBoundingClientRect = () => ({ left: 20, right: 120, top: 20, bottom: 40, width: 100, height: 20, x: 20, y: 20, toJSON: () => ({}) });
-      const terminalInput = document.createElement("textarea"); document.body.appendChild(terminalInput);
+      title.getBoundingClientRect = () => ({
+        left: 20, right: 120, top: 20, bottom: 40,
+        width: 100, height: 20, x: 20, y: 20, toJSON: () => ({})
+      });
+      const terminalInput = document.createElement("textarea");
+      document.body.appendChild(terminalInput);
       terminalInput.focus();
       title.dispatchEvent(new Event("pointerenter"));
-      await waitFor(() => expect(document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')?.style.display).toBe("block"));
+      await waitFor(() => expect(
+        document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')
+          ?.style.display
+      ).toBe("block"));
       const received = vi.fn(); terminalInput.addEventListener("keydown", received);
-      const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      const escape = new KeyboardEvent("keydown", {
+        key: "Escape", bubbles: true, cancelable: true
+      });
       terminalInput.dispatchEvent(escape);
       expect(received).toHaveBeenCalledOnce();
       expect(escape.defaultPrevented).toBe(false);
-      expect(document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')?.style.display).toBe("none");
+      expect(
+        document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')
+          ?.style.display
+      ).toBe("none");
       title.focus(); publish({ status: null });
-      const noTooltipEscape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      const noTooltipEscape = new KeyboardEvent("keydown", {
+        key: "Escape", bubbles: true, cancelable: true
+      });
       title.dispatchEvent(noTooltipEscape); expect(noTooltipEscape.defaultPrevented).toBe(false);
       terminalInput.remove();
     } finally { view.cleanup(); }
   });
 
-  it("preserves dismissal through confirmed null and closes without reopening after invalidation", async () => {
-    const target = (id: string, role: string) => document.querySelector<HTMLElement>('[data-ac-testid="workgroupTask.' + id + '"][data-ac-role="' + role + '"]')!;
+  it(
+    "preserves dismissal through confirmed null and closes without reopening after invalidation",
+    async () => {
+    const target = (id: string, role: string) => document.querySelector<HTMLElement>(
+      '[data-ac-testid="workgroupTask.' + id + '"][data-ac-role="' + role + '"]'
+    )!;
     const view = await renderWithCwd(root + "/__agent_x");
     try {
       publish();
       const title = target("title", "surface");
-      title.getBoundingClientRect = () => ({ left: 20, right: 120, top: 20, bottom: 40, width: 100, height: 20, x: 20, y: 20, toJSON: () => ({}) });
+      title.getBoundingClientRect = () => ({
+        left: 20, right: 120, top: 20, bottom: 40,
+        width: 100, height: 20, x: 20, y: 20, toJSON: () => ({})
+      });
       title.focus();
       await waitFor(() => expect(target("tooltip", "overlay").style.display).toBe("block"));
       title.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -343,24 +430,33 @@ describe("P4 authoritative description and accessible status", () => {
       terminalStore.failTaskRead(terminalStore.beginTaskRead());
       publish();
       expect(target("tooltip", "overlay").style.display).toBe("none");
-      const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+      const escape = new KeyboardEvent("keydown", {
+        key: "Escape", bubbles: true, cancelable: true
+      });
       title.dispatchEvent(escape);
       expect(escape.defaultPrevented).toBe(false);
     } finally { view.cleanup(); }
   });
 
-  it("isolates repeated terminal owners and removes open-only listeners and pending work", async () => {
+  it(
+    "isolates repeated terminal owners and removes open-only listeners and pending work",
+    async () => {
     const first = await renderWithCwd(root + "/__agent_x");
     const second = renderWithFakeTransport(() => <WorkgroupTask />, new FakeTransport());
     const add = vi.spyOn(document, "addEventListener");
     const remove = vi.spyOn(document, "removeEventListener");
     try {
       publish(); vi.useFakeTimers();
-      const titles = [...document.querySelectorAll<HTMLElement>('[data-ac-testid="workgroupTask.title"]')];
-      const overlays = [...document.querySelectorAll<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')];
+      const titles =
+        [...document.querySelectorAll<HTMLElement>('[data-ac-testid="workgroupTask.title"]')];
+      const overlays =
+        [...document.querySelectorAll<HTMLElement>('[data-ac-testid="workgroupTask.tooltip"]')];
       expect(new Set(overlays.map(element => element.id)).size).toBe(2);
       for (const title of titles) {
-        title.getBoundingClientRect = () => ({ left: 20, right: 120, top: 20, bottom: 40, width: 100, height: 20, x: 20, y: 20, toJSON: () => ({}) });
+        title.getBoundingClientRect = () => ({
+          left: 20, right: 120, top: 20, bottom: 40,
+          width: 100, height: 20, x: 20, y: 20, toJSON: () => ({})
+        });
         title.dispatchEvent(new Event("pointerenter"));
       }
       vi.advanceTimersByTime(20);
@@ -381,10 +477,13 @@ describe("P4 authoritative description and accessible status", () => {
     } finally { first.cleanup(); second.cleanup(); add.mockRestore(); remove.mockRestore(); }
   });
 
-  it("N3 resolves the nearest room when no snapshot exists and uses the backend completion root", async () => {
+  it(
+    "N3 resolves the nearest room when no snapshot exists and uses the backend completion root",
+    async () => {
     const nestedRoot = "C:/room-unrelated/project/.ac/room-2-real";
     const backendRoot = "C:/ROOM-unrelated/project/.ac/room-2-real";
-    const fake = new FakeTransport(); fake.resolve("task_clean", { workgroupRoot: backendRoot, task: null });
+    const fake = new FakeTransport();
+    fake.resolve("task_clean", { workgroupRoot: backendRoot, task: null });
     const begin = vi.spyOn(terminalStore, "beginTaskMutation");
     const finish = vi.spyOn(terminalStore, "finishTaskMutation");
     const view = await renderWithCwd(nestedRoot + "/__agent_x", fake);
