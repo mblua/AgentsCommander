@@ -81,13 +81,23 @@ function click(el: Element | null): void {
 }
 
 async function expandRow(root: HTMLElement, i: number): Promise<void> {
-  await waitFor(() => expect(root.querySelector(`[data-ac-testid="settings.agentRow.${i}.toggle"]`)).toBeTruthy());
+  await waitFor(() =>
+    expect(
+      root.querySelector(`[data-ac-testid="settings.agentRow.${i}.toggle"]`)
+    ).toBeTruthy()
+  );
   click(root.querySelector(`[data-ac-testid="settings.agentRow.${i}.toggle"]`));
-  await waitFor(() => expect(root.querySelector(`[data-ac-testid="settings.agentRow.${i}.editor"]`)).toBeTruthy());
+  await waitFor(() =>
+    expect(
+      root.querySelector(`[data-ac-testid="settings.agentRow.${i}.editor"]`)
+    ).toBeTruthy()
+  );
 }
 
 function reseedBtn(root: HTMLElement, key: string): HTMLButtonElement | null {
-  return root.querySelector<HTMLButtonElement>(`[data-ac-testid="settings.agent.reseedDefault.${key}"]`);
+  return root.querySelector<HTMLButtonElement>(
+    `[data-ac-testid="settings.agent.reseedDefault.${key}"]`
+  );
 }
 
 describe("SettingsModal re-seed default configuration (Phase 2)", () => {
@@ -150,31 +160,36 @@ describe("SettingsModal re-seed default configuration (Phase 2)", () => {
     }
   });
 
-  it("confirm → calls reseed with the command and toasts success including the backup path", async () => {
-    const backupPath = "C:/cfg/coding-agents/_seed/.claude.bak-20260703";
-    const r = renderAgents([agent("claude", "c", "Claude")], {
-      reseedResolve: { dest: ".claude", backupPath },
-    });
-    try {
-      await expandRow(r.root, 0);
-      await waitFor(() => expect(reseedBtn(r.root, "claude")).toBeTruthy());
-      click(reseedBtn(r.root, "claude"));
-      await waitFor(() =>
-        expect(r.root.querySelector('[data-ac-testid="settings.reseedConfirm.confirm"]')).toBeTruthy(),
-      );
-      click(r.root.querySelector('[data-ac-testid="settings.reseedConfirm.confirm"]'));
+  it(
+    "confirm → calls reseed with the command and toasts success including the backup path",
+    async () => {
+      const backupPath = "C:/cfg/coding-agents/_seed/.claude.bak-20260703";
+      const r = renderAgents([agent("claude", "c", "Claude")], {
+        reseedResolve: { dest: ".claude", backupPath },
+      });
+      try {
+        await expandRow(r.root, 0);
+        await waitFor(() => expect(reseedBtn(r.root, "claude")).toBeTruthy());
+        click(reseedBtn(r.root, "claude"));
+        await waitFor(() =>
+          expect(
+            r.root.querySelector('[data-ac-testid="settings.reseedConfirm.confirm"]')
+          ).toBeTruthy(),
+        );
+        click(r.root.querySelector('[data-ac-testid="settings.reseedConfirm.confirm"]'));
 
-      await waitFor(() =>
-        expect(
-          toastStore.items.some((t) => t.kind === "success" && t.message.includes(backupPath)),
-        ).toBe(true),
-      );
-      const call = r.fake.callsFor(RESEED_CMD)[0];
-      expect(call?.args).toEqual({ command: "claude" });
-    } finally {
-      r.cleanup();
+        await waitFor(() =>
+          expect(
+            toastStore.items.some((t) => t.kind === "success" && t.message.includes(backupPath)),
+          ).toBe(true),
+        );
+        const call = r.fake.callsFor(RESEED_CMD)[0];
+        expect(call?.args).toEqual({ command: "claude" });
+      } finally {
+        r.cleanup();
+      }
     }
-  });
+  );
 
   it("omits the backup clause when backupPath is empty", async () => {
     const r = renderAgents([agent("claude", "c", "Claude")], {
@@ -185,7 +200,9 @@ describe("SettingsModal re-seed default configuration (Phase 2)", () => {
       await waitFor(() => expect(reseedBtn(r.root, "claude")).toBeTruthy());
       click(reseedBtn(r.root, "claude"));
       await waitFor(() =>
-        expect(r.root.querySelector('[data-ac-testid="settings.reseedConfirm.confirm"]')).toBeTruthy(),
+        expect(
+          r.root.querySelector('[data-ac-testid="settings.reseedConfirm.confirm"]')
+        ).toBeTruthy(),
       );
       click(r.root.querySelector('[data-ac-testid="settings.reseedConfirm.confirm"]'));
 
@@ -207,7 +224,9 @@ describe("SettingsModal re-seed default configuration (Phase 2)", () => {
       await waitFor(() => expect(reseedBtn(r.root, "claude")).toBeTruthy());
       click(reseedBtn(r.root, "claude"));
       await waitFor(() =>
-        expect(r.root.querySelector('[data-ac-testid="settings.reseedConfirm.confirm"]')).toBeTruthy(),
+        expect(
+          r.root.querySelector('[data-ac-testid="settings.reseedConfirm.confirm"]')
+        ).toBeTruthy(),
       );
       click(r.root.querySelector('[data-ac-testid="settings.reseedConfirm.confirm"]'));
 
