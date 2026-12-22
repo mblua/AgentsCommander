@@ -329,16 +329,15 @@ isolated!(
 );
 isolated!(issue_6094_release_busy_prior, success("prior", true, true));
 
-async fn deadline(stage: &'static str) {
+async fn deadline(stage: &'static str, site: &'static str) {
     let log = Window::install();
     let child = child_fixture(None).await;
     let c = &child.control;
     c.contend(child.routes(), vec![(stage, usize::MAX)]);
-    let site = if stage == "preclaim" {
-        "prior"
-    } else {
-        "snapshot"
-    };
+    let prior = site == "prior";
+    if prior {
+        c.release_at_coercion();
+    }
     let started = tokio::time::Instant::now();
     let error = tokio::time::timeout(WAIT, first(&child, site))
         .await
@@ -353,6 +352,14 @@ async fn deadline(stage: &'static str) {
         events(c, false);
     } else {
         assert!(error.contains("rollback=none"), "{error}");
+        let mut expected = vec![];
+        if stage == "claimed" {
+            expected.push("claim");
+        }
+        if prior {
+            expected.extend(["coercion", "release"]);
+        }
+        assert_eq!(c.events(), expected);
     }
     assert_eq!(obs.rollback_completed, handoff);
     assert!(!obs.terminal && !obs.transferred);
@@ -362,23 +369,40 @@ async fn deadline(stage: &'static str) {
         .iter()
         .any(|l| l.contains(&format!("reason={stage}"))
             || l.contains(&format!("verification={stage}"))));
+    if prior {
+        // The PTY is free here, so only the recorded failure can refuse the peer.
+        let reason = if stage == "preclaim" {
+            "prior-failure"
+        } else {
+            "prior-proof"
+        };
+        let refusal = format!("rollback=refused stage=peer reason={reason} ");
+        assert_eq!(lines.iter().filter(|l| l.contains(&refusal)).count(), 1);
+    }
     let before = c.events();
     child.shutdown(false).await;
     assert_eq!(before, c.events());
 }
 isolated!(
     issue_6094_release_busy_preclaim_deadline,
-    deadline("preclaim")
+    deadline("preclaim", "prior")
 );
 isolated!(
     issue_6094_release_busy_claimed_deadline,
-    deadline("claimed")
+    deadline("claimed", "snapshot")
+);
+isolated!(
+    issue_6094_release_busy_claimed_deadline_prior,
+    deadline("claimed", "prior")
 );
 isolated!(
     issue_6094_release_busy_reservation_deadline,
-    deadline("reservation")
+    deadline("reservation", "snapshot")
 );
-isolated!(issue_6094_release_busy_final_deadline, deadline("final"));
+isolated!(
+    issue_6094_release_busy_final_deadline,
+    deadline("final", "snapshot")
+);
 
 async fn overlap(site: &'static str) {
     let child = child_fixture(None).await;

@@ -22,6 +22,7 @@ pub(super) struct Probe {
     context: bool,
     retry: Option<tokio::sync::oneshot::Receiver<()>>,
     waiting: bool,
+    release_at_coercion: bool,
 }
 impl Probe {
     fn unlock(&mut self) {
@@ -56,6 +57,10 @@ impl ReplacementFixtureControl {
         let mut p = self.probe.lock().unwrap();
         p.unlock();
         p.busy.clone()
+    }
+    /// Frees the PTY after the failed create rollback and before the peer sees `Retained`.
+    pub(crate) fn release_at_coercion(&self) {
+        self.probe.lock().unwrap().release_at_coercion = true;
     }
     pub(crate) fn events(&self) -> Vec<&'static str> {
         self.probe.lock().unwrap().events.clone()
@@ -145,6 +150,12 @@ impl OwnedReplacementContinuation {
         let Some(c) = &self.fixture else { return };
         let mut probe = c.probe.lock().unwrap();
         probe.events.push(event);
+        if event == "coercion" && probe.release_at_coercion {
+            assert!(probe.holder.is_some(), "PTY must still be held");
+            probe.unlock();
+            probe.steps.clear();
+            probe.events.push("release");
+        }
         if !matches!(event, "coercion" | "peer") {
             return;
         }
