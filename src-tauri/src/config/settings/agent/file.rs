@@ -12,7 +12,9 @@ mod authority;
 pub(crate) mod edit;
 
 #[cfg(test)]
-use super::super::list_active_sources;
+pub(crate) use self::authority::{
+    list_agent_files, read_agent_file_snapshot, AGENT_FILE_CHECKPOINT,
+};
 use super::super::{
     decode_registered_raw, refresh_agent_id_hashes, refresh_pair_id_hashes, source_bytes_revision,
     source_diagnostic, validate_agent_command_text, validate_config_seed_dest, validate_env_rows,
@@ -22,20 +24,14 @@ use super::super::{
 };
 use super::profile::PhysicalProfileSets;
 use super::{
-    collect_registered_profile_gate, duplicate_profile_document, is_valid_profile_letter,
-    physical_profile_sets, profile_container, project_physical_profiles, validate_agent_commands,
-    AgentBackendConfig, AgentConfig, ProfileSlotConfig, RegisteredProfileCapture,
+    duplicate_profile_document, is_valid_profile_letter, physical_profile_sets, profile_container,
+    project_physical_profiles, validate_agent_commands, AgentBackendConfig, AgentConfig,
+    ProfileSlotConfig, RegisteredProfileCapture,
 };
 use crate::config::catalog_format::{
     parse_strict_json, validate_catalog_key, validate_update_command_string,
 };
 use crate::config::instructions_filename::is_safe_instructions_filename;
-#[cfg(test)]
-pub(crate) use authority::AGENT_FILE_CHECKPOINT;
-pub(crate) use authority::{
-    agent_file_checkpoint, observe_agent_file, AgentFileReadReply, AgentFileReadRequest,
-    BoundedSourceObservation,
-};
 #[cfg(test)]
 pub(crate) use edit::{
     prepare_agent_file_edits, remember_agent_file_locked, save_agent_file_locked,
@@ -178,6 +174,46 @@ pub struct AgentFileSaveReply {
     pub diagnostics: Vec<SourceDiagnostic>,
 }
 
+pub(crate) enum AgentFileReadRequest {
+    List,
+    Read(SourceRef),
+}
+pub(crate) enum AgentFileReadReply {
+    List(AgentFileSources),
+    Read(SelectedAgentFileSnapshot),
+}
+
+// Source diagnostics retain bounded observations; Failure never means absence.
+#[derive(Debug, Clone)]
+pub(crate) enum BoundedSourceObservation {
+    Absent,
+    Bytes {
+        bytes: Vec<u8>,
+        witness: crate::path_identity::VerifiedPathIdentity,
+    },
+    Failure(String),
+}
+
+impl BoundedSourceObservation {
+    pub(crate) fn bytes(&self) -> Option<&[u8]> {
+        match self {
+            Self::Bytes { bytes, witness } => {
+                let _captured_identity = witness;
+                Some(bytes)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn profile_input(&self) -> Result<Option<Vec<u8>>, String> {
+        match self {
+            Self::Absent => Ok(None),
+            Self::Bytes { bytes, .. } => Ok(Some(bytes.clone())),
+            Self::Failure(kind) => Err(kind.clone()),
+        }
+    }
+}
+
 pub(crate) fn agent_file_read(path: &Path) -> Result<Vec<u8>, String> {
     crate::path_identity::read_bounded_regular(path, SETTINGS_CAPTURE_LIMIT).map(|(bytes, _)| bytes)
 }
@@ -254,19 +290,6 @@ pub(crate) fn agent_file_projection(
         coding_agent_profiles: profiles,
         ..AppSettings::default()
     })
-}
-
-pub(crate) fn read_agent_file_snapshot(
-    context: &SourceReadContext,
-    source: &SourceRef,
-) -> Result<SelectedAgentFileSnapshot, String> {
-    let path = context
-        .locator(source)
-        .map_err(|_| "sourceContextUnavailable")?;
-    let observation = observe_agent_file(&path);
-    let validation = (source.kind == SourceKind::RegisteredInstance)
-        .then(|| collect_registered_profile_gate(&context.settings_path));
-    snapshot_from_captured_source(context, source, &observation, validation.as_ref())
 }
 
 pub(crate) fn snapshot_from_captured_source(
@@ -447,37 +470,6 @@ fn invalidate_agent_file_snapshot(snapshot: &mut SelectedAgentFileSnapshot, reas
         diagnostic.entry_hint = Some(reason);
     }
     snapshot.diagnostics.push(diagnostic);
-}
-
-#[cfg(test)]
-pub(crate) fn list_agent_files(
-    current: &AppSettings,
-    path: &Path,
-) -> Result<AgentFileSources, String> {
-    let context =
-        SourceReadContext::from_settings(current, path).map_err(|_| "sourceContextUnavailable")?;
-    let sources = list_active_sources(&context)
-        .iter()
-        .map(|source| {
-            let snapshot = read_agent_file_snapshot(&context, source)?;
-            Ok(AgentFileSourceOption {
-                source: snapshot.source,
-                revision: snapshot.revision,
-                context_revision: snapshot.context_revision,
-                format: snapshot.format,
-                availability: snapshot.availability,
-                capabilities: snapshot.capabilities,
-                diagnostics: snapshot.diagnostics,
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    agent_file_sources_reply(
-        sources,
-        current
-            .agent_file_source_by_menu
-            .clone()
-            .unwrap_or_default(),
-    )
 }
 
 pub(crate) fn agent_file_sources_reply(
