@@ -311,7 +311,8 @@ describe("SessionRowMenu catalogue", () => {
       });
       const trigger = q("rootAgent.menu.repo.0")!;
       expect(trigger).not.toBeNull();
-      expect(trigger.getAttribute("class")).toBe("session-context-option session-context-repo-option");
+      expect(trigger.getAttribute("class"))
+        .toBe("session-context-option session-context-repo-option");
       expect(labelOf(trigger)).toBe("AgentsCommander");
       assertIcon(trigger, { kind: "svg", selector: "svg.session-context-repo-icon" });
       expect(trigger.getAttribute("data-ac-role")).toBe("menuitem");
@@ -355,8 +356,10 @@ describe("SessionRowMenu catalogue", () => {
       expect(editor).not.toBeNull();
       const input = editor.querySelector<HTMLInputElement>("input.session-context-title-input")!;
       expect(input.value).toBe("Hello");
-      expect(editor.querySelector("button.session-context-title-btn.save")?.textContent).toBe("Save");
-      expect(editor.querySelector("button.session-context-title-btn.cancel")?.textContent).toBe("Cancel");
+      expect(editor.querySelector("button.session-context-title-btn.save")?.textContent)
+        .toBe("Save");
+      expect(editor.querySelector("button.session-context-title-btn.cancel")?.textContent)
+        .toBe("Cancel");
       const error = container().querySelector(".session-context-title-error")!;
       expect(error.textContent).toBe("boom");
       expect(editor.contains(error)).toBe(false);
@@ -502,7 +505,8 @@ describe("SessionRowMenu catalogue", () => {
     mount({ ...specFor("restart"), ...specFor("detach") }, { prefix: "session.abc" });
     expect(document.querySelector('[data-ac-testid="session.abc.menu"]')).not.toBeNull();
     expect(document.querySelector('[data-ac-testid="session.abc.restart"]')).not.toBeNull();
-    expect(document.querySelector('[data-ac-testid="session.abc.menu.detachToggle"]')).not.toBeNull();
+    expect(document.querySelector('[data-ac-testid="session.abc.menu.detachToggle"]'))
+      .not.toBeNull();
   });
 
   it("derives the repo entry and the browse arrow testids", () => {
@@ -512,7 +516,8 @@ describe("SessionRowMenu catalogue", () => {
       }),
     });
     expect(document.querySelector('[data-ac-testid="rootAgent.menu.repo.0"]')).not.toBeNull();
-    expect(document.querySelector('[data-ac-testid="rootAgent.menu.repo.0.browse.arrow"]')).not.toBeNull();
+    expect(document.querySelector('[data-ac-testid="rootAgent.menu.repo.0.browse.arrow"]'))
+      .not.toBeNull();
   });
 
   // 7. No duplicate testid.
