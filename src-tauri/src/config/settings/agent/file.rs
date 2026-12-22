@@ -9,7 +9,7 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 mod authority;
-mod edit;
+pub(crate) mod edit;
 
 #[cfg(test)]
 use super::super::list_active_sources;
@@ -37,9 +37,8 @@ pub(crate) use authority::{
     BoundedSourceObservation,
 };
 #[cfg(test)]
-pub(crate) use edit::save_agent_file_locked;
 pub(crate) use edit::{
-    persist_agent_file_edits, prepare_agent_file_edits, remember_agent_file_locked,
+    prepare_agent_file_edits, remember_agent_file_locked, save_agent_file_locked,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

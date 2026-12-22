@@ -20,6 +20,7 @@ use super::super::{
     project_physical_profiles, recheck_registered_profile_gate, validate_agent_commands,
     ProfileCellConfig, ProfileSlotConfig,
 };
+use super::authority::CatalogDraft;
 use super::{
     agent_file_checkpoint, agent_file_decode, agent_file_read, read_agent_file_snapshot,
     AgentFileEdits, AgentFileProfileEdit, AgentFileRowAction, AgentFileRowEdit,
@@ -29,6 +30,12 @@ use super::{
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
+
+impl CatalogDraft for AgentFileEdits {
+    fn apply_to(&self, before: &Value) -> Result<Value, String> {
+        prepare_agent_file_edits(before, false, self)
+    }
+}
 
 pub(crate) fn prepare_agent_file_edits(
     before: &Value,
