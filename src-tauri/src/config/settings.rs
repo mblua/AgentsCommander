@@ -29,6 +29,37 @@ use self::context_history::{
     effective_color_sessions,
 };
 pub use self::context_history::{ContextHistoryRetentionDays, ContextHistorySessionWindows};
+use self::field::{
+    default_agent_group_kill_private_bytes, default_agent_group_warn_private_bytes,
+    default_agent_process_kill_private_bytes, default_api_bind, default_api_port,
+    default_branch_staleness_enabled, default_branch_staleness_interval_secs,
+    default_branch_staleness_notify_orchestrator, default_ci_activity_enabled,
+    default_ci_activity_notify_orchestrator, default_ci_sweep_min_interval_secs,
+    default_coord_auto_close_minutes, default_coord_badge_red_minutes,
+    default_coord_badge_yellow_minutes, default_gemini_model, default_git_sweep_concurrency,
+    default_git_sweep_min_interval_secs, default_jev_endpoint, default_jev_margin,
+    default_jev_model, default_jev_threshold, default_jev_timeout_secs, default_main_sidebar_width,
+    default_max_concurrent_agent_processes, default_profiles_schema_version,
+    default_resource_backoff_polling, default_resource_keep_last_snapshot,
+    default_resource_monitor_enabled, default_resource_watchdog_action,
+    default_response_close_idle_seconds, default_restart_resume_agent_prompt,
+    default_restart_resume_orchestrator_prompt, default_room_idle_confirmation_seconds,
+    default_screenshot_capture_hotkey, default_selected_row_rail_color,
+    default_selected_row_rail_width, default_sidebar_compact_hotkey, default_sidebar_style,
+    default_terminal_snapshots_enabled, default_true, default_typing_hold_seconds,
+    default_voice_delay, default_web_bind, default_web_port, default_zoom,
+    RESPONSE_CLOSE_IDLE_SECONDS_MAX, RESPONSE_CLOSE_IDLE_SECONDS_MIN,
+    ROOM_IDLE_CONFIRMATION_SECONDS_MAX, ROOM_IDLE_CONFIRMATION_SECONDS_MIN,
+};
+pub(crate) use self::field::{
+    default_room_number_mask, REMOTE_AGENT_HELP_URL, REMOTE_BLOCKING_MENUS_URL,
+};
+pub use self::field::{
+    ConfigSeedConfig, MainSidebarSide, MainWindowDisplayState, QuotaSourceConfig, QuotaSourceEntry,
+    ResourceWatchdogAction, TelegramNetworkPollErrorLogging, TelegramPollFailureLogLevel,
+    TelegramPollRecoveryLogLevel, WatcherConfig, WatcherDedupe, WatcherEntry, WatcherMode,
+    WindowGeometry, DEFAULT_TYPING_HOLD_SECONDS, TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
+};
 #[cfg(all(test, windows))]
 use self::owner::SettingsOwnerLeaseVerifyFaultGuard;
 #[cfg(test)]
@@ -118,38 +149,6 @@ use agent::{
     validate_registered_overlay_profile_edits, validate_split_canonical_profile_edits,
     write_identity_rows, RegisteredProfileDocument, RegisteredProfileProblemKind, StartupAgentRows,
     AGENTS_INSTANCE_KEYS, CONFIGURATION_COMMAND_PAIRS,
-};
-use field::{
-    default_agent_group_kill_private_bytes, default_agent_group_warn_private_bytes,
-    default_agent_process_kill_private_bytes, default_api_bind, default_api_port,
-    default_branch_staleness_enabled, default_branch_staleness_interval_secs,
-    default_branch_staleness_notify_orchestrator, default_ci_activity_enabled,
-    default_ci_activity_notify_orchestrator, default_ci_sweep_min_interval_secs,
-    default_coord_auto_close_minutes, default_coord_badge_red_minutes,
-    default_coord_badge_yellow_minutes, default_gemini_model, default_git_sweep_concurrency,
-    default_git_sweep_min_interval_secs, default_main_sidebar_width,
-    default_max_concurrent_agent_processes, default_profile_slots, default_profiles_schema_version,
-    default_resource_backoff_polling, default_resource_keep_last_snapshot,
-    default_resource_monitor_enabled, default_resource_watchdog_action,
-    default_response_close_idle_seconds, default_restart_resume_agent_prompt,
-    default_restart_resume_orchestrator_prompt, default_room_idle_confirmation_seconds,
-    default_screenshot_capture_hotkey, default_selected_row_rail_width,
-    default_sidebar_compact_hotkey, default_sidebar_style, default_terminal_snapshots_enabled,
-    default_true, default_typing_hold_seconds, default_voice_delay, default_web_bind,
-    default_web_port, default_zoom, repair_loaded_response_close_settings,
-    repair_loaded_room_idle_confirmation_settings, RESPONSE_CLOSE_IDLE_SECONDS_MAX,
-    RESPONSE_CLOSE_IDLE_SECONDS_MIN, ROOM_IDLE_CONFIRMATION_SECONDS_MAX,
-    ROOM_IDLE_CONFIRMATION_SECONDS_MIN,
-};
-pub(crate) use field::{
-    default_room_number_mask, REMOTE_AGENT_HELP_URL, REMOTE_BLOCKING_MENUS_URL,
-};
-pub use field::{
-    resolve_auto_self_clear, ConfigSeedConfig, MainSidebarSide, MainWindowDisplayState,
-    QuotaSourceConfig, QuotaSourceEntry, ResourceWatchdogAction, TelegramNetworkPollErrorLogging,
-    TelegramPollFailureLogLevel, TelegramPollRecoveryLogLevel, WatcherConfig, WatcherDedupe,
-    WatcherEntry, WatcherMode, WindowGeometry, DEFAULT_TYPING_HOLD_SECONDS,
-    TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
 };
 #[cfg(test)]
 pub(crate) use instance::settings_fixture_path;
@@ -959,28 +958,30 @@ impl AppSettings {
     }
 }
 
-fn default_jev_model() -> String {
-    "jev-1.13.0".to_string()
+/// Apply the master veto, then the explicit per-agent override, then the caller's class default.
+pub fn resolve_auto_self_clear(settings: &AppSettings, agent_name: &str, default_on: bool) -> bool {
+    if !settings.auto_self_clear_enabled {
+        return false; // global master kill switch wins
+    }
+    if let Some(explicit) = settings.auto_self_clear_by_agent.get(agent_name) {
+        return *explicit; // explicit per-agent override wins while enabled
+    }
+    default_on // class-aware default
 }
 
-fn default_jev_endpoint() -> String {
-    "https://api.typesafe.ai/v1/systemone".to_string()
+fn default_profile_slots() -> BTreeMap<String, ProfileSlotConfig> {
+    let slot = ProfileSlotConfig {
+        label: String::new(),
+    };
+    BTreeMap::from([("A".to_string(), slot)])
 }
 
-fn default_jev_timeout_secs() -> u64 {
-    20
+fn repair_loaded_response_close_settings(settings: &mut AppSettings, source: &str) {
+    self::field::repair_response_close(&mut settings.response_close_idle_seconds, source);
 }
 
-fn default_jev_threshold() -> f32 {
-    0.70
-}
-
-fn default_jev_margin() -> f32 {
-    0.15
-}
-
-fn default_selected_row_rail_color() -> String {
-    "#FFFFFF".to_string()
+fn repair_loaded_room_idle_confirmation_settings(settings: &mut AppSettings, source: &str) {
+    self::field::repair_room_idle(&mut settings.room_idle_confirmation_seconds, source);
 }
 
 impl From<&AppSettings> for ResourceLimits {

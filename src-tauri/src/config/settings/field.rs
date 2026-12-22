@@ -1,12 +1,10 @@
 //! Leaf value types and serde default functions used by `AppSettings` fields.
 //! Owns small config types such as `ConfigSeedConfig`, `WatcherEntry`, `QuotaSourceEntry` and
 //! the Telegram log levels, the `default_*` functions, timing bounds and their in-memory
-//! repairs, and `resolve_auto_self_clear`.
+//! repairs.
 //! It holds no state and does no IO; how watchers and quota sources run lives elsewhere.
 
-use super::{AppSettings, ProfileSlotConfig};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 
 /// Optional config-folder seed for a coding agent. When active, AC copies a
 /// template config folder (chosen by convention across profile > matrix >
@@ -289,33 +287,32 @@ pub(crate) fn default_room_number_mask() -> String {
     "##".to_string()
 }
 
-/// Resolve the effective auto-self-clear flag for an agent.
-/// Precedence: the global master `auto_self_clear_enabled` is an absolute kill
-/// switch (off => off for all); else an explicit per-agent override
-/// (`auto_self_clear_by_agent[name]`) wins; else the class-aware default
-/// (`default_on` = true for coordinator/Root, false for specialists), computed
-/// at the call site. Master-first so one toggle reliably disables everything.
-pub fn resolve_auto_self_clear(settings: &AppSettings, agent_name: &str, default_on: bool) -> bool {
-    if !settings.auto_self_clear_enabled {
-        return false; // global master kill switch wins
-    }
-    if let Some(explicit) = settings.auto_self_clear_by_agent.get(agent_name) {
-        return *explicit; // explicit per-agent override wins while enabled
-    }
-    default_on // class-aware default
+pub(crate) fn default_jev_model() -> String {
+    "jev-1.13.0".to_string()
+}
+
+pub(crate) fn default_jev_endpoint() -> String {
+    "https://api.typesafe.ai/v1/systemone".to_string()
+}
+
+pub(crate) fn default_jev_timeout_secs() -> u64 {
+    20
+}
+
+pub(crate) fn default_jev_threshold() -> f32 {
+    0.70
+}
+
+pub(crate) fn default_jev_margin() -> f32 {
+    0.15
+}
+
+pub(crate) fn default_selected_row_rail_color() -> String {
+    "#FFFFFF".to_string()
 }
 
 pub(crate) fn default_profiles_schema_version() -> u32 {
     2
-}
-
-pub(crate) fn default_profile_slots() -> BTreeMap<String, ProfileSlotConfig> {
-    BTreeMap::from([(
-        "A".to_string(),
-        ProfileSlotConfig {
-            label: String::new(),
-        },
-    )])
 }
 
 pub(crate) fn default_telegram_network_first_failure_level() -> TelegramPollFailureLogLevel {
@@ -486,16 +483,14 @@ pub(crate) fn default_response_close_idle_seconds() -> u32 {
 }
 
 /// Disk repair changes only the effective value, without requesting a write.
-pub(crate) fn repair_loaded_response_close_settings(settings: &mut AppSettings, source: &str) {
-    if !(RESPONSE_CLOSE_IDLE_SECONDS_MIN..=RESPONSE_CLOSE_IDLE_SECONDS_MAX)
-        .contains(&settings.response_close_idle_seconds)
-    {
+pub(crate) fn repair_response_close(value: &mut u32, source: &str) {
+    if !(RESPONSE_CLOSE_IDLE_SECONDS_MIN..=RESPONSE_CLOSE_IDLE_SECONDS_MAX).contains(value) {
         log::warn!(
             "Invalid responseCloseIdleSeconds={} from {source}: expected 60..=3600; using 60 in \
                 memory",
-            settings.response_close_idle_seconds
+            *value
         );
-        settings.response_close_idle_seconds = DEFAULT_RESPONSE_CLOSE_IDLE_SECONDS;
+        *value = DEFAULT_RESPONSE_CLOSE_IDLE_SECONDS;
     }
 }
 
@@ -508,19 +503,14 @@ pub(crate) fn default_room_idle_confirmation_seconds() -> u32 {
 }
 
 /// Disk repair changes only the effective value, without requesting a write.
-pub(crate) fn repair_loaded_room_idle_confirmation_settings(
-    settings: &mut AppSettings,
-    source: &str,
-) {
-    if !(ROOM_IDLE_CONFIRMATION_SECONDS_MIN..=ROOM_IDLE_CONFIRMATION_SECONDS_MAX)
-        .contains(&settings.room_idle_confirmation_seconds)
-    {
+pub(crate) fn repair_room_idle(value: &mut u32, source: &str) {
+    if !(ROOM_IDLE_CONFIRMATION_SECONDS_MIN..=ROOM_IDLE_CONFIRMATION_SECONDS_MAX).contains(value) {
         log::warn!(
             "Invalid roomIdleConfirmationSeconds={} from {source}: expected 1..=3600; using 15 in \
                 memory",
-            settings.room_idle_confirmation_seconds
+            *value
         );
-        settings.room_idle_confirmation_seconds = DEFAULT_ROOM_IDLE_CONFIRMATION_SECONDS;
+        *value = DEFAULT_ROOM_IDLE_CONFIRMATION_SECONDS;
     }
 }
 

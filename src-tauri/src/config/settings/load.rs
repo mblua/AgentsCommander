@@ -2,15 +2,13 @@
 //! Owns `compose_settings_parts` (project projection, agents file, overlay, decode with base
 //! fallback), `load_settings` and when it runs the root-token and migration save, the wake-rule and
 //! window migrations, and read-only probes such as `read_log_level_only`.
-//! Source capture, CLI loaders, backups and validation live in submodules; writing lives in `save`.
+//! Validates and repairs `AppSettings`. Submodules handle capture, CLI, backups and value checks.
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use super::project_path as projects;
 use super::project_path::ProjectPathPersistenceState;
 use super::save::persist_loaded_settings_migrations;
-#[cfg(test)]
-use super::select_project_source_locked;
 use super::{
     adopt_orphaned_profiles, agents_instance_path, agents_layer_state_at,
     agents_layer_state_at_labeled, apply_project_decode_to_value, canonical_profile_source,
@@ -41,74 +39,116 @@ use super::{
 };
 use crate::config::local_overlay::LocalSettingsOverlay;
 use serde_json::{Map, Value};
-use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
 
 mod backup;
 mod capture;
-mod cli;
 mod validate;
+pub use self::capture::{load_settings_for_cli, load_settings_for_cli_strict};
+#[cfg(test)]
+pub(crate) use self::capture::{
+    load_settings_for_cli_from_path, load_settings_for_cli_strict_from_path,
+};
+#[cfg(test)]
+pub(crate) use self::capture::{parse_settings_json, parse_settings_json_with_projection};
+pub(crate) use self::validate::parse_api_server_socket_addr;
+pub use self::validate::{
+    config_seed_dest_os_token_stem, validate_config_seed_dest, validate_room_number_mask,
+    validate_screenshot_hotkey, validate_sidebar_compact_hotkey, CONFIG_SEED_OS_TOKENS,
+    ROOM_NUMBER_MASK_MAX_WIDTH,
+};
 pub(crate) use backup::{
     rotate_settings_backups, rotate_settings_backups_labeled, write_pre_384_v1_backup,
 };
 #[cfg(test)]
 pub(crate) use backup::{settings_backup_path, SETTINGS_BACKUP_KEEP};
 pub(crate) use capture::{capture_project_settings, capture_project_settings_with_startup};
-pub use cli::{load_settings_for_cli, load_settings_for_cli_strict};
-#[cfg(test)]
-pub(crate) use cli::{load_settings_for_cli_from_path, load_settings_for_cli_strict_from_path};
-pub(crate) use validate::parse_api_server_socket_addr;
-pub use validate::{
-    config_seed_dest_os_token_stem, merge_protected_coding_agent_settings,
-    validate_and_repair_settings, validate_api_server_settings, validate_config_seed_dest,
-    validate_resource_settings, validate_room_number_mask, validate_screenshot_hotkey,
-    validate_sidebar_compact_hotkey, validate_typing_hold_settings, CONFIG_SEED_OS_TOKENS,
-    ROOM_NUMBER_MASK_MAX_WIDTH,
-};
 
-/// (D5): `settings_path` is `Some` on every production loader and `None` on
-/// the in-module test call sites. `None` means "no overlay lookup".
-#[cfg(test)]
-pub(crate) fn parse_settings_json(
-    contents: &str,
-    source: &str,
-    settings_path: Option<&Path>,
-) -> Result<(AppSettings, bool), String> {
-    match settings_path {
-        None => parse_settings_json_with_projection(contents, source, None, None),
-        Some(path) => {
-            let transaction =
-                empty_project_transaction(path, "parse_settings_json").map_err(|error| {
-                    report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings)
-                })?;
-            let selected = select_project_source_locked(&transaction).map_err(|error| {
-                report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings)
-            })?;
-            parse_settings_json_with_projection(
-                contents,
-                source,
-                Some(path),
-                Some(&selected.projection),
-            )
-        }
+pub fn validate_and_repair_settings(settings: &mut AppSettings) -> Result<(), String> {
+    settings.normalize_context_history_sessions();
+    if !(RESPONSE_CLOSE_IDLE_SECONDS_MIN..=RESPONSE_CLOSE_IDLE_SECONDS_MAX)
+        .contains(&settings.response_close_idle_seconds)
+    {
+        return Err("responseCloseIdleSeconds must be between 60 and 3600 seconds".to_string());
     }
+    if !(ROOM_IDLE_CONFIRMATION_SECONDS_MIN..=ROOM_IDLE_CONFIRMATION_SECONDS_MAX)
+        .contains(&settings.room_idle_confirmation_seconds)
+    {
+        return Err("roomIdleConfirmationSeconds must be between 1 and 3600 seconds".to_string());
+    }
+    validate_preflight_timeouts(settings)?;
+    adopt_orphaned_profiles(settings);
+    normalize_agent_backend_configs(settings)?;
+    repair_coding_agent_profiles_config(&mut settings.coding_agent_profiles, &settings.agents);
+    validate_agent_commands(settings)?;
+    refresh_agent_id_hashes(&mut settings.agents);
+    refresh_pair_id_hashes(&settings.agents, &mut settings.coding_agent_profiles);
+    validate_screenshot_hotkey(&settings.screenshot_capture_hotkey)?;
+    validate_sidebar_compact_hotkey(&settings.sidebar_compact_hotkey)?;
+    validate_room_number_mask(&settings.room_number_mask)?;
+    validate_api_server_settings(settings)?;
+    validate_typing_hold_settings(settings)?;
+    validate_resource_settings(settings)
 }
 
-#[cfg(test)]
-pub(crate) fn parse_settings_json_with_projection(
-    contents: &str,
-    source: &str,
-    settings_path: Option<&Path>,
-    projection: Option<&Map<String, Value>>,
-) -> Result<(AppSettings, bool), String> {
-    parse_settings_json_with_projection_labeled(
-        contents,
-        source,
-        settings_path,
-        settings_path,
-        projection,
-    )
+/// Reject a settings update whose typing-hold window is outside the
+/// accepted range. Called on every save path, so the invalid candidate is
+/// discarded before `save_settings` and the persisted (and live) value stays
+/// untouched.
+pub fn validate_typing_hold_settings(settings: &AppSettings) -> Result<(), String> {
+    let seconds = settings.typing_hold_seconds;
+    if !(TYPING_HOLD_SECONDS_MIN..=TYPING_HOLD_SECONDS_MAX).contains(&seconds) {
+        return Err(format!(
+            "typingHoldSeconds must be between {TYPING_HOLD_SECONDS_MIN} and \
+            {TYPING_HOLD_SECONDS_MAX} (got {seconds})"
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_api_server_settings(settings: &mut AppSettings) -> Result<(), String> {
+    let bind = settings.api_server_bind.trim().to_string();
+    parse_api_server_socket_addr(&bind, settings.api_server_port)?;
+    settings.api_server_bind = bind;
+    Ok(())
+}
+
+pub fn merge_protected_coding_agent_settings(
+    current: &AppSettings,
+    mut incoming: AppSettings,
+) -> AppSettings {
+    incoming.coding_agent_profiles = current.coding_agent_profiles.clone();
+
+    for incoming_agent in &mut incoming.agents {
+        if let Some(current_agent) = current.agents.iter().find(|a| a.id == incoming_agent.id) {
+            incoming_agent.envs = current_agent.envs.clone();
+            incoming_agent.isolated_home = current_agent.isolated_home;
+        }
+    }
+
+    incoming
+}
+
+pub fn validate_resource_settings(settings: &AppSettings) -> Result<(), String> {
+    // Floor at 1 (a value of 0 would block every agent launch); no upper ceiling.
+    // The user sets this deliberately and is responsible for sizing it to their machine.
+    if settings.max_concurrent_agent_processes == 0 {
+        return Err("maxConcurrentAgentProcesses must be at least 1".to_string());
+    }
+    if settings.agent_group_warn_private_bytes > settings.agent_group_kill_private_bytes {
+        return Err(
+            "agentGroupWarnPrivateBytes must be less than or equal to agentGroupKillPrivateBytes"
+                .to_string(),
+        );
+    }
+    if settings.agent_group_kill_private_bytes == 0 {
+        return Err("agentGroupKillPrivateBytes must be greater than 0".to_string());
+    }
+    if settings.agent_process_kill_private_bytes == 0 {
+        return Err("agentProcessKillPrivateBytes must be greater than 0".to_string());
+    }
+    Ok(())
 }
 
 pub(crate) fn parse_settings_json_with_projection_labeled(
