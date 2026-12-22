@@ -6,6 +6,7 @@
 //! It only records and gates; it grants no product authority and changes no finalizer
 //! accounting. The real replacement state lives in `replacement`.
 
+mod retained_create;
 use std::sync::atomic::Ordering;
 
 use std::sync::{Arc, Mutex, Weak};
@@ -31,6 +32,8 @@ pub(crate) enum ReplacementFixtureCut {
     Inserted,
     BeforeSourceValidation,
     BeforeBackendSpawn,
+    BeforeMetadata,
+    BeforeRollback,
     ContextNativeEnter,
     ContextNativeReturned,
     SeedNativeEnter,
@@ -129,6 +132,8 @@ impl ReplacementFixtureOwnerWeak {
 #[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct ReplacementFixtureOwnerObservation {
+    pub(crate) preparing_released: bool,
+    pub(crate) reservations: (bool, bool),
     pub(crate) source_stop: Option<OwnedSourceStop>,
     pub(crate) source_unwound: bool,
     pub(crate) source_stopped: bool,
@@ -162,6 +167,7 @@ pub(crate) struct ReplacementFixtureReceipt {
 #[cfg(test)]
 #[derive(Debug, Default)]
 pub(crate) struct ReplacementFixtureControl {
+    probe: Mutex<retained_create::Probe>,
     pub(crate) native_await_panic: Mutex<Option<NativeAwaitPanicOnce>>,
     pub(crate) context_notification: Mutex<FixtureContextNotification>,
     pub(crate) restoration_failed: std::sync::atomic::AtomicBool,
@@ -175,6 +181,10 @@ pub(crate) struct ReplacementFixtureControl {
     pub(crate) source_panic: Mutex<Option<oneshot::Receiver<()>>>,
     pub(crate) live_receiver_drop: Mutex<Option<oneshot::Receiver<()>>>,
     pub(crate) actions: Mutex<Vec<ReplacementFixtureAction>>,
+    pub(crate) collision_visits: Mutex<Option<Vec<&'static str>>>,
+    pub(crate) collision: Mutex<Option<&'static str>>,
+    pub(crate) armed: std::sync::atomic::AtomicBool,
+    pub(crate) consumed: std::sync::atomic::AtomicBool,
     pub(crate) mock_backend: std::sync::atomic::AtomicBool,
     pub(super) identity: Mutex<Option<(Uuid, Uuid, PendingCreateBinding)>>,
     pub(crate) receipts: Mutex<Vec<ReplacementFixtureReceipt>>,
@@ -352,6 +362,11 @@ impl ReplacementFixtureControl {
         let state = owner.state.lock().ok()?;
         let progress = state.replacement.as_ref()?;
         Some(ReplacementFixtureOwnerObservation {
+            preparing_released: progress.preparing_released,
+            reservations: (
+                progress.create_reservation.is_some(),
+                progress.work_reservation.is_some(),
+            ),
             source_stop: progress.source_stop,
             source_unwound: progress.source_executor == SourceExecutorObservation::Stopped,
             source_stopped: matches!(
@@ -527,6 +542,7 @@ impl ReplacementFixtureControl {
             ReplacementFixtureAction::Pause { cut: selected, .. } |
             ReplacementFixtureAction::PanicOnce { cut: selected } if *selected == cut)
         });
+        self.capture_at(cut, owned);
         self.record(owned, cut);
         match action {
             Some(ReplacementFixtureAction::Pause { resume, .. }) => resume.await.is_ok(),
@@ -562,6 +578,12 @@ impl ReplacementFixtureControl {
         ))
     }
 
+    fn visit_collision(&self, site: &'static str) {
+        if let Some(visits) = self.collision_visits.lock().unwrap().as_mut() {
+            visits.push(site);
+        }
+    }
+
     pub(super) fn record(&self, owned: &OwnedReplacementContinuation, cut: ReplacementFixtureCut) {
         self.record_outcome(owned, cut, None);
     }
@@ -573,6 +595,9 @@ impl ReplacementFixtureControl {
         outcome: Option<ReplacementFixtureOutcome>,
     ) {
         self.validate_identity(owned);
+        if cut == ReplacementFixtureCut::BeforeBackendSpawn {
+            self.visit_collision("spawn");
+        }
         let receipt = ReplacementFixtureReceipt {
             operation: owned.owner.operation,
             binding: owned.binding(),
@@ -816,5 +841,29 @@ pub(super) fn reject_altered_retention(
             })
             .collect();
         rejects(&crossed);
+    }
+}
+
+impl OwnedReplacementContinuation {
+    pub(crate) fn arm_collision(&self) {
+        if let Some(c) = &self.fixture {
+            c.visit_collision("arm");
+            c.armed
+                .store(c.collision.lock().unwrap().is_some(), Ordering::Release);
+        }
+    }
+
+    pub(super) fn collide<'a>(
+        &self,
+        site: &'static str,
+        pty: &'a Mutex<PtyManager>,
+    ) -> Option<std::sync::MutexGuard<'a, PtyManager>> {
+        let c = self.fixture.as_ref()?;
+        c.visit_collision(site);
+        if *c.collision.lock().unwrap() != Some(site) || !c.armed.swap(false, Ordering::AcqRel) {
+            return None;
+        }
+        assert!(!c.consumed.swap(true, Ordering::AcqRel));
+        Some(pty.lock().unwrap())
     }
 }
