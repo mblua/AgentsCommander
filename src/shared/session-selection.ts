@@ -107,19 +107,123 @@ interface CauseRule {
 
 /** One rule per selection source; mirrors the SessionSelectionCause union. */
 const CAUSE_RULES: ReadonlyMap<string, CauseRule> = new Map<string, CauseRule>([
-  ["initialHydration", { modes: ["none"], userInitiated: false, revisionZero: true, message: "initialHydration requires none/false/revision 0" }],
-  ["sessionCreated", { modes: ["live"], userInitiated: null, revisionZero: false, message: "sessionCreated requires live" }],
-  ["userSwitch", { modes: ["live", "dormant"], userInitiated: true, revisionZero: false, message: "userSwitch requires live|dormant and true" }],
-  ["manualClose", { modes: ["live", "none"], userInitiated: true, revisionZero: false, message: "manualClose requires live|none and true" }],
-  ["autoClose", { modes: ["none"], userInitiated: false, revisionZero: false, message: "autoClose requires none/false" }],
-  ["restart", { modes: ["live", "none"], userInitiated: null, revisionZero: false, message: "restart requires live|none" }],
-  ["restore", { modes: null, userInitiated: false, revisionZero: false, message: "restore requires false" }],
-  ["detach", { modes: ["live", "none"], userInitiated: true, revisionZero: false, message: "detach requires live|none and true" }],
-  ["attach", { modes: ["live", "dormant"], userInitiated: true, revisionZero: false, message: "attach requires live|dormant and true" }],
-  ["spawnRollback", { modes: ["none"], userInitiated: false, revisionZero: false, message: "spawnRollback requires none/false" }],
-  ["resourceMonitor", { modes: ["none"], userInitiated: null, revisionZero: false, message: "resourceMonitor requires none" }],
-  ["backgroundCleanup", { modes: ["none"], userInitiated: false, revisionZero: false, message: "backgroundCleanup requires none/false" }],
-  ["livenessReconcile", { modes: ["dormant", "none"], userInitiated: false, revisionZero: false, message: "livenessReconcile requires dormant|none and false" }],
+  [
+    "initialHydration",
+    {
+      modes: ["none"],
+      userInitiated: false,
+      revisionZero: true,
+      message: "initialHydration requires none/false/revision 0"
+    }
+  ],
+  [
+    "sessionCreated",
+    {
+      modes: ["live"],
+      userInitiated: null,
+      revisionZero: false,
+      message: "sessionCreated requires live"
+    }
+  ],
+  [
+    "userSwitch",
+    {
+      modes: ["live", "dormant"],
+      userInitiated: true,
+      revisionZero: false,
+      message: "userSwitch requires live|dormant and true"
+    }
+  ],
+  [
+    "manualClose",
+    {
+      modes: ["live", "none"],
+      userInitiated: true,
+      revisionZero: false,
+      message: "manualClose requires live|none and true"
+    }
+  ],
+  [
+    "autoClose",
+    {
+      modes: ["none"],
+      userInitiated: false,
+      revisionZero: false,
+      message: "autoClose requires none/false"
+    }
+  ],
+  [
+    "restart",
+    {
+      modes: ["live", "none"],
+      userInitiated: null,
+      revisionZero: false,
+      message: "restart requires live|none"
+    }
+  ],
+  [
+    "restore",
+    {
+      modes: null,
+      userInitiated: false,
+      revisionZero: false,
+      message: "restore requires false"
+    }
+  ],
+  [
+    "detach",
+    {
+      modes: ["live", "none"],
+      userInitiated: true,
+      revisionZero: false,
+      message: "detach requires live|none and true"
+    }
+  ],
+  [
+    "attach",
+    {
+      modes: ["live", "dormant"],
+      userInitiated: true,
+      revisionZero: false,
+      message: "attach requires live|dormant and true"
+    }
+  ],
+  [
+    "spawnRollback",
+    {
+      modes: ["none"],
+      userInitiated: false,
+      revisionZero: false,
+      message: "spawnRollback requires none/false"
+    }
+  ],
+  [
+    "resourceMonitor",
+    {
+      modes: ["none"],
+      userInitiated: null,
+      revisionZero: false,
+      message: "resourceMonitor requires none"
+    }
+  ],
+  [
+    "backgroundCleanup",
+    {
+      modes: ["none"],
+      userInitiated: false,
+      revisionZero: false,
+      message: "backgroundCleanup requires none/false"
+    }
+  ],
+  [
+    "livenessReconcile",
+    {
+      modes: ["dormant", "none"],
+      userInitiated: false,
+      revisionZero: false,
+      message: "livenessReconcile requires dormant|none and false"
+    }
+  ],
 ]);
 
 function violatesCauseRule(
