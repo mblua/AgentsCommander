@@ -15,7 +15,7 @@ mod identity;
 mod inventory;
 mod prepare;
 mod proof;
-mod publication;
+pub(crate) mod publication;
 mod read;
 
 pub(crate) use coordination::read_own_source_journal;
@@ -86,11 +86,8 @@ pub(crate) use prepare::PreparedSourceCandidate;
 pub(crate) use prepare::SourceOriginalProofAggregate;
 #[cfg(test)]
 pub(crate) use prepare::SOURCE_GENERAL_PROTECTED;
-pub(crate) use publication::publish_source_intent_with_validation;
 #[cfg(test)]
 pub(crate) use publication::read_own_source_intent;
-pub(crate) use publication::source_complete_proof;
-pub(crate) use publication::update_own_source_journal_with_validation;
 pub(crate) use read::decode_registered_raw;
 pub(crate) use read::list_active_sources;
 pub(crate) use read::read_source_snapshot;
