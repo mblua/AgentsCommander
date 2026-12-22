@@ -7,7 +7,8 @@ use crate::config::project_settings::{
     canonical_color, load_workgroup_groups, palette_snapshot, registered_color,
     save_project_color_with_palette, save_workgroup_groups, PaletteEdit, WorkgroupGroupsConfig,
 };
-use crate::config::settings::{instance_settings_target, SettingsFileTarget, SettingsState};
+use crate::config::settings::instance::{instance_settings_target, SettingsFileTarget};
+use crate::config::settings::SettingsState;
 use crate::web::broadcast::WsBroadcaster;
 use crate::web::event_broadcast::{broadcast_all, DesktopBroadcastEvents};
 use serde_json::{json, Value};
