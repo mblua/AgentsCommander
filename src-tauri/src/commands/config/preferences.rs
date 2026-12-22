@@ -56,6 +56,22 @@ async fn persist_conditional(
     Ok(true)
 }
 
+/// Persists `web_server_enabled: true` when `check` accepts the live settings. `check` runs
+/// under the settings write lock, so nothing can change between the check and the save.
+pub(crate) async fn enable_web_server_with_saver(
+    settings: &SettingsState,
+    check: impl FnOnce(&AppSettings) -> Result<bool, String>,
+    save: impl FnOnce(&AppSettings) -> Result<AppSettings, String>,
+) -> Result<bool, String> {
+    persist_conditional(
+        settings,
+        check,
+        |candidate| candidate.web_server_enabled = true,
+        save,
+    )
+    .await
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) async fn disable_auto_update_with_saver(
     settings: &SettingsState,

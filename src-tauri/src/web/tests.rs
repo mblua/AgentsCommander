@@ -9,6 +9,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Semaphore};
 
 mod automation_page;
+mod board_start;
 mod static_access;
 // §1453 D2: Display preserva byte a byte los strings historicos de app.log,
 // incluida la forma IPv6 bracketed que solo el SocketAddr produce bien.
@@ -588,6 +589,23 @@ fn real_adapter_state() -> (tauri::App, commands::WsState) {
     (app, state)
 }
 
+/// Registers in `app` every state a board click takes from it. Returns the server handle.
+fn manage_board_states(app: &tauri::App, state: &commands::WsState) -> crate::WebServerHandle {
+    let handle = crate::WebServerHandle::default();
+    assert!(app.manage(handle.clone()));
+    assert!(app.manage(Arc::new(WebAccessToken::new(TOKEN.to_string()))));
+    assert!(app.manage(Arc::clone(&state.session_mgr)));
+    assert!(app.manage(Arc::clone(&state.pty_mgr)));
+    assert!(app.manage(state.broadcaster.clone()));
+    assert!(app.manage(crate::shutdown::ShutdownSignal::new()));
+    assert!(
+        app.manage(command_port::ManagedWebCommandDispatcher(Arc::new(
+            commands::WebCommandsDispatcher::new(state.clone()),
+        )))
+    );
+    handle
+}
+
 fn begin_test_generation(
     handle: &crate::WebServerHandle,
     state: &commands::WsState,
@@ -602,6 +620,7 @@ fn begin_test_generation(
         state.broadcaster.clone(),
         app.clone(),
         crate::shutdown::ShutdownSignal::new(),
+        crate::commands::config::WebServerBindRule::Configured,
     )
 }
 

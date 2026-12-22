@@ -911,6 +911,7 @@ pub(super) fn start_web_server(
             start.broadcaster,
             app.handle().clone(),
             shutdown.clone(),
+            commands::config::WebServerBindRule::Configured,
         );
         match tauri::async_runtime::block_on(waiter.wait()) {
             Ok(true) => {

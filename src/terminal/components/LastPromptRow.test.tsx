@@ -9,7 +9,7 @@ import LastPromptRow from "./LastPromptRow";
 vi.mock("../../shared/platform", () => ({ isTauri: true, isBrowser: false }));
 
 const selector = '[data-ac-testid="sidebar.questionBoard"]';
-const hint = "Enable the web server in Settings to open the question board.";
+const failure = "The web server is stopping. Try again in a moment.";
 
 function mount() {
   const fake = new FakeTransport();
@@ -58,18 +58,17 @@ describe("LastPromptRow", () => {
     }
   });
 
-  it("restarts one settings alert on each failure and cancels it on exit", async () => {
+  it("restarts one backend alert on each failure and cancels it on exit", async () => {
     vi.useFakeTimers();
     const { root, fake, button, cleanup } = mount();
-    fake.reject("question_board_open", "raw backend failure");
+    fake.reject("question_board_open", failure);
     const alert = () => root.querySelector('.toast-error[role="alert"]');
     try {
       button.click();
       await vi.advanceTimersByTimeAsync(0);
       expect(fake.callsFor("question_board_open")).toHaveLength(1);
       const first = alert();
-      expect(first?.textContent).toBe(hint);
-      expect(root.innerHTML).not.toContain("raw backend failure");
+      expect(first?.textContent).toBe(failure);
 
       await vi.advanceTimersByTimeAsync(2000);
       button.click();
@@ -78,13 +77,13 @@ describe("LastPromptRow", () => {
       expect(alert()).not.toBe(first);
       expect(root.querySelectorAll(".toast-error")).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(2999);
-      expect(alert()?.textContent).toBe(hint);
+      expect(alert()?.textContent).toBe(failure);
       await vi.advanceTimersByTimeAsync(1);
       expect(alert()).toBeNull();
 
       button.click();
       await vi.advanceTimersByTimeAsync(0);
-      expect(alert()?.textContent).toBe(hint);
+      expect(alert()?.textContent).toBe(failure);
       expect(vi.getTimerCount()).toBe(1);
     } finally {
       cleanup();

@@ -526,7 +526,7 @@ See [Co-managed rooms](../features/co-managed-rooms.md).
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `webServerEnabled` | bool | `false` | Enable the embedded HTTP / WebSocket server. |
+| `webServerEnabled` | bool | `false` | Enable the embedded HTTP / WebSocket server. The first click on the question board button sets it to `true`, only when `webServerBind` is a loopback address. |
 | `webServerPort` | u16 | platform-default per binary suffix | Listening port. |
 | `webServerBind` | string | `"127.0.0.1"` | Bind address. Use `"0.0.0.0"` only if you understand the implications. |
 
@@ -540,7 +540,9 @@ distributed agents. The API's IP/ADDRESS display and `apiServerEnabled`,
 `apiServerBind`, and `apiServerPort` do not configure the web listener.
 
 The safe defaults remain `webServerEnabled: false` and
-`webServerBind: "127.0.0.1"`. External access is an explicit opt-in, and it
+`webServerBind: "127.0.0.1"`. The first click on the question board button turns
+the server on by itself, in new and existing installations, but only on a
+loopback address. External access is still an explicit opt-in, and it
 exposes live terminal content to every party that can reach and authenticate to
 the listener.
 

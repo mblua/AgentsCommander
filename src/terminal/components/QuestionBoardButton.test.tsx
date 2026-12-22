@@ -107,15 +107,20 @@ describe("QuestionBoardButton", () => {
     expect(onError).not.toHaveBeenCalled();
   });
 
-  it("reports only the settings hint to the parent on open failure", async () => {
-    api.open.mockRejectedValue("raw failure");
+  it.each([
+    ["the backend text", "Port 9 is already in use.", "Port 9 is already in use."],
+    [
+      "the settings hint for any other failure",
+      new Error("raw failure"),
+      "Enable the web server in Settings to open the question board.",
+    ],
+  ])("reports %s to the parent on open failure", async (_name, reason, message) => {
+    api.open.mockRejectedValue(reason);
     mount().click();
     await flush();
     expect(api.open).toHaveBeenCalledTimes(1);
     expect(onError).toHaveBeenCalledTimes(1);
-    expect(onError).toHaveBeenCalledWith(
-      "Enable the web server in Settings to open the question board.",
-    );
+    expect(onError).toHaveBeenCalledWith(message);
     expect(root.textContent).not.toContain("raw failure");
   });
 

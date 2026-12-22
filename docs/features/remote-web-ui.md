@@ -28,6 +28,8 @@ The menu repeats the state as `Running`, `Listening`, `Stopped`, `Stopped · bin
 
 The toggle follows the running server rather than the setting. Starting writes `webServerEnabled: true` only once the server has actually started, so an attempt that fails in front of you does not leave the server enabled for every future launch; stopping writes `false` immediately. To change that setting without starting or stopping anything, use the `Enable web server` checkbox in Settings.
 
+The question board button is the other way to turn it on. If the server is off, the first click starts it, saves `webServerEnabled: true` and opens the board. This also applies to existing installations, not only new ones. It happens only when the configured address is loopback, such as the default `127.0.0.1`, so nothing outside the machine can connect. With any other address the click opens no listener, changes no setting and tells you to start the server from the web server menu: external access stays an explicit opt-in.
+
 The port editor validates before saving. A value outside 1 to 65535 is refused with `Port must be 1 to 65535`, and saving a new port restarts a running server so the change takes effect.
 
 **The bind address is edited from the menu**, in the BIND section's ADDR row: see [Bind address](#bind-address) below for what the chooser offers. Give the choice a moment's thought each time, because the bind address is what decides whether anything outside the machine can reach the listener.
@@ -70,7 +72,7 @@ For the wider picture of what an agent and a remote caller can reach, see [Secur
 
 | Key | What it controls |
 |---|---|
-| `webServerEnabled` | Whether AC runs the embedded HTTP and WebSocket server. `false` by default. Set it directly from the `Enable web server` checkbox in Settings; the menu toggle also writes it, `true` once a start has converged and `false` whenever you stop. |
+| `webServerEnabled` | Whether AC runs the embedded HTTP and WebSocket server. `false` by default. Set it directly from the `Enable web server` checkbox in Settings; the menu toggle also writes it, `true` once a start has converged and `false` whenever you stop. The first click on the question board button also writes `true`, only on a loopback address. |
 | `webServerPort` | The listening port. The default is platform-specific per binary suffix. Editable from the web server menu. |
 | `webServerBind` | The bind address. `"127.0.0.1"` by default. Editable from the web server menu (see below). |
 

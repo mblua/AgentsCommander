@@ -12,8 +12,8 @@ const QuestionBoardButton: Component<{ onError: (message: string) => void }> = (
   });
 
   const handleClick = () => {
-    QuestionBoardAPI.open().catch(() => {
-      if (!disposed) props.onError(OPEN_ERROR);
+    QuestionBoardAPI.open().catch((error: unknown) => {
+      if (!disposed) props.onError(typeof error === "string" ? error : OPEN_ERROR);
     });
   };
 
