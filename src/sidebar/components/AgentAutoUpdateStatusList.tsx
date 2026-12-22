@@ -41,9 +41,9 @@ const AgentAutoUpdateStatusList: Component<{
   );
   onMount(() => {
     void (async () => {
-      // Total settlement (never Promise.all): a listener that DID register is kept and unlistened on
-      // disposal even when the other one rejects; each rejection is logged with its event name; the
-      // overview is invoked only after BOTH settled, so no event can precede its listener.
+      // Total settlement (never Promise.all): a listener that DID register is kept and unlistened
+      // on disposal even when the other one rejects; each rejection is logged with its event name;
+      // the overview is invoked only after BOTH settled, so no event can precede its listener.
       const settled = await Promise.allSettled([
         onAgentInstallStateChanged((payload) =>
           agentUpdateOverviewStore.applyInstallState(payload.command, payload.install)
@@ -80,12 +80,20 @@ const AgentAutoUpdateStatusList: Component<{
     >
       <div class="settings-agents-actions-title">Auto-update</div>
       <Show when={state.rows === null && state.error === null}>
-        <div class="settings-empty-note" data-ac-testid="settings.autoUpdate.loading" data-ac-role="status">
+        <div
+          class="settings-empty-note"
+          data-ac-testid="settings.autoUpdate.loading"
+          data-ac-role="status"
+        >
           Loading auto-update status...
         </div>
       </Show>
       <Show when={state.rows !== null && state.rows.length === 0}>
-        <div class="settings-empty-note" data-ac-testid="settings.autoUpdate.empty" data-ac-role="status">
+        <div
+          class="settings-empty-note"
+          data-ac-testid="settings.autoUpdate.empty"
+          data-ac-role="status"
+        >
           No coding agent in the catalog supports auto-update.
         </div>
       </Show>
@@ -179,7 +187,11 @@ const AgentAutoUpdateStatusList: Component<{
           Auto-update status unavailable: {state.error}
         </div>
       </Show>
-      <div class="settings-label-hint" data-ac-testid="settings.autoUpdate.hint" data-ac-role="status">
+      <div
+        class="settings-label-hint"
+        data-ac-testid="settings.autoUpdate.hint"
+        data-ac-role="status"
+      >
         Only registered coding agents are updated at startup. Change a setting with the Auto-update
         dropdown of the corresponding agent above.
       </div>
