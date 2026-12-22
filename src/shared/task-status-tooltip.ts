@@ -14,11 +14,21 @@ export function createTaskStatusTooltip(options: {
   let frame: number | undefined;
   const [tooltipOpen, setTooltipOpen] = createSignal(false);
   const [tooltipVisible, setTooltipVisible] = createSignal(false);
-  const [tooltipPosition, setTooltipPosition] = createSignal({ left: 16, top: 16, width: 640, height: 384 });
+  const [tooltipPosition, setTooltipPosition] = createSignal({
+    left: 16,
+    top: 16,
+    width: 640,
+    height: 384
+  });
   const cancelLeave = () => { clearTimeout(leaveTimer); leaveTimer = undefined; };
   const openTooltip = () => {
     cancelLeave();
-    if (!disposed && !escaped && (titleFocused || titlePointer || tooltipPointer) && options.status() !== null) setTooltipOpen(true);
+    if (
+      !disposed &&
+      !escaped &&
+      (titleFocused || titlePointer || tooltipPointer) &&
+      options.status() !== null
+    ) setTooltipOpen(true);
   };
   const enterTooltip = (region: "title" | "tooltip") => {
     if (region === "title") {
@@ -57,7 +67,9 @@ export function createTaskStatusTooltip(options: {
     tooltipElement.style.maxHeight = maxHeight + "px";
     const rect = tooltipElement.getBoundingClientRect();
     const below = anchor.bottom + 6;
-    const preferred = below + rect.height <= topEdge + height - 16 ? below : anchor.top - 6 - rect.height;
+    const preferred = below + rect.height <= topEdge + height - 16
+      ? below
+      : anchor.top - 6 - rect.height;
     setTooltipPosition({
       left: Math.max(leftEdge + 16, Math.min(anchor.left, leftEdge + width - 16 - rect.width)),
       top: Math.max(topEdge + 16, Math.min(preferred, topEdge + height - 16 - rect.height)),
@@ -87,7 +99,8 @@ export function createTaskStatusTooltip(options: {
     if (!tooltipOpen() || !element || element.scrollHeight <= element.clientHeight) return;
     const targets: Record<string, number> = {
       ArrowUp: element.scrollTop - 32, ArrowDown: element.scrollTop + 32,
-      PageUp: element.scrollTop - element.clientHeight, PageDown: element.scrollTop + element.clientHeight,
+      PageUp: element.scrollTop - element.clientHeight,
+      PageDown: element.scrollTop + element.clientHeight,
       Home: 0, End: element.scrollHeight,
     };
     if (!(event.key in targets)) return;

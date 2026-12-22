@@ -97,7 +97,8 @@ describe("decodeSessionSelection", () => {
     const hiddenExtra = { ...valid };
     Object.defineProperty(hiddenExtra, "hidden", { value: true });
     expect(() => decodeSessionSelection(hiddenExtra)).toThrow(/exact keys/);
-    expect(() => decodeSessionSelection({ ...valid, [Symbol("extra")]: true })).toThrow(/exact keys/);
+    expect(() => decodeSessionSelection({ ...valid, [Symbol("extra")]: true }))
+      .toThrow(/exact keys/);
     expect(() => decodeSessionSelection(Object.create(valid))).toThrow(/plain object prototype/);
     expect(() => decodeSessionSelection(new Date())).toThrow(/plain object prototype/);
 
@@ -152,7 +153,8 @@ describe("decodeSessionSelection", () => {
       enumerable: true,
       get: () => 1,
     });
-    expect(() => decodeSessionSelection({ ...valid, status: accessorStatus })).toThrow(/accessor-backed/);
+    expect(() => decodeSessionSelection({ ...valid, status: accessorStatus }))
+      .toThrow(/accessor-backed/);
   });
 
   it("rejects every mutation of the none-mode invariant literals", () => {
@@ -221,7 +223,8 @@ const invalidAutoCloseUser: SessionSelection = {
 // @ts-expect-error dormant cannot be displayable or active.
 const invalidDormantDisplay: SessionSelection = {
   epoch: TEST_EPOCH, source: "restore", userInitiated: false, revision: 1,
-  mode: "dormant", id: SESSION_A, status: "active", hasPty: true, detached: false, displayable: true,
+  mode: "dormant", id: SESSION_A, status: "active",
+  hasPty: true, detached: false, displayable: true,
 };
 void invalidUserSwitchNone;
 void invalidAutoCloseUser;

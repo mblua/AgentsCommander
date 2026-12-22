@@ -15,6 +15,7 @@ mod overlay;
 mod owner;
 mod project_path;
 pub(crate) mod project_skill_seeding;
+pub(crate) mod publication;
 mod save;
 mod source;
 mod temp_room_agent;
@@ -315,12 +316,10 @@ pub(crate) use source::{
     execute_identity_reference_pair_guarded, identity_reference_pair_paths,
     identity_violation_message, list_active_sources, pair_identity, pair_identity_debug,
     prepare_source_candidate_with_original_links, primary_project_root,
-    publish_source_intent_with_validation, read_identity_reference_physical,
-    read_own_source_journal, read_source_snapshot, read_source_transition,
-    recover_source_target_packet, release_identity_reference_pair_guarded, source_complete_proof,
+    read_identity_reference_physical, read_own_source_journal, read_source_snapshot,
+    read_source_transition, recover_source_target_packet, release_identity_reference_pair_guarded,
     source_inventory_target, source_original_mappings, source_protocol_active,
-    source_transition_digest, source_transition_digest_bytes,
-    update_own_source_journal_with_validation, verify_completed_source_target,
+    source_transition_digest, source_transition_digest_bytes, verify_completed_source_target,
     verify_identity_reference_pair_guarded, IdentityWriteLease, LegacyCompatibilityOrigin,
     OriginInputs, RawSourceSnapshot, SourceCoordinationError, SourceDiscoveredTargetEvidence,
     SourceDiscoveryWitness, SourceIdentityMapping, SourceInventoryCapture, SourceInventoryInputs,

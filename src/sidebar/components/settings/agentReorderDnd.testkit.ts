@@ -9,7 +9,13 @@ export const dispatchPointer = (
   clientX: number,
   clientY: number,
 ): MouseEvent => {
-  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 });
+  const event = new MouseEvent(type, {
+    bubbles: true,
+    cancelable: true,
+    clientX,
+    clientY,
+    button: 0
+  });
   Object.defineProperty(event, "pointerId", { value: 1 });
   target.dispatchEvent(event);
   return event;
@@ -25,7 +31,16 @@ export const stubAgentRowGeometry = (
   rows.forEach((row, k) => {
     const top = k * rowHeight;
     row.getBoundingClientRect = () =>
-      ({ top, bottom: top + rowHeight, height: rowHeight, left: 0, right: 200, width: 200, x: 0, y: top }) as DOMRect;
+      ({
+        top,
+        bottom: top + rowHeight,
+        height: rowHeight,
+        left: 0,
+        right: 200,
+        width: 200,
+        x: 0,
+        y: top
+      }) as DOMRect;
     Object.defineProperty(row, "offsetTop", { configurable: true, value: top });
     Object.defineProperty(row, "offsetHeight", { configurable: true, value: rowHeight });
   });
