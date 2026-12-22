@@ -319,7 +319,11 @@ html.light-theme .quit-confirm-body {
   margin-bottom: 0.5em;
   color: var(--sidebar-fg);
 }
-.home-markdown h1 { font-size: 1.6em; border-bottom: 1px solid var(--sidebar-border); padding-bottom: 0.3em; }
+.home-markdown h1 {
+  font-size: 1.6em;
+  border-bottom: 1px solid var(--sidebar-border);
+  padding-bottom: 0.3em;
+}
 .home-markdown h2 { font-size: 1.3em; }
 .home-markdown h3 { font-size: 1.1em; }
 .home-markdown p, .home-markdown ul, .home-markdown ol { margin: 0.6em 0; }
