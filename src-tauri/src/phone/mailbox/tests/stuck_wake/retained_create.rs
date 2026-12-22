@@ -74,6 +74,7 @@ use super::{
 use crate::config::sessions_persistence::{
     classify_create_carrier_scope, manual_discard_carrier, CreateCarrierScope,
 };
+use crate::filesystem::directories::canonical_carrier_cwd;
 use crate::phone::mailbox::pty_observation::PtyAuthorityState;
 use crate::pty::backend_kind::SessionBackendKind;
 use crate::pty::manager::PtyManager;
@@ -131,10 +132,12 @@ impl ChildFixture {
         };
         assert_eq!(preparing_owner, preparing);
         if preparing.is_none() {
+            // Manual discard takes the canonical source, as the real close path passes it.
+            let source = canonical_carrier_cwd(cwd).unwrap();
             manager
                 .with_current_carrier_snapshot(&permit, |current| {
                     assert!(
-                        manual_discard_carrier(&permit, cwd, &target, session_id, current)
+                        manual_discard_carrier(&permit, &source, &target, session_id, current)
                             .is_some()
                     );
                 })
