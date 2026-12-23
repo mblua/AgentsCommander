@@ -853,7 +853,7 @@ fn publish_outbox_message(
         return Err(1);
     }
 
-    let outbox_path = outbox_dir.join(format!("{}.json", message.id));
+    let outbox_path = crate::phone::types::outbox_message_file(&outbox_dir, &message.id);
     let json = match serde_json::to_string_pretty(message) {
         Ok(j) => j,
         Err(e) => {
