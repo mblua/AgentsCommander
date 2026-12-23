@@ -2,13 +2,13 @@ mod packets;
 
 use crate::config::settings::publication::{
     prepare_source_candidate_with_original_links, publish_source_intent_with_validation,
-    source_complete_proof, source_original_mappings, update_own_source_journal_with_validation,
-    SourceInventoryProof,
+    read_own_source_journal, source_complete_proof, source_original_mappings,
+    update_own_source_journal_with_validation, IdentityWriteLease, SourceInventoryProof,
+    SourceLocalProgress, SourceWriteContext,
 };
 use crate::config::settings::{
-    read_own_source_journal, read_source_snapshot, source_transition_digest, AppSettings,
-    IdentityWriteLease, LegacyCompatibilityOrigin, OriginInputs, SourceLocalProgress,
-    SourceWriteContext,
+    read_source_snapshot, source_transition_digest, AppSettings, LegacyCompatibilityOrigin,
+    OriginInputs,
 };
 
 #[cfg(not(test))]
@@ -39,7 +39,7 @@ pub(crate) enum IdentityTransitionReadState {
 pub(crate) struct IdentityTransitionRead {
     pub(crate) state: IdentityTransitionReadState,
     pub(crate) operation_id: Option<String>,
-    pub(crate) status: crate::config::settings::SourceTransitionStatus,
+    pub(crate) status: crate::config::settings::publication::SourceTransitionStatus,
     pub(crate) active: bool,
 }
 
@@ -49,9 +49,8 @@ pub(crate) fn get_identity_transition(
     source: &crate::config::settings::SourceRef,
     operation_id: &str,
 ) -> Result<IdentityTransitionRead, crate::config::settings::SourceCoordinationError> {
-    use crate::config::settings::{
-        read_source_transition, source_protocol_active, SourceTransitionPhase,
-    };
+    use crate::config::settings::publication::{read_source_transition, SourceTransitionPhase};
+    use crate::config::settings::source_protocol_active;
     let status = read_source_transition(context, source, operation_id)?;
     let state = match &status.summary {
         None => IdentityTransitionReadState::NotFound,
@@ -338,7 +337,7 @@ fn source_candidate_admission(
     ),
     SourceTransitionError,
 > {
-    use crate::config::settings::{read_own_source_journal, SourceCoordinationError};
+    use crate::config::settings::SourceCoordinationError;
     let (local_revision, journal) = read_own_source_journal(context)?;
     // Request lookup precedes UUID creation and every effect.
     if let Some(original) = journal
@@ -391,8 +390,8 @@ fn source_publication_failure(
 
 fn continue_candidate_intent(
     coordination: (
-        &crate::config::settings::IdentityWriteLease,
-        &crate::config::settings::SourceWriteContext,
+        &crate::config::settings::publication::IdentityWriteLease,
+        &crate::config::settings::publication::SourceWriteContext,
         &crate::config::settings::SourceReadContext,
     ),
     operation_id: String,
@@ -479,9 +478,7 @@ pub(super) fn resume_identity_transition_internal(
     #[cfg(test)] controls: &IdentityTransitionTestControls,
 ) -> Result<IdentityTransitionRead, SourceTransitionError> {
     use crate::config::settings::publication::{SourceInventoryInputs, SourceInventoryProof};
-    use crate::config::settings::{
-        read_own_source_journal, IdentityWriteLease, SourceCoordinationError, SourceWriteContext,
-    };
+    use crate::config::settings::SourceCoordinationError;
     let identity = IdentityWriteLease::acquire(context, std::time::Duration::ZERO)?;
     let lease = SourceWriteContext::acquire(context, source, &identity)?;
     let (local_revision, journal) = read_own_source_journal(context)?;
@@ -568,8 +565,8 @@ pub(crate) enum SourceTransitionError {
 /// Progress never contains replacement images. PAIR remains recovery authority.
 /// Called only with settings-issued original inventory authority under C/source.
 pub(super) fn drive_identity_transition(
-    identity: &crate::config::settings::IdentityWriteLease,
-    lease: &crate::config::settings::SourceWriteContext,
+    identity: &crate::config::settings::publication::IdentityWriteLease,
+    lease: &crate::config::settings::publication::SourceWriteContext,
     context: &crate::config::settings::SourceReadContext,
     operation_id: &str,
     authority: &crate::config::settings::publication::SourceInventoryProof,
@@ -578,10 +575,7 @@ pub(super) fn drive_identity_transition(
 ) -> Result<IdentityTransitionRead, SourceTransitionError> {
     #[cfg(test)]
     let (reload, controls) = reload;
-    use crate::config::settings::{
-        read_own_source_journal, source_transition_digest_bytes, SourceCoordinationError,
-        SourceLocalProgress,
-    };
+    use crate::config::settings::{source_transition_digest_bytes, SourceCoordinationError};
     let validate = || authority.validate(identity, lease, context);
     rediscover()?;
     validate()?;
@@ -666,7 +660,7 @@ pub(super) fn drive_identity_transition(
 
 fn verify_transition_references(
     packets: &packets::TransitionPackets<'_>,
-    progress: &crate::config::settings::SourceLocalProgress,
+    progress: &crate::config::settings::publication::SourceLocalProgress,
 ) -> Result<(), SourceTransitionError> {
     use crate::config::coding_agent_profiles::apply_identity_reference_patch;
     use crate::config::settings::publication::verify_completed_source_target;
@@ -708,17 +702,20 @@ fn verify_transition_references(
 fn complete_identity_transition(
     packets: &packets::TransitionPackets<'_>,
     context: &crate::config::settings::SourceReadContext,
-    mut progress: crate::config::settings::SourceLocalProgress,
+    mut progress: crate::config::settings::publication::SourceLocalProgress,
     after: crate::config::settings::SourceRevision,
     persist: &dyn Fn(
-        crate::config::settings::SourceLocalProgress,
-    )
-        -> Result<crate::config::settings::SourceLocalProgress, SourceTransitionError>,
+        crate::config::settings::publication::SourceLocalProgress,
+    ) -> Result<
+        crate::config::settings::publication::SourceLocalProgress,
+        SourceTransitionError,
+    >,
     reload: &dyn Fn() -> Result<(), crate::config::settings::SourceCoordinationError>,
 ) -> Result<IdentityTransitionRead, SourceTransitionError> {
     use crate::config::settings::publication::verify_completed_source_target;
+    use crate::config::settings::publication::SourceReceipt;
     use crate::config::settings::{
-        release_identity_reference_pair_guarded, SourceCoordinationError, SourceReceipt,
+        release_identity_reference_pair_guarded, SourceCoordinationError,
     };
     let lease = packets.lease;
     let operation_id = packets.operation_id;
@@ -920,14 +917,14 @@ fn verify_source_classification(
 }
 
 fn persist_source_progress(
-    identity: &crate::config::settings::IdentityWriteLease,
-    lease: &crate::config::settings::SourceWriteContext,
+    identity: &crate::config::settings::publication::IdentityWriteLease,
+    lease: &crate::config::settings::publication::SourceWriteContext,
     context: &crate::config::settings::SourceReadContext,
     operation_id: &str,
-    next: crate::config::settings::SourceLocalProgress,
+    next: crate::config::settings::publication::SourceLocalProgress,
     validate: &dyn Fn() -> Result<(), crate::config::settings::IdentityReferenceError>,
-) -> Result<crate::config::settings::SourceLocalProgress, SourceTransitionError> {
-    use crate::config::settings::{read_own_source_journal, SourceCoordinationError};
+) -> Result<crate::config::settings::publication::SourceLocalProgress, SourceTransitionError> {
+    use crate::config::settings::SourceCoordinationError;
     let (revision, original) = read_own_source_journal(context)?;
     let prior = original
         .progress

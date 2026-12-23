@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-mod coordination;
+pub(crate) mod coordination;
 mod identity;
 pub(crate) mod inventory;
 pub(crate) mod prepare;
@@ -18,23 +18,21 @@ mod proof;
 pub(crate) mod publication;
 mod read;
 
+#[cfg(test)]
 pub(crate) use coordination::read_own_source_journal;
-pub(crate) use coordination::read_source_transition;
 #[cfg(test)]
 pub(crate) use coordination::source_transition_effect_counts;
 #[cfg(test)]
 pub(crate) use coordination::source_transition_publication_counts;
+#[cfg(test)]
 pub(crate) use coordination::IdentityWriteLease;
-pub(crate) use coordination::SourceDiscoveryWitness;
-pub(crate) use coordination::SourceIdentityMapping;
-pub(crate) use coordination::SourceInventoryTarget;
 #[cfg(test)]
 pub(crate) use coordination::SourceLocalInventory;
+#[cfg(test)]
 pub(crate) use coordination::SourceLocalProgress;
-pub(crate) use coordination::SourcePacketRecord;
+#[cfg(test)]
 pub(crate) use coordination::SourceReceipt;
-pub(crate) use coordination::SourceTransitionPhase;
-pub(crate) use coordination::SourceTransitionStatus;
+#[cfg(test)]
 pub(crate) use coordination::SourceWriteContext;
 pub use identity::configuration_identity;
 pub(crate) use identity::configuration_identity_debug;
@@ -523,6 +521,42 @@ impl OriginPhysicalInput {
         }
     }
 }
+
+// This is metadata only; original candidate bytes stay in the private Intent.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SourceIdentityMapping {
+    pub(crate) entry_hint: String,
+    pub(crate) old_calculated_id: Option<String>,
+    pub(crate) new_calculated_id: Option<String>,
+    pub(crate) profiles: BTreeMap<String, (Option<String>, Option<String>)>,
+    pub(crate) unavailable: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SourceDiscoveryWitness {
+    pub(crate) registry: Vec<String>,
+    pub(crate) parents: Vec<PathBuf>,
+    pub(crate) slots: Vec<(PathBuf, bool)>,
+    pub(crate) membership: Vec<(PathBuf, Vec<PathBuf>)>,
+}
+
+/// Private locators are frozen by the backend's complete authorized inventory.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SourceInventoryTarget {
+    pub(crate) root: PathBuf,
+    pub(crate) root_object: (u64, u64),
+    pub(crate) decisions: PathBuf,
+    pub(crate) state: PathBuf,
+    pub(crate) reservation: PathBuf,
+    pub(crate) before_protected: [IdentityReferenceProtectedRevision; 2],
+    pub(crate) original_selections: Vec<ConfigurationRef>,
+    #[serde(default)]
+    pub(crate) original_physical: Option<[IdentityReferencePhysicalState; 2]>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SourceOriginalInventoryEvidence {
