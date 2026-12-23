@@ -10,7 +10,6 @@ export {
   replicaRepoBadgesLive,
   replicaCiRunning,
   roomCiRunning,
-  replicaHasRaisedHand,
   roomHasRaisedHand,
   replicaHasBlockedMenu,
   roomHasBlockedMenu,
