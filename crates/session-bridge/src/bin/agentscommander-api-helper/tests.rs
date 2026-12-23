@@ -568,15 +568,13 @@ fn send_parser_rejects_zero_and_every_payload_pair() {
             for part in forms[left].iter().chain(forms[right].iter()) {
                 args.push(OsString::from(part));
             }
-            let rejected = parse_send_options(args)
-                .map(|parsed| {
-                    usize::from(parsed.file.is_some())
-                        + usize::from(parsed.message.is_some())
-                        + usize::from(parsed.pty_input.is_some())
-                        + usize::from(parsed.pty_input_stdin)
-                        != 1
-                })
-                .unwrap_or(true);
+            let rejected = parse_send_options(args).map_or(true, |parsed| {
+                usize::from(parsed.file.is_some())
+                    + usize::from(parsed.message.is_some())
+                    + usize::from(parsed.pty_input.is_some())
+                    + usize::from(parsed.pty_input_stdin)
+                    != 1
+            });
             assert!(rejected, "pair {left}/{right} must be rejected by send");
         }
     }

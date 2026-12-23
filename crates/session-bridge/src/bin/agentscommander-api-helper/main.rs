@@ -506,8 +506,7 @@ async fn send_pty_input(options: SendOptions) -> HelperResult<i32> {
                 let code = result
                     .reason
                     .as_ref()
-                    .map(|reason| reason.code.as_str())
-                    .unwrap_or("invalid_server_response");
+                    .map_or("invalid_server_response", |reason| reason.code.as_str());
                 eprintln!("Rejected: {op_id} code={code}");
                 return Ok(1);
             }
@@ -515,8 +514,7 @@ async fn send_pty_input(options: SendOptions) -> HelperResult<i32> {
                 let code = result
                     .reason
                     .as_ref()
-                    .map(|reason| reason.code.as_str())
-                    .unwrap_or("invalid_server_response");
+                    .map_or("invalid_server_response", |reason| reason.code.as_str());
                 eprintln!("Indeterminate: {op_id} code={code}; do not resubmit");
                 return Ok(1);
             }
