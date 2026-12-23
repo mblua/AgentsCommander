@@ -35,7 +35,7 @@ import "./styles.css";
 // sessions and one session's timeline on the right. Every number shown comes
 // from the backend; refresh is manual and there is no polling.
 
-export interface ContextHistoryAppProps {
+interface ContextHistoryAppProps {
   /** Canonical path of the registered project to read. */
   projectPath: string;
   onClose: () => void;
@@ -76,17 +76,17 @@ export const BOUNDARY_TEXT: Record<BoundaryReason, string> = {
   observation_gap: "Observation interrupted",
 };
 
-export function formatMean(mean: number | null): string {
+function formatMean(mean: number | null): string {
   return mean === null ? "—" : mean.toFixed(1);
 }
 
-export function formatCount(count: number): string {
+function formatCount(count: number): string {
   return String(Math.trunc(count));
 }
 
 const TIME_ZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-export function formatTime(utcMs: number): string {
+function formatTime(utcMs: number): string {
   return `${new Date(utcMs).toLocaleString()} (${TIME_ZONE})`;
 }
 
