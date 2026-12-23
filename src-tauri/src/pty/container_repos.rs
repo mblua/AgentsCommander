@@ -87,7 +87,7 @@ impl RepoMountResolution {
 /// `config.json` on the spawn path (dev-rust plan Sec 14.5), so the resolver reads
 /// it itself rather than threading a `serde_json::Value`.
 fn read_repos_array(replica_root: &Path) -> Vec<String> {
-    let config_path = replica_root.join("config.json");
+    let config_path = crate::config::config_file_path(replica_root);
     let Ok(text) = documents::read_container_repo_config(&config_path) else {
         return Vec::new();
     };
