@@ -205,7 +205,7 @@ describe("the Settings language selector", () => {
       expect(select.tabIndex).toBeGreaterThanOrEqual(0);
       select.focus();
       expect(document.activeElement).toBe(select);
-      expect(select.labels.length).toBe(1);
+      expect(select.labels).toHaveLength(1);
       expect(select.labels[0].textContent).toBe("Language (Preview)");
       const described = () =>
         (select.getAttribute("aria-describedby") ?? "")
