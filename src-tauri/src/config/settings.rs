@@ -298,8 +298,8 @@ use source::{
 #[cfg(test)]
 pub(crate) use source::{
     configure_source_factory_guard_cut, prepare_settings_without_source_write,
-    prepare_source_candidate, read_own_source_intent, source_factory_guard_calls,
-    source_factory_guard_cut_armed, source_transition_effect_counts,
+    prepare_source_candidate, prepare_source_candidate_with_original_links, read_own_source_intent,
+    source_factory_guard_calls, source_factory_guard_cut_armed, source_transition_effect_counts,
     source_transition_publication_counts, source_transition_test_locator,
     source_transition_test_root, LegacyOriginUnit, OriginPhysicalInput, PreparedSourceCandidate,
     SourceInventoryCapture, SourceInventoryInputs, SourceInventoryProof, SourceLocalInventory,
@@ -308,10 +308,9 @@ pub(crate) use source::{
 pub(crate) use source::{
     execute_identity_reference_pair_guarded, identity_reference_pair_paths,
     identity_violation_message, list_active_sources, pair_identity, pair_identity_debug,
-    prepare_source_candidate_with_original_links, primary_project_root,
-    read_identity_reference_physical, read_own_source_journal, read_source_snapshot,
-    read_source_transition, release_identity_reference_pair_guarded, source_protocol_active,
-    source_transition_digest, source_transition_digest_bytes,
+    primary_project_root, read_identity_reference_physical, read_own_source_journal,
+    read_source_snapshot, read_source_transition, release_identity_reference_pair_guarded,
+    source_protocol_active, source_transition_digest, source_transition_digest_bytes,
     verify_identity_reference_pair_guarded, IdentityWriteLease, LegacyCompatibilityOrigin,
     OriginInputs, RawSourceSnapshot, SourceCoordinationError, SourceDiscoveredTargetEvidence,
     SourceDiscoveryWitness, SourceIdentityMapping, SourceInventoryTarget, SourceLocalProgress,
