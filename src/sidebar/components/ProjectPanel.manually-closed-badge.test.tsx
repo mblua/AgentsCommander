@@ -110,32 +110,35 @@ describe("ProjectPanel MANUALLY-CLOSED pill", () => {
     }
   });
 
-  it("lets MANUALLY-CLOSED win when both markers are set (no AUTO-CLOSED, no double pill)", async () => {
-    const fake = new FakeTransport();
-    fake.resolve("new_project", { path: projectPath, registered: true, created: false });
-    fake.resolve("get_settings", baseSettings({ coordinatorAutoCloseEnabled: true }));
-    fake.resolve(
-      "discover_project",
-      coordDiscovery({ autoClosedAt: isoMinutesAgo(5), manuallyClosedAt: isoMinutesAgo(2) })
-    );
+  it(
+    "lets MANUALLY-CLOSED win when both markers are set (no AUTO-CLOSED, no double pill)",
+    async () => {
+      const fake = new FakeTransport();
+      fake.resolve("new_project", { path: projectPath, registered: true, created: false });
+      fake.resolve("get_settings", baseSettings({ coordinatorAutoCloseEnabled: true }));
+      fake.resolve(
+        "discover_project",
+        coordDiscovery({ autoClosedAt: isoMinutesAgo(5), manuallyClosedAt: isoMinutesAgo(2) })
+      );
 
-    const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
-    try {
-      await settingsStore.load();
-      await projectStore.createAndLoad(projectPath);
-      await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
+      const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
+      try {
+        await settingsStore.load();
+        await projectStore.createAndLoad(projectPath);
+        await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
 
-      await waitFor(() => {
-        const pills = closedPills(rendered.root);
-        expect(pills.length).toBeGreaterThan(0);
-        expect(pills.every((p) => p.textContent === "MANUALLY-CLOSED")).toBe(true);
-      });
-      // Manual wins the XOR: the AUTO-CLOSED label is suppressed everywhere.
-      expect(rendered.root.textContent).not.toContain("AUTO-CLOSED");
-    } finally {
-      rendered.cleanup();
+        await waitFor(() => {
+          const pills = closedPills(rendered.root);
+          expect(pills.length).toBeGreaterThan(0);
+          expect(pills.every((p) => p.textContent === "MANUALLY-CLOSED")).toBe(true);
+        });
+        // Manual wins the XOR: the AUTO-CLOSED label is suppressed everywhere.
+        expect(rendered.root.textContent).not.toContain("AUTO-CLOSED");
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("suppresses the pill the moment the coordinator has a live session again (!isSessionLive gate parity)", async () => {
     const fake = new FakeTransport();

@@ -150,7 +150,9 @@ describe("LoopTargetMissingModal", () => {
     });
 
     await waitFor(() => expect(byTestId("loopTargetMissing.modal")).toBeTruthy());
-    expect(byTestId<HTMLButtonElement>(`loopTargetMissing.${action}.daily-release`).disabled).toBe(true);
+    expect(
+      byTestId<HTMLButtonElement>(`loopTargetMissing.${action}.daily-release`).disabled
+    ).toBe(true);
     expect(byTestId<HTMLButtonElement>(`loopTargetMissing.${action}.other`).disabled).toBe(false);
   });
 });

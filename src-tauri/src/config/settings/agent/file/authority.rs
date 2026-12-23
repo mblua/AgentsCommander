@@ -1,9 +1,9 @@
 //! Owner-side authority for reading and saving agent files under the settings owner.
-//! Owns `BoundedSourceObservation`, the `AgentFileAuthority` capture and recheck of the source
+//! Owns `observe_agent_file`, the `AgentFileAuthority` capture and recheck of the source
 //! context, `SettingsOwner::read_agent_files`, and `CatalogSourceOperationGuard`, the proof a
 //! personal catalog save runs under.
-//! It never builds an adoptable `AppSettings` projection; edits are prepared in `edit` and the
-//! catalog bytes are published here through the catalog publication primitives.
+//! It never builds an adoptable `AppSettings` projection; a `CatalogDraft` supplies the edited
+//! catalog and its bytes are published here through the catalog publication primitives.
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
@@ -16,12 +16,15 @@ use super::super::super::{
     SourceRef, SourceRevision, SourceScope, SETTINGS_CAPTURE_LIMIT,
 };
 use super::super::{
-    agents_instance_path, classify_registered_profile_inputs, RegisteredProfileCapture,
+    agents_instance_path, classify_registered_profile_inputs, collect_registered_profile_gate,
+    RegisteredProfileCapture,
 };
+#[cfg(test)]
+use super::AgentFileSources;
 use super::{
-    agent_file_sources_reply, prepare_agent_file_edits, snapshot_from_captured_source,
-    AgentFileEdits, AgentFileSaveOutcome, AgentFileSaveReply, AgentFileSourceOption,
-    AgentFileSourcePreferences, AgentFileSources, SelectedAgentFileSnapshot,
+    agent_file_sources_reply, snapshot_from_captured_source, AgentFileReadReply,
+    AgentFileReadRequest, AgentFileSaveOutcome, AgentFileSaveReply, AgentFileSourceOption,
+    AgentFileSourcePreferences, BoundedSourceObservation, SelectedAgentFileSnapshot,
 };
 use crate::config::coding_agents_catalog::publication::{
     acquire_catalog_lock, publish_replace, CatalogPaths,
@@ -32,37 +35,6 @@ use crate::filesystem::settings_sources;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-// Source diagnostics retain bounded observations; Failure never means absence.
-#[derive(Debug, Clone)]
-pub(crate) enum BoundedSourceObservation {
-    Absent,
-    Bytes {
-        bytes: Vec<u8>,
-        witness: crate::path_identity::VerifiedPathIdentity,
-    },
-    Failure(String),
-}
-
-impl BoundedSourceObservation {
-    pub(crate) fn bytes(&self) -> Option<&[u8]> {
-        match self {
-            Self::Bytes { bytes, witness } => {
-                let _captured_identity = witness;
-                Some(bytes)
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn profile_input(&self) -> Result<Option<Vec<u8>>, String> {
-        match self {
-            Self::Absent => Ok(None),
-            Self::Bytes { bytes, .. } => Ok(Some(bytes.clone())),
-            Self::Failure(kind) => Err(kind.clone()),
-        }
-    }
-}
 
 pub(crate) fn observe_agent_file(path: &Path) -> BoundedSourceObservation {
     agent_file_checkpoint("observe", path);
@@ -79,6 +51,50 @@ pub(crate) fn observe_agent_file(path: &Path) -> BoundedSourceObservation {
         Ok((bytes, witness)) => BoundedSourceObservation::Bytes { bytes, witness },
         Err(_) => BoundedSourceObservation::Failure("sourceReadFailed".into()),
     }
+}
+
+pub(crate) fn read_agent_file_snapshot(
+    context: &SourceReadContext,
+    source: &SourceRef,
+) -> Result<SelectedAgentFileSnapshot, String> {
+    let path = context
+        .locator(source)
+        .map_err(|_| "sourceContextUnavailable")?;
+    let observation = observe_agent_file(&path);
+    let validation = (source.kind == SourceKind::RegisteredInstance)
+        .then(|| collect_registered_profile_gate(&context.settings_path));
+    snapshot_from_captured_source(context, source, &observation, validation.as_ref())
+}
+
+#[cfg(test)]
+pub(crate) fn list_agent_files(
+    current: &AppSettings,
+    path: &Path,
+) -> Result<AgentFileSources, String> {
+    let context =
+        SourceReadContext::from_settings(current, path).map_err(|_| "sourceContextUnavailable")?;
+    let sources = list_active_sources(&context)
+        .iter()
+        .map(|source| {
+            let snapshot = read_agent_file_snapshot(&context, source)?;
+            Ok(AgentFileSourceOption {
+                source: snapshot.source,
+                revision: snapshot.revision,
+                context_revision: snapshot.context_revision,
+                format: snapshot.format,
+                availability: snapshot.availability,
+                capabilities: snapshot.capabilities,
+                diagnostics: snapshot.diagnostics,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    agent_file_sources_reply(
+        sources,
+        current
+            .agent_file_source_by_menu
+            .clone()
+            .unwrap_or_default(),
+    )
 }
 
 pub(crate) fn same_captured_source(left: &CapturedSource, right: &CapturedSource) -> bool {
@@ -204,15 +220,6 @@ impl AgentFileAuthority {
     }
 }
 
-pub(crate) enum AgentFileReadRequest {
-    List,
-    Read(SourceRef),
-}
-pub(crate) enum AgentFileReadReply {
-    List(AgentFileSources),
-    Read(SelectedAgentFileSnapshot),
-}
-
 impl SettingsOwner {
     pub(crate) async fn read_agent_files(
         self: &Arc<Self>,
@@ -300,6 +307,11 @@ impl SettingsOwner {
     }
 }
 
+/// The change a catalog save applies to the personal catalog read under the owner lock.
+pub(crate) trait CatalogDraft {
+    fn apply_to(&self, before: &Value) -> Result<Value, String>;
+}
+
 // Constructed only while the closed catalog operation holds owner authority.
 struct CatalogSourceOperationGuard<'op, 'lease> {
     owner: &'op SettingsOwner,
@@ -330,7 +342,7 @@ impl CatalogSourceOperationGuard<'_, '_> {
         self.guard.effect()
     }
 
-    fn prepare(&self, edits: &AgentFileEdits) -> Result<Vec<u8>, String> {
+    fn prepare(&self, draft: &impl CatalogDraft) -> Result<Vec<u8>, String> {
         let observation = observe_agent_file(&self.path);
         let snapshot = snapshot_from_captured_source(
             &self.authority.context,
@@ -347,7 +359,7 @@ impl CatalogSourceOperationGuard<'_, '_> {
         let before = crate::config::catalog_format::parse_strict_json(
             observation.bytes().ok_or("sourceReadFailed")?,
         )?;
-        let candidate = prepare_agent_file_edits(&before, false, edits)?;
+        let candidate = draft.apply_to(&before)?;
         let encoded = serde_json::to_vec_pretty(&candidate).map_err(|_| "invalidSource")?;
         if encoded.len() > SETTINGS_CAPTURE_LIMIT {
             return Err("sourceTooLarge".into());
@@ -490,7 +502,7 @@ fn replace_selected_personal_bytes(path: &Path, bytes: &[u8]) -> Result<(), Stri
 )]
 fn publish_selected_personal(
     proof: &mut CatalogSourceOperationGuard<'_, '_>,
-    edits: &AgentFileEdits,
+    draft: &impl CatalogDraft,
 ) -> AgentFileSaveReply {
     let path = proof.target().to_path_buf();
     let paths = CatalogPaths::new(path.parent().expect("authorized catalog parent"));
@@ -507,7 +519,7 @@ fn publish_selected_personal(
         Err(reason) => return proof.finish(AgentFileSaveOutcome::Rejected, Some(&reason)),
     };
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let bytes = proof.prepare(edits)?;
+        let bytes = proof.prepare(draft)?;
         proof.recheck()?;
         proof.publish(&bytes)
     }));
@@ -536,7 +548,7 @@ impl SettingsOwner {
         source: SourceRef,
         expected: SourceRevision,
         context_revision: String,
-        edits: AgentFileEdits,
+        draft: impl CatalogDraft,
     ) -> Result<AgentFileSaveReply, String> {
         let _admission = self
             .admit_operation()
@@ -600,7 +612,7 @@ impl SettingsOwner {
                 adopted: (*state).clone(),
             };
             agent_file_checkpoint("catalog_authorized", proof.target());
-            Ok(publish_selected_personal(&mut proof, &edits))
+            Ok(publish_selected_personal(&mut proof, &draft))
         }))
         .unwrap_or_else(|_| {
             Ok(AgentFileSaveReply {

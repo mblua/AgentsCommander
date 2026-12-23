@@ -46,7 +46,8 @@ function click(root: HTMLElement, testId: string): void {
 
 /** The agent pinned to a rail, or null when the rail is empty. */
 function railAgent(root: HTMLElement, railIndex: 0 | 1): string | null {
-  return byTestId(root, `settings.profileRail.${railIndex}`)?.getAttribute("data-ac-agent-id") ?? null;
+  return byTestId(root, `settings.profileRail.${railIndex}`)
+    ?.getAttribute("data-ac-agent-id") ?? null;
 }
 
 /** Both rails at once, so a swap reads as one assertion. */
@@ -55,7 +56,9 @@ function rails(root: HTMLElement): [string | null, string | null] {
 }
 
 function pills(root: HTMLElement): (string | null)[] {
-  return [...root.querySelectorAll('[data-ac-testid^="settings.agentRow."][data-ac-rail]')].map((el) =>
+  return [
+    ...root.querySelectorAll('[data-ac-testid^="settings.agentRow."][data-ac-rail]')
+  ].map((el) =>
     el.getAttribute("data-ac-rail"),
   );
 }
@@ -120,7 +123,9 @@ describe("SettingsModal coding-agent rail selection", () => {
         const use = byTestId<HTMLButtonElement>(r.root, `settings.agentRow.${i}.use`)!;
         const title = titles[i]!;
         const actions = [
-          ...r.root.querySelectorAll(`[data-ac-testid="settings.agentRow.${i}"] .settings-agent-row-actions button`),
+          ...r.root.querySelectorAll(
+            `[data-ac-testid="settings.agentRow.${i}"] .settings-agent-row-actions button`
+          ),
         ].map((el) => el.getAttribute("data-ac-testid"));
 
         expect(use.textContent).toBe("See profiles");
@@ -192,27 +197,31 @@ describe("SettingsModal coding-agent rail selection", () => {
   }
 
   for (const [index, target] of AGENTS.entries()) {
-    it(`uses ${target.label} in two-rail view to target the ${index === 0 ? "left" : "right"} rail`, async () => {
-      const r = renderAgents();
-      try {
-        await ready(r.root);
-        await enterTwoRails(r.root);
-        if (index < 2) {
-          // Row 0 holds right and row 1 holds left, proving both swap directions.
-          click(r.root, "settings.agents.swapRails");
-          await waitFor(() => expect(rails(r.root)).toEqual(["claude", "codex"]));
-        }
+    it(
+      `uses ${target.label} in two-rail view to target the ${index === 0 ? "left" : "right"} rail`,
+      async () => {
+        const r = renderAgents();
+        try {
+          await ready(r.root);
+          await enterTwoRails(r.root);
+          if (index < 2) {
+            // Row 0 holds right and row 1 holds left, proving both swap directions.
+            click(r.root, "settings.agents.swapRails");
+            await waitFor(() => expect(rails(r.root)).toEqual(["claude", "codex"]));
+          }
 
-        const use = byTestId<HTMLButtonElement>(r.root, `settings.agentRow.${index}.use`)!;
-        expect(use.disabled).toBe(false);
-        use.click();
-        await waitFor(() =>
-          expect(rails(r.root)).toEqual(index === 2 ? ["codex", "opencode"] : ["codex", "claude"]),
-        );
-      } finally {
-        r.cleanup();
+          const use = byTestId<HTMLButtonElement>(r.root, `settings.agentRow.${index}.use`)!;
+          expect(use.disabled).toBe(false);
+          use.click();
+          await waitFor(() =>
+            expect(rails(r.root))
+              .toEqual(index === 2 ? ["codex", "opencode"] : ["codex", "claude"]),
+          );
+        } finally {
+          r.cleanup();
+        }
       }
-    });
+    );
   }
 
   it("keeps enabled and disabled Use clicks out of the row header", async () => {
@@ -271,7 +280,8 @@ describe("SettingsModal coding-agent rail selection", () => {
     } finally {
       observer?.disconnect();
       if (enabledHeader && observeHeader) enabledHeader.removeEventListener("click", observeHeader);
-      if (disabledHeader && observeHeader) disabledHeader.removeEventListener("click", observeHeader);
+      if (disabledHeader && observeHeader)
+        disabledHeader.removeEventListener("click", observeHeader);
       if (observeDocument) document.removeEventListener("click", observeDocument);
       r.cleanup();
     }
@@ -358,43 +368,49 @@ describe("SettingsModal coding-agent rail selection", () => {
     }
   });
 
-  it("keeps the single left rail when the left-rail's own row is clicked in 1-rail view", async () => {
-    const r = renderAgents();
-    try {
-      await ready(r.root);
-      await pinLeft(r.root, "opencode"); // left=opencode, second rail hidden (1 rail)
-      expect(rails(r.root)).toEqual(["opencode", null]);
+  it(
+    "keeps the single left rail when the left-rail's own row is clicked in 1-rail view",
+    async () => {
+      const r = renderAgents();
+      try {
+        await ready(r.root);
+        await pinLeft(r.root, "opencode"); // left=opencode, second rail hidden (1 rail)
+        expect(rails(r.root)).toEqual(["opencode", null]);
 
-      // Row 2 (opencode) already holds the single rail; clicking it stays a no-op
-      // and must never populate a second rail.
-      click(r.root, "settings.agentRow.2.select");
-      await waitFor(() => expect(railCountAttr(r.root)).toBe("1"));
-      expect(rails(r.root)).toEqual(["opencode", null]);
-      expect(byTestId(r.root, "settings.profileRail.1")).toBeNull();
-    } finally {
-      r.cleanup();
+        // Row 2 (opencode) already holds the single rail; clicking it stays a no-op
+        // and must never populate a second rail.
+        click(r.root, "settings.agentRow.2.select");
+        await waitFor(() => expect(railCountAttr(r.root)).toBe("1"));
+        expect(rails(r.root)).toEqual(["opencode", null]);
+        expect(byTestId(r.root, "settings.profileRail.1")).toBeNull();
+      } finally {
+        r.cleanup();
+      }
     }
-  });
+  );
 
   // ── F2: row 0 holding the RIGHT rail must swap, not stomp the pair ──
 
-  it("swaps rather than clearing the comparison when the first row holds the right rail", async () => {
-    const r = renderAgents();
-    try {
-      await ready(r.root);
-      await enterTwoRails(r.root);
-      click(r.root, "settings.agents.swapRails");
-      await waitFor(() => expect(rails(r.root)).toEqual(["claude", "codex"]));
+  it(
+    "swaps rather than clearing the comparison when the first row holds the right rail",
+    async () => {
+      const r = renderAgents();
+      try {
+        await ready(r.root);
+        await enterTwoRails(r.root);
+        click(r.root, "settings.agents.swapRails");
+        await waitFor(() => expect(rails(r.root)).toEqual(["claude", "codex"]));
 
-      // Row 0 (codex) now carries the RIGHT pill. Clicking it targets the left
-      // rail; claude is displaced onto the right rather than dropped.
-      click(r.root, "settings.agentRow.0.select");
-      await waitFor(() => expect(rails(r.root)).toEqual(["codex", "claude"]));
-      expect(pills(r.root)).toEqual(["left", "right", "available"]);
-    } finally {
-      r.cleanup();
+        // Row 0 (codex) now carries the RIGHT pill. Clicking it targets the left
+        // rail; claude is displaced onto the right rather than dropped.
+        click(r.root, "settings.agentRow.0.select");
+        await waitFor(() => expect(rails(r.root)).toEqual(["codex", "claude"]));
+        expect(pills(r.root)).toEqual(["left", "right", "available"]);
+      } finally {
+        r.cleanup();
+      }
     }
-  });
+  );
 
   it("leaves Swap Rails working after the first row reclaims the left rail", async () => {
     const r = renderAgents();
@@ -408,7 +424,8 @@ describe("SettingsModal coding-agent rail selection", () => {
 
       // A stale rightRailId (=== leftRailId) would wedge Swap Rails: it derives
       // the right rail as null and early-returns while still rendering enabled.
-      expect(byTestId(r.root, "settings.agents.swapRails")?.getAttribute("data-ac-state")).toBe("enabled");
+      expect(byTestId(r.root, "settings.agents.swapRails")?.getAttribute("data-ac-state"))
+        .toBe("enabled");
       click(r.root, "settings.agents.swapRails");
       await waitFor(() => expect(rails(r.root)).toEqual(["claude", "codex"]));
     } finally {
@@ -431,15 +448,18 @@ describe("SettingsModal coding-agent rail selection", () => {
       expect(head(r.root, 1).getAttribute("title")).toBe("Already on the right comparison rail");
 
       expect(head(r.root, 2).getAttribute("aria-disabled")).toBe("false");
-      expect(head(r.root, 2).getAttribute("title")).toBe("Show this agent's profiles in the right comparison rail");
+      expect(head(r.root, 2).getAttribute("title"))
+        .toBe("Show this agent's profiles in the right comparison rail");
 
       // After a swap both rows become live, and each announces a swap.
       click(r.root, "settings.agents.swapRails");
       await waitFor(() => expect(rails(r.root)).toEqual(["claude", "codex"]));
       expect(head(r.root, 0).getAttribute("aria-disabled")).toBe("false");
-      expect(head(r.root, 0).getAttribute("title")).toBe("Swap this agent onto the left comparison rail");
+      expect(head(r.root, 0).getAttribute("title"))
+        .toBe("Swap this agent onto the left comparison rail");
       expect(head(r.root, 1).getAttribute("aria-disabled")).toBe("false");
-      expect(head(r.root, 1).getAttribute("title")).toBe("Swap this agent onto the right comparison rail");
+      expect(head(r.root, 1).getAttribute("title"))
+        .toBe("Swap this agent onto the right comparison rail");
     } finally {
       r.cleanup();
     }
@@ -575,30 +595,34 @@ describe("SettingsModal coding-agent rail selection", () => {
     const r = renderAgents([agent("codex", "Codex", "codex")]);
     try {
       await ready(r.root);
-      expect(byTestId<HTMLSelectElement>(r.root, "settings.profiles.railCount")!.disabled).toBe(true);
+      expect(byTestId<HTMLSelectElement>(r.root, "settings.profiles.railCount")!.disabled)
+        .toBe(true);
       expect(byTestId(r.root, "settings.profileRail.1")).toBeNull();
     } finally {
       r.cleanup();
     }
   });
 
-  it("clicking a comparison agent row in 1-rail view loads it into the single left rail", async () => {
-    const r = renderAgents();
-    try {
-      await ready(r.root);
-      // Default 1-rail: left=codex, second rail hidden.
-      click(r.root, "settings.agentRow.2.select");
-      await waitFor(() => expect(rails(r.root)).toEqual(["opencode", null]));
-      // No auto-switch: still one rail, second rail absent, dropdown still "1".
-      expect(railCountAttr(r.root)).toBe("1");
-      expect(byTestId(r.root, "settings.profileRail.1")).toBeNull();
-      expect(byTestId<HTMLSelectElement>(r.root, "settings.profiles.railCount")!.value).toBe("1");
-      // The clicked row now carries the left pill.
-      expect(byTestId(r.root, "settings.agentRow.2")?.getAttribute("data-ac-rail")).toBe("left");
-    } finally {
-      r.cleanup();
+  it(
+    "clicking a comparison agent row in 1-rail view loads it into the single left rail",
+    async () => {
+      const r = renderAgents();
+      try {
+        await ready(r.root);
+        // Default 1-rail: left=codex, second rail hidden.
+        click(r.root, "settings.agentRow.2.select");
+        await waitFor(() => expect(rails(r.root)).toEqual(["opencode", null]));
+        // No auto-switch: still one rail, second rail absent, dropdown still "1".
+        expect(railCountAttr(r.root)).toBe("1");
+        expect(byTestId(r.root, "settings.profileRail.1")).toBeNull();
+        expect(byTestId<HTMLSelectElement>(r.root, "settings.profiles.railCount")!.value).toBe("1");
+        // The clicked row now carries the left pill.
+        expect(byTestId(r.root, "settings.agentRow.2")?.getAttribute("data-ac-rail")).toBe("left");
+      } finally {
+        r.cleanup();
+      }
     }
-  });
+  );
 
   // ── Repeated comparison-row clicks stay in the single left rail ──
 
@@ -619,25 +643,28 @@ describe("SettingsModal coding-agent rail selection", () => {
     }
   });
 
-  it("does not resurrect the second rail from a stale comparison id after collapsing to 1 rail", async () => {
-    const r = renderAgents();
-    try {
-      await ready(r.root);
-      await enterTwoRails(r.root);          // left=codex, right=claude (2 rails)
-      // Collapse to 1 rail via the LEFT per-rail select pointing at the right
-      // agent: rightRailId stays "claude" (stale) while the view is 1-rail.
-      await pinLeft(r.root, "claude");
-      expect(railCountAttr(r.root)).toBe("1");
-      expect(byTestId(r.root, "settings.profileRail.1")).toBeNull();
+  it(
+    "does not resurrect the second rail from a stale comparison id after collapsing to 1 rail",
+    async () => {
+      const r = renderAgents();
+      try {
+        await ready(r.root);
+        await enterTwoRails(r.root);          // left=codex, right=claude (2 rails)
+        // Collapse to 1 rail via the LEFT per-rail select pointing at the right
+        // agent: rightRailId stays "claude" (stale) while the view is 1-rail.
+        await pinLeft(r.root, "claude");
+        expect(railCountAttr(r.root)).toBe("1");
+        expect(byTestId(r.root, "settings.profileRail.1")).toBeNull();
 
-      // A comparison-row click loads the left rail AND clears the stale id; the
-      // second rail must not re-reveal.
-      click(r.root, "settings.agentRow.2.select"); // opencode
-      await waitFor(() => expect(rails(r.root)).toEqual(["opencode", null]));
-      expect(railCountAttr(r.root)).toBe("1");
-      expect(byTestId(r.root, "settings.profileRail.1")).toBeNull();
-    } finally {
-      r.cleanup();
+        // A comparison-row click loads the left rail AND clears the stale id; the
+        // second rail must not re-reveal.
+        click(r.root, "settings.agentRow.2.select"); // opencode
+        await waitFor(() => expect(rails(r.root)).toEqual(["opencode", null]));
+        expect(railCountAttr(r.root)).toBe("1");
+        expect(byTestId(r.root, "settings.profileRail.1")).toBeNull();
+      } finally {
+        r.cleanup();
+      }
     }
-  });
+  );
 });

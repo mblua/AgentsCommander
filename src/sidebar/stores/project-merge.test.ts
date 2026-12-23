@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { AcAgentReplica, AcDiscoveryResult, AcLoopSummary, AcWorkgroup } from "../../shared/types";
+import type {
+  AcAgentReplica,
+  AcDiscoveryResult,
+  AcLoopSummary,
+  AcWorkgroup
+} from "../../shared/types";
 import type { ProjectState } from "./project";
 import { deepEqual, mergeDiscoveryResult } from "./project-merge";
 

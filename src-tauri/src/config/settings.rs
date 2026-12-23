@@ -4,11 +4,12 @@
 //! Load, validation, migration and atomic save live in those submodules, not here.
 
 mod agent;
+pub(crate) mod agent_file_edit;
 mod app_defaults;
 pub(crate) mod context_history;
 mod debug;
 mod field;
-mod instance;
+pub(crate) mod instance;
 mod load;
 mod naming;
 mod overlay;
@@ -20,9 +21,11 @@ mod save;
 mod source;
 mod temp_room_agent;
 
-#[cfg(test)]
-pub(crate) use naming::INSTANCE_FAMILIES_RENAMES;
+#[cfg(not(test))]
+use naming::settings_path;
 pub(crate) use naming::{migrate_instance_settings_families, SettingsNamingError};
+#[cfg(test)]
+pub(crate) use naming::{settings_path, INSTANCE_FAMILIES_RENAMES};
 
 use self::context_history::{
     deserialize_context_history_color_sessions, deserialize_context_history_enabled,
@@ -88,9 +91,8 @@ pub(crate) use agent::{
     adopt_orphaned_profiles, agent_file_projection, agents_layer_unreadable_for_dir,
     agents_unreadable_cli_error, agents_unreadable_session_error, bootstrap_binding_revision,
     canonical_profile_source, command_executable_basename, deserialize_present_command,
-    export_agents_to_instance_file, parse_catalog_schema2, persist_agent_file_edits,
-    physical_profile_sets, project_physical_profiles, remember_agent_file_locked,
-    retain_configuration_commands, select_configuration_command,
+    export_agents_to_instance_file, parse_catalog_schema2, physical_profile_sets,
+    project_physical_profiles, retain_configuration_commands, select_configuration_command,
     try_with_agents_layer_publication_state, validate_agent_command_text, validate_definition,
     validate_env_rows, validate_idle_burst_config, validate_install_commands, AgentFileReadReply,
     AgentFileReadRequest, AgentsLayerState, CodingAgentCatalogSchema2, CodingAgentDefinition,
@@ -107,12 +109,12 @@ pub(crate) use agent::{
     load_remote_blocking_menus_file, parse_agent_help_file, parse_blocking_menus_file,
     prepare_agent_file_edits, pretty_json_bytes, read_agent_file_snapshot,
     read_remote_agent_help_check_stamp, read_remote_blocking_menus_check_stamp,
-    refresh_shipped_agent_help_file, refresh_shipped_blocking_menus_file, save_agent_file_locked,
-    validate_remote_agent_help_file, validate_remote_blocking_menus_file,
-    write_remote_agent_help_cache, write_remote_agent_help_check_stamp,
-    write_remote_blocking_menus_cache, write_remote_blocking_menus_check_stamp,
-    AgentsPublicationLockError, CODEX_HOOKS_REVIEW_PATTERN, REMOTE_AGENT_HELP_SOURCE_REF,
-    REMOTE_BLOCKING_MENUS_SOURCE_REF,
+    refresh_shipped_agent_help_file, refresh_shipped_blocking_menus_file,
+    remember_agent_file_locked, save_agent_file_locked, validate_remote_agent_help_file,
+    validate_remote_blocking_menus_file, write_remote_agent_help_cache,
+    write_remote_agent_help_check_stamp, write_remote_blocking_menus_cache,
+    write_remote_blocking_menus_check_stamp, AgentsPublicationLockError,
+    CODEX_HOOKS_REVIEW_PATTERN, REMOTE_AGENT_HELP_SOURCE_REF, REMOTE_BLOCKING_MENUS_SOURCE_REF,
 };
 pub use agent::{
     agent_profile_identity, apply_issue_1757_migration, default_blocking_menus_for_command,
@@ -152,14 +154,10 @@ use agent::{
     AGENTS_INSTANCE_KEYS, CONFIGURATION_COMMAND_PAIRS,
 };
 #[cfg(test)]
-pub(crate) use instance::settings_fixture_path;
-#[cfg(not(test))]
-use instance::settings_path;
-#[cfg(test)]
-pub(crate) use instance::settings_path;
 pub(crate) use instance::{
     instance_settings_display_path, instance_settings_target, persisted_instance_token_matches,
-    SettingsFileTarget, SettingsProjectCheckpoint, SettingsProjectTransaction,
+    settings_fixture_path, SettingsFileTarget, SettingsProjectCheckpoint,
+    SettingsProjectTransaction,
 };
 pub(crate) use load::parse_api_server_socket_addr;
 #[cfg(test)]
@@ -201,9 +199,10 @@ pub use owner::{
 };
 #[cfg(test)]
 use project_path::{
-    absent_side, ensure_project_paths_migrated_locked, ensure_project_paths_migrated_with,
-    project_migration_error, raw_project_projection, read_raw_project_source,
-    select_project_source_at_path, OVERLAY_PREMIGRATION_UNSAFE_KEYS,
+    absent_side, begin_project_paths_transaction_at_path, ensure_project_paths_migrated_locked,
+    ensure_project_paths_migrated_with, project_migration_error, raw_project_projection,
+    read_raw_project_source, repair_fresh_project_paths_at_path, select_project_source_at_path,
+    OVERLAY_PREMIGRATION_UNSAFE_KEYS,
 };
 pub(crate) use project_path::{
     apply_project_decode_to_value, decode_project_state, resync_project_state_from_runtime,
@@ -221,13 +220,10 @@ use project_path::{
     select_project_source_at_labeled_path_with_limit, select_project_source_at_locked_path,
     select_project_source_at_locked_path_with_limit, select_project_source_from_raw,
     select_project_source_locked, validate_non_project_settings, MainWindowPlacementWriteMode,
-    TerminalSnapshotGateWriteMode, FIELD_ARCHIVED, FIELD_ARCHIVED_REL, FIELD_MAIN_DISPLAY_STATE,
-    FIELD_MAIN_GEOMETRY, FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL,
-    FIELD_PROJECT_PATH_REL, FIELD_TERMINAL_SNAPSHOTS_ENABLED,
-};
-use project_path::{
-    begin_project_paths_transaction_at_path, repair_fresh_project_paths_at_path,
-    ProjectPathsWriteTransaction,
+    ProjectPathsWriteTransaction, TerminalSnapshotGateWriteMode, FIELD_ARCHIVED,
+    FIELD_ARCHIVED_REL, FIELD_MAIN_DISPLAY_STATE, FIELD_MAIN_GEOMETRY, FIELD_PROJECT_PATH,
+    FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,
+    FIELD_TERMINAL_SNAPSHOTS_ENABLED,
 };
 #[cfg(test)]
 pub(crate) use project_path::{
@@ -243,23 +239,19 @@ pub(crate) use project_path::{
     reconcile_project_state_to_path, OVERLAY_MIGRATION_DESTINATION_KEYS,
 };
 pub use project_skill_seeding::ProjectSkillSeeding;
+pub(crate) use save::project_state_has_structural;
 use save::replace_settings_file_atomic;
 #[cfg(all(test, windows))]
 use save::replace_settings_file_atomic_with_retry;
 #[cfg(test)]
 pub use save::save_settings_with_project_paths;
-pub(crate) use save::{
-    compare_and_set_terminal_snapshots_enabled, project_state_has_structural,
-    read_pty_input_project_paths_strict, read_pty_input_project_paths_strict_offloaded,
-    read_terminal_snapshot_project_paths_strict, read_terminal_snapshot_security_settings_strict,
-    read_terminal_snapshot_security_settings_strict_offloaded, set_main_window_placement,
-};
 #[cfg(test)]
 pub(crate) use save::{
-    compare_and_set_terminal_snapshots_enabled_at_path, refresh_and_decode_project_paths_from_path,
-    refresh_project_paths_from_path, save_settings_to_path_preserving_project_paths,
-    save_settings_with_project_paths_to_path, set_main_window_placement_at_path,
-    TerminalSnapshotSecuritySettings,
+    compare_and_set_terminal_snapshots_enabled_at_path,
+    read_terminal_snapshot_security_settings_strict_offloaded,
+    refresh_and_decode_project_paths_from_path, refresh_project_paths_from_path,
+    save_settings_to_path_preserving_project_paths, save_settings_with_project_paths_to_path,
+    set_main_window_placement_at_path, TerminalSnapshotSecuritySettings,
 };
 use save::{
     io_error_kind_as_str, json_error_category_as_str, next_settings_save_op_id,
@@ -306,26 +298,23 @@ use source::{
 #[cfg(test)]
 pub(crate) use source::{
     configure_source_factory_guard_cut, prepare_settings_without_source_write,
-    prepare_source_candidate, read_own_source_intent, source_factory_guard_calls,
-    source_factory_guard_cut_armed, source_transition_effect_counts,
-    source_transition_publication_counts, source_transition_test_locator,
-    source_transition_test_root, LegacyOriginUnit, OriginPhysicalInput, PreparedSourceCandidate,
-    SourceLocalInventory, SourceOriginalProofAggregate,
+    prepare_source_candidate, prepare_source_candidate_with_original_links, read_own_source_intent,
+    read_own_source_journal, source_factory_guard_calls, source_factory_guard_cut_armed,
+    source_transition_effect_counts, source_transition_publication_counts,
+    source_transition_test_locator, source_transition_test_root, IdentityWriteLease,
+    LegacyOriginUnit, OriginPhysicalInput, PreparedSourceCandidate, SourceInventoryCapture,
+    SourceInventoryInputs, SourceInventoryProof, SourceLocalInventory, SourceLocalProgress,
+    SourceOriginalProofAggregate, SourceReceipt, SourceWriteContext,
 };
 pub(crate) use source::{
     execute_identity_reference_pair_guarded, identity_reference_pair_paths,
     identity_violation_message, list_active_sources, pair_identity, pair_identity_debug,
-    prepare_source_candidate_with_original_links, primary_project_root,
-    read_identity_reference_physical, read_own_source_journal, read_source_snapshot,
-    read_source_transition, recover_source_target_packet, release_identity_reference_pair_guarded,
-    source_inventory_target, source_original_mappings, source_protocol_active,
-    source_transition_digest, source_transition_digest_bytes, verify_completed_source_target,
-    verify_identity_reference_pair_guarded, IdentityWriteLease, LegacyCompatibilityOrigin,
-    OriginInputs, RawSourceSnapshot, SourceCoordinationError, SourceDiscoveredTargetEvidence,
-    SourceDiscoveryWitness, SourceIdentityMapping, SourceInventoryCapture, SourceInventoryInputs,
-    SourceInventoryProof, SourceInventoryTarget, SourceLocalProgress, SourceOriginalSlot,
-    SourcePacketRecord, SourcePreparationError, SourceReadContext, SourceReceipt,
-    SourceTransitionPhase, SourceTransitionStatus, SourceWriteContext,
+    primary_project_root, read_identity_reference_physical, read_source_snapshot,
+    release_identity_reference_pair_guarded, source_protocol_active, source_transition_digest,
+    source_transition_digest_bytes, verify_identity_reference_pair_guarded,
+    LegacyCompatibilityOrigin, OriginInputs, RawSourceSnapshot, SourceCoordinationError,
+    SourceDiscoveredTargetEvidence, SourceDiscoveryWitness, SourceIdentityMapping,
+    SourceInventoryTarget, SourceOriginalSlot, SourcePreparationError, SourceReadContext,
 };
 #[cfg(test)]
 use source::{

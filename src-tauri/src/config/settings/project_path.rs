@@ -34,15 +34,15 @@ pub(crate) use resolution::IssueKind;
 pub(crate) use resolution::normalize_for_compare;
 
 mod migration;
-mod transaction;
+pub(crate) mod transaction;
 
 pub(crate) use migration::{
-    ensure_project_paths_migrated_at_labeled_path, ensure_project_paths_migrated_at_locked_path,
-    project_migration_error_labeled, project_paths_path, raw_project_source_from_bytes,
-    read_raw_project_source_labeled_with_limit, select_project_source_at_labeled_path_with_limit,
-    select_project_source_at_locked_path, select_project_source_at_locked_path_with_limit,
-    select_project_source_from_raw, select_project_source_locked, ProjectPathsRepairStage,
-    ProjectPathsWriteTransaction,
+    empty_project_transaction, ensure_project_paths_migrated_at_labeled_path,
+    ensure_project_paths_migrated_at_locked_path, project_migration_error_labeled,
+    project_paths_path, raw_project_source_from_bytes, read_raw_project_source_labeled_with_limit,
+    select_project_source_at_labeled_path_with_limit, select_project_source_at_locked_path,
+    select_project_source_at_locked_path_with_limit, select_project_source_from_raw,
+    select_project_source_locked, ProjectPathsRepairStage, ProjectPathsWriteTransaction,
 };
 #[cfg(test)]
 pub(crate) use migration::{
@@ -50,9 +50,9 @@ pub(crate) use migration::{
     project_migration_error, raw_project_projection, read_raw_project_source,
     select_project_source_at_path,
 };
+#[cfg(test)]
 pub(crate) use transaction::{
-    apply_selected_project_state, begin_project_paths_transaction_at_path,
-    empty_project_transaction, repair_fresh_project_paths_at_path,
+    begin_project_paths_transaction_at_path, repair_fresh_project_paths_at_path,
 };
 
 // ── Six-field project-path codec (JSON extraction / serialization) ────
@@ -827,6 +827,22 @@ pub(crate) fn validate_non_project_settings(disk: &Map<String, Value>) -> Result
                 "Refusing to overwrite present settings whose non-project fields are invalid: {e}"
             )
         })
+}
+
+pub(crate) fn apply_selected_project_state(
+    settings: &mut AppSettings,
+    projection: &Map<String, Value>,
+) {
+    let state = decode_project_state(
+        projection,
+        production_instance_base().as_deref(),
+        &projects::FsCandidateResolver,
+    );
+    settings.project_paths = state.active_selected();
+    settings.project_path = state.selected_head.clone();
+    settings.archived_project_paths = state.archived_management_paths();
+    settings.project_path_state = Arc::new(state);
+    settings.project_paths_persistence_error = None;
 }
 
 /// Automatic reconciliation boundary (§4.3): reconcile the requested

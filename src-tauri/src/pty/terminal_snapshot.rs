@@ -11,6 +11,7 @@ mod request;
 mod state;
 
 pub(crate) use crate::app_state::RestoreInProgress;
+use crate::config::settings::instance::read_terminal_snapshot_security_settings_strict_offloaded;
 use crate::config::teams::VerifiedTerminalSnapshotRoute;
 #[cfg(test)]
 use crate::pty::backend::SessionBackendKind;
@@ -287,7 +288,7 @@ impl TerminalSnapshotState {
         ensure_before_deadline(deadline, &self.shutdown)?;
         let security = await_deadline(
             deadline,
-            crate::config::settings::read_terminal_snapshot_security_settings_strict_offloaded(),
+            read_terminal_snapshot_security_settings_strict_offloaded(),
         )
         .await
         .map_err(|reason| match reason {

@@ -501,7 +501,11 @@ pub(crate) async fn set_main_window_placement_inner(
         geometry,
         display_state,
         |current, geometry, display_state| {
-            crate::config::settings::set_main_window_placement(current, geometry, display_state)
+            crate::config::settings::instance::set_main_window_placement(
+                current,
+                geometry,
+                display_state,
+            )
         },
     )
     .await

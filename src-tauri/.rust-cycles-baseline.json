@@ -8,37 +8,29 @@
   },
   "moduleCycles": [
     {
-      "id": "c2ed7b021ae1b315",
+      "id": "6bb8751986135f90",
       "members": [
         "agentscommander_lib::config::settings",
         "agentscommander_lib::config::settings::agent",
         "agentscommander_lib::config::settings::agent::blocking_menu",
         "agentscommander_lib::config::settings::agent::command",
         "agentscommander_lib::config::settings::agent::file",
-        "agentscommander_lib::config::settings::agent::file::authority",
-        "agentscommander_lib::config::settings::agent::file::edit",
         "agentscommander_lib::config::settings::agent::instance",
         "agentscommander_lib::config::settings::agent::instance::overlay",
         "agentscommander_lib::config::settings::agent::profile",
         "agentscommander_lib::config::settings::agent::profile::identity",
         "agentscommander_lib::config::settings::agent::profile::registered",
-        "agentscommander_lib::config::settings::instance",
         "agentscommander_lib::config::settings::load",
         "agentscommander_lib::config::settings::load::capture",
         "agentscommander_lib::config::settings::owner",
         "agentscommander_lib::config::settings::owner::capture",
         "agentscommander_lib::config::settings::project_path",
         "agentscommander_lib::config::settings::project_path::migration",
-        "agentscommander_lib::config::settings::project_path::transaction",
         "agentscommander_lib::config::settings::save",
-        "agentscommander_lib::config::settings::save::disk",
         "agentscommander_lib::config::settings::save::locked",
         "agentscommander_lib::config::settings::save::value",
         "agentscommander_lib::config::settings::source",
-        "agentscommander_lib::config::settings::source::coordination",
         "agentscommander_lib::config::settings::source::identity",
-        "agentscommander_lib::config::settings::source::inventory",
-        "agentscommander_lib::config::settings::source::prepare",
         "agentscommander_lib::config::settings::source::read"
       ]
     }

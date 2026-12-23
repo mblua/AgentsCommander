@@ -114,7 +114,7 @@ pub(crate) async fn save_agent_file_source_inner(
     context_revision: String,
     edits: crate::config::settings::AgentFileEdits,
 ) -> Result<crate::config::settings::AgentFileSaveReply, String> {
-    let mut result = crate::config::settings::persist_agent_file_edits(
+    let mut result = crate::config::settings::agent_file_edit::persist_agent_file_edits(
         settings,
         source,
         expected_revision,
@@ -140,7 +140,9 @@ pub(crate) async fn remember_agent_file_source_inner(
     use crate::config::settings::SettingsOwnerError;
     let report = settings
         .with_operation("remember_agent_file_source", move |current, guard| {
-            crate::config::settings::remember_agent_file_locked(current, guard, menu, &source)
+            crate::config::settings::agent_file_edit::remember_agent_file_locked(
+                current, guard, menu, &source,
+            )
         })
         .await
         .map_err(|error| match error {

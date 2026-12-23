@@ -221,15 +221,15 @@ impl NewProjectSettingsStore {
     fn begin(
         &self,
         settings: &AppSettings,
-    ) -> Result<Option<crate::config::settings::SettingsProjectTransaction>, ProjectError> {
-        let target: crate::config::settings::SettingsFileTarget = match self {
+    ) -> Result<Option<super::settings::instance::SettingsProjectTransaction>, ProjectError> {
+        let target: super::settings::instance::SettingsFileTarget = match self {
             #[cfg(test)]
             Self::CallerOwned => return Ok(None),
             #[cfg(test)]
-            Self::Path(path) => crate::config::settings::SettingsFileTarget::for_test_path(path),
+            Self::Path(path) => super::settings::instance::SettingsFileTarget::for_test_path(path),
             #[cfg(not(test))]
             Self::Production => {
-                crate::config::settings::instance_settings_target().ok_or_else(|| {
+                super::settings::instance::instance_settings_target().ok_or_else(|| {
                     ProjectError::ProjectSettingsFailed {
                         operation: "refresh",
                         error: "Could not determine settings directory".to_string(),
@@ -263,9 +263,9 @@ fn register_new_project_with_store(
         )
     })?;
     let mut transaction = store.begin(settings)?;
-    let checkpoint: Option<crate::config::settings::SettingsProjectCheckpoint> = transaction
+    let checkpoint: Option<super::settings::instance::SettingsProjectCheckpoint> = transaction
         .as_ref()
-        .map(crate::config::settings::SettingsProjectTransaction::checkpoint)
+        .map(super::settings::instance::SettingsProjectTransaction::checkpoint)
         .transpose()
         .map_err(|error| ProjectError::ProjectSettingsFailed {
             operation: "refresh",

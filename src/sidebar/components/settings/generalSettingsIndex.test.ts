@@ -30,8 +30,15 @@ describe("generalSettingsIndex", () => {
   });
 
   it("matches section and category names", () => {
-    expect(keys("hotkeys")).toEqual(["screenshotCaptureHotkey", "screenshotHyprlandBind", "screenshotCopyPath", "sidebarCompactHotkey"]);
-    const network = GENERAL_SETTINGS_INDEX.filter((e) => e.category === "network").map((e) => e.key);
+    expect(keys("hotkeys")).toEqual([
+      "screenshotCaptureHotkey",
+      "screenshotHyprlandBind",
+      "screenshotCopyPath",
+      "sidebarCompactHotkey"
+    ]);
+    const network = GENERAL_SETTINGS_INDEX
+      .filter((e) => e.category === "network")
+      .map((e) => e.key);
     expect(keys("network")).toEqual(network);
   });
 

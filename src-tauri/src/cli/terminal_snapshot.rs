@@ -470,7 +470,7 @@ fn is_persisted_static_token(token: &str) -> bool {
     let Some(directory) = crate::config::config_dir() else {
         return false;
     };
-    if crate::config::settings::persisted_instance_token_matches(&directory, token) {
+    if crate::config::settings::instance::persisted_instance_token_matches(&directory, token) {
         return true;
     }
     crate::filesystem::master_token::matches_bounded_regular(&directory, token, 8 * 1024)

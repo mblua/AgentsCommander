@@ -13,9 +13,6 @@ use super::super::IdentityReferencePhysicalState;
 use super::super::ProfileCellConfig;
 use super::coordination::read_own_source_journal;
 use super::coordination::IdentityWriteLease;
-use super::coordination::SourceDiscoveryWitness;
-use super::coordination::SourceIdentityMapping;
-use super::coordination::SourceInventoryTarget;
 use super::coordination::SourceLocalInventory;
 use super::coordination::SourcePacketRecord;
 use super::coordination::SourceStoredIntent;
@@ -39,8 +36,13 @@ use super::source_factory_guard_cut;
 use super::verify_identity_reference_pair_guarded;
 use super::ConfigurationRef;
 use super::SourceCoordinationError;
+use super::SourceDiscoveredTargetEvidence;
+use super::SourceDiscoveryWitness;
 use super::SourceFamily;
+use super::SourceIdentityMapping;
+use super::SourceInventoryTarget;
 use super::SourceKind;
+use super::SourceMembershipTopology;
 use super::SourceOriginalInventoryEvidence;
 use super::SourceOriginalSlot;
 use super::SourcePreparationError;
@@ -49,8 +51,6 @@ use super::SourceRevision;
 use super::SourceRole;
 use super::SourceScope;
 use crate::filesystem::settings_sources;
-use serde::Deserialize;
-use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -296,21 +296,6 @@ pub(crate) fn source_original_mappings(
     Ok(mappings)
 }
 
-pub(crate) type SourceMembershipTarget = (PathBuf, (u64, u64), PathBuf, PathBuf, PathBuf);
-
-/// Private, backend-validated topology; never a deserialized authority token.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct SourceMembershipTopology {
-    pub(crate) registry: Vec<String>,
-    pub(crate) directories: Vec<(PathBuf, (u64, u64))>,
-    pub(crate) slots: Vec<(PathBuf, bool)>,
-    pub(crate) membership: Vec<(PathBuf, Vec<PathBuf>)>,
-    pub(crate) targets: Vec<SourceMembershipTarget>,
-    // Slot coordinate is structural: mutable selection values are excluded.
-    pub(crate) links: Vec<(PathBuf, String, SourceRef, String)>,
-}
-
 pub(crate) fn source_ref_tuple(
     source: &SourceRef,
 ) -> (SourceFamily, SourceRole, SourceScope, SourceKind, &str) {
@@ -428,14 +413,6 @@ pub(crate) fn source_inventory_digest(
         SourceRevision::Bytes { sha256 } => Ok(sha256),
         SourceRevision::Absent {} => Err(SourceCoordinationError::Invalid),
     }
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct SourceDiscoveredTargetEvidence {
-    pub(crate) target: SourceInventoryTarget,
-    pub(crate) slots: Vec<(SourceOriginalSlot, ConfigurationRef)>,
-    pub(crate) affected: bool,
 }
 
 pub(crate) struct SourceInventoryCapture {

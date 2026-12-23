@@ -6,10 +6,10 @@
 //! Also implements `ArchiveGateHost` for `AppHandle`. Path rules live in `config::projects`;
 //! archiving itself lives in `project_archive`.
 
-use crate::config::settings::{
-    instance_settings_target, AppSettings, SettingsFileTarget, SettingsProjectTransaction,
-    SettingsState,
+use crate::config::settings::instance::{
+    instance_settings_target, SettingsFileTarget, SettingsProjectTransaction,
 };
+use crate::config::settings::{AppSettings, SettingsState};
 use std::path::Path;
 use tauri::{Manager, State};
 
