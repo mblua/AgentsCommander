@@ -10,11 +10,11 @@ use super::{source_before_fence_boundary, source_durable_boundary, SourceTransit
 use crate::config::coding_agent_profiles::prepare_identity_reference_patch;
 use crate::config::settings::publication::{
     recover_source_target_packet, verify_completed_source_target, SourceInventoryProof,
+    SourceLocalProgress, SourcePacketRecord, SourceWriteContext,
 };
 use crate::config::settings::{
     source_transition_digest, IdentityReferenceError, IdentityReferenceRequest,
-    SourceCoordinationError, SourceLocalProgress, SourcePacketRecord, SourceRevision,
-    SourceWriteContext,
+    SourceCoordinationError, SourceRevision,
 };
 
 /// Packet preparation and original-packet verification under the source authority.

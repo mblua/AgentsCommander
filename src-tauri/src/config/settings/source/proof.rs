@@ -5,8 +5,6 @@
 
 use super::super::IdentityReferenceError;
 use super::super::IdentityReferencePhysicalState;
-use super::coordination::SourceDiscoveryWitness;
-use super::coordination::SourceInventoryTarget;
 use super::coordination::SourceLocalInventory;
 use super::coordination::SourcePrivateJournal;
 use super::identity::source_transition_digest;
@@ -25,6 +23,8 @@ use super::source_bytes_revision;
 use super::OriginPhysicalInput;
 use super::SourceCoordinationError;
 use super::SourceDiscoveredTargetEvidence;
+use super::SourceDiscoveryWitness;
+use super::SourceInventoryTarget;
 use super::SourceKind;
 use super::SourcePreparationError;
 use super::SourceRevision;
