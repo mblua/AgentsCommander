@@ -1,12 +1,12 @@
 
 import { magnifierSourceRect, type Point, type Rect } from "./selection";
 
-export const MAGNIFIER_SOURCE_PX = 32;
-export const MAGNIFIER_DEST_CSS = 140;
-export const MAGNIFIER_OFFSET_CSS = 24;
+const MAGNIFIER_SOURCE_PX = 32;
+const MAGNIFIER_DEST_CSS = 140;
+const MAGNIFIER_OFFSET_CSS = 24;
 export const SELECTION_BORDER_CSS = 1.5;
 
-export interface OverlayRenderModel {
+interface OverlayRenderModel {
   width: number;
   height: number;
   physicalPerCss: number;

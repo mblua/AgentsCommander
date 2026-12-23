@@ -11,7 +11,7 @@ export interface Rect {
   height: number;
 }
 
-export interface ClientRectLike {
+interface ClientRectLike {
   left: number;
   top: number;
   width: number;
