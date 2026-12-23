@@ -540,9 +540,10 @@ distributed agents. The API's IP/ADDRESS display and `apiServerEnabled`,
 `apiServerBind`, and `apiServerPort` do not configure the web listener.
 
 The safe defaults remain `webServerEnabled: false` and
-`webServerBind: "127.0.0.1"`. External access is an explicit opt-in, and it
-exposes live terminal content to every party that can reach and authenticate to
-the listener.
+`webServerBind: "127.0.0.1"`. The question board button can start the server for
+the current session, only on a loopback address and without changing these
+settings. External access is an explicit opt-in, and it exposes live terminal
+content to every party that can reach and authenticate to the listener.
 
 To configure Web Remote Access for a trusted LAN:
 

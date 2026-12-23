@@ -104,8 +104,6 @@ pub(crate) use profile_selection::{
 };
 
 mod web_server;
-pub(crate) use self::web_server::authorized_web_page_url;
-pub(crate) use self::web_server::begin_web_server_start;
 pub use self::web_server::{
     __cmd__api_server_status, __cmd__get_web_server_owned_status, __cmd__get_web_server_status,
     __cmd__list_web_server_interfaces, __cmd__mint_api_client, __cmd__open_web_remote,
@@ -118,6 +116,11 @@ pub use self::web_server::{
     __tauri_command_name_stop_web_server, api_server_status, get_web_server_owned_status,
     get_web_server_status, list_web_server_interfaces, mint_api_client, open_web_remote,
     start_api_server, start_web_server, stop_api_server, stop_web_server,
+};
+pub(crate) use self::web_server::{
+    begin_loopback_web_server_start, begin_web_server_start, is_tcp_listening,
+    resolve_web_server_owned_status, running_web_page_url, WebServerBindRule,
+    WebServerOwnershipState, WEB_SERVER_NOT_LOCAL,
 };
 
 mod preferences;
@@ -155,10 +158,9 @@ mod agent_file_source;
 #[cfg(test)]
 use self::web_server::{
     api_server_probe_addr, build_web_server_owned_status, classify_virtual_interface,
-    ensure_web_remote_open_allowed, is_tcp_listening, is_tcp_socket_listening,
-    map_web_server_interfaces, mint_api_client_with_path, resolve_web_server_owned_status,
-    select_current_bind_failure, stop_web_server_handle, web_remote_url, web_server_probe_addr,
-    WebServerOwnershipState, MINT_API_CLIENT_DEFAULT_TTL_HOURS, MINT_API_CLIENT_MAX_TTL_DAYS,
+    ensure_web_remote_open_allowed, is_tcp_socket_listening, map_web_server_interfaces,
+    mint_api_client_with_path, select_current_bind_failure, stop_web_server_handle, web_remote_url,
+    web_server_probe_addr, MINT_API_CLIENT_DEFAULT_TTL_HOURS, MINT_API_CLIENT_MAX_TTL_DAYS,
     MINT_API_CLIENT_NOTE,
 };
 #[cfg(test)]

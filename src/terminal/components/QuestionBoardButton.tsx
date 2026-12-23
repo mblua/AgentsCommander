@@ -2,7 +2,7 @@ import { Component, onCleanup } from "solid-js";
 import { QuestionBoardAPI } from "../../shared/question-board";
 import { useQuestionBoardCounts } from "../../shared/question-board-counts";
 
-const OPEN_ERROR = "Enable the web server in Settings to open the question board.";
+const OPEN_ERROR = "The question board could not open. Try again.";
 
 const QuestionBoardButton: Component<{ onError: (message: string) => void }> = (props) => {
   const counts = useQuestionBoardCounts();
@@ -12,8 +12,8 @@ const QuestionBoardButton: Component<{ onError: (message: string) => void }> = (
   });
 
   const handleClick = () => {
-    QuestionBoardAPI.open().catch(() => {
-      if (!disposed) props.onError(OPEN_ERROR);
+    QuestionBoardAPI.open().catch((error: unknown) => {
+      if (!disposed) props.onError(typeof error === "string" ? error : OPEN_ERROR);
     });
   };
 

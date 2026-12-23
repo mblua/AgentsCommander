@@ -22,6 +22,9 @@ use crate::{
 
 const WEB_STATUS_CONNECT_TIMEOUT_MS: u64 = 500;
 const API_SERVER_STOP_TIMEOUT_MS: u64 = 5_000;
+/// Final user-facing text: a menu start that joins a loopback-only start receives it verbatim.
+pub(crate) const WEB_SERVER_NOT_LOCAL: &str =
+    "Web server is off and its address is not local-only. Start it from the web server menu.";
 // Default mirrors container API token TTL; manual GUI mints get a longer cap.
 pub(crate) const MINT_API_CLIENT_DEFAULT_TTL_HOURS: i64 = 24;
 pub(crate) const MINT_API_CLIENT_MAX_TTL_DAYS: i64 = 30;
@@ -253,6 +256,19 @@ pub(crate) fn authorized_web_page_url(
         return Err("Web server is not owned by this app process".into());
     }
     Ok(url)
+}
+
+/// URL of the web page `window` on the server this app process is running, whatever the saved
+/// settings say: a server started for this session only runs with `webServerEnabled` off.
+pub(crate) fn running_web_page_url(app: &tauri::AppHandle, window: &str) -> Result<String, String> {
+    let snapshot = app.state::<WebServerHandle>().snapshot();
+    match snapshot.endpoint {
+        Some((bind, port)) if snapshot.lifecycle == WebServerLifecycle::Running => {
+            let token = app.state::<Arc<WebAccessToken>>();
+            web_page_url(&bind, port, token.value(), window)
+        }
+        _ => Err("The web server is not running. Try again.".into()),
+    }
 }
 
 #[tauri::command]
@@ -489,6 +505,17 @@ pub(crate) fn bounded_mint_api_client_expiry(
     Ok(expires_at.to_rfc3339())
 }
 
+/// Which configured bind addresses a start may open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WebServerBindRule {
+    Configured,
+    LoopbackOnly,
+}
+
+fn is_loopback_bind(bind: &str) -> bool {
+    bind.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "start needs each owned app handle: settings, token, managers, shutdown"
@@ -502,6 +529,7 @@ pub(crate) fn begin_web_server_start(
     broadcaster: WsBroadcaster,
     app_handle: tauri::AppHandle,
     shutdown: crate::shutdown::ShutdownSignal,
+    bind_rule: WebServerBindRule,
 ) -> WebServerStartWaiter {
     let lifecycle = ws_handle.clone();
     let factory_shutdown = shutdown.clone();
@@ -518,6 +546,9 @@ pub(crate) fn begin_web_server_start(
             let port = s.web_server_port;
             drop(s);
 
+            if bind_rule == WebServerBindRule::LoopbackOnly && !is_loopback_bind(&bind) {
+                return Err(WEB_SERVER_NOT_LOCAL.to_string());
+            }
             if !lifecycle.publish_effective_endpoint(generation, bind.clone(), port) {
                 return Err(WEB_SERVER_START_CANCELLED.to_string());
             }
@@ -571,6 +602,23 @@ pub(crate) fn begin_web_server_start(
     )
 }
 
+/// Starts the server from the app's managed state, only on a loopback bind.
+pub(crate) fn begin_loopback_web_server_start(app: &tauri::AppHandle) -> WebServerStartWaiter {
+    begin_web_server_start(
+        app.state::<WebServerHandle>().inner().clone(),
+        Arc::clone(&app.state::<SettingsState>()),
+        Arc::clone(&app.state::<Arc<WebAccessToken>>()),
+        Arc::clone(&app.state::<Arc<tokio::sync::RwLock<SessionManager>>>()),
+        Arc::clone(&app.state::<Arc<std::sync::Mutex<PtyManager>>>()),
+        app.state::<WsBroadcaster>().inner().clone(),
+        app.clone(),
+        app.state::<crate::shutdown::ShutdownSignal>()
+            .inner()
+            .clone(),
+        WebServerBindRule::LoopbackOnly,
+    )
+}
+
 // Tauri command: State<> injections push us over clippy's 7-arg threshold.
 #[allow(
     clippy::too_many_arguments,
@@ -596,6 +644,7 @@ pub async fn start_web_server(
         (*broadcaster).clone(),
         app_handle,
         shutdown.inner().clone(),
+        WebServerBindRule::Configured,
     );
     let started = waiter.wait().await?;
     if started {

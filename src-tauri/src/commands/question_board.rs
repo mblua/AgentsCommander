@@ -1,11 +1,19 @@
 //! Desktop commands for the question board: pending counts for the sidebar and
-//! opening the board page in the in-app browser. Never starts the web server.
+//! opening the board page in the in-app browser. Opening starts the web server when it is
+//! off and its configured bind is loopback, for the current session only: no setting is written.
 
+use crate::commands::config::{
+    begin_loopback_web_server_start, is_tcp_listening, resolve_web_server_owned_status,
+    running_web_page_url, WebServerOwnershipState, WEB_SERVER_NOT_LOCAL,
+};
 use crate::config::settings::{AppSettings, SettingsState};
-use tauri::{Manager, State};
+use tauri::Manager;
 
 use crate::phone::mailbox::host::QuestionHost;
-use crate::WebServerHandle;
+use crate::{WebServerHandle, WebServerStartWaiter, WEB_SERVER_START_CANCELLED};
+
+const STOPPING: &str = "The web server is stopping. Try again in a moment.";
+const NOT_STARTED: &str = "The web server did not start. Try again.";
 
 pub(crate) fn board_archived_paths(settings: &AppSettings) -> (Vec<String>, Vec<String>) {
     let registry = &settings.archived_project_paths;
@@ -53,13 +61,73 @@ pub async fn question_board_status(app: tauri::AppHandle) -> Result<serde_json::
     serde_json::to_value(status).map_err(|e| e.to_string())
 }
 
-/// Shows the board page in the in-app browser, authorized with the web token. Errors when
-/// the web server is not running or not owned by this app process.
-#[tauri::command]
-pub async fn question_board_open(
-    app: tauri::AppHandle,
-    ws_handle: State<'_, WebServerHandle>,
-) -> Result<(), String> {
-    let url = crate::commands::config::authorized_web_page_url(&ws_handle, "questions")?;
-    crate::commands::web_browser::agent_navigate(&app, &url).map(|_| ())
+/// Explains a start that ended without a listener of ours.
+async fn start_failure(ws_handle: &WebServerHandle, settings: &SettingsState) -> String {
+    let configured = {
+        let live = settings.read().await;
+        (live.web_server_bind.clone(), live.web_server_port)
+    };
+    let status = resolve_web_server_owned_status(ws_handle, configured, is_tcp_listening).await;
+    if matches!(
+        status.state,
+        WebServerOwnershipState::OwnedRunning | WebServerOwnershipState::Starting
+    ) {
+        return NOT_STARTED.into();
+    }
+    // Not `external_listening`: it can still be false while the failed generation closes.
+    if status.listening {
+        return format!(
+            "Port {} is already in use by another program. Change it in the web server menu.",
+            status.port
+        );
+    }
+    match status.bind_failure {
+        Some(failure) => format!(
+            "The web server could not start on {}:{}: {}",
+            failure.bind, failure.port, failure.detail
+        ),
+        None => NOT_STARTED.into(),
+    }
 }
+
+/// Waits for the start a click asked for. Joining a start in progress or finding the server
+/// already running also ends in `Ok`.
+async fn wait_for_board_server(
+    ws_handle: &WebServerHandle,
+    settings: &SettingsState,
+    start: WebServerStartWaiter,
+) -> Result<(), String> {
+    match start.wait().await {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(start_failure(ws_handle, settings).await),
+        Err(error) if error == WEB_SERVER_NOT_LOCAL => Err(error),
+        Err(error) if error == WEB_SERVER_START_CANCELLED => Err(STOPPING.into()),
+        Err(error) => Err(format!("The web server did not start: {error}")),
+    }
+}
+
+/// URL of the board page. Starts the web server first when it is off, on loopback binds only.
+pub(crate) async fn start_board_page(app: &tauri::AppHandle) -> Result<String, String> {
+    let ws_handle = app.state::<WebServerHandle>();
+    let settings = app.state::<SettingsState>();
+    let start = begin_loopback_web_server_start(app);
+    wait_for_board_server(&ws_handle, &settings, start).await?;
+    running_web_page_url(app, "questions").map_err(could_not_open)
+}
+
+fn could_not_open(error: String) -> String {
+    format!("The question board could not open: {error}")
+}
+
+/// Shows the board page in the in-app browser, authorized with the web token. Starts the web
+/// server first when it is off and local-only. Every error is a text ready for the user.
+#[tauri::command]
+pub async fn question_board_open(app: tauri::AppHandle) -> Result<(), String> {
+    let url = start_board_page(&app).await?;
+    crate::commands::web_browser::agent_navigate(&app, &url)
+        .map(|_| ())
+        .map_err(could_not_open)
+}
+
+#[cfg(test)]
+mod tests;
