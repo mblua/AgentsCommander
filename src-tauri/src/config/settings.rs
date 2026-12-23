@@ -239,23 +239,19 @@ pub(crate) use project_path::{
     reconcile_project_state_to_path, OVERLAY_MIGRATION_DESTINATION_KEYS,
 };
 pub use project_skill_seeding::ProjectSkillSeeding;
+pub(crate) use save::project_state_has_structural;
 use save::replace_settings_file_atomic;
 #[cfg(all(test, windows))]
 use save::replace_settings_file_atomic_with_retry;
 #[cfg(test)]
 pub use save::save_settings_with_project_paths;
-pub(crate) use save::{
-    compare_and_set_terminal_snapshots_enabled, project_state_has_structural,
-    read_pty_input_project_paths_strict, read_pty_input_project_paths_strict_offloaded,
-    read_terminal_snapshot_project_paths_strict, read_terminal_snapshot_security_settings_strict,
-    read_terminal_snapshot_security_settings_strict_offloaded, set_main_window_placement,
-};
 #[cfg(test)]
 pub(crate) use save::{
-    compare_and_set_terminal_snapshots_enabled_at_path, refresh_and_decode_project_paths_from_path,
-    refresh_project_paths_from_path, save_settings_to_path_preserving_project_paths,
-    save_settings_with_project_paths_to_path, set_main_window_placement_at_path,
-    TerminalSnapshotSecuritySettings,
+    compare_and_set_terminal_snapshots_enabled_at_path,
+    read_terminal_snapshot_security_settings_strict_offloaded,
+    refresh_and_decode_project_paths_from_path, refresh_project_paths_from_path,
+    save_settings_to_path_preserving_project_paths, save_settings_with_project_paths_to_path,
+    set_main_window_placement_at_path, TerminalSnapshotSecuritySettings,
 };
 use save::{
     io_error_kind_as_str, json_error_category_as_str, next_settings_save_op_id,
