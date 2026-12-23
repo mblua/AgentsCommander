@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 mod coordination;
 mod identity;
-mod inventory;
+pub(crate) mod inventory;
 mod prepare;
 mod proof;
 pub(crate) mod publication;
@@ -58,19 +58,16 @@ pub(crate) use identity::validate_physical_identity_delta;
 pub use identity::IdentitySnapshotEntry;
 pub use identity::IdentityValidationCode;
 pub use identity::IdentityValidationError;
-pub(crate) use inventory::recover_source_target_packet;
 #[cfg(test)]
 pub(crate) use inventory::source_inventory_digest;
 #[cfg(test)]
 pub(crate) use inventory::source_inventory_projection;
-pub(crate) use inventory::source_inventory_target;
-pub(crate) use inventory::source_original_mappings;
-pub(crate) use inventory::verify_completed_source_target;
-pub(crate) use inventory::SourceDiscoveredTargetEvidence;
+#[cfg(test)]
 pub(crate) use inventory::SourceInventoryCapture;
+#[cfg(test)]
 pub(crate) use inventory::SourceInventoryInputs;
+#[cfg(test)]
 pub(crate) use inventory::SourceInventoryProof;
-pub(crate) use inventory::SourceMembershipTopology;
 #[cfg(test)]
 pub(crate) use prepare::prepare_settings_without_source_write;
 #[cfg(test)]
@@ -92,7 +89,6 @@ pub(crate) use read::decode_registered_raw;
 pub(crate) use read::list_active_sources;
 pub(crate) use read::read_source_snapshot;
 pub(crate) use read::source_diagnostic;
-pub(crate) use read::source_snapshot_from_original;
 pub(crate) use read::LegacyCompatibilityOrigin;
 #[cfg(test)]
 pub(crate) use read::LegacyOriginUnit;
@@ -495,6 +491,30 @@ pub(crate) struct SourceOriginalInventoryEvidence {
     pub(crate) topology: SourceMembershipTopology,
     pub(crate) inventory_digest: String,
 }
+
+pub(crate) type SourceMembershipTarget = (PathBuf, (u64, u64), PathBuf, PathBuf, PathBuf);
+
+/// Private, backend-validated topology; never a deserialized authority token.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SourceMembershipTopology {
+    pub(crate) registry: Vec<String>,
+    pub(crate) directories: Vec<(PathBuf, (u64, u64))>,
+    pub(crate) slots: Vec<(PathBuf, bool)>,
+    pub(crate) membership: Vec<(PathBuf, Vec<PathBuf>)>,
+    pub(crate) targets: Vec<SourceMembershipTarget>,
+    // Slot coordinate is structural: mutable selection values are excluded.
+    pub(crate) links: Vec<(PathBuf, String, SourceRef, String)>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SourceDiscoveredTargetEvidence {
+    pub(crate) target: SourceInventoryTarget,
+    pub(crate) slots: Vec<(SourceOriginalSlot, ConfigurationRef)>,
+    pub(crate) affected: bool,
+}
+
 /// Backend semantic coordinate; history cannot manufacture matrix-default authority.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -570,84 +590,6 @@ pub(crate) fn source_factory_guard_cut() -> Result<(), IdentityReferenceError> {
         state.set((count, fail_at));
         Ok(())
     })
-}
-
-impl SourceInventoryProof {
-    /// Rebuild original proof groups from the SAME saved before source and target
-    /// images, after current source/packet authority has been independently checked.
-    pub(crate) fn restore_original_links(
-        &self,
-        context: &SourceReadContext,
-    ) -> Result<(), SourceCoordinationError> {
-        let original = self
-            .inventory
-            .original_evidence
-            .as_ref()
-            .ok_or(SourceCoordinationError::Invalid)?;
-        let raw = match &original.source_before {
-            IdentityReferencePhysicalState::Absent => OriginPhysicalInput::Absent,
-            IdentityReferencePhysicalState::Bytes { bytes, .. } => {
-                if IdentityReferencePhysicalState::from_bytes(bytes.clone())
-                    != original.source_before
-                {
-                    return Err(SourceCoordinationError::Invalid);
-                }
-                OriginPhysicalInput::Bytes(bytes.clone())
-            }
-        };
-        if raw.revision().as_ref() != Some(&original.expected_source) {
-            return Err(SourceCoordinationError::Invalid);
-        }
-        let binding = self
-            .inventory
-            .origin_binding
-            .as_ref()
-            .ok_or(SourceCoordinationError::Invalid)?;
-        let mut inputs = OriginInputs::read(context);
-        if inputs.binding.settings != binding.settings
-            || inputs.binding.overlay != binding.overlay
-            || inputs.binding.context != binding.context
-        {
-            return Err(SourceCoordinationError::Stale);
-        }
-        if self.inventory.source.kind == SourceKind::RegisteredInstance {
-            if binding.registered.as_ref() != Some(&original.expected_source) {
-                return Err(SourceCoordinationError::Invalid);
-            }
-            inputs.registered = raw.clone();
-        } else if inputs.binding.registered != binding.registered {
-            return Err(SourceCoordinationError::Stale);
-        }
-        inputs.binding = binding.clone();
-        let origin = LegacyCompatibilityOrigin::classify(&inputs);
-        let snapshot = source_snapshot_from_original(context, &self.inventory.source, raw)
-            .map_err(|_| SourceCoordinationError::Invalid)?;
-        let captured = SourceInventoryCapture::capture(
-            original.discovery.clone(),
-            original.discovered.clone(),
-            &snapshot,
-            &origin,
-            &self.inventory.physical_source_key,
-        )
-        .map_err(|_| SourceCoordinationError::Invalid)?;
-        if captured.objects != original.objects || captured.topology != original.topology {
-            return Err(SourceCoordinationError::Stale);
-        }
-        let selected: Vec<_> = original
-            .discovered
-            .iter()
-            .filter(|target| target.affected)
-            .map(|record| {
-                let mut target = record.target.clone();
-                target.original_physical = None;
-                target
-            })
-            .collect();
-        if selected != self.inventory.targets {
-            return Err(SourceCoordinationError::Invalid);
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]

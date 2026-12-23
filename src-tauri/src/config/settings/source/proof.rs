@@ -12,15 +12,20 @@ use super::coordination::SourcePrivateJournal;
 use super::identity::source_transition_digest;
 use super::identity_reference_protected_revision;
 use super::inventory::source_inventory_digest;
-use super::inventory::SourceDiscoveredTargetEvidence;
 use super::inventory::SourceInventoryCapture;
 use super::inventory::SourceInventoryInputs;
 use super::inventory::SourceInventoryProof;
 use super::inventory::SourceOriginalSlotParser;
+use super::read::source_snapshot_from_original;
+use super::read::LegacyCompatibilityOrigin;
+use super::read::OriginInputs;
 use super::read::SourceReadContext;
 use super::read_identity_reference_physical;
 use super::source_bytes_revision;
+use super::OriginPhysicalInput;
 use super::SourceCoordinationError;
+use super::SourceDiscoveredTargetEvidence;
+use super::SourceKind;
 use super::SourcePreparationError;
 use super::SourceRevision;
 use std::path::PathBuf;
@@ -279,6 +284,82 @@ impl SourceInventoryProof {
             .map_err(|_| SourceCoordinationError::Stale)?;
         proof.restore_original_links(context)?;
         Ok(proof)
+    }
+
+    /// Rebuild original proof groups from the SAME saved before source and target
+    /// images, after current source/packet authority has been independently checked.
+    pub(crate) fn restore_original_links(
+        &self,
+        context: &SourceReadContext,
+    ) -> Result<(), SourceCoordinationError> {
+        let original = self
+            .inventory
+            .original_evidence
+            .as_ref()
+            .ok_or(SourceCoordinationError::Invalid)?;
+        let raw = match &original.source_before {
+            IdentityReferencePhysicalState::Absent => OriginPhysicalInput::Absent,
+            IdentityReferencePhysicalState::Bytes { bytes, .. } => {
+                if IdentityReferencePhysicalState::from_bytes(bytes.clone())
+                    != original.source_before
+                {
+                    return Err(SourceCoordinationError::Invalid);
+                }
+                OriginPhysicalInput::Bytes(bytes.clone())
+            }
+        };
+        if raw.revision().as_ref() != Some(&original.expected_source) {
+            return Err(SourceCoordinationError::Invalid);
+        }
+        let binding = self
+            .inventory
+            .origin_binding
+            .as_ref()
+            .ok_or(SourceCoordinationError::Invalid)?;
+        let mut inputs = OriginInputs::read(context);
+        if inputs.binding.settings != binding.settings
+            || inputs.binding.overlay != binding.overlay
+            || inputs.binding.context != binding.context
+        {
+            return Err(SourceCoordinationError::Stale);
+        }
+        if self.inventory.source.kind == SourceKind::RegisteredInstance {
+            if binding.registered.as_ref() != Some(&original.expected_source) {
+                return Err(SourceCoordinationError::Invalid);
+            }
+            inputs.registered = raw.clone();
+        } else if inputs.binding.registered != binding.registered {
+            return Err(SourceCoordinationError::Stale);
+        }
+        inputs.binding = binding.clone();
+        let origin = LegacyCompatibilityOrigin::classify(&inputs);
+        let snapshot = source_snapshot_from_original(context, &self.inventory.source, raw)
+            .map_err(|_| SourceCoordinationError::Invalid)?;
+        let captured = SourceInventoryCapture::capture(
+            original.discovery.clone(),
+            original.discovered.clone(),
+            &snapshot,
+            &origin,
+            &self.inventory.physical_source_key,
+        )
+        .map_err(|_| SourceCoordinationError::Invalid)?;
+        if captured.objects != original.objects || captured.topology != original.topology {
+            return Err(SourceCoordinationError::Stale);
+        }
+        let selected: Vec<_> = original
+            .discovered
+            .iter()
+            .filter(|target| target.affected)
+            .map(|record| {
+                let mut target = record.target.clone();
+                target.original_physical = None;
+                target
+            })
+            .collect();
+        if selected != self.inventory.targets {
+            return Err(SourceCoordinationError::Invalid);
+        }
+        Ok(())
     }
 
     /// Replay the original pure patch over every discovered before image.

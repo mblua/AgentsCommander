@@ -8,11 +8,13 @@
 use super::IdentityTransitionTestControls;
 use super::{source_before_fence_boundary, source_durable_boundary, SourceTransitionError};
 use crate::config::coding_agent_profiles::prepare_identity_reference_patch;
-use crate::config::settings::verify_completed_source_target;
+use crate::config::settings::publication::{
+    recover_source_target_packet, verify_completed_source_target, SourceInventoryProof,
+};
 use crate::config::settings::{
-    recover_source_target_packet, source_transition_digest, IdentityReferenceError,
-    IdentityReferenceRequest, SourceCoordinationError, SourceInventoryProof, SourceLocalProgress,
-    SourcePacketRecord, SourceRevision, SourceWriteContext,
+    source_transition_digest, IdentityReferenceError, IdentityReferenceRequest,
+    SourceCoordinationError, SourceLocalProgress, SourcePacketRecord, SourceRevision,
+    SourceWriteContext,
 };
 
 /// Packet preparation and original-packet verification under the source authority.
