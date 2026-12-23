@@ -3,6 +3,12 @@
 use crate::config::instance_artifacts::SETTINGS_FILE_NAME;
 use std::path::PathBuf;
 
+pub(crate) use super::save::disk::{
+    compare_and_set_terminal_snapshots_enabled, read_pty_input_project_paths_strict,
+    read_pty_input_project_paths_strict_offloaded, read_terminal_snapshot_project_paths_strict,
+    read_terminal_snapshot_security_settings_strict,
+    read_terminal_snapshot_security_settings_strict_offloaded, set_main_window_placement,
+};
 use super::{settings_path, AppSettings, ProjectPathsRepairStage, ProjectPathsWriteTransaction};
 use super::{AgentHelpFile, BlockingMenusFile};
 use chrono::{DateTime, Utc};

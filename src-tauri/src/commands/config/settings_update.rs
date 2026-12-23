@@ -179,7 +179,7 @@ pub(crate) async fn set_terminal_snapshots_enabled_with_publication(
     mut publish: impl FnMut(&AppSettings),
 ) -> Result<(), String> {
     let mut guard = settings.write().await;
-    let written = crate::config::settings::compare_and_set_terminal_snapshots_enabled(
+    let written = crate::config::settings::instance::compare_and_set_terminal_snapshots_enabled(
         &guard, expected, enabled,
     )?;
     publish(&written);

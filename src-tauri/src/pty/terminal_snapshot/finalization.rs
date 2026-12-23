@@ -15,6 +15,7 @@ use super::{
     TerminalSnapshotHostFinalizerControl, TerminalSnapshotHostFinalizerStage,
     TerminalSnapshotTestTaskOutput,
 };
+use crate::config::settings::instance::read_terminal_snapshot_security_settings_strict_offloaded;
 use crate::config::settings::SettingsState;
 use crate::config::teams::VerifiedTerminalSnapshotRoute;
 use crate::pty::context_scrape::ContextSessionLiveness;
@@ -130,7 +131,7 @@ pub(super) async fn final_revalidate_async(
     ensure_before_deadline(deadline, &state.shutdown)?;
     let security = await_deadline(
         deadline,
-        crate::config::settings::read_terminal_snapshot_security_settings_strict_offloaded(),
+        read_terminal_snapshot_security_settings_strict_offloaded(),
     )
     .await?
     .map_err(|_| TerminalSnapshotReasonCode::AuthorityChanged)?;
@@ -202,8 +203,9 @@ pub(super) fn final_revalidate_blocking(
     let route = &finalization.route;
     let selected = &finalization.selected;
     ensure_host_finalizer_before_deadline(finalization)?;
-    let security = crate::config::settings::read_terminal_snapshot_security_settings_strict()
-        .map_err(|_| TerminalSnapshotReasonCode::AuthorityChanged)?;
+    let security =
+        crate::config::settings::instance::read_terminal_snapshot_security_settings_strict()
+            .map_err(|_| TerminalSnapshotReasonCode::AuthorityChanged)?;
     let memory_enabled = context
         .settings
         .blocking_current_read()
