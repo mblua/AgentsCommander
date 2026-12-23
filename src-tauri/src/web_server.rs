@@ -239,8 +239,6 @@ pub struct WebServerHandle {
     /// §1453: ultimo arranque fallido (autostart o comando). Lo consume
     /// `get_web_server_owned_status`; lo limpian el start exitoso y el stop.
     bind_failure: Arc<std::sync::Mutex<Option<StartServerError>>>,
-    /// Serializes callers that start the server and then persist that it is enabled.
-    enable_turn: Arc<tokio::sync::Mutex<()>>,
     #[cfg(test)]
     start_output_gate: Arc<Mutex<Option<WebServerStartOutputGate>>>,
 }
@@ -252,11 +250,6 @@ pub(crate) struct WebServerStartOutputGate {
 }
 
 impl WebServerHandle {
-    /// Waits for the start-and-persist turn; the next caller enters when the guard drops.
-    pub(crate) async fn enable_turn(&self) -> tokio::sync::MutexGuard<'_, ()> {
-        self.enable_turn.lock().await
-    }
-
     pub(crate) fn begin_start<F, Fut>(
         &self,
         shutdown: ShutdownSignal,

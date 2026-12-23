@@ -110,9 +110,9 @@ describe("QuestionBoardButton", () => {
   it.each([
     ["the backend text", "Port 9 is already in use.", "Port 9 is already in use."],
     [
-      "the settings hint for any other failure",
+      "the generic text for any other failure",
       new Error("raw failure"),
-      "Enable the web server in Settings to open the question board.",
+      "The question board could not open. Try again.",
     ],
   ])("reports %s to the parent on open failure", async (_name, reason, message) => {
     api.open.mockRejectedValue(reason);

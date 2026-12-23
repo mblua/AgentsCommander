@@ -258,6 +258,19 @@ pub(crate) fn authorized_web_page_url(
     Ok(url)
 }
 
+/// URL of the web page `window` on the server this app process is running, whatever the saved
+/// settings say: a server started for this session only runs with `webServerEnabled` off.
+pub(crate) fn running_web_page_url(app: &tauri::AppHandle, window: &str) -> Result<String, String> {
+    let snapshot = app.state::<WebServerHandle>().snapshot();
+    match snapshot.endpoint {
+        Some((bind, port)) if snapshot.lifecycle == WebServerLifecycle::Running => {
+            let token = app.state::<Arc<WebAccessToken>>();
+            web_page_url(&bind, port, token.value(), window)
+        }
+        _ => Err("The web server is not running. Try again.".into()),
+    }
+}
+
 #[tauri::command]
 pub async fn open_web_remote(ws_handle: State<'_, WebServerHandle>) -> Result<(), String> {
     let url = authorized_web_page_url(&ws_handle, "browser")?;
@@ -499,7 +512,7 @@ pub(crate) enum WebServerBindRule {
     LoopbackOnly,
 }
 
-pub(crate) fn is_loopback_bind(bind: &str) -> bool {
+fn is_loopback_bind(bind: &str) -> bool {
     bind.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
