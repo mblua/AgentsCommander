@@ -1,13 +1,14 @@
 mod packets;
 
 use crate::config::settings::publication::{
-    publish_source_intent_with_validation, source_complete_proof, source_original_mappings,
-    update_own_source_journal_with_validation, SourceInventoryProof,
+    prepare_source_candidate_with_original_links, publish_source_intent_with_validation,
+    source_complete_proof, source_original_mappings, update_own_source_journal_with_validation,
+    SourceInventoryProof,
 };
 use crate::config::settings::{
-    prepare_source_candidate_with_original_links, read_own_source_journal, read_source_snapshot,
-    source_transition_digest, AppSettings, IdentityWriteLease, LegacyCompatibilityOrigin,
-    OriginInputs, SourceLocalProgress, SourceWriteContext,
+    read_own_source_journal, read_source_snapshot, source_transition_digest, AppSettings,
+    IdentityWriteLease, LegacyCompatibilityOrigin, OriginInputs, SourceLocalProgress,
+    SourceWriteContext,
 };
 
 #[cfg(not(test))]

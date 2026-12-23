@@ -1,6 +1,6 @@
 use super::{
-    IdentityReferenceCompleteProof, IdentityReferenceError, IdentityReferencePhysicalState,
-    IdentityReferenceProtectedRevision, ProfileCellConfig,
+    AppSettings, IdentityReferenceCompleteProof, IdentityReferenceError,
+    IdentityReferencePhysicalState, IdentityReferenceProtectedRevision, ProfileCellConfig,
 };
 use crate::config::coding_agents_catalog::publication as catalog_publication;
 use crate::config::instance_artifacts::CODING_AGENTS_BASE_FILENAME;
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 mod coordination;
 mod identity;
 pub(crate) mod inventory;
-mod prepare;
+pub(crate) mod prepare;
 mod proof;
 pub(crate) mod publication;
 mod read;
@@ -72,11 +72,10 @@ pub(crate) use inventory::SourceInventoryProof;
 pub(crate) use prepare::prepare_settings_without_source_write;
 #[cfg(test)]
 pub(crate) use prepare::prepare_source_candidate;
+#[cfg(test)]
 pub(crate) use prepare::prepare_source_candidate_with_original_links;
-pub(crate) use prepare::raw_entries;
 #[cfg(test)]
 pub(crate) use prepare::require_source_original_units;
-pub(crate) use prepare::source_general_field_names;
 #[cfg(test)]
 pub(crate) use prepare::PreparedSourceCandidate;
 #[cfg(test)]
@@ -445,6 +444,51 @@ pub(crate) fn source_bytes_revision(bytes: &[u8]) -> SourceRevision {
     SourceRevision::Bytes {
         sha256: format!("{:x}", Sha256::digest(bytes)),
     }
+}
+
+pub(crate) fn raw_entries(value: &Value, key_name: &str) -> BTreeMap<String, Value> {
+    value
+        .get("agents")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            entry
+                .get(key_name)
+                .and_then(Value::as_str)
+                .map(|key| (key.into(), entry.clone()))
+        })
+        .collect()
+}
+
+pub(crate) fn source_general_field_names() -> Vec<&'static str> {
+    struct Fields<'a>(&'a mut Vec<&'static str>);
+    impl<'de> serde::Deserializer<'de> for Fields<'_> {
+        type Error = serde::de::value::Error;
+        fn deserialize_any<V: serde::de::Visitor<'de>>(
+            self,
+            _: V,
+        ) -> Result<V::Value, Self::Error> {
+            Err(serde::de::Error::custom("field table only"))
+        }
+        fn deserialize_struct<V: serde::de::Visitor<'de>>(
+            self,
+            _: &'static str,
+            fields: &'static [&'static str],
+            _: V,
+        ) -> Result<V::Value, Self::Error> {
+            self.0.extend_from_slice(fields);
+            Err(serde::de::Error::custom("field table captured"))
+        }
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+            bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct
+            map enum identifier ignored_any
+        }
+    }
+    let mut names = Vec::new();
+    let _ = AppSettings::deserialize(Fields(&mut names));
+    names
 }
 
 /// Unknown evidence is not physical absence and is never a CAS precondition.
