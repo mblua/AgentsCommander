@@ -82,8 +82,7 @@ fn fixed_publication_time() -> chrono::DateTime<chrono::Utc> {
 
 fn canonical_display_path(path: &Path) -> String {
     std::fs::canonicalize(path)
-        .map(|canonical| display_path(&canonical))
-        .unwrap_or_else(|_| display_path(path))
+        .map_or_else(|_| display_path(path), |canonical| display_path(&canonical))
 }
 
 fn assert_contains_canonical_path(content: &str, path: &Path) {
