@@ -25,6 +25,7 @@ import {
   onCodingAgentSettingsUpdated,
 } from "../../shared/ipc";
 import { launchErrorMessage } from "../../shared/launch-errors";
+import type { ToastKind } from "../../shared/stores/toasts";
 import { GripIcon } from "./settings/GripIcon";
 import { reorderedIds } from "./settings/agentReorderDnd";
 import { createAgentDragReorder } from "./settings/agentDragReorder";
@@ -237,7 +238,7 @@ const AgentPickerModal: Component<{
   const scopePreviewBusy = createMemo(() => scopePreviewBusyMap()[selectedScope()]);
   const scopePreviewError = createMemo(() => scopePreviewErrorMap()[selectedScope()]);
   const [applyErrors, setApplyErrors] = createSignal<ProfileAssignmentError[]>([]);
-  const [toastMsg, setToastMsg] = createSignal<string | null>(null);
+  const [toastMsg, setToastMsg] = createSignal<{ message: string; kind: ToastKind } | null>(null);
 
   // The operation is one mutually exclusive selection of (scope, mode):
   // the ordinary scope the picker always had, plus the same scope with `+ lock`.
@@ -320,9 +321,9 @@ const AgentPickerModal: Component<{
   let defaultDraftSeeded = false;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const showToast = (message: string) => {
+  const showToast = (message: string, kind: ToastKind) => {
     if (toastTimer) clearTimeout(toastTimer);
-    setToastMsg(message);
+    setToastMsg({ message, kind });
     toastTimer = setTimeout(() => {
       setToastMsg(null);
       toastTimer = null;
@@ -1207,11 +1208,10 @@ const AgentPickerModal: Component<{
       setRemoveErrors(result.errors);
       const first = result.errors[0];
       if (first) {
-        showToast(
-          result.errors.length > 1 ? `${first.message} (+${result.errors.length - 1} more)` : first.message,
-        );
+        const more = result.errors.length - 1;
+        showToast(more > 0 ? `${first.message} (+${more} more)` : first.message, "error");
       } else {
-        showToast(removalOutcomeMessage(result));
+        showToast(removalOutcomeMessage(result), "success");
       }
     } catch (err: unknown) {
       // A dropped reply must not be read as "nothing happened".
@@ -1219,7 +1219,7 @@ const AgentPickerModal: Component<{
       setRemoveErrors([
         { code: "removalOutcomeUnknown", message, sessionIds: [], replicaPaths: [] },
       ]);
-      showToast(message);
+      showToast(message, "error");
     } finally {
       setRemoveBusy(false);
       // Re-read the authoritative state instead of mutating optimistically.
@@ -1246,12 +1246,12 @@ const AgentPickerModal: Component<{
       setSelectionDefault(result);
       defaultDraftSeeded = true;
       setDefaultDraftLocked(result.default?.selectionLocked ?? defaultDraftLocked());
-      showToast("Default for new replicas saved.");
+      showToast("Default for new replicas saved.", "success");
     } catch (err: unknown) {
       // Keep the stored view AND the draft; the retry needs a fresh review.
       const message = launchErrorMessage(err);
       setDefaultNotice(`${message} Review the refreshed default before retrying.`);
-      showToast(message);
+      showToast(message, "error");
       void refreshSelectionDefault();
     } finally {
       setDefaultBusy(false);
@@ -1320,7 +1320,7 @@ const AgentPickerModal: Component<{
     setApplyErrors(errors);
     const firstMessage = errors[0]?.message ?? "";
     const extra = errors.length - 1;
-    showToast(extra > 0 ? `${firstMessage} (+${extra} more)` : firstMessage);
+    showToast(extra > 0 ? `${firstMessage} (+${extra} more)` : firstMessage, "error");
     setDangerArmed(false);
     setConflictDecision(null);
     if (scope !== "replica") setScopePreviews((prev) => ({ ...prev, [scope]: null }));
@@ -1401,7 +1401,7 @@ const AgentPickerModal: Component<{
     } catch (err: unknown) {
       const message = launchErrorMessage(err);
       setError(message);
-      showToast(message);
+      showToast(message, "error");
       setConflictDecision(null);
       resetAfterRejectedApply(scope, mode, target, agent.id);
     } finally {
@@ -2445,11 +2445,11 @@ const AgentPickerModal: Component<{
         </div>
       </Show>
     </div>
-    {/* Viewport-level toast so the failure is unmissable even with the
-        modal scrolled. Mirrors SidebarApp/SettingsModal `.toast-error`. */}
-    <Show when={toastMsg()}>
-      <div class="toast-error" data-ac-testid="agentPicker.toast" data-ac-role="alert">
-        {toastMsg()}
+    {/* Viewport-level toast, colored by kind, unmissable even with the modal scrolled. */}
+    <Show when={toastMsg()?.message}>
+      <div class={`toast-${toastMsg()?.kind}`} data-ac-testid="agentPicker.toast"
+        data-ac-role="alert">
+        {toastMsg()?.message}
       </div>
     </Show>
     </>

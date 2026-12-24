@@ -16,6 +16,7 @@ mod managed_catalog_migration;
 mod managed_catalog_publication;
 mod p02_catalog_schema_tests;
 mod project_layers;
+mod project_skills_backfill_5914;
 mod scope_b_2800;
 mod update_commands;
 mod welcome_2736;

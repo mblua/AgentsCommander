@@ -3,7 +3,7 @@
 //! `crate::api::audit::record_terminal_snapshot`; if dropped unfinished it records a failure.
 //! It decides nothing about the request; it only records what other modules report.
 
-use super::{TerminalSnapshotServiceRequest, TerminalSnapshotSourcePlane};
+use super::request::{TerminalSnapshotServiceRequest, TerminalSnapshotSourcePlane};
 use crate::config::teams::VerifiedTerminalSnapshotRoute;
 use crate::pty::backend::SessionBackendKind;
 use crate::session::manager::TerminalSnapshotSessionFact;

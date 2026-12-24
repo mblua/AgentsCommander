@@ -9,13 +9,14 @@
 use super::project_registry::{
     broadcast_project_archive_changed, mutate_project_paths_with_settings_path, ArchiveChangeReason,
 };
-use crate::config::settings::{SettingsFileTarget, SettingsState};
-use crate::pty::manager::{PendingSpawn, PtyManager};
+use crate::config::settings::instance::SettingsFileTarget;
+use crate::config::settings::SettingsState;
+use crate::pty::{ArchiveLiveness, ArchivePty, PendingSpawn};
 use crate::session::manager::SessionManager;
 use crate::session::session::{SessionInfo, SessionStatus};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tauri::State;
 use uuid::Uuid;
 
@@ -26,7 +27,7 @@ pub(crate) struct ArchiveSnapshot {
 
 pub(crate) async fn snapshot_archive_state(
     session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>,
-    pty_mgr: &Arc<Mutex<PtyManager>>,
+    pty_mgr: &dyn ArchiveLiveness,
 ) -> ArchiveSnapshot {
     let sessions = {
         let mgr = session_mgr.read().await;
@@ -37,12 +38,7 @@ pub(crate) async fn snapshot_archive_state(
         .map(|s| Uuid::parse_str(&s.id).ok())
         .collect::<Vec<_>>();
     let ids = session_ids.iter().flatten().copied().collect::<Vec<_>>();
-    let (pending, live) = {
-        let pty = pty_mgr
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        pty.archive_liveness(&ids)
-    };
+    let (pending, live) = pty_mgr.snapshot(&ids);
     let live_by_id = ids.into_iter().zip(live).collect::<HashMap<_, _>>();
     let sessions = sessions
         .into_iter()
@@ -135,7 +131,7 @@ pub(crate) async fn archive_project_inner<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     settings: &SettingsState,
     session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>,
-    pty_mgr: &Arc<Mutex<PtyManager>>,
+    pty_mgr: &dyn ArchiveLiveness,
     path: &str,
 ) -> Result<(), String> {
     archive_project_inner_with_settings_path(app, settings, session_mgr, pty_mgr, path, None).await
@@ -145,7 +141,7 @@ pub(crate) async fn archive_project_inner_with_settings_path<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     settings: &SettingsState,
     session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>,
-    pty_mgr: &Arc<Mutex<PtyManager>>,
+    pty_mgr: &dyn ArchiveLiveness,
     path: &str,
     target: Option<SettingsFileTarget>,
 ) -> Result<(), String> {
@@ -236,14 +232,14 @@ pub async fn archive_project(
     app: tauri::AppHandle,
     settings: State<'_, SettingsState>,
     session_mgr: State<'_, Arc<tokio::sync::RwLock<SessionManager>>>,
-    pty_mgr: State<'_, Arc<Mutex<PtyManager>>>,
+    pty_mgr: ArchivePty<'_>,
     path: String,
 ) -> Result<(), String> {
     archive_project_inner(
         &app,
         settings.inner(),
         session_mgr.inner(),
-        pty_mgr.inner(),
+        pty_mgr.0,
         &path,
     )
     .await

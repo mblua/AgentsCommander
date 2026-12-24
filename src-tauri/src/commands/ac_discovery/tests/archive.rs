@@ -252,6 +252,8 @@ async fn open_project_inner_broadcasts_only_when_archived_list_changes() {
         .expect("seed canonical archived authority");
     let (app, state, mut rx, _, _) = archive_command_app(settings);
     let app_handle = app.handle().clone();
+    let registry = registry_listener(&app_handle, "project_registry_changed");
+    let archive = registry_listener(&app_handle, "project_archive_changed");
 
     open_project_inner_with_event_and_settings_path(
         &app_handle,
@@ -263,6 +265,8 @@ async fn open_project_inner_broadcasts_only_when_archived_list_changes() {
     .expect("open archived project");
 
     let event = recv_ws_event(&mut rx);
+    assert_eq!(archive.try_recv().unwrap(), event["payload"]);
+    assert!(registry.try_recv().is_err());
     assert_eq!(event["event"], json!("project_archive_changed"));
     assert_eq!(event["payload"]["path"], json!(path));
     assert_eq!(event["payload"]["archived"], json!(false));
@@ -297,6 +301,8 @@ async fn new_project_inner_broadcasts_only_when_archived_list_changes() {
         .expect("seed canonical archived authority");
     let (app, state, mut rx, _, _) = archive_command_app(settings);
     let app_handle = app.handle().clone();
+    let registry = registry_listener(&app_handle, "project_registry_changed");
+    let archive = registry_listener(&app_handle, "project_archive_changed");
 
     new_project_inner_with_event_and_settings_path(
         &app_handle,
@@ -308,6 +314,8 @@ async fn new_project_inner_broadcasts_only_when_archived_list_changes() {
     .expect("new archived project");
 
     let event = recv_ws_event(&mut rx);
+    assert_eq!(archive.try_recv().unwrap(), event["payload"]);
+    assert!(registry.try_recv().is_err());
     assert_eq!(event["event"], json!("project_archive_changed"));
     assert_eq!(event["payload"]["path"], json!(path));
     assert_eq!(event["payload"]["archived"], json!(false));
@@ -326,6 +334,22 @@ async fn new_project_inner_broadcasts_only_when_archived_list_changes() {
         rx.try_recv().is_err(),
         "creating an already-active project must not broadcast"
     );
+    assert!(registry.try_recv().is_err());
+    let fresh = temp.path().join("new-unregistered");
+    new_project_inner_with_event_and_settings_path(
+        &app_handle,
+        &state,
+        fresh.to_str().unwrap(),
+        Some(SettingsFileTarget::for_test_path(&settings_path)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(registry.try_recv().unwrap(), json!({}));
+    let notice = recv_ws_event(&mut rx);
+    assert_eq!(notice["event"], "project_registry_changed");
+    assert_eq!(notice["payload"], json!({}));
+    assert!(registry.try_recv().is_err() && rx.try_recv().is_err());
+    assert!(archive.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -571,6 +595,7 @@ async fn archive_project_inner_rolls_back_with_unarchive_event_when_liveness_app
     assert_eq!(event["payload"]["path"], json!(path));
     assert_eq!(event["payload"]["archived"], json!(false));
     assert_eq!(event["payload"]["reason"], json!("unarchive"));
+    assert!(rx.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -644,6 +669,7 @@ async fn archive_project_inner_rolls_back_vanished_project_without_validation() 
     assert_eq!(event["payload"]["path"], json!(path));
     assert_eq!(event["payload"]["archived"], json!(false));
     assert_eq!(event["payload"]["reason"], json!("unarchive"));
+    assert!(rx.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -684,4 +710,254 @@ async fn poll_tasks_filters_archived_session_workgroups() {
         watcher.task_cache.lock().unwrap().is_empty(),
         "archived session workgroups must not be checked for TASK.md"
     );
+}
+
+fn registry_listener(
+    app: &tauri::AppHandle,
+    name: &'static str,
+) -> std::sync::mpsc::Receiver<Value> {
+    use tauri::Listener;
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.listen(name, move |event| {
+        tx.send(serde_json::from_str(event.payload()).unwrap())
+            .unwrap();
+    });
+    rx
+}
+
+async fn rose_count(state: &SettingsState, target: &SettingsFileTarget) -> usize {
+    let (palette, changed) = crate::commands::project_settings::get_project_color_palette_inner(
+        state,
+        Some(target.clone()),
+    )
+    .await
+    .unwrap();
+    assert!(!changed);
+    let palette = json!(palette);
+    assert_eq!(palette["complete"], true, "{palette}");
+    palette["colors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["color"] == "rose")
+        .unwrap()["count"]
+        .as_u64()
+        .unwrap() as usize
+}
+
+fn rose_project(dir: &std::path::Path) -> String {
+    let root = dir.join(".ac");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join(crate::config::project_settings::PROJECT_SETTINGS_FILE),
+        br#"{"projectColor":"rose"}"#,
+    )
+    .unwrap();
+    canonical_display(dir)
+}
+
+#[tokio::test]
+async fn project_color_registry_tracks_active_changes_on_both_transports() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = crate::config::settings::settings_fixture_path(temp.path());
+    let target = SettingsFileTarget::for_test_path(&file);
+    let (app, state, mut rx, sessions, ptys) = archive_command_app(AppSettings::default());
+    let handle = app.handle();
+    let desktop = registry_listener(handle, "project_registry_changed");
+    let archive = registry_listener(handle, "project_archive_changed");
+    let a = rose_project(&temp.path().join("a"));
+    let b = rose_project(&temp.path().join("b"));
+    for (path, add, count) in [
+        (&a, true, 1),
+        (&b, true, 2),
+        (&b, false, 1),
+        (&a, false, 0),
+        (&a, true, 1),
+    ] {
+        if add {
+            open_project_inner_with_event_and_settings_path(
+                handle,
+                &state,
+                path,
+                Some(target.clone()),
+            )
+            .await
+            .unwrap();
+        } else {
+            project_registry::remove_with_event(handle, &state, path, Some(target.clone()))
+                .await
+                .unwrap();
+        }
+        assert_eq!(desktop.try_recv().unwrap(), json!({}));
+        let event = recv_ws_event(&mut rx);
+        assert_eq!(event["event"], "project_registry_changed");
+        assert_eq!(event["payload"], json!({}));
+        assert_eq!(rose_count(&state, &target).await, count);
+        if count == 2 {
+            for existing in [&a, &b] {
+                open_project_inner_with_event_and_settings_path(
+                    handle,
+                    &state,
+                    existing,
+                    Some(target.clone()),
+                )
+                .await
+                .unwrap();
+            }
+            assert!(desktop.try_recv().is_err() && rx.try_recv().is_err());
+        }
+    }
+    archive_project_inner_with_settings_path(
+        handle,
+        &state,
+        &sessions,
+        &ptys,
+        &a,
+        Some(target.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(rose_count(&state, &target).await, 1);
+    project_registry::remove_with_event(handle, &state, &a, Some(target.clone()))
+        .await
+        .unwrap();
+    assert_eq!(rose_count(&state, &target).await, 0);
+    for reason in ["archive", "remove"] {
+        let event = recv_ws_event(&mut rx);
+        assert_eq!(event["event"], "project_archive_changed");
+        assert_eq!(event["payload"]["reason"], reason);
+        assert_eq!(archive.try_recv().unwrap(), event["payload"]);
+    }
+    assert!(archive.try_recv().is_err());
+    assert!(open_project_inner_with_event_and_settings_path(
+        handle,
+        &state,
+        "",
+        Some(target.clone())
+    )
+    .await
+    .is_err());
+    assert!(desktop.try_recv().is_err() && rx.try_recv().is_err());
+}
+
+fn refresh_project_paths(root: &std::path::Path, alias: bool) -> (String, String) {
+    let a = root.join("a");
+    let path = rose_project(&a.join("foo"));
+    std::fs::create_dir(a.join("x")).unwrap();
+    let raw = if alias {
+        a.join("x/../foo").to_string_lossy().into_owned()
+    } else {
+        path.clone()
+    };
+    (path, raw)
+}
+
+fn registration_payload(path: &str) -> crate::phone::mailbox::refresh::ProjectRefreshEventPayload {
+    crate::phone::mailbox::refresh::ProjectRefreshEventPayload {
+        id: "cli".into(),
+        project_path: path.to_owned(),
+        changed_path: None,
+        changed_name: None,
+        reason: "projectRegistered".into(),
+    }
+}
+
+#[tokio::test]
+async fn project_refresh_snapshot_reopen_order_and_alias() {
+    use crate::commands::config::settings_snapshot_helper;
+    use crate::phone::events::MailboxRequestEvents;
+    let (app, state, mut rx, _, _) = archive_command_app(AppSettings::default());
+    let handle = app.handle();
+    let desktop = registry_listener(handle, "project_registry_changed");
+    let original = registry_listener(handle, "ac_project_refresh_requested");
+    for initial in 0..=1 {
+        for snapshot in 0..=2 {
+            for alias in [false, true]
+                .into_iter()
+                .filter(|alias| !alias || cfg!(unix))
+            {
+                let temp = tempfile::tempdir().unwrap();
+                let root = temp.path();
+                let file = crate::config::settings::settings_fixture_path(root);
+                let target = SettingsFileTarget::for_test_path(&file);
+                let (path, raw) = refresh_project_paths(root, alias);
+                let mut paths = vec![rose_project(&root.join("other"))];
+                paths.truncate(initial);
+                std::fs::write(&file, br#"{"defaultShell":"sh","defaultShellArgs":[]}"#).unwrap();
+                let sidecar = root.join("project-paths.json");
+                let write = |paths: &[String]| {
+                    std::fs::write(&sidecar, json!({"projectPaths":paths}).to_string()).unwrap();
+                };
+                write(&paths);
+                *state.write().await = AppSettings {
+                    project_paths: paths.clone(),
+                    ..Default::default()
+                };
+                assert_eq!(rose_count(&state, &target).await, initial);
+                paths.push(raw.clone());
+                write(&paths);
+                let mut payload = registration_payload(&path);
+                let refresh = || settings_snapshot_helper(&state, Some(target.clone()));
+                if snapshot == 0 {
+                    refresh().await;
+                    assert!(state.read().await.project_paths.contains(&path));
+                }
+                assert!(handle.project_refresh(&payload));
+                assert_eq!(original.try_recv().unwrap(), json!(payload));
+                assert_eq!(desktop.try_recv().unwrap(), json!({}));
+                let event = recv_ws_event(&mut rx);
+                assert_eq!(event["event"], "project_registry_changed");
+                assert_eq!(event["payload"], json!({}));
+                assert_eq!(rose_count(&state, &target).await, initial + 1);
+                if snapshot == 1 {
+                    refresh().await;
+                }
+                for window in 0..2 {
+                    let result = open_project_inner_with_event_and_settings_path(
+                        handle,
+                        &state,
+                        &path,
+                        Some(target.clone()),
+                    )
+                    .await
+                    .unwrap();
+                    if alias && snapshot == 2 && window == 0 {
+                        assert!(result.registered);
+                        let obj: Value =
+                            serde_json::from_slice(&std::fs::read(&sidecar).unwrap()).unwrap();
+                        let list = obj["projectPaths"].as_array().unwrap();
+                        assert!(list.contains(&json!(path)) && list.contains(&json!(raw)));
+                    }
+                }
+                if alias && snapshot == 2 {
+                    project_registry::remove_with_event(handle, &state, &raw, Some(target.clone()))
+                        .await
+                        .unwrap();
+                    assert!(desktop.try_recv().is_err() && rx.try_recv().is_err());
+                }
+                if snapshot == 2 {
+                    refresh().await;
+                }
+                payload.reason = "agent-created".into();
+                assert!(handle.project_refresh(&payload));
+                assert_eq!(original.try_recv().unwrap(), json!(payload));
+                assert_eq!(rose_count(&state, &target).await, initial + 1);
+                assert!(desktop.try_recv().is_err() && rx.try_recv().is_err());
+                if alias && snapshot == 2 {
+                    project_registry::remove_with_event(
+                        handle,
+                        &state,
+                        &path,
+                        Some(target.clone()),
+                    )
+                    .await
+                    .unwrap();
+                    assert_eq!(desktop.try_recv().unwrap(), json!({}));
+                    assert_eq!(recv_ws_event(&mut rx)["event"], "project_registry_changed");
+                    assert_eq!(rose_count(&state, &target).await, initial);
+                    assert!(desktop.try_recv().is_err() && rx.try_recv().is_err());
+                }
+            }
+        }
+    }
 }

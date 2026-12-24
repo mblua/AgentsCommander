@@ -41,9 +41,14 @@
   border: 1px solid var(--sidebar-border);
   color: var(--sidebar-fg);
 }
+/* Opaque colors, same in both themes: green 5.35:1, yellow 11.36:1 (WCAG AA 4.5). */
 .toast-item--success {
-  background: rgba(34, 139, 78, 0.94);
+  background: #1e7a45;
   color: #fff;
+}
+.toast-item--warning {
+  background: #facc15;
+  color: #1a1a1a;
 }
 
 .toast-item__message {
@@ -58,8 +63,8 @@
    label wrapped to two lines (a 52px toast against an error's 32px).
    `white-space: nowrap` is the declaration that stops the wrap; `font: inherit`
    puts the label back on the toast's own font. currentColor for the border and
-   background so one rule reads correctly on the error, info and success
-   variants, which do not share a background. */
+   background so one rule reads correctly on the error, warning, info and
+   success variants, which do not share a background. */
 .toast-item__action {
   flex: 0 0 auto;
   font: inherit;

@@ -25,7 +25,10 @@ pub(crate) use boundary::{
     write_start_fresh_mirror_for_session, BoundaryMetadataOutcome,
 };
 pub(crate) use typing_hold::{clear_held_wake, note_held_wake, typing_hold_defers_injection};
-use typing_hold::{record_typing_hold_keystroke, typing_hold_snapshot, typing_hold_window};
+use typing_hold::{
+    record_typing_hold_keystroke, response_close_hold_publisher, typing_hold_snapshot,
+    typing_hold_window,
+};
 use watcher_reach::resolve_draft_reach;
 pub use watcher_reach::{
     WatcherAgentDraftEntry, WatcherDraftEntry, WatcherReachEntry, WatcherReachRow,
@@ -423,26 +426,6 @@ fn classify_substantive<R: tauri::Runtime>(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     tracker.feed(session_id, data)
-}
-
-/// Record a desktop keystroke for the typing hold. ONLY `pty_write`
-/// calls this: web writes and every injection path must not arm the natural
-/// window. Called while the per-session writer permit is still held, so a peer
-/// injection that acquires the permit next observes the key.
-///
-/// The web write paths (`web/commands.rs` dispatch `pty_write`, and the
-/// binary-frame handler in `web/mod.rs`) call `mark_successful_pty_write_busy`
-/// and `note_user_message_to_session(UserInputSource::Web(..))` but never this
-/// recorder, so web input cannot arm or refresh the natural hold. Accepted
-/// evidence for that property, per the review fallback: this source review plus
-/// `typing_hold_user_message_sources_do_not_arm_hold` in this module. Driving
-/// the real web dispatcher needs a Wry `WsState` fixture and web-module
-/// internals, outside this phase's approved file inventory.
-fn response_close_hold_publisher<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-) -> Option<crate::pty::manager::ResponseCloseState> {
-    app.try_state::<crate::pty::manager::ResponseCloseState>()
-        .map(|state| state.inner().clone())
 }
 
 /// Confirm a session exists before reading or flipping its padlock, so

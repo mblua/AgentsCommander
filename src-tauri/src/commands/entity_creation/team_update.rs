@@ -3,6 +3,7 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+use super::contracts::{SyncError, SyncResult};
 use super::matrix_layout::{
     agent_matches, repo_dir_name_from_url, selected_ac_root, validate_existing_name,
 };
@@ -11,11 +12,11 @@ use super::team_config::{
     normalize_team_config_for_project, read_team_config, read_team_config_classified,
     resolve_context_alert_argument, write_existing_team_config_guarded, ContextAlertWriteMode,
 };
-use super::{RepoAssignment, SyncError, SyncResult, TeamConfigResult};
 use crate::commands::ac_discovery::DiscoveryBranchWatcher;
 use crate::config::entity_creation::directories::{
     replica_candidates, team_directory_present, team_room_candidates,
 };
+use crate::config::entity_creation::names::{RepoAssignment, TeamConfigResult};
 use crate::config::replica_identity::{
     normalize_wg_replica_context_entries, repair_wg_replica_config_value,
     WG_REPLICA_REQUIRED_CONTEXT,

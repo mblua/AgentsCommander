@@ -1,0 +1,18 @@
+[package]
+name = "cli-test-fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Test-only: per-test fixture dirs with a hard-linked product binary (#4932)"
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"

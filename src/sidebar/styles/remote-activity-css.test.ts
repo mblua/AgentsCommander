@@ -78,7 +78,9 @@ function chipSignalRules(): CssRule[] {
 function ruleFor(selector: string): CssRule {
   const hits = RULES.filter((rule) => rule.selector === selector);
   if (hits.length !== 1) {
-    throw new Error(`expected exactly one rule for ${JSON.stringify(selector)}, found ${hits.length}`);
+    throw new Error(
+      `expected exactly one rule for ${JSON.stringify(selector)}, found ${hits.length}`
+    );
   }
   return hits[0];
 }
@@ -103,7 +105,8 @@ function declarationsOf(body: string): Array<{ name: string; value: string }> {
 
 /** A layout-occupying declaration would move the multi-repo row: `box-shadow` never
  *  does, and `inset` least of all, which is why the bar can be 3px wide for free. */
-const LAYOUT_OCCUPYING = /^(width|min-width|max-width|border|border-left.*|padding.*|margin.*|outline.*)$/;
+const LAYOUT_OCCUPYING =
+  /^(width|min-width|max-width|border|border-left.*|padding.*|margin.*|outline.*)$/;
 
 /** The exact bodies of the two rules this phase must NOT change, read from the file
  *  at implementation time (LF, after the normalization above). */

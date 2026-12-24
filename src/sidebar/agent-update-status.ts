@@ -69,7 +69,12 @@ export interface TimelineHeaderView {
 }
 
 export const CONFIGURED_LABELS = { yes: "Yes", no: "No", ask: "Will ask at startup" } as const;
-export const LIVE_LABELS = { idle: "-", updating: "Updating...", ok: "Updated", failed: "Update failed" } as const;
+export const LIVE_LABELS = {
+  idle: "-",
+  updating: "Updating...",
+  ok: "Updated",
+  failed: "Update failed"
+} as const;
 /** The only four nonterminal words. Terminal rows carry no state word at all. */
 export const NODE_STATE_LABELS = {
   pending: "Pending",
@@ -100,7 +105,11 @@ export function installedView(install: InstallState): AutoUpdateRowView["install
     case "installed":
       // The backend always carries a version for `installed`; a version-less state
       // (unreachable) reads as presence only, never as an invented version.
-      return { state: "installed", label: install.version ?? "Installed", title: install.path ?? undefined };
+      return {
+        state: "installed",
+        label: install.version ?? "Installed",
+        title: install.path ?? undefined
+      };
     case "missing":
       return { state: "missing", label: NOT_INSTALLED_LABEL, title: install.detail ?? undefined };
     case "probeFailed":
@@ -110,7 +119,11 @@ export function installedView(install: InstallState): AutoUpdateRowView["install
         title: `Version check failed: ${install.detail ?? ""} (${install.path ?? ""})`,
       };
     case "unprobed":
-      return { state: "unprobed", label: "Installed", title: `${install.detail ?? ""} (${install.path ?? ""})` };
+      return {
+        state: "unprobed",
+        label: "Installed",
+        title: `${install.detail ?? ""} (${install.path ?? ""})`
+      };
   }
 }
 

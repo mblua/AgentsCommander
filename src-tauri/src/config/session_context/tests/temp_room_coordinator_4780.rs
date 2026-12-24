@@ -47,6 +47,7 @@ fn coordinator_replica_context_has_temp_room_section() {
         assert!(
             TEMP_ROOM_COORDINATOR_CONTEXT
                 .lines()
+                .chain(TEMP_ROOM_GRANT.lines())
                 .any(|line| line.contains(needle)),
             "{needle:?} must be on one source line"
         );
@@ -56,8 +57,8 @@ fn coordinator_replica_context_has_temp_room_section() {
         .expect("orchestrator heading");
     let section = content.find(SECTION).expect("temp-room section");
     assert!(
-        section > orchestrator,
-        "section must follow # Orchestrator Context"
+        section < orchestrator,
+        "section must precede # Orchestrator Context"
     );
 }
 

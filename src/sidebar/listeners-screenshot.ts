@@ -35,7 +35,7 @@ export async function wireScreenshotListeners(): Promise<UnlistenFn[]> {
     const key = `${status.configured}\n${status.error}`;
     if (key === lastWarning) return;
     lastWarning = key;
-    toastStore.error(`Screenshot hotkey ${status.configured} is not active: ${status.error}`,
+    toastStore.warning(`Screenshot hotkey ${status.configured} is not active: ${status.error}`,
       { durationMs: null });
   };
 

@@ -332,13 +332,18 @@ fn split_complete_target_edits(path: &std::path::Path, sidecar: &std::path::Path
         }
         let before_main = std::fs::read(directional_path).unwrap();
         let before_sidecar = std::fs::read(directional_sidecar).unwrap();
-        assert!(
-            save_settings_to_path_preserving_project_paths(&proposal, directional_path)
-                .unwrap_err()
-                .contains("sourceProfileConflict")
-        );
-        assert_eq!(std::fs::read(directional_path).unwrap(), before_main);
-        assert_eq!(std::fs::read(directional_sidecar).unwrap(), before_sidecar);
+        // #5910: no row holds the target set, so the moved row replaces it.
+        save_settings_to_path_preserving_project_paths(&proposal, directional_path).unwrap();
+        let moved: Value =
+            serde_json::from_slice(&std::fs::read(directional_sidecar).unwrap()).unwrap();
+        let pair = |raw: &Value| {
+            ["profilesByBaseHash", "profileLabelsByBaseHash"]
+                .map(|key| raw["codingAgentProfiles"][key][&target_hash].clone())
+        };
+        assert!(moved["codingAgentProfiles"]["profilesByBaseHash"][&target_hash].is_object());
+        assert_ne!(pair(&moved), pair(&target));
+        std::fs::write(directional_path, before_main).unwrap();
+        std::fs::write(directional_sidecar, before_sidecar).unwrap();
         target["codingAgentProfiles"]["profilesByBaseHash"]
             .as_object_mut()
             .unwrap()

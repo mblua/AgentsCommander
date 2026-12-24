@@ -3,15 +3,16 @@
 //! (`start_agent_install`, `run_agent_install`), maps outcomes into `AgentInstallRun`,
 //! and builds log lines and the install-finished event payload.
 
+use super::plan::{emit_all, AgentUpdateTasks};
+use super::updater::UPDATE_STEP_TIMEOUT;
 use super::updater::{
     output_tail, TargetProcessOwner, TargetSettlement, TargetWait, UpdaterStepOutcome,
 };
 #[cfg(test)]
 use super::updater::{with_target_settlement_hook, TARGET_SETTLEMENT_HOOK};
-use super::{
-    emit_all, AgentUpdateTasks, ManagedBroadcastEvents, OUTPUT_TAIL_BYTES, UPDATE_STEP_TIMEOUT,
-};
 use crate::config::agent_path::effective_search_path;
+use crate::process::agent::update::OUTPUT_TAIL_BYTES;
+use crate::web::event_broadcast::ManagedBroadcastEvents;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

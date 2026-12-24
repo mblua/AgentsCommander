@@ -3719,7 +3719,9 @@ html.light-theme .settings-hint-error {
 
 /* ===== Toast ===== */
 
-.toast-error {
+.toast-error,
+.toast-success,
+.toast-warning {
   position: fixed;
   bottom: 12px;
   left: 50%;
@@ -3733,6 +3735,17 @@ html.light-theme .settings-hint-error {
   z-index: 2000;
   pointer-events: none;
   animation: toast-fade 3s ease-out forwards;
+}
+
+/* Opaque, same in both themes: green 5.35:1, yellow 11.36:1 (WCAG AA). */
+.toast-success {
+  background: #1e7a45;
+  color: #fff;
+}
+
+.toast-warning {
+  background: #facc15;
+  color: #1a1a1a;
 }
 
 .toast-info {

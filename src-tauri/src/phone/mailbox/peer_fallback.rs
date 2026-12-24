@@ -56,6 +56,24 @@ async fn prepare_replacement_context(
     Ok(true)
 }
 
+async fn rollback_retained_create(
+    continuation: &crate::session::selection::OwnedReplacementContinuation,
+    manager: &SessionManager,
+    pty: &Arc<Mutex<PtyManager>>,
+) -> Option<String> {
+    let base = format!("{ERR_WAKE_RETAINED}: stage=create_retained");
+    if let Err(reason) = continuation
+        .rollback_retained_wake(manager, pty, &base)
+        .await
+    {
+        continuation.log_create_retained(&format!("rollback=refused stage=peer reason={reason}"));
+        return None;
+    }
+    #[cfg(test)]
+    continuation.fixture_milestone("peer");
+    Some(format!("{base} rollback=done"))
+}
+
 fn retained(stage: &'static str, session: Option<Uuid>) -> Result<OwnedPeerWakeStep, String> {
     Ok(RetainedExit::step(stage, session))
 }
@@ -279,6 +297,9 @@ impl MailboxPoller {
         };
 
         if let crate::session::create_contracts::OwnedReplacementCreateStep::Retained = created? {
+            if let Some(error) = rollback_retained_create(continuation, &manager, pty).await {
+                return Err(error);
+            }
             return retained("create_retained", None);
         }
         let Some((info, id, effect)) =
@@ -415,13 +436,49 @@ impl MailboxPoller {
         }
     }
 
-    pub(crate) async fn select_peer_wake_candidate<S: MailboxHost>(
+    async fn exited_candidate_carry<S: MailboxHost>(
+        &self,
+        app: &S,
+        session_id: Uuid,
+        wait: Option<&super::poller::ReplacementWait<'_>>,
+    ) -> Result<
+        (
+            Option<String>,
+            Option<crate::session::session::SessionCommunication>,
+        ),
+        String,
+    > {
+        let session_mgr = app.pty_sessions();
+        let carry = peer_candidate_carry(session_mgr, session_id);
+        Ok(if let Some(w) = wait {
+            #[cfg(test)]
+            {
+                let barrier = self
+                    .test_hooks
+                    .as_ref()
+                    .and_then(|h| h.replacement.lock().unwrap().barrier.take());
+                if let Some(gate) = barrier {
+                    self.observe_wait(w, "between");
+                    w.run(gate).await?.unwrap();
+                }
+                self.observe_wait(w, "carry");
+            }
+            let value = w.run(carry).await?;
+            w.check()?;
+            value
+        } else {
+            carry.await
+        })
+    }
+
+    pub(super) async fn select_peer_wake_candidate<S: MailboxHost>(
         &self,
         app: &S,
         msg: &OutboxMessage,
         delivery: (WakeDeliveryOrigin, bool),
         response: Option<&ResponseWakeWork>,
         dispatch: (bool, bool),
+        wait: Option<&super::poller::ReplacementWait<'_>>,
     ) -> Result<std::ops::ControlFlow<OutboxMessage, PeerWakeFallback>, String> {
         let (logical_command, flags_present) = dispatch;
         // Whether the spawn-fallback should allow provider auto-resume.
@@ -450,13 +507,28 @@ impl MailboxPoller {
         // upstream cause (race-killed siblings vs. desync phantoms).
         let mut lost_inject_to_race = false;
 
-        let (candidates, had_any_match) = self.peer_wake_candidates(app, msg).await;
+        let list = self.peer_wake_candidates(app, msg);
+        let (candidates, had_any_match) = if let Some(w) = wait {
+            #[cfg(test)]
+            self.observe_wait(w, "list");
+            let value = w.run(list).await?;
+            w.check()?;
+            value
+        } else {
+            list.await
+        };
 
         for &(session_id, ref status) in &candidates {
             log::debug!("[mailbox] wake: candidate {session_id} captured-status={status:?}");
 
             match wake_action_for(status) {
                 WakeAction::Inject => {
+                    if let Some(w) = wait {
+                        self.check_relisted_source(app, w).await?;
+                        #[cfg(test)]
+                        self.observe_wait(w, "inject");
+                        w.check()?;
+                    }
                     match self
                         .try_inject_peer_candidate(
                             app,
@@ -468,8 +540,19 @@ impl MailboxPoller {
                         )
                         .await?
                     {
-                        Some(delivered) => return Ok(std::ops::ControlFlow::Break(delivered)),
-                        None => lost_inject_to_race = true,
+                        Some(delivered) => {
+                            #[cfg(test)]
+                            if let Some(w) = wait {
+                                self.observe_wait(w, "injected");
+                            }
+                            return Ok(std::ops::ControlFlow::Break(delivered));
+                        }
+                        None => {
+                            if let Some(w) = wait {
+                                w.check()?;
+                            }
+                            lost_inject_to_race = true;
+                        }
                     }
                 }
                 WakeAction::RespawnExited => {
@@ -480,9 +563,8 @@ impl MailboxPoller {
                     // semantic.
                     if pending_exited_destroy.is_none() {
                         pending_exited_destroy = Some(session_id);
-                        let session_mgr = app.pty_sessions();
                         let (bot_id, communication) =
-                            peer_candidate_carry(session_mgr, session_id).await;
+                            self.exited_candidate_carry(app, session_id, wait).await?;
                         pending_exited_telegram_bot_id = bot_id;
                         // (#747) carry a restored raised hand across the
                         // destroy+respawn; the wake injection is not user input

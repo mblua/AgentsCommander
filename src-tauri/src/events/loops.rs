@@ -65,6 +65,10 @@ fn emit_last_prompt(
 }
 
 impl<R: tauri::Runtime> IpcProbeEvents for tauri::AppHandle<R> {
+    fn main_silence(&self, now: u64) {
+        crate::commands::window::main_window_diagnostics::silence(self, now);
+    }
+
     fn probe(&self, seq: u32, backend_now_ms: u64) {
         let _ = self.emit(
             "ipc_silence_probe",

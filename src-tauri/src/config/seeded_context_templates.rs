@@ -13,7 +13,8 @@ mod specs;
 mod state;
 mod sync;
 
-use legacy_templates::{
+#[cfg(test)]
+use self::legacy_templates::{
     COORDINATOR_CONTEXT_TEMPLATE_BEFORE_CROSS_WORKGROUP_RULE,
     COORDINATOR_CONTEXT_TEMPLATE_BEFORE_ORCHESTRATOR_RENAME,
     COORDINATOR_CONTEXT_TEMPLATE_BEFORE_ROOM_RENAME,
@@ -25,169 +26,66 @@ use legacy_templates::{
     OLD_COORDINATOR_CONTEXT_TEMPLATE_BEFORE_RAISE_HAND,
     STANDALONE_GLOBAL_CONTEXT_BEFORE_CORE_CONCEPTS,
 };
-use overwrite::create_backup;
 #[cfg(test)]
-use overwrite::overwrite_context_template_with_default_with;
-pub(crate) use overwrite::overwrite_context_template_with_default_with_publications;
-pub use overwrite::{
+use self::overwrite::overwrite_context_template_with_default_with;
+pub(crate) use self::overwrite::overwrite_context_template_with_default_with_publications;
+pub use self::overwrite::{
     dedupe_context_template_updates, dismiss_context_template_update,
     overwrite_context_template_with_default,
 };
-pub(crate) use retire::retire_standalone_global_context;
+pub(crate) use self::retire::retire_standalone_global_context;
 #[cfg(test)]
-use retire::retire_standalone_global_context_with;
-use retire::validate_expected_hashes;
-use specs::{
-    actionable_project_spec_by_filename, is_known_generated_standalone_global_template,
-    platform_specs, project_spec_by_filename, project_specs, root_spec,
-};
+use self::retire::retire_standalone_global_context_with;
 #[cfg(test)]
-use specs::{
+use self::specs::{
     is_known_generated_coordinator_template, is_known_generated_platform_windows,
+    is_known_generated_standalone_global_template,
     HOST_PLATFORM_RULES_WINDOWS_BEFORE_GIT_BASH_DIRECT,
 };
-use state::{
-    display_path, is_link_or_reparse, load_state, local_override_filename, persist_state,
-    persist_state_best_effort, persist_state_strict, read_validated_snapshot, sha256_hex,
-    validate_existing_dir, validate_existing_file, LoadedState, SeededContextTemplateSpec,
+use self::specs::{platform_specs, project_spec_by_filename, project_specs, root_spec};
+#[cfg(test)]
+use self::state::{
+    display_path, local_override_filename, persist_state, sha256_hex, SeededContextTemplateEntry,
+    SeededContextTemplateState, CONTEXT_TEMPLATE_CHANGED, STATE_SCHEMA_VERSION,
+};
+use self::state::{load_state, persist_state_best_effort, validate_existing_dir};
+pub(crate) use self::state::{
+    ContextPublication, ContextTemplateExecution, ContextTemplateSkipReason, TemplatePublication,
+};
+pub use self::state::{
+    ContextTemplateOverwriteResult, ContextTemplateReplacement, ContextTemplateUpdate,
+    SEEDED_CONTEXT_TEMPLATE_STATE_FILENAME,
 };
 #[cfg(test)]
-use state::{SeededContextTemplateEntry, SeededContextTemplateState};
+use self::sync::{
+    auto_update_generated_template, auto_update_generated_template_with,
+    auto_update_generated_template_with_backup, create_backup, create_missing_template,
+};
+use self::sync::{
+    consume_template_execution, sync_one_template, validate_project_ac_root_for_scan,
+};
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
-#[cfg(test)]
-use sync::{
-    auto_update_generated_template, auto_update_generated_template_with,
-    auto_update_generated_template_with_backup, create_missing_template,
-};
-use sync::{
-    compute_pending_update, consume_template_execution, sync_one_template,
-    validate_project_ac_root, validate_project_ac_root_for_scan,
-};
-
-pub const SEEDED_CONTEXT_TEMPLATE_STATE_FILENAME: &str =
-    crate::config::instance_artifacts::SEEDED_CONTEXT_TEMPLATE_STATE_FILENAME;
-
-const STATE_SCHEMA_VERSION: u32 = 1;
-const CONTEXT_TEMPLATE_CHANGED: &str =
-    "Context template changed on disk; reload the project before overwriting.";
-const CONTEXT_TEMPLATE_DEFAULT_CHANGED: &str =
-    "Context template default changed; reload the project before overwriting.";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct ContextPublication {
-    pub(crate) published_at: chrono::DateTime<chrono::Utc>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ContextTemplateSkipReason {
-    CreationDisabled,
-    MissingAfterCreate,
-    AmbiguousWithoutState,
-    IgnoredByUser,
-    AcRootUnavailable,
-    TargetMissing,
-    /// A distribution-owned template differs from the current default on a
-    /// path that cannot report the replacement; the repair is left to the scan.
-    DistributionRepairDeferred,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TemplatePublication {
-    Published(ContextPublication),
-    AlreadyCurrent,
-    ChangedUnderUs,
-    Observed,
-    Skipped(ContextTemplateSkipReason),
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ContextTemplateExecution<T> {
-    pub(crate) completion: Result<T, String>,
-    pub(crate) published: Option<ContextPublication>,
-}
-
-impl<T> ContextTemplateExecution<T> {
-    pub(crate) fn from_parts(
-        completion: Result<T, String>,
-        published: Option<ContextPublication>,
-    ) -> Self {
-        Self {
-            completion,
-            published,
-        }
-    }
-
-    pub(crate) fn completed(value: T) -> Self {
-        Self::from_parts(Ok(value), None)
-    }
-
-    pub(crate) fn failed(error: String) -> Self {
-        Self::from_parts(Err(error), None)
-    }
-
-    pub(crate) fn with_publication(
-        completion: Result<T, String>,
-        publication: ContextPublication,
-    ) -> Self {
-        Self::from_parts(completion, Some(publication))
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct TemplateSyncOutcome {
-    pub(crate) pending_update: Option<ContextTemplateUpdate>,
-    pub(crate) replacement: Option<ContextTemplateReplacement>,
-    pub(crate) target_outcome: TemplatePublication,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContextTemplateUpdate {
-    pub project_path: String,
-    pub workspace_path: String,
-    pub file_path: String,
-    pub filename: String,
-    pub label: String,
-    pub current_file_sha256: String,
-    pub current_default_sha256: String,
-    pub current_default_version: u32,
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContextTemplateOverwriteResult {
-    pub file_path: String,
-    pub backup_path: String,
-    pub current_default_sha256: String,
-}
-
-/// Everything a caller needs to tell the user that `AgentsCommander` replaced
-/// the bytes they had on disk. Produced ONLY when the replaced bytes were not ours.
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ContextTemplateReplacement {
-    pub project_path: String,
-    pub workspace_path: String,
-    pub file_path: String,
-    pub filename: String,
-    pub label: String,
-    pub backup_path: String,
-    pub local_override_path: String,
-}
 
 pub fn ensure_project_context_templates(ac_root: &Path) -> Result<(), String> {
     let mut on_publication = |_: &'static str, _: ContextPublication| {};
-    ensure_project_context_templates_with_publications(ac_root, &mut on_publication)
+    ensure_project_context_templates_with_publications(
+        ac_root,
+        Some(&crate::config::settings::ProjectSkillSeeding::default()),
+        &mut on_publication,
+    )
 }
 
 pub(crate) fn ensure_project_context_templates_with_publications(
     ac_root: &Path,
+    seeding: Option<&crate::config::settings::ProjectSkillSeeding>,
     on_publication: &mut dyn FnMut(&'static str, ContextPublication),
 ) -> Result<(), String> {
     let mut clock = chrono::Utc::now;
-    ensure_project_context_templates_with_clock(ac_root, &mut clock, on_publication)
+    ensure_project_context_templates_with_clock(ac_root, &mut clock, on_publication)?;
+    crate::config::root_agent::ensure_default_project_skills(ac_root, seeding);
+    Ok(())
 }
 
 fn ensure_project_context_templates_with_clock(
@@ -214,10 +112,7 @@ fn ensure_project_context_templates_with_clock(
             e
         )
     })?;
-    let skills_result = crate::config::shared_locations::ensure_project_skills_dir(ac_root)
-        .map_err(|error| error.to_string())
-        .and_then(|()| crate::config::root_agent::ensure_project_self_handoff_skill_at(ac_root));
-    if let Err(error) = skills_result {
+    if let Err(error) = crate::config::shared_locations::ensure_project_skills_dir(ac_root) {
         log::warn!(
             "[project-skills] unavailable at {}: {}; continuing without default project skills",
             ac_root

@@ -113,3 +113,4 @@ mod coding_agent;
 mod room_idle;
 mod routes;
 mod transport_parity;
+mod ui_automation;

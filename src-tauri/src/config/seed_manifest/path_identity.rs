@@ -3,7 +3,7 @@
 //! covering `utf8`, `unix_bytes_hex` and `windows_utf16_hex` encodings.
 //! Pure value logic: no disk access; row kind and scope rules live in `state.rs`.
 
-use super::{ManifestPathEncoding, ResourceBoundKind, SeedManifestError, MAX_FIELD_BYTES};
+use super::wire::{ManifestPathEncoding, ResourceBoundKind, SeedManifestError, MAX_FIELD_BYTES};
 use std::path::{Component, Path};
 
 #[derive(Debug, Clone, PartialEq, Eq)]

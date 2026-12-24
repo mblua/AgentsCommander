@@ -533,12 +533,7 @@ fn verify_bridge_output_imports(bridge_body: &ModuleBody) -> Result<(), GuardErr
             exact_use_leaf_set(
                 item_use,
                 &["crate", "telegram", "output"],
-                &[
-                    "flush_buffer",
-                    "BridgeLogger",
-                    "DiagLogger",
-                    "TelegramErrKind",
-                ],
+                &["flush_buffer", "BridgeLogger", "DiagLogger"],
             )
         })
         .collect::<Vec<_>>();
@@ -546,7 +541,7 @@ fn verify_bridge_output_imports(bridge_body: &ModuleBody) -> Result<(), GuardErr
         return Err(GuardError::new(
             "bridge direct output import",
             format!(
-                "expected one exact four-item import, got {}",
+                "expected one exact three-item import, got {}",
                 bridge_import.len()
             ),
         ));

@@ -35,7 +35,9 @@ export function createUpdateToaster(): (info: UpdateInfo) => void {
     // O2: English, sticky (durationMs: null) so the upgrade command stays
     // readable until the user dismisses it.
     toastStore.info(
-      `Update available: v${info.latestVersion} (you have v${info.currentVersion}). Run: ${info.upgradeCommand}`,
+      `Update available: v${info.latestVersion} (you have v${info.currentVersion}). Run: ${
+        info.upgradeCommand
+      }`,
       {
         durationMs: null,
         // Copying must NOT dismiss the sticky toast — the command stays

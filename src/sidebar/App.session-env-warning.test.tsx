@@ -71,7 +71,7 @@ describe("SidebarApp session environment warnings", () => {
     resetUiStoresForTests();
   });
 
-  it("surfaces session_env_warning messages as sticky error toasts", async () => {
+  it("surfaces session_env_warning messages as sticky warning toasts", async () => {
     const fake = new FakeTransport();
     setupTransport(fake);
 
@@ -91,7 +91,7 @@ describe("SidebarApp session environment warnings", () => {
       await waitFor(() => {
         expect(toastStore.items).toHaveLength(1);
         expect(toastStore.items[0]).toMatchObject({
-          kind: "error",
+          kind: "warning",
           message: `General: ${message}`,
           exiting: false,
         });
@@ -123,7 +123,7 @@ describe("SidebarApp session environment warnings", () => {
         });
         expect(toastStore.items).toHaveLength(1);
         expect(toastStore.items[0]).toMatchObject({
-          kind: "error",
+          kind: "warning",
           message: `General: ${message}`,
           exiting: false,
         });
@@ -152,7 +152,7 @@ describe("SidebarApp session environment warnings", () => {
       await waitFor(() => {
         expect(toastStore.items).toHaveLength(1);
         expect(toastStore.items[0]).toMatchObject({
-          kind: "error",
+          kind: "warning",
           message: `General: ${warning.message}`,
           exiting: false,
         });
@@ -184,6 +184,7 @@ describe("SidebarApp session environment warnings", () => {
       await Promise.resolve();
       const alert = document.body.querySelector('[role="alert"]');
       expect(alert).not.toBeNull();
+      expect(alert?.getAttribute("data-ac-kind")).toBe("error");
       expect(alert?.textContent).toContain(warning.message);
 
       await vi.advanceTimersByTimeAsync(5000);
@@ -337,9 +338,14 @@ describe("SidebarApp session environment warnings", () => {
     });
 
     it.each([
-      ["a generic error", "boom", "General: could not open the terminal"],
-      ["a busy coordinator", "selectionCoordinatorBusy", "General: busy, try again"],
-    ])("reports a switch failure from %s", async (_label, reason, expected) => {
+      ["a generic error", "boom", "General: could not open the terminal", "error"],
+      [
+        "a busy coordinator",
+        "selectionCoordinatorBusy",
+        "General: busy, try again",
+        "warning",
+      ],
+    ])("reports a switch failure from %s", async (_label, reason, expected, kind) => {
       const fake = new FakeTransport();
       setupTransport(fake);
       fake.reject("switch_session", reason);
@@ -348,11 +354,14 @@ describe("SidebarApp session environment warnings", () => {
         await waitForStoreRow(SESSION_A);
         fake.emitFromBackend("session_env_warning", failure(SESSION_A, "reject"));
         await waitFor(() => expect(toastStore.items).toHaveLength(1));
+        const spy = vi.spyOn(toastStore, kind === "error" ? "error" : "warning");
         toastStore.items[0].secondaryAction!.onClick();
         await waitFor(() => {
-          const info = toastStore.items.find((t) => t.kind === "info");
-          expect(info?.message).toBe(expected);
+          const shown = toastStore.items.find((t) => t.message === expected);
+          expect(shown?.kind).toBe(kind);
         });
+        expect(spy).toHaveBeenCalledWith(expected, { durationMs: 4000 });
+        spy.mockRestore();
       } finally {
         rendered.cleanup();
       }

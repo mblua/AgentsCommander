@@ -16,7 +16,7 @@ function applyChunks(chunks: string[]) {
 
 describe("updatePromptCapture", () => {
   it("preserves typed text around a bracketed-paste Windows path", () => {
-    const path = "C:\\Users\\maria\\0_mmb\\0_AC\\agentscommander_standalone_wg-1_project";
+    const path = "C:\\Users\\tester\\0_mmb\\0_AC\\agentscommander_standalone_wg-1_project";
 
     expect(applyChunks([" 1- ", `\x1b[200~${path}\x1b[201~`, " 2- ok", "\r"])).toEqual({
       buffer: "",
@@ -25,7 +25,7 @@ describe("updatePromptCapture", () => {
   });
 
   it("preserves a whole prompt pasted as one bracketed-paste chunk", () => {
-    const prompt = "1- C:\\Users\\maria\\project 2- ok";
+    const prompt = "1- C:\\Users\\tester\\project 2- ok";
 
     expect(applyChunks([`\x1b[200~${prompt}\x1b[201~`, "\r"])).toEqual({
       buffer: "",

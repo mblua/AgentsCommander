@@ -553,3 +553,19 @@ fn e2992_p41_owner_ignore() {
         assert!(ignore_rows().iter().any(|row| row.name == name), "{name}");
     }
 }
+
+#[test]
+fn project_color_artifacts() {
+    ignore_rows_are_unique_and_byte_sorted_by_name();
+    for name in [
+        PROJECT_COLORS_FILE,
+        PROJECT_COLORS_LOCK,
+        PROJECT_COLORS_TRANSACTION,
+        ATOMIC_WRITE_TMP_GLOB,
+    ] {
+        assert!(INSTANCE_ARTIFACTS
+            .iter()
+            .any(|row| row.name == name && row.disposition == Disposition::Ignore));
+    }
+    assert_eq!(ATOMIC_WRITE_TMP_GLOB, ".*.*.tmp");
+}

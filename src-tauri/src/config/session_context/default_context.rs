@@ -3,12 +3,13 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::{
-    display_path, read_context_template, resolve_ac_root_context_dir,
+use super::repos::display_path;
+use super::templates::defaults::{
     DEFAULT_HOST_PLATFORM_RULES_LINUX, DEFAULT_HOST_PLATFORM_RULES_MACOS,
     DEFAULT_HOST_PLATFORM_RULES_WINDOWS, HOST_PLATFORM_RULES_FILENAME_LINUX,
     HOST_PLATFORM_RULES_FILENAME_MACOS, HOST_PLATFORM_RULES_FILENAME_WINDOWS,
 };
+use super::templates::publication::{read_context_template, resolve_ac_root_context_dir};
 #[cfg(test)]
 use super::{render_root_template_text, root_conditions, root_runtime_values};
 use std::path::Path;
@@ -697,5 +698,14 @@ pub(crate) fn host_platform_rules_default() -> &'static str {
         DEFAULT_HOST_PLATFORM_RULES_MACOS
     } else {
         DEFAULT_HOST_PLATFORM_RULES_LINUX
+    }
+}
+
+/// Restrictions are lifted only for a local (non-container) unleashed replica.
+pub(crate) fn restrictions_for(container: bool, unleashed: bool) -> WorkspaceRestrictions {
+    if !container && unleashed {
+        WorkspaceRestrictions::Lifted
+    } else {
+        WorkspaceRestrictions::Enforced
     }
 }

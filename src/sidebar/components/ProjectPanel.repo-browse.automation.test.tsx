@@ -401,7 +401,9 @@ describe("ProjectPanel repo Browse submenu, driven through the automation bridge
   });
 
   // B6
-  it("re-anchors from one repo entry to the next, and the flyout survives the 180 ms window", async () => {
+  it(
+    "re-anchors from one repo entry to the next, and the flyout survives the 180 ms window",
+    async () => {
     await setupPanel(
       [
         coordASession([
@@ -462,7 +464,9 @@ describe("ProjectPanel repo Browse submenu, driven through the automation bridge
   });
 
   // B9 - the chain test. Worth more than the rest of this file combined.
-  it("hovers into the submenu item across the Portal boundary, survives, and clicks it", async () => {
+  it(
+    "hovers into the submenu item across the Portal boundary, survives, and clicks it",
+    async () => {
     const fake = await setupPanel(
       [coordASession([repo(repoA1, "AgentsCommander", "feature/x")])],
       discoveryA(),

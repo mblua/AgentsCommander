@@ -16,7 +16,13 @@ import { sessionsStore } from "../stores/sessions";
 import { replicaVolatileStore } from "../stores/replica-volatile";
 import { settingsStore } from "../../shared/stores/settings";
 import { automationIdPart } from "./replica-repo-badges";
-import type { AcWorkgroup, AppSettings, SavedPair, SelectionState, Session } from "../../shared/types";
+import type {
+  AcWorkgroup,
+  AppSettings,
+  SavedPair,
+  SelectionState,
+  Session
+} from "../../shared/types";
 
 // The replica row's chip strip. Nothing in the suite reads the child
 // list of .ac-discovery-badges, so without this file an implementation that
@@ -250,51 +256,54 @@ describe("ProjectPanel replica chip strip order", () => {
   // badge pushed back one slot and keeping its relative order. The chip strip IS
   // the row's only identity, so a silent insertion here would be invisible to
   // typecheck and to CI.
-  it("inserts the icon-only lock chip at index 7 on a locked row and shifts the later badges", async () => {
-    sessionsStore.setSessionContext(coordSessionId, 42);
-    rendered = await mountProject(
-      [
-        maximalWorkgroup({
-          savedPair: { codingAgentId: "codex", requestedProfile: "B" },
-          selectionState: "locked",
-        }),
-      ],
-      [coordSession(), peerSession()],
-    );
+  it(
+    "inserts the icon-only lock chip at index 7 on a locked row and shifts the later badges",
+    async () => {
+      sessionsStore.setSessionContext(coordSessionId, 42);
+      rendered = await mountProject(
+        [
+          maximalWorkgroup({
+            savedPair: { codingAgentId: "codex", requestedProfile: "B" },
+            selectionState: "locked",
+          }),
+        ],
+        [coordSession(), peerSession()],
+      );
 
-    const strip = stripOf(rendered.root, "quick", coordName);
-    const children = Array.from(strip.children) as HTMLElement[];
-    const classNames = children.map((el) => el.className);
+      const strip = stripOf(rendered.root, "quick", coordName);
+      const children = Array.from(strip.children) as HTMLElement[];
+      const classNames = children.map((el) => el.className);
 
-    expect(classNames).toHaveLength(13);
-    expect(classNames[6]).toBe("profile-badge");
-    expect(classNames[7]).toBe("selection-lock-chip");
-    expect(classNames[8]).toBe("ctx-badge");
-    expect(classNames[9]).toBe("ac-discovery-badge team");
-    expect(classNames[10]).toBe("ac-discovery-badge branch");
-    expect(classNames[11]).toBe("ac-discovery-badge branch");
-    expect(classNames[12]).toBe("ac-discovery-badge running-peer");
+      expect(classNames).toHaveLength(13);
+      expect(classNames[6]).toBe("profile-badge");
+      expect(classNames[7]).toBe("selection-lock-chip");
+      expect(classNames[8]).toBe("ctx-badge");
+      expect(classNames[9]).toBe("ac-discovery-badge team");
+      expect(classNames[10]).toBe("ac-discovery-badge branch");
+      expect(classNames[11]).toBe("ac-discovery-badge branch");
+      expect(classNames[12]).toBe("ac-discovery-badge running-peer");
 
-    const chips = strip.querySelectorAll<HTMLElement>(".selection-lock-chip");
-    expect(chips).toHaveLength(1);
-    // Icon only: no text node and a single child, so no label can wrap
-    // or widen the chip. The padlock is still announced: the svg is hidden and
-    // the chip carries the name.
-    expect(chips[0].textContent?.replace(/\s+/g, "")).toBe("");
-    expect(chips[0].children).toHaveLength(1);
-    expect(chips[0].querySelector("svg")).not.toBeNull();
-    expect(chips[0].querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
-    expect(chips[0].getAttribute("role")).toBe("img");
-    // The title names the SAVED pair, resolved through the configured label -
-    // never the session's launch-time pair - and the accessible name repeats it.
-    expect(chips[0].getAttribute("title")).toBe(
-      "Protected from bulk changes · Codex · Profile B",
-    );
-    expect(chips[0].getAttribute("aria-label")).toBe(chips[0].getAttribute("title"));
-    expect(children[7].getAttribute("data-ac-testid")).toBe(
-      `replica.lockChip.quick.${automationIdPart(coordPath)}`,
-    );
-  });
+      const chips = strip.querySelectorAll<HTMLElement>(".selection-lock-chip");
+      expect(chips).toHaveLength(1);
+      // Icon only: no text node and a single child, so no label can wrap
+      // or widen the chip. The padlock is still announced: the svg is hidden and
+      // the chip carries the name.
+      expect(chips[0].textContent?.replace(/\s+/g, "")).toBe("");
+      expect(chips[0].children).toHaveLength(1);
+      expect(chips[0].querySelector("svg")).not.toBeNull();
+      expect(chips[0].querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+      expect(chips[0].getAttribute("role")).toBe("img");
+      // The title names the SAVED pair, resolved through the configured label -
+      // never the session's launch-time pair - and the accessible name repeats it.
+      expect(chips[0].getAttribute("title")).toBe(
+        "Protected from bulk changes · Codex · Profile B",
+      );
+      expect(chips[0].getAttribute("aria-label")).toBe(chips[0].getAttribute("title"));
+      expect(children[7].getAttribute("data-ac-testid")).toBe(
+        `replica.lockChip.quick.${automationIdPart(coordPath)}`,
+      );
+    }
+  );
 
   it("falls back to the stored provider id when the provider is gone", async () => {
     sessionsStore.setSessionContext(coordSessionId, 42);
@@ -321,29 +330,33 @@ describe("ProjectPanel replica chip strip order", () => {
 
   // An unknown or invalid protection state is never drawn, and never drawn as
   // "unlocked" either: absence of a chip is the only honest rendering.
-  it("draws no lock chip, and no unlocked claim, for a state this build does not know", async () => {
-    rendered = await mountProject(
-      [
-        {
-          name: wgName,
-          path: wgPath,
-          task: null,
-          taskTitle: null,
-          agents: [
-            { name: peerName, path: peerPath, repoPaths: [], isCoordinator: false },
-          ],
-        },
-      ],
-      [],
-    );
+  it(
+    "draws no lock chip, and no unlocked claim, for a state this build does not know",
+    async () => {
+      rendered = await mountProject(
+        [
+          {
+            name: wgName,
+            path: wgPath,
+            task: null,
+            taskTitle: null,
+            agents: [
+              { name: peerName, path: peerPath, repoPaths: [], isCoordinator: false },
+            ],
+          },
+        ],
+        [],
+      );
 
-    const strip = stripOf(rendered.root, "workgroups", peerName);
-    expect(strip.querySelector(".selection-lock-chip")).toBeNull();
-    expect(strip.querySelector("[title*='unlocked']")).toBeNull();
-    expect(strip.querySelector("[title*='Unlocked']")).toBeNull();
-  });
+      const strip = stripOf(rendered.root, "workgroups", peerName);
+      expect(strip.querySelector(".selection-lock-chip")).toBeNull();
+      expect(strip.querySelector("[title*='unlocked']")).toBeNull();
+      expect(strip.querySelector("[title*='Unlocked']")).toBeNull();
+    }
+  );
 
-  it("lands the auto-closed pill at index 2 with the chip still at index 3", async () => {    sessionsStore.setSessionContext(coordSessionId, 42);
+  it("lands the auto-closed pill at index 2 with the chip still at index 3", async () => {
+    sessionsStore.setSessionContext(coordSessionId, 42);
     rendered = await mountProject(
       [maximalWorkgroup()],
       [coordSession({ status: { exited: 0 } }), peerSession()],

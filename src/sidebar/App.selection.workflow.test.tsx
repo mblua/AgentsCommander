@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SidebarApp from "./App";
 import { sessionsStore } from "./stores/sessions";
 import { __setTransportForTests } from "../shared/ipc";
+import { QuestionBoardAPI } from "../shared/question-board";
 import { FakeTransport } from "../shared/testing/fake-transport";
+import { TrackingTransport } from "../shared/testing/tracking-transport";
 import type { TransportConnectionState, UnlistenFn } from "../shared/transport";
 import { voiceRecorder } from "../shared/voice-recorder";
 import {
@@ -39,34 +41,8 @@ function deferred<T>(): {
   return { promise, resolve, reject };
 }
 
-class TrackingFakeTransport extends FakeTransport {
-  readonly selectionUnlisten = vi.fn();
-  readonly connectionUnlisten = vi.fn();
-  selectionRegistrationGate: Promise<void> | null = null;
-
-  override async listen<T>(
-    event: string,
-    callback: (payload: T) => void,
-  ): Promise<UnlistenFn> {
-    if (event === "session_switched" && this.selectionRegistrationGate) {
-      await this.selectionRegistrationGate;
-    }
-    const unlisten = await super.listen(event, callback);
-    return () => {
-      if (event === "session_switched") this.selectionUnlisten();
-      unlisten();
-    };
-  }
-
-  override onConnectionState(
-    callback: (state: TransportConnectionState) => void,
-  ): UnlistenFn {
-    const unlisten = super.onConnectionState(callback);
-    return () => {
-      this.connectionUnlisten();
-      unlisten();
-    };
-  }
+function isolateQuestionBoardConnection(): void {
+  vi.spyOn(QuestionBoardAPI, "onConnected").mockResolvedValue(() => undefined);
 }
 
 class RacingConnectionTransport extends FakeTransport {
@@ -166,7 +142,8 @@ describe("SidebarApp authoritative selection workflow", () => {
     }
   });
 
-  it("never re-promotes an exited Root between destroyed, row refresh, and dormant selection", async () => {
+  it("never re-promotes an exited Root between destroyed, row refresh, and dormant selection",
+    async () => {
     const fake = new FakeTransport();
     setup(fake, [session({ id: ROOT_SESSION, status: "active", isRootAgent: true })]);
     fake.resolve("get_active_session", liveSelection(ROOT_SESSION, 1));
@@ -189,7 +166,8 @@ describe("SidebarApp authoritative selection workflow", () => {
     }
   });
 
-  it("keeps a non-Root first-exit row dormant until the authoritative final selection", async () => {
+  it("keeps a non-Root first-exit row dormant until the authoritative final selection",
+    async () => {
     const fake = new FakeTransport();
     setup(fake, [session({ id: SESSION_A, status: "active" })]);
     fake.resolve("get_active_session", liveSelection(SESSION_A, 1));
@@ -231,8 +209,10 @@ describe("SidebarApp authoritative selection workflow", () => {
   });
 
   it("revokes voice on disconnect, destroy, and an exited upsert", async () => {
-    const revokeLive = vi.spyOn(voiceRecorder, "revokeLiveBinding").mockImplementation(() => undefined);
-    const revokeSession = vi.spyOn(voiceRecorder, "revokeSession").mockImplementation(() => undefined);
+    const revokeLive = vi.spyOn(voiceRecorder, "revokeLiveBinding")
+      .mockImplementation(() => undefined);
+    const revokeSession = vi.spyOn(voiceRecorder, "revokeSession")
+      .mockImplementation(() => undefined);
     const fake = new FakeTransport();
     setup(fake, [session({ id: SESSION_A, status: "active" })]);
     fake.resolve("get_active_session", liveSelection(SESSION_A, 1));
@@ -309,9 +289,10 @@ describe("SidebarApp authoritative selection workflow", () => {
   });
 
   it("disposes selection and connection listeners exactly once", async () => {
-    const fake = new TrackingFakeTransport();
+    const fake = new TrackingTransport();
     setup(fake, []);
     fake.resolve("get_active_session", initialSelection());
+    isolateQuestionBoardConnection();
     const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
     await waitFor(() => expect(sessionsStore.selectionRevision).toBe(0));
     rendered.cleanup();
@@ -320,11 +301,12 @@ describe("SidebarApp authoritative selection workflow", () => {
   });
 
   it("immediately disposes a selection listener that resolves after unmount", async () => {
-    const fake = new TrackingFakeTransport();
+    const fake = new TrackingTransport();
     const gate = deferred<void>();
     fake.selectionRegistrationGate = gate.promise;
     setup(fake, []);
     fake.resolve("get_active_session", initialSelection());
+    isolateQuestionBoardConnection();
     const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
     rendered.cleanup();
     const restoreLateTransport = __setTransportForTests(fake);
@@ -411,14 +393,16 @@ describe("SidebarApp authoritative selection workflow", () => {
 
       expect(applyInitialRows).toHaveReturnedWith(false);
       expect(sessionsStore.sessions).toHaveLength(0);
-      expect(sessionsStore.sessions.find((value) => value.id === SESSION_A)?.status).toBeUndefined();
+      expect(sessionsStore.sessions.find((value) => value.id === SESSION_A)?.status)
+        .toBeUndefined();
       expect(sessionsStore.activeId).toBeNull();
     } finally {
       rendered.cleanup();
     }
   });
 
-  it("preserves exited refresh status and final selection after an older initial list", async () => {
+  it("preserves exited refresh status and final selection after an older initial list",
+    async () => {
     const fake = new FakeTransport();
     const rows = deferred<ReturnType<typeof session>[]>();
     setup(fake, []);

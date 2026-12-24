@@ -1,18 +1,12 @@
 use super::*;
 use crate::session::manager::SessionManager;
 
-fn test_backend() -> (LocalProcessBackend, tauri::App) {
+fn test_backend() -> LocalProcessBackend {
     let session_mgr = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
-    let app = crate::test_support::test_builder()
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .expect("build launch-witness test app");
-    let git_watcher = GitWatcher::new(session_mgr, app.handle().clone());
+    let git_watcher = GitWatcher::new_headless_for_tests(session_mgr);
     let idle_detector = IdleDetector::new(|_| {}, |_| {});
     let output_senders: OutputSenderMap = Arc::new(Mutex::new(HashMap::new()));
-    (
-        LocalProcessBackend::new(output_senders, idle_detector, git_watcher, None),
-        app,
-    )
+    LocalProcessBackend::new(output_senders, idle_detector, git_watcher, None)
 }
 
 fn spawn_spec(cmd: &str, args: &[&str]) -> BackendSpawnSpec {
@@ -44,7 +38,7 @@ fn spawn_spec(cmd: &str, args: &[&str]) -> BackendSpawnSpec {
 
 #[test]
 fn local_spawn_witness_unset_when_spawn_command_fails() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
 
     // A `.exe` name is launched directly on every OS. Without it, Windows
     // wraps the command in `cmd.exe /C`, which does start (and so is
@@ -92,7 +86,7 @@ fn env_value<'a>(launch: &'a PreflightLaunch, key: &str) -> Option<&'a str> {
 
 #[test]
 fn full_env_has_configured_credential_and_term() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     let dir = tempfile::tempdir().expect("tempdir");
     let request = preflight_request(&dir.path().to_string_lossy());
     let launch = backend.prepare_preflight_launch(request).expect("launch");
@@ -105,7 +99,7 @@ fn full_env_has_configured_credential_and_term() {
 
 #[test]
 fn removed_key_is_absent() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     let dir = tempfile::tempdir().expect("tempdir");
     let mut request = preflight_request(&dir.path().to_string_lossy());
     request.env_remove_keys = vec!["AC_PF_ABSENT_3516".to_string()];
@@ -121,7 +115,7 @@ fn removed_key_is_absent() {
 
 #[test]
 fn cwd_is_normalized() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     let dir = tempfile::tempdir().expect("tempdir");
     let plain = dir.path().to_string_lossy().to_string();
     let input = if cfg!(windows) {
@@ -143,7 +137,7 @@ fn cwd_is_normalized() {
 
 #[test]
 fn argv_matches_cli_adapter() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     let dir = tempfile::tempdir().expect("tempdir");
     let mut request = preflight_request(&dir.path().to_string_lossy());
     request.args = vec!["a b".to_string()];
@@ -207,7 +201,7 @@ async fn run_script_in(
     dir_name: &str,
     host_shell: Option<crate::pty::backend::ResolvedAgentHostShell>,
 ) {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     let root = tempfile::tempdir().expect("tempdir");
     let request = script_request(root.path(), dir_name, host_shell);
     let launch = backend.prepare_preflight_launch(request).expect("launch");
@@ -256,7 +250,7 @@ async fn windows_cmd_adapter_matches_cli() {
             args: Vec::new(),
         })
     };
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     let root = tempfile::tempdir().expect("tempdir");
     let error = backend
         .prepare_preflight_launch(script_request(root.path(), "a b", cmd()))
@@ -269,7 +263,7 @@ async fn windows_cmd_adapter_matches_cli() {
 
 #[test]
 fn default_trait_method_refuses() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     let dir = tempfile::tempdir().expect("tempdir");
     let request = preflight_request(&dir.path().to_string_lossy());
     let error = crate::pty::manager::PtyManager::new_for_test(Arc::new(backend))
@@ -384,7 +378,7 @@ fn issue_3317_reaper_wait_error_is_ambiguous() {
 
 #[test]
 fn issue_3317_real_kill_observed_proves_child_exit() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     #[cfg(windows)]
     let spec = spawn_spec("cmd.exe", &["/C", "ping", "-n", "30", "127.0.0.1"]);
     #[cfg(not(windows))]
@@ -408,7 +402,7 @@ fn issue_3317_real_kill_observed_proves_child_exit() {
 
 #[test]
 fn issue_3317_real_kill_of_exited_child_is_observed() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     #[cfg(windows)]
     let spec = spawn_spec("cmd.exe", &["/C", "exit", "0"]);
     #[cfg(not(windows))]

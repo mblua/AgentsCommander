@@ -1,4 +1,4 @@
-//! Tauri commands to check for and create a Project AC Root (`.ac`) in a folder.
+//! Project creation seeds default project skills according to the user's per-skill switch.
 //!
 //! `create_ac_project` makes the project directory and AC root if missing, pins both, takes
 //! the seed-manifest project gate, writes the root `.gitignore` and, only for a fresh root,
@@ -23,7 +23,19 @@ pub async fn check_project_path(path: String) -> Result<bool, String> {
 
 /// Create a canonical .ac/ directory inside the given path.
 #[tauri::command]
-pub async fn create_ac_project(path: String) -> Result<(), String> {
+pub async fn create_ac_project(
+    settings: tauri::State<'_, crate::config::settings::SettingsState>,
+    path: String,
+) -> Result<(), String> {
+    create_ac_project_with_settings(settings.inner(), path).await
+}
+
+/// `create_ac_project` with the settings state passed in (tests and the command share it).
+pub async fn create_ac_project_with_settings(
+    settings: &crate::config::settings::SettingsState,
+    path: String,
+) -> Result<(), String> {
+    let settings = std::sync::Arc::clone(settings);
     crate::config::seed_manifest::run_blocking_owned(move || {
         // The bare fresh-root create publishes its project context
         // templates under the sole production token; a `#[cfg(test)]` lib build
@@ -33,7 +45,8 @@ pub async fn create_ac_project(path: String) -> Result<(), String> {
         #[cfg(test)]
         let activation: Option<crate::config::seed_manifest::ManifestActivationToken> = None;
         create_ac_project_impl(&path, activation.as_ref(), |ac_root, on_publication| {
-            crate::config::session_context::create_default_context_templates_with_publications(
+            crate::config::session_context::create_default_context_templates_under_settings(
+                &settings,
                 ac_root,
                 on_publication,
             )

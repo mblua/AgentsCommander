@@ -9,7 +9,7 @@
 use super::super::session::{SessionCommunicationKind, SessionInfo, SessionStatus};
 use super::binding::binding_matches;
 use super::binding::{clear_failed_recipe_for_runtime_binding, retire_coding_agent_binding};
-use super::{
+use crate::session::manager::state::{
     CommitDecision, CommitResult, FinalizeMutation, LifecycleMutations, SessionManagerState,
 };
 use crate::session::selection::payload::{SelectionMode, SessionSelection};

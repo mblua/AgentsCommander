@@ -3,23 +3,10 @@ import { createStore, produce } from "solid-js/store";
 import { isTauri, isWindows } from "../../shared/platform";
 import { trimTrailingSlashes } from "../../shared/path-extractors";
 import type {
-  AppSettings,
-  AgentConfig,
-  CodingAgentEnv,
-  CodingAgentDefinition,
-  LogLevel,
-  TelegramBotConfig,
-  ProfileCellConfig,
-  ApiClientMintResponse,
-  ApiClientMintScope,
-  SessionBackendKind,
-  Session,
-  SettingsSnapshot,
-  WatcherConfig,
-  WatcherEntry,
-  WatcherReachEntry,
-  WatcherReachRow,
-  QuotaSourceConfig,
+  AppSettings, AgentConfig, CodingAgentEnv, CodingAgentDefinition, LogLevel,
+  TelegramBotConfig, ProfileCellConfig, ApiClientMintResponse, ApiClientMintScope,
+  SessionBackendKind, Session, SettingsSnapshot, WatcherConfig, WatcherEntry,
+  WatcherReachEntry, WatcherReachRow, QuotaSourceConfig,
 } from "../../shared/types";
 import { agentsUnreadableNotice } from "../../shared/types";
 import { SettingsAPI, TelegramAPI, ReposAPI, CodingAgentsAPI, PtyAPI, assertCodingAgentMoveOrder,
@@ -44,7 +31,9 @@ import { CodingAgentsTransfer, type TransferImportHandler } from "./settings/Cod
 import WatchersSettings, { WATCHER_PREVIEW_DEBOUNCE_MS } from "./settings/WatchersSettings";
 import ContextHistorySettings, * as ctxHistory from "./settings/ContextHistorySettings";
 import ScreenshotSettings from "./settings/ScreenshotSettings";
+import FeatureFlagsSection from "./settings/FeatureFlagsSection";
 import IpcBlackBoxSetting from "./settings/IpcBlackBoxSetting";
+import Skills from "./settings/ProjectSkillSeedingSettings";
 import LanguageSetting from "./settings/LanguageSetting";
 import { selectSessionWindow } from "../../shared/context-history";
 import {
@@ -58,14 +47,10 @@ import {
   resolveAgentHelpEntry, resolveAgentHelpGeneral, type AgentHelpOverlay,
 } from "../../shared/agent-help";
 import { SharedIdentityWarning } from "./settings/SharedIdentityWarning";
-import { mergeSettingsForSavePreservingProjects } from "./settings-save";
+import { mergeSettingsForSavePreservingProjects, saveSkillAwareDraft } from "./settings-save";
 import {
-  GENERAL_CATEGORIES,
-  countByCategory,
-  generalCategoryLabel,
-  searchGeneralSettings,
-  type GeneralCategoryId,
-  type GeneralSettingEntry,
+  GENERAL_CATEGORIES, countByCategory, generalCategoryLabel, searchGeneralSettings,
+  type GeneralCategoryId, type GeneralSettingEntry,
 } from "./settings/generalSettingsIndex";
 import { applySelectedRowRail, isValidRailColor, isValidRailWidth } from "../selected-row-rail";
 import { QuotaRemaining } from "./AgentQuotaRemaining";
@@ -81,24 +66,15 @@ import {
   withWatcherInvariant,
 } from "./settings-watchers";
 import {
-  AC_MATRIX_ROOT_PLACEHOLDER,
-  AC_REPLICA_ROOT_PLACEHOLDER,
-  AC_WORKSPACE_ROOT_PLACEHOLDER,
-  commandExecutableBasename,
-  defaultInstructionsFilename,
-  defaultQuotaSourceForNewAgent,
-  executableTokenBasename,
-  hasAcPlaceholder,
-  hasEnabledEnvKey,
-  isCodexAgent,
-  nextAvailableProfileLetter,
-  parseArgvText,
-  profileBadgeKind,
-  profileCellHoldsData,
-  profileEnvOrigin,
-  profileSlotHolders,
-  resolveProfileLabel,
-  resolveProfilePreview,
+  AC_MATRIX_ROOT_PLACEHOLDER, AC_REPLICA_ROOT_PLACEHOLDER,
+  AC_WORKSPACE_ROOT_PLACEHOLDER, commandExecutableBasename,
+  defaultInstructionsFilename, defaultQuotaSourceForNewAgent,
+  executableTokenBasename, hasAcPlaceholder,
+  hasEnabledEnvKey, isCodexAgent,
+  nextAvailableProfileLetter, parseArgvText,
+  profileBadgeKind, profileCellHoldsData,
+  profileEnvOrigin, profileSlotHolders,
+  resolveProfileLabel, resolveProfilePreview,
   shouldMaskEnvValue,
   sortedProfileLetters,
   suggestedContextRegex,
@@ -313,8 +289,8 @@ const appSettingsOnly = (snapshot: AppSettings | null): AppSettings | null => {
 const ROOM_IDLE_CONFIRMATION_SECONDS_DEFAULT = 15;
 const ROOM_IDLE_CONFIRMATION_SECONDS_MIN = 1;
 const ROOM_IDLE_CONFIRMATION_SECONDS_MAX = 3600;
-const RESPONSE_CLOSE_IDLE_SECONDS_DEFAULT = 30;
-const RESPONSE_CLOSE_IDLE_SECONDS_MIN = 1;
+const RESPONSE_CLOSE_IDLE_SECONDS_DEFAULT = 60;
+const RESPONSE_CLOSE_IDLE_SECONDS_MIN = 60;
 const RESPONSE_CLOSE_IDLE_SECONDS_MAX = 3600;
 const TYPING_HOLD_SECONDS_DEFAULT = 30;
 const TYPING_HOLD_SECONDS_MIN = 1;
@@ -528,6 +504,17 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     return apiServerRunning() ? `Running on ${apiServerStatusAddress()}` : "Stopped";
   };
 
+  const autoUpdateEdits = new Map<string, number>();
+  let editRevision = 0;
+  const withPendingEdits = (saved: AppSettings) => {
+    const draft = cloneSettings(saved);
+    for (const command of autoUpdateEdits.keys()) {
+      const value = settings.data?.agentAutoUpdateByCommand[command];
+      if (draft && value !== undefined) draft.agentAutoUpdateByCommand[command] = value;
+    }
+    return draft;
+  };
+
   const saveCurrentSettingsDraft = async (): Promise<AppSettings> => {
     if (!settings.data) throw new Error("Settings are not loaded.");
     const terminalSnapshotsDraft = settings.data.terminalSnapshotsEnabled;
@@ -536,9 +523,15 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       await SettingsAPI.get(),
       modalSeed(),
     );
-    await SettingsAPI.saveDraft(nextSettings);
+    const captured = new Map(autoUpdateEdits);
+    await saveSkillAwareDraft(
+      nextSettings, settings.data, modalSeed(), SettingsAPI, [...captured.keys()],
+    );
+    for (const [command, revision] of captured) {
+      if (autoUpdateEdits.get(command) === revision) autoUpdateEdits.delete(command);
+    }
     const nextModalSeed = cloneSettings(nextSettings);
-    const nextDraft = cloneSettings({
+    const nextDraft = withPendingEdits({
       ...nextSettings,
       terminalSnapshotsEnabled: terminalSnapshotsDraft,
     });
@@ -551,7 +544,9 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     );
     setModalSeed(nextModalSeed);
     adoptBackendAgentOrder(nextSettings.agents);
-    setDraftDirty(terminalSnapshotsDraft !== terminalSnapshotsOpeningValue());
+    setDraftDirty(
+      autoUpdateEdits.size > 0 || terminalSnapshotsDraft !== terminalSnapshotsOpeningValue(),
+    );
     return nextSettings;
   };
 
@@ -911,6 +906,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       const nextSettings = cloneSettings(appSettingsOnly(loaded));
       if (nextSettings) {
         nextSettings.apiServerEnabled = apiServerRunning();
+        autoUpdateEdits.clear();
         setSettings("data", nextSettings);
         setModalSeed(cloneSettings(appSettingsOnly(loaded)));
       }
@@ -1184,6 +1180,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     if (!draftDirty()) {
       const nextSettings = cloneSettings(appSettingsOnly(loaded));
       if (nextSettings) nextSettings.apiServerEnabled = apiRunning;
+      autoUpdateEdits.clear();
       setSettings("data", nextSettings);
       dropPreflightTimeoutDrafts(() => true);
       const loadedSeed = cloneSettings(appSettingsOnly(loaded));
@@ -1213,7 +1210,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", key as any, value as any);
+    setSettings("data", key, value);
   };
 
   // #2236 D17: capture-phase document listener, so it runs before Solid's
@@ -1485,14 +1482,14 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     (opener?.isConnected ? opener : fallback)?.focus();
   };
 
-  const updateAgent = (
+  const updateAgent = <K extends keyof AgentConfig>(
     index: number,
-    field: keyof AgentConfig,
-    value: string | boolean | string[] | CodingAgentEnv[]
+    field: K,
+    value: AgentConfig[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "agents", index, field as any, value as any);
+    setSettings("data", "agents", index, field, value);
     if (field !== "command") return;
     const agentId = settings.data.agents[index]?.id;
     if (!agentId || !pendingQuotaSeed.has(agentId)) return;
@@ -1594,6 +1591,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     if (!settings.data) return;
     const command = settings.data.agents[index]?.command;
     if (!command) return; // never write an empty-string key
+    autoUpdateEdits.set(command, ++editRevision);
     setDraftDirty(true);
     setSettings("data", "agentAutoUpdateByCommand", (map) => ({
       ...map,
@@ -1601,15 +1599,15 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     }));
   };
 
-  const updateAgentEnv = (
+  const updateAgentEnv = <K extends keyof CodingAgentEnv>(
     agentIndex: number,
     rowIndex: number,
-    field: keyof CodingAgentEnv,
-    value: string | boolean
+    field: K,
+    value: CodingAgentEnv[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "agents", agentIndex, "envs", rowIndex, field as any, value as any);
+    setSettings("data", "agents", agentIndex, "envs", rowIndex, field, value);
   };
 
   const addAgentEnv = (agentIndex: number) => {
@@ -1906,14 +1904,14 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     }
   };
 
-  const updateBot = (
+  const updateBot = <K extends keyof TelegramBotConfig>(
     index: number,
-    field: keyof TelegramBotConfig,
-    value: string | number
+    field: K,
+    value: TelegramBotConfig[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "telegramBots", index, field as any, value as any);
+    setSettings("data", "telegramBots", index, field, value);
   };
 
   const addBot = () => {
@@ -2198,7 +2196,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   const validateResponseCloseIdleSeconds = (): string | null => {
     if (!settings.data) return null;
     return parseResponseCloseIdleSeconds(responseCloseIdleSecondsText()) === null
-      ? "Idle seconds after response: seconds must be a whole number from 1 to 3600"
+      ? "Idle seconds after response: seconds must be a whole number from 60 to 3600"
       : null;
   };
 
@@ -2227,6 +2225,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     agents: !!(validateCoordinatorIdle() || validateRoomIdleConfirmationSeconds()),
     network: !!validateApiServerSettings(),
     system: false,
+    featureFlags: false,
   }));
 
   const currentValidationError = (): string | null =>
@@ -2254,11 +2253,11 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       terminalSnapshotsEnabled: authoritative.terminalSnapshotsEnabled,
     };
     const reloadedSeed = cloneSettings(reloadedSettings);
-    setSettings("data", cloneSettings(reloadedSettings));
+    setSettings("data", withPendingEdits(reloadedSettings));
     setModalSeed(reloadedSeed);
     adoptBackendAgentOrder(reloadedSettings.agents);
     setTerminalSnapshotsOpeningValue(authoritative.terminalSnapshotsEnabled);
-    setDraftDirty(false);
+    setDraftDirty(autoUpdateEdits.size > 0);
     setSaveError(TERMINAL_SNAPSHOT_CONFLICT_MESSAGE);
     // #1173 — the draft above already persisted the new bind/port, so the
     // conflict must not skip the restart the success path runs; otherwise the
@@ -2275,11 +2274,11 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     wasApiServerRunning: boolean,
   ) => {
     const nextModalSeed = cloneSettings(nextSettings);
-    setSettings("data", cloneSettings(nextSettings));
+    setSettings("data", withPendingEdits(nextSettings));
     setModalSeed(nextModalSeed);
     adoptBackendAgentOrder(nextSettings.agents);
     setTerminalSnapshotsOpeningValue(nextSettings.terminalSnapshotsEnabled);
-    setDraftDirty(false);
+    setDraftDirty(autoUpdateEdits.size > 0);
     if (wasApiServerRunning && apiServerEndpointChanged(nextSettings, seedBeforeSave)) {
       await restartApiServerAfterEndpointSave(nextSettings);
     }
@@ -2330,7 +2329,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
         : draftSettings;
       await applySavedSettings(nextSettings, seedBeforeSave, wasApiServerRunning);
       setSaving(false);
-      closeSettings();
+      if (!autoUpdateEdits.size) closeSettings();
     } catch (err: unknown) {
       setSaveError(errorMessage(err));
       setSaving(false);
@@ -2422,8 +2421,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     </div>
   );
 
-  // #2704 - General tab categories + search. All five panes stay mounted (inactive ones
-  // get `hidden`) so field drafts, hints, mint results and testids survive switching.
+  // #2704 - Hide inactive panes to preserve drafts, hints, mint results and testids.
   const generalPane = (id: GeneralCategoryId, children: JSX.Element) => (
     <section
       class="settings-general-pane"
@@ -3052,9 +3050,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                   type="checkbox"
                   class="settings-checkbox"
                   checked={settings.data!.autoSelfClearEnabled}
-                  onChange={(e) =>
-                    updateField("autoSelfClearEnabled", e.currentTarget.checked)
-                  }
+                  onChange={(e) => updateField("autoSelfClearEnabled", e.currentTarget.checked)}
                   data-ac-testid="settings.general.autoSelfClearEnabled"
                 />
                 <span>
@@ -3064,6 +3060,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
               </label>
             </div>
 
+            <Skills data={settings.data!} busy={saving() || apiServerBusy()} set={updateField} />
             <Show when={containerOptionsEnabled()}>
               <div class="settings-section">
                 <div class="settings-section-title">Container Coding Agents</div>
@@ -3435,6 +3432,9 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
               />
             </div>
           </>)}
+          {generalPane("featureFlags", <FeatureFlagsSection
+            settings={settings.data!} disabled={saving() || apiServerBusy()} onChange={updateField}
+          />)}
       </div>
     </div>
   );

@@ -11,11 +11,13 @@
 import { render } from "solid-js/web";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+type CloseHandler = (event: { preventDefault: () => void }) => unknown;
+type Webviews = Array<{ label: string; destroy: () => Promise<void> }>;
+
 const tauri = vi.hoisted(() => ({
-  closeRequested: null as
-    | ((event: { preventDefault: () => void }) => unknown)
-    | null,
-  webviews: [] as Array<{ label: string; destroy: () => Promise<void> }>,
+  listeners: new Set<CloseHandler>(),
+  getAll: vi.fn<() => Promise<Webviews>>(),
+  webviews: [] as Webviews,
   destroyCalls: [] as string[],
   geometry: { x: 10, y: 20, width: 1200, height: 800 },
 }));
@@ -23,13 +25,9 @@ const tauri = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({
     label: "main",
-    onCloseRequested: async (
-      handler: (event: { preventDefault: () => void }) => unknown,
-    ) => {
-      tauri.closeRequested = handler;
-      return () => {
-        tauri.closeRequested = null;
-      };
+    onCloseRequested: async (handler: CloseHandler) => {
+      tauri.listeners.add(handler);
+      return () => tauri.listeners.delete(handler);
     },
     onMoved: async () => () => {},
     onResized: async () => () => {},
@@ -54,7 +52,7 @@ vi.mock("@tauri-apps/api/window", () => ({
 
 vi.mock("@tauri-apps/api/webviewWindow", () => ({
   WebviewWindow: {
-    getAll: async () => tauri.webviews,
+    getAll: tauri.getAll,
   },
   getCurrentWebviewWindow: () => ({ label: "main" }),
 }));
@@ -127,15 +125,29 @@ async function mountMain(): Promise<HTMLDivElement> {
   return root;
 }
 
-async function triggerClose(): Promise<{ preventDefault: ReturnType<typeof vi.fn> }> {
-  const handler = tauri.closeRequested;
-  if (!handler) {
-    throw new Error("main close handler was not installed");
-  }
-  const event = { preventDefault: vi.fn() };
-  await handler(event);
+// Tauri allocates a separate event and checks prevention per listener.
+function dispatchClose() {
+  if (!tauri.listeners.size) throw new Error("main close handler was not installed");
+  const events = Array.from(tauri.listeners, () => ({ preventDefault: vi.fn() }));
+  const pending = Array.from(tauri.listeners, async (handler, index) => {
+    const event = events[index];
+    await handler(event);
+    if (!event.preventDefault.mock.calls.length) tauri.destroyCalls.push("main");
+  });
+  return { events, done: Promise.all(pending) };
+}
+
+async function triggerClose() {
+  const { events, done } = dispatchClose();
+  await done;
   await flush();
-  return event;
+  return events[0];
+}
+
+function diagnostics() {
+  return fake.callsFor("append_quit_diagnostic").map(({ args }) =>
+    args.record as { stage: string; closeId: string; attemptId?: string; epoch?: number },
+  );
 }
 
 function attemptIdOf(callIndex = 0): string {
@@ -192,7 +204,9 @@ describe("MainApp quit handshake", () => {
     restoreTransport = __setTransportForTests(fake);
     fake.resolve("get_settings", settings());
     fake.resolve("set_main_window_placement", undefined);
-    tauri.closeRequested = null;
+    tauri.listeners.clear();
+    tauri.getAll.mockReset().mockImplementation(async () => tauri.webviews);
+    fake.resolve("append_quit_diagnostic", undefined);
     tauri.webviews = [];
     tauri.destroyCalls = [];
     tauri.geometry = { x: 10, y: 20, width: 1200, height: 800 };
@@ -215,7 +229,100 @@ describe("MainApp quit handshake", () => {
     document.body.replaceChildren();
   });
 
-  it("intercepts a zero-detached close, shows waiting status and issues one normal invoke", async () => {
+  it("destroys for an independent unprevented listener while the count is pending", async () => {
+    await mountMain();
+    const count = deferred<Webviews>();
+    tauri.getAll.mockReturnValueOnce(count.promise);
+    const extra = vi.fn();
+    tauri.listeners.add(extra);
+    const { events, done } = dispatchClose();
+    expect(events[0].preventDefault).toHaveBeenCalledTimes(1);
+    await flush();
+    expect(tauri.getAll).toHaveBeenCalledTimes(1);
+    expect(extra).toHaveBeenCalledTimes(1);
+    expect(events[1].preventDefault).not.toHaveBeenCalled();
+    expect(tauri.destroyCalls).toEqual(["main"]);
+    tauri.listeners.delete(extra);
+    count.resolve([{ label: "terminal-1", destroy: vi.fn() }]);
+    await done;
+    expect(tauri.destroyCalls).toEqual(["main"]);
+  });
+
+  it("protects count, modal and IPC and keeps the original ID across repeated X", async () => {
+    await mountMain();
+    const count = deferred<Webviews>();
+    const quit = deferred<{ outcome: string; epoch: number }>();
+    tauri.getAll.mockReturnValueOnce(count.promise);
+    fake.onInvoke("quit_application", () => quit.promise);
+    const { events, done } = dispatchClose();
+    expect(events).toHaveLength(1);
+    expect(events[0].preventDefault).toHaveBeenCalledTimes(1);
+    await triggerClose();
+    expect(tauri.getAll).toHaveBeenCalledTimes(1);
+    expect(tauri.destroyCalls).toEqual([]);
+    count.resolve([{ label: "terminal-1", destroy: vi.fn() }]);
+    await done;
+    await triggerClose();
+    expect(tauri.destroyCalls).toEqual([]);
+    expect(fake.callsFor("quit_application")).toHaveLength(0);
+    detachedButtons()[1].click();
+    await flush();
+    await triggerClose();
+    expect(tauri.destroyCalls).toEqual([]);
+    expect(fake.callsFor("quit_application")).toHaveLength(1);
+    quit.resolve({ outcome: "Aborted", epoch: 7 });
+    await flush();
+    expect(statusText()).toContain("aborted");
+    expect(tauri.destroyCalls).toEqual([]);
+    const records = diagnostics();
+    const requests = records.filter(r => r.stage === "requested-prevented").map(r => r.closeId);
+    expect(new Set(requests).size).toBe(4);
+    const ignored = records.filter(r => r.stage === "ignored");
+    expect(ignored.map(r => r.closeId)).toEqual(requests.slice(1));
+    const active = records.filter(r => r.closeId === requests[0]);
+    expect(active.map(r => r.stage)).toEqual([
+      "requested-prevented", "count-start", "count-ok", "modal", "confirm", "round-start",
+      "placement", "listening", "invoke", "result", "aborted",
+    ]);
+    expect(active.at(-1)).toMatchObject({ attemptId: attemptIdOf(), epoch: 7 });
+  });
+
+  it("propagates count failure and accepts the next X", async () => {
+    await mountMain();
+    tauri.getAll.mockRejectedValueOnce(new Error("private count error"));
+    await expect(triggerClose()).rejects.toThrow("private count error");
+    expect(diagnostics().map(r => r.stage)).toEqual([
+      "requested-prevented", "count-start", "count-error",
+    ]);
+    expect(JSON.stringify(diagnostics())).not.toContain("private");
+    fake.resolve("quit_application", { outcome: "Exiting", epoch: 8 });
+    await triggerClose();
+    expect(fake.callsFor("quit_application")).toHaveLength(1);
+    expect(diagnostics().at(-1)?.stage).toBe("exiting");
+    expect(tauri.destroyCalls).toEqual([]);
+  });
+
+  it.each(["throw", "reject", "hang"])("continues when diagnostics %s", async mode => {
+    await mountMain();
+    const invoke = fake.invoke.bind(fake);
+    const log = vi.fn(() => {
+      if (mode === "throw") throw new Error("sync failure");
+      if (mode === "reject") return Promise.reject(new Error("async failure"));
+      return new Promise<never>(() => {});
+    });
+    vi.spyOn(fake, "invoke").mockImplementation((cmd, args) =>
+      cmd === "append_quit_diagnostic" ? log() : invoke(cmd, args),
+    );
+    fake.resolve("quit_application", { outcome: "Exiting", epoch: 3 });
+    await triggerClose();
+    expect(log).toHaveBeenCalled();
+    expect(fake.callsFor("quit_application")).toHaveLength(1);
+    expect(tauri.destroyCalls).toEqual([]);
+  });
+
+  it(
+    "intercepts a zero-detached close, shows waiting status and issues one normal invoke",
+    async () => {
     fake.onInvoke("quit_application", () => new Promise(() => {}));
     await mountMain();
     const event = await triggerClose();
@@ -261,6 +368,8 @@ describe("MainApp quit handshake", () => {
     expect(alertSpy).not.toHaveBeenCalled();
     expect(statusText()).toBe("");
     expect(detachedButtons()).toHaveLength(0);
+    expect(tauri.destroyCalls).toEqual([]);
+    expect(diagnostics().at(-1)).toEqual({ stage: "cancel", closeId: diagnostics()[0].closeId });
   });
 
   it("runs the full 2-second grace after a rejection and ignores unbound outcomes", async () => {
@@ -294,6 +403,12 @@ describe("MainApp quit handshake", () => {
     expect(fake.callsFor("quit_application")).toHaveLength(2);
     expect(fake.callsFor("quit_application")[1].args.force).toBe(false);
     expect(attemptIdOf(1)).not.toBe(attemptIdOf(0));
+    const closeId = diagnostics()[0].closeId;
+    expect(diagnostics()).toEqual(expect.arrayContaining([
+      { stage: "rejection", closeId, attemptId: attemptIdOf() },
+      { stage: "retry", closeId, attemptId: attemptIdOf(1) },
+      { stage: "result", closeId, attemptId: attemptIdOf(1), epoch: 3, outcome: "InFlight" },
+    ]));
 
     // The 10-second clock started at the first accepted close action, so the
     // grace and the retry consume it: Force appears at 10s, not later.
@@ -408,13 +523,40 @@ describe("MainApp quit handshake", () => {
   // round ended with no status; otherwise the status must contain the text.
   it.each([
     ["Exiting ends the round", null, { outcome: "Exiting", epoch: 5 }, ""],
-    ["Aborted shows its reason", null, { outcome: "Aborted", epoch: 5, reason: "refused" }, "refused"],
+    [
+      "Aborted shows its reason",
+      null,
+      { outcome: "Aborted", epoch: 5, reason: "refused" },
+      "refused"
+    ],
     ["Stale ends the round quietly", null, { outcome: "Stale", epoch: 5 }, ""],
-    ["an unknown outcome changes nothing", null, { outcome: "Bogus", epoch: 5 }, "Waiting to quit..."],
-    ["a non-live epoch changes nothing", null, { outcome: "Exiting", epoch: -1 }, "Waiting to quit..."],
-    ["a result for another epoch changes nothing", 7, { outcome: "Exiting", epoch: 8 }, "Waiting to quit..."],
-    ["a rejection after an epoch was bound changes nothing", 7, new Error("late transport failure"), "Waiting to quit..."],
-  ] as const)("settles the normal attempt from its invoke result: %s", async (_label, bindEpoch, settle, status) => {
+    [
+      "an unknown outcome changes nothing",
+      null,
+      { outcome: "Bogus", epoch: 5 },
+      "Waiting to quit..."
+    ],
+    [
+      "a non-live epoch changes nothing",
+      null,
+      { outcome: "Exiting", epoch: -1 },
+      "Waiting to quit..."
+    ],
+    [
+      "a result for another epoch changes nothing",
+      7,
+      { outcome: "Exiting", epoch: 8 },
+      "Waiting to quit..."
+    ],
+    [
+      "a rejection after an epoch was bound changes nothing",
+      7,
+      new Error("late transport failure"),
+      "Waiting to quit..."
+    ],
+  ] as const)(
+    "settles the normal attempt from its invoke result: %s",
+    async (_label, bindEpoch, settle, status) => {
     const pending = deferred<unknown>();
     fake.onInvoke("quit_application", () => pending.promise);
     await mountMain();
@@ -432,7 +574,9 @@ describe("MainApp quit handshake", () => {
     else expect(statusText()).toContain(status);
   });
 
-  it("binds a matching start event during a slow invoke and dedupes its terminal result by epoch", async () => {
+  it(
+    "binds a matching start event during a slow invoke and dedupes its terminal result by epoch",
+    async () => {
     const pending = deferred<unknown>();
     fake.onInvoke("quit_application", () => pending.promise);
     await mountMain();
@@ -452,9 +596,17 @@ describe("MainApp quit handshake", () => {
     expect(forceOffer()).toBeNull();
     expect(statusText()).toContain("cancelled");
     expect(fake.callsFor("quit_application")).toHaveLength(1);
+    const ids = { closeId: diagnostics()[0].closeId, attemptId: attemptIdOf(), epoch: 7 };
+    expect(diagnostics().slice(-3)).toEqual([
+      { ...ids, stage: "started" },
+      { ...ids, stage: "aborted" },
+      { ...ids, stage: "result", outcome: "Aborted" },
+    ]);
   });
 
-  it("offers Force at ten seconds, names the possible loss, declines safely and confirms once", async () => {
+  it(
+    "offers Force at ten seconds, names the possible loss, declines safely and confirms once",
+    async () => {
     tauri.webviews = [{ label: "terminal-1", destroy: async () => undefined }];
     fake.onInvoke("quit_application", (args) =>
       args.force
@@ -526,6 +678,12 @@ describe("MainApp quit handshake", () => {
     await flush();
     const forceCall = fake.lastCall("quit_application")!;
     expect(forceCall.args).toEqual({ force: true, epoch: 21 });
+    const ids = { closeId: diagnostics()[0].closeId, attemptId: attemptIdOf(), epoch: 21 };
+    expect(diagnostics().slice(-3)).toEqual([
+      { ...ids, stage: "force" },
+      { ...ids, stage: "result", outcome: "Exiting" },
+      { ...ids, stage: "exiting" },
+    ]);
     expect(statusText()).toBe("");
     expect(keepWaiting()).toBeNull();
     expect(forceOffer()).toBeNull();
@@ -569,6 +727,7 @@ describe("MainApp quit handshake", () => {
     expect(forceOffer()).toBeNull();
     await vi.advanceTimersByTimeAsync(30000);
     expect(forceOffer()).toBeNull();
+    expect(diagnostics().at(-1)).toMatchObject({ stage: "cancelled", epoch: 41 });
     // The round itself is still waiting for its terminal outcome.
     expect(statusText()).toContain("Waiting to quit...");
   });
@@ -596,7 +755,9 @@ describe("MainApp quit handshake", () => {
     expect(fake.callsFor("quit_application")).toHaveLength(3);
   });
 
-  it("ignores a stale Force result from a replaced epoch without disturbing the new round", async () => {
+  it(
+    "ignores a stale Force result from a replaced epoch without disturbing the new round",
+    async () => {
     const forceCall = deferred<unknown>();
     let normalAttempts = 0;
     fake.onInvoke("quit_application", (args) => {
@@ -625,6 +786,13 @@ describe("MainApp quit handshake", () => {
     // The stale Force result for the replaced epoch must not touch round 82.
     forceCall.resolve({ outcome: "Stale", epoch: 81 });
     await flush();
+    expect(diagnostics().at(-1)).toEqual({
+      closeId: diagnostics()[0].closeId,
+      attemptId: attemptIdOf(),
+      stage: "result",
+      outcome: "Stale",
+      epoch: 81,
+    });
     expect(statusText()).toContain("Waiting to quit...");
     expect(forceOffer()).toBeNull();
     await emitOutcome({ outcome: "Aborted", epoch: 82, reason: "unregistered" });
@@ -683,7 +851,9 @@ describe("MainApp quit handshake", () => {
     expect(fake.callsFor("quit_application")).toHaveLength(1);
   });
 
-  it("bounds a pending-forever placement save at two seconds and still issues one first quit command", async () => {
+  it(
+    "bounds a pending-forever placement save at two seconds and still issues one first quit command",
+    async () => {
     fake.onInvoke("set_main_window_placement", () => new Promise(() => {}));
     fake.onInvoke("quit_application", () => ({ outcome: "InFlight", epoch: 44 }));
     await mountMain();
@@ -709,7 +879,9 @@ describe("MainApp quit handshake", () => {
     expect(forceOffer()).not.toBeNull();
   });
 
-  it("starts a fresh placement save with the newer bounds after the bounded attempt settles", async () => {
+  it(
+    "starts a fresh placement save with the newer bounds after the bounded attempt settles",
+    async () => {
     let placementInvokes = 0;
     fake.onInvoke("set_main_window_placement", () => {
       placementInvokes += 1;

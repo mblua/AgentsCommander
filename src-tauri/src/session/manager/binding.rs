@@ -9,7 +9,9 @@
 #[cfg(test)]
 use super::carrier::acquire_carrier_mutation_permit;
 use super::carrier::CarrierMutationPermit;
-use super::{CodingAgentBinding, PendingCreateBinding, SessionManager, SessionManagerState};
+use crate::session::manager::state::{
+    CodingAgentBinding, PendingCreateBinding, SessionManager, SessionManagerState,
+};
 use uuid::Uuid;
 
 pub(super) fn clear_failed_recipe_for_runtime_binding(

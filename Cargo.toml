@@ -4,12 +4,14 @@ members = [
     "crates/session-bridge",
     "crates/rust-source-scrub",
     "crates/terminal-snapshot-renderer",
+    "crates/cli-test-fixture",
 ]
 default-members = [
     "src-tauri",
     "crates/session-bridge",
     "crates/rust-source-scrub",
     "crates/terminal-snapshot-renderer",
+    "crates/cli-test-fixture",
 ]
 resolver = "3"
 

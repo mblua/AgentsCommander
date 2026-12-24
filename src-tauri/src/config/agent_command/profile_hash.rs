@@ -1,5 +1,5 @@
-//! Profile identity hashing: composes the effective command and merged env, then hashes them.
-//! Key items: `compose_effective_command`, `raw_merged_profile_env`, `cell_identity`,
+//! Profile identity hashing and rendering for raw commands and merged environments.
+//! Key items: `raw_merged_profile_env`, `cell_identity`,
 //! `canonical_command_text` and `profile_content_hash` (16 hex chars of SHA-256).
 //! Pure functions over raw, unexpanded input; it owns no state and does no IO.
 //! The real spawn env is built by `merge_env_layers`; drift checks and storage live elsewhere.
@@ -8,28 +8,11 @@
 
 use std::collections::BTreeMap;
 
-use super::normalize_legacy_agent_command;
-use crate::config::settings::{command_token_basename, AgentConfig, ProfileCellConfig};
+use crate::config::command_text::{
+    canonical_command_tokens, compose_effective_command, profile_hash_preimage,
+};
+use crate::config::settings::{AgentConfig, ProfileCellConfig};
 use sha2::{Digest, Sha256};
-
-/// The effective launch command: the agent base command (the binary,
-/// possibly with its own fixed args) followed by the profile cell command (extra
-/// params), joined as `<base> <cell>`. Each side is trimmed; a single ASCII space
-/// joins them when both are non-empty; an empty side contributes nothing (no
-/// stray space). Both empty yields `""`, which `normalize_legacy_agent_command`
-/// then rejects as "agent command is empty", the same failure a blank command has
-/// always produced. This is the single source of truth for the concatenation rule
-/// (build, drift recompute, and settings validation all call it).
-pub fn compose_effective_command(agent_command: &str, cell_command: &str) -> String {
-    let base = agent_command.trim();
-    let cell = cell_command.trim();
-    match (base.is_empty(), cell.is_empty()) {
-        (true, true) => String::new(),
-        (false, true) => base.to_string(),
-        (true, false) => cell.to_string(),
-        (false, false) => format!("{base} {cell}"),
-    }
-}
 
 /// RAW (pre-expansion) merged env used for the content hash: the agent's
 /// ENABLED env rows overlaid by the cell env (profile-wins), keys folded to
@@ -87,22 +70,6 @@ pub fn canonical_command_text(command: &str) -> String {
     }
 }
 
-/// `Ok(exe + lowercased args)`, or `Err(collapsed raw text)` when tokenizing fails.
-fn canonical_command_tokens(command: &str) -> Result<Vec<String>, String> {
-    match normalize_legacy_agent_command(command) {
-        Ok(normalized) => {
-            let mut tokens = Vec::with_capacity(normalized.shell_args.len() + 1);
-            tokens.push(command_token_basename(&normalized.shell));
-            tokens.extend(normalized.shell_args.iter().map(|arg| arg.to_lowercase()));
-            Ok(tokens)
-        }
-        Err(_) => Err(command
-            .split_ascii_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")),
-    }
-}
-
 /// Inverse of `normalize_legacy_agent_command` for one token.
 pub(super) fn render_command_token(token: &str) -> String {
     let bare = !token.is_empty()
@@ -133,44 +100,6 @@ pub(super) fn render_command_token(token: &str) -> String {
     out.extend(std::iter::repeat_n('\\', 2 * backslashes));
     out.push('"');
     out
-}
-
-/// The exact bytes `profile_content_hash` digests. Canonicalizes the RAW
-/// inputs itself (callers never pre-canonicalize): env keys fold to uppercase,
-/// the command becomes an argv vector (`exe`, `argc`, `a` per argument) so argv
-/// boundaries survive, or `rawcmd` when it cannot be tokenized.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "the tokenizer always yields at least the executable token"
-)]
-pub(crate) fn profile_hash_preimage(command: &str, env: &BTreeMap<String, String>) -> String {
-    use std::fmt::Write as _;
-    // Fold keys for dedup/compare; value stays verbatim (raw).
-    let mut normalized: BTreeMap<String, &str> = BTreeMap::new();
-    for (key, value) in env {
-        normalized.insert(key.to_ascii_uppercase(), value.as_str());
-    }
-    // Versioned, NUL-tagged serialization. NUL cannot appear in commands/env we
-    // accept, and the field tags stop a value from forging a record boundary.
-    let mut buf = String::from("v2\u{0}");
-    match canonical_command_tokens(command) {
-        Ok(tokens) => {
-            let (exe, args) = tokens.split_first().expect("tokenizer yields an exe");
-            let _ = write!(buf, "exe\u{0}{}\u{0}argc\u{0}{}\u{0}", exe, args.len());
-            for arg in args {
-                let _ = write!(buf, "a\u{0}{arg}\u{0}");
-            }
-        }
-        Err(raw) => {
-            let _ = write!(buf, "rawcmd\u{0}{raw}\u{0}");
-        }
-    }
-    let _ = write!(buf, "envc\u{0}{}\u{0}", normalized.len());
-    for (key, value) in &normalized {
-        let _ = write!(buf, "k\u{0}{key}\u{0}v\u{0}{value}\u{0}");
-    }
-    buf
 }
 
 /// Stable 16-hex content fingerprint for profile drift detection

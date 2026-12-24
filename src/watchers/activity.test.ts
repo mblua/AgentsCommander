@@ -204,12 +204,24 @@ describe("bounding what the window holds", () => {
 
   it("drops the lowest seqs of each session independently under a clock step", () => {
     const stepped = [
-      freezeRow(match({ sessionId: "s1", seq: 7, at: "2026-07-30T21:00:00Z" }), session({ id: "s1" })),
-      freezeRow(match({ sessionId: "s2", seq: 7, at: "2026-07-30T21:00:00Z" }), session({ id: "s2" })),
+      freezeRow(
+        match({ sessionId: "s1", seq: 7, at: "2026-07-30T21:00:00Z" }),
+        session({ id: "s1" })
+      ),
+      freezeRow(
+        match({ sessionId: "s2", seq: 7, at: "2026-07-30T21:00:00Z" }),
+        session({ id: "s2" })
+      ),
     ];
     const older = [
-      freezeRow(match({ sessionId: "s1", seq: 1, at: "2026-07-30T22:00:00Z" }), session({ id: "s1" })),
-      freezeRow(match({ sessionId: "s2", seq: 1, at: "2026-07-30T22:00:00Z" }), session({ id: "s2" })),
+      freezeRow(
+        match({ sessionId: "s1", seq: 1, at: "2026-07-30T22:00:00Z" }),
+        session({ id: "s1" })
+      ),
+      freezeRow(
+        match({ sessionId: "s2", seq: 1, at: "2026-07-30T22:00:00Z" }),
+        session({ id: "s2" })
+      ),
     ];
     const capped = capPerSession(mergeRows(older, stepped), 1);
     expect(capped.map((r) => `${r.sessionId}:${r.seq}`).sort()).toEqual(["s1:7", "s2:7"]);

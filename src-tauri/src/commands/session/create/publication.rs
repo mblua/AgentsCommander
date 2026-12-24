@@ -236,26 +236,50 @@ pub(crate) async fn finish_create_core_result<R: tauri::Runtime>(
             t.succeeded();
         }
     }
+    let incoming = match &result {
+        Err(_) => "Err",
+        Ok(CreateCompletion::Retained) => "Retained",
+        Ok(CreateCompletion::Deferred(_)) => "Deferred",
+        Ok(CreateCompletion::Finalized(_)) => "Finalized",
+    };
     if let (Err(error), Some(continuation)) = (&result, owned_replacement) {
         let waiting = continuation.source_stop().is_none()
             && create_owner.lock().is_ok_and(|owner| owner.blocked_bound);
         if !waiting {
+            #[cfg(test)]
+            let _ = continuation
+                .fixture_reached(crate::session::selection::ReplacementFixtureCut::BeforeRollback)
+                .await;
             let manager = session_mgr.read().await.clone();
             continuation
-                .rollback_failed_create(&manager, pty_mgr, error)
+                .rollback_create_error(&manager, pty_mgr, error)
                 .await;
         }
     }
     if let Some(continuation) = owned_replacement {
-        if continuation.source_stop().is_some() {
+        if let Some(stop) = continuation.source_stop() {
+            #[cfg(test)]
+            if incoming == "Err" {
+                continuation.fixture_milestone("coercion");
+            }
+            continuation.log_create_retained(&format!(
+                "final=source_stop stop={stop:?} incoming={incoming}"
+            ));
             // Validation failure is not a setup Err or whole-source stopped
             // proof. Retain the real pending owner and its work.
             result = Ok(CreateCompletion::Retained);
         } else if create_owner.lock().is_ok_and(|owner| owner.blocked_bound) {
+            continuation
+                .log_create_retained(&format!("final=owned_blocked_bound incoming={incoming}"));
             result = Ok(CreateCompletion::Retained);
+        } else if has_preheld_target && create_owner.lock().is_ok_and(|owner| owner.blocked_bound) {
+            continuation
+                .log_create_retained(&format!("final=preheld_blocked_bound incoming={incoming}"));
+            result = Ok(CreateCompletion::Retained);
+        } else if matches!(result, Ok(CreateCompletion::Retained)) {
+            continuation.log_create_retained("final=body_retained incoming=Retained");
         }
-    }
-    if has_preheld_target && create_owner.lock().is_ok_and(|owner| owner.blocked_bound) {
+    } else if has_preheld_target && create_owner.lock().is_ok_and(|owner| owner.blocked_bound) {
         result = Ok(CreateCompletion::Retained);
     }
     if result.is_err() && owned_replacement.is_none() {

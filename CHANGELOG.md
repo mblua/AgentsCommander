@@ -6,6 +6,46 @@ This file follows a lightweight [Keep a Changelog](https://keepachangelog.com/en
 
 ## Unreleased
 
+## 0.51.0
+
+### Added
+
+- **Question board.** Room agents post questions for you with `agentscommander question post` (the question, a short explanation, more detail, 2 to 8 options, one or several choices, optionally blocking) and then `reply`, `close` or `get` them. The **Questions** window lists every question of the instance with project and room filters, search and optional project sections; each card shows its number and project, and each question keeps its whole thread. Your answer is injected into the asking agent's terminal; if the terminal is blocked (typing hold or blocking menu), the notice waits and is delivered when the block ends, also after a restart. Enter sends an answer and Shift+Enter adds a line; all text in the window can be selected and copied. New projects get a `question-board` skill. (#5886, #5895, #5904, #5906, #5915, #5916, #5941, #5945)
+- A question button next to Home in the toolbar shows how many open questions wait for your answer, red when one of them is blocking; it replaces the sidebar **Questions** row. Orchestrator rows show the same count for their room. (#5962, #5964, #5965, #5969)
+- `agentscommander coding-agent profile list|add|update|clear|remove` manages Coding Agent profiles without the GUI. (#5794, #5841)
+- AgentsCommander adds missing default project skills (`question-board`, `self-handoff`) to existing projects at startup and never overwrites a skill you edited. Settings > General > Agents has one checkbox per skill, on by default; turning one off stops adding or repairing it, and copies already there are kept. (#5914, #5926)
+- Settings > General has a **Feature flags** category for 12 switches that before needed a hand-edited settings file: 7 stable ones, on by default, and 5 under **In development, do not use**, off by default. Defaults do not change. (#5923, #5928)
+- An orchestrator's menu has **New loop**, which opens New Loop for that room. Its **Schedule** panel builds the cron expression from presets or a frequency, keeps a custom cron that cannot be shown there, and previews the next runs. (#5957, #5961)
+- The Claude status line template shows `model · effort | ctx N% | 5h N% | 7d N%` with reset times, and `--` for a missing value. Context tracking reads both the old and the new row; a saved Claude pattern equal to the old default is read with the new one, and nothing saved is rewritten. (#5932, #5934)
+- Published blocking-menu patterns defer injections while Claude shows `API Error: The response stopped arriving`. (#5896, #5897)
+
+### Changed
+
+- A project can no longer be registered, created or restored when its folder name matches, ignoring case, the folder name of another active or archived project. The error names that project. Existing duplicates keep working. (#5339, #5356)
+- Toasts use the color of their outcome: success green, warning yellow, error red. The new yellow warning toast stays until closed, like errors. The blocked-menu notice and Unleash notices where nothing failed are now warnings. (#5336, #5392, #5742, #5744)
+- Response close (`responseCloseIdleSeconds`) defaults to 60 s and accepts 60 to 3600 s. A saved lower value, such as the old default 30, is read as 60. (#5925, #5927)
+- The light/dark button sits just left of the screenshot camera and shows the theme it switches to (☀️ in dark mode, 🌙 in light mode). (#5917, #5922, #5924, #5931)
+
+### Fixed
+
+- On Linux, the in-app web browser shows the page inside its panel again, instead of a separate window (0.49.0) or nothing (0.50.0). (#5899, #5909)
+- The title bar's Web Server menu is no longer hidden behind an embedded web page. (#5918, #5920)
+- In browser mode, the theme button works instead of failing with `Unknown command: set_theme_light`. (#5973, #5974)
+- Importing coding agents no longer leaves Settings unsaveable with `sourceProfileConflict`: a profile set is released when no coding agent uses it any more. (#5910, #5913)
+- `coding-agent add|update --label` and `coding-agent profile add|update --label` / `--notes` accept values that start with `-`. (#5907, #5908)
+- While a Loop delivery waits for a busy orchestrator, the "A due run was coalesced into the pending Loop delivery" toast and its audit row appear once per new due run, not every few seconds. (#5954, #5956)
+- The tutorial's last step points at a visible target in every sidebar style. (#5278, #5641)
+
+### Security
+
+- `serde_json` 1.0.157 fixes RUSTSEC-2026-0649 (deserializing `RawValue` from a map skipped JSON validation) and RUSTSEC-2026-0650 (parsing untrusted input could overflow the stack). (#5882, #5883, #5888, #5889)
+
+### Notes
+
+- Documentation: how to make each coding agent show its context usage, quickstart step 3 creates agents and installs templates before the team, warning toasts and the toast eviction rule, and a known testable Root Agent hook error. (#5732, #5735, #5745, #5919)
+- Dependency update: the yanked `serde` 1.0.229 moves to 1.0.230. (#5898, #5911)
+- About 25 behavior-preserving refactor, test and CI PRs: Rust module dependency cycles broken or reduced (the largest from 280 to 160 modules), thin Tauri command adapters, shared token comparison, typed settings setters, `data-ac-testid` targets for the Questions window, CLI tests that no longer copy the debug binary for each test, and a CI gate for the Tauri alignment checker. (#5017, #5236, #5929, #5939, #5943, #5946, #5947, #5952, #5955, #5959, #5966, #5968, #5971, #5975, #5083, #5153, #4932, #5921)
+
 ## 0.50.0
 
 ### Added

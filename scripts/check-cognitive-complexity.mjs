@@ -3155,6 +3155,22 @@ function captureFixture({ capture = '', workspace = {}, env = {} } = {}) {
   };
 }
 
+/** Two observed sites in one file. Callers add the baseline to the returned `workspace`. */
+function twoSitesFixture(file) {
+  const first = sourceSite(TWO_SITES_SOURCE, 'm(&self)');
+  const second = sourceSite(TWO_SITES_SOURCE, 'm(&self, x: u32)');
+  const workspace = { [file]: TWO_SITES_SOURCE, 'clippy.toml': PINNED_CLIPPY_TOML };
+  const fixture = captureFixture({
+    capture: jsonl(
+      cognitiveRecord({ file, line: first.line, column: first.column, slice: 'm' }),
+      cognitiveRecord({ file, line: second.line, column: second.column, slice: 'm' }),
+      buildFinished(),
+    ),
+    workspace,
+  });
+  return { first, second, workspace, fixture };
+}
+
 function stderrText(fixture) {
   return fixture.state.stderr.join('\n');
 }
@@ -4060,17 +4076,7 @@ impl Tr for [u8; 4] { fn m(&self) { let c = |y| y; } }
       }
     }],
     ['case 3: two sites observed against one baselined anchor is a NEW', () => {
-      const first = sourceSite(TWO_SITES_SOURCE, 'm(&self)');
-      const second = sourceSite(TWO_SITES_SOURCE, 'm(&self, x: u32)');
-      const workspace = { 'src/two.rs': TWO_SITES_SOURCE, 'clippy.toml': PINNED_CLIPPY_TOML };
-      const fixture = captureFixture({
-        capture: jsonl(
-          cognitiveRecord({ file: 'src/two.rs', line: first.line, column: first.column, slice: 'm' }),
-          cognitiveRecord({ file: 'src/two.rs', line: second.line, column: second.column, slice: 'm' }),
-          buildFinished(),
-        ),
-        workspace,
-      });
+      const { first, second, workspace, fixture } = twoSitesFixture('src/two.rs');
       const secondAnchor = anchorFor('src/two.rs', second.line, second.column, fixture.reader);
       workspace['cognitive-complexity.baseline.json'] = baselineJson([
         {
@@ -4608,17 +4614,7 @@ impl Tr for [u8; 4] { fn m(&self) { let c = |y| y; } }
       }
     }],
     ['case 75: an equal-count anchor replacement is one NEW and one STALE', () => {
-      const first = sourceSite(TWO_SITES_SOURCE, 'm(&self)');
-      const second = sourceSite(TWO_SITES_SOURCE, 'm(&self, x: u32)');
-      const workspace = { 'src/rc1.rs': TWO_SITES_SOURCE, 'clippy.toml': PINNED_CLIPPY_TOML };
-      const fixture = captureFixture({
-        capture: jsonl(
-          cognitiveRecord({ file: 'src/rc1.rs', line: first.line, column: first.column, slice: 'm' }),
-          cognitiveRecord({ file: 'src/rc1.rs', line: second.line, column: second.column, slice: 'm' }),
-          buildFinished(),
-        ),
-        workspace,
-      });
+      const { first, second, workspace, fixture } = twoSitesFixture('src/rc1.rs');
       const observed = anchorFor('src/rc1.rs', first.line, first.column, fixture.reader);
       const replacement = anchorFor('src/rc1.rs', second.line, second.column, fixture.reader);
       const missing = otherAnchor(observed, replacement);
