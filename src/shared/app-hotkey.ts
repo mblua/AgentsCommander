@@ -7,7 +7,7 @@
  * `src-tauri/src/config/settings.rs`, which is the authority: `Ctrl+Shift+<A-Z>`
  * minus the shipped `W/R/C/V`, never a digit (D8).
  */
-export const RESERVED_HOTKEY_LETTERS = ["w", "r", "c", "v"] as const;
+const RESERVED_HOTKEY_LETTERS = ["w", "r", "c", "v"] as const;
 
 function isReserved(letter: string): boolean {
   return (RESERVED_HOTKEY_LETTERS as readonly string[]).includes(letter.toLowerCase());
