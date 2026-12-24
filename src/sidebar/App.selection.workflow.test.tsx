@@ -5,6 +5,7 @@ import { sessionsStore } from "./stores/sessions";
 import { __setTransportForTests } from "../shared/ipc";
 import { QuestionBoardAPI } from "../shared/question-board";
 import { FakeTransport } from "../shared/testing/fake-transport";
+import { TrackingTransport } from "../shared/testing/tracking-transport";
 import type { TransportConnectionState, UnlistenFn } from "../shared/transport";
 import { voiceRecorder } from "../shared/voice-recorder";
 import {
@@ -38,36 +39,6 @@ function deferred<T>(): {
     reject = nextReject;
   });
   return { promise, resolve, reject };
-}
-
-class TrackingFakeTransport extends FakeTransport {
-  readonly selectionUnlisten = vi.fn();
-  readonly connectionUnlisten = vi.fn();
-  selectionRegistrationGate: Promise<void> | null = null;
-
-  override async listen<T>(
-    event: string,
-    callback: (payload: T) => void,
-  ): Promise<UnlistenFn> {
-    if (event === "session_switched" && this.selectionRegistrationGate) {
-      await this.selectionRegistrationGate;
-    }
-    const unlisten = await super.listen(event, callback);
-    return () => {
-      if (event === "session_switched") this.selectionUnlisten();
-      unlisten();
-    };
-  }
-
-  override onConnectionState(
-    callback: (state: TransportConnectionState) => void,
-  ): UnlistenFn {
-    const unlisten = super.onConnectionState(callback);
-    return () => {
-      this.connectionUnlisten();
-      unlisten();
-    };
-  }
 }
 
 function isolateQuestionBoardConnection(): void {
@@ -318,7 +289,7 @@ describe("SidebarApp authoritative selection workflow", () => {
   });
 
   it("disposes selection and connection listeners exactly once", async () => {
-    const fake = new TrackingFakeTransport();
+    const fake = new TrackingTransport();
     setup(fake, []);
     fake.resolve("get_active_session", initialSelection());
     isolateQuestionBoardConnection();
@@ -330,7 +301,7 @@ describe("SidebarApp authoritative selection workflow", () => {
   });
 
   it("immediately disposes a selection listener that resolves after unmount", async () => {
-    const fake = new TrackingFakeTransport();
+    const fake = new TrackingTransport();
     const gate = deferred<void>();
     fake.selectionRegistrationGate = gate.promise;
     setup(fake, []);
