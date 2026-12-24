@@ -25,7 +25,14 @@ export function acDiscoveryTransport(): FakeTransport {
   }));
   // The picker filter renders only with at least one coding agent.
   fake.resolve("get_settings", baseSettings({
-    agents: [{ id: "codex", label: "Codex", command: "codex", color: "#10b981", envs: [], isolatedHome: false }],
+    agents: [{
+      id: "codex",
+      label: "Codex",
+      command: "codex",
+      color: "#10b981",
+      envs: [],
+      isolatedHome: false
+    }],
   }));
   return fake;
 }

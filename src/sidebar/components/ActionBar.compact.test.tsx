@@ -14,6 +14,14 @@ import {
 import { settingsStore } from "../../shared/stores/settings";
 import { setSidebarCompactMode, sidebarCompact } from "../../shared/sidebar-compact";
 
+const platform = vi.hoisted(() => ({ isBrowser: true }));
+
+vi.mock("../../shared/platform", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../shared/platform")>(),
+  get isBrowser() { return platform.isBrowser; },
+  get isTauri() { return !platform.isBrowser; },
+}));
+
 // Compact composition. D11 makes a mode change a no-op without
 // a registered host, so every compact arm installs one through the phase-2
 // harness first. No prop is passed to ActionBar: the component reads the
@@ -37,11 +45,15 @@ function setup(overrides: Partial<AppSettings> = {}): FakeTransport {
   const fake = new FakeTransport();
   fake.resolve(
     "get_settings",
-    // CTX is default-off; keep the original toolbar composition here.
     baseSettings({ contextHistoryEnabled: true, ...overrides }),
   );
   fake.resolve("get_resource_snapshot", null);
   return fake;
+}
+
+function expectNoBoard(root: ParentNode) {
+  expect(root.textContent).not.toContain("Questions");
+  expect(root.querySelector('[data-ac-testid="sidebar.questionBoard"]')).toBeNull();
 }
 
 function gearButtons(root: ParentNode): HTMLButtonElement[] {
@@ -57,6 +69,7 @@ describe("ActionBar compact composition", () => {
   });
 
   afterEach(() => {
+    platform.isBrowser = true;
     cleanupDom?.();
     cleanupDom = null;
     resetUiStoresForTests();
@@ -72,6 +85,7 @@ describe("ActionBar compact composition", () => {
       await settingsStore.load();
       await waitFor(() => expect(gearButtons(rendered.root)).toHaveLength(9));
 
+      expectNoBoard(rendered.root);
       registerCompactHostForTests();
       setSidebarCompactMode(true);
       expect(sidebarCompact()).toBe(true);
@@ -80,6 +94,7 @@ describe("ActionBar compact composition", () => {
       expect(
         gearButtons(rendered.root).map((button) => button.getAttribute("data-ac-testid")),
       ).toEqual([...COMPACT_TEST_IDS]);
+      expectNoBoard(rendered.root);
       for (const testId of EXPANDED_ONLY_TEST_IDS) {
         expect(rendered.root.querySelector(`[data-ac-testid="${testId}"]`)).toBeNull();
       }
@@ -88,25 +103,73 @@ describe("ActionBar compact composition", () => {
     }
   });
 
-  it("keeps the eight shipped controls expanded when specBoardEnabled is falsy", async () => {
+  it("keeps only Settings on compact desktop and restores the other controls", async () => {
+    platform.isBrowser = false;
+    const fake = setup({ specBoardEnabled: true });
+    const rendered = renderWithFakeTransport(() => <ActionBar />, fake);
+    const ids = () => gearButtons(rendered.root).map((button) => button.dataset.acTestid);
+    const trigger = () => rendered.root.querySelector<HTMLButtonElement>(
+      '[data-ac-testid="actionBar.resourceMonitor"]',
+    )!;
+    const menu = () => rendered.root.querySelector('[data-ac-testid="actionBar.views"]');
+    const expanded = [
+      "actionBar.specBoard",
+      "actionBar.home",
+      "actionBar.sortCoordinators",
+      "actionBar.sounds",
+      "actionBar.categories",
+      "actionBar.pinSelectedWorkgroup",
+      "actionBar.resourceMonitor",
+      "actionBar.settings",
+    ];
+    try {
+      await settingsStore.load();
+      await waitFor(() => expect(ids()).toEqual(expanded));
+      expectNoBoard(rendered.root);
+      registerCompactHostForTests();
+      trigger().click();
+      expect(menu()).not.toBeNull();
+      setSidebarCompactMode(true);
+      await waitFor(() => expect(ids()).toEqual(["actionBar.settings"]));
+      expect(menu()).toBeNull();
+      await waitFor(() => expect(document.activeElement).toBe(gearButtons(rendered.root)[0]));
+      expectNoBoard(rendered.root);
+      expect(rendered.root.querySelector(".action-bar-expanded")).toBeNull();
+      setSidebarCompactMode(false);
+      await waitFor(() => expect(ids()).toEqual(expanded));
+      expect(trigger().getAttribute("aria-expanded")).toBe("false");
+      expect(menu()).toBeNull();
+      expectNoBoard(rendered.root);
+    } finally {
+      rendered.cleanup();
+    }
+  });
+
+  it("keeps eight toolbar buttons expanded with Spec Board disabled", async () => {
     const fake = setup({ specBoardEnabled: false });
     const rendered = renderWithFakeTransport(() => <ActionBar />, fake);
     try {
       await settingsStore.load();
       await waitFor(() => expect(gearButtons(rendered.root)).toHaveLength(8));
+      expectNoBoard(rendered.root);
       expect(rendered.root.querySelector('[data-ac-testid="actionBar.specBoard"]')).toBeNull();
     } finally {
       rendered.cleanup();
     }
   });
 
-  it("renders specBoard as the ninth control expanded when specBoardEnabled is true", async () => {
+  it("keeps the expanded browser toolbar in order without the question board", async () => {
     const fake = setup({ specBoardEnabled: true });
     const rendered = renderWithFakeTransport(() => <ActionBar />, fake);
     try {
       await settingsStore.load();
       await waitFor(() => expect(gearButtons(rendered.root)).toHaveLength(9));
-      expect(rendered.root.querySelector('[data-ac-testid="actionBar.specBoard"]')).not.toBeNull();
+      const buttons = gearButtons(rendered.root);
+      expect(buttons.map((button) => button.dataset.acTestid)).toEqual([
+        ...EXPANDED_ONLY_TEST_IDS.slice(1),
+        ...COMPACT_TEST_IDS,
+      ]);
+      expectNoBoard(rendered.root);
     } finally {
       rendered.cleanup();
     }

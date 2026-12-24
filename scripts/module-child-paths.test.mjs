@@ -22,7 +22,67 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DETECTOR = path.join(here, '01-rust_module-dependency-cycles.mjs');
 
+const source = 'a::b::c';
+const child = source + '::child';
+
+function visibilityCase(id, body, arcs = '', site = '', back = false) {
+  return `V${id} visibility ${body.split('\n')[0]}
+arcs: ${arcs}
+cycles: ${back ? 'a ' + source : ''}
+site: ${site}
+== src/lib.rs
+mod other;
+mod a;
+== src/other.rs
+pub struct T;
+== src/a.rs
+pub struct T; pub struct X; pub fn f() {}
+${back ? 'fn back() { crate::a::b::c::g(); }' : ''}
+pub mod b;
+== src/a/b.rs
+pub mod c;
+== src/a/b/c/child.rs
+pub fn f() {}
+== src/a/b/c.rs
+mod child;
+${body}`;
+}
+
 const CASES = [
+  ...['0085', '200e', '200f'].flatMap((hex) => {
+    const ws = String.fromCodePoint(parseInt(hex, 16));
+    return [
+      visibilityCase(hex + 'before', `pub${ws}(in crate::a) fn g() {}`),
+      visibilityCase(hex + 'inside', `pub(${ws}in crate::a) fn g() {}`),
+    ];
+  }),
+  visibilityCase('inline', 'mod nested { pub(in crate::a) fn f() {} }'),
+  ...['crate::a', 'super::super', 'self::child'].flatMap((scope, i) => {
+    const vis = `pub(in ${scope})`;
+    return [
+      visibilityCase(i + 'fn', `${vis} fn f() {}`),
+      visibilityCase(i + 'struct', `${vis} struct S;`),
+      visibilityCase(i + 'field', `struct S { ${vis} x: u8 }`),
+      visibilityCase(i + 'const', `${vis} const N: u8 = 0;`),
+      visibilityCase(i + 'use', `${vis} use crate::other::T;`, source + '->other'),
+      visibilityCase(i + 'tuple',
+        `struct S(pub /* gap */ ( /* gap */ in
+        ${scope}) crate::other::T, ${vis} u8, ${vis} u8);`, source + '->other'),
+    ];
+  }),
+  visibilityCase('import', 'pub(in super::super) use super::super::X;',
+    source + '->a', 'a use 2 22'),
+  visibilityCase('call', 'pub(in super::super) fn g() { super::super::f(); }',
+    `${source}->a a->${source}`, 'a path 2 31', true),
+  visibilityCase('type', 'pub(in crate::a) struct S(crate::a::T);',
+    source + '->a', 'a path 2 27'),
+  visibilityCase('child', 'pub(in self::child) fn g() { self::child::f(); }',
+    source + '->' + child, child + ' path 2 30'),
+  visibilityCase('group', 'struct W(pub (crate::a::T, u8));', source + '->a', 'a path 2 15'),
+  visibilityCase('raw', 'fn g() { r#pub(crate::a::f()); }', source + '->a', 'a path 2 16'),
+  ...['crate', 'super', 'self'].map((scope) => visibilityCase(scope,
+    `pub(${scope}) fn g() {\n    crate::a::f();\n}`, source + '->a', 'a path 3 5')),
+
   `C01 bare child use
 arcs: a->a::child
 == src/lib.rs
@@ -334,7 +394,8 @@ function analyze(c, includeTests) {
     const strip = (m) => (m === name ? '<root>' : m.slice(name.length + 2));
     const arcs = [...new Set(graph.edges.map((e) => `${strip(e.from)}->${strip(e.to)}`))].sort();
     const cycles = report.moduleCycles.map((cy) => cy.members.map(strip).sort());
-    return { arcs, cycles: cycles.sort((a, b) => a.join().localeCompare(b.join())) };
+    cycles.sort((a, b) => a.join().localeCompare(b.join()));
+    return { edges: graph.edges, arcs, cycles };
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -344,6 +405,14 @@ function check(c, includeTests, arcs, cycles) {
   const res = analyze(c, includeTests);
   assert.deepEqual(res.arcs, words(arcs).sort());
   assert.deepEqual(res.cycles, sets(cycles));
+  if (c.head.site) {
+    const [to, kind, line, column] = c.head.site.split(' ');
+    const prefix = `fx_${c.id.toLowerCase()}::`;
+    const sites = res.edges.filter(e => e.from === prefix + source && e.to === prefix + to);
+    assert.equal(sites.length, 1);
+    const [edge] = sites;
+    assert.deepEqual([edge.kind, edge.line, edge.column], [kind, Number(line), Number(column)]);
+  }
 }
 
 for (const text of CASES) {

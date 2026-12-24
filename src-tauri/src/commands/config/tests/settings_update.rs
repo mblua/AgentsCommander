@@ -661,3 +661,156 @@ async fn protected_update_settings_transaction_preserves_current_coding_fields()
         .get("agent-0")
         .is_some_and(|cells| cells.contains_key("B")));
 }
+
+#[cfg(target_os = "linux")]
+async fn check_pacman_disk(
+    state: &SettingsState,
+    path: &Path,
+    codex: bool,
+    opencode: bool,
+    protected: &[&str],
+) {
+    let live = state.read().await;
+    let expected = json!({"codex": codex, "opencode": opencode, "third": true});
+    assert_eq!(json!(live.agent_auto_update_by_command), expected);
+    assert_eq!(
+        live.pacman_disabled,
+        protected.iter().map(|s| s.to_string()).collect()
+    );
+    assert!(live.agent_auto_update_edits.is_empty());
+    let disk: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    for value in [disk, json!(&*live)] {
+        assert_eq!(value["agentAutoUpdateByCommand"], expected);
+        assert!(value.get("pacmanDisabled").is_none());
+        assert!(value.get("agentAutoUpdateEdits").is_none());
+        assert_eq!(
+            value["terminalSnapshotsEnabled"],
+            live.terminal_snapshots_enabled
+        );
+        assert_eq!(value["mainSidebarWidth"], live.main_sidebar_width);
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn pacman_full_save(draft: bool, state: &SettingsState, settings: AppSettings, path: &Path) {
+    let save = |s: &AppSettings| {
+        crate::config::settings::save_settings_to_path_preserving_project_paths(s, path)
+    };
+    let saved = if draft {
+        persist_settings_draft_update_with_saver(state, settings, save)
+            .await
+            .unwrap()
+            .0
+    } else {
+        persist_protected_settings_update_with_saver(state, settings, save)
+            .await
+            .unwrap()
+            .0
+    };
+    assert_eq!(saved.pacman_disabled, state.read().await.pacman_disabled);
+    assert!(saved.agent_auto_update_edits.is_empty());
+}
+
+#[cfg(target_os = "linux")]
+async fn pacman_cas(state: &SettingsState, path: &Path, expected: bool) {
+    use crate::config::settings::compare_and_set_terminal_snapshots_enabled_at_path as cas;
+    let mut live = state.write().await;
+    *live = cas(&live, path, expected, false).unwrap();
+    assert!(!live.terminal_snapshots_enabled);
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn pacman_settings_update_real_disk_matrix() {
+    use super::super::preferences::disable_auto_update_with_saver as disable;
+    use crate::config::settings::save_settings_to_path_preserving_project_paths as persist;
+    let both = &["codex", "opencode"];
+    for draft in [false, true] {
+        for middle in ["narrow", "change", "same", "both"] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("settings.json");
+            let mut stale = settings_with_single_agent();
+            stale.terminal_snapshots_enabled = matches!(middle, "change" | "both");
+            for key in ["codex", "opencode", "third"] {
+                stale.agent_auto_update_by_command.insert(key.into(), true);
+            }
+            write_settings_file(temp.path(), &stale);
+            let state = state_for(stale.clone());
+            let save = |s: &AppSettings| persist(s, &path);
+            // Width first, then a detector racing a draft that already read Yes.
+            stale.main_sidebar_width = 333.0;
+            pacman_full_save(draft, &state, stale.clone(), &path).await;
+            check_pacman_disk(&state, &path, true, true, &[]).await;
+            assert!(disable(&state, "codex", |_| Err("full".into()))
+                .await
+                .is_err());
+            check_pacman_disk(&state, &path, true, true, &[]).await;
+            assert!(disable(&state, "codex", save).await.unwrap());
+            check_pacman_disk(&state, &path, false, true, &["codex"]).await;
+            assert!(!disable(&state, "codex", |_| panic!("already No"))
+                .await
+                .unwrap());
+            assert!(disable(&state, "opencode", save).await.unwrap());
+            check_pacman_disk(&state, &path, false, false, both).await;
+            if middle == "narrow" {
+                persist_narrow_settings_update_with_saver(
+                    &state,
+                    |s| s.rail_favorites_collapsed = true,
+                    save,
+                )
+                .await
+                .unwrap();
+            } else {
+                pacman_cas(&state, &path, stale.terminal_snapshots_enabled).await;
+                if middle == "both" {
+                    check_pacman_disk(&state, &path, false, false, both).await;
+                    pacman_cas(&state, &path, false).await;
+                }
+            }
+            check_pacman_disk(&state, &path, false, false, both).await;
+            for width in [344.0, 355.0] {
+                stale.main_sidebar_width = width;
+                pacman_full_save(draft, &state, stale.clone(), &path).await;
+                check_pacman_disk(&state, &path, false, false, both).await;
+                let live = state.read().await;
+                assert_eq!(live.main_sidebar_width, width);
+                assert!(!live.terminal_snapshots_enabled);
+                if middle == "narrow" {
+                    assert!(live.rail_favorites_collapsed);
+                }
+            }
+            let mut wire = json!(stale);
+            wire["agentAutoUpdateEdits"] = json!(["codex"]);
+            let explicit = serde_json::from_value(wire).unwrap();
+            pacman_full_save(draft, &state, explicit, &path).await;
+            check_pacman_disk(&state, &path, true, false, both).await;
+            stale
+                .agent_auto_update_by_command
+                .insert("codex".into(), false);
+            pacman_full_save(draft, &state, stale, &path).await;
+            check_pacman_disk(&state, &path, true, false, both).await;
+            pacman_cas(&state, &path, false).await;
+            check_pacman_disk(&state, &path, true, false, both).await;
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn pacman_settings_update_overlay_refuses_write() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = seed_overlay_agents_fixture(temp.path(), &json!([]));
+    std::fs::write(
+        temp.path().join("settings.50.personal.no-git.json"),
+        json!({"agentAutoUpdateByCommand":{"codex":true}}).to_string(),
+    )
+    .unwrap();
+    let state = state_for(crate::config::settings::load_settings_from_path(&path));
+    let result = super::super::preferences::disable_auto_update_with_saver(&state, "codex", |_| {
+        panic!("overlay must prevent save")
+    })
+    .await;
+    assert!(result.is_err());
+    assert!(state.read().await.agent_auto_update_by_command["codex"]);
+    assert!(state.read().await.pacman_disabled.is_empty());
+}

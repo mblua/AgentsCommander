@@ -391,15 +391,25 @@ fn agent_repos_placeholder_via_legacy_token_uses_repaired_replica_config() {
     .expect("materialize context")
     .expect("context path");
     let content = std::fs::read_to_string(materialized).expect("read materialized context");
+    let hash = simple_hash(&path_string(&replica_root));
+    let cache_path = crate::config::config_dir()
+        .expect("config directory")
+        .join(CONTEXT_CACHE_DIR_NAME)
+        .join(format!("ac-context-{hash}.md"));
+    let cache = std::fs::read_to_string(cache_path).expect("read configured replica cache");
 
     assert!(content.contains("## Repos"));
     assert!(content.contains("repo-Example"));
     assert_contains_canonical_path(&content, &repo_dir);
     assert!(!content.contains("No repos configured"));
-    assert!(
-        content.starts_with("# Agent Repos"),
-        "legacy token was appended instead of rendered in place"
-    );
+    assert!(cache.starts_with("# Agent Repos"));
+    assert!(cache.contains("repo-Example"));
+    assert!(content.starts_with("# AgentsCommander Context"));
+    let rules = content.find("## GOLDEN RULE").expect("rules");
+    let repos = content.find("# Agent Repos").expect("repos");
+    assert!(rules < repos);
+    assert_eq!(content.matches("# Agent Repos").count(), 1);
+    assert!(!content.contains("{{WORKSPACE_REPOS}}"));
 }
 
 #[test]

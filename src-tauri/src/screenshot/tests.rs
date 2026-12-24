@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn screenshot_hotkey_public_contract() {
+    for (value, key) in [(" cOnTrOl + q ", 'Q'), ("Ctrl+1", '1')] {
+        let parsed: crate::screenshot::ParsedHotkey =
+            crate::screenshot::parse_screenshot_hotkey(value).unwrap();
+        assert_eq!(parsed.modifier, crate::screenshot::HotkeyModifier::Ctrl);
+        assert_eq!(parsed.key, key);
+    }
+
+    for (value, expected) in [
+        ("   ", "hotkey must not be empty"),
+        (
+            " Ctrl+Shift+Q ",
+            "hotkey ' Ctrl+Shift+Q ' must be one modifier plus one key, e.g. Ctrl+Q",
+        ),
+        (
+            " ALT + Q ",
+            "unsupported modifier 'alt'; only Ctrl is supported",
+        ),
+        ("Ctrl+", "hotkey key '' must be a single letter or digit"),
+        (
+            "Ctrl+QQ",
+            "hotkey key 'QQ' must be a single letter or digit",
+        ),
+        ("Ctrl+ñ", "hotkey key 'ñ' must be a single letter or digit"),
+    ] {
+        assert_eq!(parse_screenshot_hotkey(value).unwrap_err(), expected);
+    }
+}
+
+#[test]
 fn accepts_ctrl_q_case_insensitive() {
     for value in ["Ctrl+Q", "ctrl+q", "Control+Q", "CTRL+Q", "  Ctrl + q "] {
         let parsed = parse_screenshot_hotkey(value)

@@ -26,7 +26,7 @@ pub(crate) trait TerminalSnapshotHost: Clone + Send + Sync + 'static {
     ) -> Option<&Arc<tokio::sync::RwLock<crate::session::manager::SessionManager>>>;
     fn pty_manager_opt(&self) -> Option<&Arc<std::sync::Mutex<crate::pty::manager::PtyManager>>>;
     fn settings_opt(&self) -> Option<&crate::config::settings::SettingsState>;
-    fn restore_opt(&self) -> Option<&Arc<crate::RestoreInProgress>>;
+    fn restore_opt(&self) -> Option<&Arc<crate::pty::terminal_snapshot::RestoreInProgress>>;
     fn purge_opt(&self) -> Option<&Arc<crate::session::purge_guard::PurgeGuard>>;
 }
 

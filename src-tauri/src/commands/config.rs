@@ -4,7 +4,7 @@
 //! Defines `get_agent_help` and `fetch_home_markdown` (size- and time-bounded fetch) here.
 //! Owns no settings state; persistence is delegated to `crate::config::settings`.
 
-use crate::config::settings::SettingsFileTarget;
+use crate::config::settings::instance::{instance_settings_target, SettingsFileTarget};
 use std::time::Duration;
 use tauri::State;
 
@@ -40,6 +40,11 @@ pub use coding_agent_catalog::{
 };
 
 mod settings_update;
+#[allow(
+    unused_imports,
+    reason = "compatibility path for the type now owned by settings_update"
+)]
+pub(crate) use settings_update::SettingsDraftUpdateEvents;
 pub use settings_update::{
     __cmd__save_settings_draft, __cmd__set_terminal_snapshots_enabled, __cmd__update_settings,
     __tauri_command_name_save_settings_draft, __tauri_command_name_set_terminal_snapshots_enabled,
@@ -53,6 +58,11 @@ pub(crate) use settings_update::{
 };
 
 mod coding_agent_profile;
+#[allow(
+    unused_imports,
+    reason = "compatibility path for the type now owned by coding_agent_profile"
+)]
+pub use coding_agent_profile::CodingAgentProfileResolutionResult;
 pub use coding_agent_profile::{
     __cmd__resolve_coding_agent_profile, __cmd__set_agent_default_profile,
     __cmd__set_instance_profile_override, __cmd__update_coding_agent_env_settings,
@@ -94,7 +104,6 @@ pub(crate) use profile_selection::{
 };
 
 mod web_server;
-pub(crate) use self::web_server::begin_web_server_start;
 pub use self::web_server::{
     __cmd__api_server_status, __cmd__get_web_server_owned_status, __cmd__get_web_server_status,
     __cmd__list_web_server_interfaces, __cmd__mint_api_client, __cmd__open_web_remote,
@@ -108,9 +117,13 @@ pub use self::web_server::{
     get_web_server_status, list_web_server_interfaces, mint_api_client, open_web_remote,
     start_api_server, start_web_server, stop_api_server, stop_web_server,
 };
+pub(crate) use self::web_server::{
+    begin_loopback_web_server_start, begin_web_server_start, is_tcp_listening,
+    resolve_web_server_owned_status, running_web_page_url, WebServerBindRule,
+    WebServerOwnershipState, WEB_SERVER_NOT_LOCAL,
+};
 
 mod preferences;
-use preferences::apply_and_broadcast_log_level;
 pub use preferences::{
     __cmd__get_instance_label, __cmd__move_coding_agent, __cmd__reorder_coding_agent,
     __cmd__set_log_level, __cmd__set_main_resource_monitor_attached, __cmd__set_rail_collapse,
@@ -125,6 +138,7 @@ pub use preferences::{
 pub(crate) use preferences::{
     move_coding_agent_event_payload, move_coding_agent_inner_with_saver,
     persist_narrow_settings_update, reorder_coding_agent_inner_with_saver, set_rail_collapse_inner,
+    set_theme_light_inner,
 };
 
 mod agent_update;
@@ -144,10 +158,9 @@ mod agent_file_source;
 #[cfg(test)]
 use self::web_server::{
     api_server_probe_addr, build_web_server_owned_status, classify_virtual_interface,
-    ensure_web_remote_open_allowed, is_tcp_listening, is_tcp_socket_listening,
-    map_web_server_interfaces, mint_api_client_with_path, resolve_web_server_owned_status,
-    select_current_bind_failure, stop_web_server_handle, web_remote_url, web_server_probe_addr,
-    WebServerOwnershipState, MINT_API_CLIENT_DEFAULT_TTL_HOURS, MINT_API_CLIENT_MAX_TTL_DAYS,
+    ensure_web_remote_open_allowed, is_tcp_socket_listening, map_web_server_interfaces,
+    mint_api_client_with_path, select_current_bind_failure, stop_web_server_handle, web_remote_url,
+    web_server_probe_addr, MINT_API_CLIENT_DEFAULT_TTL_HOURS, MINT_API_CLIENT_MAX_TTL_DAYS,
     MINT_API_CLIENT_NOTE,
 };
 #[cfg(test)]
@@ -249,7 +262,7 @@ pub struct AgentHelpOverlayPayload {
 pub(crate) fn agent_help_overlay_payload(
     target: Option<SettingsFileTarget>,
 ) -> AgentHelpOverlayPayload {
-    let Some(target) = target.or_else(crate::config::settings::instance_settings_target) else {
+    let Some(target) = target.or_else(instance_settings_target) else {
         return AgentHelpOverlayPayload {
             local: None,
             remote: None,
@@ -272,27 +285,6 @@ pub(crate) fn agent_help_overlay_payload(
 #[tauri::command]
 pub fn get_agent_help() -> AgentHelpOverlayPayload {
     agent_help_overlay_payload(None)
-}
-
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CodingAgentProfileResolutionResult {
-    pub requested_profile: String,
-    pub effective_profile: String,
-    pub fallback_chain: Vec<String>,
-    pub fallback_applied: bool,
-    pub requested_profile_input: Option<String>,
-    pub instance_profile_override: Option<String>,
-    pub origin_default_profile: Option<String>,
-    pub agent_default_profile: Option<String>,
-    pub warnings: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SettingsDraftUpdateEvents {
-    pub room_idle_confirmation_changed: bool,
-    pub profiles_changed: bool,
-    pub env_agent_ids: Vec<String>,
 }
 
 /// Fetch the Home screen Markdown source from the public docs URL.

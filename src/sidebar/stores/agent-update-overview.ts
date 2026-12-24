@@ -86,7 +86,8 @@ function refresh(): Promise<void> {
           const rows = await AgentUpdateAPI.getOverview();
           if (mySession === session) applyResponse(rows);
         } catch (err) {
-          if (mySession === session) setState("error", err instanceof Error ? err.message : String(err));
+          if (mySession === session)
+            setState("error", err instanceof Error ? err.message : String(err));
         } finally {
           if (mySession === session) setState("loading", false);
         }

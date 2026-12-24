@@ -16,7 +16,7 @@ impl RestoreContext {
         persisted: &[sessions_persistence::PersistedSession],
         progress: &mut RestoreProgress,
     ) -> bool {
-        let root_agent_path = match crate::config::root_agent::ensure_root_agent_dir() {
+        let root_agent_path = match crate::config::root_agent::startup::ensure_root_agent_dir() {
             Ok(path) => Some(path),
             Err(e) => {
                 log::error!("[root-agent] Failed to provision root agent during restore: {e}");

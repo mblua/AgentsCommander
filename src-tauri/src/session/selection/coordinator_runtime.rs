@@ -16,25 +16,26 @@ use crate::pty::manager::PtyManager;
 use crate::session::session::SessionInfo;
 
 use super::admission::{
-    BlockingSeedAwaitGuard, BlockingSeedTaskError, BlockingSeedWorkerResult,
-    CriticalAdmissionGuard, CriticalAdmissionKey, CriticalAdmissionKind, WorkerCompletionGuard,
+    BlockingSeedAwaitGuard, BlockingSeedTaskError, BlockingSeedWorkerResult, CriticalAdmissionKey,
+    CriticalAdmissionKind, WorkerCompletionGuard,
 };
 use super::envelope::CoordinatorEnvelope;
+use super::envelope::{
+    ConditionalResponseClose, CoordinatorInner, CoordinatorJob, CriticalAdmissionGuard,
+    SelectionCoordinator,
+};
 use super::payload::SelectionCoordinatorError;
 use super::replacement::{
     LifecycleEffectGuard, LifecycleEffectSlot, OwnedEffectState, OwnedLifecycleEntry,
     OwnedReplacementDescriptor, ReplacementOwner, ReplacementStage,
 };
+use super::replacement::{LifecycleLease, RestartJobRequest, RootJobRequest};
 use super::response_close::{
     response_registration_route, response_registration_row, ResponseCloseRegistration,
 };
 use super::transaction::SelectionTransaction;
+use super::transaction::{LifecycleAdmission, LifecycleExecutor, SelectionContext, SelectionHost};
 use super::turn::IN_SELECTION_WORKER;
-use super::{
-    ConditionalResponseClose, CoordinatorInner, CoordinatorJob, LifecycleAdmission,
-    LifecycleExecutor, LifecycleLease, RestartJobRequest, RootJobRequest, SelectionContext,
-    SelectionCoordinator, SelectionHost,
-};
 
 impl SelectionCoordinator {
     pub(crate) fn start_with_host<C: SelectionContext>(
@@ -351,7 +352,7 @@ impl SelectionCoordinator {
             authority: Some(authority),
         };
         if let Ok(mut state) = owner.state.lock() {
-            state.stage = ReplacementStage::Queued;
+            owner.transition(&mut state, ReplacementStage::Queued);
         }
         let job = match &owner.descriptor {
             OwnedReplacementDescriptor::EntryRestart(request) => CoordinatorJob::RestartLifecycle {
@@ -483,7 +484,7 @@ impl SelectionCoordinator {
 
     fn retain_ambiguous_entry(owner: &Arc<ReplacementOwner>) {
         if let Ok(mut state) = owner.state.lock() {
-            state.stage = ReplacementStage::Ambiguous;
+            owner.transition(&mut state, ReplacementStage::Ambiguous);
             state
                 .retained_reason
                 .get_or_insert_with(|| "lifecycle internal result lost".into());

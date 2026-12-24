@@ -38,7 +38,9 @@ export function setLogLevel(level: LogLevel): void {
 
 function timestamp(): string {
   const d = new Date();
-  return d.toLocaleTimeString("en-GB", { hour12: false }) + "." + String(d.getMilliseconds()).padStart(3, "0");
+  return d.toLocaleTimeString("en-GB", { hour12: false }) +
+    "." +
+    String(d.getMilliseconds()).padStart(3, "0");
 }
 
 function serialize(args: unknown[]): string {

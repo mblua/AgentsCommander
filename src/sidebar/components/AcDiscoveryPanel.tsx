@@ -211,7 +211,12 @@ const AcDiscoveryPanel: Component = () => {
 
     // Listen for replica branch updates from the backend poller
     unlistenBranch = await onDiscoveryBranchUpdated((data) => {
-      console.debug("[DiscoveryBranchWatcher] event received:", data.replicaPath, "->", data.branch);
+      console.debug(
+        "[DiscoveryBranchWatcher] event received:",
+        data.replicaPath,
+        "->",
+        data.branch
+      );
       setWorkgroups((wgs) => wgs.map((wg) => applyBranchUpdate(wg, data.replicaPath, data.branch)));
     });
   });
@@ -304,7 +309,9 @@ const AcDiscoveryPanel: Component = () => {
                         return (
                           <div
                             class="replica-item"
-                            data-ac-testid={`acDiscovery.replica.${automationIdPart(wg.name)}.${automationIdPart(replica.name)}`}
+                            data-ac-testid={`acDiscovery.replica.${automationIdPart(wg.name)}.${
+                              automationIdPart(replica.name)
+                            }`}
                             data-ac-role="button"
                             onClick={() => handleReplicaClick(replica, wg)}
                             onKeyDown={onRowKey(() => handleReplicaClick(replica, wg))}
@@ -441,7 +448,10 @@ const AcDiscoveryPanel: Component = () => {
                   &times;
                 </button>
               </div>
-              <Show when={!ctxFilesLoading()} fallback={<div class="ctx-files-loading">Loading...</div>}>
+              <Show
+                when={!ctxFilesLoading()}
+                fallback={<div class="ctx-files-loading">Loading...</div>}
+              >
                 <div class="ctx-files-list">
                   <Show when={ctxFiles().length === 0}>
                     <div class="ctx-files-empty">No context files configured</div>

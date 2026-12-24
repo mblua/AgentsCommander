@@ -773,7 +773,6 @@ export interface ApiClientMintResponse {
   note: string;
 }
 
-
 export interface AppSettings {
   defaultShell: string;
   defaultShellArgs: string[];
@@ -789,6 +788,7 @@ export interface AppSettings {
   raiseTerminalOnClick: boolean;
   soundsEnabled: boolean;
   teamIdleBeepEnabled: boolean;
+  projectSkillSeeding?: { questionBoard: boolean; selfHandoff: boolean };
   roomIdleConfirmationSeconds?: number;
   /** Record context history (desktop); omitted resolves to false. */
   contextHistoryEnabled?: boolean;
@@ -841,10 +841,9 @@ export interface AppSettings {
   webBrowserEnabled: boolean;
   gitSweepConcurrency: number;
   gitSweepMinIntervalSecs: number;
-  // Remote-activity dials the Rust sweeper reads. OPTIONAL on purpose, like
-  // `railCollapsedProjects?`: Rust always serializes all six, so loaded settings carry
-  // them, and the seven tests building a COMPLETE AppSettings literal need no six new
-  // lines for dials no UI reads. Round-tripping is unaffected either way.
+  menuGuardEnabled?: boolean;
+  remoteAgentHelpEnabled?: boolean;
+  // Remote activity switches are editable in Feature flags. Intervals remain file-only.
   ciActivityEnabled?: boolean;
   ciActivityNotifyOrchestrator?: boolean;
   branchStalenessEnabled?: boolean;
@@ -1139,10 +1138,9 @@ export interface AgentUpdatePrompt {
 }
 
 /** A command in the startup update pass (start order); also the payload of `agent_update_prompt_closed`. */
-export interface AgentUpdateCommandRef {
-  command: string;
-  label: string;
-}
+export interface AgentUpdateCommandRef { command: string; label: string; }
+
+export interface PacmanSkip extends AgentUpdateCommandRef { saved: boolean; }
 
 export type InstallStatus = "checking" | "missing" | "installed" | "probeFailed" | "unprobed";
 
@@ -1181,6 +1179,7 @@ export interface AgentUpdateNode {
 }
 
 export interface AgentUpdateStatus {
+  pacmanSkips?: PacmanSkip[];
   inProgress: boolean;
   /** The currently displayed prompt (sequential phase: at most one);
    * restored from the snapshot by a late-mounting sidebar. */

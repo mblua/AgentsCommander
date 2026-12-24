@@ -18,16 +18,17 @@ import {
 } from "./room-session-source";
 
 const fail = (message: string) => toastStore.error(message);
+const warn = (message: string) => toastStore.warning(message);
 const detail = (e: unknown) => launchErrorMessage(e);
 
 const failUnavailable = (name: string) =>
-  fail(
+  warn(
     `${name} is no longer available. ` +
       "This action did not change Unleash or create a session."
   );
 
 const failBusy = (name: string) =>
-  fail(
+  warn(
     `Another Unleash or Leash action is in progress for ${name}. ` +
       "This action did not change Unleash or create a session. " +
       "Try again when it finishes."
@@ -52,7 +53,7 @@ async function leashWithoutSession(path: string, name: string): Promise<void> {
       return;
     }
     if (hasSessionInFolder(path, sessions)) {
-      fail(
+      warn(
         `A session was found in ${name}'s folder. This action did not change Unleash. ` +
           "If the row's menu offers Restart Session and Leash, choose Leash there; " +
           "it also restarts the session. Otherwise, close that session and try again."
@@ -114,14 +115,14 @@ async function storeAndCreate(
   }
   const now = resolveInit(attempt);
   if (!now) {
-    fail(
+    warn(
       `${name} is no longer available. ` +
         "Unleash was turned on earlier, but this action did not create a session."
     );
     return null;
   }
   if (found) {
-    fail(
+    warn(
       `Unleash was turned on for ${name}, but a session was then found. ` +
         "This action did not create another one. If the row still shows the " +
         "Unleash halo, use Restart Session to apply Unleash."
@@ -168,7 +169,7 @@ async function startUnleashed(
   const available = resolveInit(attempt) !== null;
   unleashedReplicasStore.closeInit();
   if (found) {
-    fail(
+    warn(
       `A session was found for ${name}. ` +
         "This action did not change Unleash or create a session. " +
         "Use that session's menu instead."

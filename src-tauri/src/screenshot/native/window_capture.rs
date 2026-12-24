@@ -1,16 +1,12 @@
 //! Window capture (Windows-only).
 
-// The window-capture region is Windows-only. Its consumers are gated
-// separately (`cli/mod.rs:28-31`, `api/handlers/mod.rs:60-61`); ungated on
-// Linux, `pub(crate) capture_window_png` and `parse_window_id` are dead code and
-// `cargo clippy --all-targets -- -D warnings` fails. Do NOT widen these to
-// `#[cfg(any(target_os = "windows", test))]`:
-// `crate::api::WINDOW_SCREENSHOT_MAX_PNG_BYTES` (`api/mod.rs:60-61`) is
-// `#[cfg(target_os = "windows")]` with no `test` arm, unlike its siblings at
-// 51-63, so the widened form breaks the Linux test compile. The compiler is the
-// completeness check: a non-gated `impl` for a gated type is a hard error. The
-// imports stay used off Windows (`std::io::Write as _` at the save path, the
-// `image::` items in the preview encoder), so no import becomes unused.
+// Capture and its size limits remain Windows-only, including in tests.
+// Other platforms only need the lease for limiter tests.
+use crate::screenshot::window_budget::{
+    WindowScreenshotLease, WINDOW_SCREENSHOT_ADVISORY_SOURCE_PIXELS,
+    WINDOW_SCREENSHOT_MAX_PNG_BYTES,
+};
+
 #[cfg(target_os = "windows")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WindowScreenshotCaptureError {
@@ -128,7 +124,7 @@ pub(super) fn encode_png_bounded(
 ) -> Result<Vec<u8>, WindowScreenshotCaptureError> {
     let width = image.width();
     let height = image.height();
-    let mut writer = BoundedPngWriter::new(crate::api::WINDOW_SCREENSHOT_MAX_PNG_BYTES);
+    let mut writer = BoundedPngWriter::new(WINDOW_SCREENSHOT_MAX_PNG_BYTES);
     let encode_result = {
         let encoder = image::codecs::png::PngEncoder::new(&mut writer);
         image::ImageEncoder::write_image(
@@ -182,7 +178,7 @@ pub(super) fn capture_window_worker<T: TargetWindowCaptureOps>(
     let reported_pixels = u64::from(width)
         .checked_mul(u64::from(height))
         .ok_or(WindowScreenshotCaptureError::TooLarge)?;
-    if reported_pixels > crate::api::WINDOW_SCREENSHOT_ADVISORY_SOURCE_PIXELS {
+    if reported_pixels > WINDOW_SCREENSHOT_ADVISORY_SOURCE_PIXELS {
         return Err(WindowScreenshotCaptureError::TooLarge);
     }
 
@@ -201,7 +197,7 @@ pub(super) fn capture_window_worker<T: TargetWindowCaptureOps>(
     let captured_pixels = u64::from(captured_width)
         .checked_mul(u64::from(captured_height))
         .ok_or(WindowScreenshotCaptureError::TooLarge)?;
-    if captured_pixels > crate::api::WINDOW_SCREENSHOT_ADVISORY_SOURCE_PIXELS {
+    if captured_pixels > WINDOW_SCREENSHOT_ADVISORY_SOURCE_PIXELS {
         return Err(WindowScreenshotCaptureError::TooLarge);
     }
     ops.encode_png_bounded(&image)
@@ -218,7 +214,7 @@ pub(super) fn capture_window_worker<T: TargetWindowCaptureOps>(
 #[cfg(target_os = "windows")]
 pub(crate) async fn capture_window_png(
     window_id: String,
-    lease: crate::api::WindowScreenshotLease,
+    lease: WindowScreenshotLease,
 ) -> Result<Vec<u8>, WindowScreenshotCaptureError> {
     tokio::task::spawn_blocking(move || {
         let _lease = lease;

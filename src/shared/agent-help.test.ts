@@ -201,7 +201,9 @@ describe("resolveAgentHelpEntry", () => {
   });
 
   it("embedded applies when the overlay is empty", () => {
-    expect(resolveAgentHelpEntry(EMPTY_AGENT_HELP_OVERLAY, "other", "codex")).toEqual(byCommand.codex);
+    expect(resolveAgentHelpEntry(EMPTY_AGENT_HELP_OVERLAY, "other", "codex")).toEqual(
+      byCommand.codex
+    );
   });
 
   it("an absent key falls through to the next layer", () => {
@@ -243,7 +245,8 @@ describe("a null or undefined overlay", () => {
 
   it("treats null or undefined layers as absent", () => {
     for (const missing of [null, undefined]) {
-      const absent = { local: missing, remote: missing, localError: null } as unknown as AgentHelpOverlay;
+      const absent = { local: missing, remote: missing, localError: null } as unknown as
+        AgentHelpOverlay;
       expect(resolveAgentHelpEntry(absent, "x", "codex")).toEqual(byCommand.codex);
       expect(resolveAgentHelpGeneral(absent)).toEqual(EMBEDDED_AGENT_HELP.general);
     }
@@ -252,7 +255,9 @@ describe("a null or undefined overlay", () => {
 
 describe("paramsExampleFor and docsUrlFor", () => {
   it("paramsExampleFor falls back to the generic example", () => {
-    expect(paramsExampleFor(EMPTY_AGENT_HELP_OVERLAY, "x", "unknown-agent")).toBe(GENERIC_PARAMS_EXAMPLE);
+    expect(paramsExampleFor(EMPTY_AGENT_HELP_OVERLAY, "x", "unknown-agent")).toBe(
+      GENERIC_PARAMS_EXAMPLE
+    );
     expect(paramsExampleFor(EMPTY_AGENT_HELP_OVERLAY, "x", "")).toBe("--help");
     expect(paramsExampleFor(EMPTY_AGENT_HELP_OVERLAY, "x", "codex")).toBe(
       "--sandbox workspace-write --model gpt-5-codex"

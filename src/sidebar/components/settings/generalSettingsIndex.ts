@@ -3,7 +3,10 @@
 // `data-ac-setting` attribute on the control's wrapper in SettingsModal.tsx or a settings
 // component it mounts; the general-nav test fails if the two drift apart.
 
-export type GeneralCategoryId = "appearance" | "terminal" | "agents" | "network" | "system";
+import { FEATURE_FLAG_GROUPS } from "./featureFlags";
+
+export type GeneralCategoryId =
+  "appearance" | "terminal" | "agents" | "network" | "system" | "featureFlags";
 
 export const GENERAL_CATEGORIES: { id: GeneralCategoryId; label: string }[] = [
   { id: "appearance", label: "Appearance" },
@@ -11,6 +14,7 @@ export const GENERAL_CATEGORIES: { id: GeneralCategoryId; label: string }[] = [
   { id: "agents", label: "Agents" },
   { id: "network", label: "Network & remote access" },
   { id: "system", label: "System" },
+  { id: "featureFlags", label: "Feature flags" },
 ];
 
 export interface GeneralSettingEntry {
@@ -21,64 +25,192 @@ export interface GeneralSettingEntry {
   keywords?: string;
 }
 
+interface SettingSection {
+  category: GeneralCategoryId;
+  section: string;
+  /** key, label, search keywords */
+  settings: [key: string, label: string, keywords: string][];
+}
+
+const SETTING_SECTIONS: SettingSection[] = [
+  {
+    category: "appearance", section: "Window",
+    settings: [
+      ["language", "Language (Preview)", "english spanish translation idioma español espanol"],
+      ["sidebarStyle", "App Theme", "color colour dark light style skin"],
+      ["selectedRowRailWidth", "Selected Row Bar Width", "rail pixels px selection"],
+      ["selectedRowRailColor", "Selected Row Bar Color", "rail colour hex selection"],
+      ["sidebarAlwaysOnTop", "Sidebar always on top", "pin float above"],
+      ["raiseTerminalOnClick", "Raise terminal when clicking sidebar", "focus bring front"],
+      ["roomNumberMask", "Room number mask", "format digits padding"],
+    ],
+  },
+  {
+    category: "appearance", section: "Hotkeys",
+    settings: [
+      ["screenshotCaptureHotkey", "Screenshot hotkey", "shortcut keyboard capture"],
+      ["screenshotHyprlandBind", "Add screenshot shortcut to Hyprland",
+        "wayland omarchy hyprland bind shortcut"],
+      ["screenshotCopyPath", "Paste image path instead of image",
+        "screenshot clipboard path image paste"],
+      ["sidebarCompactHotkey", "Compact sidebar hotkey", "shortcut keyboard collapse"],
+    ],
+  },
+  {
+    category: "appearance", section: "Notifications",
+    settings: [
+      ["soundsEnabled", "Enable app sounds (master switch)", "audio mute volume"],
+      ["teamIdleBeepEnabled", "Beep when a team finishes working (all agents idle)",
+        "sound audio alert done"],
+    ],
+  },
+  {
+    category: "terminal", section: "Shell",
+    settings: [
+      ["defaultShell", "Default Shell (Complete path)", "bash zsh powershell cmd executable"],
+      ["defaultShellArgs", "Shell Arguments", "args flags parameters"],
+    ],
+  },
+  {
+    category: "terminal", section: "Typing hold",
+    settings: [
+      ["typingHoldSeconds", "Hold message delivery after typing (seconds)", "delay wait keyboard"],
+    ],
+  },
+  {
+    category: "terminal", section: "Response close",
+    settings: [
+      ["responseCloseEnabled", "Close terminal after response",
+        "coordinator request acknowledgement progress inactivity"],
+      ["responseCloseIdleSeconds", "Idle seconds after response", "coordinator delay inactivity"],
+    ],
+  },
+  {
+    category: "terminal", section: "Terminal snapshots",
+    settings: [
+      ["terminalSnapshotsEnabled", "Allow authorized terminal snapshots",
+        "capture screen json png"],
+    ],
+  },
+  {
+    category: "agents", section: "Room activity",
+    settings: [
+      ["roomIdleConfirmationSeconds", "Idle confirmation delay (seconds)",
+        "room indicators Non-stop completion alerts inactivity"],
+    ],
+  },
+  {
+    category: "agents", section: "On app restart",
+    settings: [
+      [
+        "restoreCoordinatorWakeState",
+        "On start, wake orchestrators that were awake when the app closed",
+        "resume restore startup",
+      ],
+      [
+        "restartResumeWakeWorkingAgents",
+        "On start, wake agent replicas that were working when the app closed",
+        "resume restore startup",
+      ],
+      ["restartResumeOrchestratorPrompt", "Type into orchestrators that were working",
+        "resume prompt text startup"],
+      ["restartResumeAgentPrompt", "Type into agent replicas that were working",
+        "resume prompt text startup"],
+    ],
+  },
+  {
+    category: "agents", section: "Orchestrator idle",
+    settings: [
+      ["coordinatorIdleBadgeYellowMinutes", "Badge turns yellow after (minutes)", "timer warning"],
+      ["coordinatorIdleBadgeRedMinutes", "Badge turns red after (minutes)", "timer alert"],
+      [
+        "coordinatorAutoCloseEnabled",
+        "Auto-close idle teams (terminate sessions to free resources)",
+        "shutdown stop",
+      ],
+      ["coordinatorAutoCloseMinutes", "Auto-close after (minutes of total silence)",
+        "timeout shutdown"],
+      [
+        "coordinatorAutoCloseSkipTelegramAssigned",
+        "Skip Telegram-assigned sessions during auto-close",
+        "exclude bot",
+      ],
+      [
+        "coordinatorCascadeCloseEnabled",
+        "Always close team members when manually closing Orchestrator",
+        "cascade shutdown",
+      ],
+      [
+        "autoSelfClearEnabled",
+        "Auto-clear and hand off context after 3 closed topics (on for orchestrators and Root; other agents opt in per agent)",
+        "self clear handoff",
+      ],
+    ],
+  },
+  {
+    category: "agents", section: "AgentsCommander skills",
+    settings: [
+      ["projectSkillSeedingQuestionBoard", "Seed the question-board skill into projects",
+        "project skills default seed"],
+      ["projectSkillSeedingSelfHandoff", "Seed the self-handoff skill into projects",
+        "project skills default seed"],
+    ],
+  },
+  {
+    category: "agents", section: "Container Coding Agents",
+    settings: [
+      ["containerCredentialsFromHost", "Reuse host login for container coding agents",
+        "credentials docker sign in token"],
+    ],
+  },
+  {
+    category: "network", section: "Control Plane API",
+    settings: [
+      ["apiServerEnabled", "Enable API server", "http rest"],
+      ["apiServerBind", "IP/address", "bind host loopback interface"],
+      ["apiServerPort", "Port", "tcp"],
+      ["apiClientMintRoot", "Replica root", "api client credential mint"],
+      ["apiClientMintScopes", "Scopes",
+        "api client credential permissions send list-peers-lean session-transport"],
+      ["apiClientMintLabel", "Label", "api client credential audit name"],
+      ["apiClientMintExpiry", "Expiry", "api client credential expires days hours"],
+    ],
+  },
+  {
+    category: "network", section: "Web Remote Access",
+    settings: [
+      ["webServerEnabled", "Enable web server", "browser phone mobile"],
+    ],
+  },
+  {
+    category: "system", section: "Updates",
+    settings: [
+      ["npmUpdateNotificationsEnabled", "Notify me when a new version is available",
+        "upgrade release"],
+      ["remoteBlockingMenusEnabled", "Download blocking-menu pattern updates from GitHub",
+        "patterns sync"],
+    ],
+  },
+  {
+    category: "system", section: "Logging",
+    settings: [
+      ["logLevel", "Log level", "debug trace verbose verbosity"],
+      ["activityLogEnabled", "Record activity log (activity.jsonl)", "diagnostic timeline"],
+      ["ipcBlackBoxEnabled", "Record IPC black box (renderer freeze diagnostics)",
+        "freeze hang diagnostic renderer ipc"],
+    ],
+  },
+];
+
 export const GENERAL_SETTINGS_INDEX: GeneralSettingEntry[] = [
-  // Appearance
-  {
-    key: "language", category: "appearance", section: "Window", label: "Language (Preview)",
-    keywords: "english spanish translation idioma español espanol",
-  },
-  { key: "sidebarStyle", category: "appearance", section: "Window", label: "App Theme", keywords: "color colour dark light style skin" },
-  { key: "selectedRowRailWidth", category: "appearance", section: "Window", label: "Selected Row Bar Width", keywords: "rail pixels px selection" },
-  { key: "selectedRowRailColor", category: "appearance", section: "Window", label: "Selected Row Bar Color", keywords: "rail colour hex selection" },
-  { key: "sidebarAlwaysOnTop", category: "appearance", section: "Window", label: "Sidebar always on top", keywords: "pin float above" },
-  { key: "raiseTerminalOnClick", category: "appearance", section: "Window", label: "Raise terminal when clicking sidebar", keywords: "focus bring front" },
-  { key: "roomNumberMask", category: "appearance", section: "Window", label: "Room number mask", keywords: "format digits padding" },
-  { key: "screenshotCaptureHotkey", category: "appearance", section: "Hotkeys", label: "Screenshot hotkey", keywords: "shortcut keyboard capture" },
-  { key: "screenshotHyprlandBind", category: "appearance", section: "Hotkeys", label: "Add screenshot shortcut to Hyprland", keywords: "wayland omarchy hyprland bind shortcut" },
-  { key: "screenshotCopyPath", category: "appearance", section: "Hotkeys", label: "Paste image path instead of image", keywords: "screenshot clipboard path image paste" },
-  { key: "sidebarCompactHotkey", category: "appearance", section: "Hotkeys", label: "Compact sidebar hotkey", keywords: "shortcut keyboard collapse" },
-  { key: "soundsEnabled", category: "appearance", section: "Notifications", label: "Enable app sounds (master switch)", keywords: "audio mute volume" },
-  { key: "teamIdleBeepEnabled", category: "appearance", section: "Notifications", label: "Beep when a team finishes working (all agents idle)", keywords: "sound audio alert done" },
-  // Terminal
-  { key: "defaultShell", category: "terminal", section: "Shell", label: "Default Shell (Complete path)", keywords: "bash zsh powershell cmd executable" },
-  { key: "defaultShellArgs", category: "terminal", section: "Shell", label: "Shell Arguments", keywords: "args flags parameters" },
-  { key: "typingHoldSeconds", category: "terminal", section: "Typing hold", label: "Hold message delivery after typing (seconds)", keywords: "delay wait keyboard" },
-  { key: "responseCloseEnabled", category: "terminal", section: "Response close", label: "Close terminal after response", keywords: "coordinator request acknowledgement progress inactivity" },
-  { key: "responseCloseIdleSeconds", category: "terminal", section: "Response close", label: "Idle seconds after response", keywords: "coordinator delay inactivity" },
-  { key: "terminalSnapshotsEnabled", category: "terminal", section: "Terminal snapshots", label: "Allow authorized terminal snapshots", keywords: "capture screen json png" },
-  // Agents
-  { key: "roomIdleConfirmationSeconds", category: "agents", section: "Room activity", label: "Idle confirmation delay (seconds)", keywords: "room indicators Non-stop completion alerts inactivity" },
-  { key: "restoreCoordinatorWakeState", category: "agents", section: "On app restart", label: "On start, wake orchestrators that were awake when the app closed", keywords: "resume restore startup" },
-  { key: "restartResumeWakeWorkingAgents", category: "agents", section: "On app restart", label: "On start, wake agent replicas that were working when the app closed", keywords: "resume restore startup" },
-  { key: "restartResumeOrchestratorPrompt", category: "agents", section: "On app restart", label: "Type into orchestrators that were working", keywords: "resume prompt text startup" },
-  { key: "restartResumeAgentPrompt", category: "agents", section: "On app restart", label: "Type into agent replicas that were working", keywords: "resume prompt text startup" },
-  { key: "coordinatorIdleBadgeYellowMinutes", category: "agents", section: "Orchestrator idle", label: "Badge turns yellow after (minutes)", keywords: "timer warning" },
-  { key: "coordinatorIdleBadgeRedMinutes", category: "agents", section: "Orchestrator idle", label: "Badge turns red after (minutes)", keywords: "timer alert" },
-  { key: "coordinatorAutoCloseEnabled", category: "agents", section: "Orchestrator idle", label: "Auto-close idle teams (terminate sessions to free resources)", keywords: "shutdown stop" },
-  { key: "coordinatorAutoCloseMinutes", category: "agents", section: "Orchestrator idle", label: "Auto-close after (minutes of total silence)", keywords: "timeout shutdown" },
-  { key: "coordinatorAutoCloseSkipTelegramAssigned", category: "agents", section: "Orchestrator idle", label: "Skip Telegram-assigned sessions during auto-close", keywords: "exclude bot" },
-  { key: "coordinatorCascadeCloseEnabled", category: "agents", section: "Orchestrator idle", label: "Always close team members when manually closing Orchestrator", keywords: "cascade shutdown" },
-  { key: "autoSelfClearEnabled", category: "agents", section: "Orchestrator idle", label: "Auto-clear and hand off context after 3 closed topics (on for orchestrators and Root; other agents opt in per agent)", keywords: "self clear handoff" },
-  { key: "containerCredentialsFromHost", category: "agents", section: "Container Coding Agents", label: "Reuse host login for container coding agents", keywords: "credentials docker sign in token" },
-  // Network & remote access
-  { key: "apiServerEnabled", category: "network", section: "Control Plane API", label: "Enable API server", keywords: "http rest" },
-  { key: "apiServerBind", category: "network", section: "Control Plane API", label: "IP/address", keywords: "bind host loopback interface" },
-  { key: "apiServerPort", category: "network", section: "Control Plane API", label: "Port", keywords: "tcp" },
-  { key: "apiClientMintRoot", category: "network", section: "Control Plane API", label: "Replica root", keywords: "api client credential mint" },
-  { key: "apiClientMintScopes", category: "network", section: "Control Plane API", label: "Scopes", keywords: "api client credential permissions send list-peers-lean session-transport" },
-  { key: "apiClientMintLabel", category: "network", section: "Control Plane API", label: "Label", keywords: "api client credential audit name" },
-  { key: "apiClientMintExpiry", category: "network", section: "Control Plane API", label: "Expiry", keywords: "api client credential expires days hours" },
-  { key: "webServerEnabled", category: "network", section: "Web Remote Access", label: "Enable web server", keywords: "browser phone mobile" },
-  // System
-  { key: "npmUpdateNotificationsEnabled", category: "system", section: "Updates", label: "Notify me when a new version is available", keywords: "upgrade release" },
-  { key: "remoteBlockingMenusEnabled", category: "system", section: "Updates", label: "Download blocking-menu pattern updates from GitHub", keywords: "patterns sync" },
-  { key: "logLevel", category: "system", section: "Logging", label: "Log level", keywords: "debug trace verbose verbosity" },
-  { key: "activityLogEnabled", category: "system", section: "Logging", label: "Record activity log (activity.jsonl)", keywords: "diagnostic timeline" },
-  {
-    key: "ipcBlackBoxEnabled", category: "system", section: "Logging",
-    label: "Record IPC black box (renderer freeze diagnostics)",
-    keywords: "freeze hang diagnostic renderer ipc",
-  },
+  ...SETTING_SECTIONS.flatMap(({ category, section, settings }) =>
+    settings.map(([key, label, keywords]) => ({ key, category, section, label, keywords })),
+  ),
+  ...FEATURE_FLAG_GROUPS.flatMap(({ title, flags }) =>
+    flags.map(({ key, label }): GeneralSettingEntry => ({
+      key, category: "featureFlags", section: title, label, keywords: key,
+    })),
+  ),
 ];
 
 const CATEGORY_LABEL: Record<GeneralCategoryId, string> = Object.fromEntries(
@@ -95,7 +227,9 @@ export function searchGeneralSettings(query: string): GeneralSettingEntry[] {
   if (q === "") return [];
   const tokens = q.split(/\s+/);
   return GENERAL_SETTINGS_INDEX.filter((entry) => {
-    const haystack = `${CATEGORY_LABEL[entry.category]} ${entry.section} ${entry.label} ${entry.keywords ?? ""}`.toLowerCase();
+    const haystack = `${CATEGORY_LABEL[entry.category]} ${entry.section} ${entry.label} ${
+      entry.keywords ?? ""
+    }`.toLowerCase();
     return tokens.every((t) => haystack.includes(t));
   });
 }

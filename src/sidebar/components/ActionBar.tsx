@@ -1,12 +1,15 @@
-import { Component, createSignal, createEffect, onCleanup, Show, onMount } from "solid-js";
+import {
+  Component, createSignal, createEffect, createUniqueId, onCleanup, Show, onMount,
+} from "solid-js";
 import { open } from "@tauri-apps/plugin-dialog";
 import { projectStore } from "../stores/project";
 import { sessionsStore } from "../stores/sessions";
 import type { UnlistenFn } from "../../shared/transport";
-import { ProjectAPI, SettingsAPI, SpecBoardAPI, emitThemeChanged, onOpenSettings } from "../../shared/ipc";
+import { ProjectAPI, SettingsAPI, SpecBoardAPI, onOpenSettings } from "../../shared/ipc";
 import { settingsStore } from "../../shared/stores/settings";
 import { resourceMonitorStore } from "../../shared/stores/resourceMonitor";
 import { setSoundsEnabled } from "../../shared/sound";
+import type { ToastKind } from "../../shared/stores/toasts";
 import { isBrowser } from "../../shared/platform";
 import {
   audioSinkStatus,
@@ -17,7 +20,11 @@ import {
 import { sidebarCompact } from "../../shared/sidebar-compact";
 import { homeStore } from "../../main/stores/home";
 import { centralViewStore } from "../../main/stores/centralView";
+import ThemeButton from "./ThemeButton";
 import SettingsModal from "./SettingsModal";
+import "../styles/context-history.css";
+
+const VIEWS_LABEL = "Context history and Resource Monitor";
 
 const SELECTED_WORKGROUP_VISIBILITY_LABEL = "Always keep selected room visible";
 
@@ -73,19 +80,14 @@ export function activeClass(flag: boolean): string {
 const ActionBar: Component = () => {
   const [showDropdown, setShowDropdown] = createSignal(false);
   const [showSettings, setShowSettings] = createSignal(false);
-  const [pendingSection, setPendingSection] = createSignal<string | undefined>(undefined, { equals: false });
+  const [pendingSection, setPendingSection] = createSignal<string | undefined>(
+    undefined,
+    { equals: false }
+  );
   const [confirmPath, setConfirmPath] = createSignal<string | null>(null);
-  const [toastMsg, setToastMsg] = createSignal<string | null>(null);
+  const [toastMsg, setToastMsg] = createSignal<{ message: string; kind: ToastKind } | null>(null);
   const [isPendingDialog, setIsPendingDialog] = createSignal(false);
   const [showBrowserCreateProjectNotice, setShowBrowserCreateProjectNotice] = createSignal(false);
-  const [localThemeLight, setLocalThemeLight] = createSignal(
-    settingsStore.current?.themeLight ?? false,
-  );
-  createEffect(() => {
-    const t = settingsStore.current?.themeLight;
-    if (t !== undefined) setLocalThemeLight(t);
-  });
-  const isLight = (): boolean => localThemeLight();
   let dropdownRef: HTMLDivElement | undefined;
 
   const onClickAway = (e: MouseEvent) => {
@@ -157,12 +159,12 @@ const ActionBar: Component = () => {
     try {
       const { picked, hasWorkspace, loadError } = await projectStore.pickAndCheck();
       if (!picked) return;
-      if (loadError) showToast(loadError);
+      if (loadError) showToast(loadError, "error");
       if (!hasWorkspace) {
         try {
           await projectStore.createAndLoad(picked);
         } catch (e) {
-          showToast(typeof e === "string" ? e : String(e));
+          showToast(typeof e === "string" ? e : String(e), "error");
         }
       }
     } finally {
@@ -170,8 +172,8 @@ const ActionBar: Component = () => {
     }
   };
 
-  const showToast = (msg: string) => {
-    setToastMsg(msg);
+  const showToast = (msg: string, kind: ToastKind) => {
+    setToastMsg({ message: msg, kind });
     setTimeout(() => setToastMsg(null), 3000);
   };
 
@@ -185,9 +187,9 @@ const ActionBar: Component = () => {
       const hasWorkspace = await ProjectAPI.checkPath(picked);
       if (hasWorkspace) {
         const loadError = await projectStore.loadProject(picked);
-        if (loadError) showToast(loadError);
+        if (loadError) showToast(loadError, "error");
       } else {
-        showToast("No AC project found in this folder (.ac/ not found)");
+        showToast("No AC project found in this folder (.ac/ not found)", "warning");
       }
     } finally {
       setIsPendingDialog(false);
@@ -217,28 +219,7 @@ const ActionBar: Component = () => {
     } catch (err) {
       setSoundsEnabled(previousValue);
       const msg = err instanceof Error ? err.message : String(err);
-      showToast(`Failed to ${newValue ? "unmute" : "mute"} sounds: ${msg}`);
-    }
-  };
-
-  const applyThemeClass = (light: boolean) => {
-    document.documentElement.classList.toggle("light-theme", light);
-  };
-  const handleToggleTheme = async () => {
-    const previousValue = isLight();
-    const newValue = !previousValue;
-    setLocalThemeLight(newValue);
-    applyThemeClass(newValue);
-    emitThemeChanged(newValue).catch(console.error);
-    try {
-      await SettingsAPI.setThemeLight(newValue);
-      settingsStore.refresh();
-    } catch (err) {
-      setLocalThemeLight(previousValue);
-      applyThemeClass(previousValue);
-      emitThemeChanged(previousValue).catch(console.error);
-      const msg = err instanceof Error ? err.message : String(err);
-      showToast(`Failed to switch to ${newValue ? "light" : "dark"} theme: ${msg}`);
+      showToast(`Failed to ${newValue ? "unmute" : "mute"} sounds: ${msg}`, "error");
     }
   };
 
@@ -250,11 +231,116 @@ const ActionBar: Component = () => {
     const snapshot = resourceMonitorStore.snapshot;
     if (state === "disabled") return "Resource Monitor disabled";
     if (!snapshot) return "Resource Monitor status unknown";
-    return `Resource Monitor: ${snapshot.activeAgentGroups}/${snapshot.maxConcurrentAgentGroups} agents, ${state}`;
+    return `Resource Monitor: ${snapshot.activeAgentGroups}/${
+      snapshot.maxConcurrentAgentGroups
+    } agents, ${state}`;
   };
 
   const handleToggleResourceMonitor = () => {
     centralViewStore.toggleResourceMonitor();
+  };
+
+  const monitorClass = (active: boolean) =>
+    `toolbar-gear-btn resource-monitor-btn state-${resourceBadgeState()} ${activeClass(active)}`;
+  const pickerEnabled = () => !isBrowser && settingsStore.current?.contextHistoryEnabled === true;
+  const viewActive = () => centralViewStore.isContextHistory || centralViewStore.isResourceMonitor;
+  const [viewsOpen, setViewsOpen] = createSignal(false);
+  const menuId = createUniqueId();
+  const descriptionId = createUniqueId();
+  let wrapper: HTMLDivElement | undefined;
+  let trigger: HTMLButtonElement | undefined;
+  let directMonitor: HTMLButtonElement | undefined;
+  let settings: HTMLButtonElement | undefined;
+  let contextItem: HTMLButtonElement | undefined;
+  let monitorItem: HTMLButtonElement | undefined;
+
+  const closeViews = () => {
+    setViewsOpen(false);
+    trigger?.focus();
+  };
+
+  // A separate WebView receives no document click. Wait for the main window to regain focus.
+  const [pendingReturn, setPendingReturn] = createSignal<HTMLButtonElement>();
+  createEffect(() => {
+    const target = pendingReturn();
+    if (!target) return;
+    const onReturn = () => {
+      setPendingReturn(undefined);
+      if (target !== trigger || !target.isConnected || viewsOpen()) return;
+      if (!sidebarCompact() && pickerEnabled() && document.activeElement === document.body) {
+        target.focus();
+      }
+    };
+    window.addEventListener("focus", onReturn);
+    onCleanup(() => window.removeEventListener("focus", onReturn));
+  });
+
+  createEffect(() => {
+    if (!sidebarCompact() && pickerEnabled()) return;
+    setPendingReturn(undefined);
+    if (!viewsOpen()) return;
+    setViewsOpen(false);
+    queueMicrotask(() => {
+      if (disposed || viewsOpen()) return;
+      const target = sidebarCompact() ? settings : directMonitor;
+      if (target?.isConnected) target.focus();
+    });
+  });
+
+  const onViewKey = (event: KeyboardEvent) => {
+    if (event.target !== contextItem && event.target !== monitorItem) return;
+    switch (event.key) {
+      case "Escape":
+        event.preventDefault();
+        event.stopPropagation();
+        closeViews();
+        return;
+      case "Tab":
+        closeViews();
+        return;
+      case "ArrowDown":
+      case "ArrowUp":
+        event.preventDefault();
+        (event.target === contextItem ? monitorItem : contextItem)?.focus();
+        return;
+      case "Home":
+      case "End":
+        event.preventDefault();
+        (event.key === "Home" ? contextItem : monitorItem)?.focus();
+    }
+  };
+
+  createEffect(() => {
+    if (!viewsOpen()) return;
+    contextItem?.focus();
+    // Disabled buttons can transfer focus on press without ever emitting click.
+    const onOutside = (event: MouseEvent) => {
+      if (!viewsOpen() || wrapper?.contains(event.target as Node)) return;
+      if (event.type === "pointerup") {
+        if (event.button !== 0 || !(event as PointerEvent).isPrimary) return;
+      }
+      closeViews();
+    };
+    const onBlur = () => {
+      setViewsOpen(false);
+      setPendingReturn(trigger);
+    };
+    document.addEventListener("keydown", onViewKey, true);
+    document.addEventListener("pointerup", onOutside, true);
+    document.addEventListener("click", onOutside, true);
+    window.addEventListener("blur", onBlur);
+    onCleanup(() => {
+      document.removeEventListener("keydown", onViewKey, true);
+      document.removeEventListener("pointerup", onOutside, true);
+      document.removeEventListener("click", onOutside, true);
+      window.removeEventListener("blur", onBlur);
+    });
+  });
+
+  const toggleViews = () => {
+    setPendingReturn(undefined);
+    if (viewsOpen()) closeViews();
+    else setViewsOpen(true);
   };
 
   const homeLabel = () => (homeStore.visible ? "Hide Home" : "Show Home");
@@ -264,6 +350,7 @@ const ActionBar: Component = () => {
     <>
       <div
         class="action-bar"
+        classList={{ "action-bar-expanded": !sidebarCompact() }}
         data-ac-testid="actionBar"
         data-ac-role="surface"
       >
@@ -276,12 +363,22 @@ const ActionBar: Component = () => {
             aria-expanded={showDropdown()}
             data-ac-testid="actionBar.newOpen"
             data-ac-role="button"
-            data-ac-state={triState(isPendingDialog(), () => showDropdown(), ["disabled", "open", "closed"])}
+            data-ac-state={triState(
+              isPendingDialog(),
+              () => showDropdown(),
+              ["disabled", "open", "closed"]
+            )}
           >
             New / Open
             <svg aria-hidden="true" class="action-bar-chevron"
               width="10" height="6" viewBox="0 0 10 6" fill="none">
-              <path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              <path
+                d="M1 1l4 4 4-4"
+                stroke="currentColor"
+                stroke-width="1.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
             </svg>
           </button>
           <Show when={showDropdown()}>
@@ -345,7 +442,9 @@ const ActionBar: Component = () => {
           {/* Opt-in via webBrowserEnabled in settings.json; off by default. */}
           <Show when={settingsStore.current?.webBrowserEnabled === true}>
             <button
-              class={`toolbar-gear-btn web-browser-toggle-btn ${activeClass(centralViewStore.isBrowser)}`}
+              class={`toolbar-gear-btn web-browser-toggle-btn ${activeClass(
+                centralViewStore.isBrowser
+              )}`}
               onClick={() => centralViewStore.toggleBrowser()}
               title={browserLabel()}
               aria-label={browserLabel()}
@@ -357,28 +456,18 @@ const ActionBar: Component = () => {
               WWW
             </button>
           </Show>
-            {/* Context history in the central pane; desktop app only. */}
-            {/* Only while recording is on; hiding never closes an open pane. */}
-            <Show when={settingsStore.current?.contextHistoryEnabled === true}>
-              <button
-                class={`toolbar-gear-btn ${activeClass(centralViewStore.isContextHistory)}`}
-                onClick={() => centralViewStore.toggleContextHistory()}
-                title="Context history"
-                aria-label="Context history"
-                aria-pressed={centralViewStore.isContextHistory}
-                data-ac-testid="actionBar.contextHistory"
-                data-ac-role="button"
-                data-ac-state={centralViewStore.isContextHistory ? "visible" : "hidden"}
-              >
-                CTX
-              </button>
-            </Show>
           </Show>
           <button
-            class={`toolbar-gear-btn coord-sort-activity-btn ${activeClass(sessionsStore.coordSortByActivity)}`}
+            class={`toolbar-gear-btn coord-sort-activity-btn ${activeClass(
+              sessionsStore.coordSortByActivity
+            )}`}
             disabled={!sessionsStore.hydrated || sessionsStore.toggleInFlight}
             onClick={() => sessionsStore.toggleCoordSortByActivity()}
-            title={sessionsStore.coordSortByActivity ? "Show recent orchestrators first" : "Show orchestrators in default order"}
+            title={
+              sessionsStore.coordSortByActivity
+                ? "Show recent orchestrators first"
+                : "Show orchestrators in default order"
+            }
             aria-pressed={sessionsStore.coordSortByActivity}
             data-ac-testid="actionBar.sortCoordinators"
             data-ac-role="button"
@@ -404,9 +493,15 @@ const ActionBar: Component = () => {
             {isSoundsEnabled() ? "🔊" : "🔇"}
           </button>
           <button
-            class={`toolbar-gear-btn show-categories-btn ${activeClass(sessionsStore.showCategories)}`}
+            class={`toolbar-gear-btn show-categories-btn ${activeClass(
+              sessionsStore.showCategories
+            )}`}
             onClick={() => sessionsStore.toggleShowCategories()}
-            title={sessionsStore.showCategories ? "Hide category sections" : "Show category sections"}
+            title={
+              sessionsStore.showCategories
+                ? "Hide category sections"
+                : "Show category sections"
+            }
             aria-pressed={sessionsStore.showCategories}
             data-ac-testid="actionBar.categories"
             data-ac-role="button"
@@ -415,7 +510,9 @@ const ActionBar: Component = () => {
             &#x1F441;
           </button>
           <button
-            class={`toolbar-gear-btn show-categories-btn ${activeClass(sessionsStore.alwaysShowSelectedWorkgroup)}`}
+            class={`toolbar-gear-btn show-categories-btn ${activeClass(
+              sessionsStore.alwaysShowSelectedWorkgroup
+            )}`}
             onClick={() => sessionsStore.toggleAlwaysShowSelectedWorkgroup()}
             title={SELECTED_WORKGROUP_VISIBILITY_LABEL}
             aria-label={SELECTED_WORKGROUP_VISIBILITY_LABEL}
@@ -426,33 +523,97 @@ const ActionBar: Component = () => {
           >
             &#x1F4CC;
           </button>
-          <button
-            class={`toolbar-gear-btn resource-monitor-btn state-${resourceBadgeState()} ${activeClass(centralViewStore.isResourceMonitor)}`}
-            onClick={handleToggleResourceMonitor}
-            title={resourceBadgeTitle()}
-            aria-label={resourceBadgeTitle()}
-            aria-pressed={centralViewStore.isResourceMonitor}
-            data-ac-testid="actionBar.resourceMonitor"
-            data-ac-role="button"
-            data-ac-state={resourceBadgeState()}
-          >
-            <span class="resource-monitor-glyph" aria-hidden="true">&#x25A6;</span>
-          </button>
+          <Show when={pickerEnabled()} fallback={
+            <button
+              ref={directMonitor}
+              class={monitorClass(centralViewStore.isResourceMonitor)}
+              onClick={handleToggleResourceMonitor}
+              title={resourceBadgeTitle()}
+              aria-label={resourceBadgeTitle()}
+              aria-pressed={centralViewStore.isResourceMonitor}
+              data-ac-testid="actionBar.resourceMonitor"
+              data-ac-role="button"
+              data-ac-state={resourceBadgeState()}
+            >
+              <span class="resource-monitor-glyph" aria-hidden="true">&#x25A6;</span>
+            </button>
+          }>
+            <div class="ctx-view-picker" ref={wrapper}>
+              <button
+                ref={trigger}
+                type="button"
+                class={monitorClass(viewActive())}
+                onClick={toggleViews}
+                title={`${VIEWS_LABEL}\n${resourceBadgeTitle()}`}
+                aria-label={VIEWS_LABEL}
+                aria-describedby={descriptionId}
+                aria-haspopup="menu"
+                aria-expanded={viewsOpen()}
+                aria-controls={viewsOpen() ? menuId : undefined}
+                data-ac-testid="actionBar.resourceMonitor"
+                data-ac-role="button"
+                data-ac-state={resourceBadgeState()}
+              >
+                <span class="resource-monitor-glyph" aria-hidden="true">&#x25A6;</span>
+                <svg aria-hidden="true" width="6" height="4" viewBox="0 0 6 4" fill="none">
+                  <path d="M.5.5 3 3l2.5-2.5" stroke="currentColor" />
+                </svg>
+              </button>
+              <span id={descriptionId} hidden>{resourceBadgeTitle()}</span>
+              <Show when={viewsOpen()}>
+                <div
+                  id={menuId}
+                  class="action-bar-menu"
+                  role="menu"
+                  aria-label={VIEWS_LABEL}
+                  data-ac-testid="actionBar.views"
+                  data-ac-role="menu"
+                >
+                  <button
+                    ref={contextItem}
+                    type="button"
+                    class="action-bar-menu-item"
+                    role="menuitemcheckbox"
+                    tabIndex={-1}
+                    aria-checked={centralViewStore.isContextHistory}
+                    onClick={() => { centralViewStore.toggleContextHistory(); closeViews(); }}
+                    data-ac-testid="actionBar.contextHistory"
+                    data-ac-role="menuitem"
+                    data-ac-state={centralViewStore.isContextHistory ? "visible" : "hidden"}
+                  >
+                    Context history
+                    <Show when={centralViewStore.isContextHistory}>
+                      <span aria-hidden="true">✓ Showing</span>
+                    </Show>
+                  </button>
+                  <button
+                    ref={monitorItem}
+                    type="button"
+                    class="action-bar-menu-item"
+                    role="menuitemcheckbox"
+                    tabIndex={-1}
+                    aria-checked={centralViewStore.isResourceMonitor}
+                    onClick={() => { handleToggleResourceMonitor(); closeViews(); }}
+                    data-ac-testid="actionBar.views.resourceMonitor"
+                    data-ac-role="menuitem"
+                  >
+                    Resource Monitor
+                    <Show when={centralViewStore.isResourceMonitor}>
+                      <span aria-hidden="true">✓ Showing</span>
+                    </Show>
+                  </button>
+                </div>
+              </Show>
+            </div>
+          </Show>
+          </Show>
+          <Show when={isBrowser}>
+            <ThemeButton class="toolbar-gear-btn" onError={(msg) => showToast(msg, "error")} />
           </Show>
           <button
             class="toolbar-gear-btn"
-            disabled={!settingsStore.current}
-            onClick={handleToggleTheme}
-            title="Toggle theme"
-            data-ac-testid="actionBar.theme"
-            data-ac-role="button"
-            data-ac-state={triState(!settingsStore.current, () => isLight(), ["disabled", "light", "dark"])}
-          >
-            {isLight() ? "\u2600\uFE0F" : "\uD83C\uDF19"}
-          </button>
-          <button
-            class="toolbar-gear-btn"
             onClick={() => { setPendingSection(undefined); setShowSettings(true); }}
+            ref={settings}
             title="Settings"
             data-ac-testid="actionBar.settings"
             data-ac-role="button"
@@ -553,8 +714,8 @@ const ActionBar: Component = () => {
           </div>
         </div>
       </Show>
-      <Show when={toastMsg()}>
-        <div class="toast-error">{toastMsg()}</div>
+      <Show when={toastMsg()?.message}>
+        <div class={`toast-${toastMsg()?.kind}`}>{toastMsg()?.message}</div>
       </Show>
     </>
   );

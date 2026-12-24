@@ -105,14 +105,14 @@ describe("checkAudioSink", () => {
 });
 
 describe("showAudioSinkToast", () => {
-  it("shows one sticky error toast, deduplicated by tag", () => {
+  it("shows one sticky warning toast, deduplicated by tag", () => {
     vi.useFakeTimers();
     showAudioSinkToast();
     showAudioSinkToast();
     vi.advanceTimersByTime(600000);
     expect(toastStore.items).toHaveLength(1);
     const [toast] = toastStore.items;
-    expect(toast?.kind).toBe("error");
+    expect(toast?.kind).toBe("warning");
     expect(toast?.tag).toBe("audio-sink-missing");
     expect(toast?.message).toBe(EXPECTED_MESSAGE);
     expect(toast?.exiting).toBe(false);

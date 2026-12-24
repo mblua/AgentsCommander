@@ -9,16 +9,62 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::config::settings::{CodingAgentEnv, CodingAgentEnvSource, ConfigSeedConfig};
-
-use super::{
-    active_builtin_agent_support, catalog_diagnostic, definition_problem_reason,
-    expect_json_object, expect_json_string, is_supported_builtin, parse_catalog_schema2,
-    parse_strict_json, reject_unknown_json_fields, validate_catalog_key, validate_definition,
-    validate_install_commands, CatalogDiagnostic, CodingAgentDefinition, IdleBurstConfig,
-    InstallCommands, LayerDescription, LocalFieldPatch, CATALOG_SCHEMA_VERSION,
-    REPORT_CODE_INVALID_DEFINITION,
+use crate::config::catalog_format::{
+    parse_strict_json, validate_catalog_key, validate_update_command_string,
 };
+use crate::config::coding_agents_catalog::definition::{
+    active_builtin_agent_support, definition_problem_reason, is_supported_builtin,
+    CATALOG_SCHEMA_VERSION,
+};
+use crate::config::coding_agents_catalog::layer_managed::{
+    catalog_diagnostic, expect_json_object, expect_json_string, reject_unknown_json_fields,
+    CatalogDiagnostic, LayerDescription, REPORT_CODE_INVALID_DEFINITION,
+};
+use crate::config::settings::{
+    parse_catalog_schema2, validate_definition, validate_install_commands, CodingAgentDefinition,
+    CodingAgentEnv, CodingAgentEnvSource, ConfigSeedConfig, IdleBurstConfig, InstallCommands,
+};
+
+// ---------------------------------------------------------------------------
+// The strict local layer schema and its composition.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LocalFieldPatch {
+    pub(crate) label: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) color: Option<String>,
+    pub(crate) command: Option<String>,
+    /// `None` = absent; `Some(None)` = explicit `null`.
+    #[expect(
+        clippy::option_option,
+        reason = "Absent inherits/omits; null clears; value replaces; keep patch/wire historic JSON"
+    )]
+    pub(crate) instructions_filename: Option<Option<String>>,
+    pub(crate) envs: Option<Vec<CodingAgentEnv>>,
+    pub(crate) isolated_home: Option<bool>,
+    /// `None` = absent; `Some(None)` = explicit `null`; `Some(Some(_))` = object.
+    #[expect(
+        clippy::option_option,
+        reason = "Absent inherits/omits; null clears; value replaces; keep patch/wire historic JSON"
+    )]
+    pub(crate) config_seed: Option<Option<ConfigSeedPatch>>,
+    pub(crate) removable: Option<bool>,
+    pub(crate) update_commands: Option<Vec<String>>,
+    pub(crate) auto_update: Option<bool>,
+    /// `None` = absent; `Some(None)` = explicit `null`; `Some(Some(_))` = object.
+    #[expect(
+        clippy::option_option,
+        reason = "Absent inherits/omits; null clears; value replaces; keep patch/wire historic JSON"
+    )]
+    pub(crate) idle_burst: Option<Option<IdleBurstConfig>>,
+    /// `None` = absent; `Some(None)` = explicit `null`; `Some(Some(_))` = object.
+    #[expect(
+        clippy::option_option,
+        reason = "Absent inherits/omits; null clears; value replaces; keep patch/wire historic JSON"
+    )]
+    pub(crate) install_commands: Option<Option<InstallCommandsPatch>>,
+}
 
 /// A local `installCommands` patch. For the three per-OS keys,
 /// `None` = absent (inherit), `Some(None)` = explicit `null` (clear).
@@ -95,26 +141,6 @@ pub(crate) const LOCAL_ENV_FIELDS: &[&str] = &["key", "value", "source", "enable
 pub(crate) const LOCAL_CONFIG_SEED_FIELDS: &[&str] = &["enabled", "dest"];
 pub(crate) const LOCAL_IDLE_BURST_FIELDS: &[&str] = &["maxBytes", "maxSecs", "priorSilenceSecs"];
 pub(crate) const LOCAL_INSTALL_COMMANDS_FIELDS: &[&str] = &["default", "windows", "macos", "linux"];
-
-pub(crate) fn validate_update_command_string(
-    command: &str,
-    context: &str,
-    index: usize,
-) -> Result<(), String> {
-    if command.trim().is_empty() {
-        return Err(format!("{context}: updateCommands item {index} is blank"));
-    }
-    if command
-        .chars()
-        .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}')
-    {
-        return Err(format!(
-            "{context}: updateCommands item {index} contains a Unicode control character, U+2028 \
-                or U+2029"
-        ));
-    }
-    Ok(())
-}
 
 pub(crate) fn parse_update_commands_value(
     value: &serde_json::Value,

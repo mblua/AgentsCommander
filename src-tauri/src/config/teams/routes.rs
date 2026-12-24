@@ -1,13 +1,16 @@
 //! Privileged route checks for PTY input and terminal snapshots, plus synthetic reply peers.
 //! Proves the sender replica from its cwd, resolves the target, and applies the route policy
 //! in `verify_pty_input_route` and `verify_terminal_snapshot_route`.
-//! Also lists verified snapshot targets and builds Root and temp-room `PeerInfo` rows.
+//! Also lists verified snapshot targets and builds Root and temp-room `PeerRow` rows.
 //! Owns no state. Identity parsing and replica checks live in `replica.rs`;
 //! broad message routing (`can_communicate`) lives in `membership.rs`.
 
-use super::agent_fqn_from_path;
-use super::discovery::WgReplicaInfo;
-use super::enumerate_project_dirs_strict;
+use super::identity::agent_fqn_from_path;
+use super::identity::enumerate_project_dirs_strict;
+use super::identity::strict_project_ac_root;
+use super::identity::PeerRow;
+use super::identity::ProjectOrigin;
+use super::identity::WgReplicaInfo;
 use super::replica::identity_fingerprint;
 use super::replica::incarnation_fingerprint;
 use super::replica::parse_strict_pty_fqn;
@@ -21,9 +24,6 @@ use super::replica::TerminalSnapshotTargetSyntax;
 use super::replica::VerifiedPtyInputIdentity;
 use super::replica::VerifiedPtyInputRoute;
 use super::replica::VerifiedTerminalSnapshotRoute;
-use super::strict_project_ac_root;
-use super::PeerInfo;
-use super::ProjectOrigin;
 use crate::filesystem::ac_discovery;
 use std::path::Path;
 use std::path::PathBuf;
@@ -470,7 +470,7 @@ pub(crate) fn verify_terminal_snapshot_route(
     })
 }
 
-/// Build a synthetic `PeerInfo` for the canonical Root Agent reply target,
+/// Build a synthetic `PeerRow` for the canonical Root Agent reply target,
 /// or `None` if the caller is not an identity-verified WG coordinator (the
 /// only relationship that can address the Root Agent).
 ///
@@ -480,18 +480,18 @@ pub(crate) fn verify_terminal_snapshot_route(
 pub(crate) fn build_root_agent_synthetic_peer(
     wg: &WgReplicaInfo,
     project_paths: &[String],
-) -> Option<PeerInfo> {
+) -> Option<PeerRow> {
     // The caller is a coordinator iff `verified_wg_coordinator_target`
     // accepts its own FQN. Re-uses the same identity-cross-reference path
     // used by the root-sender side.
     let my_fqn = format!("{}:{}/{}", wg.my_project, wg.my_wg_name, wg.my_agent_name);
-    crate::config::teams::verified_wg_coordinator_target(&my_fqn, project_paths)?;
+    super::replica::verified_wg_coordinator_target(&my_fqn, project_paths)?;
 
     root_agent_peer()
 }
 
 /// The Root Agent row without the coordinator check (temp-room callers).
-pub(crate) fn root_agent_peer() -> Option<PeerInfo> {
+pub(crate) fn root_agent_peer() -> Option<PeerRow> {
     let root_dir = crate::config::root_agent::root_agent_dir().ok()?;
     Some(synthetic_peer(
         crate::config::root_agent::ROOT_AGENT_SENDER.to_string(),
@@ -501,12 +501,12 @@ pub(crate) fn root_agent_peer() -> Option<PeerInfo> {
 }
 
 /// One reply-target row per existing temp room of the app config dir.
-pub(crate) fn temp_room_peers() -> Vec<PeerInfo> {
+pub(crate) fn temp_room_peers() -> Vec<PeerRow> {
     crate::config::config_dir().map_or_else(Vec::new, |base| temp_room_peers_in(&base))
 }
 
 /// One reply-target row per temp room under `base`; a read error is logged and empty.
-pub(crate) fn temp_room_peers_in(base: &Path) -> Vec<PeerInfo> {
+pub(crate) fn temp_room_peers_in(base: &Path) -> Vec<PeerRow> {
     let names = match crate::config::temp_rooms::temp_room_names_in(base) {
         Ok(names) => names,
         Err(e) => {
@@ -533,32 +533,19 @@ pub(crate) fn temp_room_peers_in(base: &Path) -> Vec<PeerInfo> {
         .collect()
 }
 
-fn synthetic_peer(name: String, path: String, role: &str) -> PeerInfo {
-    PeerInfo {
+fn synthetic_peer(name: String, path: String, role: &str) -> PeerRow {
+    PeerRow {
         name,
         path,
         // `status`/`session_status` reflect "we don't track it from here".
         // The root session is in a different working-directory namespace
         // than this verb scans — its working state is invisible to
         // `compute_peer_status`.
-        status: "unknown".to_string(),
+        session: crate::config::peer_status::PeerStatus::none(),
         role: role.to_string(),
         teams: Vec::new(),
         reachable: true,
         last_coding_agent: None,
-        working: false,
-        session_status: "none".to_string(),
-        session_id: None,
-        waiting_for_input: false,
-        // Synthetic root-agent peer: no session in this verb's cwd namespace,
-        // so it can never be parked on a blocking terminal menu.
-        blocked_menu: false,
-        blocked_menu_message: None,
-        exit_code: None,
-        // Synthetic root-agent peer: no session in this verb's cwd namespace.
-        context_percent: None,
-        agent: None,
-        profile: None,
         coding_agents: std::collections::HashMap::new(),
     }
 }

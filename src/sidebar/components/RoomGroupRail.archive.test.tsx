@@ -52,44 +52,59 @@ describe("RoomGroupRail archive entry point", () => {
     document.body.replaceChildren();
   });
 
-  it("renders one archive button with zero projects and opens the archived projects modal", async () => {
-    const fake = new FakeTransport();
-    fake.resolve("list_archived_projects", []);
+  it(
+    "renders one archive button with zero projects and opens the archived projects modal",
+    async () => {
+      const fake = new FakeTransport();
+      fake.resolve("list_archived_projects", []);
 
-    const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[]} />, fake);
-    try {
-      expect(document.querySelectorAll('[data-ac-testid="workgroupGroups.rail.archive"]')).toHaveLength(1);
-      expect(document.querySelectorAll('[data-ac-testid^="workgroupGroups.button."]')).toHaveLength(0);
+      const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[]} />, fake);
+      try {
+        expect(
+          document.querySelectorAll('[data-ac-testid="workgroupGroups.rail.archive"]')
+        ).toHaveLength(1);
+        expect(
+          document.querySelectorAll('[data-ac-testid^="workgroupGroups.button."]')
+        ).toHaveLength(0);
 
-      click(byTestId("workgroupGroups.rail.archive"));
-      await waitFor(() => expect(byTestId("archivedProjects.modal")).toBeTruthy());
-      expect(byTestId("archivedProjects.empty").textContent).toContain("No archived projects");
-    } finally {
-      rendered.cleanup();
+        click(byTestId("workgroupGroups.rail.archive"));
+        await waitFor(() => expect(byTestId("archivedProjects.modal")).toBeTruthy());
+        expect(byTestId("archivedProjects.empty").textContent).toContain("No archived projects");
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
-  it("keeps project sections inside the scroll wrapper and the archive button outside it", async () => {
-    const fake = new FakeTransport();
-    fake.resolve("get_project_groups", defaultGroupsConfig());
-    fake.resolve("list_archived_projects", []);
+  it(
+    "keeps project sections inside the scroll wrapper and the archive button outside it",
+    async () => {
+      const fake = new FakeTransport();
+      fake.resolve("get_project_groups", defaultGroupsConfig());
+      fake.resolve("list_archived_projects", []);
 
-    const rendered = renderWithFakeTransport(() => <RoomGroupRail projects={[project()]} />, fake);
-    try {
-      await waitFor(() => expect(byTestId("workgroupGroups.rail.Project")).toBeTruthy());
+      const rendered = renderWithFakeTransport(
+        () => <RoomGroupRail projects={[project()]} />,
+        fake
+      );
+      try {
+        await waitFor(() => expect(byTestId("workgroupGroups.rail.Project")).toBeTruthy());
 
-      const rail = byTestId("workgroupGroups.rail");
-      const scroll = rail.querySelector(".workgroup-group-rail-scroll");
-      const projectSection = byTestId("workgroupGroups.rail.Project");
-      const archiveButton = byTestId("workgroupGroups.rail.archive");
+        const rail = byTestId("workgroupGroups.rail");
+        const scroll = rail.querySelector(".workgroup-group-rail-scroll");
+        const projectSection = byTestId("workgroupGroups.rail.Project");
+        const archiveButton = byTestId("workgroupGroups.rail.archive");
 
-      expect(scroll).toBeTruthy();
-      expect(projectSection.parentElement).toBe(scroll);
-      expect(archiveButton.parentElement).toBe(rail);
-      expect(scroll?.contains(archiveButton)).toBe(false);
-      expect(document.querySelectorAll('[data-ac-testid="workgroupGroups.rail.archive"]')).toHaveLength(1);
-    } finally {
-      rendered.cleanup();
+        expect(scroll).toBeTruthy();
+        expect(projectSection.parentElement).toBe(scroll);
+        expect(archiveButton.parentElement).toBe(rail);
+        expect(scroll?.contains(archiveButton)).toBe(false);
+        expect(
+          document.querySelectorAll('[data-ac-testid="workgroupGroups.rail.archive"]')
+        ).toHaveLength(1);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 });

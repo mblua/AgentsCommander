@@ -28,6 +28,8 @@ The menu repeats the state as `Running`, `Listening`, `Stopped`, `Stopped · bin
 
 The toggle follows the running server rather than the setting. Starting writes `webServerEnabled: true` only once the server has actually started, so an attempt that fails in front of you does not leave the server enabled for every future launch; stopping writes `false` immediately. To change that setting without starting or stopping anything, use the `Enable web server` checkbox in Settings.
 
+The question board button also starts it, for the current session only. If the server is off and the configured address is loopback, such as the default `127.0.0.1`, the click starts it and opens the board. The click does not change `webServerEnabled`, so the next launch behaves as before, and it works the same when `settings.50.personal.no-git.json` sets that key to `false`. The server runs until you stop it from the menu or close AC. With any other address the click opens no listener and tells you to start the server from the web server menu. While the server runs with `webServerEnabled` off, the menu shows `Running` and keeps `Open in Browser` disabled. To start the server at every launch, check `Enable web server` in Settings and save.
+
 The port editor validates before saving. A value outside 1 to 65535 is refused with `Port must be 1 to 65535`, and saving a new port restarts a running server so the change takes effect.
 
 **The bind address is edited from the menu**, in the BIND section's ADDR row: see [Bind address](#bind-address) below for what the chooser offers. Give the choice a moment's thought each time, because the bind address is what decides whether anything outside the machine can reach the listener.

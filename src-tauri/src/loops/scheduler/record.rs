@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Timelike, Utc};
 use uuid::Uuid;
 
 use super::state::{
@@ -18,6 +18,26 @@ use crate::config::loops::{
     LOOP_LOCK_TIMEOUT,
 };
 use crate::loops::delivery::LoopDeliveryReport;
+
+pub(super) fn coalesced_due(
+    expr: &str,
+    pending: DateTime<Utc>,
+    last: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>, String> {
+    let floor = pending.max(last.unwrap_or(pending));
+    let Some(candidate) = latest_due_between(expr, floor, now)? else {
+        return Ok(None);
+    };
+    // Cron candidates can retain scan fractions within the same scheduled second.
+    if candidate.timestamp() <= floor.timestamp() {
+        return Ok(None);
+    }
+    let due = candidate
+        .with_nanosecond(0)
+        .ok_or_else(|| "Could not normalize the coalesced due time".to_string())?;
+    Ok(Some(due))
+}
 
 impl LoopScheduler {
     #[allow(
@@ -42,12 +62,11 @@ impl LoopScheduler {
             return Ok(());
         };
         let now = Utc::now();
-        let Some(new_due) = latest_due_between(&config.trigger.expr, pending_due, now)? else {
+        let Some(new_due) =
+            coalesced_due(&config.trigger.expr, pending_due, state.last_due_at, now)?
+        else {
             return Ok(());
         };
-        if new_due <= pending_due {
-            return Ok(());
-        }
         let run_id = state.pending_run_id.unwrap_or_else(Uuid::new_v4);
         state.last_checked_at = Some(now);
         state.last_due_at = Some(new_due);

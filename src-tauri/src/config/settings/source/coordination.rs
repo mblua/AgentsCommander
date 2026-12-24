@@ -5,14 +5,13 @@
 //! Inventory building lives in `source/inventory.rs`; proof checks in `source/proof.rs`.
 
 use super::super::IdentityReferenceError;
-use super::super::IdentityReferencePhysicalState;
-use super::super::IdentityReferenceProtectedRevision;
 use super::identity::source_transition_digest;
 use super::read::OriginBinding;
 use super::read::SourceReadContext;
 use super::source_bytes_revision;
-use super::ConfigurationRef;
 use super::SourceCoordinationError;
+use super::SourceIdentityMapping;
+use super::SourceInventoryTarget;
 use super::SourceKind;
 use super::SourceOriginalInventoryEvidence;
 use super::SourceRef;
@@ -42,17 +41,6 @@ pub(crate) struct SourcePacketRecord {
     pub(crate) before_protected_revision: SourceRevision,
     pub(crate) after_protected_revision: SourceRevision,
     pub(crate) plan_digest: String,
-}
-
-// This is metadata only; original candidate bytes stay in the private Intent.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct SourceIdentityMapping {
-    pub(crate) entry_hint: String,
-    pub(crate) old_calculated_id: Option<String>,
-    pub(crate) new_calculated_id: Option<String>,
-    pub(crate) profiles: BTreeMap<String, (Option<String>, Option<String>)>,
-    pub(crate) unavailable: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -408,15 +396,6 @@ pub(crate) struct SourcePrivateJournal {
     pub(crate) progress: BTreeMap<String, SourceLocalProgress>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct SourceDiscoveryWitness {
-    pub(crate) registry: Vec<String>,
-    pub(crate) parents: Vec<PathBuf>,
-    pub(crate) slots: Vec<(PathBuf, bool)>,
-    pub(crate) membership: Vec<(PathBuf, Vec<PathBuf>)>,
-}
-
 #[cfg(test)]
 thread_local! {
     pub(crate) static SOURCE_TRANSITION_PUBLICATIONS: std::cell::Cell<[usize; 3]> =
@@ -447,21 +426,6 @@ pub(crate) fn count_source_transition_publication(kind: usize) {
         next[kind] += 1;
         count.set(next);
     });
-}
-
-/// Private locators are frozen by the backend's complete authorized inventory.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct SourceInventoryTarget {
-    pub(crate) root: PathBuf,
-    pub(crate) root_object: (u64, u64),
-    pub(crate) decisions: PathBuf,
-    pub(crate) state: PathBuf,
-    pub(crate) reservation: PathBuf,
-    pub(crate) before_protected: [IdentityReferenceProtectedRevision; 2],
-    pub(crate) original_selections: Vec<ConfigurationRef>,
-    #[serde(default)]
-    pub(crate) original_physical: Option<[IdentityReferencePhysicalState; 2]>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

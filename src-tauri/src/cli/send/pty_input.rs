@@ -159,8 +159,8 @@ fn wait_for_pty_input_confirmation(
 }
 
 fn pty_effective_project_paths(root: &str) -> Result<Vec<String>, String> {
-    let mut paths =
-        crate::config::settings::read_pty_input_project_paths_strict()?.unwrap_or_default();
+    let mut paths = crate::config::settings::instance::read_pty_input_project_paths_strict()?
+        .unwrap_or_default();
     if let Some(project) = derive_root_project_dir(root)? {
         let canonical =
             crate::filesystem::directories::canonical_cli_discovery_path(Path::new(&project)).ok();

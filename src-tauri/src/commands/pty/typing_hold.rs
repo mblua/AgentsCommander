@@ -4,11 +4,30 @@
 //! publishing hold changes to the response close-hold publisher.
 //! The hold state itself is `crate::pty::input_activity::TypingHoldState`.
 
-use super::response_close_hold_publisher;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
+pub(crate) fn response_close_hold_publisher<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+) -> Option<crate::pty::manager::ResponseCloseState> {
+    app.try_state::<crate::pty::manager::ResponseCloseState>()
+        .map(|state| state.inner().clone())
+}
+
+/// Record a desktop keystroke for the typing hold. ONLY `pty_write`
+/// calls this: web writes and every injection path must not arm the natural
+/// window. Called while the per-session writer permit is still held, so a peer
+/// injection that acquires the permit next observes the key.
+///
+/// The web write paths (`web/commands.rs` dispatch `pty_write`, and the
+/// binary-frame handler in `web/mod.rs`) call `mark_successful_pty_write_busy`
+/// and `note_user_message_to_session(UserInputSource::Web(..))` but never this
+/// recorder, so web input cannot arm or refresh the natural hold. Accepted
+/// evidence for that property, per the review fallback: this source review plus
+/// `typing_hold_user_message_sources_do_not_arm_hold` in the parent’s tests. Driving
+/// the real web dispatcher needs a Wry `WsState` fixture and web-module
+/// internals, outside this phase's approved file inventory.
 pub(super) fn record_typing_hold_keystroke<R: tauri::Runtime>(
     app: &AppHandle<R>,
     session_id: Uuid,

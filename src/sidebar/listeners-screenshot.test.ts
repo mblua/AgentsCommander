@@ -67,28 +67,31 @@ describe("wireScreenshotListeners", () => {
     }
   });
 
-  it("pushes a sticky error toast with the backend message on screenshot_capture_failed", async () => {
-    vi.useFakeTimers();
-    fake.resolve("screenshot_get_hotkey_status", OK_STATUS);
-    const unlisteners = await wireScreenshotListeners();
+  it(
+    "pushes a sticky error toast with the backend message on screenshot_capture_failed",
+    async () => {
+      vi.useFakeTimers();
+      fake.resolve("screenshot_get_hotkey_status", OK_STATUS);
+      const unlisteners = await wireScreenshotListeners();
 
-    fake.emitFromBackend("screenshot_capture_failed", {
-      message: "No active session to save the screenshot into.",
-    });
+      fake.emitFromBackend("screenshot_capture_failed", {
+        message: "No active session to save the screenshot into.",
+      });
 
-    const errors = toastStore.items.filter((t) => t.kind === "error");
-    expect(errors).toHaveLength(1);
-    expect(errors[0].message).toBe(
-      "No active session to save the screenshot into."
-    );
+      const errors = toastStore.items.filter((t) => t.kind === "error");
+      expect(errors).toHaveLength(1);
+      expect(errors[0].message).toBe(
+        "No active session to save the screenshot into."
+      );
 
-    await vi.advanceTimersByTimeAsync(SCREENSHOT_TOAST_DURATION_MS + TOAST_EXIT_MS);
-    expect(toastStore.items).toHaveLength(1);
-    expect(toastStore.items[0].kind).toBe("error");
-    expect(toastStore.items[0].exiting).toBe(false);
+      await vi.advanceTimersByTimeAsync(SCREENSHOT_TOAST_DURATION_MS + TOAST_EXIT_MS);
+      expect(toastStore.items).toHaveLength(1);
+      expect(toastStore.items[0].kind).toBe("error");
+      expect(toastStore.items[0].exiting).toBe(false);
 
-    unlisteners.forEach((u) => u());
-  });
+      unlisteners.forEach((u) => u());
+    }
+  );
 
   it("warns once at startup when the hotkey is configured but not registered", async () => {
     fake.resolve("screenshot_get_hotkey_status", {
@@ -101,7 +104,7 @@ describe("wireScreenshotListeners", () => {
 
     await vi.waitFor(() => {
       const warning = toastStore.items.find(
-        (t) => t.kind === "error" && t.message.includes("is not active")
+        (t) => t.kind === "warning" && t.message.includes("is not active")
       );
       expect(warning).toBeTruthy();
       expect(warning!.message).toContain("Ctrl+Q");
@@ -134,7 +137,7 @@ describe("wireScreenshotListeners", () => {
   });
   const STATUS_EVENT = "screenshot_hotkey_status_changed";
   const warnings = () =>
-    toastStore.items.filter((t) => t.kind === "error" && t.message.includes("is not active"));
+    toastStore.items.filter((t) => t.kind === "warning" && t.message.includes("is not active"));
   const settle = async () => {
     await vi.waitFor(() => {
       expect(fake.callsFor("screenshot_get_hotkey_status")).toHaveLength(1);
