@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import ProjectPanel from "./ProjectPanel";
+import { installProjectPanelHooks } from "./ProjectPanel.testkit";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
   baseSettings,
   discovery,
-  installBrowserDomStubs,
   renderWithFakeTransport,
-  resetUiStoresForTests,
   waitFor,
 } from "../../shared/testing/ui-harness";
 import { projectStore } from "../stores/project";
@@ -97,19 +96,7 @@ async function renderDormantRepoRow(fake: FakeTransport, repoPaths: string[]) {
 }
 
 describe("ProjectPanel dirty repo badge", () => {
-  let cleanupDom: (() => void) | null = null;
-
-  beforeEach(() => {
-    cleanupDom = installBrowserDomStubs();
-    resetUiStoresForTests();
-  });
-
-  afterEach(() => {
-    cleanupDom?.();
-    cleanupDom = null;
-    resetUiStoresForTests();
-    document.body.replaceChildren();
-  });
+  installProjectPanelHooks();
 
   it(
     "adds the dirty class to a DORMANT coordinator's badge when the repo is dirty (AC 4)",

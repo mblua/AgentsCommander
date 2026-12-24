@@ -2,36 +2,7 @@
 //
 // Pure focus helpers and real shared-observer completion lifecycle.
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
-
-vi.hoisted(() => {
-  class MockWebSocket {
-    static readonly CONNECTING = 0;
-    static readonly OPEN = 1;
-    static readonly CLOSING = 2;
-    static readonly CLOSED = 3;
-
-    readonly url: string;
-    binaryType: BinaryType = "blob";
-    readyState = MockWebSocket.CLOSED;
-
-    constructor(url: string) {
-      this.url = url;
-    }
-
-    send(): void {}
-
-    close(): void {
-      this.readyState = MockWebSocket.CLOSED;
-    }
-  }
-
-  Object.defineProperty(globalThis, "WebSocket", {
-    configurable: true,
-    writable: true,
-    value: MockWebSocket,
-  });
-});
-
+import "../../shared/testing/closed-websocket";
 import {
   allSessionsIdle,
   GRACE_MS,

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import NewTeamModal from "./NewTeamModal";
+import { button, field } from "./NewTeamModal.testkit";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import { click, discovery, input, installBrowserDomStubs, renderWithFakeTransport,
   resetUiStoresForTests, waitFor } from "../../shared/testing/ui-harness";
@@ -29,17 +30,6 @@ describe("NewTeamModal tutorial markers", () => {
     document.body.replaceChildren();
     vi.restoreAllMocks();
   });
-  function button(text: string): HTMLButtonElement {
-    const found = Array.from(document.querySelectorAll("button"))
-      .find(b => b.textContent?.trim() === text);
-    if (!found) throw new Error(`Missing button ${text}`);
-    return found;
-  }
-  function field(selector: string): HTMLInputElement {
-    const found = document.querySelector<HTMLInputElement>(selector);
-    if (!found) throw new Error(`Missing input ${selector}`);
-    return found;
-  }
   const marker = (id: string) => document.querySelector(`[data-ac-testid="${id}"]`);
   const page = () => marker("newTeam.modal")?.getAttribute("data-ac-state");
 
