@@ -1,67 +1,26 @@
-//! Seed manifest lifecycle: the soft project gate and recording for the
+//! Seed manifest lifecycle, publication permits and recording for the
 //! automatic context and config publishers. It does not render content.
 
+use super::guard::ProjectSeedManifestGuard;
+use super::path_identity::{DecodedPathComponents, ManifestPathIdentity};
 #[cfg(test)]
-use super::{parse_config_scope, ManifestSource, MAX_MANIFEST_ROWS};
-use super::{
-    CanonicalSnapshot, DecodedPathComponents, ManifestDegradedReason, ManifestFileKind,
-    ManifestPathIdentity, ManifestRecordOutcome, ManifestState, ProjectSeedManifestGuard,
-    PublishedManifestRow, ResourceBoundKind, SeedManifestError,
+use super::state::parse_config_scope;
+use super::state::{CanonicalSnapshot, ManifestState, PublishedManifestRow};
+use super::wire::{
+    ManifestDegradedReason, ManifestFileKind, ManifestRecordOutcome, ResourceBoundKind,
+    SeedManifestError,
 };
+#[cfg(test)]
+use super::wire::{ManifestSource, MAX_MANIFEST_ROWS};
+use crate::config::entity_creation::directories::parse_team_from_workgroup_name;
+use crate::config::entity_creation::names::validate_existing_name;
 #[cfg(test)]
 use chrono::{DateTime, Utc};
 use std::collections::BTreeSet;
 use std::fmt;
-use std::path::Path;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use thiserror::Error;
-
-/// Stage F: soft project-gate acquisition for the automatic, fail-soft
-/// context and config publishers (discovery scan, session read/self-heal,
-/// explicit overwrite).
-///
-/// It distinguishes the three frozen degraded cases in plan sections 5.2/6.1:
-/// * `Held`: the gate is owned; publish and record under it.
-/// * `DegradedUntracked`: a pre-contention lock capability/I-O error left no
-///   guard; the target may still publish, but unrecorded.
-/// * `Unavailable`: a contention timeout, post-contention lock I/O error, or an
-///   unsafe/reparse/identity path; skip the operation rather than race a
-///   cooperating writer or follow a substituted path.
-///
-/// The classification mirrors `commands::entity_creation::acquire_lifecycle_project_gate`
-/// (which keeps its `Result<Option<_>, String>` shape for the error-returning
-/// deletion contract); this enum form suits the fail-soft automatic publishers.
-// The `Held` variant carries the full guard, so the enum is guard-sized. This is a
-// transient return value that every caller matches and destructures immediately, so
-// the disparity is a single stack move (identical in cost to returning the guard
-// itself); boxing it would only add an allocation on the per-spawn gate-acquire path.
-#[allow(
-    clippy::large_enum_variant,
-    reason = "Held is matched at once; boxing would add a per-spawn allocation"
-)]
-pub(crate) enum SoftProjectGate {
-    Held(ProjectSeedManifestGuard),
-    DegradedUntracked,
-    Unavailable(SeedManifestError),
-}
-
-pub(crate) fn acquire_project_gate_soft(project_root: &Path) -> SoftProjectGate {
-    match ProjectSeedManifestGuard::acquire(project_root) {
-        Ok(guard) => SoftProjectGate::Held(guard),
-        Err(
-            error @ (SeedManifestError::UnsafePath { .. }
-            | SeedManifestError::BusyTimeout { .. }
-            | SeedManifestError::LockIo {
-                saw_contention: true,
-                ..
-            }),
-        ) => SoftProjectGate::Unavailable(error),
-        // Pre-contention capability or other lock-acquisition error: preserve the
-        // existing ungated behavior as untracked degradation.
-        Err(_) => SoftProjectGate::DegradedUntracked,
-    }
-}
 
 #[derive(Debug)]
 pub(crate) struct ManifestActivationToken {
@@ -327,16 +286,14 @@ impl ManifestLifecycleFilter {
                 "lifecycle config prefix must include a room component".to_string(),
             ));
         }
-        crate::commands::entity_creation::parse_team_from_workgroup_name(&components[1])
-            .map_err(SeedManifestError::Validation)?;
+        parse_team_from_workgroup_name(&components[1]).map_err(SeedManifestError::Validation)?;
         if let Some(replica) = components.get(2) {
             let agent = replica.strip_prefix("__agent_").ok_or_else(|| {
                 SeedManifestError::Validation(format!(
                     "lifecycle replica prefix must be named __agent_<name>: {replica}"
                 ))
             })?;
-            crate::commands::entity_creation::validate_existing_name(agent, "Agent")
-                .map_err(SeedManifestError::Validation)?;
+            validate_existing_name(agent, "Agent").map_err(SeedManifestError::Validation)?;
         }
         Ok(Self::ConfigPathPrefix(components))
     }
@@ -347,8 +304,7 @@ impl ManifestLifecycleFilter {
                 "replica component must be named __agent_<name>: {component}"
             ))
         })?;
-        crate::commands::entity_creation::validate_existing_name(agent, "Agent")
-            .map_err(SeedManifestError::Validation)?;
+        validate_existing_name(agent, "Agent").map_err(SeedManifestError::Validation)?;
         Ok(Self::ReplicaComponent(component))
     }
 
@@ -357,8 +313,7 @@ impl ManifestLifecycleFilter {
     ) -> Result<Self, SeedManifestError> {
         let mut validated = BTreeSet::new();
         for workgroup in workgroups {
-            crate::commands::entity_creation::parse_team_from_workgroup_name(&workgroup)
-                .map_err(SeedManifestError::Validation)?;
+            parse_team_from_workgroup_name(&workgroup).map_err(SeedManifestError::Validation)?;
             validated.insert(workgroup);
         }
         Ok(Self::WorkgroupComponents(validated))
@@ -490,6 +445,21 @@ impl ProjectPublicationPermit<'_> {
 }
 
 impl ProjectSeedManifestGuard {
+    pub(crate) fn publication_permit(&mut self) -> ProjectPublicationPermit<'_> {
+        if let Some(reason) = self.snapshot.reason() {
+            ProjectPublicationPermit {
+                state: ProjectPublicationPermitState::DegradedUntracked {
+                    held_guard: Some(self),
+                    reason,
+                },
+            }
+        } else {
+            ProjectPublicationPermit {
+                state: ProjectPublicationPermitState::Tracked(self),
+            }
+        }
+    }
+
     pub(crate) fn writable_state_mut(&mut self) -> Option<&mut ManifestState> {
         match &mut self.snapshot {
             CanonicalSnapshot::Writable { state, .. } => Some(state),

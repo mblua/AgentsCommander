@@ -3,7 +3,6 @@
 //! and the `update_overview` entry points. It plans and probes; it does not run updates.
 
 use super::gate::AgentUpdateGate;
-use super::{emit_all, AgentUpdateTasks, ManagedBroadcastEvents};
 use crate::agent_version::{
     probe_version_cancellable_retained, probe_version_in, version_probe_args, AgentInstallCache,
     CancellableProbeOutcome, Completion, InstallState, ProbeOutcome, ProbeTicket,
@@ -18,7 +17,8 @@ use crate::config::coding_agents_catalog::{
 };
 use crate::config::settings::SettingsState;
 use crate::filesystem::directories::{dir_entry_paths, dir_has_entry_with_stem};
-use serde_json::json;
+use crate::web::event_broadcast::ManagedBroadcastEvents;
+use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::future::Future;
@@ -26,6 +26,28 @@ use std::path::{Component, Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Instant;
+
+/// Detached update tasks run on the runtime selected by the command edge.
+pub trait AgentUpdateTasks: Send + Sync {
+    fn spawn_update_task(&self, task: Pin<Box<dyn Future<Output = ()> + Send + 'static>>);
+}
+
+/// Typed, lazy access preserves state lookup timing inside the update supervisor.
+pub trait AgentUpdateState: Send + Sync {
+    fn update_settings(&self) -> &SettingsState;
+    #[cfg(target_os = "linux")]
+    fn disable_auto_update<'a>(
+        &'a self,
+        command: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'a>>;
+    fn install_cache(&self) -> Option<&Arc<AgentInstallCache>>;
+}
+
+/// Every agent-update event reaches Tauri windows AND WebSocket clients.
+/// The guard test pins the sole `managed_event` call to this function.
+pub(super) fn emit_all<E: ManagedBroadcastEvents + ?Sized>(app: &E, event: &str, payload: Value) {
+    let _ = app.managed_event(event, &payload);
+}
 
 /// One command's update run: the shell sequences to execute and where.
 #[derive(Debug, Clone)]
@@ -240,6 +262,91 @@ fn mise_runtime_has_global(data_dir: &Path, name: &OsStr) -> bool {
 pub(crate) fn resolve_command_program(command: &str) -> Option<PathBuf> {
     let normalized = normalize_legacy_agent_command(command).ok()?;
     resolve_program(&normalized.shell)
+}
+
+#[cfg(target_os = "linux")]
+fn pacman_program(target: &UpdateTarget, path: &OsStr) -> Option<PathBuf> {
+    use crate::filesystem::directories::{agent_executable, matches_dispatcher};
+    let token = normalize_legacy_agent_command(&target.command).ok()?.shell;
+    let cwd = &target.cwd;
+    if !is_bare_program_token(&token) {
+        let program = cwd.join(token);
+        return (program.is_absolute() && agent_executable(&program)).then_some(program);
+    }
+    let dirs = std::env::split_paths(path)
+        .map(|dir| cwd.join(dir))
+        .collect::<Vec<_>>();
+    if dirs.iter().any(|dir| !dir.is_absolute()) {
+        return None;
+    }
+    let search = std::env::join_paths(&dirs).ok()?;
+    let selected = resolve_program_in(&token, &search)?;
+    if !matches!(token.as_str(), "claude" | "codex" | "grok")
+        || !selected.parent()?.ends_with("omarchy/agent-accounts/bin")
+    {
+        return Some(selected);
+    }
+    let script = format!("#!/bin/bash\nexec omarchy-agent-account-exec {token} \"$@\"\n");
+    if !matches_dispatcher(&selected, script.as_bytes()).ok()? {
+        return Some(selected);
+    }
+    // Match the helper's textual exclusion before resolving relative entries against cwd.
+    for (raw, dir) in std::env::split_paths(path).zip(dirs) {
+        let candidate = raw.join(&token);
+        if candidate.to_str()?.contains("/omarchy/agent-accounts/bin/") {
+            continue;
+        }
+        let program = dir.join(&token);
+        if agent_executable(&program) {
+            return Some(program);
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn pacman_query(
+    target: &UpdateTarget,
+    #[cfg(test)] fixture: Option<&(PathBuf, OsString)>,
+) -> Option<crate::process::agent::ContainedRunSpec> {
+    #[cfg(test)]
+    let (tool, path) = fixture?;
+    #[cfg(not(test))]
+    let tool = Path::new("/usr/bin/pacman");
+    if !tool.is_absolute() || !crate::filesystem::directories::agent_executable(tool) {
+        log::debug!("[agent-update] pacman unavailable");
+        return None;
+    }
+    #[cfg(not(test))]
+    let path = &effective_search_path();
+    let Some(program) =
+        pacman_program(target, path).and_then(|p| p.into_os_string().into_string().ok())
+    else {
+        log::debug!("[agent-update] no unambiguous pacman candidate");
+        return None;
+    };
+    Some(crate::process::agent::ContainedRunSpec {
+        program: tool.to_str()?.into(),
+        args: vec!["-Qo".into(), "--".into(), program],
+        windows_raw_args: None,
+        cwd: "/".into(),
+        env: vec![("LC_ALL".into(), "C".into())],
+        timeout: std::time::Duration::from_secs(2),
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub(super) async fn pacman_managed(
+    query: crate::process::agent::ContainedRunSpec,
+    mut cancel: tokio::sync::watch::Receiver<bool>,
+) -> bool {
+    use crate::process::agent::{run_contained, ContainedRunEnd};
+    let run = run_contained(query, &mut cancel).await;
+    let owned = run.end == ContainedRunEnd::Exited(0) && run.cleanup_defect.is_none();
+    if !owned {
+        log::debug!("[agent-update] pacman ownership not confirmed");
+    }
+    owned
 }
 
 /// Some("mise") when `command` resolves to a mise-managed binary, else None.

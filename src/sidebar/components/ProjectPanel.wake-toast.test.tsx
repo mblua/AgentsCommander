@@ -32,7 +32,9 @@ describe("ProjectPanel wake-a-stopped-replica toast", () => {
               task: null,
               taskTitle: "Wake toast",
               teamName: "dev-team",
-              agents: [{ name: replicaName, path: replicaPath, repoPaths: [], isCoordinator: true }],
+              agents: [
+                { name: replicaName, path: replicaPath, repoPaths: [], isCoordinator: true }
+              ],
             },
           ],
         }),

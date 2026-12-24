@@ -39,6 +39,7 @@ fn request_result_roundtrip_atomic() {
             error: None,
             agent: None,
             removed_id: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -66,6 +67,7 @@ fn first_request_autocreates_results_dir() {
             error: None,
             agent: None,
             removed_id: None,
+            profile: None,
         },
     )
     .unwrap();
@@ -298,6 +300,7 @@ fn take_removes_only_valid_result_and_preserves_request_and_claim() {
             error: None,
             agent: None,
             removed_id: None,
+            profile: None,
         },
     )
     .unwrap();

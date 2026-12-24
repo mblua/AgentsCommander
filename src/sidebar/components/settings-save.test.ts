@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AgentConfig, AppSettings } from "../../shared/types";
-import { mergeSettingsForSavePreservingProjects } from "./settings-save";
+import {
+  mergeSettingsForSavePreservingProjects,
+  saveSkillAwareDraft,
+  withSkillSeedingChanges,
+} from "./settings-save";
 import { baseSettings } from "../../shared/testing/base-settings";
 import type { TempRoomAgentChoice } from "../../shared/temp-rooms";
 import type { TutorialSettings } from "../../shared/tutorial-settings";
@@ -30,20 +34,23 @@ function settings(overrides: Partial<AppSettings> = {}): AppSettings {
 }
 
 describe("mergeSettingsForSavePreservingProjects (G3 normalization)", () => {
-  it("drops an empty or whitespace-only instructionsFilename so the sentinel never persists", () => {
-    const draft = settings({
-      agents: [
-        agent({ id: "empty", instructionsFilename: "" }),
-        agent({ id: "spaces", instructionsFilename: "   " }),
-        agent({ id: "absent", instructionsFilename: undefined }),
-      ],
-    });
-    const merged = mergeSettingsForSavePreservingProjects(draft, settings());
+  it(
+    "drops an empty or whitespace-only instructionsFilename so the sentinel never persists",
+    () => {
+      const draft = settings({
+        agents: [
+          agent({ id: "empty", instructionsFilename: "" }),
+          agent({ id: "spaces", instructionsFilename: "   " }),
+          agent({ id: "absent", instructionsFilename: undefined }),
+        ],
+      });
+      const merged = mergeSettingsForSavePreservingProjects(draft, settings());
 
-    for (const a of merged.agents) {
-      expect("instructionsFilename" in a).toBe(false);
+      for (const a of merged.agents) {
+        expect("instructionsFilename" in a).toBe(false);
+      }
     }
-  });
+  );
 
   it("trims and keeps a non-empty instructionsFilename", () => {
     const draft = settings({
@@ -65,23 +72,26 @@ describe("mergeSettingsForSavePreservingProjects (G3 normalization)", () => {
     );
   });
 
-  it("still adopts projectPaths/projectPath and archivedProjectPaths from the fresh settings", () => {
-    const draft = settings({
-      projectPath: "C:/stale",
-      projectPaths: ["C:/stale"],
-      archivedProjectPaths: ["C:/draft-archive"],
-    });
-    const fresh = settings({
-      projectPath: "C:/fresh",
-      projectPaths: ["C:/fresh", "C:/other"],
-      archivedProjectPaths: ["C:/fresh-archive"],
-    });
-    const merged = mergeSettingsForSavePreservingProjects(draft, fresh);
+  it(
+    "still adopts projectPaths/projectPath and archivedProjectPaths from the fresh settings",
+    () => {
+      const draft = settings({
+        projectPath: "C:/stale",
+        projectPaths: ["C:/stale"],
+        archivedProjectPaths: ["C:/draft-archive"],
+      });
+      const fresh = settings({
+        projectPath: "C:/fresh",
+        projectPaths: ["C:/fresh", "C:/other"],
+        archivedProjectPaths: ["C:/fresh-archive"],
+      });
+      const merged = mergeSettingsForSavePreservingProjects(draft, fresh);
 
-    expect(merged.projectPath).toBe("C:/fresh");
-    expect(merged.projectPaths).toEqual(["C:/fresh", "C:/other"]);
-    expect(merged.archivedProjectPaths).toEqual(["C:/fresh-archive"]);
-  });
+      expect(merged.projectPath).toBe("C:/fresh");
+      expect(merged.projectPaths).toEqual(["C:/fresh", "C:/other"]);
+      expect(merged.archivedProjectPaths).toEqual(["C:/fresh-archive"]);
+    }
+  );
 });
 
 describe("mergeSettingsForSavePreservingProjects (configSeed normalization)", () => {
@@ -247,29 +257,32 @@ describe("mergeSettingsForSavePreservingProjects webserver seed rebasing", () =>
     expect(merged.npmUpdateNotificationsEnabled).toBe(false);
   });
 
-  it("keeps an intentional modal edit to one webserver field while rebasing unchanged fields", () => {
-    const modalSeed = settings({
-      webServerEnabled: false,
-      webServerPort: 8765,
-      webServerBind: "127.0.0.1",
-    });
-    const draft = settings({
-      webServerEnabled: true,
-      webServerPort: 8765,
-      webServerBind: "127.0.0.1",
-    });
-    const fresh = settings({
-      webServerEnabled: false,
-      webServerPort: 9000,
-      webServerBind: "0.0.0.0",
-    });
+  it(
+    "keeps an intentional modal edit to one webserver field while rebasing unchanged fields",
+    () => {
+      const modalSeed = settings({
+        webServerEnabled: false,
+        webServerPort: 8765,
+        webServerBind: "127.0.0.1",
+      });
+      const draft = settings({
+        webServerEnabled: true,
+        webServerPort: 8765,
+        webServerBind: "127.0.0.1",
+      });
+      const fresh = settings({
+        webServerEnabled: false,
+        webServerPort: 9000,
+        webServerBind: "0.0.0.0",
+      });
 
-    const merged = mergeSettingsForSavePreservingProjects(draft, fresh, modalSeed);
+      const merged = mergeSettingsForSavePreservingProjects(draft, fresh, modalSeed);
 
-    expect(merged.webServerEnabled).toBe(true);
-    expect(merged.webServerPort).toBe(9000);
-    expect(merged.webServerBind).toBe("0.0.0.0");
-  });
+      expect(merged.webServerEnabled).toBe(true);
+      expect(merged.webServerPort).toBe(9000);
+      expect(merged.webServerBind).toBe("0.0.0.0");
+    }
+  );
 
   it("keeps two-argument behavior for backwards-compatible callers", () => {
     const draft = settings({
@@ -382,14 +395,17 @@ describe("mergeSettingsForSavePreservingProjects api-server seed rebasing", () =
     expect("contextRegex" in (merged.agents[0] as object)).toBe(false);
   });
 
-  it("leaves an agent without the field unchanged (an_agent_without_the_field_is_unchanged)", () => {
-    const draft = settings({ agents: [agent({ id: "absent" })] });
+  it(
+    "leaves an agent without the field unchanged (an_agent_without_the_field_is_unchanged)",
+    () => {
+      const draft = settings({ agents: [agent({ id: "absent" })] });
 
-    const merged = mergeSettingsForSavePreservingProjects(draft, settings());
+      const merged = mergeSettingsForSavePreservingProjects(draft, settings());
 
-    expect("contextRegex" in (merged.agents[0] as object)).toBe(false);
-    expect(merged.agents[0]?.id).toBe("absent");
-  });
+      expect("contextRegex" in (merged.agents[0] as object)).toBe(false);
+      expect(merged.agents[0]?.id).toBe("absent");
+    }
+  );
 });
 
 describe("mergeSettingsForSavePreservingProjects (restart-resume fields)", () => {
@@ -413,7 +429,7 @@ describe("mergeSettingsForSavePreservingProjects (restart-resume fields)", () =>
 describe("response close preference rebasing", () => {
   it("normalizes old snapshots and preserves unedited concurrent preferences and projects", () => {
     const seed = settings();
-    const draft = settings({ responseCloseEnabled: true, responseCloseIdleSeconds: 30 });
+    const draft = settings({ responseCloseEnabled: true, responseCloseIdleSeconds: 60 });
     const fresh = settings({ responseCloseEnabled: false, responseCloseIdleSeconds: 120,
       projectPath: "C:/fresh", projectPaths: ["C:/fresh"], archivedProjectPaths: ["C:/archive"] });
     const merged = mergeSettingsForSavePreservingProjects(draft, fresh, seed);
@@ -424,7 +440,7 @@ describe("response close preference rebasing", () => {
     expect(merged.archivedProjectPaths).toEqual(["C:/archive"]);
     const defaults = mergeSettingsForSavePreservingProjects(settings(), settings(), seed);
     expect(defaults.responseCloseEnabled).toBe(true);
-    expect(defaults.responseCloseIdleSeconds).toBe(30);
+    expect(defaults.responseCloseIdleSeconds).toBe(60);
   });
 
   it("preserves explicit edits independently and normalizes absent fresh values", () => {
@@ -435,7 +451,7 @@ describe("response close preference rebasing", () => {
     expect(edited.responseCloseIdleSeconds).toBe(3600);
     const unedited = mergeSettingsForSavePreservingProjects(seed, settings(), seed);
     expect(unedited.responseCloseEnabled).toBe(true);
-    expect(unedited.responseCloseIdleSeconds).toBe(30);
+    expect(unedited.responseCloseIdleSeconds).toBe(60);
     const mixed = mergeSettingsForSavePreservingProjects(
       settings({ responseCloseEnabled: false, responseCloseIdleSeconds: 120 }),
       settings({ responseCloseEnabled: true, responseCloseIdleSeconds: 90 }), seed);
@@ -445,7 +461,50 @@ describe("response close preference rebasing", () => {
 });
 
 
-describe("manual container visibility save ownership", () => {
+describe.each([
+  ["menuGuardEnabled", true],
+  ["remoteAgentHelpEnabled", true],
+  ["autoGenerateTaskTitle", true],
+  ["ciActivityEnabled", true],
+  ["ciActivityNotifyOrchestrator", true],
+  ["branchStalenessEnabled", true],
+  ["branchStalenessNotifyOrchestrator", true],
+  ["coManagedEnabled", false],
+  ["containerOptionsEnabled", false],
+  ["codingAgentInstallEnabled", false],
+  ["specBoardEnabled", false],
+  ["webBrowserEnabled", false],
+] as const)("feature flag %s", (key, fallback) => {
+  function snapshot(value?: boolean) {
+    const result: Partial<AppSettings> = settings({ [key]: value });
+    if (value === undefined) delete result[key];
+    return result as AppSettings;
+  }
+
+  const merge = mergeSettingsForSavePreservingProjects;
+  it.each([false, true])("saves an edit from %s", (initial) => {
+    const seed = snapshot(initial);
+    expect(merge(snapshot(!initial), seed, seed)[key]).toBe(!initial);
+    expect(merge(snapshot(!initial), snapshot(initial), null)[key]).toBe(!initial);
+  });
+
+  it.each([false, true])("preserves a concurrent change from %s", (initial) => {
+    const fresh = snapshot(!initial);
+    expect(merge(snapshot(initial), fresh, snapshot(initial))[key]).toBe(!initial);
+    expect(merge(snapshot(), fresh, null)[key]).toBe(!initial);
+  });
+
+  it("compares defaults on reversion and omits absent fresh values", () => {
+    const fresh = snapshot(!fallback);
+    expect(merge(snapshot(fallback), fresh, snapshot())[key]).toBe(!fallback);
+    expect(merge(snapshot(), fresh, snapshot(fallback))[key]).toBe(!fallback);
+    expect(merge(snapshot(!fallback), snapshot(fallback), snapshot())[key]).toBe(!fallback);
+    const unchanged = merge(snapshot(!fallback), snapshot(), snapshot(!fallback));
+    expect(JSON.parse(JSON.stringify(unchanged))).not.toHaveProperty(key);
+  });
+});
+
+describe("container visibility save ownership", () => {
   for (const flag of [undefined, false, true]) {
     for (const image of ["", "   ", "image:latest", "  image:latest  "]) {
       it("preserves backend/flag ownership: " + flag + "/" + JSON.stringify(image), () => {
@@ -468,7 +527,9 @@ describe("manual container visibility save ownership", () => {
     const backend = { kind: "localProcess" as const, image: "  keep  " };
     const fresh = settings();
     delete fresh.containerOptionsEnabled;
-    const merged = mergeSettingsForSavePreservingProjects(settings({ agents: [agent({ backend })] }), fresh);
+    const draft = settings({ agents: [agent({ backend })] });
+    delete draft.containerOptionsEnabled;
+    const merged = mergeSettingsForSavePreservingProjects(draft, fresh);
     expect(merged.containerOptionsEnabled).toBeUndefined();
     expect(merged.agents[0]?.backend).toBe(backend);
   });
@@ -488,7 +549,9 @@ describe("manual container visibility save ownership", () => {
   });
   it.each([undefined, 30])("retains a null-seed draft %s", (draft) => {
     expect(mergeSettingsForSavePreservingProjects(
-      settings({ roomIdleConfirmationSeconds: draft }), settings({ roomIdleConfirmationSeconds: 60 }), null,
+      settings({ roomIdleConfirmationSeconds: draft }),
+      settings({ roomIdleConfirmationSeconds: 60 }),
+      null,
     ).roomIdleConfirmationSeconds).toBe(draft ?? 15);
   });
 });
@@ -635,4 +698,124 @@ describe("mergeSettingsForSavePreservingProjects outside-writer keys", () => {
     expect(merged.agents.map((a) => a.id)).toEqual(["new"]);
     expect(merged.responseCloseEnabled).toBe(false);
   });
+});
+
+describe("project skill seeding save", () => {
+  const both = { questionBoard: true, selfHandoff: true };
+  const boardOff = { questionBoard: false, selfHandoff: true };
+
+  it("names no flags when the draft matches the effective defaults", () => {
+    const draft = settings({ projectSkillSeeding: both });
+    const payload = withSkillSeedingChanges(settings(), draft, settings());
+    expect(payload.projectSkillSeeding.saveChanges).toStrictEqual({});
+  });
+
+  it("names only the changed self-handoff flag", () => {
+    const draft = settings({ projectSkillSeeding: { ...both, selfHandoff: false } });
+    const payload = withSkillSeedingChanges(draft, draft, settings());
+    expect(payload.projectSkillSeeding.saveChanges).toStrictEqual({ selfHandoff: false });
+  });
+
+  it("sends the user's question-board change in either direction", () => {
+    const on = settings({ projectSkillSeeding: both });
+    const off = settings({ projectSkillSeeding: boardOff });
+    const disable = withSkillSeedingChanges(on, off, on);
+    const enable = withSkillSeedingChanges(off, on, off);
+    expect(disable.projectSkillSeeding.saveChanges).toStrictEqual({ questionBoard: false });
+    expect(enable.projectSkillSeeding.saveChanges).toStrictEqual({ questionBoard: true });
+  });
+
+  it("names both effective draft flags without a modal seed", () => {
+    const draft = settings({ projectSkillSeeding: boardOff });
+    const explicit = withSkillSeedingChanges(settings(), draft, null);
+    const missing = withSkillSeedingChanges(settings(), undefined, null);
+    expect(explicit.projectSkillSeeding.saveChanges).toStrictEqual(boardOff);
+    expect(missing.projectSkillSeeding.saveChanges).toStrictEqual(both);
+  });
+
+  it("adds saveChanges to the IPC copy only", () => {
+    const next = settings({ projectSkillSeeding: { ...boardOff } });
+    const before = structuredClone(next);
+    const payload = withSkillSeedingChanges(next, next, settings());
+    expect(payload.projectSkillSeeding.saveChanges).toStrictEqual({ questionBoard: false });
+    expect(next).toStrictEqual(before);
+  });
+
+  it("adopts the backend's flags after saving without retaining saveChanges", async () => {
+    const next = settings({ projectSkillSeeding: both });
+    const api = {
+      saveDraft: vi.fn<(s: AppSettings) => Promise<void>>().mockResolvedValue(undefined),
+      get: vi.fn(async () => settings({ projectSkillSeeding: boardOff })),
+    };
+    await saveSkillAwareDraft(next, settings(), settings(), api);
+    expect(api.saveDraft).toHaveBeenCalledTimes(1);
+    expect(api.saveDraft).toHaveBeenCalledBefore(api.get);
+    expect(api.saveDraft.mock.calls[0][0].projectSkillSeeding).toStrictEqual({
+      ...both, saveChanges: {},
+    });
+    expect(next.projectSkillSeeding).toStrictEqual(boardOff);
+  });
+
+  it("rejects without refreshing or changing next when the save fails", async () => {
+    const next = settings({ projectSkillSeeding: { ...both } });
+    const before = structuredClone(next);
+    const api = {
+      saveDraft: vi.fn().mockRejectedValue(new Error("save failed")),
+      get: vi.fn(),
+    };
+    await expect(saveSkillAwareDraft(next, next, settings(), api)).rejects.toThrow("save failed");
+    expect(api.get).not.toHaveBeenCalled();
+    expect(next).toStrictEqual(before);
+  });
+
+  it("uses the committed draft as the next seed if refresh fails", async () => {
+    const next = settings({ projectSkillSeeding: both });
+    const draft = settings({ projectSkillSeeding: boardOff });
+    const api = {
+      saveDraft: vi.fn().mockResolvedValue(undefined),
+      get: vi.fn().mockRejectedValue(new Error("refresh failed")),
+    };
+    await saveSkillAwareDraft(next, draft, settings(), api);
+    expect(api.get).toHaveBeenCalledTimes(1);
+    expect(next.projectSkillSeeding).toStrictEqual(boardOff);
+    const retry = withSkillSeedingChanges(settings(), settings(), next);
+    expect(retry.projectSkillSeeding.saveChanges).toStrictEqual({ questionBoard: true });
+  });
+});
+
+it("sends touched commands only on Save and adopts the persisted map after retry", async () => {
+  const draft = settings({ agentAutoUpdateByCommand: { codex: true, opencode: true } });
+  const fresh = settings({ ...draft, mainSidebarWidth: 390 });
+  const next = mergeSettingsForSavePreservingProjects(draft, fresh, draft);
+  const saved = { codex: true, opencode: false };
+  const api = {
+    saveDraft: vi.fn(async (_payload: AppSettings) => {}),
+    get: vi.fn(async () => settings({ agentAutoUpdateByCommand: saved })),
+  };
+  api.saveDraft.mockRejectedValueOnce(new Error("full"));
+  const save = () => saveSkillAwareDraft(next, draft, draft, api, ["codex"]);
+  await expect(save()).rejects.toThrow("full");
+  expect(next.agentAutoUpdateByCommand.opencode).toBe(true);
+  await save();
+  expect(api.saveDraft).toHaveBeenCalledTimes(2);
+  for (const [payload] of api.saveDraft.mock.calls) {
+    expect(payload).toMatchObject({
+      agentAutoUpdateEdits: ["codex"], mainSidebarWidth: 390,
+      agentAutoUpdateByCommand: { codex: true, opencode: true },
+    });
+  }
+  expect(next.agentAutoUpdateByCommand).toEqual(saved);
+  for (const value of [draft, next, fresh]) {
+    expect(value).not.toHaveProperty("agentAutoUpdateEdits");
+  }
+});
+
+it("untouched legacy draft adopts a concurrent No without carrying edit metadata", async () => {
+  const next = settings({ agentAutoUpdateByCommand: { codex: true } });
+  const saveDraft = vi.fn(async (_payload: AppSettings) => {});
+  await saveSkillAwareDraft(next, next, next, {
+    saveDraft, get: async () => settings({ agentAutoUpdateByCommand: { codex: false } }),
+  });
+  expect(next.agentAutoUpdateByCommand.codex).toBe(false);
+  expect(saveDraft.mock.calls[0]?.[0]).not.toHaveProperty("agentAutoUpdateEdits");
 });

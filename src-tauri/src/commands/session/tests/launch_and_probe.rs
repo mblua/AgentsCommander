@@ -300,7 +300,7 @@ pub(super) fn inert_pi_spawn() -> crate::config::agent_command::AgentSpawnComman
 }
 
 fn probe_map() -> ContainerPathMap {
-    ContainerPathMap::new(r"C:\Users\maria\repo\.ac\wg-1\__agent_x", "/workspace").unwrap()
+    ContainerPathMap::new(r"C:\Users\tester\repo\.ac\wg-1\__agent_x", "/workspace").unwrap()
 }
 
 fn norm(path: &std::path::Path) -> String {
@@ -337,8 +337,8 @@ fn pi_provider_values_never_resolve_a_claude_probe() {
 
 #[test]
 fn resume_probe_target_local_uses_effective_config_dir_on_host() {
-    let cwd = r"C:\Users\maria\repo\.ac\wg-1\__agent_x";
-    let config_dir = r"C:\Users\maria\.claude-work";
+    let cwd = r"C:\Users\tester\repo\.ac\wg-1\__agent_x";
+    let config_dir = r"C:\Users\tester\.claude-work";
     let got = resume_probe_target_for_config_dir(
         SessionBackendKind::LocalProcess,
         None,
@@ -434,7 +434,7 @@ fn resume_probe_target_container_maps_bind_mounted_config_dir() {
     let got = resume_probe_target_for_config_dir(
         SessionBackendKind::ContainerTransport,
         Some(&map),
-        Some(r"C:\Users\maria\repo\.ac\wg-1\__agent_x\.claude"),
+        Some(r"C:\Users\tester\repo\.ac\wg-1\__agent_x\.claude"),
         "claude",
         &[],
         map.host_root(),
@@ -465,9 +465,9 @@ fn resume_probe_target_container_unmappable_config_dir_skips_probe_without_dupli
 
 fn cred_host_root() -> &'static str {
     if cfg!(windows) {
-        r"C:\Users\maria\repo\.ac\wg-1\__agent_x"
+        r"C:\Users\tester\repo\.ac\wg-1\__agent_x"
     } else {
-        "/Users/maria/repo/.ac/wg-1/__agent_x"
+        "/Users/tester/repo/.ac/wg-1/__agent_x"
     }
 }
 

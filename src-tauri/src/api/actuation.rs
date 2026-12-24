@@ -12,6 +12,7 @@
 use std::path::Path;
 
 use crate::api::message_store::INLINE_BODY_MAX_BYTES;
+use crate::config::sessions_persistence::PersistedPeerIndex;
 use crate::config::settings::SettingsState;
 
 use super::error::ApiError;
@@ -161,7 +162,7 @@ pub async fn resolve_api_send_target<H: ApiSendSettings + ?Sized>(
 pub fn lean_peers_via_api(
     bound_root: &str,
 ) -> Result<Vec<crate::config::teams::peer_projection::LeanPeerInfo>, ApiError> {
-    crate::config::teams::lean_peers(bound_root)
+    crate::config::teams::lean_peers::<PersistedPeerIndex>(bound_root)
         .map_err(|e| ApiError::Internal(format!("peer discovery failed: {e}")))
 }
 

@@ -3,7 +3,7 @@
 //! `SelectedSession`. Re-checking these facts just before the response is sent is done in
 //! `finalization.rs`; rate limits live in `limiter.rs`.
 
-use super::{
+use super::request::{
     PreparedSnapshotPayload, TerminalSnapshotRequesterSelector, TerminalSnapshotSourcePlane,
 };
 use crate::config::teams::VerifiedPtyInputIdentity;

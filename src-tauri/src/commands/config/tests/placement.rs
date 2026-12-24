@@ -187,3 +187,51 @@ async fn issue_2348_absent_disk_placement_keys_keep_the_caller_values() {
     assert_eq!(disk["mainGeometry"]["x"], json!(11.0));
     assert_eq!(disk["mainWindowDisplayState"], json!("normal"));
 }
+
+#[tokio::test]
+async fn issue_5914_only_ipc_saves_apply_save_changes() {
+    use crate::config::settings::{save_settings_to_path_preserving_project_paths, AppSettings};
+    use serde_json::{json, Value};
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("settings.json");
+    let mut file = serde_json::to_value(settings_with_single_agent()).unwrap();
+    file["projectSkillSeeding"] = json!({"questionBoard": false});
+    let reset = || std::fs::write(&path, file.to_string()).unwrap();
+    let save =
+        |candidate: &AppSettings| save_settings_to_path_preserving_project_paths(candidate, &path);
+    let assert_disk = |enabled: bool| {
+        let disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            disk["projectSkillSeeding"],
+            json!({"questionBoard": enabled, "selfHandoff": true})
+        );
+    };
+    reset();
+    let current: AppSettings = serde_json::from_value(file.clone()).unwrap();
+    let mut payload = current.clone();
+    payload.project_skill_seeding = serde_json::from_value(json!({
+        "questionBoard": false, "selfHandoff": true, "saveChanges": {"questionBoard": true}
+    }))
+    .unwrap();
+    let state = state_for(current.clone());
+    let (saved, _) = persist_protected_settings_update_with_saver(&state, payload.clone(), save)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(saved).unwrap()["projectSkillSeeding"],
+        json!({"questionBoard": true, "selfHandoff": true})
+    );
+    assert_disk(true);
+
+    reset();
+    let state = state_for(current);
+    persist_settings_draft_update_with_saver(&state, payload.clone(), save)
+        .await
+        .unwrap();
+    assert_disk(true);
+
+    reset();
+    save(&payload).unwrap();
+    assert_disk(false);
+}

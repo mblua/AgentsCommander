@@ -30,8 +30,15 @@ describe("generalSettingsIndex", () => {
   });
 
   it("matches section and category names", () => {
-    expect(keys("hotkeys")).toEqual(["screenshotCaptureHotkey", "screenshotHyprlandBind", "screenshotCopyPath", "sidebarCompactHotkey"]);
-    const network = GENERAL_SETTINGS_INDEX.filter((e) => e.category === "network").map((e) => e.key);
+    expect(keys("hotkeys")).toEqual([
+      "screenshotCaptureHotkey",
+      "screenshotHyprlandBind",
+      "screenshotCopyPath",
+      "sidebarCompactHotkey"
+    ]);
+    const network = GENERAL_SETTINGS_INDEX
+      .filter((e) => e.category === "network")
+      .map((e) => e.key);
     expect(keys("network")).toEqual(network);
   });
 
@@ -53,7 +60,34 @@ describe("generalSettingsIndex", () => {
       agents: 0,
       network: 0,
       system: 0,
+      featureFlags: 0,
     });
+  });
+});
+
+describe("Feature flags search", () => {
+  it("indexes both groups in display order and finds labels and raw keys", () => {
+    const stable = [
+      "menuGuardEnabled", "remoteAgentHelpEnabled", "autoGenerateTaskTitle",
+      "ciActivityEnabled", "ciActivityNotifyOrchestrator",
+      "branchStalenessEnabled", "branchStalenessNotifyOrchestrator",
+    ];
+    const development = [
+      "coManagedEnabled", "containerOptionsEnabled", "codingAgentInstallEnabled",
+      "specBoardEnabled", "webBrowserEnabled",
+    ];
+    const all = [...stable, ...development];
+    const results = searchGeneralSettings("Feature flags");
+    expect(results.map((entry) => entry.key)).toEqual(all);
+    expect(results.map((entry) => entry.section)).toEqual([
+      ...stable.map(() => "Stable"),
+      ...development.map(() => "In development, do not use"),
+    ]);
+    expect(keys("Feature flags Stable")).toEqual(stable);
+    expect(keys("Feature flags In development")).toEqual(development);
+    expect(keys("Remote agent help downloads")).toEqual(["remoteAgentHelpEnabled"]);
+    expect(keys("Web browser (WWW) button")).toEqual(["webBrowserEnabled"]);
+    for (const key of all) expect(keys(key)).toEqual([key]);
   });
 });
 

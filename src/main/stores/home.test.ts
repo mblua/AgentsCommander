@@ -40,7 +40,9 @@ describe("homeStore", () => {
   });
 
   it("fetch records error on failure and content stays null when no prior content", async () => {
-    (HomeAPI.fetchMarkdown as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("Network error: down"));
+    (HomeAPI.fetchMarkdown as ReturnType<typeof vi.fn>).mockRejectedValue(
+      new Error("Network error: down")
+    );
     await homeStore.fetch();
     expect(homeStore.content).toBeNull();
     expect(homeStore.error).toContain("Network error");

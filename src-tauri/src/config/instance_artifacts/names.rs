@@ -432,3 +432,7 @@ pub(crate) fn publication_temp_name_for_destination(
 ) -> String {
     format!(".{destination_file_name}.{pid}.{counter}.tmp")
 }
+
+pub(crate) const PROJECT_COLORS_FILE: &str = "project-colors.json";
+pub(crate) const PROJECT_COLORS_LOCK: &str = ".project-colors.json.lock";
+pub(crate) const PROJECT_COLORS_TRANSACTION: &str = ".project-colors.transaction.lock";

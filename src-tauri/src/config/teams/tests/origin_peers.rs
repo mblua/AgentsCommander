@@ -1,5 +1,6 @@
 use super::*;
 
+use crate::config::sessions_persistence::PersistedPeerIndex;
 use std::path::PathBuf;
 
 /// Builds the `discover_origin_peers` replica-scan fixture under `tmp` and
@@ -25,7 +26,7 @@ fn make_origin_peers_fixture(tmp: &Path) -> (PathBuf, PathBuf) {
     (parent, alpha)
 }
 
-fn sorted_peer_names(peers: &[PeerInfo]) -> Vec<String> {
+fn sorted_peer_names(peers: &[PeerRow]) -> Vec<String> {
     let mut names: Vec<String> = peers.iter().map(|p| p.name.clone()).collect();
     names.sort();
     names
@@ -41,7 +42,10 @@ fn origin_peers_lists_wg_replicas_with_team_and_skips_self() {
     let (parent, alpha) = make_origin_peers_fixture(temp.path());
     let root = path_string(&alpha);
 
-    let peers = super::discovery::discover_origin_peers(&root, &[path_string(&parent)]);
+    let peers = super::discovery::discover_origin_peers::<PersistedPeerIndex>(
+        &root,
+        &[path_string(&parent)],
+    );
 
     assert_eq!(
         sorted_peer_names(&peers),
@@ -71,8 +75,10 @@ fn origin_peers_dedupes_same_project_listed_twice() {
     let root = path_string(&temp.path().join("origin").join("_agent_outside"));
     let proj = path_string(&parent.join("proj"));
 
-    let peers =
-        super::discovery::discover_origin_peers(&root, &[path_string(&parent), proj.clone(), proj]);
+    let peers = super::discovery::discover_origin_peers::<PersistedPeerIndex>(
+        &root,
+        &[path_string(&parent), proj.clone(), proj],
+    );
 
     assert_eq!(
         sorted_peer_names(&peers),
@@ -91,9 +97,14 @@ fn origin_peers_skips_missing_project_path() {
     let root = path_string(&alpha);
     let missing = path_string(&temp.path().join("missing"));
 
-    let with_missing =
-        super::discovery::discover_origin_peers(&root, &[missing, path_string(&parent)]);
-    let parent_only = super::discovery::discover_origin_peers(&root, &[path_string(&parent)]);
+    let with_missing = super::discovery::discover_origin_peers::<PersistedPeerIndex>(
+        &root,
+        &[missing, path_string(&parent)],
+    );
+    let parent_only = super::discovery::discover_origin_peers::<PersistedPeerIndex>(
+        &root,
+        &[path_string(&parent)],
+    );
 
     assert_eq!(
         sorted_peer_names(&with_missing),

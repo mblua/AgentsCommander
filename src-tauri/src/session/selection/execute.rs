@@ -7,7 +7,7 @@
 
 use crate::session::warnings::SessionWarning;
 
-use super::replacement::OwnedReplacementContinuation;
+use super::envelope::OwnedReplacementContinuation;
 
 use std::sync::{Arc, Mutex};
 
@@ -417,7 +417,7 @@ pub(super) async fn execute_entry_rollback_create<C: SelectionContext>(
     if let Err(error) = kill {
         effect.complete(Err(error));
         if let Ok(mut state) = owner.state.lock() {
-            state.stage = ReplacementStage::Ambiguous;
+            owner.transition(&mut state, ReplacementStage::Ambiguous);
             state.retained_reason = Some("entry pending backend rollback failed".into());
         }
         return;
@@ -449,7 +449,7 @@ pub(super) async fn execute_entry_rollback_create<C: SelectionContext>(
             }
         }
         if result.is_err() {
-            state.stage = ReplacementStage::Ambiguous;
+            owner.transition(&mut state, ReplacementStage::Ambiguous);
             state.retained_reason = Some("entry pending manager rollback failed".into());
         }
     }

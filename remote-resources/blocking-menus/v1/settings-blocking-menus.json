@@ -50,6 +50,12 @@
         "notification": "claude is waiting for you to answer the folder-trust menu in this terminal",
         "enabled": true,
         "capturedAgainst": "claude / Linux"
+      },
+      {
+        "pattern": "^[^A-Za-z0-9]*API Error: The response stopped arriving\\b",
+        "notification": "claude stopped receiving the API response; its response may be incomplete; check this terminal",
+        "enabled": true,
+        "capturedAgainst": "claude / Linux"
       }
     ],
     "codex": [

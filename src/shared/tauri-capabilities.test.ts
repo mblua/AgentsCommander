@@ -75,7 +75,7 @@ const BUILDERS: Record<string, number> = {
 };
 /** `?window=` routes in src/main.tsx; a new route needs a decision here. */
 const ROUTES = ["terminal", "detached", "resource-monitor", "watchers", "screenshot-overlay",
-  "spec-board"];
+  "spec-board", "questions"];
 const RUST_SRC = new URL("../../src-tauri/src/", import.meta.url);
 
 /** Relative file and folder paths under dir, recursive, with "/" (Windows gives "\\"). */

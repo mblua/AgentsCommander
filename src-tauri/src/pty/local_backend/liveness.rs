@@ -13,7 +13,7 @@ use crate::pty::context_scrape::{ContextSessionLiveness, ScreenRowsRead};
 use crate::pty::output::SessionIoFanout;
 use crate::pty::spawn_diagnostics::{ChildLiveness, SpawnRecord};
 
-use super::PtyInstance;
+use super::instance::PtyInstance;
 
 /// The body of `probe_child`, free over the map so the liveness gate can be
 /// driven by a test against a real `ConPTY` child.

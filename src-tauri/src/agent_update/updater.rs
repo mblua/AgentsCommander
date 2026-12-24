@@ -5,13 +5,19 @@
 
 use super::gate::AgentUpdateGate;
 use super::plan::UpdateTarget;
-use super::target::{StepAdmission, TargetWork};
-use super::{AgentUpdateChange, AgentUpdateOutcome, AgentUpdateResult};
 #[cfg(test)]
-use super::{AgentUpdateNode, CANCELLATION_CLEANUP_ERROR};
+use super::target::AgentUpdateNode;
+use super::target::{
+    AgentUpdateChange, AgentUpdateOutcome, AgentUpdateResult, StepAdmission, TargetWork,
+};
 use crate::agent_version::{InstallState, InstallStatus, RetainedProbeOwner};
 use crate::config::agent_path::effective_search_path;
 use std::time::Duration;
+
+/// Per-update-command-step cap. On expiry the whole tree is killed and the step
+/// is reported failed; startup continues.
+pub(super) const UPDATE_STEP_TIMEOUT: Duration = Duration::from_secs(300);
+pub(super) const CANCELLATION_CLEANUP_ERROR: &str = "Cancellation cleanup did not complete.";
 
 #[cfg(test)]
 pub(crate) use crate::process::agent::update::{

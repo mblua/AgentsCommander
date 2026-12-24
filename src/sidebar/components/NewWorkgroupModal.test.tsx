@@ -4,9 +4,19 @@ import { createSignal } from "solid-js";
 import NewWorkgroupModal from "./NewWorkgroupModal";
 import type { AcTeam } from "../../shared/types";
 import { FakeTransport } from "../../shared/testing/fake-transport";
-import { click, discovery, input, renderWithFakeTransport, resetUiStoresForTests, waitFor } from "../../shared/testing/ui-harness";
+import {
+  click,
+  discovery,
+  input,
+  renderWithFakeTransport,
+  resetUiStoresForTests,
+  waitFor
+} from "../../shared/testing/ui-harness";
 
-import { executeAutomationRequest, resetAutomationBridgeForTests } from "../../shared/automation-bridge";
+import {
+  executeAutomationRequest,
+  resetAutomationBridgeForTests
+} from "../../shared/automation-bridge";
 import type { UiAutomationAction } from "../../shared/types";
 import { stubAutomationGeometry } from "../../shared/testing/automation-geometry";
 
@@ -57,12 +67,14 @@ async function expectConfirmedListHidden() {
 }
 
 const projectPath = "C:\Project";
-const teams = (names: string[]): AcTeam[] => names.map(name => ({ name, agents: [], coordinator: "" }));
+const teams = (names: string[]): AcTeam[] =>
+  names.map(name => ({ name, agents: [], coordinator: "" }));
 let rendered: ReturnType<typeof renderWithFakeTransport> | undefined;
 const originalScrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
 const search = () => document.querySelector<HTMLInputElement>("#new-room-team-search")!;
 const list = () => document.querySelector<HTMLDivElement>("#new-room-team-list")!;
-const title = () => document.querySelector<HTMLInputElement>('input[placeholder="Task title (optional)"]')!;
+const title = () =>
+  document.querySelector<HTMLInputElement>('input[placeholder="Task title (optional)"]')!;
 const create = () => document.querySelector<HTMLButtonElement>(".new-agent-create-btn")!;
 const rows = () => Array.from(list().querySelectorAll<HTMLDivElement>('[role="option"]'));
 const options = () => rows().map(row => row.textContent);
@@ -82,8 +94,10 @@ function composition(type: "compositionstart" | "compositionend") {
 }
 function reopen() { title().focus(); search().focus(); }
 function expectActive(index: number) {
-  expect(search().getAttribute("aria-activedescendant")).toBe(index < 0 ? null : `new-room-team-option-${index}`);
-  expect(rows().filter(row => row.getAttribute("aria-selected") === "true")).toHaveLength(index < 0 ? 0 : 1);
+  expect(search().getAttribute("aria-activedescendant"))
+    .toBe(index < 0 ? null : `new-room-team-option-${index}`);
+  expect(rows().filter(row => row.getAttribute("aria-selected") === "true"))
+    .toHaveLength(index < 0 ? 0 : 1);
   rows().forEach((row, i) => {
     expect(row.getAttribute("aria-selected")).toBe(String(i === index));
     expect(row.getAttribute("data-ac-state")).toBe(i === index ? "active" : "inactive");
@@ -102,7 +116,11 @@ function mount(names = ["Alpha", "Beta"]) {
 beforeEach(() => {
   resetUiStoresForTests();
   resetAutomationBridgeForTests();
-  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, writable: true, value: vi.fn() });
+  Object.defineProperty(Element.prototype, "scrollIntoView", {
+    configurable: true,
+    writable: true,
+    value: vi.fn()
+  });
 });
 afterEach(() => {
   rendered?.cleanup();
@@ -110,7 +128,8 @@ afterEach(() => {
   resetUiStoresForTests();
   document.body.replaceChildren();
   vi.restoreAllMocks();
-  if (originalScrollIntoView) Object.defineProperty(Element.prototype, "scrollIntoView", originalScrollIntoView);
+  if (originalScrollIntoView)
+    Object.defineProperty(Element.prototype, "scrollIntoView", originalScrollIntoView);
   else delete (Element.prototype as Partial<Element>).scrollIntoView;
 });
 
@@ -119,7 +138,9 @@ describe("New Room focused button Enter (#2809)", () => {
     { names: ["Alpha"], draft: "", createEnabled: true },
     { names: ["Alpha"], draft: "Draft", createEnabled: true },
     { names: ["Alpha", "Beta"], draft: "", createEnabled: false },
-  ])("Cancel Enter with $names and title '$draft' closes without creating", async ({ names, draft, createEnabled }) => {
+  ])(
+    "Cancel Enter with $names and title '$draft' closes without creating",
+    async ({ names, draft, createEnabled }) => {
     const { fake, onClose } = mount(names);
     input(title(), draft);
     expect(create().disabled).toBe(!createEnabled);
@@ -169,7 +190,9 @@ describe("New Room focused button Enter (#2809)", () => {
 });
 
 describe("New Room team search and optional title (#2788)", () => {
-  it("multiple teams mount focused/open without active option; Enter consumes without creating", () => {
+  it(
+    "multiple teams mount focused/open without active option; Enter consumes without creating",
+    () => {
     const { fake, onClose } = mount();
     expect(document.activeElement).toBe(search());
     expect(search().getAttribute("aria-expanded")).toBe("true");
@@ -182,7 +205,9 @@ describe("New Room team search and optional title (#2788)", () => {
     expect(list().hidden).toBe(false);
   });
 
-  it("D2-b: unique team mounts confirmed/closed and the very first Enter creates exactly once", async () => {
+  it(
+    "D2-b: unique team mounts confirmed/closed and the very first Enter creates exactly once",
+    async () => {
     const { fake, onClose } = mount(["Alpha"]);
     expect(document.activeElement).toBe(search());
     expect(search().value).toBe("Alpha");
@@ -194,7 +219,8 @@ describe("New Room team search and optional title (#2788)", () => {
     expect(confirmed().textContent).toBe("Selected team: Alpha");
     key(search(), "Enter");
     expect(fake.callsFor("create_workgroup")).toHaveLength(1);
-    expect(fake.lastCall("create_workgroup")?.args).toEqual({ projectPath, teamName: "Alpha", taskTitle: "" });
+    expect(fake.lastCall("create_workgroup")?.args)
+      .toEqual({ projectPath, teamName: "Alpha", taskTitle: "" });
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
@@ -237,7 +263,9 @@ describe("New Room team search and optional title (#2788)", () => {
     expect(fake.callsFor("create_workgroup")).toHaveLength(0);
   });
 
-  it("clamps arrows without wrapping, updates active ARIA, scrolls nearest and never confirms", () => {
+  it(
+    "clamps arrows without wrapping, updates active ARIA, scrolls nearest and never confirms",
+    () => {
     mount();
     expect(key(search(), "ArrowDown").defaultPrevented).toBe(true);
     expectActive(0);
@@ -296,11 +324,14 @@ describe("New Room team search and optional title (#2788)", () => {
     key(search(), "Enter");
     key(search(), "Enter");
     expect(fake.callsFor("create_workgroup")).toHaveLength(1);
-    expect(fake.lastCall("create_workgroup")?.args).toEqual({ projectPath, teamName: "Alpha", taskTitle: "" });
+    expect(fake.lastCall("create_workgroup")?.args)
+      .toEqual({ projectPath, teamName: "Alpha", taskTitle: "" });
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
-  it("Tab closes without confirming/consuming; explicit title focus preserves draft and blur preserves confirmation", () => {
+  it(
+    "Tab closes without confirming/consuming; explicit title focus preserves draft and blur preserves confirmation",
+    () => {
     const { fake } = mount();
     input(title(), "Draft");
     input(search(), "Alpha");
@@ -320,12 +351,15 @@ describe("New Room team search and optional title (#2788)", () => {
     expect(confirmed().textContent).toBe("Selected team: Alpha");
     expect(list().hidden).toBe(true);
     expect(fake.callsFor("create_workgroup")).toHaveLength(0);
-    expect(Array.from(document.querySelectorAll(".new-room-modal input, .new-room-modal button"))).toEqual([
-      search(), title(), document.querySelector('[data-ac-testid="newRoom.cancel"]'), create(),
-    ]);
+    expect(Array.from(document.querySelectorAll(".new-room-modal input, .new-room-modal button")))
+      .toEqual([
+        search(), title(), document.querySelector('[data-ac-testid="newRoom.cancel"]'), create(),
+      ]);
   });
 
-  it("row mousedown is canceled to retain focus; click confirms without focusable row or reopening", () => {
+  it(
+    "row mousedown is canceled to retain focus; click confirms without focusable row or reopening",
+    () => {
     mount();
     const row = rows()[1];
     expect(row.getAttribute("tabindex")).toBe("-1");
@@ -370,7 +404,9 @@ describe("New Room team search and optional title (#2788)", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("compositionstart then real blur without compositionend releases the document Escape guard", () => {
+  it(
+    "compositionstart then real blur without compositionend releases the document Escape guard",
+    () => {
     const { fake, onClose } = mount();
     composition("compositionstart");
     input(search(), "Al");
@@ -384,7 +420,9 @@ describe("New Room team search and optional title (#2788)", () => {
     expect(confirmed().textContent).toBe("No team selected.");
   });
 
-  it("refresh preserves open/free query/title, resets active, and retains/removes confirmation by name", () => {
+  it(
+    "refresh preserves open/free query/title, resets active, and retains/removes confirmation by name",
+    () => {
     const { setTeams } = mount();
     input(title(), "Draft");
     input(search(), "  ALP ");
@@ -417,7 +455,9 @@ describe("New Room team search and optional title (#2788)", () => {
     expect(document.querySelector(".modal-overlay")).toBeTruthy();
   });
 
-  it("D2-b bridge confirms the unique team before any key, with list/row present but hidden", async () => {
+  it(
+    "D2-b bridge confirms the unique team before any key, with list/row present but hidden",
+    async () => {
     stubAutomationGeometry();
     mount(["dev-alpha"]);
     const combo = await automate("query", "newRoom.teamSearch");
@@ -431,7 +471,9 @@ describe("New Room team search and optional title (#2788)", () => {
     await expectConfirmedListHidden();
   });
 
-  it("exposes all unique R2 targets and confirms/invalidates teams through the real bridge", async () => {
+  it(
+    "exposes all unique R2 targets and confirms/invalidates teams through the real bridge",
+    async () => {
     stubAutomationGeometry();
     const { setTeams } = mount(["dev-alpha", "dev-beta", "ops"]);
     expect((await automate("query", "newRoom.modal")).role).toBe("dialog");
@@ -443,10 +485,13 @@ describe("New Room team search and optional title (#2788)", () => {
     expect(search().getAttribute("aria-autocomplete")).toBe("list");
     expect(search().getAttribute("aria-controls")).toBe(list().id);
     expect(document.querySelector('label[for="new-room-team-search"]')?.textContent).toBe("Team");
-    expect(document.querySelector('label[for="new-room-task-title"]')?.textContent).toBe("Task Title");
-    expect((await automate("query", "newRoom.taskTitle")).metadata.detail).toBe("Task title (optional)");
+    expect(document.querySelector('label[for="new-room-task-title"]')?.textContent)
+      .toBe("Task Title");
+    expect((await automate("query", "newRoom.taskTitle")).metadata.detail)
+      .toBe("Task title (optional)");
     expect((await automate("query", "newRoom.taskTitle.hint")).role).toBe("text");
-    expect((await automate("query", "newRoom.taskTitle.hint")).text).toBe("Leave empty to start with Clean.");
+    expect((await automate("query", "newRoom.taskTitle.hint")).text)
+      .toBe("Leave empty to start with Clean.");
     expect((await automate("query", "newRoom.cancel")).text).toBe("Cancel");
     expect(document.querySelector("#task-keyhint")?.textContent).toBe("Enter to create");
     const retired = await request("query", "newRoom.team");
@@ -508,7 +553,8 @@ describe("New Room team search and optional title (#2788)", () => {
     await confirmation("");
     expect((await automate("query", "newRoom.create")).disabled).toBe(true);
     await automate("setValue", "newRoom.teamSearch", "missing");
-    expect((await automate("query", "newRoom.team.empty")).text).toBe("No teams match your search.");
+    expect((await automate("query", "newRoom.team.empty")).text)
+      .toBe("No teams match your search.");
     const status = document.querySelector('[data-ac-testid="newRoom.team.empty"]');
     expect(status?.tagName).toBe("OUTPUT");
     expect(status?.getAttribute("data-ac-role")).toBe("status");
@@ -529,7 +575,9 @@ describe("New Room team search and optional title (#2788)", () => {
     await projection([], -1);
     expect((await automate("query", "newRoom.create")).disabled).toBe(true);
   });
-  it("filters names with trimmed case-insensitive substrings, preserves order and requires selection after edits", () => {
+  it(
+    "filters names with trimmed case-insensitive substrings, preserves order and requires selection after edits",
+    () => {
     const { setTeams } = mount(["Beta", "Alpha", "alphabet"]);
     expect(document.activeElement).toBe(search());
     expect(create().disabled).toBe(true);
@@ -571,7 +619,9 @@ describe("New Room team search and optional title (#2788)", () => {
     expect(create().disabled).toBe(true);
   });
 
-  it("preselects only an initially unique team and invalidates removed teams while retaining drafts", () => {
+  it(
+    "preselects only an initially unique team and invalidates removed teams while retaining drafts",
+    () => {
     const { setTeams } = mount(["Alpha"]);
     expect(search().value).toBe("Alpha");
     expect(list().hidden).toBe(true);
@@ -591,7 +641,9 @@ describe("New Room team search and optional title (#2788)", () => {
     expect(title().value).toBe("Draft");
   });
 
-  it("B2-A: open-list Enter with a confirmed team consumes; Enter in title creates once with empty title", async () => {
+  it(
+    "B2-A: open-list Enter with a confirmed team consumes; Enter in title creates once with empty title",
+    async () => {
     const { fake, onClose } = mount();
     choose("Beta");
     expect(create().disabled).toBe(false);
@@ -607,11 +659,14 @@ describe("New Room team search and optional title (#2788)", () => {
     key(title(), "Enter");
     key(title(), "Enter");
     expect(fake.callsFor("create_workgroup")).toHaveLength(1);
-    expect(fake.lastCall("create_workgroup")?.args).toEqual({ projectPath, teamName: "Beta", taskTitle: "" });
+    expect(fake.lastCall("create_workgroup")?.args)
+      .toEqual({ projectPath, teamName: "Beta", taskTitle: "" });
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
 
-  it("B2-A: first Escape preserves confirmation and focus; second bubbling Escape closes exactly once", () => {
+  it(
+    "B2-A: first Escape preserves confirmation and focus; second bubbling Escape closes exactly once",
+    () => {
     const { onClose } = mount();
     choose("Alpha");
     expect(create().disabled).toBe(false);
@@ -644,7 +699,9 @@ describe("New Room team search and optional title (#2788)", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it.each([["   ", ""], ["  Explicit title  ", "Explicit title"]])("sends trimmed title %j as %j", async (draft, expected) => {
+  it.each([["   ", ""], ["  Explicit title  ", "Explicit title"]])(
+    "sends trimmed title %j as %j",
+    async (draft, expected) => {
     const { fake, onClose } = mount(["Alpha"]);
     input(title(), draft);
     click(create());
@@ -652,7 +709,9 @@ describe("New Room team search and optional title (#2788)", () => {
     expect(fake.lastCall("create_workgroup")?.args.taskTitle).toBe(expected);
   });
 
-  it("blocks duplicates during pending creation and permits retry after a visible failure", async () => {
+  it(
+    "blocks duplicates during pending creation and permits retry after a visible failure",
+    async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const { fake, onClose } = mount(["Alpha"]);
     let reject!: (reason: string) => void;
@@ -663,10 +722,13 @@ describe("New Room team search and optional title (#2788)", () => {
     expect(create().disabled).toBe(true);
     expect(fake.callsFor("create_workgroup")).toHaveLength(1);
     expect(create().textContent).toBe("Creating...");
-    expect(document.querySelector(".wizard-loading")?.textContent).toBe("Creating room (cloning repos may take a moment)...");
-    expect(document.querySelector<HTMLButtonElement>('[data-ac-testid="newRoom.cancel"]')?.disabled).toBe(true);
+    expect(document.querySelector(".wizard-loading")?.textContent)
+      .toBe("Creating room (cloning repos may take a moment)...");
+    expect(document.querySelector<HTMLButtonElement>('[data-ac-testid="newRoom.cancel"]')?.disabled)
+      .toBe(true);
     reject("Clone failed");
-    await waitFor(() => expect(document.querySelector(".new-agent-error")?.textContent).toBe("Clone failed"));
+    await waitFor(() => expect(document.querySelector(".new-agent-error")?.textContent)
+      .toBe("Clone failed"));
     expect(create().disabled).toBe(false);
     fake.resolve("create_workgroup", undefined);
     click(create());

@@ -145,6 +145,8 @@ function parseParams(name: string, file: string, raw: string, failures: string[]
       continue;
     }
     const type = parsed.type.trim();
+    // The CommandArg implementation in lib.rs extracts ArchivePty from Tauri state.
+    if (type === "ArchivePty<'_>") continue;
     if (INJECTED.test(type.replace(/^&\s*/, ""))) continue;
     keys.push({ key: camelKey(parsed.ident), required: !/^Option\s*</.test(type) });
   }

@@ -6,16 +6,18 @@
 
 mod blocking_menu;
 mod command;
-mod file;
+pub(crate) mod file;
 mod help;
 mod instance;
 mod profile;
 
 use super::{default_true, AppSettings, ConfigSeedConfig};
+#[cfg(test)]
+pub(crate) use crate::config::local_config_io::pretty_json_bytes;
 use crate::config::placeholders::AC_PLACEHOLDER_TOKENS;
-use crate::pty::backend::SessionBackendKind;
+use crate::pty::backend_kind::SessionBackendKind;
 pub(crate) use blocking_menu::{
-    accept_remote_blocking_menus_response, export_blocking_menus_with_startup, pretty_json_bytes,
+    accept_remote_blocking_menus_response, export_blocking_menus_with_startup,
     read_remote_blocking_menus_check_stamp, write_remote_blocking_menus_cache,
     write_remote_blocking_menus_check_stamp, REMOTE_BLOCKING_MENUS_MAX_BYTES,
 };
@@ -36,20 +38,21 @@ pub(crate) use blocking_menu::{
 pub(crate) use command::known_agent_field;
 pub use command::validate_agent_commands;
 pub(crate) use command::{
-    command_token_basename, comparable_agent, deserialize_present_command,
+    command_executable_basename, comparable_agent, deserialize_present_command,
     raw_configuration_command, retain_configuration_commands,
     retain_configuration_commands_with_startup, select_configuration_command,
     validate_agent_command_text, StartupAgentRows, CONFIGURATION_COMMAND_PAIRS,
 };
 pub(crate) use file::{
-    agent_file_projection, deserialize_agent_file_source_preferences, persist_agent_file_edits,
-    remember_agent_file_locked, AgentFileReadReply, AgentFileReadRequest,
-    CatalogSourceOperationGuard,
+    agent_file_projection, decode_physical_catalog, deserialize_agent_file_source_preferences,
+    parse_catalog_schema2, validate_definition, validate_idle_burst_config,
+    validate_install_commands, AgentFileReadReply, AgentFileReadRequest, CodingAgentCatalogSchema2,
+    CodingAgentDefinition, IdentityCatalogError, IdleBurstConfig, InstallCommands,
 };
 #[cfg(test)]
 pub(crate) use file::{
     agent_file_read, list_agent_files, prepare_agent_file_edits, read_agent_file_snapshot,
-    save_agent_file_locked, AGENT_FILE_CHECKPOINT,
+    remember_agent_file_locked, save_agent_file_locked, AGENT_FILE_CHECKPOINT,
 };
 pub use file::{
     AgentFileEdits, AgentFileProfileEdit, AgentFileRow, AgentFileRowAction, AgentFileRowEdit,
@@ -70,9 +73,15 @@ pub(crate) use help::{
     EMBEDDED_AGENT_HELP_JSON, REMOTE_AGENT_HELP_SOURCE_REF,
 };
 pub use help::{
-    refresh_shipped_agent_help_from_config_dir, shipped_agent_help, AgentHelpEntry, AgentHelpFile,
-    AgentHelpLink, AgentHelpTip, AGENT_HELP_SCHEMA_VERSION,
+    shipped_agent_help, AgentHelpEntry, AgentHelpFile, AgentHelpLink, AgentHelpTip,
+    AGENT_HELP_SCHEMA_VERSION,
 };
+
+/// The startup entry point; the only agent-help function that resolves the config dir.
+pub fn refresh_shipped_agent_help_from_config_dir() {
+    self::help::refresh_shipped_agent_help_at(crate::config::settings::settings_path());
+}
+
 #[cfg(test)]
 pub(crate) use instance::{
     absent_main_overlay_comparison, agents_unreadable_startup_notice,
@@ -96,8 +105,8 @@ pub(crate) use profile::{
     capture_registered_profile_gate, captured_registered_profile_object,
     classify_registered_profile_inputs, coding_agent_identity_physical_from_raw,
     coding_agent_identity_with_physical_overlay, collect_registered_profile_gate,
-    decode_physical_catalog, duplicate_profile_document, normalized_profile_cells,
-    physical_profile_rows, physical_profile_sets, profile_container, project_physical_profiles,
+    duplicate_profile_document, normalized_profile_cells, physical_profile_rows,
+    physical_profile_sets, profile_container, project_physical_profiles,
     recheck_registered_profile_gate, refresh_coding_agent_identity_at_locked_path,
     refresh_physical_source_rows, registered_profile_raw_gate, registered_profiles_for_read,
     selected_registered_profile_owner, write_identity_rows, RegisteredProfileCapture,

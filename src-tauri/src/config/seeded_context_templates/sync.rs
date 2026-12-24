@@ -2,13 +2,17 @@
 //! advancing their state only after a successful publish.
 //! It does not update templates the user has edited.
 
-use super::{
-    create_backup, display_path, local_override_filename, read_validated_snapshot, sha256_hex,
+use super::state::{
+    display_path, local_override_filename, read_validated_snapshot, sha256_hex,
     validate_existing_dir, validate_existing_file, ContextPublication, ContextTemplateExecution,
     ContextTemplateReplacement, ContextTemplateSkipReason, ContextTemplateUpdate, LoadedState,
     SeededContextTemplateSpec, TemplatePublication, TemplateSyncOutcome,
 };
-use crate::config::session_context::atomically_replace_context_template;
+use crate::config::session_context::templates::publication::{
+    atomically_replace_context_template, write_template_if_missing_with_clock,
+    CreateOnlyPublication,
+};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn make_update(
@@ -35,18 +39,16 @@ pub(crate) fn create_missing_template(
     path: &Path,
     content: &str,
     clock: &mut dyn FnMut() -> chrono::DateTime<chrono::Utc>,
-) -> ContextTemplateExecution<crate::config::session_context::CreateOnlyPublication> {
-    let outcome = match crate::config::session_context::write_template_if_missing_with_clock(
-        path, content, clock,
-    ) {
+) -> ContextTemplateExecution<CreateOnlyPublication> {
+    let outcome = match write_template_if_missing_with_clock(path, content, clock) {
         Ok(outcome) => outcome,
         Err(error) => return ContextTemplateExecution::failed(error),
     };
     let published = match outcome {
-        crate::config::session_context::CreateOnlyPublication::Published { published_at } => {
+        CreateOnlyPublication::Published { published_at } => {
             Some(ContextPublication { published_at })
         }
-        crate::config::session_context::CreateOnlyPublication::AlreadyPresent => None,
+        CreateOnlyPublication::AlreadyPresent => None,
     };
     ContextTemplateExecution::from_parts(
         validate_existing_file(path, "Context template").map(|()| outcome),
@@ -65,7 +67,7 @@ pub(crate) fn auto_update_generated_template(
         spec,
         expected_file_sha256,
         clock,
-        crate::config::session_context::atomically_replace_context_template,
+        atomically_replace_context_template,
     )
 }
 
@@ -704,4 +706,76 @@ pub(crate) fn consume_template_execution(
         );
     }
     execution.completion
+}
+
+pub(crate) fn create_backup(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    let parent = path.parent().ok_or_else(|| {
+        format!(
+            "Could not resolve parent directory for context template {}",
+            path.display()
+        )
+    })?;
+    let filename = path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .ok_or_else(|| format!("Invalid context template filename {}", path.display()))?;
+    let timestamp = chrono::Utc::now().format("%Y%m%d-%H%M%SZ").to_string();
+
+    for index in 0..1000_u32 {
+        let backup_name = match index {
+            0 => format!("{filename}.bak"),
+            1 => format!("{filename}.{timestamp}.bak"),
+            n => format!("{filename}.{timestamp}.{n}.bak"),
+        };
+        let backup_path = parent.join(backup_name);
+        let mut file =
+            match crate::filesystem::context_templates::create_template_stage(&backup_path) {
+                Ok(file) => file,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(format!(
+                        "Failed to create backup context template {}: {}",
+                        backup_path.display(),
+                        e
+                    ))
+                }
+            };
+        if let Err(e) = file.write_all(bytes) {
+            return Err(format!(
+                "Failed to write backup context template {}: {}",
+                backup_path.display(),
+                e
+            ));
+        }
+        if let Err(e) = file.flush() {
+            return Err(format!(
+                "Failed to flush backup context template {}: {}",
+                backup_path.display(),
+                e
+            ));
+        }
+        if let Err(e) = file.sync_all() {
+            return Err(format!(
+                "Failed to sync backup context template {}: {}",
+                backup_path.display(),
+                e
+            ));
+        }
+        drop(file);
+        if let Ok(dir) = crate::filesystem::context_templates::open_template_directory(parent) {
+            if let Err(e) = dir.sync_all() {
+                log::warn!(
+                    "[context-templates] failed to sync backup directory {}: {}",
+                    parent.display(),
+                    e
+                );
+            }
+        }
+        return Ok(backup_path);
+    }
+
+    Err(format!(
+        "Failed to create a unique backup path for {}",
+        path.display()
+    ))
 }

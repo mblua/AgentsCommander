@@ -7,7 +7,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createRoot } from "solid-js";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import { __setTransportForTests } from "../../shared/ipc";
-import { baseSettings, discovery, resetUiStoresForTests, session, waitFor } from "../../shared/testing/ui-harness";
+import {
+  baseSettings,
+  discovery,
+  resetUiStoresForTests,
+  session,
+  waitFor
+} from "../../shared/testing/ui-harness";
 import type { CiState } from "../../shared/types";
 import { projectStore } from "./project";
 import { sessionsStore } from "./sessions";
@@ -61,8 +67,18 @@ async function seed() {
   await settingsStore.load();
   await projectStore.createAndLoad(projectPath);
   sessionsStore.setSessions([
-    session({ id: COORD_SESSION, name: `${ROOM}/orchestrator`, workingDirectory: coordPath, status: "idle" }),
-    session({ id: "session-member", name: `${ROOM}/member`, workingDirectory: memberPath, status: "idle" }),
+    session({
+      id: COORD_SESSION,
+      name: `${ROOM}/orchestrator`,
+      workingDirectory: coordPath,
+      status: "idle"
+    }),
+    session({
+      id: "session-member",
+      name: `${ROOM}/member`,
+      workingDirectory: memberPath,
+      status: "idle"
+    }),
   ]);
   return restore;
 }
