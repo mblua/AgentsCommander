@@ -12,8 +12,8 @@ import {
 import { WebBrowserAPI, type WebBrowserBounds } from "../../shared/ipc";
 import { webBrowserStore } from "../stores/webBrowser";
 
-// The native window paints above the DOM. Hide behind blocking overlays
-// and fit beside menus, leaving room for independent position and size rounding.
+// The native window paints above the DOM. Hide behind blocking overlays and fit
+// beside menus and toasts, leaving room for independent position and size rounding.
 const BLOCKING_SELECTOR = [
   ".modal-overlay",
   ".confirm-overlay",
@@ -31,7 +31,16 @@ const MENU_SELECTOR = [
   ".webserver-dropdown",
   ".session-context-menu",
   ".session-context-flyout",
+  // One-line notices that remove themselves after 3 s.
+  ".toast-error",
+  ".toast-success",
+  ".toast-warning",
+  ".toast-info",
 ].join(", ");
+
+// A toast can stay until dismissed, so following it frame by frame would never stop.
+// Its host moves only when it or the window changes size, and both schedule a measure.
+const TOAST_SELECTOR = ".toast-host";
 
 function overlaps(a: DOMRect, b: DOMRect): boolean {
   return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
@@ -53,8 +62,8 @@ export function isCovered(viewport: DOMRect, blockers: DOMRect[]): boolean {
 
 // Every maximal rectangle starts and ends at a viewport or obstacle edge.
 // Within each horizontal band the union of the blocked X intervals leaves the gaps.
-function largestFreeRect(viewport: DOMRect, menus: DOMRect[]): DOMRect | null {
-  const obstacles = menus
+function largestFreeRect(viewport: DOMRect, boxes: DOMRect[]): DOMRect | null {
+  const obstacles = boxes
     .filter((box) => overlaps(viewport, box))
     .map((box) => ({
       left: Math.max(viewport.left, box.left - 2),
@@ -254,7 +263,8 @@ const WebBrowserView: Component = () => {
       recordBox(inputs, toolbarRef.getBoundingClientRect());
       const mounted = document.querySelectorAll(MENU_SELECTOR);
       if (mounted.length) schedule();
-      const menus = visibleBoxes(mounted, inputs);
+      const boxes = visibleBoxes(mounted, inputs);
+      boxes.push(...visibleBoxes(document.querySelectorAll(TOAST_SELECTOR), inputs));
       inputs.push("blockers");
       const blockers = visibleBoxes(document.querySelectorAll(BLOCKING_SELECTOR), inputs);
       if (inputs.length !== previous.length || inputs.some((v, i) => v !== previous[i])) {
@@ -264,7 +274,7 @@ const WebBrowserView: Component = () => {
 
       const rect = viewportRef.getBoundingClientRect();
       const hide = rect.width < 1 || rect.height < 1 || isCovered(rect, blockers);
-      const free = hide ? null : largestFreeRect(rect, menus);
+      const free = hide ? null : largestFreeRect(rect, boxes);
       pane.target = free ? { bounds: physicalBounds(free, ratio), ratio } : null;
     },
   };
@@ -292,6 +302,8 @@ const WebBrowserView: Component = () => {
     if (viewportRef) resize.observe(viewportRef);
     if (parentRef) resize.observe(parentRef);
     if (toolbarRef) resize.observe(toolbarRef);
+    const toasts = document.querySelector(TOAST_SELECTOR);
+    if (toasts) resize.observe(toasts);
     const mutations = new MutationObserver(schedule);
     mutations.observe(document.body, { childList: true, subtree: true });
     window.addEventListener("resize", windowResize);

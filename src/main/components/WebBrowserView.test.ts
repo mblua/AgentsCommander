@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { render } from "solid-js/web";
 import WebBrowserView, { isCovered, physicalBounds } from "./WebBrowserView";
 import { webBrowserStore } from "../stores/webBrowser";
+import ToastHost from "../../shared/components/ToastHost";
+import { toastStore } from "../../shared/stores/toasts";
 
 const api = vi.hoisted(() => {
   const snapshot = { url: "about:blank", title: "", loading: false, visible: true };
@@ -72,6 +74,9 @@ describe("WebBrowserView placement", () => {
   let viewport: DOMRect;
   let parent: DOMRect;
   let toolbar: DOMRect;
+  let host: HTMLElement;
+  let hostBox: DOMRect;
+  let disposeHost: () => void;
   const observed = new Set<Element>();
 
   function mount() {
@@ -113,11 +118,17 @@ describe("WebBrowserView placement", () => {
     toolbar = rect(100, 60, 400, 40);
     root = document.createElement("div");
     document.body.append(root);
+    hostBox = rect(0, 0, 0, 0);
+    disposeHost = render(() => ToastHost({}), root);
+    host = document.querySelector<HTMLElement>(".toast-host")!;
+    host.getBoundingClientRect = () => hostBox;
     mount();
   });
 
   afterEach(async () => {
     dispose();
+    toastStore.clear();
+    disposeHost();
     root.remove();
     await settle();
     vi.unstubAllGlobals();
@@ -370,7 +381,7 @@ describe("WebBrowserView placement", () => {
     shown(100, 100, 198, 300);
   });
 
-  it.each(["menu", "parent", "toolbar", "window", "replacement"])(
+  it.each(["menu", "parent", "toolbar", "window", "replacement", "toast"])(
     "suppresses banner reflow until external change to %s",
     async (change) => {
       expect(observed).toEqual(
@@ -378,6 +389,7 @@ describe("WebBrowserView placement", () => {
           root.querySelector(".web-browser"),
           root.querySelector(".web-browser-toolbar"),
           root.querySelector(".web-browser-viewport"),
+          host,
         ]),
       );
       const menu = overlay("layout-dropdown", rect(450, 100, 100, 300));
@@ -409,6 +421,10 @@ describe("WebBrowserView placement", () => {
       if (change === "toolbar") {
         toolbar = rect(100, 60, 400, 42);
         resize();
+      }
+      if (change === "toast") {
+        hostBox = rect(0, 500, 10, 10);
+        toastStore.error("late");
       }
       if (change === "window") window.dispatchEvent(new Event("resize"));
       if (change === "replacement") {
@@ -593,6 +609,82 @@ describe("WebBrowserView placement", () => {
     expect(webBrowserStore.error).toBe("toolbar");
   });
 
+  function noNavigation() {
+    expect(api.navigate).not.toHaveBeenCalled();
+    expect(api.reload).not.toHaveBeenCalled();
+  }
+
+  it("follows a lasting toast without polling", async () => {
+    await tick();
+    const push = (message: string) =>
+      toastStore.warning(message, { tag: "blocked", pinned: true, durationMs: null });
+    hostBox = rect(250, 340, 420, 48);
+    push("waiting");
+    await tick();
+    shown(100, 100, 400, 238);
+    expect(frame).toBeUndefined();
+    hostBox = rect(250, 320, 420, 68);
+    push("waiting with a longer text");
+    await settle();
+    expect(frame).toBeUndefined();
+    expect(observed.has(host)).toBe(true);
+    resize();
+    await tick();
+    shown(100, 100, 400, 218);
+    hostBox = rect(250, 264, 420, 124);
+    toastStore.error("one more");
+    await tick();
+    shown(100, 100, 400, 162);
+    hostBox = rect(0, 0, 0, 0);
+    toastStore.clear();
+    await tick();
+    shown(100, 100, 400, 300);
+    counts(5, 0);
+    noNavigation();
+    expect(frame).toBeUndefined();
+  });
+
+  it("avoids a menu and a toast at once", async () => {
+    hostBox = rect(250, 340, 420, 48);
+    toastStore.error("x");
+    const menu = overlay("session-context-menu", rect(450, 100, 100, 100));
+    await tick();
+    shown(100, 100, 348, 238);
+    expect(frame).toBeDefined();
+    menu.remove();
+    await tick();
+    shown(100, 100, 400, 238);
+    expect(frame).toBeUndefined();
+  });
+
+  it("uses the gap beside a tall stack and hides without one", async () => {
+    hostBox = rect(250, 90, 420, 298);
+    toastStore.error("x");
+    await tick();
+    shown(100, 100, 148, 300);
+    hostBox = rect(90, 90, 420, 310);
+    resize();
+    await tick();
+    counts(1, 1);
+    hostBox = rect(0, 0, 0, 0);
+    toastStore.clear();
+    await tick();
+    shown(100, 100, 400, 300);
+  });
+
+  it.each(["toast-error", "toast-success", "toast-warning", "toast-info"])(
+    "makes room for the short notice %s",
+    async (name) => {
+      const notice = overlay(name, rect(250, 360, 300, 28));
+      await tick();
+      shown(100, 100, 400, 258);
+      notice.remove();
+      await tick();
+      shown(100, 100, 400, 300);
+      counts(2, 0);
+      expect(frame).toBeUndefined();
+    },
+  );
 });
 
 describe("WebBrowserView Go button", () => {
