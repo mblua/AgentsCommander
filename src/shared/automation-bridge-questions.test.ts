@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initAutomationBridge, resetAutomationBridgeForTests } from "./automation-bridge";
+import { makeVisible } from "./automation-bridge.testkit";
 import type { UiAutomationRequest } from "./types";
 
 const ipc = vi.hoisted(() => ({
@@ -18,41 +19,6 @@ vi.mock("./platform", () => ({ isTauri: false, isQuestionsPage: true }));
 vi.mock("./ipc", () => ipc);
 
 const { AutomationAPI, onUiAutomationRequest } = ipc;
-
-function domRect(x = 10, y = 20, width = 120, height = 30): DOMRect {
-  return {
-    x,
-    y,
-    width,
-    height,
-    top: y,
-    right: x + width,
-    bottom: y + height,
-    left: x,
-    toJSON: () => ({}),
-  } as DOMRect;
-}
-
-function domRectList(rect: DOMRect): DOMRectList {
-  const list = [rect] as unknown as DOMRectList;
-  Object.defineProperty(list, "item", {
-    configurable: true,
-    value: (index: number) => list[index] ?? null,
-  });
-  return list;
-}
-
-function makeVisible<T extends HTMLElement>(element: T, rect = domRect()): T {
-  Object.defineProperty(element, "getBoundingClientRect", {
-    configurable: true,
-    value: () => rect,
-  });
-  Object.defineProperty(element, "getClientRects", {
-    configurable: true,
-    value: () => domRectList(rect),
-  });
-  return element;
-}
 
 function addQuestionsRoot() {
   const root = makeVisible(document.createElement("div"));
