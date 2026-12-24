@@ -66,7 +66,7 @@ impl SourceReadContext {
         settings: &AppSettings,
         settings_path: &Path,
     ) -> Result<Self, SourcePreparationError> {
-        let primary = crate::config::coding_agents_catalog::primary_project_root(settings);
+        let primary = super::primary_project_root(settings);
         Self::from_primary(settings_path, primary)
     }
 
@@ -160,7 +160,7 @@ impl SourceReadContext {
         } else {
             self.catalog_root.clone()
         };
-        crate::config::coding_agents_catalog::independent_catalog_path(&ac, source.kind)
+        super::independent_catalog_path(&ac, source.kind)
             .ok_or(SourcePreparationError::ContextUnavailable)
     }
 }
@@ -398,7 +398,7 @@ pub(crate) fn source_snapshot_from_original(
             let catalog_gate = if source.kind == SourceKind::RegisteredInstance {
                 None
             } else {
-                crate::config::coding_agents_catalog::parse_strict_json(bytes)
+                crate::config::catalog_format::parse_strict_json(bytes)
                     .and_then(|value| decode_physical_catalog(&value))
                     .err()
                     .map(|reason| format!("{}: {reason}", path.display()))
@@ -418,7 +418,7 @@ pub(crate) fn source_snapshot_from_original(
                     .ok_or(SourcePreparationError::InvalidCandidate)
                     .and_then(|value| decode_registered_snapshot(&value, &mut snapshot))
             } else {
-                crate::config::coding_agents_catalog::parse_strict_json(bytes)
+                crate::config::catalog_format::parse_strict_json(bytes)
                     .and_then(|value| decode_catalog_snapshot(&value, &mut snapshot))
                     .map_err(|_| SourcePreparationError::InvalidCandidate)
             };

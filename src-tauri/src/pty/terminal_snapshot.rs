@@ -1,15 +1,17 @@
 //! Terminal snapshot service: prepares, admits and finalizes requests for a rendered snapshot
 //! of a session's terminal, for API and host callers.
-//! Owns request, context and prepared-payload types and the rate, in-flight and artifact limits.
-//! Submodules: `artifacts`, `audit`, `authority` (requester proof and target choice),
-//! `finalization` and `limiter`. Rendering itself comes from `terminal_snapshot_renderer`.
+//! Request and payload types live in `request`, shared state and limits in `state`.
+//! Authorization, auditing, artifacts, finalization and rate limiting use separate modules.
 
 mod artifacts;
 mod audit;
 mod authority;
 mod finalization;
+mod request;
+mod state;
 
-use crate::config::settings::SettingsState;
+pub(crate) use crate::app_state::RestoreInProgress;
+use crate::config::settings::instance::read_terminal_snapshot_security_settings_strict_offloaded;
 use crate::config::teams::VerifiedTerminalSnapshotRoute;
 #[cfg(test)]
 use crate::pty::backend::SessionBackendKind;
@@ -22,7 +24,6 @@ use crate::session::manager::SessionManager;
 use crate::session::manager::TerminalSnapshotSessionFact;
 #[cfg(test)]
 use crate::session::session::{SessionStatus, TEMP_SESSION_PREFIX};
-use artifacts::ArtifactRegistry;
 pub(crate) use artifacts::TerminalSnapshotArtifactCleanupOutcome;
 pub(crate) use audit::TerminalSnapshotAuditGuard;
 #[cfg(test)]
@@ -31,13 +32,20 @@ use authority::{
     augment_coordinator_project, authority_key, build_payload, clone_session_manager,
     prove_requester, same_authority, select_target_session, RequesterProof, SelectedSession,
 };
+use finalization::TerminalSnapshotBlockingStage;
 use finalization::{await_deadline, ensure_before_deadline, run_blocking_with_deadline};
 #[cfg(test)]
 use finalization::{final_revalidate_async, finalize_host_publication};
+pub(crate) use finalization::{TerminalSnapshotFinalization, TerminalSnapshotServiceContext};
 pub(crate) use limiter::SNAPSHOT_LIMITER_KEY_CAP;
-use limiter::{
-    decrement_counter, prune_map, LimiterLeaseInner, RequesterSnapshotPermit, RollingState,
+use limiter::{prune_map, LimiterLeaseInner, RequesterSnapshotPermit};
+pub(crate) use request::{
+    PreparedSnapshotPayload, TerminalSnapshotRequesterSelector, TerminalSnapshotServiceRequest,
+    TerminalSnapshotSourcePlane,
 };
+#[cfg(test)]
+use state::SNAPSHOT_INGRESS_LIMIT;
+pub(crate) use state::{TerminalSnapshotArtifactCleanupTaskScope, TerminalSnapshotState};
 #[cfg(test)]
 use std::collections::HashMap;
 use std::collections::VecDeque;
@@ -50,12 +58,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 #[cfg(test)]
 use terminal_snapshot_renderer::render_png;
+#[cfg(test)]
+use terminal_snapshot_renderer::TerminalSnapshotPayload;
 use terminal_snapshot_renderer::{
-    encode_api_json_success_from_model, encode_api_success_payload,
-    encode_host_json_success_from_model, encode_host_success_payload,
-    terminal_snapshot_json_bytes_from_model, terminal_snapshot_payload_bytes, TerminalScreenModel,
-    TerminalSnapshotFormat, TerminalSnapshotPayload, TerminalSnapshotReasonCode,
+    TerminalScreenModel, TerminalSnapshotFormat, TerminalSnapshotReasonCode,
 };
+#[cfg(test)]
+use test_support::TerminalSnapshotTestTaskOutput;
 #[cfg(all(test, unix))]
 use test_support::TerminalSnapshotUnixCleanupControl;
 #[cfg(test)]
@@ -65,9 +74,7 @@ pub(crate) use test_support::{
     TerminalSnapshotResponsePublicationFailure, TerminalSnapshotResponsePublicationStage,
     TerminalSnapshotTestLookupCounts,
 };
-#[cfg(test)]
-use test_support::{TerminalSnapshotTestState, TerminalSnapshotTestTaskOutput};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::sync::OwnedSemaphorePermit;
 use uuid::Uuid;
 
 mod limiter;
@@ -75,191 +82,9 @@ mod limiter;
 mod test_support;
 
 pub(crate) const SNAPSHOT_SERVER_TIMEOUT: Duration = Duration::from_secs(10);
-pub(crate) const SNAPSHOT_INGRESS_LIMIT: usize = 8;
 pub(crate) const SNAPSHOT_REQUESTER_RATE: usize = 6;
 pub(crate) const SNAPSHOT_INGRESS_RATE: usize = 30;
 pub(crate) const SNAPSHOT_GLOBAL_IN_FLIGHT: usize = 2;
-pub(crate) const SNAPSHOT_ARTIFACT_DIRECTORY_CAP: usize = 4_096;
-pub(crate) const SNAPSHOT_ARTIFACT_FILE_CAP: usize = 8_192;
-pub(crate) const SNAPSHOT_ARTIFACT_TTL: Duration = Duration::from_secs(60);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-enum TerminalSnapshotBlockingStage {
-    RouteVerification,
-    RouteProofs,
-    SessionSelection,
-    Capture,
-    JsonPayload,
-    PngPayload,
-    ApiEnvelope,
-    HostEnvelope,
-    FinalVerification,
-    #[cfg(test)]
-    TestResourceRetention,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TerminalSnapshotSourcePlane {
-    HostCli,
-    ContainerApi,
-}
-
-impl TerminalSnapshotSourcePlane {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::HostCli => "host_cli",
-            Self::ContainerApi => "container_api",
-        }
-    }
-}
-
-pub(crate) struct TerminalSnapshotServiceRequest {
-    pub request_id: Uuid,
-    pub target: String,
-    pub format: TerminalSnapshotFormat,
-    pub source_plane: TerminalSnapshotSourcePlane,
-    pub host_authorization_deadline: Option<(Instant, chrono::DateTime<chrono::Utc>)>,
-}
-
-impl std::fmt::Debug for TerminalSnapshotServiceRequest {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("TerminalSnapshotServiceRequest")
-            .field("format", &self.format)
-            .field("source_plane", &self.source_plane)
-            .field(
-                "has_host_authorization_deadline",
-                &self.host_authorization_deadline.is_some(),
-            )
-            .finish_non_exhaustive()
-    }
-}
-
-pub(crate) enum TerminalSnapshotRequesterSelector {
-    Host {
-        token: Uuid,
-        expected_root: crate::path_identity::VerifiedPathIdentity,
-        claimed_from: String,
-    },
-    ApiSession(Uuid),
-}
-
-impl std::fmt::Debug for TerminalSnapshotRequesterSelector {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(match self {
-            Self::Host { .. } => "TerminalSnapshotRequesterSelector::Host",
-            Self::ApiSession(_) => "TerminalSnapshotRequesterSelector::ApiSession",
-        })
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct TerminalSnapshotServiceContext {
-    pub session_manager: Arc<tokio::sync::RwLock<SessionManager>>,
-    pub pty_manager: Arc<std::sync::Mutex<PtyManager>>,
-    pub settings: SettingsState,
-    pub restore: Arc<crate::app_state::RestoreInProgress>,
-    pub purge: Arc<crate::session::purge_guard::PurgeGuard>,
-}
-
-pub(crate) enum PreparedSnapshotPayload {
-    Json {
-        request_id: String,
-        requester: String,
-        target: String,
-        model: Arc<TerminalScreenModel>,
-    },
-    Png(Box<TerminalSnapshotPayload>),
-}
-
-impl std::fmt::Debug for PreparedSnapshotPayload {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Json { model, .. } => formatter
-                .debug_struct("PreparedSnapshotPayload::Json")
-                .field("model", model)
-                .finish(),
-            Self::Png(payload) => formatter
-                .debug_tuple("PreparedSnapshotPayload::Png")
-                .field(payload)
-                .finish(),
-        }
-    }
-}
-
-impl PreparedSnapshotPayload {
-    #[cfg(test)]
-    fn retained_content_bytes(&self) -> usize {
-        match self {
-            Self::Json { model, .. } => model
-                .screen
-                .lines
-                .iter()
-                .map(|line| line.cells.len())
-                .sum::<usize>()
-                .saturating_mul(std::mem::size_of::<terminal_snapshot_renderer::TerminalCell>()),
-            Self::Png(payload) => match &**payload {
-                TerminalSnapshotPayload::Png { png, .. } => png.len(),
-                TerminalSnapshotPayload::Json { .. } => 0,
-            },
-        }
-    }
-
-    fn payload_bytes(&self) -> Result<u64, terminal_snapshot_renderer::ProtocolError> {
-        match self {
-            Self::Json {
-                request_id,
-                requester,
-                target,
-                model,
-            } => terminal_snapshot_json_bytes_from_model(request_id, requester, target, model),
-            Self::Png(payload) => terminal_snapshot_payload_bytes(payload),
-        }
-    }
-
-    fn encode_api(&self) -> Result<Vec<u8>, terminal_snapshot_renderer::ProtocolError> {
-        match self {
-            Self::Json {
-                request_id,
-                requester,
-                target,
-                model,
-            } => encode_api_json_success_from_model(request_id, requester, target, model),
-            Self::Png(payload) => encode_api_success_payload(payload),
-        }
-    }
-
-    fn encode_host(
-        &self,
-        request_id: &str,
-        confirmation_tag: &str,
-        expires_at: &str,
-    ) -> Result<Vec<u8>, terminal_snapshot_renderer::ProtocolError> {
-        match self {
-            Self::Json {
-                request_id: payload_request_id,
-                requester,
-                target,
-                model,
-            } => {
-                if payload_request_id != request_id {
-                    return Err(terminal_snapshot_renderer::ProtocolError::Invalid);
-                }
-                encode_host_json_success_from_model(
-                    request_id,
-                    confirmation_tag,
-                    expires_at,
-                    requester,
-                    target,
-                    model,
-                )
-            }
-            Self::Png(payload) => {
-                encode_host_success_payload(request_id, confirmation_tag, expires_at, payload)
-            }
-        }
-    }
-}
 
 pub(crate) struct TerminalSnapshotPrepared {
     payload: PreparedSnapshotPayload,
@@ -296,75 +121,6 @@ pub(crate) struct TerminalSnapshotPreAdmission {
 impl TerminalSnapshotPreAdmission {
     pub(crate) fn deadline(&self) -> Instant {
         self.deadline
-    }
-}
-
-pub(crate) struct TerminalSnapshotFinalization {
-    state: Arc<TerminalSnapshotState>,
-    context: TerminalSnapshotServiceContext,
-    manager: SessionManager,
-    requester: RequesterProof,
-    route: VerifiedTerminalSnapshotRoute,
-    selected: SelectedSession,
-    permit: RequesterSnapshotPermit,
-    audit: TerminalSnapshotAuditGuard,
-    deadline: Instant,
-    host_wall_deadline: Option<chrono::DateTime<chrono::Utc>>,
-    #[cfg(test)]
-    host_finalizer_control: Option<Arc<TerminalSnapshotHostFinalizerControl>>,
-}
-
-pub(crate) struct TerminalSnapshotDisclosure {
-    state: Arc<TerminalSnapshotState>,
-    permit: RequesterSnapshotPermit,
-    audit: TerminalSnapshotAuditGuard,
-    deadline: Instant,
-}
-
-impl TerminalSnapshotDisclosure {
-    pub(crate) fn remaining(&self) -> Result<Duration, TerminalSnapshotReasonCode> {
-        ensure_before_deadline(self.deadline, &self.state.shutdown)?;
-        Ok(self.deadline.saturating_duration_since(Instant::now()))
-    }
-
-    pub(crate) fn ensure_handoff(&self) -> Result<(), TerminalSnapshotReasonCode> {
-        ensure_before_deadline(self.deadline, &self.state.shutdown)
-    }
-
-    pub(crate) fn finalize_success(self) {
-        self.audit.finalize("succeeded", None);
-        drop(self.permit);
-    }
-
-    pub(crate) fn finalize_failure(self, reason: TerminalSnapshotReasonCode) {
-        self.audit.finalize_failure(reason);
-        drop(self.permit);
-    }
-}
-
-pub(crate) trait TerminalSnapshotArtifactCleanupTaskScope {
-    fn spawn_owned(&self, future: futures::future::BoxFuture<'static, ()>);
-}
-
-pub(crate) struct TerminalSnapshotState {
-    ingress: Arc<Semaphore>,
-    limiter: Arc<Mutex<RollingState>>,
-    artifacts: Arc<Mutex<ArtifactRegistry>>,
-    shutdown: crate::shutdown::ShutdownSignal,
-    #[cfg(test)]
-    test_state: TerminalSnapshotTestState,
-}
-
-impl TerminalSnapshotState {
-    pub(crate) fn new(shutdown: crate::shutdown::ShutdownSignal) -> Arc<Self> {
-        Arc::new(Self {
-            ingress: Arc::new(Semaphore::new(SNAPSHOT_INGRESS_LIMIT)),
-            limiter: Arc::new(Mutex::new(RollingState::default())),
-            artifacts: Arc::new(Mutex::new(ArtifactRegistry::default())),
-            shutdown,
-            #[cfg(test)]
-            test_state: TerminalSnapshotTestState::default(),
-        })
     }
 }
 
@@ -532,7 +288,7 @@ impl TerminalSnapshotState {
         ensure_before_deadline(deadline, &self.shutdown)?;
         let security = await_deadline(
             deadline,
-            crate::config::settings::read_terminal_snapshot_security_settings_strict_offloaded(),
+            read_terminal_snapshot_security_settings_strict_offloaded(),
         )
         .await
         .map_err(|reason| match reason {

@@ -34,5 +34,18 @@ pub fn broadcast_all<E: DesktopBroadcastEvents + ?Sized>(
     broadcaster.broadcast_event(event, payload);
 }
 
+fn broadcast_all_to_managed<E: ManagedBroadcastEvents + ?Sized>(
+    app: &E,
+    event: &str,
+    payload: &Value,
+) -> bool {
+    app.managed_event(event, payload)
+}
+
+/// Emit event to both Tauri windows and managed WebSocket clients.
+pub fn broadcast_all_r<E: ManagedBroadcastEvents + ?Sized>(app: &E, event: &str, payload: &Value) {
+    let _ = broadcast_all_to_managed(app, event, payload);
+}
+
 #[cfg(test)]
 mod tests;

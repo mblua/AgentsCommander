@@ -2,17 +2,28 @@
 //! config.json `context[]` entries and identity Role.md.
 //! It does not choose which coding agent file name to write.
 
+use super::agent_template::{resolve_captured_context, SessionParts};
 use super::default_context::SELF_CLEAR_MANUAL_SECTION;
+use super::default_context::{restrictions_for, strip_legacy_self_maintenance};
+use super::repos::{
+    detect_git_branch, display_path, ensure_replica_shared_locations, is_replica_agent_dir,
+    resolve_replica_matrix_root, resolved_paths_include_path, root_context_candidate, simple_hash,
+};
+use super::skill_index::{
+    discover_skill_index, resolve_skill_owner_root, sanitize_skill_metadata_for_context,
+    SkillIndex, ROLE_MD_FILENAME, SKILL_INDEX_TOTAL_MAX_BYTES,
+};
+use super::skill_sections::{
+    append_budget_summary, capture_project_skills, capture_team_skills, push_with_budget,
+    render_skills_section, skill_trigger_text,
+};
+use super::templates::defaults::ROOT_AGENT_CONTEXT_TEMPLATE_FILENAME;
+use super::templates::publication::managed_template_local_override;
+use super::templates::strip_yaml_frontmatter;
 #[cfg(test)]
 use super::ROOT_CONTEXT_TEST_CONFIG;
-use super::{
-    append_budget_summary, detect_git_branch, discover_skill_index, display_path,
-    ensure_session_context_with_config, is_replica_agent_dir, managed_template_local_override,
-    push_with_budget, resolved_paths_include_path, sanitize_skill_metadata_for_context,
-    simple_hash, skill_trigger_text, strip_yaml_frontmatter, write_combined_context_file,
-    SkillIndex, CONTEXT_TOKEN_GLOBAL, CONTEXT_TOKEN_REPOS, ROLE_MD_FILENAME,
-    ROOT_AGENT_CONTEXT_TEMPLATE_FILENAME, SKILL_INDEX_TOTAL_MAX_BYTES,
-};
+use crate::config::root_agent::CONTEXT_TOKEN_GLOBAL;
+
 use crate::config::instance_artifacts::CONTEXT_CACHE_DIR_NAME;
 use crate::filesystem::projects::entities::roles;
 use crate::filesystem::{directories, documents};
@@ -37,13 +48,14 @@ pub fn build_replica_context(
     cwd: &str,
     repo_mounts: Option<&crate::pty::container_repos::RepoMountResolution>,
 ) -> Result<Option<String>, String> {
-    build_replica_context_with_activation(cwd, repo_mounts, None)
+    build_replica_context_with_activation(cwd, repo_mounts, None, None)
 }
 
 pub(crate) fn build_replica_context_with_activation(
     cwd: &str,
     repo_mounts: Option<&crate::pty::container_repos::RepoMountResolution>,
     activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
+    parts: Option<&mut SessionParts>,
 ) -> Result<Option<String>, String> {
     // Root has a dedicated builder. This must stay the FIRST executable
     // line, ahead of the missing-config early return below: a Root without a
@@ -84,6 +96,7 @@ pub(crate) fn build_replica_context_with_activation(
                     None,
                     repo_mounts,
                     activation,
+                    parts,
                 );
             }
         }
@@ -96,6 +109,7 @@ pub(crate) fn build_replica_context_with_activation(
         Some(identity),
         repo_mounts,
         activation,
+        parts,
     )
 }
 
@@ -106,6 +120,7 @@ pub(crate) fn build_replica_context_from_config(
     repaired_identity: Option<crate::config::replica_identity::WgReplicaIdentity>,
     repo_mounts: Option<&crate::pty::container_repos::RepoMountResolution>,
     activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
+    mut parts: Option<&mut SessionParts>,
 ) -> Result<Option<String>, String> {
     // No "context" field → no replica context
     let context_array = match config.get("context").and_then(|v| v.as_array()) {
@@ -117,6 +132,7 @@ pub(crate) fn build_replica_context_from_config(
     let mut resolved_paths: Vec<(String, std::path::PathBuf)> = Vec::new(); // (label, abs_path)
     let mut missing: Vec<String> = Vec::new();
 
+    let mut globals = Vec::new();
     for entry in context_array {
         let raw = match entry.as_str() {
             Some(s) => s,
@@ -124,8 +140,14 @@ pub(crate) fn build_replica_context_from_config(
         };
 
         if raw == CONTEXT_TOKEN_GLOBAL {
-            let global_path =
-                ensure_session_context_with_config(cwd, Some(&config), repo_mounts, activation)?;
+            globals.push(resolved_paths.len());
+            let global_path = ensure_captured_context(
+                cwd,
+                Some(&config),
+                repo_mounts,
+                activation,
+                parts.as_deref_mut(),
+            )?;
             resolved_paths.push((
                 "AgentsCommanderContext.md".to_string(),
                 std::path::PathBuf::from(&global_path),
@@ -156,11 +178,11 @@ pub(crate) fn build_replica_context_from_config(
                 .and_then(|v| v.as_str())
                 .map(|identity| cwd_path.join(format!("{identity}/{ROLE_MD_FILENAME}")))
         });
-    if let Some(role_abs) = auto_role_abs {
-        let already_included = resolved_paths_include_path(&resolved_paths, &role_abs);
-        if !already_included && crate::filesystem::session_context::context_source_exists(&role_abs)
+    if let Some(role_abs) = auto_role_abs.as_ref() {
+        let already_included = resolved_paths_include_path(&resolved_paths, role_abs);
+        if !already_included && crate::filesystem::session_context::context_source_exists(role_abs)
         {
-            resolved_paths.push((ROLE_MD_FILENAME.to_string(), role_abs));
+            resolved_paths.push((ROLE_MD_FILENAME.to_string(), role_abs.clone()));
         }
     }
 
@@ -181,7 +203,14 @@ pub(crate) fn build_replica_context_from_config(
     }
 
     // Build combined content in context[] order, followed by any auto-injected role.
-    let file_path = write_combined_context_file(cwd, &resolved_paths, "replica-context")?;
+    let file_path = write_captured_context(
+        cwd,
+        &resolved_paths,
+        "replica-context",
+        parts,
+        &globals,
+        auto_role_abs.as_deref(),
+    )?;
 
     log::info!(
         "Built replica context for {} ({} context files) → {}",
@@ -191,22 +220,6 @@ pub(crate) fn build_replica_context_from_config(
     );
 
     Ok(Some(file_path))
-}
-
-/// The Root Agent's dedicated context builder.
-///
-/// Root never enters `build_replica_context`, so the global sentinel token can
-/// never reach that builder's `$AGENTSCOMMANDER_CONTEXT` branch and no
-/// `Ok(None)` fallback can drop Root's mandatory governance. The code-owned
-/// runtime prologue is always the first resolved path, even when `context[]` is
-/// absent, null, non-array, or empty; the configured raw Root files follow in
-/// their stored order.
-pub(crate) fn root_context_candidate(root: &str) -> bool {
-    super::super::root_agent::is_root_agent_dir_name(root)
-        || super::super::root_agent::is_root_agent_path(root)
-        || crate::filesystem::session_context::canonical_context_source(root).is_ok_and(|path| {
-            super::super::root_agent::is_root_agent_dir_name(&display_path(&path))
-        })
 }
 
 pub(crate) fn root_context_config_dir() -> Result<PathBuf, String> {
@@ -496,7 +509,7 @@ pub(crate) fn root_runtime_values(
         ("APP_CONFIG_DIR", display_path(config_dir)),
         (
             "AGENCY_CACHE_DIR",
-            display_path(&config_dir.join(crate::commands::role_templates::AGENCY_TEMPLATES_DIR)),
+            display_path(&config_dir.join(crate::config::instance_artifacts::AGENCY_TEMPLATES_DIR)),
         ),
         ("ROOT_SKILLS_DIR", display_path(&canonical.join("skills"))),
         ("SKILLS_LIST", render_root_skills_list(&index)),
@@ -648,13 +661,19 @@ pub(crate) fn build_direct_matrix_context(
     cwd: &str,
     repo_mounts: Option<&crate::pty::container_repos::RepoMountResolution>,
     activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
+    mut parts: Option<&mut SessionParts>,
 ) -> Result<String, String> {
     let cwd_path = Path::new(cwd);
     let role_path = roles::role_path(cwd_path);
     let config_path = crate::config::config_file_path(cwd_path);
     let config = read_matrix_config(&config_path)?;
-    let global_context =
-        ensure_session_context_with_config(cwd, config.as_ref(), repo_mounts, activation)?;
+    let global_context = ensure_captured_context(
+        cwd,
+        config.as_ref(),
+        repo_mounts,
+        activation,
+        parts.as_deref_mut(),
+    )?;
     let mut resolved_paths = vec![(
         "AgentsCommanderContext.md".to_string(),
         std::path::PathBuf::from(&global_context),
@@ -670,14 +689,21 @@ pub(crate) fn build_direct_matrix_context(
     }
 
     if roles::role_present(cwd_path) && !resolved_paths_include_path(&resolved_paths, &role_path) {
-        resolved_paths.push((ROLE_MD_FILENAME.to_string(), role_path));
+        resolved_paths.push((ROLE_MD_FILENAME.to_string(), role_path.clone()));
     }
 
     if resolved_paths.len() == 1 {
         return Ok(global_context);
     }
 
-    let file_path = write_combined_context_file(cwd, &resolved_paths, "matrix-context")?;
+    let file_path = write_captured_context(
+        cwd,
+        &resolved_paths,
+        "matrix-context",
+        parts,
+        &[0],
+        Some(&role_path),
+    )?;
 
     log::info!(
         "Built direct matrix context for {} ({} context files) → {}",
@@ -767,3 +793,163 @@ fn missing_context_error(cwd_path: &Path, missing: &[String]) -> String {
             .join("\n")
     )
 }
+
+#[cfg(test)]
+pub(crate) fn write_combined_context_file(
+    cwd: &str,
+    resolved_paths: &[(String, std::path::PathBuf)],
+    filename_prefix: &str,
+) -> Result<String, String> {
+    write_captured_context(cwd, resolved_paths, filename_prefix, None, &[], None)
+}
+
+pub(crate) fn write_captured_context(
+    cwd: &str,
+    resolved_paths: &[(String, std::path::PathBuf)],
+    filename_prefix: &str,
+    mut parts: Option<&mut SessionParts>,
+    globals: &[usize],
+    role: Option<&Path>,
+) -> Result<String, String> {
+    let mut combined = String::new();
+    let mut first = true;
+
+    for (index, entry @ (label, path)) in resolved_paths.iter().enumerate() {
+        // The base read still runs and still surfaces its error even when
+        // an override exists, so an unreadable, non-UTF-8 or directory-shaped base is
+        // reported exactly as it is today.
+        let base_content = documents::read_configured_context(path)
+            .map_err(|e| format!("Failed to read context file {}: {}", path.display(), e))?;
+        let content = managed_template_local_override(path).unwrap_or(base_content);
+        let content: &str = if path.file_name() == Some(OsStr::new(ROLE_MD_FILENAME)) {
+            strip_yaml_frontmatter(&content)
+        } else {
+            &content
+        };
+        if let Some(parts) = parts.as_deref_mut().filter(|_| !globals.contains(&index)) {
+            let is_role = role
+                .is_some_and(|path| resolved_paths_include_path(std::slice::from_ref(entry), path));
+            let dest = if is_role {
+                &mut parts.roles
+            } else {
+                &mut parts.extras
+            };
+            dest.push_str(&format!("\n\n---\n\n# Context: {label}\n\n"));
+            dest.push_str(&strip_legacy_self_maintenance(content));
+        }
+        if first {
+            combined.push_str(content);
+            first = false;
+        } else {
+            combined.push_str(&format!("\n\n---\n\n# Context: {label}\n\n"));
+            combined.push_str(content);
+        }
+    }
+
+    let config_dir = super::super::config_dir()
+        .ok_or_else(|| "Could not resolve app config directory".to_string())?;
+    let context_dir = config_dir.join(CONTEXT_CACHE_DIR_NAME);
+    crate::filesystem::session_context::ensure_context_directory(&context_dir)
+        .map_err(|e| format!("Failed to create context-cache dir: {e}"))?;
+
+    let hash = simple_hash(cwd);
+    let file_path = context_dir.join(format!("{filename_prefix}-{hash}.md"));
+    crate::filesystem::session_context::write_context_cache(&file_path, &combined)
+        .map_err(|e| format!("Failed to write combined context file: {e}"))?;
+
+    Ok(file_path.to_string_lossy().to_string())
+}
+
+pub(crate) fn ensure_captured_context(
+    agent_root: &str,
+    config: Option<&serde_json::Value>,
+    repo_mounts: Option<&crate::pty::container_repos::RepoMountResolution>,
+    activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
+    mut parts: Option<&mut SessionParts>,
+) -> Result<String, String> {
+    if root_context_candidate(agent_root) {
+        verify_root_context_identity(agent_root)?;
+        crate::config::root_agent::ensure_default_root_agent_skills_at(Path::new(agent_root))?;
+        let config_dir = root_context_config_dir()?;
+        let path = config_dir.join(ROOT_AGENT_CONTEXT_TEMPLATE_FILENAME);
+        let content = read_rendered_root_template(
+            agent_root,
+            &path,
+            &config_dir,
+            config,
+            repo_mounts,
+            false,
+        )?;
+        return write_root_context_cache(agent_root, &config_dir, &content, "ac-context");
+    }
+    let config_dir = crate::config::config_dir()
+        .ok_or_else(|| "Could not resolve app config directory".to_string())?;
+    let context_dir = config_dir.join(CONTEXT_CACHE_DIR_NAME);
+    crate::filesystem::session_context::ensure_context_directory(&context_dir)
+        .map_err(|e| format!("Failed to create context-cache dir: {}", e))?;
+    let canonical_root = crate::filesystem::session_context::canonical_context_source(agent_root)
+        .map(|p| display_path(&p))
+        .unwrap_or_else(|_| agent_root.to_string());
+    let matrix_root = resolve_replica_matrix_root(agent_root)?;
+    let restrictions = restrictions_for(
+        repo_mounts.is_some(),
+        crate::config::unleashed_replicas::is_unleashed(agent_root),
+    );
+    ensure_replica_shared_locations(agent_root, &canonical_root);
+    let skill_owner_root = resolve_skill_owner_root(agent_root, matrix_root.as_deref());
+    let skill_index = discover_skill_index(skill_owner_root.as_deref());
+    let skills_section = render_skills_section(&skill_index);
+    let mut grants = Vec::new();
+    let project_section = capture_project_skills(
+        agent_root,
+        matrix_root.as_deref(),
+        &skill_index,
+        restrictions,
+        Some(&mut grants),
+    );
+    for warning in &skill_index.warnings {
+        log::warn!("[skills] {}", warning);
+    }
+    for skill in &skill_index.skills {
+        for warning in &skill.metadata_warnings {
+            log::warn!("[skills] {}: {}", skill.folder_name, warning);
+        }
+    }
+    let hash = simple_hash(agent_root);
+    let file_path = context_dir.join(format!("ac-context-{}.md", hash));
+    let mut content = resolve_captured_context(
+        &canonical_root,
+        matrix_root.as_deref(),
+        &skills_section,
+        Path::new(agent_root),
+        config,
+        repo_mounts,
+        activation,
+        restrictions,
+        parts.as_deref_mut(),
+    )?;
+    let mut team_grants = Vec::new();
+    let team_section = capture_team_skills(
+        agent_root,
+        matrix_root.as_deref(),
+        restrictions,
+        Some(&mut team_grants),
+    );
+    if let Some(parts) = parts {
+        parts.add_index(&project_section, grants);
+        parts.add_index(&team_section, team_grants);
+    }
+    content.push_str(&project_section);
+    content.push_str(&team_section);
+    crate::filesystem::session_context::write_context_cache(&file_path, content)
+        .map_err(|e| format!("Failed to write per-agent AgentsCommanderContext.md: {}", e))?;
+    log::info!(
+        "Refreshed per-agent AgentsCommanderContext.md for {} → {:?}",
+        agent_root,
+        file_path
+    );
+    Ok(file_path.to_string_lossy().to_string())
+}
+
+/// Special token in context[] that generates workspace repo info from the "repos" field.
+const CONTEXT_TOKEN_REPOS: &str = "$REPOS_WORKSPACE_INFO";

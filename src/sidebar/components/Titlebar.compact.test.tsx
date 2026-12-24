@@ -109,7 +109,9 @@ describe("Titlebar width presets vs compact", () => {
     }
   });
 
-  it("suppresses both preset effects while compact with the disabled attribute removed", async () => {
+  it(
+    "suppresses both preset effects while compact with the disabled attribute removed",
+    async () => {
     const widthChanges = captureEvents<{ width: number }>("main-sidebar-width-change");
     const rendered = mountTitlebar();
     try {

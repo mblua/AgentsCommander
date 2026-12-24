@@ -16,11 +16,10 @@ use crate::pty::manager::PtyManager;
 use crate::session::manager::{CommitResult, PendingCreateBinding, SessionManager};
 use crate::session::session::{SessionInfo, SessionStatus};
 
-use super::envelope::FinalizedOwnedCarryOutcome;
+use super::envelope::{FinalizedOwnedCarryOutcome, OwnedReplacementContinuation};
 use super::replacement::{
-    LifecycleEffectSlot, OwnedEffectState, OwnedLaunchReceipt, OwnedReplacementContinuation,
-    OwnedReplacementDescriptor, OwnedSourceStop, OwnedSourceValidation,
-    ReplacementCleanupAuthority, ReplacementStage,
+    LifecycleEffectSlot, OwnedEffectState, OwnedLaunchReceipt, OwnedReplacementDescriptor,
+    OwnedSourceStop, OwnedSourceValidation, ReplacementCleanupAuthority, ReplacementStage,
 };
 
 #[cfg(test)]
@@ -224,19 +223,55 @@ impl OwnedReplacementContinuation {
         self
     }
 
-    pub(super) fn reservation_release_is_observed(&self, pty: &Arc<Mutex<PtyManager>>) -> bool {
-        let tracker = self
+    pub(crate) fn log_create_retained(&self, branch: &str) {
+        let session = self
             .owner
-            .state
-            .lock()
-            .ok()
-            .and_then(|state| state.replacement.as_ref()?.tracker.clone());
-        let Some(tracker) = tracker else {
-            return false;
+            .binding_session
+            .get()
+            .map_or_else(|| "unavailable".to_string(), ToString::to_string);
+        log::warn!(
+            "create_retained {branch} operation={} session={session}",
+            self.operation()
+        );
+    }
+
+    pub(super) fn reservation_release_is_observed(&self, pty: &Arc<Mutex<PtyManager>>) -> bool {
+        self.observe_release(pty) == Ok(true)
+    }
+
+    pub(super) fn observe_release(&self, pty: &Mutex<PtyManager>) -> Result<bool, &'static str> {
+        let tracker = {
+            let Ok(s) = self.owner.state.lock() else {
+                return Err("owner-lock");
+            };
+            let tracker = s.replacement.as_ref().and_then(|p| p.tracker.clone());
+            tracker.ok_or("tracker")?
         };
-        pty.try_lock().is_ok_and(|pty| {
-            pty.response_close_state().same_state(&tracker) && tracker.publishers_bound()
+        self.probe_pty(pty, "reservation", |_, p| {
+            p.response_close_state().same_state(&tracker) && tracker.publishers_bound()
         })
+    }
+
+    pub(super) fn probe_pty<T>(
+        &self,
+        pty: &Mutex<PtyManager>,
+        stage: &'static str,
+        probe: impl FnOnce(&Self, &PtyManager) -> T,
+    ) -> Result<T, &'static str> {
+        use std::sync::TryLockError;
+        #[cfg(test)]
+        self.fixture_probe(stage, false);
+        let result = match pty.try_lock() {
+            Ok(p) => Ok(probe(self, &p)),
+            Err(TryLockError::WouldBlock) => Err("busy"),
+            Err(TryLockError::Poisoned(_)) => Err("poison"),
+        };
+        #[cfg(test)]
+        if matches!(result, Err("busy")) {
+            self.fixture_probe(stage, true);
+        }
+        let _ = stage;
+        result
     }
 
     pub(crate) async fn validate_pre_effect_region(
@@ -247,9 +282,24 @@ impl OwnedReplacementContinuation {
         if !self.validate_source().await {
             return false;
         }
-        let tracker = match pty.try_lock() {
-            Ok(pty) => pty.response_close_state(),
-            Err(_) => return false,
+        #[cfg(test)]
+        let collision = self.collide("snapshot", pty);
+        let observed = pty
+            .try_lock()
+            .map(|p| p.response_close_state())
+            .map_err(|e| matches!(e, std::sync::TryLockError::WouldBlock));
+        #[cfg(test)]
+        drop(collision);
+        let tracker = match observed {
+            Ok(t) => t,
+            Err(busy) => {
+                self.log_create_retained(if busy {
+                    "validation=pty_snapshot_busy"
+                } else {
+                    "validation=pty_snapshot_poison"
+                });
+                return false;
+            }
         };
         let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
         manager
@@ -515,6 +565,34 @@ impl OwnedReplacementContinuation {
             && carrier.matches_owned_work_snapshot(current, launch.cwd_identity.canonical_path())
     }
 
+    fn previous_route_absent(
+        &self,
+        session_id: Uuid,
+        tracker: &crate::pty::manager::ResponseCloseState,
+        pty: &Mutex<PtyManager>,
+    ) -> bool {
+        #[cfg(test)]
+        let collision = self.collide("previous", pty);
+        let reason = match pty.try_lock() {
+            Ok(p)
+                if p.backend_kind(session_id).is_none()
+                    && tracker.generation(session_id).is_none() =>
+            {
+                None
+            }
+            Ok(_) => Some("validation=previous_route_or_generation_present"),
+            Err(std::sync::TryLockError::WouldBlock) => Some("validation=pty_previous_busy"),
+            Err(_) => Some("validation=pty_previous_poison"),
+        };
+        #[cfg(test)]
+        drop(collision);
+        if let Some(reason) = reason {
+            self.log_create_retained(reason);
+            return false;
+        }
+        true
+    }
+
     pub(crate) fn validate_create_region(
         &self,
         permit: &crate::session::manager::CarrierMutationPermit,
@@ -584,10 +662,7 @@ impl OwnedReplacementContinuation {
         else {
             return false;
         };
-        if !pty.try_lock().is_ok_and(|pty| {
-            pty.backend_kind(actual.session_id).is_none()
-                && tracker.generation(actual.session_id).is_none()
-        }) {
+        if !self.previous_route_absent(actual.session_id, tracker, pty) {
             return false;
         }
         let epoch = match crate::config::sessions_persistence::classify_create_carrier_scope(
@@ -665,7 +740,8 @@ impl OwnedReplacementContinuation {
         {
             return false;
         }
-        state.stage = ReplacementStage::PendingCreate;
+        self.owner
+            .transition(&mut state, ReplacementStage::PendingCreate);
         true
     }
 
@@ -845,7 +921,8 @@ impl OwnedReplacementContinuation {
                 // as it stands and never overwritten by A's old carry.
                 effect.complete(Err("carry recapture: newer B preserved".into()));
                 if let Ok(mut state) = self.owner.state.lock() {
-                    state.stage = ReplacementStage::FinalizedPreRename;
+                    self.owner
+                        .transition(&mut state, ReplacementStage::FinalizedPreRename);
                 }
                 return true;
             }
@@ -859,7 +936,8 @@ impl OwnedReplacementContinuation {
                 // Consume Carry synchronously before any further await.
                 match self.owner.state.lock() {
                     Ok(mut state) => {
-                        state.stage = ReplacementStage::FinalizedPreRename;
+                        self.owner
+                            .transition(&mut state, ReplacementStage::FinalizedPreRename);
                     }
                     _ => {
                         return false;

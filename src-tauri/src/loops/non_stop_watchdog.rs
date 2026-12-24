@@ -14,7 +14,7 @@
 //!   frontend cannot keep firing. The ceiling sits ABOVE the ~60s worst-case
 //!   throttled keepalive, so a legitimately-minimized episode is never
 //!   false-disarmed.
-//! - Single-fire (Maria, locked): the `fired` latch fires at most once per
+//! - Single-fire: the `fired` latch fires at most once per
 //!   episode; it re-arms only when the disparity clears and reappears.
 //! - Alarm lifecycle (G3): serialization, cancellation and audibility now live
 //!   in `src/shared/sound.ts`; the backend only decides WHEN to alarm and emits

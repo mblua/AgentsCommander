@@ -18,7 +18,6 @@ use super::replica_read::{
     agent_display_name, projected_path_string, read_preferred_agent_id, read_task_fields,
     resolve_agent_ref,
 };
-use super::DISCOVERY_CALL_ID;
 use crate::config::ac_root::existing_ac_root;
 use crate::config::entity_creation::teams::read_discovery_team_config;
 use crate::config::settings::SettingsState;
@@ -29,10 +28,19 @@ use crate::filesystem::projects::entities::roles;
 use crate::session::manager::SessionManager;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tauri::Emitter;
 use tauri::{AppHandle, State};
+
+/// Per-call monotonic ID partitioning concurrent `discover_*` invocations in the log
+/// stream. See plan §3 A0 (round-2 G5 + round-3 H1 placement-fix). Consumed only by
+/// `format!`-into-log; `Relaxed` is canonical for an observed-but-not-synchronizing counter.
+static DISCOVERY_CALL_ID: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn next_discovery_call_id() -> u64 {
+    DISCOVERY_CALL_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 /// Run the project context-template scan under the seed-manifest
 /// gate, recording each recognized create/update at its commit-point time.
@@ -116,7 +124,7 @@ pub async fn discover_ac_agents(
     // Lock-safe: the settings snapshot is owned and the read guard was dropped
     // before any filesystem scan.
     let teams_snapshot = crate::config::teams::discover_teams();
-    let call_id = DISCOVERY_CALL_ID.fetch_add(1, Ordering::Relaxed);
+    let call_id = next_discovery_call_id();
     let DiscoveryScan {
         agents,
         teams,

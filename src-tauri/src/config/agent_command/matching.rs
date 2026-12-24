@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{canonical_command_text, cell_identity};
+use crate::config::agent_command::profile_hash::{canonical_command_text, cell_identity};
 use crate::config::settings::{AgentConfig, AppSettings};
 
 /// Which tier of `resolve_portable_reference` matched. A tier-0 local

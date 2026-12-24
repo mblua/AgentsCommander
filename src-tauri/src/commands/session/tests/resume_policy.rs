@@ -113,9 +113,9 @@ fn claude_projects_dir_for_config_dir_joins_projects_and_mangled() {
     // An explicit CLAUDE_CONFIG_DIR (already AC-expanded) maps to
     // <base>/projects/<mangled-cwd>, mirroring the wrapper resolver output.
     let base = if cfg!(windows) {
-        "C:\\Users\\maria\\.claude-env"
+        "C:\\Users\\tester\\.claude-env"
     } else {
-        "/home/maria/.claude-env"
+        "/home/tester/.claude-env"
     };
     let cwd = if cfg!(windows) { "C:\\x" } else { "/home/x" };
     let resolved = super::super::claude_projects_dir_for_config_dir(base, cwd);

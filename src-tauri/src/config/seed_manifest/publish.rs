@@ -1,14 +1,13 @@
 //! Portable lock, temp and publish helpers for the seed-manifest writer.
 //! Opens or creates the lock file, polls the kernel lock until a deadline, checks temp names,
 //! removes temps only after identity proofs, verifies temp bytes and does the Unix rename.
-//! It owns no state; the guard in `guard.rs` calls these, and Windows publication and
-//! cleanup live in `windows.rs`.
+//! Windows publication runs in the guard and uses cleanup helpers in windows.rs.
 
-#[cfg(not(any(unix, windows)))]
-use super::atomic_publish_manifest;
-use super::{
-    classify_lock_open_error, is_exact_not_found, open_regular_no_follow, FileIdentity,
-    OpenedRegularFile, SeedManifestError, MAX_LOCK_POLL, RAW_COMPARE_BUFFER_BYTES,
+use super::handles::{
+    classify_lock_open_error, is_exact_not_found, open_regular_no_follow, OpenedRegularFile,
+};
+use super::wire::{
+    FileIdentity, SeedManifestError, MAX_LOCK_POLL, RAW_COMPARE_BUFFER_BYTES,
     SEED_MANIFEST_TEMP_PREFIX, SEED_MANIFEST_TEMP_SUFFIX,
 };
 use crate::filesystem::seed_manifest::{
@@ -59,6 +58,25 @@ pub(crate) fn open_or_create_lock_file(
     }
 }
 
+/// Test seam (#5914): per lock path, how many `acquire_kernel_lock` calls found the gate held.
+#[cfg(test)]
+static GATE_WAITERS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, usize>>,
+> = std::sync::LazyLock::new(Default::default);
+
+#[cfg(test)]
+/// Test seam (#5914): calls that found a gate under `project_root` held (keys are canonical
+/// lock paths, so pass a canonical root).
+pub(crate) fn gate_waiters_under(project_root: &Path) -> usize {
+    GATE_WAITERS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .filter(|(path, _)| path.starts_with(project_root))
+        .map(|(_, count)| *count)
+        .sum()
+}
+
 pub(crate) fn acquire_kernel_lock(
     file: &File,
     path: &Path,
@@ -70,6 +88,14 @@ pub(crate) fn acquire_kernel_lock(
         match file.try_lock() {
             Ok(()) => return Ok(()),
             Err(ManifestLockError::WouldBlock) => {
+                #[cfg(test)]
+                if !saw_contention {
+                    *GATE_WAITERS
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .entry(path.to_path_buf())
+                        .or_default() += 1;
+                }
                 saw_contention = true;
             }
             Err(ManifestLockError::Error(source)) => {

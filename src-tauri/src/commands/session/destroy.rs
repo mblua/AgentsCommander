@@ -5,7 +5,7 @@
 //! Owns no state; conditional response closes are in the `response_close` submodule.
 
 use crate::app_state::DetachedSessionsState;
-use crate::commands::session::publish_legacy_destroy_outcome;
+use crate::commands::session::create::{purge_session_side_state, reset_substantive_input};
 #[cfg(test)]
 use crate::commands::session::restart_reader_seam;
 use crate::pty::manager::PtyManager;
@@ -30,9 +30,9 @@ mod response_close;
 #[cfg(test)]
 pub(crate) use response_close::detach_response_close_telegram;
 pub(crate) use response_close::execute_owned_response_close;
-pub(crate) use response_close::execute_response_close_transaction;
 pub(crate) use response_close::reconcile_response_closes;
 pub(crate) use response_close::DestroyCompletion;
+use response_close::ResponseCloseDisposition;
 
 pub(crate) async fn destroy_one_legacy_session<R: tauri::Runtime>(
     transaction: &SelectionTransaction<R>,
@@ -437,6 +437,89 @@ pub(crate) async fn destroy_sessions_with_source<R: tauri::Runtime>(
             force_destroy_root,
         })
         .await
+}
+
+pub(crate) async fn execute_response_close_transaction<R: tauri::Runtime>(
+    transaction: &SelectionTransaction<R>,
+    ticket: crate::pty::manager::ResponseCloseTicket,
+) -> Result<ResponseCloseDisposition, String> {
+    let id = ticket.committed_binding().member.session_id;
+    execute_destroy_transaction_common(
+        transaction,
+        DestroyRequest {
+            ids: vec![id],
+            source: DestructionSource::BackgroundCleanup,
+            force_destroy_root: false,
+        },
+        Some(ticket),
+    )
+    .await
+    .map(|completion| match completion {
+        DestroyCompletion::Response(disposition) => disposition,
+        DestroyCompletion::Legacy(_) => {
+            unreachable!("conditional close selected the response core")
+        }
+    })
+}
+
+async fn publish_legacy_destroy_outcome<R: tauri::Runtime>(
+    transaction: &SelectionTransaction<R>,
+    source: &DestructionSource,
+    outcome: &DestroyOutcome,
+    committed: &crate::session::manager::CommitResult,
+    retained_marked: &std::collections::HashSet<uuid::Uuid>,
+) {
+    for session_id in outcome
+        .destroyed_ids
+        .iter()
+        .chain(outcome.retained_exited_ids.iter())
+        .copied()
+    {
+        transaction.publish_destroyed(session_id);
+        let label = format!("terminal-{}", session_id.to_string().replace('-', ""));
+        if let Some(window) = transaction.app().get_webview_window(&label) {
+            if let Err(error) = window.destroy() {
+                log::warn!(
+                    target: "agentscommander_lib::commands::session",
+                    "[session] detached window destroy failed session={} source={:?}: {}",
+                    session_id,
+                    source,
+                    error
+                );
+            }
+        }
+        reset_substantive_input(transaction.app(), session_id);
+    }
+
+    // #1171 - a SEPARATE loop over `destroyed_ids` only, rather than a membership test inside
+    // the loop above. That loop iterates `destroyed_ids.chain(retained_exited_ids)`, so a
+    // `contains` check would be O(n squared) and, worse, would express a business rule as a
+    // condition inside a loop that does something else. A separate loop makes "destroyed only"
+    // structural.
+    //
+    // Root-agent sessions retained as `Exited` are deliberately NOT purged: they stay in the
+    // manager and their row is still in the list, so their post-mortem view still has a place
+    // to be shown.
+    for session_id in outcome.destroyed_ids.iter().copied() {
+        purge_session_side_state(transaction.app(), session_id);
+        // #2232 phase 4 section 5: destroy releases **both** demands, which
+        // cancels the reader and closes the session's `CaptureRegistry` entry.
+        crate::commands::telegram::release_all_reader_demands(transaction.app(), session_id).await;
+    }
+
+    for row in committed
+        .changed_rows
+        .iter()
+        .filter(|row| Uuid::parse_str(&row.id).is_ok_and(|id| retained_marked.contains(&id)))
+    {
+        transaction.publish_created(row);
+    }
+    for session_id in &committed.cleared_raise_hand_ids {
+        transaction.publish_communication_cleared(*session_id);
+    }
+    if let Some(selection) = committed.selection.as_ref() {
+        transaction.publish_selection(selection);
+    }
 }
 
 pub(crate) async fn execute_destroy_transaction<R: tauri::Runtime>(

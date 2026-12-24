@@ -1652,11 +1652,10 @@ P0-identifier	src-tauri/src/commands/session.rs	if wg.is_some() {
 P0-identifier	src-tauri/src/commands/session.rs	(wg, ag)
 P1-comment	src-tauri/src/commands/session.rs	// the same deterministic spawn cwd as the (workgroup, agent) pair above.
 P0-identifier	src-tauri/src/commands/session.rs	workgroup,
-P2-fixture	src-tauri/src/commands/session.rs	ContainerPathMap::new(r"C:\Users\maria\repo\.ac\wg-1\__agent_x", "/workspace").unwrap()
-P2-fixture	src-tauri/src/commands/session/tests/launch_and_probe.rs	let cwd = r"C:\Users\maria\repo\.ac\wg-1\__agent_x";
-P2-fixture	src-tauri/src/commands/session/tests/launch_and_probe.rs	Some(r"C:\Users\maria\repo\.ac\wg-1\__agent_x\.claude"),
-P2-fixture	src-tauri/src/commands/session/tests/launch_and_probe.rs	r"C:\Users\maria\repo\.ac\wg-1\__agent_x"
-P2-fixture	src-tauri/src/commands/session/tests/launch_and_probe.rs	"/Users/maria/repo/.ac/wg-1/__agent_x"
+P2-fixture	src-tauri/src/commands/session/tests/launch_and_probe.rs	let cwd = r"C:\Users\tester\repo\.ac\wg-1\__agent_x";
+P2-fixture	src-tauri/src/commands/session/tests/launch_and_probe.rs	Some(r"C:\Users\tester\repo\.ac\wg-1\__agent_x\.claude"),
+P2-fixture	src-tauri/src/commands/session/tests/launch_and_probe.rs	r"C:\Users\tester\repo\.ac\wg-1\__agent_x"
+P2-fixture	src-tauri/src/commands/session/tests/launch_and_probe.rs	"/Users/tester/repo/.ac/wg-1/__agent_x"
 P2-fixture	src-tauri/src/commands/session.rs	.join("wg-1-team")
 P2-fixture	src-tauri/src/commands/session/tests/launch_and_probe.rs	fn container_path_context_refuses_junction_targeting_workgroup_root() {
 P2-fixture	src-tauri/src/commands/session/tests/launch_and_probe.rs	// saw only `link-to-wg` and permitted a bind mount of the workgroup.
@@ -1797,15 +1796,15 @@ P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	files: vec![r"C:
 P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	cwd: Some(r"C:\wg\repo".into()),
 P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	assert_eq!(merged[0].cwd.as_deref(), Some(r"C:\wg\repo"));
 P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	assert_eq!(merged[0].files, vec![r"C:\wg\repo\.git\index"]);
-P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	Path::new(r"C:\Users\Maria\WG\repo-foo"),
-P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	Path::new(r"c:\users\maria\wg")
-P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	Path::new(r"\??\C:\Users\Maria\WG\repo-foo"),
-P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	Path::new(r"C:\Users\Maria\WG")
+P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	Path::new(r"C:\Users\Tester\WG\repo-foo"),
+P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	Path::new(r"c:\users\tester\wg")
+P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	Path::new(r"\??\C:\Users\Tester\WG\repo-foo"),
+P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	Path::new(r"C:\Users\Tester\WG")
 P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	Path::new(r"\??\UNC\server\share\WG\repo-foo"),
 P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	Path::new(r"\\server\share\WG")
-P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	Path::new(r"C:\Users\Maria\WG"),
+P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	Path::new(r"C:\Users\Tester\WG"),
 P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	.expect("current process cwd should be reported when it is under the workgroup");
-P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	assert_eq!(blocker.cwd.as_deref(), Some(r"C:\Users\Maria\WG\repo-foo"));
+P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	assert_eq!(blocker.cwd.as_deref(), Some(r"C:\Users\Tester\WG\repo-foo"));
 P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	"current process outside the workgroup must not be reported"
 P2-fixture	src-tauri/src/commands/wg_delete_diagnostic/tests.rs	"CWD fallback must detect child powershell.exe under WG; last_error={:?}",
 P1-comment	src-tauri/src/config/ac_root.rs	/// The WG-replica path layout `<project_dir>/<workspace>/wg-*/__agent_*`, as
@@ -2304,8 +2303,8 @@ P2-fixture	src-tauri/src/config/sessions_persistence/tests/project_paths.rs	let 
 P2-fixture	src-tauri/src/config/sessions_persistence/tests/project_paths.rs	let removed_agent = removed.join(".ac").join("wg-1").join("__agent_old");
 P2-fixture	src-tauri/src/config/sessions_persistence/tests/project_paths.rs	"C:/repo/foo/.ac/wg-1/__agent_a",
 P2-fixture	src-tauri/src/config/sessions_persistence/tests/project_paths.rs	"C:/repo/foobar/.ac/wg-1/__agent_a",
-P2-fixture	src-tauri/src/config/sessions_persistence/tests/project_paths.rs	r"c:\users\maria\project\.ac\wg-1\__agent_a",
-P2-fixture	src-tauri/src/config/sessions_persistence/tests/project_paths.rs	r"\\?\C:\Users\Maria\Project\.ac\wg-1\__agent_a",
+P2-fixture	src-tauri/src/config/sessions_persistence/tests/project_paths.rs	r"c:\users\tester\project\.ac\wg-1\__agent_a",
+P2-fixture	src-tauri/src/config/sessions_persistence/tests/project_paths.rs	r"\\?\C:\Users\Tester\Project\.ac\wg-1\__agent_a",
 P2-fixture	src-tauri/src/config/sessions_persistence/tests/project_paths.rs	working_directory: r"\\?\C:\repo\.ac\wg-1\__agent_a".to_string(),
 P2-fixture	src-tauri/src/config/sessions_persistence/tests/project_paths.rs	working_directory: r"C:\repo\.ac\wg-1\__agent_a".to_string(),
 P2-fixture	src-tauri/src/config/sessions_persistence/tests/project_paths.rs	"name": "wg-1/a",
@@ -2724,26 +2723,21 @@ P2-fixture	src-tauri/src/pty/container_backend.rs	let root = "C:/repo/.ac/wg-1/_
 P2-fixture	src-tauri/src/pty/container_backend/tests/lifecycle.rs	let id_root = "C:/repo/.ac/wg-1/__agent_dev";
 P2-fixture	src-tauri/src/pty/container_backend/tests/lifecycle.rs	.mint_for_session(id, "C:/repo/.ac/wg-1/__agent_dev")
 P2-fixture	src-tauri/src/pty/container_backend.rs	"C:/repo/.ac/wg-1/__agent_dev",
-P2-fixture	src-tauri/src/pty/container_backend.rs	ContainerPathMap::new(r"C:\Users\maria\repo\.ac\wg-1\__agent_x", "/workspace").unwrap()
-P2-fixture	src-tauri/src/pty/container_backend/tests/transport.rs	r"C:\Users\maria\repo\.ac\wg-1\__agent_x\.claude".to_string(),
+P2-fixture	src-tauri/src/pty/container_backend/tests/transport.rs	r"C:\Users\tester\repo\.ac\wg-1\__agent_x\.claude".to_string(),
 P2-fixture	src-tauri/src/pty/container_backend/tests/transport.rs	.consume_ticket(id, "C:/other/.ac/wg-1/__agent_dev", &ticket)
 P2-fixture	src-tauri/src/pty/container_backend.rs	.mint_for_session(Uuid::new_v4(), "C:/project/.ac/wg-1-team/__agent_dev")
 P2-fixture	src-tauri/src/pty/container_backend.rs	bound_root: "C:/project/.ac/wg-1-team/__agent_dev".to_string(),
 P2-fixture	src-tauri/src/pty/container_backend.rs	bound_fqn: "project:wg-1-team/dev".to_string(),
-P2-fixture	src-tauri/src/pty/container_paths.rs	ContainerPathMap::new(r"C:\Users\maria\repo\.ac\wg-1\__agent_x", "/workspace").unwrap()
-P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map().to_container(r"C:\Users\maria\repo\.ac\wg-1\__agent_x\.claude"),
-P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map().to_container(r"C:\Users\maria\repo\.ac\wg-1\__agent_x"),
-P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map().to_container(r"C:\Users\maria\repo\.ac\wg-1\__agent_x\"),
-P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map().to_container(r"C:\Users\maria\repo\.ac\wg-1\.claude"),
-P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map().to_container(r"C:\Users\maria\repo\.ac\wg-1\__agent_x-evil\.claude"),
-P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map().to_container(r"C:\Users\maria\repo\.ac\wg-1\__agent_x\MyCodex"),
-P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map.to_container(r"C:\Users\maria\repo\.ac\wg-1\__agent_x\..\x"),
-P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map.to_container(r"C:\Users\maria\repo\.ac\wg-1\__agent_x\.\x"),
-P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map.to_container("C:/Users/maria/repo/.ac/wg-1/__agent_x/.claude"),
-P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map.to_container(r"\\?\C:\Users\maria\repo\.ac\wg-1\__agent_x\.claude"),
-P2-fixture	src-tauri/src/pty/container_paths.rs	"container session: CLAUDE_CONFIG_DIR='C:\\Users\\maria\\.claude' is outside the bind mount (C:\\Users\\maria\\repo\\.ac\\wg-1\\__agent_x -> /workspace); it is not visible inside the container. The variable was unset in the container environment and auto-resume is skipped. Set CLAUDE_CONFIG_DIR=%AC_REPLICA_ROOT%\\.claude to make conversation state durable and resumable."
-P2-fixture	src-tauri/src/pty/container_paths.rs	"container session: CODEX_HOME='/workspace/.codex' looks like a container path. Path env rows in AgentsCommander are host-side values; AgentsCommander translates them for container sessions. This value was unset in the container. Set CODEX_HOME to a host path under C:\\Users\\maria\\repo\\.ac\\wg-1\\__agent_x so it resolves under /workspace inside the container."
-P2-fixture	src-tauri/src/pty/container_paths.rs	"container session: OPENCODE_CONFIG_DIR='C:\\Users\\maria\\.opencode' is outside the bind mount (C:\\Users\\maria\\repo\\.ac\\wg-1\\__agent_x -> /workspace); it is not visible inside the container. The variable was unset in the container environment. Set OPENCODE_CONFIG_DIR to a host path under C:\\Users\\maria\\repo\\.ac\\wg-1\\__agent_x so AgentsCommander can translate it for the container."
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map().to_container(r"C:\Users\tester\repo\.ac\wg-1\__agent_x\.claude"),
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map().to_container(r"C:\Users\tester\repo\.ac\wg-1\__agent_x"),
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map().to_container(r"C:\Users\tester\repo\.ac\wg-1\__agent_x\"),
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map().to_container(r"C:\Users\tester\repo\.ac\wg-1\.claude"),
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map().to_container(r"C:\Users\tester\repo\.ac\wg-1\__agent_x-evil\.claude"),
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map().to_container(r"C:\Users\tester\repo\.ac\wg-1\__agent_x\MyCodex"),
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map.to_container(r"C:\Users\tester\repo\.ac\wg-1\__agent_x\..\x"),
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map.to_container(r"C:\Users\tester\repo\.ac\wg-1\__agent_x\.\x"),
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map.to_container("C:/Users/tester/repo/.ac/wg-1/__agent_x/.claude"),
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	map.to_container(r"\\?\C:\Users\tester\repo\.ac\wg-1\__agent_x\.claude"),
 P2-fixture	src-tauri/src/pty/container_paths.rs	let wg = ac_root.join("wg-1-team");
 P2-fixture	src-tauri/src/pty/container_paths.rs	std::fs::create_dir_all(&wg).unwrap();
 P2-fixture	src-tauri/src/pty/container_paths/tests.rs	assert!(container_mount_source_rejection(&wg).is_some());
@@ -2990,7 +2984,6 @@ P0-identifier	docs/reference/architecture.md	| `sidebar/components/NewTeamModal.
 P0-identifier	docs/reference/architecture.md	| `terminal/components/WorkgroupTask.tsx` | TASK.md title/status |
 P0-identifier	docs/reference/directory-layout.md	| `.vscode/`, `prueba.txt`, `wg-2-dev-rust-to-wg2-tech-lead-revised-scc87-draft-blocker.md` | Hand-created files observed in this deployment | AC neither creates, tracks, nor overwrites them |
 P2-fixture	docs/screenshots/hero.png	<binary file>
-P0-identifier	docs/testing/README.md	4. `04-team-and-workgroup-lifecycle.md`
 P0-identifier	docs/testing/destructive-filesystem-regression.md	cargo test --test cli_workgroup_team workgroup_remove_deletes_long_path_tree -- --nocapture
 P2-fixture	docs/testing/destructive-filesystem-regression.md	4. Inside `.ac\wg-1-dev-team`, create a long nested path and payload file:
 P2-fixture	docs/testing/destructive-filesystem-regression.md	$Deep = Join-Path $Root "ProjectAlpha\.ac\wg-1-dev-team"
@@ -3207,12 +3200,6 @@ P0-identifier	docs/reference/cli.md	- [Teams and rooms](../agents/teams-and-work
 P0-identifier	docs/reference/directory-layout.md	A new entity directory is always `room-<N>-<team>`. Every `wg-*` directory that already exists keeps its name and stays fully supported; nothing on disk is renamed or converted. The CLI names `room`, `purge-room` and `--room` are canonical, and `workgroup`, `purge-wg`, `--wg` and `--workgroup` remain accepted as deprecated aliases that a later release will remove.	section 5.13 compatibility statement: it must name what the product still ACCEPTS
 P0-key	docs/reference/settings.md	| `alwaysShowSelectedWorkgroup` | bool | `true` | Keep the selected room visible in the sidebar. |	section 3.10 persisted key or testid; renaming it resets user state
 P1-comment	docs/releasing.md	**Hard rule**: a room build **never overwrites** the bare `agentscommander_standalone.exe`. The shipper's Step 8 enforces this. If you see the bare exe being replaced by a wg-N build, the shipper's workflow is misconfigured — stop and fix it before publishing.	Rule P1 comment describing the legacy prefix the change still accepts
-P0-identifier	docs/testing/04-team-and-workgroup-lifecycle.md	- `WGP-005-first-workgroup.png`.	residual R3: source and doc FILE NAMES are out of scope (#1615)
-P0-identifier	docs/testing/04-team-and-workgroup-lifecycle.md	- `WGP-005-second-workgroup.png`.	residual R3: source and doc FILE NAMES are out of scope (#1615)
-P0-identifier	docs/testing/04-team-and-workgroup-lifecycle.md	- `WGP-005-return-first-workgroup.png`.	residual R3: source and doc FILE NAMES are out of scope (#1615)
-P0-identifier	docs/testing/04-team-and-workgroup-lifecycle.md	- `WGP-006-pre-restart-workgroups.png`.	residual R3: source and doc FILE NAMES are out of scope (#1615)
-P0-identifier	docs/testing/04-team-and-workgroup-lifecycle.md	- `WGP-006-post-restart-workgroups.png`.	residual R3: source and doc FILE NAMES are out of scope (#1615)
-P0-identifier	docs/testing/08-inter-agent-messaging.md	- `MSG-001-workgroup-peers.png` showing visible disposable peers if available.	introduced by this change and names the legacy prefix deliberately
 P0-key	docs/testing/semantic-ui-automation-affordance-matrix.md	| Toggle selected room pin | `actionBar.pinSelectedWorkgroup` | `click` |	section 3.10 persisted key or testid; renaming it resets user state
 P1-comment	src-tauri/src/api/actuation/tests.rs	/// The `wg-` fixture above is deliberately NOT converted (Rule P2); the	section 9.1 fixture twin's doc comment, stating why the wg- fixture is kept
 P1-comment	src-tauri/src/api/identity/tests.rs	/// assumed into asserted. The `wg-` fixture above is deliberately NOT	section 9.1 fixture twin's doc comment, stating why the wg- fixture is kept
@@ -3227,3 +3214,11 @@ P2-fixture	src-tauri/src/pty/terminal_snapshot/tests/acceptance/room_targets.rs	
 P1-comment	src-tauri/src/pty/terminal_snapshot/tests/acceptance/room_targets.rs	// directory name, so a Room and a legacy Workgroup at the same slot are	section 9.1 fixture twin's doc comment, stating why the wg- fixture is kept
 P2-fixture	src-tauri/src/pty/terminal_snapshot/tests/acceptance/room_targets.rs	let legacy_fqn = format!("{PROJECT}:{WORKGROUP}/coordinator");	section 9.1 fixture twin: the room- case added BESIDE the kept wg- one (Rule P2)
 P1-comment	src-tauri/src/commands/entity_creation/tests.rs	//! `delete_workgroup` helper added in the follow-up dispatch, plus
+P2-fixture	src-tauri/src/commands/session/tests/launch_and_probe.rs	ContainerPathMap::new(r"C:\Users\tester\repo\.ac\wg-1\__agent_x", "/workspace").unwrap()	#6087 Windows path fixture.
+P2-fixture	src-tauri/src/pty/container_backend/tests/transport.rs	ContainerPathMap::new(r"C:\Users\tester\repo\.ac\wg-1\__agent_x", "/workspace").unwrap()	#6087 Windows path fixture.
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	ContainerPathMap::new(r"C:\Users\tester\repo\.ac\wg-1\__agent_x", "/workspace").unwrap()	#6087 Windows path fixture.
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	mount (C:\\Users\\tester\\repo\\.ac\\wg-1\\__agent_x -> /workspace); it is not visible \	#6087 Windows path fixture.
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	path under C:\\Users\\tester\\repo\\.ac\\wg-1\\__agent_x so it resolves under \	#6087 Windows path fixture.
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	bind mount (C:\\Users\\tester\\repo\\.ac\\wg-1\\__agent_x -> /workspace); it is not \	#6087 Windows path fixture.
+P2-fixture	src-tauri/src/pty/container_paths/tests.rs	OPENCODE_CONFIG_DIR to a host path under C:\\Users\\tester\\repo\\.ac\\wg-1\\__agent_x \	#6087 Windows path fixture.
+P0-identifier	docs/testing/semantic-ui-automation-affordance-matrix.md	P = automationIdPart(project.path), C = automationIdPart(rowContext), W = automationIdPart(workgroup.name). Confirm P with a direct query of the unique project.header.<P>.	#6087 workgroup.name is the source identifier used to derive automation ID part W.

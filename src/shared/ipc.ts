@@ -1,3 +1,4 @@
+import { noteShow } from "./main-window-diagnostics";
 import { isBrowser, isTauri } from "./platform";
 import {
   executeUiTerminalController,
@@ -47,7 +48,7 @@ import type {
   LogLevel,
   UpdateInfo,
   AgentUpdateResult,
-  AgentUpdateStatus,
+  AgentUpdateStatus, PacmanSkip,
   AgentUpdatePrompt,
   AgentUpdateCommandRef,
   AgentUpdateNode,
@@ -181,7 +182,7 @@ export function __setTransportForTests(next: Transport): () => void {
   };
 }
 
-const transport: Pick<Transport, "invoke" | "listen" | "emit"> = {
+export const transport: Pick<Transport, "invoke" | "listen" | "emit"> = {
   invoke: <T>(cmd: string, args?: Record<string, unknown>) =>
     currentTransport().invoke<T>(cmd, args),
   // `options` MUST be forwarded. A shim that declares fewer parameters than
@@ -986,13 +987,10 @@ export const AgentHelpAPI = {
 export const WindowAPI = {
   detach: (sessionId: string) =>
     transport.invoke<string>("detach_terminal", { sessionId }),
-
   attach: (sessionId: string) =>
     transport.invoke<void>("attach_terminal", { sessionId }),
-
   listDetached: () =>
     transport.invoke<string[]>("list_detached_sessions"),
-
   setDetachedGeometry: (sessionId: string, geometry: WindowGeometry) =>
     transport.invoke<void>("set_detached_geometry", { sessionId, geometry }),
 
@@ -1008,11 +1006,13 @@ export const WindowAPI = {
 
   openInExplorer: (path: string) =>
     transport.invoke<void>("open_in_explorer", { path }),
-
-  focusMain: () => transport.invoke<void>("focus_main_window"),
-
+  focusMain: () => {
+    if (isTauri) noteShow("focusMain");
+    return transport.invoke<void>("focus_main_window"); },
   /** @deprecated use focusMain(); back-compat alias, drop at v0.9 */
-  ensureTerminal: () => transport.invoke<void>("focus_main_window"),
+  ensureTerminal: () => {
+    if (isTauri) noteShow("ensureTerminal");
+    return transport.invoke<void>("focus_main_window"); },
 
   openExternal: (url: string) =>
     transport.invoke<void>("open_external_url", { url }),
@@ -1770,9 +1770,9 @@ export function onAgentUpdatePromptClosed(
 }
 
 export function onAgentUpdatesFinished(
-  callback: (payload: { results: AgentUpdateResult[] }) => void
+  callback: (payload: { results: AgentUpdateResult[]; pacmanSkips?: PacmanSkip[] }) => void
 ): Promise<UnlistenFn> {
-  return transport.listen<{ results: AgentUpdateResult[] }>(
+  return transport.listen<{ results: AgentUpdateResult[]; pacmanSkips?: PacmanSkip[] }>(
     "agent_updates_finished",
     (payload) => callback(payload)
   );
@@ -1978,24 +1978,9 @@ export function onSpecBoardFileMissing(callback: (payload: { docId: string; path
   return transport.listen<{ docId: string; path: string }>("spec_board_file_missing", callback);
 }
 
-// --- quit gate --------------------------------------------------------------
-//
-// Typed wrappers over phase 1's `quit_*` commands and events. They go through
-// the same `transport` funnel as every other command, so the Tauri path keeps
-// its blackbox accounting and the WS path keeps its parity; nothing here
-// imports `@tauri-apps/api` directly. The caller window label is always
-// supplied by Tauri, never by this module.
-
-/** Terminal outcomes of `quit_application` and payloads of `app_quit_outcome`. */
+// Quit gate. Tauri supplies the caller label. Keep commands on the shared transport.
 export type QuitOutcomeKind = "Exiting" | "Aborted" | "InFlight" | "Stale";
-
-/** Abort reasons phase 1 can report, already lower-cased on the wire. */
-export type QuitAbortReason =
-  | "refused"
-  | "timeout"
-  | "unregistered"
-  | "destroyed"
-  | "cancelled";
+export type QuitAbortReason = "refused" | "timeout" | "unregistered" | "destroyed" | "cancelled";
 
 export interface QuitOutcome {
   outcome: QuitOutcomeKind;
@@ -2005,33 +1990,53 @@ export interface QuitOutcome {
   unansweredLabels?: string[];
 }
 
-/** `quit_gate_register` answer: enrolled, or refused inside an active round. */
-export type QuitGateRegistration =
-  | { status: "Registered" }
-  | { status: "InFlight"; epoch: number };
+export type QuitGateRegistration = { status: "Registered" } | { status: "InFlight"; epoch: number };
 
 export interface AppQuitStartedPayload {
   epoch: number;
   attemptId: string;
 }
 
-/** `app_quit_requested` / `app_quit_cancelled` payload, carrying its target label. */
 export interface AppQuitTargetPayload {
   epoch: number;
   label: string;
 }
 
+type QuitStage =
+  | "requested-prevented" | "ignored" | "count-start" | "count-ok" | "count-error"
+  | "modal" | "cancel" | "confirm" | "round-start" | "placement" | "listening" | "listener-error"
+  | "invoke" | "result" | "rejection" | "started" | "cancelled" | "aborted" | "stale"
+  | "exiting" | "force" | "retry";
+
+/** Main only. A missing or stalled diagnostic command must never affect close. */
+export function logQuit(closeId: string, stage: QuitStage, fields?: {
+  attemptId?: string; epoch?: number; count?: number; outcome?: QuitOutcomeKind;
+}): void {
+  if (!isTauri) return;
+  try {
+    const { attemptId, epoch, count, outcome } = fields ?? {};
+    if (epoch !== undefined && (!Number.isSafeInteger(epoch) || epoch < 0)) return;
+    if (count !== undefined && (!Number.isInteger(count) || count < 0 || count > 0xffffffff)) {
+      return;
+    }
+    if (outcome !== undefined && !["Exiting", "Aborted", "InFlight", "Stale"].includes(outcome)) {
+      return;
+    }
+    const record = { closeId, stage, attemptId, epoch, count, outcome };
+    void transport.invoke<void>("append_quit_diagnostic", { record }).catch(() => {});
+  } catch {
+    // Transport setup can also throw synchronously.
+  }
+}
+
 export const QuitAPI = {
-  /** Starts one normal quit round. `attemptId` correlates the round's start event. */
   startQuit: (attemptId: string) =>
     transport.invoke<QuitOutcome>("quit_application", { force: false, attemptId }),
 
-  /** Forces the bound live epoch. A stale epoch answers `Stale` with no exit. */
   forceQuit: (epoch: number) =>
     transport.invoke<QuitOutcome>("quit_application", { force: true, epoch }),
 
-  registerGate: () =>
-    transport.invoke<QuitGateRegistration>("quit_gate_register", {}),
+  registerGate: () => transport.invoke<QuitGateRegistration>("quit_gate_register", {}),
 
   unregisterGate: () => transport.invoke<void>("quit_gate_unregister", {}),
 
@@ -2051,15 +2056,8 @@ export function onAppQuitStarted(
   });
 }
 
-/**
- * Terminal abort outcome addressed at `main`.
- *
- * `options` exists because the unregistered Spec Board listens UNSCOPED (an
- * `Any` listener receives an `emit_to` regardless of label), while main keeps
- * the scoped registration its targeted delivery expects. Callers filter epochs
- * themselves: the payload is data, the label filter is not an isolation
- * boundary.
- */
+// Main scopes outcomes. The unregistered Spec Board listens as Any and receives
+// emit_to regardless of label. Both filter epochs since label scope cannot isolate payloads.
 export function onAppQuitOutcome(
   callback: (payload: QuitOutcome) => void,
   options?: ListenOptions,

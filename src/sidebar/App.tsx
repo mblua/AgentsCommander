@@ -416,7 +416,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
         blocked.length > 1 ? ` (and ${blocked.length - 1} more waiting)` : "";
       toastStore.push({
         message: `${newest.name}: ${newest.message}${suffix}`,
-        kind: "info",
+        kind: "warning",
         durationMs: null,
         pinned: true,
         tag: BLOCKED_MENU_TAG,

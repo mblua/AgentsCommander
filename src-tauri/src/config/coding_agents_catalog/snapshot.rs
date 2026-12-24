@@ -1,33 +1,101 @@
 //! Read path of the coding-agents catalog: base analysis, snapshots and resolution.
 //! `analyze_base_bytes` classifies a base as managed, foreign-managed or legacy and checks
 //! its content hash; `resolve_catalog_snapshot` composes project and local layers on it.
-//! Also has the sanitized validation reasons and unknown-field warnings.
+//! Composes unknown-field warnings.
 //! Read-only: writing, migration and refresh live in `publication` and `migration`.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::config::agent_command::is_safe_instructions_filename;
-use crate::config::settings::{
-    validate_agent_command_text, validate_config_seed_dest, validate_env_rows,
-};
+use crate::filesystem::config_seed;
 
-use super::{
-    apply_support_gate, catalog_diagnostic, compose_local_layer, local_catalog_path,
-    managed_content_sha256, manifest_path, migration_journal_path, parse_catalog_schema2,
-    parse_local_layer, parse_migration_journal, parse_strict_json, project_catalog_path,
-    read_instance_legacy_source, read_optional_regular_file, sha256_hex,
-    supported_shipped_definitions, validate_catalog_key, validate_definition,
-    validate_idle_burst_config, validate_install_commands, CatalogDiagnostic, CatalogReadScope,
-    CatalogSourceContext, CodingAgentDefinition, LayerDescription, ManagedCatalogMarker,
-    CATALOG_SCHEMA_VERSION, KNOWN_CONFIG_SEED_FIELDS, KNOWN_DEFINITION_FIELDS, KNOWN_ENV_FIELDS,
-    KNOWN_INSTALL_COMMANDS_FIELDS, KNOWN_ROOT_FIELDS, LOCAL_IDLE_BURST_FIELDS,
-    MANAGED_MARKER_FIELDS, MANAGED_OWNER, MANAGED_VERSION, MIGRATION_SOURCE_INSTANCE,
-    REPORT_CODE_BASE_INVALID, REPORT_CODE_BASE_UNAVAILABLE, REPORT_CODE_DUPLICATE_KEY,
-    REPORT_CODE_INVALID_DEFINITION, REPORT_CODE_LOCAL_INVALID, REPORT_CODE_MANAGED_BASE_EDITED,
-    REPORT_CODE_MIGRATION_CONFLICT, REPORT_CODE_MIGRATION_PENDING, REPORT_CODE_PROJECT_INVALID,
-    REPORT_CODE_REFRESH_FAILED,
+use crate::config::catalog_format::{parse_strict_json, validate_catalog_key};
+use crate::config::coding_agents_catalog::definition::{
+    definition_problem_reason, manifest_path, CATALOG_SCHEMA_VERSION,
 };
+use crate::config::coding_agents_catalog::layer_local::{
+    apply_support_gate, compose_local_layer, parse_local_layer, LOCAL_IDLE_BURST_FIELDS,
+};
+use crate::config::coding_agents_catalog::layer_managed::{
+    catalog_diagnostic, managed_content_sha256, migration_journal_path, parse_migration_journal,
+    sha256_hex, supported_shipped_definitions, unknown_field_names, CatalogDiagnostic,
+    CatalogReadScope, CatalogSourceContext, LayerDescription, ManagedCatalogMarker,
+    KNOWN_CONFIG_SEED_FIELDS, KNOWN_DEFINITION_FIELDS, KNOWN_ENV_FIELDS,
+    KNOWN_INSTALL_COMMANDS_FIELDS, KNOWN_ROOT_FIELDS, MANAGED_MARKER_FIELDS, MANAGED_OWNER,
+    MANAGED_VERSION, MIGRATION_SOURCE_INSTANCE, REPORT_CODE_BASE_INVALID,
+    REPORT_CODE_BASE_UNAVAILABLE, REPORT_CODE_DUPLICATE_KEY, REPORT_CODE_INVALID_DEFINITION,
+    REPORT_CODE_LOCAL_INVALID, REPORT_CODE_MANAGED_BASE_EDITED, REPORT_CODE_MIGRATION_CONFLICT,
+    REPORT_CODE_MIGRATION_PENDING, REPORT_CODE_PROJECT_INVALID, REPORT_CODE_REFRESH_FAILED,
+};
+use crate::config::coding_agents_catalog::publication::{local_catalog_path, project_catalog_path};
+use crate::config::settings::{parse_catalog_schema2, validate_definition, CodingAgentDefinition};
+
+/// Read one optional catalog artifact. `Ok(None)` means the path does not
+/// exist; a link, a reparse point, a nonregular entry, an unreadable path or an
+/// inspect failure is an error, never a silent absence. Read-only by
+/// construction.
+pub(crate) fn read_optional_regular_file(
+    path: &Path,
+    what: &str,
+) -> Result<Option<Vec<u8>>, String> {
+    match config_seed::inspect_seed_destination(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || is_reparse_point(&meta) {
+                return Err(format!(
+                    "the {what} at {} is a symbolic link or reparse point; a regular file is \
+                        required",
+                    path.display()
+                ));
+            }
+            if !meta.file_type().is_file() {
+                return Err(format!(
+                    "the {what} at {} is not a regular file; a regular file is required",
+                    path.display()
+                ));
+            }
+            config_seed::read_seed_file(path)
+                .map(Some)
+                .map_err(|e| format!("the {what} at {} could not be read ({e})", path.display()))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!(
+            "the {what} at {} could not be inspected ({e})",
+            path.display()
+        )),
+    }
+}
+
+/// The instance legacy source is a REGULAR file or nothing at all: a directory,
+/// a link or a missing path means "no instance catalog" and the fresh managed
+/// default applies, exactly like the earlier seed rule. A regular file that
+/// cannot be read is an error, never a silent reset.
+pub(crate) fn read_instance_legacy_source(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match config_seed::inspect_seed_destination(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink()
+                || is_reparse_point(&meta)
+                || !meta.file_type().is_file()
+            {
+                return Ok(None);
+            }
+            config_seed::read_seed_file(path).map(Some).map_err(|e| {
+                format!(
+                    "the instance catalog at {} could not be read ({e})",
+                    path.display()
+                )
+            })
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!(
+            "the instance catalog at {} could not be inspected ({error})",
+            path.display()
+        )),
+    }
+}
+
+pub(crate) fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
+    config_seed::seed_metadata_is_reparse(metadata)
+}
 
 // ---------------------------------------------------------------------------
 // Base analysis: ownership, content identity and readability.
@@ -735,62 +803,6 @@ pub(crate) fn raw_install_commands_problem(raw: &serde_json::Value) -> Option<St
         }
     }
     None
-}
-
-/// A sanitized reason for a definition the existing validator rejects. The
-/// validator's own message can embed the command text, which must never appear
-/// in a diagnostic; this classifier only names the failing field category.
-pub(crate) fn definition_problem_reason(def: &CodingAgentDefinition) -> String {
-    if validate_catalog_key(&def.key).is_err() {
-        return "its key is invalid (keys must be non-empty and match ^[a-z0-9-]+$)".to_string();
-    }
-    let context = format!("Coding agent '{}'", def.key);
-    if validate_agent_command_text(&context, &def.command).is_err() {
-        return "its command is rejected by the current coding-agent command rules".to_string();
-    }
-    if validate_env_rows(&def.envs, &context).is_err() {
-        return "its environment rows are invalid (duplicate or unsafe keys)".to_string();
-    }
-    if let Some(name) = def.instructions_filename.as_deref() {
-        if !is_safe_instructions_filename(name) {
-            return "its instructions filename is not a safe file name".to_string();
-        }
-    }
-    if let Some(cfg) = def.config_seed.as_ref() {
-        if !cfg.dest.trim().is_empty() && validate_config_seed_dest(&cfg.dest).is_err() {
-            return "its config-seed destination is not a valid folder name".to_string();
-        }
-    }
-    if let Some(burst) = def.idle_burst.as_ref() {
-        if validate_idle_burst_config(burst, "Coding agent").is_err() {
-            return "its idleBurst values are invalid (numbers must be finite and >= 0)"
-                .to_string();
-        }
-    }
-    if let Some(install) = def.install_commands.as_ref() {
-        if validate_install_commands(install, "Coding agent").is_err() {
-            return "its installCommands values are invalid (blank or control characters)"
-                .to_string();
-        }
-    }
-    "it failed the current catalog definition validation rules".to_string()
-}
-
-/// The unknown field NAMES of `keys` relative to `known`, joined for a reason
-/// string; `None` when every field is known. Values are never read here.
-pub(crate) fn unknown_field_names<'a>(
-    keys: impl Iterator<Item = &'a String>,
-    known: &[&str],
-) -> Option<String> {
-    let names: Vec<&str> = keys
-        .map(String::as_str)
-        .filter(|name| !known.contains(name))
-        .collect();
-    if names.is_empty() {
-        None
-    } else {
-        Some(names.join(", "))
-    }
 }
 
 /// migrationPending warnings for unknown fields on an ACCEPTED row: the row

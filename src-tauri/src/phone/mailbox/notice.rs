@@ -1,6 +1,8 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+mod question_board;
 pub(crate) use super::refresh::{ProjectRefreshEventPayload, ProjectRefreshPollBatch};
+pub(crate) use question_board::{QuestionNotice, QuestionNoticeKind};
 
 use crate::config::injected_messages::render;
 use crate::config::injected_messages::BRANCH_STALE_MESSAGE_ID;
@@ -52,26 +54,7 @@ pub(crate) fn sender_name_for_session_cwd(working_directory: &str) -> String {
     sender_name_for_session_cwd_with_root_flag(working_directory, is_root_agent)
 }
 
-/// Session working dirs minus those under an archived project.
-///
-/// Subtractive on purpose: root-agent and ad-hoc CWD sessions outside every
-/// project path must still be scanned.
-pub(crate) fn retain_unarchived_session_dirs(
-    dirs: Vec<(Uuid, String)>,
-    normalized_archived_roots: &[String],
-) -> Vec<(Uuid, String)> {
-    if normalized_archived_roots.is_empty() {
-        return dirs;
-    }
-    dirs.into_iter()
-        .filter(|(_, dir)| {
-            !crate::config::sessions_persistence::is_under_normalized_archived_roots(
-                dir,
-                normalized_archived_roots,
-            )
-        })
-        .collect()
-}
+pub(crate) use crate::config::sessions_persistence::retain_unarchived_session_dirs;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WakeDeliveryOrigin {
@@ -219,6 +202,7 @@ pub(crate) enum InternalSystemNotice {
         at: String,
         blind_gap: Option<(String, String)>,
     },
+    QuestionBoard(QuestionNotice),
 }
 
 /// An `nwo` shaped `owner/name`, each part non-empty and free of anything that
@@ -374,7 +358,7 @@ impl InternalSystemNotice {
     pub(crate) fn thresholds(&self) -> Option<&[u8]> {
         match self {
             Self::ContextAlert { thresholds, .. } => Some(thresholds),
-            Self::RemoteActivity { .. } => None,
+            Self::RemoteActivity { .. } | Self::QuestionBoard(_) => None,
         }
     }
 
@@ -473,6 +457,7 @@ impl InternalSystemNotice {
                 }
                 truncate_to_rendered_cap(rendered)
             }
+            Self::QuestionBoard(notice) => notice.line(warnings),
         }
     }
 }

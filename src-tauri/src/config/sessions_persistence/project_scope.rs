@@ -126,6 +126,22 @@ pub(crate) fn is_under_normalized_archived_roots(
     )
 }
 
+/// Session working dirs minus those under an archived project.
+///
+/// Subtractive on purpose: root-agent and ad-hoc CWD sessions outside every
+/// project path must still be scanned.
+pub(crate) fn retain_unarchived_session_dirs(
+    dirs: Vec<(uuid::Uuid, String)>,
+    normalized_archived_roots: &[String],
+) -> Vec<(uuid::Uuid, String)> {
+    if normalized_archived_roots.is_empty() {
+        return dirs;
+    }
+    dirs.into_iter()
+        .filter(|(_, dir)| !is_under_normalized_archived_roots(dir, normalized_archived_roots))
+        .collect()
+}
+
 /// Return the stored raw root containing `path`, while matching on the
 /// same normalized form used by `normalize_project_roots`.
 pub(crate) fn raw_project_path_containing(path: &str, project_paths: &[String]) -> Option<String> {

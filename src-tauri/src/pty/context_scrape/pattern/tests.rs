@@ -33,3 +33,14 @@ fn a_pattern_over_the_size_limit_fails_to_compile_rather_than_allocating() {
         "expected the size limit to be what refuses it, got: {err}"
     );
 }
+
+#[test]
+fn only_exact_legacy_claude_suggestions_use_the_current_pattern() {
+    let expected = r"(?:^ {2}Context [░█]+|^.*?\[[^\]]+\] ctx|\| ctx) (\d{1,3})%|\| ctx --";
+    assert_eq!(CLAUDE_CONTEXT_REGEX, expected);
+    let legacy = LEGACY_CLAUDE_CONTEXT_REGEX;
+    assert_eq!(effective_source(legacy, true), expected);
+    assert_eq!(effective_source(legacy, false), legacy);
+    let edited = format!("{legacy} ");
+    assert_eq!(effective_source(&edited, true), edited);
+}

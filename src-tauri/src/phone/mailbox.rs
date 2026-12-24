@@ -19,6 +19,7 @@ mod pty_claim;
 mod pty_dispatch;
 pub(crate) mod pty_observation;
 mod pty_validation;
+pub(crate) mod question;
 pub(crate) mod refresh;
 mod request_polling;
 pub(crate) mod response_observation;
@@ -110,15 +111,15 @@ use notice::canonical_cwd_owned_by_replica;
 use notice::{
     container_body_override_for_delivery, derive_project_from_outbox_path, format_wake_content,
     inline_body_from_file_notification, internal_system_envelope, parse_remote_pty_command,
-    resolve_wake_agent_command_from_sources, sender_name_for_session_cwd,
-    sender_name_for_session_cwd_with_root_flag, validate_coordinator_to_root_route,
-    validate_root_sender_payload_with_root_dir, validate_root_sender_route, RetryState,
-    WakeContent, ERR_INVALID_DISPATCH_PROFILE, ERR_UNMAPPED_LOGICAL_REMOTE_COMMAND,
-    MAX_DELIVERY_ATTEMPTS,
+    resolve_wake_agent_command_from_sources, retain_unarchived_session_dirs,
+    sender_name_for_session_cwd, sender_name_for_session_cwd_with_root_flag,
+    validate_coordinator_to_root_route, validate_root_sender_payload_with_root_dir,
+    validate_root_sender_route, RetryState, WakeContent, ERR_INVALID_DISPATCH_PROFILE,
+    ERR_UNMAPPED_LOGICAL_REMOTE_COMMAND, MAX_DELIVERY_ATTEMPTS,
 };
 pub(crate) use notice::{
-    retain_unarchived_session_dirs, InternalNoticeGuard, InternalSystemNotice,
-    InternalSystemTarget, RemoteNoticeKind, WakeDeliveryOrigin,
+    InternalNoticeGuard, InternalSystemNotice, InternalSystemTarget, QuestionNotice,
+    QuestionNoticeKind, RemoteNoticeKind, WakeDeliveryOrigin,
 };
 pub use poller::MailboxPoller;
 #[cfg(test)]

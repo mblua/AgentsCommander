@@ -1,3 +1,9 @@
+use super::blocker::win32_error;
+#[cfg(windows)]
+use super::paths::path_is_under_windows;
+use super::paths::strip_long_prefix_str;
+#[cfg(windows)]
+use super::restart_manager::collect_files_to_probe;
 use super::*;
 
 /// §7.23 (covers G.4.8): `strip_long_prefix_str` handles drive paths,
@@ -621,20 +627,20 @@ fn merge_blocker_processes_combines_rm_files_and_cwd_by_pid() {
 #[test]
 fn path_is_under_windows_is_case_insensitive_prefix_aware_and_boundary_safe() {
     assert!(path_is_under_windows(
-        Path::new(r"C:\Users\Maria\WG\repo-foo"),
-        Path::new(r"c:\users\maria\wg")
+        Path::new(r"C:\Users\Tester\WG\repo-foo"),
+        Path::new(r"c:\users\tester\wg")
     ));
     assert!(path_is_under_windows(
-        Path::new(r"\??\C:\Users\Maria\WG\repo-foo"),
-        Path::new(r"C:\Users\Maria\WG")
+        Path::new(r"\??\C:\Users\Tester\WG\repo-foo"),
+        Path::new(r"C:\Users\Tester\WG")
     ));
     assert!(path_is_under_windows(
         Path::new(r"\??\UNC\server\share\WG\repo-foo"),
         Path::new(r"\\server\share\WG")
     ));
     assert!(!path_is_under_windows(
-        Path::new(r"C:\Users\Maria\WG2"),
-        Path::new(r"C:\Users\Maria\WG")
+        Path::new(r"C:\Users\Tester\WG2"),
+        Path::new(r"C:\Users\Tester\WG")
     ));
 }
 
@@ -642,9 +648,9 @@ fn path_is_under_windows_is_case_insensitive_prefix_aware_and_boundary_safe() {
 #[test]
 fn current_process_cwd_blocker_detects_self_cwd_under_wg() {
     let blocker = current_process_cwd_blocker_from_parts(
-        Path::new(r"C:\Users\Maria\WG"),
+        Path::new(r"C:\Users\Tester\WG"),
         4242,
-        Path::new(r"C:\Users\Maria\WG\repo-foo"),
+        Path::new(r"C:\Users\Tester\WG\repo-foo"),
         Some(Path::new(
             r"C:\Program Files\AgentsCommander\AgentsCommander.exe",
         )),
@@ -653,14 +659,14 @@ fn current_process_cwd_blocker_detects_self_cwd_under_wg() {
 
     assert_eq!(blocker.pid, 4242);
     assert_eq!(blocker.name, "AgentsCommander.exe");
-    assert_eq!(blocker.cwd.as_deref(), Some(r"C:\Users\Maria\WG\repo-foo"));
+    assert_eq!(blocker.cwd.as_deref(), Some(r"C:\Users\Tester\WG\repo-foo"));
     assert!(blocker.files.is_empty());
 
     assert!(
         current_process_cwd_blocker_from_parts(
-            Path::new(r"C:\Users\Maria\WG"),
+            Path::new(r"C:\Users\Tester\WG"),
             4242,
-            Path::new(r"C:\Users\Maria\outside"),
+            Path::new(r"C:\Users\Tester\outside"),
             None,
         )
         .is_none(),

@@ -4,17 +4,76 @@
 //! Also has bounded file reads and the lock-free `has_catalog_publication` query.
 //! Locking and atomic writes live in `guard.rs`; wire structs live in `wire.rs`.
 
-use super::{
-    classify_open_error, is_exact_not_found, open_regular_no_follow, parse_utf8_components,
-    ManifestFileKind, ManifestPathEncoding, ManifestPathIdentity, ManifestPathKey, ManifestSource,
-    OpenedRegularFile, ResourceBoundKind, SeedManifestError, SeedManifestRowWire, SeedManifestWire,
-    COVERAGE, COVERAGE_VERSION, MANAGED_HEADER, MAX_FIELD_BYTES, MAX_MANIFEST_BYTES,
-    MAX_MANIFEST_ROWS, SCHEMA_VERSION, SEED_MANIFEST_FILENAME,
+use super::handles::{
+    classify_open_error, is_exact_not_found, open_regular_no_follow, OpenedRegularFile,
 };
+use super::path_identity::{parse_utf8_components, ManifestPathIdentity, ManifestPathKey};
+use super::wire::{
+    ManifestDegradedReason, ManifestFileKind, ManifestPathEncoding, ManifestSource,
+    ResourceBoundKind, SeedManifestError, SeedManifestRowWire, SeedManifestWire, COVERAGE,
+    COVERAGE_VERSION, MANAGED_HEADER, MAX_FIELD_BYTES, MAX_MANIFEST_BYTES, MAX_MANIFEST_ROWS,
+    SCHEMA_VERSION, SEED_MANIFEST_FILENAME,
+};
+use crate::config::entity_creation::directories::parse_team_from_workgroup_name;
+use crate::config::entity_creation::names::validate_existing_name;
 use chrono::{DateTime, SecondsFormat, Utc};
 use std::collections::BTreeMap;
+use std::fmt;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+
+pub(crate) enum CanonicalSnapshot {
+    Writable {
+        raw: Vec<u8>,
+        state: ManifestState,
+        canonical: Option<OpenedRegularFile>,
+    },
+    ReadOnly {
+        reason: ManifestDegradedReason,
+        canonical: Option<OpenedRegularFile>,
+    },
+}
+
+impl fmt::Debug for CanonicalSnapshot {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Writable {
+                raw,
+                state,
+                canonical,
+            } => formatter
+                .debug_struct("WritableCanonicalSnapshot")
+                .field("raw_len", &raw.len())
+                .field("row_count", &state.rows.len())
+                .field("canonical_present", &canonical.is_some())
+                .finish(),
+            Self::ReadOnly { reason, canonical } => formatter
+                .debug_struct("ReadOnlyCanonicalSnapshot")
+                .field("reason", reason)
+                .field("canonical_present", &canonical.is_some())
+                .finish(),
+        }
+    }
+}
+
+impl CanonicalSnapshot {
+    pub(crate) fn reason(&self) -> Option<ManifestDegradedReason> {
+        match self {
+            Self::Writable { .. } => None,
+            Self::ReadOnly { reason, .. } => Some(*reason),
+        }
+    }
+
+    pub(crate) fn has_valid_existing_canonical(&self) -> bool {
+        matches!(
+            self,
+            Self::Writable {
+                canonical: Some(_),
+                ..
+            }
+        )
+    }
+}
 
 /// Relative path of the coding-agent catalog publication row.
 pub(crate) const CODING_AGENTS_CATALOG_REL_PATH: &str = ".ac/coding-agents/agents.json";
@@ -439,17 +498,15 @@ pub(crate) fn parse_config_scope(scope: &str) -> Result<Vec<String>, SeedManifes
             "config scope must be config:.ac/<room>/<replica>/<dest>: {scope}"
         )));
     }
-    crate::commands::entity_creation::parse_team_from_workgroup_name(&components[1])
-        .map_err(SeedManifestError::Validation)?;
+    parse_team_from_workgroup_name(&components[1]).map_err(SeedManifestError::Validation)?;
     let agent = components[2].strip_prefix("__agent_").ok_or_else(|| {
         SeedManifestError::Validation(format!(
             "config scope replica must be named __agent_<name>: {}",
             components[2]
         ))
     })?;
-    crate::commands::entity_creation::validate_existing_name(agent, "Agent")
-        .map_err(SeedManifestError::Validation)?;
-    crate::config::settings::validate_config_seed_dest(&components[3])
+    validate_existing_name(agent, "Agent").map_err(SeedManifestError::Validation)?;
+    crate::config::seed_destination::validate_config_seed_dest(&components[3])
         .map_err(SeedManifestError::Validation)?;
     Ok(components)
 }

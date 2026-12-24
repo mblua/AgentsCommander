@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 
 const mockState = vi.hoisted(() => ({
@@ -20,6 +21,8 @@ const mockState = vi.hoisted(() => ({
     themeLight: boolean;
     specBoardEnabled: boolean;
     webBrowserEnabled?: boolean;
+    resourceMonitorEnabled?: boolean;
+    contextHistoryEnabled?: boolean;
   } | null,
   isBrowser: false,
 }));
@@ -55,7 +58,8 @@ vi.mock("../stores/sessions", () => ({
     },
     toggleShowCategories: vi.fn(),
     toggleAlwaysShowSelectedWorkgroup: vi.fn(async () => {
-      mockState.sessions.alwaysShowSelectedWorkgroup = !mockState.sessions.alwaysShowSelectedWorkgroup;
+      mockState.sessions.alwaysShowSelectedWorkgroup =
+        !mockState.sessions.alwaysShowSelectedWorkgroup;
     }),
     toggleCoordSortByActivity: vi.fn(),
   },
@@ -80,10 +84,12 @@ vi.mock("../../shared/ipc", () => ({
   onOpenSettings: vi.fn(() => Promise.resolve(() => undefined)),
 }));
 
+let settingsOverride: (() => typeof mockState.settings) | undefined;
+
 vi.mock("../../shared/stores/settings", () => ({
   settingsStore: {
     get current() {
-      return mockState.settings;
+      return settingsOverride ? settingsOverride() : mockState.settings;
     },
     refresh: vi.fn(),
   },
@@ -93,16 +99,21 @@ vi.mock("../../shared/sound", () => ({
   setSoundsEnabled: vi.fn(),
 }));
 
+type Monitor = Parameters<typeof computeResourceBadgeState>[1];
+const [snapshot, setSnapshot] = createSignal<Monitor["snapshot"]>(null);
+const [monitorError, setMonitorError] = createSignal<Monitor["error"]>(null);
+
 vi.mock("../../shared/stores/resourceMonitor", () => ({
   resourceMonitorStore: {
-    snapshot: null,
-    error: null,
+    get snapshot() { return snapshot(); },
+    get error() { return monitorError(); },
     startPolling: vi.fn(() => vi.fn()),
     stopPolling: vi.fn(),
   },
 }));
 
 vi.mock("../../shared/platform", () => ({
+  isTauri: false,
   get isBrowser() {
     return mockState.isBrowser;
   },
@@ -152,6 +163,9 @@ describe("ActionBar selected workgroup visibility toggle", () => {
     mockState.sessions.toggleInFlight = false;
     mockState.sessions.coordSortByActivity = false;
     mockState.isBrowser = false;
+    settingsOverride = undefined;
+    setSnapshot(null);
+    setMonitorError(null);
     mockState.settings = {
       soundsEnabled: true,
       themeLight: true,
@@ -217,24 +231,127 @@ describe("ActionBar selected workgroup visibility toggle", () => {
     dispose();
   });
 
-  // Dark-default — before settings load, settingsStore.current is null,
-  // so the theme glyph falls back to AppSettings::default. That default is now
-  // dark (themeLight: false), so the pre-load glyph must be the moon, not the
-  // legacy sun.
-  it("falls back to the dark theme glyph before settings load", () => {
-    mockState.settings = null;
+  it("keeps the live badge on the same picker and both views usable when disabled", () => {
+    const [enabled, setEnabled] = createSignal(false);
+    settingsOverride = () => ({
+      soundsEnabled: true,
+      themeLight: true,
+      specBoardEnabled: false,
+      contextHistoryEnabled: true,
+      resourceMonitorEnabled: enabled(),
+    });
+    const sample = (overallState: string, activeAgentGroups = 1) =>
+      setSnapshot({
+        overallState, activeAgentGroups, maxConcurrentAgentGroups: 4,
+      } as Monitor["snapshot"]);
+    sample("critical");
     const { dispose } = renderActionBar();
-    const themeButton = document.body.querySelector<HTMLButtonElement>(
-      '[data-ac-testid="actionBar.theme"]'
-    );
-    if (!themeButton) throw new Error("theme button not rendered");
+    const button = (id: string) => document.querySelector<HTMLButtonElement>(
+      `[data-ac-testid="actionBar.${id}"]`,
+    )!;
+    const trigger = button("resourceMonitor");
+    const name = "Context history and Resource Monitor";
+    const badge = (state: string, status: string, active = true) => {
+      expect(button("resourceMonitor")).toBe(trigger);
+      expect(trigger.disabled).toBe(false);
+      expect(trigger.classList.contains("active")).toBe(active);
+      expect(trigger.classList.contains("resource-monitor-btn")).toBe(true);
+      expect(trigger.classList.contains(`state-${state}`)).toBe(true);
+      expect(trigger.dataset.acState).toBe(state);
+      expect(trigger.dataset.acRole).toBe("button");
+      const glyph = trigger.querySelector(".resource-monitor-glyph");
+      expect(glyph?.textContent).toBe("▦");
+      expect(glyph?.getAttribute("aria-hidden")).toBe("true");
+      expect(trigger.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+      expect(trigger.getAttribute("aria-label")).toBe(name);
+      expect(trigger.title).toBe(`${name}\n${status}`);
+      const description = document.getElementById(trigger.getAttribute("aria-describedby")!);
+      expect(description?.hidden).toBe(true);
+      expect(description?.textContent).toBe(status);
+    };
+    const checkItems = (ctx: boolean) => {
+      for (const [id, checked] of [
+        ["contextHistory", ctx], ["views.resourceMonitor", !ctx],
+      ] as const) {
+        const item = button(id);
+        expect(item.getAttribute("aria-checked")).toBe(String(checked));
+        const marks = item.querySelectorAll('[aria-hidden="true"]');
+        expect(marks).toHaveLength(checked ? 1 : 0);
+        if (checked) expect(marks[0].textContent).toBe("✓ Showing");
+      }
+    };
+    try {
+      badge("disabled", "Resource Monitor disabled", false);
+      trigger.click();
+      button("contextHistory").click();
+      expect(centralViewStore.view).toBe("contextHistory");
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+      badge("disabled", "Resource Monitor disabled");
+      trigger.click();
+      checkItems(true);
+      button("views.resourceMonitor").click();
+      expect(centralViewStore.view).toBe("resourceMonitor");
+      badge("disabled", "Resource Monitor disabled");
+      trigger.click();
+      checkItems(false);
+      button("contextHistory").click();
+      setEnabled(true);
+      badge("critical", "Resource Monitor: 1/4 agents, critical");
+      setSnapshot(null);
+      badge("unknown", "Resource Monitor status unknown");
+      sample("enforcing");
+      badge("enforcing", "Resource Monitor: 1/4 agents, enforcing");
+      setMonitorError("offline");
+      badge("unknown", "Resource Monitor: 1/4 agents, unknown");
+      setMonitorError(null);
+      sample("warn", 5);
+      badge("warn", "Resource Monitor: 5/4 agents, warn");
+      sample("ok", 4);
+      badge("limit", "Resource Monitor: 4/4 agents, limit");
+      sample("ok");
+      badge("ok", "Resource Monitor: 1/4 agents, ok");
+      expect(centralViewStore.view).toBe("contextHistory");
+      expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    } finally {
+      dispose();
+    }
+  });
 
-    // 🌙 = moon (dark glyph); ☀ = sun (legacy light glyph).
-    expect(themeButton.textContent).toContain("🌙");
-    expect(themeButton.textContent).not.toContain("☀");
-    expect(themeButton.getAttribute("data-ac-state")).toBe("disabled");
-
+  it("keeps Settings without a second theme button on desktop", () => {
+    const { dispose } = renderActionBar();
+    expect(document.querySelector('[data-ac-testid="actionBar.theme"]')).toBeNull();
+    expect(buttonAttrs("actionBar.settings")[0]).toBe("toolbar-gear-btn");
     dispose();
+  });
+
+  it.each([
+    { themeLight: true, state: "light", icon: "🌙" },
+    { themeLight: false, state: "dark", icon: "☀️" },
+  ])("shows the destination on the same button as $state settings load", ({
+    themeLight, state, icon,
+  }) => {
+    mockState.isBrowser = true;
+    const [settings, setSettings] = createSignal<typeof mockState.settings>(null);
+    settingsOverride = settings;
+    const { dispose } = renderActionBar();
+    try {
+      const selector = '[data-ac-testid="actionBar.theme"]';
+      const themeButton = document.body.querySelector<HTMLButtonElement>(selector);
+      if (!themeButton) throw new Error("theme button not rendered");
+
+      // While settings load, the dark fallback shows the sun for light mode.
+      expect(themeButton.disabled).toBe(true);
+      expect(themeButton.dataset.acState).toBe("disabled");
+      expect(themeButton.textContent).toBe("☀️");
+
+      setSettings({ soundsEnabled: true, themeLight, specBoardEnabled: false });
+      expect(document.body.querySelector(selector)).toBe(themeButton);
+      expect(themeButton.disabled).toBe(false);
+      expect(themeButton.dataset.acState).toBe(state);
+      expect(themeButton.textContent).toBe(icon);
+    } finally {
+      dispose();
+    }
   });
 
   it("shows the browser create-project notice without invoking the folder picker flow", () => {
@@ -318,6 +435,7 @@ describe("ActionBar selected workgroup visibility toggle", () => {
   }
 
   it("renders the default toolbar class and state strings", () => {
+    mockState.isBrowser = true;
     const { dispose } = renderActionBar();
     expect(buttonAttrs("actionBar.newOpen")).toEqual(["action-bar-dropdown-btn", "closed"]);
     expect(buttonAttrs("actionBar.home")).toEqual(["toolbar-gear-btn ", "hidden"]);
@@ -335,6 +453,7 @@ describe("ActionBar selected workgroup visibility toggle", () => {
       "pinned",
     ]);
     expect(buttonAttrs("actionBar.theme")).toEqual(["toolbar-gear-btn", "light"]);
+    expect(document.querySelector('[data-ac-testid="actionBar.theme"]')?.textContent).toBe("🌙");
     expect(buttonAttrs("actionBar.resourceMonitor")[0]).toBe(
       "toolbar-gear-btn resource-monitor-btn state-unknown ",
     );
@@ -342,6 +461,7 @@ describe("ActionBar selected workgroup visibility toggle", () => {
   });
 
   it("renders the toggled toolbar class and state strings", () => {
+    mockState.isBrowser = true;
     mockState.sessions.coordSortByActivity = true;
     mockState.sessions.showCategories = false;
     mockState.sessions.alwaysShowSelectedWorkgroup = false;
@@ -367,10 +487,12 @@ describe("ActionBar selected workgroup visibility toggle", () => {
       "default",
     ]);
     expect(buttonAttrs("actionBar.theme")[1]).toBe("dark");
+    expect(document.querySelector('[data-ac-testid="actionBar.theme"]')?.textContent).toBe("☀️");
     dispose();
   });
 
   it("renders disabled states when settings and sessions are not ready", () => {
+    mockState.isBrowser = true;
     mockState.sessions.hydrated = false;
     mockState.settings = null;
     const { dispose } = renderActionBar();
@@ -382,7 +504,6 @@ describe("ActionBar selected workgroup visibility toggle", () => {
 });
 
 describe("ActionBar helpers", () => {
-  type Monitor = Parameters<typeof computeResourceBadgeState>[1];
   function snap(overrides: Record<string, unknown> = {}): Monitor {
     return {
       snapshot: {
@@ -405,7 +526,8 @@ describe("ActionBar helpers", () => {
     ["limit", true, snap({ activeAgentGroups: 4 })],
     ["ok", true, snap({ activeAgentGroups: 9, maxConcurrentAgentGroups: 0 })],
     ["unknown", true, snap({ overallState: "unknown" })],
-    // retired-field probe for step 7: an unknown value of the removed per-agent socket field must not gate the badge
+    // retired-field probe for step 7: an unknown value of the removed per-agent socket field
+    // must not gate the badge
     ["ok", true, snap({ ["network" + "State"]: "unknown" })],
     ["ok", undefined, snap()],
   ])("computeResourceBadgeState -> %s", (expected, enabled, monitor) => {
@@ -473,6 +595,7 @@ describe("ActionBar pending mount cleanup", () => {
 
 describe("ActionBar theme toggle document class", () => {
   afterEach(() => {
+    mockState.isBrowser = false;
     document.body.innerHTML = "";
     document.documentElement.classList.remove("light-theme");
     mockState.settings = { soundsEnabled: true, themeLight: true, specBoardEnabled: false };
@@ -480,6 +603,7 @@ describe("ActionBar theme toggle document class", () => {
   });
 
   it("adds, removes and restores the light-theme class on the document", async () => {
+    mockState.isBrowser = true;
     const { SettingsAPI } = await import("../../shared/ipc");
     mockState.settings = { soundsEnabled: true, themeLight: false, specBoardEnabled: false };
     document.documentElement.classList.remove("light-theme");
@@ -493,15 +617,18 @@ describe("ActionBar theme toggle document class", () => {
     expect(classes.contains("light-theme")).toBe(false);
     themeButton.click();
     expect(classes.contains("light-theme")).toBe(true);
+    expect(themeButton.textContent).toBe("🌙");
     await Promise.resolve();
     themeButton.click();
     expect(classes.contains("light-theme")).toBe(false);
+    expect(themeButton.textContent).toBe("☀️");
     await Promise.resolve();
 
     vi.mocked(SettingsAPI.setThemeLight).mockRejectedValueOnce(new Error("boom"));
     themeButton.click();
     expect(classes.contains("light-theme")).toBe(true);
     await vi.waitFor(() => expect(classes.contains("light-theme")).toBe(false));
+    expect(themeButton.textContent).toBe("☀️");
     expect(document.body.querySelector(".toast-error")?.textContent).toContain(
       "Failed to switch to",
     );
@@ -510,6 +637,7 @@ describe("ActionBar theme toggle document class", () => {
   });
 
   it("forces the light-theme class on instead of flipping a stale class", () => {
+    mockState.isBrowser = true;
     mockState.settings = { soundsEnabled: true, themeLight: false, specBoardEnabled: false };
     document.documentElement.classList.add("light-theme");
     const { dispose } = renderActionBar();
@@ -556,7 +684,12 @@ describe("ActionBar toggle button labels", () => {
     ["terminal", "Show web browser"],
     ["browser", "Hide web browser"],
   ] as const)("web browser button in %s view -> %s", (view, expected) => {
-    mockState.settings = { soundsEnabled: true, themeLight: true, specBoardEnabled: false, webBrowserEnabled: true };
+    mockState.settings = {
+      soundsEnabled: true,
+      themeLight: true,
+      specBoardEnabled: false,
+      webBrowserEnabled: true
+    };
     centralViewStore.setInitialView(view);
     const { dispose } = renderActionBar();
     expect(labels("actionBar.webBrowser")).toEqual([expected, expected]);
@@ -568,13 +701,21 @@ describe("ActionBar toggle button labels", () => {
     [undefined, false],
     [false, false],
     [true, true],
-  ] as const)("web browser button with webBrowserEnabled=%s -> shown=%s", (webBrowserEnabled, shown) => {
-    mockState.settings = { soundsEnabled: true, themeLight: true, specBoardEnabled: false, webBrowserEnabled };
-    const { dispose } = renderActionBar();
-    const el = document.body.querySelector('[data-ac-testid="actionBar.webBrowser"]');
-    expect(el !== null).toBe(shown);
-    dispose();
-  });
+  ] as const)(
+    "web browser button with webBrowserEnabled=%s -> shown=%s",
+    (webBrowserEnabled, shown) => {
+      mockState.settings = {
+        soundsEnabled: true,
+        themeLight: true,
+        specBoardEnabled: false,
+        webBrowserEnabled
+      };
+      const { dispose } = renderActionBar();
+      const el = document.body.querySelector('[data-ac-testid="actionBar.webBrowser"]');
+      expect(el !== null).toBe(shown);
+      dispose();
+    }
+  );
 
   it.each([
     [true, "Mute all app sounds"],

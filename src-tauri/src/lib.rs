@@ -2,7 +2,7 @@
 //! re-exports the app owners, and holds the Tauri glue that `main.rs` calls.
 //!
 //! It owns the GUI entry point `run` (which hands off to `app_run::run`), the
-//! `invoke_handler` command table, the `MasterToken` type and the shared state
+//! `invoke_handler` command table and the shared state
 //! aliases (`UpdateCheckState`, `SpecBoardState`). It also implements the
 //! subsystems' host traits for `tauri::AppHandle` and the production remote
 //! alert ports. It does not parse the command line (`cli` does) and does not
@@ -30,9 +30,11 @@ pub mod phone;
 pub(crate) mod process;
 pub mod pty;
 pub(crate) mod pty_input;
+pub(crate) mod question_board;
 pub(crate) mod repos;
 pub mod resource_monitor;
 pub mod screenshot;
+pub(crate) mod screenshot_hotkey;
 pub mod session;
 pub mod shutdown;
 pub(crate) mod spec_board;
@@ -53,6 +55,7 @@ mod quit_gate;
 mod reader_demand;
 mod restore;
 mod startup;
+pub(crate) mod token_comparison;
 mod web_server;
 mod window;
 
@@ -75,7 +78,21 @@ use voice::tracker::{VoiceTracker, VoiceTrackingState};
 use web::auth::WebAccessToken;
 use web::broadcast::WsBroadcaster;
 
-pub use app_state::{AppOwners, ConfigSeedLockState, DetachedSessionsState, RestoreInProgress};
+use crate::pty::ArchivePty;
+
+impl<'a, R: tauri::Runtime> tauri::ipc::CommandArg<'a, R> for ArchivePty<'a> {
+    fn from_command(
+        command: tauri::ipc::CommandItem<'a, R>,
+    ) -> Result<Self, tauri::ipc::InvokeError> {
+        let state: tauri::State<'a, Arc<Mutex<PtyManager>>> =
+            tauri::ipc::CommandArg::from_command(command)?;
+        Ok(Self(state.inner()))
+    }
+}
+
+pub use app_state::{
+    AppOwners, ConfigSeedLockState, DetachedSessionsState, MasterToken, RestoreInProgress,
+};
 pub(crate) use co_managed::route::spawn_co_managed_supervisor;
 #[cfg(test)]
 pub(crate) use co_managed::CoManagedTestHooks;
@@ -86,8 +103,8 @@ pub(crate) use co_managed::{
 };
 pub(crate) use co_managed::{emit_session_idle_edge, CoManagedSupervisorHandle, CoManagedTrigger};
 pub(crate) use commands::quit_gate::{
-    quit_application, quit_gate_progress, quit_gate_register, quit_gate_resolve,
-    quit_gate_unregister,
+    append_quit_diagnostic, quit_application, quit_gate_progress, quit_gate_register,
+    quit_gate_resolve, quit_gate_unregister,
 };
 pub(crate) use pty_wiring::{
     codex_activity_factory, HistorySessions, QuotaRows, QuotaSink, QuotaSources, ScraperPatterns,
@@ -238,36 +255,6 @@ pub type SpecBoardState = Arc<tokio::sync::RwLock<commands::spec_board::SpecBoar
 /// (MED-2).
 const SHUTDOWN_CLEANUP_BUDGET_SECS: u64 = 5;
 
-/// Master token generated at app startup. Allows bypassing team validation (`can_reach`).
-/// Persisted to `master-token.txt` in `config_dir` for CLI use. Regenerated on each app startup.
-/// See #34.
-/// Field is private — use `matches()` for constant-time comparison.
-pub struct MasterToken(String);
-
-impl MasterToken {
-    pub fn new(token: String) -> Self {
-        Self(token)
-    }
-
-    /// Constant-time comparison to prevent timing oracle attacks.
-    pub fn matches(&self, candidate: &str) -> bool {
-        let a = self.0.as_bytes();
-        let b = candidate.as_bytes();
-        if a.len() != b.len() {
-            return false;
-        }
-        a.iter()
-            .zip(b.iter())
-            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-            == 0
-    }
-
-    /// Display value (for printing to stdout at startup only).
-    pub fn value(&self) -> &str {
-        &self.0
-    }
-}
-
 pub use session::maintenance::PendingSelfClear;
 
 impl crate::loops::ipc_observer::IpcObserver {
@@ -361,6 +348,7 @@ fn invoke_handler(
         c::session::set_last_prompt, c::session::list_sessions, c::session::get_active_session,
         c::session::get_last_agent_message, c::session_warnings::drain_session_warnings,
         quit_gate_register, quit_gate_unregister, quit_gate_resolve, quit_gate_progress,
+        append_quit_diagnostic,
         quit_application, c::session::create_root_agent_session, c::task::task_get_title,
         c::task::task_set_title, c::task::task_clean, c::task::task_clean_at,
         c::task::task_set_title_at, c::pty::pty_write, c::pty::get_typing_hold,
@@ -415,7 +403,9 @@ fn invoke_handler(
         c::voice::voice_mark_recording, c::voice::voice_had_typing, c::config::save_debug_logs,
         c::config::append_rail_diagnostic, c::config::drain_error_logs,
         c::config::get_error_popup_mutes, c::config::set_error_popup_muted,
-        c::config::open_web_remote, c::config::start_api_server, c::config::stop_api_server,
+        c::config::open_web_remote, c::question_board::question_board_status,
+        c::question_board::question_board_open, c::config::start_api_server,
+        c::config::stop_api_server,
         c::config::api_server_status, c::config::mint_api_client, c::config::start_web_server,
         c::config::stop_web_server, c::config::get_web_server_status,
         c::config::get_web_server_owned_status, c::config::list_web_server_interfaces,
@@ -428,6 +418,9 @@ fn invoke_handler(
         c::ac_discovery::archive_project, c::ac_discovery::unarchive_project,
         c::ac_discovery::list_archived_projects, c::ac_discovery::discover_project,
         c::ac_discovery::get_project_file_difference, c::project_settings::get_project_groups,
+        c::project_settings::get_project_color_palette,
+        c::project_settings::edit_project_color_palette,
+        c::project_settings::get_project_color, c::project_settings::set_project_color,
         c::project_settings::update_project_groups, c::non_stop::non_stop_report,
         c::ipc_blackbox::ipc_blackbox_enabled, c::ipc_blackbox::ipc_blackbox_report,
         c::ac_discovery::keep_custom_context_template,
@@ -515,6 +508,18 @@ mod tests;
 impl testability::ui_automation::UiAutomationHost for tauri::AppHandle {
     fn available_windows(&self) -> Vec<String> {
         let mut labels: Vec<String> = self.webview_windows().keys().cloned().collect();
+        let server = tauri::Manager::try_state::<crate::web_server::WebServerHandle>(self)
+            .map(|server| server.snapshot());
+        let endpoint = server
+            .as_ref()
+            .filter(|s| s.lifecycle == crate::web_server::WebServerLifecycle::Running)
+            .and_then(|s| s.endpoint.as_ref())
+            .map(|(bind, port)| (bind.as_str(), *port));
+        if tauri::Manager::try_state::<crate::web::automation_page::AutomationPage>(self)
+            .is_some_and(|page| page.is_live(endpoint))
+        {
+            labels.push(crate::testability::ui_automation::QUESTIONS_AUTOMATION_WINDOW.to_string());
+        }
         labels.sort();
         labels
     }
@@ -686,6 +691,10 @@ fn start_context_history_runtime(
     ingress
 }
 
+pub(crate) fn register_main_window_diagnostics<R: tauri::Runtime>(app: &impl tauri::Manager<R>) {
+    app.manage(commands::window::main_window_diagnostics::MainWindowDiagnostics::default());
+}
+
 /// #3532: manage the history ingress (restart) and the shared scope state
 /// (history IPC) together. Refuses, registering neither, when either is
 /// already managed, so the first registration always stays intact.
@@ -764,6 +773,7 @@ impl TauriQuitHost {
                 // SINGLE production exit site, called at most once per process. Two
                 // callers claim it first: quit_gate_run (QuitGate::try_claim_exit) and
                 // the Unix signal route (QuitGate::claim_signal_exit, app_run::signal_exit).
+                log_native_close(&app, "app-exit", format_args!("code={code}"));
                 app.exit(code);
             }),
         )
@@ -819,6 +829,17 @@ impl app_run::exit::ExitHost for tauri::AppHandle {
     }
 }
 
+fn log_native_close(host: &tauri::AppHandle, stage: &str, details: std::fmt::Arguments<'_>) {
+    let claim = host
+        .try_state::<Arc<QuitGate>>()
+        .map(|gate| gate.exit_snapshot())
+        .unwrap_or_else(|| "unknown".into());
+    log::info!(
+        "[main-close] pid={} source=native stage={stage} claim={claim} {details}",
+        std::process::id()
+    );
+}
+
 pub(crate) fn exit_callback<S, F, FF>(
     ctx: app_run::exit::ExitCtx<S>,
     close_spec: F,
@@ -834,13 +855,41 @@ where
         retained_diagnostics: combined_shutdown_retained_diagnostics_with_scanner,
     };
     move |host, event| {
+        #[cfg(not(target_os = "linux"))]
+        commands::window::main_window_diagnostics::native_event(host, &event);
         let event = match event {
             tauri::RunEvent::WindowEvent {
                 label,
                 event: tauri::WindowEvent::Destroyed,
                 ..
-            } => app_run::exit::RunExitEvent::WindowDestroyed(label),
-            tauri::RunEvent::Exit => app_run::exit::RunExitEvent::Exit,
+            } => {
+                if label == "main" {
+                    let mut others: Vec<_> = host
+                        .webview_windows()
+                        .into_keys()
+                        .filter(|key| key != "main")
+                        .collect();
+                    others.sort();
+                    log_native_close(host, "Destroyed", format_args!("windows={others:?}"));
+                }
+                app_run::exit::RunExitEvent::WindowDestroyed(label)
+            }
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::CloseRequested { .. },
+                ..
+            } if label == "main" => {
+                log_native_close(host, "CloseRequested", format_args!("label=main"));
+                return;
+            }
+            tauri::RunEvent::ExitRequested { code, .. } => {
+                log_native_close(host, "ExitRequested", format_args!("code={code:?}"));
+                return;
+            }
+            tauri::RunEvent::Exit => {
+                log_native_close(host, "Exit", format_args!(""));
+                app_run::exit::RunExitEvent::Exit
+            }
             _ => return,
         };
         app_run::exit::on_run_event(host, event, &ctx, &policy, &close_spec);

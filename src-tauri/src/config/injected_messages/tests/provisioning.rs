@@ -14,7 +14,7 @@ fn missing_file_seeds_canonical_bytes() {
     );
 
     // Against the transcribed literal, never against the generator.
-    assert_eq!(EXPECTED_SEED.len(), 3712, "the pinned seed is 3712 bytes");
+    assert_eq!(EXPECTED_SEED.len(), 4509, "the pinned seed is 4509 bytes");
     assert!(!EXPECTED_SEED.contains('\r'), "the pinned seed is LF");
     let written = read(&main_path(dir.path()));
     assert_eq!(written, EXPECTED_SEED);
@@ -22,7 +22,7 @@ fn missing_file_seeds_canonical_bytes() {
     assert!(written.ends_with("'''\n"));
     assert!(!written.ends_with("\n\n"), "exactly one trailing newline");
     assert!(written.contains("schema_version = 1"));
-    assert!(written.contains("coverage_version = 2"));
+    assert!(written.contains("coverage_version = 3"));
     assert!(written.contains("[messages.context-alert]"));
 
     let state: InjectedMessagesState =
@@ -279,7 +279,7 @@ fn unknown_message_id_and_unknown_key_are_preserved_not_fatal() {
     let report = ensure_injected_messages(dir.path(), &warnings).expect("provision");
     assert_eq!(report.writer_disabled, None);
     // The source carries no `coverage_version`, so the writer is enabled and
-    // the four ids this binary knows and the file does not are appended. The
+    // the six ids this binary knows and the file does not are appended. The
     // operator's bytes stay a prefix: nothing already written moves.
     let after = read(&main_path(dir.path()));
     assert!(after.starts_with(source));
@@ -287,7 +287,7 @@ fn unknown_message_id_and_unknown_key_are_preserved_not_fatal() {
     assert_eq!(
         appended_headers(tail),
         expected_appended_headers(),
-        "the appended tail holds exactly the four new ids, in KNOWN_MESSAGES order"
+        "the appended tail holds exactly the six new ids, in KNOWN_MESSAGES order"
     );
     assert_eq!(
         load_registry_from_dir(dir.path(), &warnings).get(CONTEXT_ALERT_MESSAGE_ID),

@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { declProps, declValue, scanRules, soleRuleBody as ruleFor, type ScannedRule } from "../../sidebar/styles/css-test-helpers";
+import {
+  declProps,
+  declValue,
+  scanRules,
+  soleRuleBody as ruleFor,
+  type ScannedRule
+} from "../../sidebar/styles/css-test-helpers";
 
 // #2579 - one Noir thin scrollbar for every scroller in every window. The
 // values live only in scrollbars.css; the two standard scrollbar properties are
@@ -32,19 +38,24 @@ describe("global Noir scrollbars", () => {
     expect(declValue(bar, "width")).toBe("4px");
     expect(declValue(bar, "height")).toBe("4px");
     expect(declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-button"), "display")).toBe("none");
-    expect(declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-track"), "background")).toBe("transparent");
-    expect(declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-corner"), "background")).toBe("transparent");
+    expect(
+      declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-track"), "background")
+    ).toBe("transparent");
+    expect(
+      declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-corner"), "background")
+    ).toBe("transparent");
     const thumb = ruleFor(GLOBAL, "::-webkit-scrollbar-thumb");
     expect(declValue(thumb, "background")).toBe("var(--sidebar-border)");
     expect(declValue(thumb, "border-radius")).toBe("2px");
   });
 
-  it("G2 exclusivity: no standard scrollbar property in any of the 24 sheets", () => {
+  it("G2 exclusivity: no standard scrollbar property in any of the 27 sheets", () => {
     // The list is pinned so a new or renamed sheet cannot slip past G2/G3.
     expect(SHEETS).toEqual([
       "src/browser/styles/browser.css",
       "src/context-history/styles.css",
       "src/main/styles/main.css",
+      "src/questions/styles/questions.css",
       "src/resource-monitor/styles/resource-monitor.css",
       "src/screenshot-overlay/styles/screenshot-overlay.css",
       "src/shared/styles/external-link-confirm.css",
@@ -55,7 +66,9 @@ describe("global Noir scrollbars", () => {
       "src/sidebar/styles/agent-picker-modal.css",
       "src/sidebar/styles/context-history.css",
       "src/sidebar/styles/entity-wizard-modals.css",
+      "src/sidebar/styles/feature-flags.css",
       "src/sidebar/styles/onboarding-modal.css",
+      "src/sidebar/styles/question-board.css",
       "src/sidebar/styles/role-template-picker.css",
       "src/sidebar/styles/settings-modal.css",
       "src/sidebar/styles/sidebar-all.css",

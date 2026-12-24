@@ -405,6 +405,8 @@ pub(crate) fn restrict_split_profile_mutation_rows(
     let sets = physical_profile_sets(before, true)?;
     let previous = project_physical_profiles(before, true)?;
     let rows = physical_profile_rows(incoming, true)?;
+    // #5910: a set no saved row is on is a leftover; a new row never adopts it.
+    let held: HashSet<String> = sets.rows.values().cloned().collect();
     let empty = serde_json::json!({});
     let mut admitted = HashSet::new();
     for (id, hash) in rows {
@@ -442,6 +444,7 @@ pub(crate) fn restrict_split_profile_mutation_rows(
             admitted.insert(id.clone());
             if old_hash.is_none()
                 && !profile_edit
+                && held.contains(&hash)
                 && let Some(cells) = sets.cells.get(&hash)
             {
                 incoming["codingAgentProfiles"]["profilesByAgent"][&id] = cells.clone();

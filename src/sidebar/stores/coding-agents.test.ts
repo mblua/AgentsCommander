@@ -184,21 +184,24 @@ describe("codingAgentsStore (catalog report)", () => {
     expect(codingAgentsStore.sourcePath()).toBe("C:/repo/app/.ac/coding-agents/agents.json");
   });
 
-  it("keeps the catalog when only the master list fails, and publishes that diagnostic", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    fake.resolve(REPORT_CMD, report({ primaryProjectRoot: null, catalog: [def("claude")] }));
-    fake.reject(LIST_CMD, "reseedable dead");
+  it(
+    "keeps the catalog when only the master list fails, and publishes that diagnostic",
+    async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      fake.resolve(REPORT_CMD, report({ primaryProjectRoot: null, catalog: [def("claude")] }));
+      fake.reject(LIST_CMD, "reseedable dead");
 
-    await codingAgentsStore.ensureLoaded();
+      await codingAgentsStore.ensureLoaded();
 
-    expect(codingAgentsStore.catalog()).toEqual([def("claude")]);
-    expect(codingAgentsStore.loaded()).toBe(true);
-    expect(codingAgentsStore.error()).toBeNull();
-    expect(codingAgentsStore.reseedableCommands()).toEqual([]); // controls disabled
-    const diagnostic = codingAgentsStore.warnings()[0];
-    expect(diagnostic?.code).toBe("reseedable-unavailable");
-    expect(diagnostic?.reason).toContain("reseedable dead");
-  });
+      expect(codingAgentsStore.catalog()).toEqual([def("claude")]);
+      expect(codingAgentsStore.loaded()).toBe(true);
+      expect(codingAgentsStore.error()).toBeNull();
+      expect(codingAgentsStore.reseedableCommands()).toEqual([]); // controls disabled
+      const diagnostic = codingAgentsStore.warnings()[0];
+      expect(diagnostic?.code).toBe("reseedable-unavailable");
+      expect(diagnostic?.reason).toContain("reseedable dead");
+    }
+  );
 
   it("captures a transport failure as a diagnostic and retries on the next load", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -309,56 +312,62 @@ describe("codingAgentsStore (catalog report)", () => {
     expect(codingAgentsStore.loaded()).toBe(true);
   });
 
-  it("reload during a request discards the stale result and adopts the reloaded identity", async () => {
-    const reports = [deferred<CatalogReport>(), deferred<CatalogReport>()];
-    fake.onInvoke(REPORT_CMD, deferredHandler(reports));
+  it(
+    "reload during a request discards the stale result and adopts the reloaded identity",
+    async () => {
+      const reports = [deferred<CatalogReport>(), deferred<CatalogReport>()];
+      fake.onInvoke(REPORT_CMD, deferredHandler(reports));
 
-    const mountLoad = codingAgentsStore.ensureLoaded();
-    await tick();
-    const reload = codingAgentsStore.refresh();
-    await tick();
+      const mountLoad = codingAgentsStore.ensureLoaded();
+      await tick();
+      const reload = codingAgentsStore.refresh();
+      await tick();
 
-    reports[1].resolve(report({ primaryProjectRoot: "C:/repo/B", catalog: [def("bravo")] }));
-    await reload;
-    reports[0].resolve(report({ primaryProjectRoot: "C:/repo/A", catalog: [def("alpha")] }));
-    await mountLoad;
+      reports[1].resolve(report({ primaryProjectRoot: "C:/repo/B", catalog: [def("bravo")] }));
+      await reload;
+      reports[0].resolve(report({ primaryProjectRoot: "C:/repo/A", catalog: [def("alpha")] }));
+      await mountLoad;
 
-    expect(codingAgentsStore.catalog()).toEqual([def("bravo")]);
-    expect(codingAgentsStore.error()).toBeNull();
-    expect(codingAgentsStore.loaded()).toBe(true);
-    expect(codingAgentsStore.loading()).toBe(false);
-  });
+      expect(codingAgentsStore.catalog()).toEqual([def("bravo")]);
+      expect(codingAgentsStore.error()).toBeNull();
+      expect(codingAgentsStore.loaded()).toBe(true);
+      expect(codingAgentsStore.loading()).toBe(false);
+    }
+  );
 
-  it("a superseded completion cannot finalize the owning generation's loading or in-flight slot", async () => {
-    const reports = [deferred<CatalogReport>(), deferred<CatalogReport>()];
-    fake.onInvoke(REPORT_CMD, deferredHandler(reports));
+  it(
+    "a superseded completion cannot finalize the owning generation's loading or in-flight slot",
+    async () => {
+      const reports = [deferred<CatalogReport>(), deferred<CatalogReport>()];
+      fake.onInvoke(REPORT_CMD, deferredHandler(reports));
 
-    const superseded = codingAgentsStore.ensureLoaded(); // generation N
-    await tick();
-    const owning = codingAgentsStore.refresh(); // generation N+1
-    await tick();
-    expect(codingAgentsStore.loading()).toBe(true);
+      const superseded = codingAgentsStore.ensureLoaded(); // generation N
+      await tick();
+      const owning = codingAgentsStore.refresh(); // generation N+1
+      await tick();
+      expect(codingAgentsStore.loading()).toBe(true);
 
-    // The abandoned first-generation request settles while its successor is
-    // still in flight: it must not touch loading or the in-flight slot.
-    reports[0].reject("superseded transport failure");
-    await superseded;
-    expect(codingAgentsStore.loading()).toBe(true);
+      // The abandoned first-generation request settles while its successor is
+      // still in flight: it must not touch loading or the in-flight slot.
+      reports[0].reject("superseded transport failure");
+      await superseded;
+      expect(codingAgentsStore.loading()).toBe(true);
 
-    const callsBefore = fake.callsFor(REPORT_CMD).length;
-    const follower = codingAgentsStore.ensureLoaded();
-    await tick();
-    // It joined the owning generation's single request instead of starting a
-    // second one (the in-flight slot survived the superseded finalizer).
-    expect(fake.callsFor(REPORT_CMD)).toHaveLength(callsBefore);
+      const callsBefore = fake.callsFor(REPORT_CMD).length;
+      const follower = codingAgentsStore.ensureLoaded();
+      await tick();
+      // It joined the owning generation's single request instead of starting a
+      // second one (the in-flight slot survived the superseded finalizer).
+      expect(fake.callsFor(REPORT_CMD)).toHaveLength(callsBefore);
 
-    reports[1].resolve(report({ primaryProjectRoot: null, catalog: [def("bravo")] }));
-    await Promise.all([owning, follower]);
+      reports[1].resolve(report({ primaryProjectRoot: null, catalog: [def("bravo")] }));
+      await Promise.all([owning, follower]);
 
-    expect(codingAgentsStore.loading()).toBe(false);
-    expect(codingAgentsStore.catalog()).toEqual([def("bravo")]);
-    expect(codingAgentsStore.error()).toBeNull();
-  });
+      expect(codingAgentsStore.loading()).toBe(false);
+      expect(codingAgentsStore.catalog()).toEqual([def("bravo")]);
+      expect(codingAgentsStore.error()).toBeNull();
+    }
+  );
 
   it("repeated refresh starts a new generation each time and only the last publishes", async () => {
     const reports = [
@@ -528,7 +537,10 @@ describe("codingAgentsStore (catalog report)", () => {
   );
 
   it("keeps device markers distinct from the plain drive shape", async () => {
-    fake.resolve(REPORT_CMD, report({ primaryProjectRoot: "C:/Repo/App", catalog: [def("alpha")] }));
+    fake.resolve(
+      REPORT_CMD,
+      report({ primaryProjectRoot: "C:/Repo/App", catalog: [def("alpha")] })
+    );
 
     await codingAgentsStore.setPrimaryProject("\\\\.\\C:\\Repo\\App");
 
@@ -550,7 +562,10 @@ describe("codingAgentsStore (catalog report)", () => {
 
     // Two slash-separated POSIX paths that differ only by a literal backslash.
     codingAgentsStore.resetForTests();
-    fake.resolve(REPORT_CMD, report({ primaryProjectRoot: "/repo/a/b", catalog: [def("charlie")] }));
+    fake.resolve(
+      REPORT_CMD,
+      report({ primaryProjectRoot: "/repo/a/b", catalog: [def("charlie")] })
+    );
     await codingAgentsStore.setPrimaryProject("/repo/a\\b/");
     expect(codingAgentsStore.catalog()).toEqual([]);
     expect(codingAgentsStore.error()?.code).toBe("primary-project-changed");

@@ -55,7 +55,11 @@ function schedule(key: string, entry: ActivityEntry): void {
   const realm = lifecycleGeneration;
   const generation = entry.generation;
   entry.timer = setTimeout(() => {
-    if (realm !== lifecycleGeneration || entries.get(key) !== entry || generation !== entry.generation) return;
+    if (
+      realm !== lifecycleGeneration ||
+      entries.get(key) !== entry ||
+      generation !== entry.generation
+    ) return;
     const room = currentRoom(key);
     if (!room) {
       cancel(entry);
@@ -101,7 +105,13 @@ function sample(): void {
     for (const [key, raw] of catalogue) {
       const entry = entries.get(key);
       if (!entry) {
-        entries.set(key, { lastRaw: raw, deadline: null, timer: null, generation: 0, confirmed: raw });
+        entries.set(key, {
+          lastRaw: raw,
+          deadline: null,
+          timer: null,
+          generation: 0,
+          confirmed: raw
+        });
         changed = true;
       } else if (raw) {
         cancel(entry);
@@ -110,7 +120,9 @@ function sample(): void {
         entry.lastRaw = true;
       } else if (entry.lastRaw) {
         entry.lastRaw = false;
-        const seconds = settingsStore.current?.roomIdleConfirmationSeconds ?? ROOM_IDLE_CONFIRMATION_SECONDS_DEFAULT;
+        const seconds =
+          settingsStore.current?.roomIdleConfirmationSeconds ??
+          ROOM_IDLE_CONFIRMATION_SECONDS_DEFAULT;
         entry.deadline = performance.now() + seconds * 1000;
         entry.generation++;
         schedule(key, entry);

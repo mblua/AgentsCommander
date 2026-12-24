@@ -30,6 +30,24 @@ pub(crate) use super::settings::{
     ProjectSource, RawJsonField, RawStringField, ResolvedPair, SideStatus, StructuralIssue,
 };
 
+/// Ensure the Project AC Root .gitignore exists and contains all required exclusion patterns.
+/// Called during project creation, workgroup creation, and opportunistically during discovery.
+///
+/// Also ignores every configured agent's instructions filename, read
+/// from the saved settings. Callers that already hold an `AppSettings` call
+/// [`self::ac_root_gitignore::ensure_ac_root_gitignore_with_names`] directly.
+pub(crate) fn ensure_ac_root_gitignore(ac_root: &Path) -> Result<(), String> {
+    // Test builds never read the developer's real `settings.json` through this
+    // writer: they get the legacy floor rows only.
+    #[cfg(not(test))]
+    let configured = crate::config::agent_command::managed_instructions_filenames(
+        &crate::config::settings::load_settings_for_cli_strict()?,
+    );
+    #[cfg(test)]
+    let configured: Vec<String> = Vec::new();
+    self::ac_root_gitignore::ensure_ac_root_gitignore_with_names(ac_root, &configured)
+}
+
 pub(crate) fn configured_project_is_dir(path: &Path) -> bool {
     project_fs::project_path_is_dir(path)
 }
@@ -203,15 +221,15 @@ impl NewProjectSettingsStore {
     fn begin(
         &self,
         settings: &AppSettings,
-    ) -> Result<Option<crate::config::settings::SettingsProjectTransaction>, ProjectError> {
-        let target: crate::config::settings::SettingsFileTarget = match self {
+    ) -> Result<Option<super::settings::instance::SettingsProjectTransaction>, ProjectError> {
+        let target: super::settings::instance::SettingsFileTarget = match self {
             #[cfg(test)]
             Self::CallerOwned => return Ok(None),
             #[cfg(test)]
-            Self::Path(path) => crate::config::settings::SettingsFileTarget::for_test_path(path),
+            Self::Path(path) => super::settings::instance::SettingsFileTarget::for_test_path(path),
             #[cfg(not(test))]
             Self::Production => {
-                crate::config::settings::instance_settings_target().ok_or_else(|| {
+                super::settings::instance::instance_settings_target().ok_or_else(|| {
                     ProjectError::ProjectSettingsFailed {
                         operation: "refresh",
                         error: "Could not determine settings directory".to_string(),
@@ -236,16 +254,18 @@ fn register_new_project_with_store(
     activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
 ) -> Result<ProjectRegistration, ProjectError> {
     check_new_project_name(settings, raw_path)?;
+    let seeding = settings.project_skill_seeding.clone();
     let prepared = prepare_new_project_impl(raw_path, activation, |ac_root, on_publication| {
         crate::config::session_context::create_default_context_templates_with_publications(
             ac_root,
+            seeding.saved(),
             on_publication,
         )
     })?;
     let mut transaction = store.begin(settings)?;
-    let checkpoint: Option<crate::config::settings::SettingsProjectCheckpoint> = transaction
+    let checkpoint: Option<super::settings::instance::SettingsProjectCheckpoint> = transaction
         .as_ref()
-        .map(crate::config::settings::SettingsProjectTransaction::checkpoint)
+        .map(super::settings::instance::SettingsProjectTransaction::checkpoint)
         .transpose()
         .map_err(|error| ProjectError::ProjectSettingsFailed {
             operation: "refresh",
@@ -336,7 +356,10 @@ impl PreparedNewProject {
     }
 }
 
-pub(crate) fn prepare_new_project(raw_path: &str) -> Result<PreparedNewProject, ProjectError> {
+pub(crate) fn prepare_new_project(
+    raw_path: &str,
+    settings: &crate::config::settings::SettingsState,
+) -> Result<PreparedNewProject, ProjectError> {
     // Stage F: the production build activates seed-manifest emission for the
     // GUI/web fresh-root registration path; a `#[cfg(test)]` lib build stays
     // non-emitting so existing unit tests keep manifest-free temp projects.
@@ -345,7 +368,8 @@ pub(crate) fn prepare_new_project(raw_path: &str) -> Result<PreparedNewProject, 
     #[cfg(test)]
     let activation: Option<crate::config::seed_manifest::ManifestActivationToken> = None;
     prepare_new_project_impl(raw_path, activation.as_ref(), |ac_root, on_publication| {
-        crate::config::session_context::create_default_context_templates_with_publications(
+        crate::config::session_context::create_default_context_templates_under_settings(
+            settings,
             ac_root,
             on_publication,
         )
@@ -424,14 +448,14 @@ where
         .revalidate_owner()
         .map_err(|error| ProjectError::ProjectSetupChanged(abs.clone(), error.to_string()))?;
     if created {
-        if let Err(e) = crate::commands::ac_discovery::ensure_ac_root_gitignore(&ac_root) {
+        if let Err(e) = ensure_ac_root_gitignore(&ac_root) {
             return Err(ProjectError::AcRootGitignoreFailed(ac_root.clone(), e));
         }
     } else {
         // Gitignore sweep (Round-1 G15): best-effort when `.ac` pre-existed
         // because a transient FS error on someone else's gitignore should not
         // fail registration of a valid project.
-        if let Err(e) = crate::commands::ac_discovery::ensure_ac_root_gitignore(&ac_root) {
+        if let Err(e) = ensure_ac_root_gitignore(&ac_root) {
             log::warn!(
                 concat!(
                     "[projects] gitignore sweep failed on pre-existing ",

@@ -197,62 +197,68 @@ describe("Co-managed dot across the three render sites", () => {
     }
   });
 
-  it("marks the RootAgentBanner dot and preserves the container data-ac-state (test 12)", async () => {
-    sessionsStore.setSessions([
-      session({ id: "root-1", name: "Agent's Commander", isRootAgent: true, status: "running" }),
-    ]);
-    sessionsStore.setSessionComanaged("root-1", true);
+  it(
+    "marks the RootAgentBanner dot and preserves the container data-ac-state (test 12)",
+    async () => {
+      sessionsStore.setSessions([
+        session({ id: "root-1", name: "Agent's Commander", isRootAgent: true, status: "running" }),
+      ]);
+      sessionsStore.setSessionComanaged("root-1", true);
 
-    const rendered = renderWithFakeTransport(() => <RootAgentBanner />, new FakeTransport());
-    try {
-      const row = rendered.root.querySelector<HTMLElement>(".root-agent-banner");
-      if (!row) throw new Error("root agent banner not rendered");
-      const dot = dotOf(row);
-      const stateBefore = row.getAttribute("data-ac-state");
-      // PTY liveness vocabulary, NOT status.
-      expect(stateBefore).toBe("live");
+      const rendered = renderWithFakeTransport(() => <RootAgentBanner />, new FakeTransport());
+      try {
+        const row = rendered.root.querySelector<HTMLElement>(".root-agent-banner");
+        if (!row) throw new Error("root agent banner not rendered");
+        const dot = dotOf(row);
+        const stateBefore = row.getAttribute("data-ac-state");
+        // PTY liveness vocabulary, NOT status.
+        expect(stateBefore).toBe("live");
 
-      expect(dot.classList.contains("comanaged")).toBe(true);
-      expect(dot.classList.contains("running")).toBe(true);
-      expect(dot.getAttribute("data-ac-comanaged")).toBe("true");
-      expect(dot.getAttribute("title")).toMatch(/co-managed/i);
+        expect(dot.classList.contains("comanaged")).toBe(true);
+        expect(dot.classList.contains("running")).toBe(true);
+        expect(dot.getAttribute("data-ac-comanaged")).toBe("true");
+        expect(dot.getAttribute("title")).toMatch(/co-managed/i);
 
-      sessionsStore.setSessionComanaged("root-1", false);
-      await waitFor(() => expect(dot.classList.contains("comanaged")).toBe(false));
-      expect(dot.classList.contains("running")).toBe(true);
-      expect(dot.getAttribute("data-ac-comanaged")).toBe("false");
-      expect(row.getAttribute("data-ac-state")).toBe(stateBefore);
-    } finally {
-      rendered.cleanup();
+        sessionsStore.setSessionComanaged("root-1", false);
+        await waitFor(() => expect(dot.classList.contains("comanaged")).toBe(false));
+        expect(dot.classList.contains("running")).toBe(true);
+        expect(dot.getAttribute("data-ac-comanaged")).toBe("false");
+        expect(row.getAttribute("data-ac-state")).toBe(stateBefore);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
-  it("marks the ProjectPanel replica dot, whose row carries no data-ac-state at all (test 12)", async () => {
-    sessionsStore.setSessions([replicaSession()]);
-    sessionsStore.setSessionComanaged(REPLICA_SESSION_ID, true);
+  it(
+    "marks the ProjectPanel replica dot, whose row carries no data-ac-state at all (test 12)",
+    async () => {
+      sessionsStore.setSessions([replicaSession()]);
+      sessionsStore.setSessionComanaged(REPLICA_SESSION_ID, true);
 
-    const rendered = await renderPanel();
-    try {
-      const row = replicaRow(rendered.root);
-      const dot = dotOf(row);
-      expect(row.hasAttribute("data-ac-state")).toBe(false);
+      const rendered = await renderPanel();
+      try {
+        const row = replicaRow(rendered.root);
+        const dot = dotOf(row);
+        expect(row.hasAttribute("data-ac-state")).toBe(false);
 
-      expect(dot.classList.contains("comanaged")).toBe(true);
-      expect(dot.classList.contains("waiting")).toBe(true);
-      expect(dot.getAttribute("data-ac-comanaged")).toBe("true");
-      expect(dot.getAttribute("title")).toMatch(/co-managed/i);
+        expect(dot.classList.contains("comanaged")).toBe(true);
+        expect(dot.classList.contains("waiting")).toBe(true);
+        expect(dot.getAttribute("data-ac-comanaged")).toBe("true");
+        expect(dot.getAttribute("title")).toMatch(/co-managed/i);
 
-      sessionsStore.setSessionComanaged(REPLICA_SESSION_ID, false);
-      await waitFor(() => expect(dot.classList.contains("comanaged")).toBe(false));
-      expect(dot.classList.contains("waiting")).toBe(true);
-      expect(dot.getAttribute("data-ac-comanaged")).toBe("false");
-      expect(dot.hasAttribute("title")).toBe(false);
-      // Still no invented attribute on the row after the state changed.
-      expect(row.hasAttribute("data-ac-state")).toBe(false);
-    } finally {
-      rendered.cleanup();
+        sessionsStore.setSessionComanaged(REPLICA_SESSION_ID, false);
+        await waitFor(() => expect(dot.classList.contains("comanaged")).toBe(false));
+        expect(dot.classList.contains("waiting")).toBe(true);
+        expect(dot.getAttribute("data-ac-comanaged")).toBe("false");
+        expect(dot.hasAttribute("title")).toBe(false);
+        // Still no invented attribute on the row after the state changed.
+        expect(row.hasAttribute("data-ac-state")).toBe(false);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   // Each site's dot classes are exactly `session-item-status <activity>`
   // plus `comanaged`; clearing the flag removes only the ring class.
@@ -267,8 +273,12 @@ describe("Co-managed dot across the three render sites", () => {
   ];
 
   async function expectRingPreservesActivity(dot: HTMLElement, id: string, expected: string) {
-    await waitFor(() => expect(dot.classList.contains(expected), `${expected} vs ${dot.className}`).toBe(true));
-    expect([...dot.classList].sort()).toEqual(["comanaged", expected, "session-item-status"].sort());
+    await waitFor(() =>
+      expect(dot.classList.contains(expected), `${expected} vs ${dot.className}`)
+        .toBe(true)
+    );
+    expect([...dot.classList].sort())
+      .toEqual(["comanaged", expected, "session-item-status"].sort());
     sessionsStore.setSessionComanaged(id, false);
     await waitFor(() => expect(dot.classList.contains("comanaged")).toBe(false));
     expect([...dot.classList].sort()).toEqual([expected, "session-item-status"].sort());
@@ -278,7 +288,11 @@ describe("Co-managed dot across the three render sites", () => {
     const cases = [
       { expected: "active", overrides: { status: "active" } as Partial<Session>, id: "cm-active" },
       ...ACTIVITY_CASES.map((c, i) => ({ ...c, id: `cm-activity-${i}` })),
-      { expected: "offline", overrides: { status: "running" } as Partial<Session>, id: "inactive-cm-offline" },
+      {
+        expected: "offline",
+        overrides: { status: "running" } as Partial<Session>,
+        id: "inactive-cm-offline"
+      },
     ];
     for (const c of cases) {
       const s = session({ id: c.id, name: `wg-1-dev-team/${c.expected}`, ...c.overrides });
@@ -286,7 +300,10 @@ describe("Co-managed dot across the three render sites", () => {
       sessionsStore.setSessionComanaged(s.id, true);
       const fake = new FakeTransport();
       fake.resolve("get_settings", baseSettings());
-      const rendered = renderWithFakeTransport(() => <SessionItem session={s} isActive={false} />, fake);
+      const rendered = renderWithFakeTransport(
+        () => <SessionItem session={s} isActive={false} />,
+        fake
+      );
       try {
         await settingsStore.load();
         await expectRingPreservesActivity(dotOf(itemRow(rendered.root, s.id)), s.id, c.expected);
@@ -319,7 +336,11 @@ describe("Co-managed dot across the three render sites", () => {
       sessionsStore.setSessionComanaged(REPLICA_SESSION_ID, true);
       const rendered = await renderPanel();
       try {
-        await expectRingPreservesActivity(dotOf(replicaRow(rendered.root)), REPLICA_SESSION_ID, c.expected);
+        await expectRingPreservesActivity(
+          dotOf(replicaRow(rendered.root)),
+          REPLICA_SESSION_ID,
+          c.expected
+        );
       } finally {
         rendered.cleanup();
         resetUiStoresForTests();
@@ -363,7 +384,10 @@ describe("Co-managed dot across the three render sites", () => {
     fake.resolve("get_settings", baseSettings());
     const rendered = renderWithFakeTransport(
       () => (
-        <SessionItem session={sessionsStore.sessions.find((s) => s.id === id) ?? running} isActive={false} />
+        <SessionItem
+          session={sessionsStore.sessions.find((s) => s.id === id) ?? running}
+          isActive={false}
+        />
       ),
       fake,
     );
@@ -379,7 +403,12 @@ describe("Co-managed dot across the three render sites", () => {
 
   it("RootAgentBanner keeps the ring across activity changes and toggles (round 4)", async () => {
     // Grinch reproduction: capture held, the root session goes running -> idle.
-    const root = session({ id: "root-1", name: "Agent's Commander", isRootAgent: true, status: "running" });
+    const root = session({
+      id: "root-1",
+      name: "Agent's Commander",
+      isRootAgent: true,
+      status: "running"
+    });
     sessionsStore.setSessions([root]);
     sessionsStore.setSessionComanaged("root-1", true);
     const rendered = renderWithFakeTransport(() => <RootAgentBanner />, new FakeTransport());
@@ -394,72 +423,78 @@ describe("Co-managed dot across the three render sites", () => {
     }
   });
 
-  it("the ProjectPanel replica dot keeps the ring across activity changes and toggles (round 4)", async () => {
-    sessionsStore.setSessions([replicaSession()]);
-    sessionsStore.setSessionComanaged(REPLICA_SESSION_ID, true);
-    const rendered = await renderPanel();
-    try {
-      await expectTransitions(
-        () => dotOf(replicaRow(rendered.root)),
-        REPLICA_SESSION_ID,
-        "waiting",
-        "running",
-        () => sessionsStore.setSessionWaiting(REPLICA_SESSION_ID, false),
+  it(
+    "the ProjectPanel replica dot keeps the ring across activity changes and toggles (round 4)",
+    async () => {
+      sessionsStore.setSessions([replicaSession()]);
+      sessionsStore.setSessionComanaged(REPLICA_SESSION_ID, true);
+      const rendered = await renderPanel();
+      try {
+        await expectTransitions(
+          () => dotOf(replicaRow(rendered.root)),
+          REPLICA_SESSION_ID,
+          "waiting",
+          "running",
+          () => sessionsStore.setSessionWaiting(REPLICA_SESSION_ID, false),
+        );
+      } finally {
+        rendered.cleanup();
+      }
+    }
+  );
+
+  it(
+    "clearing the flag returns the row to the state it would otherwise have had, including waiting (test 13)",
+    async () => {
+      const waiting = session({
+        id: "cm-waiting",
+        name: "wg-1-dev-team/waiting",
+        status: "running",
+        waitingForInput: true,
+      });
+      const pending = session({
+        id: "cm-pending",
+        name: "wg-1-dev-team/pending",
+        status: "running",
+        pendingReview: true,
+      });
+      sessionsStore.setSessions([waiting, pending]);
+      sessionsStore.setSessionComanaged(waiting.id, true);
+      sessionsStore.setSessionComanaged(pending.id, true);
+
+      const fake = new FakeTransport();
+      fake.resolve("get_settings", baseSettings());
+      const rendered = renderWithFakeTransport(
+        () => (
+          <>
+            <SessionItem session={waiting} isActive={false} />
+            <SessionItem session={pending} isActive={false} />
+          </>
+        ),
+        fake,
       );
-    } finally {
-      rendered.cleanup();
+      try {
+        await settingsStore.load();
+        const waitingDot = dotOf(itemRow(rendered.root, waiting.id));
+        const pendingDot = dotOf(itemRow(rendered.root, pending.id));
+        expect(waitingDot.classList.contains("comanaged")).toBe(true);
+        expect(pendingDot.classList.contains("comanaged")).toBe(true);
+        // The ring never hides the real activity colour.
+        expect(waitingDot.classList.contains("waiting")).toBe(true);
+        expect(pendingDot.classList.contains("pending")).toBe(true);
+
+        sessionsStore.setSessionComanaged(waiting.id, false);
+        sessionsStore.setSessionComanaged(pending.id, false);
+
+        await waitFor(() => expect(waitingDot.classList.contains("waiting")).toBe(true));
+        expect(waitingDot.classList.contains("comanaged")).toBe(false);
+        expect(pendingDot.classList.contains("pending")).toBe(true);
+        expect(pendingDot.classList.contains("comanaged")).toBe(false);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
-
-  it("clearing the flag returns the row to the state it would otherwise have had, including waiting (test 13)", async () => {
-    const waiting = session({
-      id: "cm-waiting",
-      name: "wg-1-dev-team/waiting",
-      status: "running",
-      waitingForInput: true,
-    });
-    const pending = session({
-      id: "cm-pending",
-      name: "wg-1-dev-team/pending",
-      status: "running",
-      pendingReview: true,
-    });
-    sessionsStore.setSessions([waiting, pending]);
-    sessionsStore.setSessionComanaged(waiting.id, true);
-    sessionsStore.setSessionComanaged(pending.id, true);
-
-    const fake = new FakeTransport();
-    fake.resolve("get_settings", baseSettings());
-    const rendered = renderWithFakeTransport(
-      () => (
-        <>
-          <SessionItem session={waiting} isActive={false} />
-          <SessionItem session={pending} isActive={false} />
-        </>
-      ),
-      fake,
-    );
-    try {
-      await settingsStore.load();
-      const waitingDot = dotOf(itemRow(rendered.root, waiting.id));
-      const pendingDot = dotOf(itemRow(rendered.root, pending.id));
-      expect(waitingDot.classList.contains("comanaged")).toBe(true);
-      expect(pendingDot.classList.contains("comanaged")).toBe(true);
-      // The ring never hides the real activity colour.
-      expect(waitingDot.classList.contains("waiting")).toBe(true);
-      expect(pendingDot.classList.contains("pending")).toBe(true);
-
-      sessionsStore.setSessionComanaged(waiting.id, false);
-      sessionsStore.setSessionComanaged(pending.id, false);
-
-      await waitFor(() => expect(waitingDot.classList.contains("waiting")).toBe(true));
-      expect(waitingDot.classList.contains("comanaged")).toBe(false);
-      expect(pendingDot.classList.contains("pending")).toBe(true);
-      expect(pendingDot.classList.contains("comanaged")).toBe(false);
-    } finally {
-      rendered.cleanup();
-    }
-  });
+  );
 
   it("the rail button and the static agent rows never receive comanaged (test 9)", async () => {
     // Rail leg: a working room whose session carries the flag. The rail's dot is
@@ -482,7 +517,8 @@ describe("Co-managed dot across the three render sites", () => {
     );
     try {
       await waitFor(() =>
-        expect(rail.root.querySelector('[data-ac-testid="workgroupGroups.dot.all"]')).not.toBeNull(),
+        expect(rail.root.querySelector('[data-ac-testid="workgroupGroups.dot.all"]'))
+          .not.toBeNull(),
       );
       const railDot = findByTestId<HTMLElement>(rail.root, "workgroupGroups.dot.all");
       expect(railDot.classList.contains("running")).toBe(true);
@@ -516,41 +552,46 @@ describe("Co-managed dot across the three render sites", () => {
     }
   });
 
-  it("the replica row is searchable as `comanaged`, and not once the flag clears (test 17)", async () => {
-    sessionsStore.setSessions([replicaSession()]);
-    sessionsStore.setSessionComanaged(REPLICA_SESSION_ID, true);
+  it(
+    "the replica row is searchable as `comanaged`, and not once the flag clears (test 17)",
+    async () => {
+      sessionsStore.setSessions([replicaSession()]);
+      sessionsStore.setSessionComanaged(REPLICA_SESSION_ID, true);
 
-    const rendered = await renderPanel();
-    try {
-      const toggle = findByTestId<HTMLButtonElement>(rendered.root, "sidebar.regexFilter.toggle");
-      click(toggle);
-      const filterInput = findByTestId<HTMLInputElement>(
-        rendered.root,
-        "sidebar.regexFilter.input",
-      );
-      await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
+      const rendered = await renderPanel();
+      try {
+        const toggle = findByTestId<HTMLButtonElement>(rendered.root, "sidebar.regexFilter.toggle");
+        click(toggle);
+        const filterInput = findByTestId<HTMLInputElement>(
+          rendered.root,
+          "sidebar.regexFilter.input",
+        );
+        await waitFor(() => expect(toggle.getAttribute("aria-expanded")).toBe("true"));
 
-      // With the sidecar flag threaded into sessionEffectiveStatusSearchText,
-      // the row's search text is `comanaged` and the filter keeps it.
-      input(filterInput, "comanaged");
-      await waitFor(() => {
-        replicaRow(rendered.root);
-      });
-      expect(rendered.root.textContent).toContain("dev-webpage-ui");
+        // With the sidecar flag threaded into sessionEffectiveStatusSearchText,
+        // the row's search text is `comanaged` and the filter keeps it.
+        input(filterInput, "comanaged");
+        await waitFor(() => {
+          replicaRow(rendered.root);
+        });
+        expect(rendered.root.textContent).toContain("dev-webpage-ui");
 
-      // Clear the filter, then the flag: the search text goes back to what it is
-      // today (`waiting`), which is what the dot shows again.
-      input(filterInput, "");
-      sessionsStore.setSessionComanaged(REPLICA_SESSION_ID, false);
-      await waitFor(() => expect(dotOf(replicaRow(rendered.root)).classList.contains("waiting")).toBe(true));
+        // Clear the filter, then the flag: the search text goes back to what it is
+        // today (`waiting`), which is what the dot shows again.
+        input(filterInput, "");
+        sessionsStore.setSessionComanaged(REPLICA_SESSION_ID, false);
+        await waitFor(() =>
+          expect(dotOf(replicaRow(rendered.root)).classList.contains("waiting")).toBe(true)
+        );
 
-      input(filterInput, "comanaged");
-      await waitFor(() => {
-        expect(rendered.root.querySelector(replicaRowSelector)).toBeNull();
-      });
-      expect(rendered.root.textContent).not.toContain("dev-webpage-ui");
-    } finally {
-      rendered.cleanup();
+        input(filterInput, "comanaged");
+        await waitFor(() => {
+          expect(rendered.root.querySelector(replicaRowSelector)).toBeNull();
+        });
+        expect(rendered.root.textContent).not.toContain("dev-webpage-ui");
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 });
