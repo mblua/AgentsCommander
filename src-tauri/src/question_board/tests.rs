@@ -148,3 +148,34 @@ fn validate_pick_single_multiple_unknown_duplicate() {
     let duplicate = vec![choices[0].clone(), choices[0].clone()];
     assert!(validate_pick(&choices, true, &duplicate).is_err());
 }
+
+#[test]
+fn a_previous_engine_database_with_a_pending_wal_keeps_its_questions() {
+    let database = include_bytes!("tests/fixtures/rusqlite-0.32.1/question-board.sqlite3");
+    let wal = include_bytes!("tests/fixtures/rusqlite-0.32.1/question-board.sqlite3-wal");
+    assert_eq!(database[96..100], 3_046_000_u32.to_be_bytes());
+    let control = tempfile::tempdir().expect("tempdir");
+    let path = control.path().join("question-board.sqlite3");
+    std::fs::write(&path, database).expect("database");
+    let conn = rusqlite::Connection::open(&path).expect("raw open");
+    let only: String = conn
+        .query_row("SELECT group_concat(question) FROM questions", [], |row| {
+            row.get(0)
+        })
+        .expect("control");
+    assert_eq!(only, "checkpointed");
+    drop(conn);
+
+    let live = tempfile::tempdir().expect("tempdir");
+    let path = live.path().join("question-board.sqlite3");
+    std::fs::write(&path, database).expect("database");
+    std::fs::write(live.path().join("question-board.sqlite3-wal"), wal).expect("wal");
+    let store = store::QuestionStore::open(path).expect("open");
+    let views = store.list().expect("list");
+    let texts: Vec<_> = views.iter().map(|view| view.question.as_str()).collect();
+    assert_eq!(texts, ["only in wal", "checkpointed"]);
+    for view in &views {
+        assert_eq!(view.options, options(2));
+        assert_eq!(view.level2, "Long context.");
+    }
+}
