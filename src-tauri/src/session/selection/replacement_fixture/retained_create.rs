@@ -75,6 +75,15 @@ impl ReplacementFixtureControl {
         let launch = p.launch.as_ref().expect("recorded launch");
         launch.info.effective_shell_args.clone().unwrap()
     }
+    /// The reason of a rollback effect that completed with `Err`.
+    pub(crate) fn rollback_error(&self, coordinator: &SelectionCoordinator) -> Option<String> {
+        let owner = self.owner(coordinator)?;
+        let s = owner.state.lock().unwrap();
+        match &s.effects[Slot::PendingRollback as usize] {
+            Effect::Completed { outcome, .. } => outcome.as_ref().err().cloned(),
+            _ => None,
+        }
+    }
     /// Frees the PTY after the failed create rollback and before the peer sees `Retained`.
     pub(crate) fn release_at_coercion(&self) {
         self.probe.lock().unwrap().release_at_coercion = true;

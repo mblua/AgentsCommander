@@ -611,9 +611,11 @@ impl ChildFixture {
     fn next_exit(&self, exit: NativeExit) {
         self.mock(|mock| *mock.next_exit.lock().unwrap() = Some(exit));
     }
-    async fn late_wake(&self, point: &'static str) -> String {
-        *self.control.collision.lock().unwrap() = Some("previous");
-        *self.control.late.lock().unwrap() = Some(point);
+    /// Runs a wake to its error. `collision` names the post-launch point where the PTY is
+    /// found busy; `None` provokes no collision, so the caller's own cut stops the create.
+    async fn late_wake(&self, collision: Option<&'static str>) -> String {
+        *self.control.collision.lock().unwrap() = collision.map(|_| "previous");
+        *self.control.late.lock().unwrap() = collision;
         let msg = wake_message_to_target();
         let wake = self.poller.deliver_wake(self.fixture.app.handle(), &msg);
         tokio::time::timeout(WAIT, wake).await.unwrap().unwrap_err()
@@ -670,7 +672,7 @@ async fn released(point: &'static str, busy: bool) {
     }
     let resume = pause(c, Cut::BeforeTerminalRemoval);
     let (error, binding, args) = {
-        let wake = child.late_wake(point);
+        let wake = child.late_wake(Some(point));
         tokio::pin!(wake);
         let receipt = tokio::select! {
             receipt = retained_source_wait_cut(c, Cut::BeforeTerminalRemoval) => receipt,
@@ -765,8 +767,10 @@ async fn unconfirmed_exit(reason: &'static str) {
         gate.send(Err("wait".into())).unwrap();
     }
     let kills = child.activity().0;
-    let error = child.late_wake("prompt").await;
+    let error = child.late_wake(Some("prompt")).await;
     child.check_refused(&log, &error, reason);
+    let recorded = child.control.rollback_error(&child.coordinator);
+    assert_eq!(recorded.as_deref(), Some(reason));
     assert_eq!(child.activity().0, kills + 1);
     child.still_held().await;
     child.shutdown(false).await;
@@ -789,7 +793,7 @@ async fn already_gone() {
     let c = &child.control;
     let kills = child.activity().0;
     let resume = pause(c, Cut::BeforeCommit);
-    let (error, ()) = tokio::join!(child.late_wake("none"), async {
+    let (error, ()) = tokio::join!(child.late_wake(None), async {
         let receipt = retained_source_wait_cut(c, Cut::BeforeCommit).await;
         let id = receipt.binding.unwrap().session_id();
         let routes = child.routes();
@@ -812,7 +816,7 @@ async fn published() {
     let c = &child.control;
     let captured = c.capture(Cut::AfterDisarm);
     let resume = pause(c, Cut::AfterDisarm);
-    let (error, (owned, state, activity)) = tokio::join!(child.late_wake("none"), async {
+    let (error, (owned, state, activity)) = tokio::join!(child.late_wake(None), async {
         let owned = captured.await.unwrap();
         retained_source_wait_cut(c, Cut::AfterDisarm).await;
         let observed = (c.fingerprint(&child.coordinator), child.activity());
@@ -841,7 +845,7 @@ async fn kill_without_pty_lock() {
     let routes = Arc::downgrade(&child.routes());
     child.mock(|mock| *mock.watched_pty.lock().unwrap() = Some(routes));
     child.next_exit(NativeExit::Observed);
-    let error = child.late_wake("prompt").await;
+    let error = child.late_wake(Some("prompt")).await;
     let free = child.mock(|mock| mock.pty_free_at_kill.lock().unwrap().clone());
     assert_eq!(free, [true]);
     assert!(error.contains("rollback=done_postlaunch"), "{error}");
@@ -857,7 +861,7 @@ async fn late_deadline(stage: &'static str) {
     child.next_exit(NativeExit::Observed);
     c.contend(child.routes(), vec![(stage, usize::MAX)]);
     let started = tokio::time::Instant::now();
-    let (error, ()) = tokio::join!(child.late_wake("prompt"), async {
+    let (error, ()) = tokio::join!(child.late_wake(Some("prompt")), async {
         while c.busy() == 0 {
             tokio::task::yield_now().await;
         }
@@ -887,7 +891,7 @@ async fn late_successor() {
     child.next_exit(NativeExit::Observed);
     let retry = c.pause_retry();
     c.contend(child.routes(), vec![("final", 1)]);
-    let one = child.late_wake("prompt");
+    let one = child.late_wake(Some("prompt"));
     tokio::pin!(one);
     tokio::select! {
         () = c.waiting_retry() => (),
