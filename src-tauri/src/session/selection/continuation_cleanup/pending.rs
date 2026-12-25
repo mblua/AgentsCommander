@@ -602,8 +602,12 @@ impl OwnedReplacementContinuation {
         let kind = routed.as_ref().map(|(kind, _)| *kind);
         if let Some((_, backend)) = routed {
             // Neither the PTY mutex nor the carrier permit is held here.
-            let evidence = backend.kill_with_evidence(binding.session_id());
-            confirm_exit(evidence.map_err(|_| "kill")?).await?;
+            let id = binding.session_id();
+            let evidence = backend.kill_with_evidence(id).map_err(|error| {
+                log::warn!("[selection] pending runtime kill failed session={id}: {error}");
+                "kill"
+            })?;
+            confirm_exit(evidence).await?;
         }
         let permit = self
             .confirm_runtime_absent(pty, binding, cleanup_nonce, kind)
@@ -611,7 +615,11 @@ impl OwnedReplacementContinuation {
         manager
             .rollback_pending_create_with_carrier_permit(&permit, binding)
             .await
-            .map_err(|_| "manager-rollback")?;
+            .map_err(|error| {
+                let id = binding.session_id();
+                log::warn!("[selection] pending row rollback failed session={id}: {error}");
+                "manager-rollback"
+            })?;
         let released = manager
             .with_current_carrier_snapshot(&permit, |current| {
                 crate::config::sessions_persistence::abort_owned_carrier_replacement(

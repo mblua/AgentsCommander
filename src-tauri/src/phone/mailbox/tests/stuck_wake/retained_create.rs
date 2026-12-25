@@ -78,7 +78,9 @@ use crate::filesystem::directories::canonical_carrier_cwd;
 use crate::phone::mailbox::pty_observation::PtyAuthorityState;
 use crate::pty::backend_kind::SessionBackendKind;
 use crate::pty::manager::PtyManager;
-use crate::session::manager::{acquire_carrier_mutation_permit, SessionManager};
+use crate::session::manager::{
+    acquire_carrier_mutation_permit, PendingCreateBinding, SessionManager,
+};
 use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -659,6 +661,27 @@ fn check_point(lines: &[String], point: &str) {
     assert!(has(lines, "validation=pty_previous_busy"), "{lines:?}");
     assert!(has(lines, last), "{lines:?}");
 }
+fn check_released_owner(child: &ChildFixture) {
+    let owner = child.control.observe_owner(&child.coordinator).unwrap();
+    assert!(owner.rollback_completed && owner.preparing_released && owner.transferred);
+    assert!(owner.terminal && owner.cleanup_claimed);
+    assert_eq!(owner.reservations, (false, false));
+}
+fn check_released_report(log: &Window, c: &Control, point: &str, error: &str) {
+    assert!(!is_permanent_delivery_error(error));
+    let done = "stage=create_retained rollback=done_postlaunch";
+    assert!(error.contains(done), "{error}");
+    let lines = own_lines(log, c);
+    check_point(&lines, point);
+    let warn = "rollback=done stage=peer_postlaunch";
+    assert!(has(&lines, warn), "{lines:?}");
+    assert_eq!(c.events(), ["peer_postlaunch"]);
+}
+async fn check_row_gone(child: &ChildFixture, binding: PendingCreateBinding) {
+    let manager = child.manager().await;
+    assert!(manager.get_pending_session(binding).await.is_none());
+    assert!(manager.get_session(binding.session_id()).await.is_none());
+}
 async fn released(point: &'static str, busy: bool) {
     let log = Window::install();
     let child = child_fixture(None).await;
@@ -679,34 +702,18 @@ async fn released(point: &'static str, busy: bool) {
             error = &mut wake => panic!("wake ended before terminal removal: {error}"),
         };
         let args = c.launched(&child.coordinator);
-        let owner = c.observe_owner(&child.coordinator).unwrap();
-        assert!(owner.rollback_completed && owner.preparing_released && owner.transferred);
-        assert!(owner.terminal && owner.cleanup_claimed);
-        assert_eq!(owner.reservations, (false, false));
+        check_released_owner(&child);
         resume.send(()).unwrap();
         (wake.await, receipt.binding.unwrap(), args)
     };
-    assert!(!is_permanent_delivery_error(&error));
-    assert!(
-        error.contains("stage=create_retained rollback=done_postlaunch"),
-        "{error}"
-    );
-    let lines = own_lines(&log, c);
-    check_point(&lines, point);
-    assert!(
-        has(&lines, "rollback=done stage=peer_postlaunch"),
-        "{lines:?}"
-    );
-    assert_eq!(c.events(), ["peer_postlaunch"]);
+    check_released_report(&log, c, point, &error);
     if busy {
         let expected: Vec<_> = LATE_STEPS.into_iter().flat_map(|s| [s; 10]).collect();
         assert_eq!(c.release_probe(), expected);
     }
     assert_eq!(child.activity(), (before.0 + 1, before.1, before.2));
     assert_eq!(child.coordinator.fixture_root_count(), Some(0));
-    let manager = child.manager().await;
-    assert!(manager.get_pending_session(binding).await.is_none());
-    assert!(manager.get_session(binding.session_id()).await.is_none());
+    check_row_gone(&child, binding).await;
     assert_eq!(child.protected(None).await.0, previous);
     assert_eq!(child.starts_fresh(previous).await, fresh);
 

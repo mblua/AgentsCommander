@@ -286,7 +286,10 @@ pub(super) fn tree_exit(
     {
         Some(Box::new(move || {
             let job = job.as_ref().ok_or("exit-uncontained")?;
-            let active = job.active_processes().map_err(|_| "exit-job-query")?;
+            let active = job.active_processes().map_err(|error| {
+                log::warn!("[pty] job accounting query failed after kill: {error}");
+                "exit-job-query"
+            })?;
             Ok(active == 0)
         }))
     }
