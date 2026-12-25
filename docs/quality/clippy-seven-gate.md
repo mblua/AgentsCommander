@@ -19,7 +19,7 @@ The blocking `Seven-lint gate` follows the shared Clippy capture in
 - `clippy::unnested_or_patterns`
 - `clippy::map_err_ignore`
 
-Rust/Clippy is pinned to **1.98.1**, with locked Cargo dependencies. CI uses Node 22
+Rust/Clippy is pinned to **1.98.1**, with locked Cargo dependencies. CI uses Node 26
 and npm 11.6.2. Existing length and cognitive consumers share the capture; unrelated
 warnings still fail under `-D warnings`. Named force-warn flags expose existing allows.
 The pedantic group is not enabled wholesale. macOS checks remain unchanged and do
