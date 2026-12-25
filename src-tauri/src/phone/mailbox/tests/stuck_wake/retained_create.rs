@@ -593,3 +593,383 @@ async fn isolated_checks(poison: bool) {
 }
 isolated!(issue_6094_no_release_isolated, isolated_checks(false));
 isolated!(issue_6094_context_refused_poison, isolated_checks(true));
+
+// #6153: B was launched and never published, so the cleanup must close it first.
+use crate::pty::backend::NativeExit;
+
+const LATE_STEPS: [&str; 4] = ["preclaim", "absence", "reservation", "final"];
+
+impl ChildFixture {
+    fn mock<T>(&self, read: impl FnOnce(&MailboxMockPtyBackend) -> T) -> T {
+        let backend = self
+            .routes()
+            .lock()
+            .unwrap()
+            .backend_for_kind(SessionBackendKind::LocalProcess);
+        read(backend.as_any().downcast_ref().unwrap())
+    }
+    fn next_exit(&self, exit: NativeExit) {
+        self.mock(|mock| *mock.next_exit.lock().unwrap() = Some(exit));
+    }
+    async fn late_wake(&self, point: &'static str) -> String {
+        *self.control.collision.lock().unwrap() = Some("previous");
+        *self.control.late.lock().unwrap() = Some(point);
+        let msg = wake_message_to_target();
+        let wake = self.poller.deliver_wake(self.fixture.app.handle(), &msg);
+        tokio::time::timeout(WAIT, wake).await.unwrap().unwrap_err()
+    }
+    /// A second wake reaches its own launch. Returns the arguments of that launch.
+    async fn second_launch(&self) -> Vec<String> {
+        let (fresh, _resume) = self.fresh();
+        fresh.actions.lock().unwrap().clear();
+        let _hold = pause(&fresh, Cut::BeforeCommit);
+        let msg = second_message();
+        tokio::select! {
+            _ = retained_source_wait_cut(&fresh, Cut::BeforeCommit) => (),
+            result = self.poller.deliver_wake(self.fixture.app.handle(), &msg) => {
+                panic!("second wake ended early {:?}", result.err())
+            }
+        }
+        fresh.launched(&self.coordinator)
+    }
+    async fn starts_fresh(&self, id: Uuid) -> bool {
+        let row = self.manager().await.get_session(id).await.unwrap();
+        row.start_fresh_on_restore
+    }
+}
+/// The log lines of this wake's own operation and B.
+fn own_lines(log: &Window, c: &Control) -> Vec<String> {
+    let receipts = c.receipts.lock().unwrap();
+    let inserted = receipts.iter().find(|r| r.cut == Cut::Inserted).unwrap();
+    let id = inserted.binding.unwrap().session_id();
+    let ids = format!("operation={} session={id}", inserted.operation);
+    let lines = log.log.lines.lock().unwrap();
+    lines.iter().filter(|l| l.contains(&ids)).cloned().collect()
+}
+fn has(lines: &[String], tag: &str) -> bool {
+    lines.iter().any(|line| line.contains(tag))
+}
+fn check_point(lines: &[String], point: &str) {
+    let last = match point {
+        "prompt" => "final=owned_blocked_bound incoming=Err",
+        _ => "final=body_retained incoming=Retained",
+    };
+    assert!(has(lines, "validation=pty_previous_busy"), "{lines:?}");
+    assert!(has(lines, last), "{lines:?}");
+}
+async fn released(point: &'static str, busy: bool) {
+    let log = Window::install();
+    let child = child_fixture(None).await;
+    let c = &child.control;
+    let before = child.activity();
+    let (previous, ..) = child.protected(None).await;
+    let fresh = child.starts_fresh(previous).await;
+    child.next_exit(NativeExit::Observed);
+    if busy {
+        c.contend(child.routes(), LATE_STEPS.map(|s| (s, 10)).to_vec());
+    }
+    let resume = pause(c, Cut::BeforeTerminalRemoval);
+    let (error, binding, args) = {
+        let wake = child.late_wake(point);
+        tokio::pin!(wake);
+        let receipt = tokio::select! {
+            receipt = retained_source_wait_cut(c, Cut::BeforeTerminalRemoval) => receipt,
+            error = &mut wake => panic!("wake ended before terminal removal: {error}"),
+        };
+        let args = c.launched(&child.coordinator);
+        let owner = c.observe_owner(&child.coordinator).unwrap();
+        assert!(owner.rollback_completed && owner.preparing_released && owner.transferred);
+        assert!(owner.terminal && owner.cleanup_claimed);
+        assert_eq!(owner.reservations, (false, false));
+        resume.send(()).unwrap();
+        (wake.await, receipt.binding.unwrap(), args)
+    };
+    assert!(!is_permanent_delivery_error(&error));
+    assert!(
+        error.contains("stage=create_retained rollback=done_postlaunch"),
+        "{error}"
+    );
+    let lines = own_lines(&log, c);
+    check_point(&lines, point);
+    assert!(
+        has(&lines, "rollback=done stage=peer_postlaunch"),
+        "{lines:?}"
+    );
+    assert_eq!(c.events(), ["peer_postlaunch"]);
+    if busy {
+        let expected: Vec<_> = LATE_STEPS.into_iter().flat_map(|s| [s; 10]).collect();
+        assert_eq!(c.release_probe(), expected);
+    }
+    assert_eq!(child.activity(), (before.0 + 1, before.1, before.2));
+    assert_eq!(child.coordinator.fixture_root_count(), Some(0));
+    let manager = child.manager().await;
+    assert!(manager.get_pending_session(binding).await.is_none());
+    assert!(manager.get_session(binding.session_id()).await.is_none());
+    assert_eq!(child.protected(None).await.0, previous);
+    assert_eq!(child.starts_fresh(previous).await, fresh);
+
+    let second = tokio::time::timeout(WAIT, child.second_launch())
+        .await
+        .unwrap();
+    assert_eq!(second, args);
+    assert!(args.join(" ").contains("resume --last"), "{args:?}");
+    close_child(&child.coordinator).await;
+}
+isolated!(issue_6153_prompt_released, released("prompt", false));
+isolated!(issue_6153_commit_released, released("commit", false));
+isolated!(issue_6153_prompt_released_busy, released("prompt", true));
+isolated!(issue_6153_commit_released_busy, released("commit", true));
+
+impl ChildFixture {
+    /// B's row and A's `Preparing` are intact, and another wake expires without a launch.
+    async fn still_held(&self) {
+        let receipt = retained_source_wait_cut(&self.control, Cut::Inserted).await;
+        let binding = receipt.binding.unwrap();
+        let manager = self.manager().await;
+        assert!(manager.get_pending_session(binding).await.is_some());
+        let before = self.protected(Some(receipt.operation)).await;
+        let activity = self.activity();
+        let (fresh, _resume) = self.fresh();
+        let hooks = self.poller.test_hooks.as_ref().unwrap();
+        *hooks.wake_delivery_deadline.lock().unwrap() = Some(std::time::Duration::from_secs(1));
+        let msg = second_message();
+        let wake = self.poller.deliver_wake(self.fixture.app.handle(), &msg);
+        let error = tokio::time::timeout(WAIT, wake).await.unwrap().unwrap_err();
+        assert!(error.contains("stage=deadline"), "{error}");
+        assert!(fresh.receipts.lock().unwrap().is_empty());
+        assert_eq!(self.activity(), activity);
+        assert_eq!(self.protected(Some(receipt.operation)).await, before);
+    }
+    fn check_refused(&self, log: &Window, error: &str, reason: &str) {
+        assert!(error.contains("rollback=none"), "{error}");
+        let lines = own_lines(log, &self.control);
+        let refusal = format!("rollback=refused stage=peer_postlaunch reason={reason} ");
+        assert!(has(&lines, &refusal), "{lines:?}");
+        assert!(self.control.events().is_empty());
+    }
+}
+
+async fn unconfirmed_exit(reason: &'static str) {
+    let log = Window::install();
+    let child = child_fixture(None).await;
+    let (gate, reaped) = std::sync::mpsc::channel::<Result<(), String>>();
+    match reason {
+        "exit-timeout" | "exit-wait-failed" => {
+            let reaper = std::thread::spawn(move || reaped.recv().unwrap_or(Ok(())));
+            child.next_exit(NativeExit::Reaping(reaper));
+        }
+        "kill" => child.mock(|mock| mock.fail_kill_once.store(true, Ordering::Release)),
+        _ => (),
+    }
+    if reason == "exit-wait-failed" {
+        gate.send(Err("wait".into())).unwrap();
+    }
+    let kills = child.activity().0;
+    let error = child.late_wake("prompt").await;
+    child.check_refused(&log, &error, reason);
+    assert_eq!(child.activity().0, kills + 1);
+    child.still_held().await;
+    child.shutdown(false).await;
+    assert_eq!(child.activity().0, kills + 1);
+    drop(gate);
+}
+isolated!(issue_6153_exit_timeout, unconfirmed_exit("exit-timeout"));
+isolated!(
+    issue_6153_exit_unobserved,
+    unconfirmed_exit("exit-unobserved")
+);
+isolated!(
+    issue_6153_exit_wait_failed,
+    unconfirmed_exit("exit-wait-failed")
+);
+isolated!(issue_6153_kill_failed, unconfirmed_exit("kill"));
+
+async fn already_gone() {
+    let child = child_fixture(None).await;
+    let c = &child.control;
+    let kills = child.activity().0;
+    let resume = pause(c, Cut::BeforeCommit);
+    let (error, ()) = tokio::join!(child.late_wake("none"), async {
+        let receipt = retained_source_wait_cut(c, Cut::BeforeCommit).await;
+        let id = receipt.binding.unwrap().session_id();
+        let routes = child.routes();
+        let routes = routes.lock().unwrap();
+        routes
+            .kill_for_kind(id, SessionBackendKind::LocalProcess)
+            .unwrap();
+        resume.send(()).unwrap();
+    });
+    assert!(error.contains("rollback=done_postlaunch"), "{error}");
+    assert_eq!(child.activity().0, kills + 1, "only the test's own kill");
+    child.protected(None).await;
+    child.shutdown(true).await;
+}
+isolated!(issue_6153_already_gone, already_gone());
+
+async fn published() {
+    let log = Window::install();
+    let child = child_fixture(None).await;
+    let c = &child.control;
+    let captured = c.capture(Cut::AfterDisarm);
+    let resume = pause(c, Cut::AfterDisarm);
+    let (error, (owned, state, activity)) = tokio::join!(child.late_wake("none"), async {
+        let owned = captured.await.unwrap();
+        retained_source_wait_cut(c, Cut::AfterDisarm).await;
+        let observed = (c.fingerprint(&child.coordinator), child.activity());
+        drop(resume);
+        (owned, observed.0, observed.1)
+    });
+    assert!(error.contains("rollback=none"), "{error}");
+    let lines = own_lines(&log, c);
+    let refusal = "rollback=refused stage=peer reason=prior-proof ";
+    assert!(has(&lines, refusal), "{lines:?}");
+    let refused = owned
+        .try_rollback_failed_create(&child.manager().await, &child.routes(), "published")
+        .await;
+    assert_eq!(refused, Err("row-missing"));
+    assert_eq!(c.fingerprint(&child.coordinator), state);
+    assert_eq!(child.activity(), activity);
+    let id = owned.binding().unwrap().session_id();
+    assert!(activity.2.contains(&id));
+    assert!(child.manager().await.get_session(id).await.is_some());
+    close_child(&child.coordinator).await;
+}
+isolated!(issue_6153_published_untouched, published());
+
+async fn kill_without_pty_lock() {
+    let child = child_fixture(None).await;
+    let routes = Arc::downgrade(&child.routes());
+    child.mock(|mock| *mock.watched_pty.lock().unwrap() = Some(routes));
+    child.next_exit(NativeExit::Observed);
+    let error = child.late_wake("prompt").await;
+    let free = child.mock(|mock| mock.pty_free_at_kill.lock().unwrap().clone());
+    assert_eq!(free, [true]);
+    assert!(error.contains("rollback=done_postlaunch"), "{error}");
+    child.shutdown(true).await;
+}
+isolated!(issue_6153_kill_without_pty_lock, kill_without_pty_lock());
+
+async fn late_deadline(stage: &'static str) {
+    let log = Window::install();
+    let child = child_fixture(None).await;
+    let c = &child.control;
+    let kills = child.activity().0;
+    child.next_exit(NativeExit::Observed);
+    c.contend(child.routes(), vec![(stage, usize::MAX)]);
+    let started = tokio::time::Instant::now();
+    let (error, ()) = tokio::join!(child.late_wake("prompt"), async {
+        while c.busy() == 0 {
+            tokio::task::yield_now().await;
+        }
+        // The 2 s window just started, so this permit is taken between two attempts.
+        let limit = std::time::Duration::from_secs(1);
+        let permit = tokio::time::timeout(limit, acquire_carrier_mutation_permit()).await;
+        drop(permit.expect("carrier permit during the retries"));
+    });
+    assert!(started.elapsed() >= std::time::Duration::from_secs(2));
+    let busy = c.release_probe();
+    assert!(busy.len() > 10 && busy.iter().all(|&site| site == stage));
+    child.check_refused(&log, &error, stage);
+    let claimed = stage == "absence";
+    let owner = c.observe_owner(&child.coordinator).unwrap();
+    assert_eq!(owner.cleanup_claimed, claimed);
+    assert!(!owner.rollback_completed && !owner.preparing_released);
+    assert_eq!(child.activity().0, kills + usize::from(claimed));
+    child.still_held().await;
+    child.shutdown(false).await;
+}
+isolated!(issue_6153_preclaim_deadline, late_deadline("preclaim"));
+isolated!(issue_6153_absence_deadline, late_deadline("absence"));
+
+async fn late_successor() {
+    let child = child_fixture(None).await;
+    let c = &child.control;
+    child.next_exit(NativeExit::Observed);
+    let retry = c.pause_retry();
+    c.contend(child.routes(), vec![("final", 1)]);
+    let one = child.late_wake("prompt");
+    tokio::pin!(one);
+    tokio::select! {
+        () = c.waiting_retry() => (),
+        error = &mut one => panic!("no retry {error}"),
+    }
+    assert_eq!(c.release_probe(), ["final"]);
+    let (fresh, _resume) = child.fresh();
+    let msg = second_message();
+    let two = child.poller.deliver_wake(child.fixture.app.handle(), &msg);
+    tokio::pin!(two);
+    let successor = tokio::select! {
+        receipt = retained_source_wait_cut(&fresh, Cut::SourceCoreEntered) => receipt,
+        result = &mut two => panic!("second wake stopped {:?}", result.err()),
+        error = &mut one => panic!("first wake stopped {error}"),
+    };
+    assert_eq!(child.coordinator.fixture_root_count(), Some(2));
+    let before = child.protected(Some(successor.operation)).await;
+    let state = fresh.fingerprint(&child.coordinator);
+    retry.send(()).unwrap();
+    let error = one.await;
+    assert!(error.contains("rollback=done_postlaunch"), "{error}");
+    assert_eq!(child.coordinator.fixture_root_count(), Some(1));
+    assert!(c.observe_owner(&child.coordinator).is_none());
+    assert_eq!(fresh.fingerprint(&child.coordinator), state);
+    assert_eq!(child.protected(Some(successor.operation)).await, before);
+    close_child(&child.coordinator).await;
+}
+isolated!(issue_6153_successor_overlap, late_successor());
+
+/// The create returns `Err` after the launch. With `closing`, its own cleanup finds the PTY
+/// busy until it gives up, so the shutdown of AC is what cleans B.
+async fn create_error(observed: bool, closing: bool) {
+    let child = child_fixture(None).await;
+    let c = &child.control;
+    c.ticket_only.store(true, Ordering::Release);
+    let failure = ReplacementFixtureAction::SimulatedPrecommitFailure;
+    c.actions.lock().unwrap().push(failure);
+    if observed {
+        child.next_exit(NativeExit::Observed);
+    }
+    let (kills, _, live) = child.activity();
+    if closing {
+        c.contend(child.routes(), vec![("preclaim", usize::MAX)]);
+    }
+    let msg = wake_message_to_target();
+    let wake = child.poller.deliver_wake(child.fixture.app.handle(), &msg);
+    let error = tokio::time::timeout(WAIT, wake).await.unwrap().unwrap_err();
+    let receipt = retained_source_wait_cut(c, Cut::Inserted).await;
+    let binding = receipt.binding.unwrap();
+    if closing {
+        let busy = c.release_probe();
+        assert!(busy.len() > 10 && busy.iter().all(|&site| site == "preclaim"));
+        assert_eq!(
+            child.activity().0,
+            kills,
+            "nothing was killed before closing"
+        );
+        let owner = c.observe_owner(&child.coordinator).unwrap();
+        assert!(!owner.cleanup_claimed);
+        child.protected(Some(receipt.operation)).await;
+        child.shutdown(false).await;
+    } else {
+        assert!(error.contains("simulated fixture precommit"), "{error}");
+        let entries = usize::from(!observed);
+        assert_eq!(child.coordinator.fixture_root_count(), Some(entries));
+    }
+    assert_eq!(child.activity().0, kills + 1);
+    let row = child.manager().await.get_pending_session(binding).await;
+    assert_eq!(row.is_none(), observed);
+    let preparing = (!observed).then_some(receipt.operation);
+    child.protected(preparing).await;
+    if observed {
+        assert_eq!(child.activity().2, live);
+    }
+    if !closing {
+        child.shutdown(observed).await;
+    }
+}
+isolated!(issue_6153_create_error_observed, create_error(true, false));
+isolated!(
+    issue_6153_create_error_unobserved,
+    create_error(false, false)
+);
+isolated!(issue_6153_close_observed, create_error(true, true));
+isolated!(issue_6153_close_unobserved, create_error(false, true));

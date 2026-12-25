@@ -58,6 +58,23 @@ impl ReplacementFixtureControl {
         p.unlock();
         p.busy.clone()
     }
+    /// How many probes found the PTY busy, without releasing it.
+    pub(crate) fn busy(&self) -> usize {
+        self.probe.lock().unwrap().busy.len()
+    }
+    /// B was launched and never committed. Returns the arguments of that launch.
+    pub(crate) fn launched(&self, coordinator: &SelectionCoordinator) -> Vec<String> {
+        let owner = self.owner(coordinator).unwrap();
+        let s = owner.state.lock().unwrap();
+        let p = s.replacement.as_ref().unwrap();
+        assert!(p.committed.is_none());
+        assert!(matches!(
+            s.effects[Slot::BackendSpawn as usize],
+            Effect::Completed { outcome: Ok(_), .. }
+        ));
+        let launch = p.launch.as_ref().expect("recorded launch");
+        launch.info.effective_shell_args.clone().unwrap()
+    }
     /// Frees the PTY after the failed create rollback and before the peer sees `Retained`.
     pub(crate) fn release_at_coercion(&self) {
         self.probe.lock().unwrap().release_at_coercion = true;

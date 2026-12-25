@@ -51,6 +51,8 @@ impl OwnedReplacementContinuation {
         {
             return None;
         }
+        #[cfg(test)]
+        self.arm_late("commit");
         let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
         let launch = self.pending_commit_launch()?;
         let authorized = manager

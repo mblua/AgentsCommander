@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::errors::AppError;
 use crate::pty::backend::{
-    BackendSpawnSpec, NativeExit, PreflightLaunch, PreflightLaunchRequest, PtyBackend,
+    BackendSpawnSpec, KillEvidence, NativeExit, PreflightLaunch, PreflightLaunchRequest, PtyBackend,
 };
 use crate::pty::context_scrape::{ContextSessionLiveness, ScreenRowsRead};
 use crate::pty::git_watcher::GitWatcher;
@@ -44,7 +44,7 @@ use cursor_query::{CursorReplyObserver, OneShotCursorQuery};
 use git_guard::write_git_guard_file_if_changed;
 #[cfg(windows)]
 use git_guard::{ensure_git_guard_wrapper, resolve_real_git_path, GitGuardEnv};
-use instance::{hand_over_held_size, resize_instance, PtyInstance};
+use instance::{hand_over_held_size, resize_instance, tree_exit, PtyInstance};
 #[cfg(test)]
 use instance::{send_size_to_conpty, StartupGate};
 use launch::prepare_launch;
@@ -711,6 +711,10 @@ impl PtyBackend for LocalProcessBackend {
     }
 
     fn kill_observed(&self, id: Uuid) -> Result<NativeExit, AppError> {
+        self.kill_with_evidence(id).map(|evidence| evidence.child)
+    }
+
+    fn kill_with_evidence(&self, id: Uuid) -> Result<KillEvidence, AppError> {
         // Probe the child BEFORE we tag the stop and BEFORE we touch job or
         // child. That ordering is the whole trick: nothing AC does can have killed a
         // child this probe already finds dead, so "was it already gone when we asked?"
@@ -726,10 +730,12 @@ impl PtyBackend for LocalProcessBackend {
         );
 
         let mut exit = NativeExit::Unobserved;
+        let mut job = None;
         let instance = remove_local_pty(&self.ptys, id);
 
         if let Some(mut instance) = instance {
-            if let Some(job) = instance.job.take() {
+            job = instance.job.take();
+            if let Some(job) = &job {
                 job.terminate();
             }
             if let Some(mut child) = instance.child.take() {
@@ -797,7 +803,10 @@ impl PtyBackend for LocalProcessBackend {
         self.git_watcher.remove_session(id);
         spawn_diagnostics::forget(id, self.spawn.as_ref());
 
-        Ok(exit)
+        Ok(KillEvidence {
+            child: exit,
+            tree: tree_exit(job),
+        })
     }
 
     /// Record who asked for the stop and what the child looked like BEFORE any

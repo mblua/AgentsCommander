@@ -276,6 +276,27 @@ impl PtyInstance {
     }
 }
 
+/// Asks the Job of a killed instance whether its process tree is gone. The Job must outlive
+/// the kill: terminating it does not wait. Without a Job on Windows nothing proves the tree,
+/// because the child can be a wrapper. Elsewhere the direct child is the whole contract.
+pub(super) fn tree_exit(
+    job: Option<crate::pty::job::JobObject>,
+) -> Option<Box<dyn Fn() -> Result<bool, &'static str> + Send>> {
+    #[cfg(windows)]
+    {
+        Some(Box::new(move || {
+            let job = job.as_ref().ok_or("exit-uncontained")?;
+            let active = job.active_processes().map_err(|_| "exit-job-query")?;
+            Ok(active == 0)
+        }))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = job;
+        None
+    }
+}
+
 pub(super) struct SpawnedInstance {
     pub(super) instance: PtyInstance,
     pub(super) reader: Box<dyn std::io::Read + Send>,

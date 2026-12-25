@@ -183,6 +183,9 @@ pub(crate) struct ReplacementFixtureControl {
     pub(crate) actions: Mutex<Vec<ReplacementFixtureAction>>,
     pub(crate) collision_visits: Mutex<Option<Vec<&'static str>>>,
     pub(crate) collision: Mutex<Option<&'static str>>,
+    /// Post-launch point (`prompt` or `commit`) that arms the collision instead of the
+    /// pre-launch one.
+    pub(crate) late: Mutex<Option<&'static str>>,
     pub(crate) armed: std::sync::atomic::AtomicBool,
     pub(crate) consumed: std::sync::atomic::AtomicBool,
     pub(crate) mock_backend: std::sync::atomic::AtomicBool,
@@ -848,8 +851,19 @@ impl OwnedReplacementContinuation {
     pub(crate) fn arm_collision(&self) {
         if let Some(c) = &self.fixture {
             c.visit_collision("arm");
-            c.armed
-                .store(c.collision.lock().unwrap().is_some(), Ordering::Release);
+            let early = c.late.lock().unwrap().is_none();
+            c.armed.store(
+                early && c.collision.lock().unwrap().is_some(),
+                Ordering::Release,
+            );
+        }
+    }
+
+    pub(crate) fn arm_late(&self, point: &'static str) {
+        if let Some(c) = &self.fixture {
+            if *c.late.lock().unwrap() == Some(point) {
+                c.armed.store(true, Ordering::Release);
+            }
         }
     }
 
