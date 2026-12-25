@@ -1,5 +1,5 @@
-export const CONTEXT_ALERT_PERCENTAGE_MIN = 1;
-export const CONTEXT_ALERT_PERCENTAGE_MAX = 100;
+const CONTEXT_ALERT_PERCENTAGE_MIN = 1;
+const CONTEXT_ALERT_PERCENTAGE_MAX = 100;
 export const MAX_CONTEXT_ALERT_THRESHOLDS = 3;
 
 export interface ContextAlertThresholdDraft {
@@ -7,14 +7,14 @@ export interface ContextAlertThresholdDraft {
   raw: string;
 }
 
-export type ContextAlertThresholdErrorCode =
+type ContextAlertThresholdErrorCode =
   | "blank"
   | "wholeNumber"
   | "range"
   | "duplicate"
   | "cardinality";
 
-export interface ContextAlertThresholdRowValidation {
+interface ContextAlertThresholdRowValidation {
   draftId: number;
   errorCodes: ContextAlertThresholdErrorCode[];
   messages: string[];
