@@ -48,7 +48,7 @@ export interface PreflightTargetPickerControl {
   setOpen: (open: boolean) => void;
 }
 
-export interface PreflightTargetPickerProps {
+interface PreflightTargetPickerProps {
   rows: readonly PreflightTestTarget[];
   selected: string;
   disabled: boolean;
