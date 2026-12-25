@@ -2,7 +2,7 @@
 // The modal owns the draft and Save; the backend reads the value once at start.
 import type { Component } from "solid-js";
 
-export interface IpcBlackBoxSettingProps {
+interface IpcBlackBoxSettingProps {
   checked: boolean;
   disabled: boolean;
   onChange: (checked: boolean) => void;
