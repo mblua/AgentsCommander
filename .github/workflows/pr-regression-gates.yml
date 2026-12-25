@@ -61,7 +61,7 @@ jobs:
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
 
       - name: Pin npm version
         run: npm install -g npm@12.2.3 --ignore-scripts
@@ -217,7 +217,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -402,7 +402,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -771,7 +771,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -876,7 +876,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -1304,7 +1304,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -1503,7 +1503,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
       - name: Detector self-test
         shell: bash
         run: node scripts/ci-unix-rust-changes.mjs --self-test
@@ -1544,7 +1544,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -1641,7 +1641,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -2436,7 +2436,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -2580,7 +2580,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -2947,7 +2947,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -3108,7 +3108,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -3180,7 +3180,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -3360,7 +3360,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
