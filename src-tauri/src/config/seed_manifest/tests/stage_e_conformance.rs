@@ -75,8 +75,7 @@ fn working_set_bytes() -> u64 {
         .ok()
         .and_then(|s| s.split_whitespace().nth(1).map(str::to_string))
         .and_then(|pages| pages.parse::<u64>().ok())
-        .map(|pages| pages.saturating_mul(4096))
-        .unwrap_or(0)
+        .map_or(0, |pages| pages.saturating_mul(4096))
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]

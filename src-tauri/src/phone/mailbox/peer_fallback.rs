@@ -62,16 +62,34 @@ async fn rollback_retained_create(
     pty: &Arc<Mutex<PtyManager>>,
 ) -> Option<String> {
     let base = format!("{ERR_WAKE_RETAINED}: stage=create_retained");
-    if let Err(reason) = continuation
+    let refused = match continuation
         .rollback_retained_wake(manager, pty, &base)
         .await
     {
-        continuation.log_create_retained(&format!("rollback=refused stage=peer reason={reason}"));
-        return None;
-    }
-    #[cfg(test)]
-    continuation.fixture_milestone("peer");
-    Some(format!("{base} rollback=done"))
+        Ok(()) => {
+            #[cfg(test)]
+            continuation.fixture_milestone("peer");
+            return Some(format!("{base} rollback=done"));
+        }
+        // #6153: B was launched and never published. Close it before freeing the agent.
+        Err("launch-present") => {
+            match continuation
+                .try_rollback_failed_create(manager, pty, &base)
+                .await
+            {
+                Ok(()) => {
+                    continuation.log_create_retained("rollback=done stage=peer_postlaunch");
+                    #[cfg(test)]
+                    continuation.fixture_milestone("peer_postlaunch");
+                    return Some(format!("{base} rollback=done_postlaunch"));
+                }
+                Err(reason) => format!("stage=peer_postlaunch reason={reason}"),
+            }
+        }
+        Err(reason) => format!("stage=peer reason={reason}"),
+    };
+    continuation.log_create_retained(&format!("rollback=refused {refused}"));
+    None
 }
 
 fn retained(stage: &'static str, session: Option<Uuid>) -> Result<OwnedPeerWakeStep, String> {
