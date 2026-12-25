@@ -6,7 +6,7 @@ import { TEMP_ROOMS_GROUPS_KEY, type TempRoomInfo } from "../../shared/temp-room
 import type { AcWorkgroup } from "../../shared/types";
 import type { ProjectState } from "./project-merge";
 
-export const TEMP_ROOMS_LABEL = "Temporary Rooms";
+const TEMP_ROOMS_LABEL = "Temporary Rooms";
 
 /** A temp room as a one-agent room; its only session is named after the folder. */
 export function tempRoomWorkgroup(room: TempRoomInfo): AcWorkgroup {

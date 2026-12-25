@@ -10,7 +10,7 @@ import { normalizeProjectPathForCompare } from "./project-refresh";
  * accepted the toggle, so the menu label never runs ahead of the stored flag.
  * It also owns the open confirmation prompt and its busy state.
  */
-export interface UnleashPrompt {
+interface UnleashPrompt {
   sessionId: string;
   replicaPath: string;
   replicaName: string;

@@ -14,7 +14,7 @@ export function isRuntimeStringStatus(status: SessionStatus): boolean {
   return typeof status === "string";
 }
 
-export interface AppliedSessionSelection {
+interface AppliedSessionSelection {
   sessions: Session[];
   activeId: string | null;
 }
