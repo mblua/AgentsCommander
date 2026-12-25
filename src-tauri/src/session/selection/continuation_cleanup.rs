@@ -479,7 +479,9 @@ impl OwnedReplacementContinuation {
         }
     }
 
-    /// Called only after this executor's setup body returned a real Err.
+    /// Called after this executor's setup body returned a real Err. The wake core also
+    /// enters it, through `try_rollback_failed_create`, when the create returned `Retained`
+    /// with B already launched (#6153).
     /// Waiter loss or ticket Drop never enters this cleanup path.
     /// Also called by the owned wake core at its two Admitted-stage exits,
     /// before any create call (#3263).
@@ -489,13 +491,24 @@ impl OwnedReplacementContinuation {
         pty: &Arc<Mutex<PtyManager>>,
         error: &str,
     ) -> bool {
+        self.try_rollback_failed_create(manager, pty, error)
+            .await
+            .is_ok()
+    }
+
+    /// `rollback_failed_create` with the reason of a refusal.
+    pub(crate) async fn try_rollback_failed_create(
+        &self,
+        manager: &SessionManager,
+        pty: &Arc<Mutex<PtyManager>>,
+        error: &str,
+    ) -> Result<(), &'static str> {
         self.claim_and_cleanup_pending(
             manager,
             pty,
             PendingCleanupEvidence::ActualSetupFailure(error),
         )
         .await
-        .is_ok()
     }
 
     pub(super) async fn cleanup_stopped_source(
@@ -629,29 +642,6 @@ impl OwnedReplacementContinuation {
         }) {
             Some(ReplacementFixtureAction::PublicationLeaf(kind)) => Some(kind),
             _ => None,
-        }
-    }
-
-    fn kill_pending_runtime(
-        &self,
-        binding: PendingCreateBinding,
-        pending: Option<&crate::session::session::Session>,
-        launch: Option<&OwnedLaunchReceipt>,
-        pty: &Arc<Mutex<PtyManager>>,
-    ) -> Result<(), String> {
-        match pty.try_lock() {
-            Ok(pty) => match pty.backend_kind(binding.session_id()) {
-                Some(kind)
-                    if pending.is_some_and(|row| row.backend_kind == kind)
-                        && self.pending_cleanup_runtime_matches(binding, launch, &pty) =>
-                {
-                    pty.kill_for_kind(binding.session_id(), kind)
-                        .map_err(|error| error.to_string())
-                }
-                None if self.pending_cleanup_runtime_matches(binding, launch, &pty) => Ok(()),
-                _ => Err("replacement pending runtime identity changed".into()),
-            },
-            Err(_) => Err("replacement pending runtime unavailable".into()),
         }
     }
 

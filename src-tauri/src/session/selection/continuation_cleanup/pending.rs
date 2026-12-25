@@ -1,6 +1,7 @@
 //! Pending cleanup claims, runtime checks and rollback handoff.
 use crate::config::sessions_persistence::PublishedCarrier;
-use crate::pty::manager::PtyManager;
+use crate::pty::backend::{KillEvidence, PtyBackend, SessionBackendKind};
+use crate::pty::manager::{PtyManager, PtyRouteRemovalError};
 use crate::session::manager::{CarrierMutationPermit, PendingCreateBinding, SessionManager};
 use crate::session::selection::envelope::OwnedReplacementContinuation;
 use crate::session::selection::replacement::{
@@ -11,6 +12,12 @@ use crate::session::selection::replacement::{
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use uuid::Uuid;
+
+/// How long a killed B may take to prove its exit.
+const EXIT_WAIT: Duration = Duration::from_secs(5);
+
+/// The backend that B's route names, read together with its identity.
+type RoutedBackend = Option<(SessionBackendKind, Arc<dyn PtyBackend>)>;
 
 impl ReplacementState {
     fn wake_pre_spawn(&self, nonce: Uuid, binding: PendingCreateBinding) -> bool {
@@ -175,7 +182,7 @@ impl OwnedReplacementContinuation {
             release.check("reservation")?;
             match self.observe_release(pty) {
                 Ok(true) => break release.check("reservation")?,
-                Err("busy") if mark.is_some() => release.wait("reservation").await?,
+                Err("busy") => release.wait("reservation").await?,
                 _ => return Err("reservation"),
             }
         }
@@ -209,6 +216,9 @@ impl OwnedReplacementContinuation {
                 .with_current_carrier_snapshot(&permit, |current| {
                     if current.rows.iter().any(|r| r.id == id)
                         || (mark.is_none()
+                            // `rollback_completed` proves A went back to `Protected`; another
+                            // ordinary wake may own it by now.
+                            && !self.ordinary_wake()
                             && crate::config::sessions_persistence::current_protected_carrier(
                                 &permit, &previous, current,
                             )
@@ -230,7 +240,7 @@ impl OwnedReplacementContinuation {
                 })
                 .await;
             match current {
-                Err("busy") if mark.is_some() => {
+                Err("busy") => {
                     drop(permit);
                     deadline.wait("final").await?;
                     #[cfg(test)]
@@ -480,27 +490,33 @@ impl OwnedReplacementContinuation {
                     }
                 }
                 match self.probe_pty(pty, stage, |owner, p| {
-                    if wake {
+                    let matches = if wake {
                         owner.wake_absent(b, p)
                     } else {
                         owner.pending_cleanup_runtime_matches(b, launch.as_ref(), p)
-                    }
+                    };
+                    let kind = p.backend_kind(b.session_id());
+                    let same_backend = kind.is_none_or(|kind| {
+                        pending.as_ref().is_some_and(|row| row.backend_kind == kind)
+                    });
+                    (matches && same_backend)
+                        .then(|| kind.map(|kind| (kind, p.backend_for_kind(kind))))
                 }) {
-                    Err("busy") if wake => {
+                    Err("busy") => {
                         drop((guard, pending, launch));
                         deadline.wait(stage).await?;
                     }
                     Err(_) => return Err(if wake { stage } else { "pty-lock" }),
-                    Ok(false) => return Err("runtime-mismatch"),
-                    Ok(true) => {
+                    Ok(None) => return Err("runtime-mismatch"),
+                    Ok(Some(routed)) => {
                         deadline.check(stage)?;
-                        break Ok((guard, b, pending, launch));
+                        break Ok((guard, b, pending, launch, routed));
                     }
                 }
             }
         };
         let claim = Uuid::new_v4();
-        let (guard, binding, pending, launch) = observe("preclaim").await?;
+        let (guard, binding, pending, launch, routed) = observe("preclaim").await?;
         let existed = pending.is_some();
         let generation = launch.as_ref().map(|l| l.generation);
         let carrier =
@@ -513,24 +529,25 @@ impl OwnedReplacementContinuation {
         let effect = self
             .start_effect(LifecycleEffectSlot::PendingRollback)
             .ok_or("effect-start")?;
-        if !wake {
-            if let Err(e) =
-                self.kill_pending_runtime(binding, pending.as_ref(), launch.as_ref(), pty)
-            {
-                effect.complete(Err(e));
-                return Err("kill");
-            }
-        }
         drop((pending, launch));
 
         if !wake {
-            return self
-                .finish_legacy_cleanup(manager, pty, binding, claim, carrier, effect)
+            let result = self
+                .finish_legacy_cleanup(manager, pty, binding, claim, carrier, routed)
                 .await;
+            effect.complete(result.map(|()| None).map_err(Into::into));
+            if result.is_ok() {
+                if let Ok(mut state) = self.owner.state.lock() {
+                    if let Some(progress) = state.replacement.as_mut() {
+                        progress.rollback_completed = true;
+                    }
+                }
+            }
+            return result;
         }
         let attempt = effect.attempt;
         let guard = match observe("claimed").await {
-            Ok((guard, b, row, _)) if b == binding && row.is_some() == existed => Ok(guard),
+            Ok((guard, b, row, ..)) if b == binding && row.is_some() == existed => Ok(guard),
             Ok(_) => Err("claimed-row"),
             Err(reason) => Err(reason),
         };
@@ -580,27 +597,29 @@ impl OwnedReplacementContinuation {
         binding: PendingCreateBinding,
         cleanup_nonce: Uuid,
         carrier: PublishedCarrier,
-        effect: LifecycleEffectGuard,
+        routed: RoutedBackend,
     ) -> Result<(), &'static str> {
-        let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
-        let claimed = self.pending_cleanup_is_claimed(cleanup_nonce);
-        if !claimed {
-            return Err("claim-lost");
+        let kind = routed.as_ref().map(|(kind, _)| *kind);
+        if let Some((_, backend)) = routed {
+            // Neither the PTY mutex nor the carrier permit is held here.
+            let id = binding.session_id();
+            let evidence = backend.kill_with_evidence(id).map_err(|error| {
+                log::warn!("[selection] pending runtime kill failed session={id}: {error}");
+                "kill"
+            })?;
+            confirm_exit(evidence).await?;
         }
-        let runtime_absent = self.pending_cleanup_runtime_absent(binding, pty);
-        if !runtime_absent {
-            effect.complete(Err(
-                "replacement pending runtime changed after cleanup".into()
-            ));
-            return Err("runtime-absence-unverified");
-        }
-        if let Err(error) = manager
+        let permit = self
+            .confirm_runtime_absent(pty, binding, cleanup_nonce, kind)
+            .await?;
+        manager
             .rollback_pending_create_with_carrier_permit(&permit, binding)
             .await
-        {
-            effect.complete(Err(error));
-            return Err("manager-rollback");
-        }
+            .map_err(|error| {
+                let id = binding.session_id();
+                log::warn!("[selection] pending row rollback failed session={id}: {error}");
+                "manager-rollback"
+            })?;
         let released = manager
             .with_current_carrier_snapshot(&permit, |current| {
                 crate::config::sessions_persistence::abort_owned_carrier_replacement(
@@ -613,9 +632,6 @@ impl OwnedReplacementContinuation {
             })
             .await;
         if !released {
-            effect.complete(Err(
-                "replacement Preparing rollback requires reconciliation".into(),
-            ));
             return Err("carrier-release");
         }
         let reservations = self.owner.state.lock().ok().and_then(|mut state| {
@@ -628,13 +644,44 @@ impl OwnedReplacementContinuation {
         });
         drop(permit);
         drop(reservations);
-        effect.complete(Ok(None));
-        if let Ok(mut state) = self.owner.state.lock() {
-            if let Some(progress) = state.replacement.as_mut() {
-                progress.rollback_completed = true;
+        Ok(())
+    }
+
+    /// Drops B's route and proves that nothing of B is left. Returns the carrier permit under
+    /// which that proof holds.
+    async fn confirm_runtime_absent(
+        &self,
+        pty: &Mutex<PtyManager>,
+        binding: PendingCreateBinding,
+        cleanup_nonce: Uuid,
+        routed: Option<SessionBackendKind>,
+    ) -> Result<CarrierMutationPermit, &'static str> {
+        let mut deadline = Retry::default();
+        loop {
+            let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
+            deadline.check("absence")?;
+            if !self.pending_cleanup_is_claimed(cleanup_nonce) {
+                return Err("claim-lost");
+            }
+            let absent = self.probe_pty(pty, "absence", |owner, p| {
+                let removed = routed.map_or(Ok(()), |kind| {
+                    p.try_remove_route_if_kind(binding.session_id(), kind)
+                });
+                match removed {
+                    Ok(()) => Ok(owner.pending_cleanup_runtime_matches(binding, None, p)),
+                    Err(PtyRouteRemovalError::Busy) => Err("busy"),
+                    Err(PtyRouteRemovalError::LockPoisoned) => Err("poison"),
+                }
+            });
+            match absent.and_then(|absent| absent) {
+                Ok(true) => return Ok(permit),
+                Err("busy") => {
+                    drop(permit);
+                    deadline.wait("absence").await?;
+                }
+                _ => return Err("runtime-absence-unverified"),
             }
         }
-        Ok(())
     }
 
     async fn restore_wake(
@@ -721,6 +768,20 @@ impl OwnedReplacementContinuation {
         Ok(())
     }
 }
+
+async fn confirm_exit(mut evidence: KillEvidence) -> Result<(), &'static str> {
+    let end = tokio::time::Instant::now() + EXIT_WAIT;
+    loop {
+        if let Some(settled) = evidence.settled() {
+            return settled;
+        }
+        if tokio::time::Instant::now() >= end {
+            return Err("exit-timeout");
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 #[derive(Default)]
 struct Retry(Option<tokio::time::Instant>);
 
