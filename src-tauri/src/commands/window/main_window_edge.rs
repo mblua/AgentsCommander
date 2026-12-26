@@ -78,13 +78,12 @@ fn hear(page: &impl WidgetExt, event: &Event, tell: impl FnOnce(Option<EdgePoint
                 tell(point);
             }
         }
-        EventType::LeaveNotify => {
+        EventType::LeaveNotify
             if event
                 .downcast_ref::<EventCrossing>()
-                .is_some_and(|crossing| is_exit(crossing.mode(), crossing.detail()))
-            {
-                tell(None);
-            }
+                .is_some_and(|crossing| is_exit(crossing.mode(), crossing.detail())) =>
+        {
+            tell(None);
         }
         _ => {}
     }
