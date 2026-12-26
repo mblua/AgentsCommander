@@ -364,9 +364,9 @@ impl RoomStopsHandle {
     /// is still queued and may be applied later.
     pub(crate) fn request(&self, request: RoomStopsRequest) -> Answer {
         let (reply, answer) = channel();
-        self.0
-            .send(Message::Request(request, reply))
-            .map_err(|_| ROOM_STOPS_UNAVAILABLE.to_string())?;
+        if self.0.send(Message::Request(request, reply)).is_err() {
+            return Err(ROOM_STOPS_UNAVAILABLE.to_string());
+        }
         answer.recv_timeout(REQUEST_WAIT).map_err(|e| match e {
             RecvTimeoutError::Timeout => "roomStopsTimeout".to_string(),
             RecvTimeoutError::Disconnected => ROOM_STOPS_UNAVAILABLE.to_string(),
