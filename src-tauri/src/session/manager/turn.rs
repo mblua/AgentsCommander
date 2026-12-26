@@ -43,14 +43,29 @@ impl SessionManager {
         carrier_permit: &CarrierMutationPermit,
         id: Uuid,
     ) {
-        let mut state = self.carrier_state_write(carrier_permit).await;
-        if state.pending_create.contains_key(&id) {
+        let (agent_id, cwd) = {
+            let mut state = self.carrier_state_write(carrier_permit).await;
+            if state.pending_create.contains_key(&id) {
+                return;
+            }
+            let Some(s) = state.sessions.get_mut(&id) else {
+                return;
+            };
+            s.agent_turn_armed = true;
+            (s.agent_id.clone(), s.working_directory.clone())
+        }; // write guard released here
+        self.notify_turn_armed(id, agent_id.as_deref(), &cwd);
+    }
+
+    /// Tells the bound observer that a message reached `id`. Sessions without a coding
+    /// agent are not announced. Call it with the state lock released.
+    pub(super) fn notify_turn_armed(&self, id: Uuid, agent_id: Option<&str>, cwd: &str) {
+        if agent_id.is_none() {
             return;
         }
-        let Some(s) = state.sessions.get_mut(&id) else {
-            return;
-        };
-        s.agent_turn_armed = true;
+        if let Some(observer) = self.turn_observer.get() {
+            observer.turn_armed(id, cwd);
+        }
     }
 
     /// Where to persist the stamp for `id` on a busy->idle edge, or

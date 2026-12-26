@@ -251,9 +251,8 @@ struct StartupSessions {
 fn mark_restore_in_progress(app: SetupApp<'_>) -> StartupSessions {
     let restore_settings_snapshot = config::settings::load_settings();
     // Before the load below, which may rewrite the snapshot and change its time.
-    let last_alive_ms = sessions_persistence::snapshot_saved_at()
-        .map(|at| chrono::DateTime::<chrono::Utc>::from(at).timestamp_millis());
-    config::room_stops::recover(last_alive_ms);
+    let store = config::room_stops::store_path();
+    config::room_stops::RoomStopsHandle::start_for_app(app.handle(), store);
     let persisted = load_normalized_startup_sessions(&restore_settings_snapshot);
     let restore_flag = app.state::<Arc<RestoreInProgress>>().inner().clone();
     restore_flag

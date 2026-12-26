@@ -4,14 +4,21 @@
 //! persists state, records the agent turn and wakes the `LoopScheduler`.
 //! The busy edge emits `session_busy`, marks the session busy and persists state.
 //! It also binds the response-close publishers and raw-output observer; it owns no state.
+//! `RoomStopsHandle::start_for_app` starts the worker that marks the rooms that work, and
+//! `note_room_edge` sends it both edges.
 
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use crate::app_run::exit::ExitEvents;
+use crate::config::room_stops::{RoomMark, RoomStopsHandle, RoomStopsWorker, ROOM_STOPS_EVENT};
+use crate::pty::input_activity::USER_WRITE_STAMP_WINDOW;
+use crate::session::manager::TurnObserver;
 use crate::{
     emit_session_idle_edge, loops, CoManagedSupervisorHandle, IdleDetector, SessionManager,
 };
 use tauri::{AppHandle, Manager, Runtime};
+use uuid::Uuid;
 
 impl<R: Runtime> ExitEvents for AppHandle<R> {
     fn terminal_attached(&self, session_id: String) {
@@ -21,6 +28,83 @@ impl<R: Runtime> ExitEvents for AppHandle<R> {
             serde_json::json!({ "sessionId": session_id }),
         );
     }
+}
+
+impl TurnObserver for RoomStopsHandle {
+    fn turn_armed(&self, id: Uuid, cwd: &str) {
+        self.mark(RoomMark::Armed {
+            id,
+            cwd: cwd.to_string(),
+            at: chrono::Utc::now().timestamp_millis(),
+        });
+    }
+}
+
+impl RoomStopsHandle {
+    /// Recovers the store at `path` and starts the worker that marks the rooms from now on.
+    /// Logs any failure: the app starts without the marks.
+    pub(crate) fn start_for_app<R: Runtime>(app: &AppHandle<R>, path: Option<PathBuf>) {
+        let Some(path) = path else {
+            log::error!("[room-stops] no config directory; rooms are not marked");
+            return;
+        };
+        let last_alive_ms = crate::config::sessions_persistence::snapshot_saved_at()
+            .map(|at| chrono::DateTime::<chrono::Utc>::from(at).timestamp_millis());
+        let (touch_app, publish_app) = (app.clone(), app.clone());
+        let started = RoomStopsWorker::start(
+            path,
+            last_alive_ms,
+            move |id| recent_touch(&touch_app, id),
+            move |content| {
+                crate::web::event_broadcast::broadcast_all_r(
+                    &publish_app,
+                    ROOM_STOPS_EVENT,
+                    &content,
+                );
+            },
+        );
+        let handle = match started {
+            Ok(handle) => handle,
+            Err(e) => {
+                log::error!("[room-stops] cannot start the worker: {e}");
+                return;
+            }
+        };
+        app.manage(handle.clone());
+        let bound = app
+            .try_state::<Arc<tokio::sync::RwLock<SessionManager>>>()
+            .is_some_and(|sessions| {
+                sessions
+                    .try_read()
+                    .is_ok_and(|manager| manager.bind_turn_observer(Arc::new(handle)))
+            });
+        if !bound {
+            log::error!("[room-stops] cannot observe messages; rooms are not marked");
+        }
+    }
+}
+
+/// Whether the last write of ours into `id` is recent enough to explain its activity;
+/// `None` when no such write is marked.
+fn recent_touch<R: Runtime>(app: &AppHandle<R>, id: Uuid) -> Option<bool> {
+    app.try_state::<Arc<IdleDetector>>()?
+        .control_write_age(id)
+        .map(|age| age <= USER_WRITE_STAMP_WINDOW)
+}
+
+/// Queues one detector edge for the room worker; without a worker it does nothing.
+/// The detector may hold its locks here, so this only reads the control-write mark.
+fn note_room_edge<R: Runtime>(app: &AppHandle<R>, id: Uuid, busy: bool) {
+    let Some(rooms) = app.try_state::<RoomStopsHandle>() else {
+        return;
+    };
+    let at = chrono::Utc::now().timestamp_millis();
+    let own_write = recent_touch(app, id) == Some(true);
+    rooms.mark(if busy {
+        RoomMark::Busy { id, own_write, at }
+    } else {
+        RoomMark::Idle { id, own_write, at }
+    });
 }
 
 impl IdleDetector {
@@ -50,6 +134,7 @@ impl IdleDetector {
                         Some(&co_managed_supervisor_for_idle),
                         id,
                     );
+                    note_room_edge(app, id, false);
                     let session_mgr = app.state::<Arc<tokio::sync::RwLock<SessionManager>>>();
                     let mgr_clone = session_mgr.inner().clone();
                     let app_for_idle = app.clone();
@@ -98,6 +183,7 @@ impl IdleDetector {
                         "session_busy",
                         serde_json::json!({ "id": id.to_string() }),
                     );
+                    note_room_edge(app, id, true);
                     let session_mgr = app.state::<Arc<tokio::sync::RwLock<SessionManager>>>();
                     let mgr_clone = session_mgr.inner().clone();
                     tauri::async_runtime::spawn(async move {
@@ -125,3 +211,6 @@ impl IdleDetector {
         idle_detector
     }
 }
+
+#[cfg(test)]
+mod tests;
