@@ -2,26 +2,11 @@
 // Opening the board focused on a room (#6158): saved filters, Focus control and reports.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "solid-js/web";
+import { __setTransportForTests } from "../shared/ipc";
 import type { QuestionView } from "../shared/question-board";
+import { FakeTransport } from "../shared/testing/fake-transport";
 import QuestionsApp from "./App";
 import { parsePageView } from "./view";
-
-const api = vi.hoisted(() => ({
-  list: vi.fn(),
-  reportView: vi.fn(),
-  onArchive: vi.fn(async () => () => undefined),
-  onChanged: vi.fn((_refresh: () => void) => Promise.resolve(() => undefined)),
-}));
-
-vi.mock("../shared/question-board", () => ({ QuestionBoardAPI: api }));
-vi.mock("../shared/ipc", () => ({
-  transport: { listen: vi.fn(async () => () => undefined) },
-  SettingsAPI: {
-    get: vi.fn(async () => ({ mainZoom: 1 })),
-    update: vi.fn(async () => undefined),
-  },
-  onTransportConnectionState: vi.fn(async () => () => undefined),
-}));
 
 const FILTERS_KEY = "agentscommander.questions.filters.v1";
 const FOCUSED = "/?window=questions&project=p&room=room-2";
@@ -50,12 +35,14 @@ function question(id: number, room: string, project = "p"): QuestionView {
 const ROWS = [question(1, "room-1"), question(2, "room-2"), question(3, "room-3", "other")];
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+let fake: FakeTransport;
+let restoreTransport: () => void;
 let root: HTMLDivElement | undefined;
 let dispose: (() => void) | undefined;
 
 async function open(url: string, questions: QuestionView[] | Promise<QuestionView[]> = ROWS) {
   window.history.replaceState(null, "", url);
-  api.list.mockImplementation(async () => ({ questions: await questions }));
+  fake.onInvoke("question_board_list", async () => ({ questions: await questions }));
   root = document.createElement("div");
   document.body.append(root);
   dispose = render(() => <QuestionsApp />, root);
@@ -69,11 +56,12 @@ function close() {
 }
 
 async function refresh(questions: QuestionView[]) {
-  api.list.mockResolvedValue({ questions });
-  api.onChanged.mock.calls[0][0]();
+  fake.resolve("question_board_list", { questions });
+  fake.emitFromBackend("question_board_changed", { openCount: 0 });
   await flush();
 }
 
+const reports = () => fake.callsFor("question_board_view_changed").map(({ args }) => args);
 const byTestId = <T extends HTMLElement>(id: string) =>
   root!.querySelector<T>(`[data-ac-testid="questions.${id}"]`)!;
 const search = () => byTestId<HTMLInputElement>("search");
@@ -105,14 +93,17 @@ const save = (filters: Record<string, unknown>) =>
 
 beforeEach(() => {
   localStorage.clear();
-  api.reportView.mockResolvedValue({ ok: true });
+  fake = new FakeTransport();
+  fake.resolve("get_settings", { mainZoom: 1 });
+  fake.resolve("question_board_view_changed", { ok: true });
+  restoreTransport = __setTransportForTests(fake);
 });
 
 afterEach(() => {
   close();
+  restoreTransport();
   window.history.replaceState(null, "", "/");
   delete document.documentElement.dataset.window;
-  vi.clearAllMocks();
   vi.restoreAllMocks();
   localStorage.clear();
 });
@@ -184,12 +175,12 @@ describe("focused opening", () => {
     await open(IN_APP, questions);
     expect(controls()).toMatchObject({ project: "p", room: "" });
     expect(shown()).toEqual([1]);
-    expect(api.reportView.mock.calls).toEqual([["p", ""]]);
+    expect(reports()).toEqual([{ project: "p", room: "" }]);
     close();
-    api.reportView.mockClear();
+    fake.clearCalls();
     await open(IN_APP, []);
     expect(byTestId("empty")).not.toBeNull();
-    expect(api.reportView.mock.calls).toEqual([["", ""]]);
+    expect(reports()).toEqual([{ project: "", room: "" }]);
   });
 });
 
@@ -229,7 +220,6 @@ describe("Focus control", () => {
     choose("room", "");
     expect(shown()).toEqual([3]);
     close();
-    api.onChanged.mockClear();
     save({ focus: true, room: "room-1" });
     await open("/?window=questions");
     await refresh([ROWS[1], ROWS[2]]);
@@ -251,19 +241,19 @@ describe("reports to the app", () => {
   it("reports after the first load and on each project or room change", async () => {
     let finish!: (questions: QuestionView[]) => void;
     await open(IN_APP, new Promise((resolve) => { finish = resolve; }));
-    expect(api.reportView).not.toHaveBeenCalled();
+    expect(reports()).toEqual([]);
     finish(ROWS);
     await flush();
-    expect(api.reportView.mock.calls).toEqual([["p", "room-2"]]);
+    expect(reports()).toEqual([{ project: "p", room: "room-2" }]);
     typeText("Question");
     choose("state", "all");
     await refresh(ROWS);
-    expect(api.reportView).toHaveBeenCalledTimes(1);
+    expect(reports()).toHaveLength(1);
     choose("room", "room-1");
     choose("project", "other");
     choose("project", "");
-    expect(api.reportView.mock.calls.slice(1)).toEqual([
-      ["p", "room-1"], ["other", ""], ["", ""],
+    expect(reports().slice(1)).toEqual([
+      { project: "p", room: "room-1" }, { project: "other", room: "" }, { project: "", room: "" },
     ]);
   });
 
@@ -271,15 +261,14 @@ describe("reports to the app", () => {
     await open(IN_APP);
     await refresh([ROWS[0], ROWS[2]]);
     expect(controls()).toMatchObject({ project: "p", room: "" });
-    expect(api.reportView.mock.calls).toEqual([["p", "room-2"], ["p", ""]]);
+    expect(reports()).toEqual([{ project: "p", room: "room-2" }, { project: "p", room: "" }]);
   });
 
   it("logs a failed report and keeps the page quiet", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const failure = new Error("offline");
-    api.reportView.mockRejectedValue(failure);
+    fake.reject("question_board_view_changed", "offline");
     await open(IN_APP);
-    expect(log.mock.calls.some((args) => args.includes(failure))).toBe(true);
+    expect(log.mock.calls.some((args) => args.includes("offline"))).toBe(true);
     expect(root!.querySelector('[role="alert"]')).toBeNull();
     expect(shown()).toEqual([2]);
   });
@@ -289,6 +278,6 @@ describe("reports to the app", () => {
     choose("room", "room-1");
     choose("room", "");
     await refresh([ROWS[2]]);
-    expect(api.reportView).not.toHaveBeenCalled();
+    expect(reports()).toEqual([]);
   });
 });
