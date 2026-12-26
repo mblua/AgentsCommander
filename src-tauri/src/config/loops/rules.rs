@@ -8,8 +8,9 @@ use super::model::{
 use crate::config::ac_root::existing_ac_root;
 use crate::filesystem::loop_files;
 use chrono::{DateTime, Local, Utc};
+use croner::parser::CronParser;
+use croner::Cron;
 use std::path::Path;
-use std::str::FromStr;
 
 pub fn validate_loop_config(project_dir: &Path, config: &LoopConfigToml) -> Result<(), String> {
     validate_loop_id(&config.loop_def.id)?;
@@ -82,14 +83,22 @@ pub fn validate_cron_expr(expr: &str) -> Result<(), String> {
                 .to_string(),
         );
     }
-    croner::Cron::from_str(expr)
-        .map(|_| ())
+    parse_cron(expr).map(|_| ())
+}
+
+/// The one parser for Loop schedules. croner 4 rejects a step with a single
+/// start (`0/15`) by default; saved Loops use it, so it stays accepted.
+fn parse_cron(expr: &str) -> Result<Cron, String> {
+    CronParser::builder()
+        .sloppy_ranges(true)
+        .build()
+        .parse(expr)
         .map_err(|e| format!("Invalid cron expression: {e}"))
 }
 
 pub fn next_due_after(expr: &str, after: DateTime<Utc>) -> Result<Option<DateTime<Utc>>, String> {
     validate_cron_expr(expr)?;
-    let cron = croner::Cron::from_str(expr).map_err(|e| format!("Invalid cron expression: {e}"))?;
+    let cron = parse_cron(expr)?;
     let local_after = after.with_timezone(&Local);
     cron.find_next_occurrence(&local_after, false)
         .map(|next| Some(next.with_timezone(&Utc)))
@@ -105,7 +114,7 @@ pub fn latest_due_between(
     if after >= now {
         return Ok(None);
     }
-    let cron = croner::Cron::from_str(expr).map_err(|e| format!("Invalid cron expression: {e}"))?;
+    let cron = parse_cron(expr)?;
     let now_local = now.with_timezone(&Local);
     let latest = cron
         .find_previous_occurrence(&now_local, true)

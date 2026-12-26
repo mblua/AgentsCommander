@@ -552,3 +552,50 @@ fn legacy_audit_row_still_deduplicates_an_append() {
     );
     assert_eq!(content, format!("{legacy}\n"), "no row may be rewritten");
 }
+
+fn next_times(expr: &str) -> Vec<DateTime<Utc>> {
+    let mut at = chrono::TimeZone::with_ymd_and_hms(&Utc, 2027, 1, 1, 0, 0, 0).unwrap();
+    (0..20)
+        .map(|_| {
+            at = next_due_after(expr, at).expect(expr).expect("next due");
+            at
+        })
+        .collect()
+}
+
+#[test]
+fn cron_step_with_a_single_start_keeps_its_schedule() {
+    for (step, range) in [
+        ("0/15 * * * *", "0-59/15 * * * *"),
+        ("5/5 * * * *", "5-59/5 * * * *"),
+        ("0 9/2 * * *", "0 9-23/2 * * *"),
+        ("0 9 1/7 * *", "0 9 1-31/7 * *"),
+        ("0 9 1 1/3 *", "0 9 1 1-12/3 *"),
+        ("0 9 * * MON/2", "0 9 * * 1-7/2"),
+    ] {
+        assert_eq!(next_times(step), next_times(range), "{step}");
+    }
+}
+
+#[test]
+fn cron_validation_rejects_ambiguous_expressions() {
+    for expr in [
+        "0, 9 * * *",
+        "0 9 * MON *",
+        "0 9 * * SUN6",
+        "0 9 * JANFEB *",
+        "0 9 * * 1,L",
+        "0 9 15W5 * *",
+    ] {
+        let err = validate_cron_expr(expr).expect_err(expr);
+        assert!(
+            err.starts_with("Invalid cron expression: "),
+            "{expr}: {err}"
+        );
+    }
+}
+
+#[test]
+fn cron_sunday_to_sunday_runs_on_sundays_only() {
+    assert_eq!(next_times("0 9 * * SUN-SUN"), next_times("0 9 * * SUN"));
+}

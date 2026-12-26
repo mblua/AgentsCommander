@@ -19,8 +19,8 @@ use crate::config::ac_root::existing_ac_root;
 use crate::config::loops::{
     acquire_loop_lock_for_dir, baseline_loop_state, details_from_parts, latest_due_between,
     loop_delivery_config_matches, loop_dir, read_loop_config, read_loop_config_if_present,
-    resolve_loop_target, LoopAuditEntry, LoopAuditKind, LoopConfigDetails, LoopConfigToml,
-    LoopState, LOOP_LOCK_TIMEOUT,
+    resolve_loop_target, validate_cron_expr, LoopAuditEntry, LoopAuditKind, LoopConfigDetails,
+    LoopConfigToml, LoopState, LOOP_LOCK_TIMEOUT,
 };
 use crate::config::projects::ProjectResolution;
 use crate::config::settings::SettingsState;
@@ -265,6 +265,7 @@ impl LoopScheduler {
         if !config.loop_def.enabled {
             return Err(format!("Loop '{loop_id}' is disabled"));
         }
+        validate_cron_expr(&config.trigger.expr)?;
         let run_id = Uuid::new_v4();
         let due_at = Utc::now();
         let started_at = Utc::now();
@@ -495,6 +496,9 @@ impl LoopScheduler {
         if !snapshot.config.loop_def.enabled {
             return Ok(true);
         }
+        // Before any delivery: a run whose next due time cannot be computed
+        // cannot be recorded, so every scan would deliver it again.
+        validate_cron_expr(&snapshot.config.trigger.expr)?;
         if snapshot.state.last_checked_at.is_none() {
             self.commit_scan_baseline(dir, &snapshot.config, snapshot.generation, raw)
                 .await?;
@@ -682,7 +686,9 @@ fn unresolved_targets_in_project(project_dir: &Path) -> Vec<UnresolvedLoopTarget
         if !config.loop_def.enabled {
             continue;
         }
-        if let Err(e) = resolve_loop_target(project_dir, &config) {
+        let runnable = validate_cron_expr(&config.trigger.expr)
+            .and_then(|()| resolve_loop_target(project_dir, &config).map(|_| ()));
+        if let Err(e) = runnable {
             alerts.push(UnresolvedLoopTarget {
                 project_path: project_dir.to_string_lossy().into(),
                 loop_id: config.loop_def.id.clone(),
