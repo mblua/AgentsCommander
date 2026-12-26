@@ -111,6 +111,9 @@ impl QuestionBoardOperations for TestOperations {
     fn question_board_status(&self) -> QuestionBoardResult<'_> {
         Box::pin(async { Err("not used".to_string()) })
     }
+    fn question_board_view_changed(&self, _: String, _: String) -> QuestionBoardResult<'_> {
+        panic!("unexpected question_board_view_changed")
+    }
 }
 
 impl RoomStopsOperations for TestOperations {

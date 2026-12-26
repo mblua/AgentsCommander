@@ -575,7 +575,9 @@ fn archive_board_snapshot(store: &QuestionStore, settings: &AppSettings, ids: &[
             continue;
         }
         valid_tiles += 1;
-        assert!(rooms.contains(&json!({"roomKey":key, "count":1, "blocking":row.blocking})));
+        assert!(rooms.contains(&json!({
+            "roomKey":key, "count":1, "blocking":row.blocking, "question":"Choose?"
+        })));
     }
     assert_eq!(rooms.len(), valid_tiles);
     status

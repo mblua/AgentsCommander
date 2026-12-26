@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use uuid::Uuid;
 
 use crate::agent_update::{
@@ -309,6 +309,20 @@ impl QuestionBoardOperations for tauri::AppHandle {
                 .map_err(|e| format!("question board task failed: {e}"))?
                 .map_err(|e| e.to_string())?;
             serde_json::to_value(status).map_err(|e| e.to_string())
+        })
+    }
+
+    /// Tells the desktop windows only: other browser clients have their own view.
+    fn question_board_view_changed(
+        &self,
+        project: String,
+        room: String,
+    ) -> QuestionBoardResult<'_> {
+        Box::pin(async move {
+            let view = json!({ "project": project, "room": room });
+            self.emit("question_board_view", view)
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
         })
     }
 }
