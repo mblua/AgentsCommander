@@ -1195,11 +1195,7 @@ const TerminalView: Component<TerminalViewProps> = (props) => {
     return settle;
   };
 
-  const logSnapshotSettle = (
-    sessionId: string,
-    requestedAt: number,
-    pendingEvents: number
-  ) => {
+  const logSnapshotSettle = (sessionId: string, requestedAt: number, pendingEvents: number) => {
     const elapsedMs = Math.round(performance.now() - requestedAt);
     const line =
       `[terminal] snapshot ${sessionId} settled in ${elapsedMs}ms, pendingEvents=${pendingEvents}`;
