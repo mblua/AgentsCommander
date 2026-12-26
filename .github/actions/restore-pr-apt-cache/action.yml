@@ -1,5 +1,6 @@
 name: Restore PR APT cache
-description: Restore the APT package cache that cache-warm.yml saves for this runner image. Restore only; never saves.
+description: Restore the APT package cache that cache-warm.yml saves for this runner image.
+  Restore only; never saves.
 inputs:
   prefix:
     required: true

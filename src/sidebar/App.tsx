@@ -312,7 +312,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
     try {
       const result = await ProjectAPI.overwriteContextTemplateWithDefault(update);
       resolveContextTemplateUpdate(update);
-      toastStore.info(
+      toastStore.success(
         `${update.label} overwritten with the new default. Your previous version was saved to ${result.backupPath}`,
         { durationMs: null }
       );
@@ -416,7 +416,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
         blocked.length > 1 ? ` (and ${blocked.length - 1} more waiting)` : "";
       toastStore.push({
         message: `${newest.name}: ${newest.message}${suffix}`,
-        kind: "info",
+        kind: "warning",
         durationMs: null,
         pinned: true,
         tag: BLOCKED_MENU_TAG,

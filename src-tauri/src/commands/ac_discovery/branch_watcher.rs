@@ -523,7 +523,9 @@ impl DiscoveryBranchWatcher {
         } else {
             tokio::task::spawn_blocking(move || {
                 let roots = crate::config::sessions_persistence::normalize_project_roots(&archived);
-                crate::phone::mailbox::retain_unarchived_session_dirs(sessions, &roots)
+                crate::config::sessions_persistence::retain_unarchived_session_dirs(
+                    sessions, &roots,
+                )
             })
             .await
             .map_err(|e| format!("archived task-session filter task failed: {e}"))?

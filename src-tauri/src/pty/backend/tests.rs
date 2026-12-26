@@ -26,3 +26,30 @@ fn a_collapsed_box_does_not_open_the_pty_at_two_by_one() {
     assert_eq!(PtyViewport::from_fit(80, 4), PtyViewport::DEFAULT);
     assert_eq!(PtyViewport::from_fit(0, 0), PtyViewport::DEFAULT);
 }
+
+/// With the child already gone, only the tree decides, and it can be asked again.
+#[test]
+fn issue_6153_settled_asks_the_tree_once_the_child_is_gone() {
+    let evidence = |tree| KillEvidence {
+        child: NativeExit::Observed,
+        tree,
+    };
+    assert_eq!(evidence(None).settled(), Some(Ok(())));
+    let gone = evidence(Some(Box::new(|| Ok(true))));
+    assert_eq!({ gone }.settled(), Some(Ok(())));
+    let unknown = evidence(Some(Box::new(|| Err("exit-job-query"))));
+    assert_eq!({ unknown }.settled(), Some(Err("exit-job-query")));
+
+    let active = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(1));
+    let job = std::sync::Arc::clone(&active);
+    let mut busy = KillEvidence {
+        child: NativeExit::Reaping(std::thread::spawn(|| Ok(()))),
+        tree: Some(Box::new(move || Ok(job.load(Ordering::SeqCst) == 0))),
+    };
+    while matches!(&busy.child, NativeExit::Reaping(reaper) if !reaper.is_finished()) {
+        std::thread::yield_now();
+    }
+    assert_eq!(busy.settled(), None, "the tree still has a process");
+    active.store(0, Ordering::SeqCst);
+    assert_eq!(busy.settled(), Some(Ok(())));
+}

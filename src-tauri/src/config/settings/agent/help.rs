@@ -4,12 +4,11 @@
 //! It does not fetch over HTTP or merge layers for display; callers pass the response and the
 //! runtime reads `shipped_agent_help`, never the disk copy.
 
-use super::super::settings_path;
-use super::pretty_json_bytes;
 use crate::config::instance_artifacts::{
     AGENT_HELP_LOCAL_FILE_NAME, AGENT_HELP_REMOTE_CHECK_FILE_NAME, AGENT_HELP_REMOTE_FILE_NAME,
     AGENT_HELP_SHIPPED_FILE_NAME,
 };
+use crate::config::local_config_io::pretty_json_bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -211,9 +210,8 @@ pub(crate) fn refresh_shipped_agent_help_file_with_publish(
     }
 }
 
-/// The startup entry point; the only agent-help function that resolves the config dir.
-pub fn refresh_shipped_agent_help_from_config_dir() {
-    match settings_path() {
+pub(crate) fn refresh_shipped_agent_help_at(path: Option<PathBuf>) {
+    match path {
         Some(path) => {
             refresh_shipped_agent_help_file(&path);
         }

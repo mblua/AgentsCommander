@@ -73,15 +73,14 @@ const fitViewport = vi.hoisted(() => ({
   rows: 26,
 }));
 
-vi.mock("@xterm/xterm", () => ({
-  Terminal: class implements FakeTerminalInstance {
+vi.mock("@xterm/xterm", async () => ({
+  Terminal: class extends (await import("../../shared/testing/fake-terminal")).FakeTerminalBase
+    implements FakeTerminalInstance {
     cols = 80;
     rows = 24;
-    element: HTMLElement | null = null;
     writes: unknown[] = [];
     screen: unknown[] = [];
     resets = 0;
-    disposed = false;
     buffer: {
       active: {
         viewportY: number;
@@ -103,25 +102,10 @@ vi.mock("@xterm/xterm", () => ({
       },
     };
     resizes: { cols: number; rows: number }[] = [];
-    private resizeHandlers = new Set<(size: { cols: number; rows: number }) => void>();
 
     constructor() {
+      super();
       xterm.instances.push(this);
-    }
-
-    loadAddon(addon?: { activate?: (terminal: FakeTerminalInstance) => void }): void {
-      addon?.activate?.(this);
-    }
-
-    open(element: HTMLElement): void {
-      this.element = element;
-    }
-
-    focus(): void {}
-
-    dispose(): void {
-      this.disposed = true;
-      this.resizeHandlers.clear();
     }
 
     write(data: unknown, callback?: () => void): void {
@@ -141,8 +125,6 @@ vi.mock("@xterm/xterm", () => ({
       this.resets += 1;
       this.screen.length = 0;
     }
-
-    scrollToBottom(): void {}
 
     scrollToTop(): void {
       this.assertLive();
@@ -170,27 +152,8 @@ vi.mock("@xterm/xterm", () => ({
       );
     }
 
-    paste(): void {}
-
-    hasSelection(): boolean {
-      return false;
-    }
-
-    getSelection(): string {
-      return "";
-    }
-
-    attachCustomKeyEventHandler(): void {}
-
     onData(): { dispose: () => void } {
       return { dispose: () => {} };
-    }
-
-    onResize(
-      handler: (size: { cols: number; rows: number }) => void
-    ): { dispose: () => void } {
-      this.resizeHandlers.add(handler);
-      return { dispose: () => this.resizeHandlers.delete(handler) };
     }
 
     emitResize(cols: number, rows: number): void {

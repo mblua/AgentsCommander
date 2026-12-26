@@ -2,13 +2,18 @@
 //! Owns reading and decoding it, merging its `agents` and `codingAgentProfiles` groups into the
 //! load base, the atomic write, the one-shot export from `settings.json`, and the agents half of
 //! a save in `save_agents_instance_file`.
-//! Readability state lives in `layer`; overlay and profile comparison rules live in `overlay`.
+//! This module reads the fallback state. `layer` maintains the readability registry.
+//! Overlay and profile comparison rules live in `overlay`.
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use crate::filesystem::settings_sources;
 mod layer;
 mod overlay;
+pub(crate) use self::layer::{
+    agents_layer_unreadable_for_dir, agents_unreadable_cli_error, agents_unreadable_session_error,
+    agents_unreadable_startup_notice, try_with_agents_layer_publication_state, AgentsLayerState,
+};
 
 #[cfg(test)]
 use super::super::project_atomic_checkpoint;
@@ -25,11 +30,6 @@ use super::{
 };
 use crate::config::instance_artifacts::{
     AGENTS_INSTANCE_FILE_NAME, SETTINGS_LOCAL_OVERRIDE_FILE_NAME,
-};
-pub(crate) use layer::{
-    agents_layer_state_at, agents_layer_state_at_labeled, agents_layer_unreadable_for_dir,
-    agents_unreadable_cli_error, agents_unreadable_session_error, agents_unreadable_startup_notice,
-    set_agents_layer_state, try_with_agents_layer_publication_state, AgentsLayerState,
 };
 #[cfg(test)]
 pub(crate) use layer::{
@@ -74,6 +74,32 @@ pub(crate) fn read_agents_instance_file_labeled(
         Err(e) => return Err(format!("could not read {}: {e}", label.display())),
     };
     parse_agents_instance_contents(&contents, label).map(Some)
+}
+
+/// Update the settings field and the directory registry through the same setter.
+pub(crate) fn set_agents_layer_state(
+    settings: &mut AppSettings,
+    settings_path: &Path,
+    state: AgentsLayerState,
+) {
+    self::layer::apply_agents_layer_state(&mut settings.agents_layer, settings_path, state);
+}
+
+/// (B3, option C) - the agents layer's state from the file alone, for the
+/// defaults fallback, where no merge result survives.
+pub(crate) fn agents_layer_state_at(settings_path: &Path) -> AgentsLayerState {
+    agents_layer_state_at_labeled(settings_path, settings_path)
+}
+
+pub(crate) fn agents_layer_state_at_labeled(
+    io_path: &Path,
+    settings_path: &Path,
+) -> AgentsLayerState {
+    let path = agents_instance_path(settings_path);
+    match read_agents_instance_file_labeled(&agents_instance_path(io_path), &path) {
+        Ok(_) => AgentsLayerState::Readable,
+        Err(reason) => AgentsLayerState::Unreadable { path, reason },
+    }
 }
 
 /// The decode half of `read_agents_instance_file_labeled`, shared with the owner's

@@ -39,15 +39,16 @@ function event(kind: string, overrides: Partial<LoopEventPayload> = {}): LoopEve
 }
 
 describe("loopToastFromEvent", () => {
-  it("uses error toast styling for missed, skipped, and failed Loop events", () => {
-    expect(loopToastFromEvent(event("missed"))?.className).toBe("toast-error");
-    expect(loopToastFromEvent(event("skipped"))?.className).toBe("toast-error");
+  it("uses warning styling for missed and skipped, error for failed", () => {
+    expect(loopToastFromEvent(event("missed"))?.className).toBe("toast-warning");
+    expect(loopToastFromEvent(event("skipped"))?.className).toBe("toast-warning");
     expect(loopToastFromEvent(event("failed"))?.className).toBe("toast-error");
   });
 
-  it("uses info toast styling for pending and delivered Loop events", () => {
+  it("uses info styling for pending and coalesced, success for delivered", () => {
     expect(loopToastFromEvent(event("pending"))?.className).toBe("toast-info");
-    expect(loopToastFromEvent(event("delivered"))?.className).toBe("toast-info");
+    expect(loopToastFromEvent(event("delivered"))?.className).toBe("toast-success");
+    expect(loopToastFromEvent(event("coalesced"))?.className).toBe("toast-info");
   });
 
   it("ignores config mutation events that are already represented in the project tree", () => {
@@ -80,12 +81,16 @@ describe("loopToastFromEvent delivered", () => {
   });
 
   it("calls a legacy wg- workgroup a room", () => {
-    const toast = loopToastFromEvent(event("delivered", { summary: summary({ workgroup: "wg-3-team" }) }));
+    const toast = loopToastFromEvent(
+      event("delivered", { summary: summary({ workgroup: "wg-3-team" }) })
+    );
     expect(toast?.message).toContain(" to room 3");
   });
 
   it("omits the room when the workgroup has no number", () => {
-    const toast = loopToastFromEvent(event("delivered", { summary: summary({ workgroup: "room-x" }) }));
+    const toast = loopToastFromEvent(
+      event("delivered", { summary: summary({ workgroup: "room-x" }) })
+    );
     expect(toast?.message).toBe(`Loop "Standup" delivered · next ${next}`);
   });
 
@@ -95,7 +100,9 @@ describe("loopToastFromEvent delivered", () => {
   });
 
   it("omits the next part when nextDueAt is not a valid date", () => {
-    const toast = loopToastFromEvent(event("delivered", { summary: summary({ nextDueAt: "garbage" }) }));
+    const toast = loopToastFromEvent(
+      event("delivered", { summary: summary({ nextDueAt: "garbage" }) })
+    );
     expect(toast?.message).not.toContain("next");
     expect(toast?.message).not.toContain("Invalid Date");
   });
@@ -106,20 +113,23 @@ describe("loopToastFromEvent delivered", () => {
 });
 
 describe("loopToastFromEvent unresolved", () => {
-  it("T-C1 uses info styling and names the Loop and the backend message", () => {
+  it("T-C1 uses warning styling and names the Loop and the backend message", () => {
     for (const kind of ["unresolved", "targetUnresolved"]) {
       const toast = loopToastFromEvent(
-        event(kind, { summary: summary(), message: "Room 'room-9-x' not found in project C:\\Project" }),
+        event(kind, {
+          summary: summary(),
+          message: "Room 'room-9-x' not found in project C:\\Project"
+        }),
       );
-      expect(toast?.className).toBe("toast-info");
+      expect(toast?.className).toBe("toast-warning");
       expect(toast?.message).toContain("Standup");
       expect(toast?.message).toContain("Room 'room-9-x' not found in project");
     }
   });
 
-  it("T-C2 falls back to a generic reason without a message", () => {
+  it("T-C2 uses warning styling and falls back to a generic reason", () => {
     const toast = loopToastFromEvent(event("unresolved", { message: null }));
-    expect(toast?.className).toBe("toast-info");
+    expect(toast?.className).toBe("toast-warning");
     expect(toast?.message).toContain("its room was not found");
   });
 });

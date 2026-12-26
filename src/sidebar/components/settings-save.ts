@@ -1,6 +1,75 @@
 import type { AgentConfig, AppSettings } from "../../shared/types";
 import type { TempRoomAgentChoice } from "../../shared/temp-rooms";
 import { readTutorialFlags } from "../../shared/tutorial-settings";
+import { FEATURE_FLAGS, featureFlagValue } from "./settings/featureFlags";
+
+function featureFlagFields(draft: AppSettings, fresh: AppSettings, seed: AppSettings | null) {
+  return Object.fromEntries(FEATURE_FLAGS.map((flag) => {
+    const key = flag.key;
+    const edited = seed
+      ? featureFlagValue(draft, flag) !== featureFlagValue(seed, flag)
+      : typeof draft[key] === "boolean";
+    // An absent fresh value must also replace the draft entry before serialization.
+    return [key, edited ? featureFlagValue(draft, flag) : fresh[key]];
+  }));
+}
+
+type ProjectSkillSeeding = NonNullable<AppSettings["projectSkillSeeding"]>;
+type SkillFlag = keyof ProjectSkillSeeding;
+const SKILL_FLAGS: SkillFlag[] = ["questionBoard", "selfHandoff"];
+
+/** #5914 Save payload: the backend applies only the flags named in `saveChanges`. */
+export type SkillSeedingSavePayload = AppSettings & {
+  agentAutoUpdateEdits?: string[];
+  projectSkillSeeding: ProjectSkillSeeding & { saveChanges: Partial<ProjectSkillSeeding> };
+};
+
+/** #5914 Effective switch; a missing object or flag means on. */
+export function projectSkillSeedingOf(s: AppSettings | null | undefined): ProjectSkillSeeding {
+  return {
+    questionBoard: s?.projectSkillSeeding?.questionBoard ?? true,
+    selfHandoff: s?.projectSkillSeeding?.selfHandoff ?? true,
+  };
+}
+
+/**
+ * #5914 IPC payload only: names the flags the user changed in this modal (every flag when there
+ * is no modal seed). Never keep the result as modal or store state.
+ */
+export function withSkillSeedingChanges(
+  payload: AppSettings, draft: AppSettings | null | undefined, modalSeed: AppSettings | null,
+): SkillSeedingSavePayload {
+  const d = projectSkillSeedingOf(draft);
+  const s = modalSeed ? projectSkillSeedingOf(modalSeed) : null;
+  const saveChanges: Partial<ProjectSkillSeeding> = {};
+  for (const flag of SKILL_FLAGS) if (!s || d[flag] !== s[flag]) saveChanges[flag] = d[flag];
+  return { ...payload, projectSkillSeeding: { ...projectSkillSeedingOf(payload), saveChanges } };
+}
+
+/**
+ * #5914 Saves `next` with only this modal's changed skill flags, then sets `next`'s flags to the
+ * backend's saved value (the settings file decides; another window may have changed it). A failed
+ * save rejects. Once the save is committed, a failed re-read does not fail the Save: `next` takes
+ * the draft's flags (the flags this save wrote, plus the modal's view of the rest), so the modal
+ * seed advances and the rest of the Save (snapshots, API server, close) still runs.
+ */
+export async function saveSkillAwareDraft(
+  next: AppSettings, draft: AppSettings | null | undefined, modalSeed: AppSettings | null,
+  api: { saveDraft(s: AppSettings): Promise<void>; get(): Promise<AppSettings> },
+  edits: string[] = [],
+): Promise<void> {
+  const payload = withSkillSeedingChanges(next, draft, modalSeed);
+  if (edits.length) payload.agentAutoUpdateEdits = edits;
+  await api.saveDraft(payload);
+  let saved: AppSettings | null | undefined = draft;
+  try {
+    saved = await api.get();
+    next.agentAutoUpdateByCommand = { ...saved.agentAutoUpdateByCommand };
+  } catch {
+    // Committed save, unreadable refresh: keep the draft's flags (see above).
+  }
+  next.projectSkillSeeding = projectSkillSeedingOf(saved);
+}
 
 function normalizeAgentInstructionsFilename(agent: AgentConfig): AgentConfig {
   const trimmed = agent.instructionsFilename?.trim();
@@ -112,24 +181,29 @@ export function mergeSettingsForSavePreservingProjects(
     ...webServerFields(draft, fresh, modalSeed),
     ...apiServerFields(draft, fresh, modalSeed),
     ...outside.picked,
-    responseCloseEnabled: modalSeed && (draft.responseCloseEnabled ?? true) === (modalSeed.responseCloseEnabled ?? true)
+    responseCloseEnabled: modalSeed && (draft.responseCloseEnabled ?? true)
+        === (modalSeed.responseCloseEnabled ?? true)
       ? (fresh.responseCloseEnabled ?? true)
       : (draft.responseCloseEnabled ?? true),
-    responseCloseIdleSeconds: modalSeed && (draft.responseCloseIdleSeconds ?? 30) === (modalSeed.responseCloseIdleSeconds ?? 30)
-      ? (fresh.responseCloseIdleSeconds ?? 30)
-      : (draft.responseCloseIdleSeconds ?? 30),
-    roomIdleConfirmationSeconds: modalSeed && (draft.roomIdleConfirmationSeconds ?? 15) === (modalSeed.roomIdleConfirmationSeconds ?? 15)
+    responseCloseIdleSeconds: modalSeed &&
+      (draft.responseCloseIdleSeconds ?? 60) === (modalSeed.responseCloseIdleSeconds ?? 60)
+      ? (fresh.responseCloseIdleSeconds ?? 60)
+      : (draft.responseCloseIdleSeconds ?? 60),
+    roomIdleConfirmationSeconds: modalSeed && (draft.roomIdleConfirmationSeconds ?? 15)
+        === (modalSeed.roomIdleConfirmationSeconds ?? 15)
       ? (fresh.roomIdleConfirmationSeconds ?? 15)
       : (draft.roomIdleConfirmationSeconds ?? 15),
     agents: draft.agents
       .map(normalizeAgentInstructionsFilename)
       .map(normalizeAgentConfigSeed)
       .map(normalizeAgentContextRegex)
-      .map((agent) => draft.containerOptionsEnabled === true ? normalizeAgentBackend(agent) : agent),
+      .map((agent) => draft.containerOptionsEnabled === true
+        ? normalizeAgentBackend(agent)
+        : agent),
     projectPaths: fresh.projectPaths ?? [],
     projectPath: fresh.projectPath ?? null,
     archivedProjectPaths: fresh.archivedProjectPaths ?? [],
     terminalSnapshotsEnabled: fresh.terminalSnapshotsEnabled,
-    containerOptionsEnabled: fresh.containerOptionsEnabled,
+    ...featureFlagFields(draft, fresh, modalSeed),
   };
 }

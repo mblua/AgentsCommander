@@ -26,12 +26,12 @@ use uuid::Uuid;
 ///
 /// ```bat
 /// @echo off
-/// set CLAUDE_CONFIG_DIR=C:\Users\maria\.claude-mb
+/// set CLAUDE_CONFIG_DIR=C:\Users\tester\.claude-demo
 /// claude %*
 /// ```
 ///
 /// Real Claude then writes project transcripts under
-/// `C:\Users\maria\.claude-mb\projects\<mangled-cwd>`, NOT
+/// `C:\Users\tester\.claude-demo\projects\<mangled-cwd>`, NOT
 /// `~/.claude/projects/<mangled-cwd>`. This helper finds the right base.
 ///
 /// Returns `Some(<base>/projects/<mangled-cwd>)` when a Claude-family token

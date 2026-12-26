@@ -13,7 +13,6 @@ all-features = true
 yanked = "deny"
 ignore = [
   { id = "RUSTSEC-2024-0429", reason = "glib 0.18 unsound, Linux GTK stack of tauri/wry" },
-  { id = "RUSTSEC-2026-0459", reason = "libsqlite3-sys 0.30.1 via rusqlite 0.32; needs upgrade" },
   { id = "RUSTSEC-2024-0436", reason = "paste unmaintained, proc-macro via rav1e/image" },
   { id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained, via gtk3-macros (Linux)" },
   { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, via fontdue (snapshot renderer)" },

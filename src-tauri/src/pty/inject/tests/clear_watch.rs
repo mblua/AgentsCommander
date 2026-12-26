@@ -117,10 +117,9 @@ fn issue_3371_real_writer_caller_paths_share_admission_and_route_guard() {
         assert!(source.contains("PtyManager::write_with_permit"));
     }
     assert!(privileged_select.contains("write_exact_agent_input_first("));
-    let manager = include_str!("../../manager.rs");
     let routes = include_str!("../../input_route.rs");
     let forwarding = include_str!("../../manager/route_proof.rs");
-    assert!(manager.contains("pub use route_proof::{acquire_input_writer"));
+    let _ = crate::pty::manager::acquire_input_writer;
     assert!(forwarding.contains("crate::pty::input_route::write_with_permit"));
     assert!(privileged.contains("PtyManager::acquire_input_writer"));
     assert!(privileged_select.contains("submit_exact_agent_input_with_permit"));

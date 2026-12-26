@@ -72,46 +72,49 @@ describe("SidebarApp project-path conflict", () => {
     resetUiStoresForTests();
   });
 
-  it("loads the valid project and shows one sticky red conflict toast with both paths", async () => {
-    const fake = new FakeTransport();
-    wireStartup(fake);
-    fake.resolve(
-      "get_settings",
-      settingsSnapshot(
-        { projectPaths: [VALID_PROJECT], projectPath: VALID_PROJECT },
-        { activeRegistrationCount: 2, issues: [conflictIssue()] }
-      )
-    );
+  it(
+    "loads the valid project and shows one sticky red conflict toast with both paths",
+    async () => {
+      const fake = new FakeTransport();
+      wireStartup(fake);
+      fake.resolve(
+        "get_settings",
+        settingsSnapshot(
+          { projectPaths: [VALID_PROJECT], projectPath: VALID_PROJECT },
+          { activeRegistrationCount: 2, issues: [conflictIssue()] }
+        )
+      );
 
-    const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
-    try {
-      // The valid project loads and renders...
-      await waitFor(() => expect(rendered.root.textContent).toContain("General"));
+      const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
+      try {
+        // The valid project loads and renders...
+        await waitFor(() => expect(rendered.root.textContent).toContain("General"));
 
-      // ...only the valid project is opened/discovered — never the conflict candidate.
-      expect(fake.callsFor("open_project").map((c) => c.args.path)).toEqual([VALID_PROJECT]);
-      expect(fake.callsFor("discover_project").map((c) => c.args.path)).toEqual([VALID_PROJECT]);
+        // ...only the valid project is opened/discovered — never the conflict candidate.
+        expect(fake.callsFor("open_project").map((c) => c.args.path)).toEqual([VALID_PROJECT]);
+        expect(fake.callsFor("discover_project").map((c) => c.args.path)).toEqual([VALID_PROJECT]);
 
-      // Exactly one sticky red error toast, with both resolved paths on their
-      // own labelled lines and a working dismiss button.
-      await waitFor(() => expect(errorToasts(rendered.root)).toHaveLength(1));
-      const [toast] = errorToasts(rendered.root);
-      expect(toast.classList.contains("toast-item--error")).toBe(true);
-      const message = toast.querySelector(".toast-item__message")?.textContent ?? "";
-      expect(message).toContain("Absolute path:");
-      expect(message).toContain(CONFLICT_ABS);
-      expect(message).toContain("Instance-relative path:");
-      expect(message).toContain(CONFLICT_REL);
-      expect(message).toContain("\n");
+        // Exactly one sticky red error toast, with both resolved paths on their
+        // own labelled lines and a working dismiss button.
+        await waitFor(() => expect(errorToasts(rendered.root)).toHaveLength(1));
+        const [toast] = errorToasts(rendered.root);
+        expect(toast.classList.contains("toast-item--error")).toBe(true);
+        const message = toast.querySelector(".toast-item__message")?.textContent ?? "";
+        expect(message).toContain("Absolute path:");
+        expect(message).toContain(CONFLICT_ABS);
+        expect(message).toContain("Instance-relative path:");
+        expect(message).toContain(CONFLICT_REL);
+        expect(message).toContain("\n");
 
-      const dismiss = toast.querySelector<HTMLButtonElement>(".toast-item__dismiss");
-      expect(dismiss).not.toBeNull();
-      dismiss?.click();
-      await waitFor(() => expect(errorToasts(rendered.root)).toHaveLength(0));
-    } finally {
-      rendered.cleanup();
+        const dismiss = toast.querySelector<HTMLButtonElement>(".toast-item__dismiss");
+        expect(dismiss).not.toBeNull();
+        dismiss?.click();
+        await waitFor(() => expect(errorToasts(rendered.root)).toHaveLength(0));
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("makes zero open/discover calls for a conflict-only startup but still toasts", async () => {
     const fake = new FakeTransport();
@@ -186,7 +189,8 @@ describe("SidebarApp project-path conflict", () => {
     try {
       await waitFor(() =>
         expect(
-          rendered.root.querySelector('[data-ac-testid="project.loadStatus"]')?.getAttribute("data-ac-state")
+          rendered.root.querySelector('[data-ac-testid="project.loadStatus"]')
+            ?.getAttribute("data-ac-state")
         ).toBe("error")
       );
       expect(fake.callsFor("open_project")).toHaveLength(0);

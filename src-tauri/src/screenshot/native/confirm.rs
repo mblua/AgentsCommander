@@ -11,15 +11,15 @@ use crate::filesystem::screenshot_files::{
     create_png_file, ensure_screenshots_directory, remove_partial_screenshot,
     validate_saved_screenshot,
 };
-use crate::screenshot::ScreenshotHost;
-
 #[cfg(target_os = "linux")]
-use super::ScreenshotCaptureStarting;
-use super::{
-    destroy_overlays_for_capture, revalidate_replica_target, ActiveScreenshotCapture,
-    ScreenshotCaptureEvent, ScreenshotCaptureLifecycle, ScreenshotCaptureResult,
-    ScreenshotCaptureState, ScreenshotSelection,
+use crate::screenshot::contract::ScreenshotCaptureStarting;
+use crate::screenshot::contract::{
+    ActiveScreenshotCapture, ScreenshotCaptureEvent, ScreenshotCaptureLifecycle,
+    ScreenshotCaptureResult, ScreenshotCaptureState, ScreenshotHost, ScreenshotSelection,
 };
+
+use super::overlay::destroy_overlays_for_capture;
+use super::replica_root::revalidate_replica_target;
 
 // ── Confirm ────────────────────────────────────────────────────────────────
 

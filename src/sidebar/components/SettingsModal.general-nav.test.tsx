@@ -91,9 +91,32 @@ describe("SettingsModal General categories + search", () => {
     };
   });
 
-  async function renderModal(overrides: Partial<AppSettings> = {}) {
+  const restart = "Restart AgentsCommander after saving.";
+  const stable = "Stable";
+  const development = "In development, do not use";
+  const flags = [
+    ["menuGuardEnabled", "Menu guard", ""],
+    ["remoteAgentHelpEnabled", "Remote agent help downloads", restart + " Help loads next launch."],
+    ["autoGenerateTaskTitle", "Auto-generate task titles", "Next eligible orchestrator launch."],
+    ["ciActivityEnabled", "Check CI activity", restart],
+    ["ciActivityNotifyOrchestrator", "Notify orchestrator of CI activity", restart],
+    ["branchStalenessEnabled", "Check branch staleness", restart],
+    ["branchStalenessNotifyOrchestrator", "Notify orchestrator of branch staleness", restart],
+    ["coManagedEnabled", "Co-managed rooms", restart],
+    ["containerOptionsEnabled", "Container options", "Reload settings or restart."],
+    ["codingAgentInstallEnabled", "Coding agent installation actions", ""],
+    ["specBoardEnabled", "Spec Board button", ""],
+    ["webBrowserEnabled", "Web browser (WWW) button", ""],
+  ] as const;
+  const defaults = flags.map((_, i) => i < 7);
+  const opposite = defaults.map((value) => !value);
+  const flagKeys = flags.map(([key]) => key);
+  const field = (key: string) => tid(`settings.general.${key}`);
+
+  async function renderModal(overrides: Partial<AppSettings> = {}, omitFlags = false) {
     const fake = new FakeTransport();
     const snapshot = settingsSnapshot(overrides);
+    if (omitFlags) for (const key of flagKeys) Reflect.deleteProperty(snapshot, key);
     if ("containerOptionsEnabled" in overrides && overrides.containerOptionsEnabled === undefined) {
       delete snapshot.containerOptionsEnabled;
     }
@@ -110,7 +133,8 @@ describe("SettingsModal General categories + search", () => {
     );
     await waitFor(() => expect(rendered.root.querySelector(LAYOUT)).toBeTruthy());
     await waitFor(() => expect(rendered.root.textContent).toContain(snapshot.settingsFilePath));
-    const $ = <T extends Element = HTMLElement>(sel: string) => rendered.root.querySelector<T>(sel)!;
+    const $ = <T extends Element = HTMLElement>(sel: string) =>
+      rendered.root.querySelector<T>(sel)!;
     return { fake, rendered, onClose, $ };
   }
 
@@ -124,8 +148,14 @@ describe("SettingsModal General categories + search", () => {
   }
 
 
-  it.each([false, true])("room preference is enabled independently of sounds=%s, indexed and described", async (sounds) => {
-    const { rendered, $ } = await renderModal({ roomIdleConfirmationSeconds: undefined, soundsEnabled: sounds, teamIdleBeepEnabled: sounds });
+  it.each([false, true])(
+    "room preference is enabled independently of sounds=%s, indexed and described",
+    async (sounds) => {
+    const { rendered, $ } = await renderModal({
+      roomIdleConfirmationSeconds: undefined,
+      soundsEnabled: sounds,
+      teamIdleBeepEnabled: sounds
+    });
     try {
       $<HTMLButtonElement>(cat("agents")).click();
       const input = $<HTMLInputElement>(tid("settings.general.roomIdleConfirmationSeconds"));
@@ -144,19 +174,28 @@ describe("SettingsModal General categories + search", () => {
     } finally { rendered.cleanup(); }
   });
 
-  it("shows the resolved file path and cancels without saving, then reseeds on reopen", async () => {
+  it(
+    "shows the resolved file path and cancels without saving, then reseeds on reopen",
+    async () => {
     const m = await renderModal({ roomIdleConfirmationSeconds: 60 });
     try {
       const input = m.$<HTMLInputElement>(tid("settings.general.roomIdleConfirmationSeconds"));
       expect(input.value).toBe("60");
-      expect(input.closest(".settings-section")?.textContent).toContain("C:/instance/settings.30.instance.no-git.json");
+      expect(input.closest(".settings-section")?.textContent).toContain(
+        "C:/instance/settings.30.instance.no-git.json"
+      );
       type(input, "");
       m.$<HTMLButtonElement>(tid("settings.cancel")).click();
       expect(m.onClose).toHaveBeenCalledTimes(1);
       expect(m.fake.lastCall("save_settings_draft")).toBeUndefined();
     } finally { m.rendered.cleanup(); }
     const reopened = await renderModal({ roomIdleConfirmationSeconds: 60 });
-    try { expect(reopened.$<HTMLInputElement>(tid("settings.general.roomIdleConfirmationSeconds")).value).toBe("60"); }
+    try {
+      expect(reopened.$<HTMLInputElement>(
+        tid("settings.general.roomIdleConfirmationSeconds")
+      ).value)
+        .toBe("60");
+    }
     finally { reopened.rendered.cleanup(); }
   });
 
@@ -166,21 +205,29 @@ describe("SettingsModal General categories + search", () => {
       m.fake.reject("save_settings_draft", "room preference write failed");
       const input = m.$<HTMLInputElement>(tid("settings.general.roomIdleConfirmationSeconds"));
       type(input, "30"); m.$<HTMLButtonElement>(SAVE).click();
-      await waitFor(() => expect(m.rendered.root.querySelector(".modal-save-error")?.textContent).toContain("room preference write failed"));
+      await waitFor(() =>
+        expect(m.rendered.root.querySelector(".modal-save-error")?.textContent)
+          .toContain("room preference write failed"));
       expect(input.value).toBe("30"); expect(m.onClose).not.toHaveBeenCalled();
     } finally { m.rendered.cleanup(); }
   });
 
-  it("reseeds an untouched room preference from fresh authority after a later Save conflict", async () => {
+  it(
+    "reseeds an untouched room preference from fresh authority after a later Save conflict",
+    async () => {
     const m = await renderModal({ roomIdleConfirmationSeconds: 60 });
     try {
       m.fake.resolve("get_settings", settingsSnapshot({ roomIdleConfirmationSeconds: 240 }));
       m.fake.reject("set_terminal_snapshots_enabled", "snapshot write failed");
       m.$<HTMLInputElement>(tid("settings.general.terminalSnapshotsEnabled")).click();
       m.$<HTMLButtonElement>(SAVE).click();
-      await waitFor(() => expect(m.rendered.root.querySelector(".modal-save-error")?.textContent).toContain("snapshot write failed"));
-      expect((m.fake.lastCall("save_settings_draft")!.args as { draft: AppSettings }).draft.roomIdleConfirmationSeconds).toBe(240);
-      expect(m.$<HTMLInputElement>(tid("settings.general.roomIdleConfirmationSeconds")).value).toBe("240");
+      await waitFor(() =>
+        expect(m.rendered.root.querySelector(".modal-save-error")?.textContent)
+          .toContain("snapshot write failed"));
+      expect((m.fake.lastCall("save_settings_draft")!.args as { draft: AppSettings })
+        .draft.roomIdleConfirmationSeconds).toBe(240);
+      expect(m.$<HTMLInputElement>(tid("settings.general.roomIdleConfirmationSeconds")).value)
+        .toBe("240");
       expect(m.onClose).not.toHaveBeenCalled();
     } finally { m.rendered.cleanup(); }
   });
@@ -188,18 +235,28 @@ describe("SettingsModal General categories + search", () => {
   it.each([1, 3600])("saves room delay %s through the actual handler", async (seconds) => {
     const { fake, rendered, onClose, $ } = await renderModal();
     try {
-      type($<HTMLInputElement>(tid("settings.general.roomIdleConfirmationSeconds")), String(seconds));
+      type(
+        $<HTMLInputElement>(tid("settings.general.roomIdleConfirmationSeconds")),
+        String(seconds)
+      );
       $<HTMLButtonElement>(SAVE).click();
       await waitFor(() => expect(onClose).toHaveBeenCalled());
       const draft = (fake.lastCall("save_settings_draft")!.args as { draft: AppSettings }).draft;
       expect(draft.roomIdleConfirmationSeconds).toBe(seconds);
     } finally { rendered.cleanup(); }
     const reopened = await renderModal({ roomIdleConfirmationSeconds: seconds });
-    try { expect(reopened.$<HTMLInputElement>(tid("settings.general.roomIdleConfirmationSeconds")).value).toBe(String(seconds)); }
+    try {
+      expect(reopened.$<HTMLInputElement>(
+        tid("settings.general.roomIdleConfirmationSeconds")
+      ).value)
+        .toBe(String(seconds));
+    }
     finally { reopened.rendered.cleanup(); }
   });
 
-  it.each(["", "0", "-1", "12.5", "3601", "Infinity", "text"])("blocks invalid room delay %j and accepts correction", async (raw) => {
+  it.each(["", "0", "-1", "12.5", "3601", "Infinity", "text"])(
+    "blocks invalid room delay %j and accepts correction",
+    async (raw) => {
     const { fake, rendered, $ } = await renderModal();
     try {
       const input = $<HTMLInputElement>(tid("settings.general.roomIdleConfirmationSeconds"));
@@ -214,33 +271,236 @@ describe("SettingsModal General categories + search", () => {
       expect($<HTMLButtonElement>(SAVE).disabled).toBe(false);
       $<HTMLButtonElement>(SAVE).click();
       await waitFor(() => expect(fake.lastCall("save_settings_draft")).toBeTruthy());
-      expect((fake.lastCall("save_settings_draft")!.args as { draft: AppSettings }).draft.roomIdleConfirmationSeconds).toBe(30);
+      expect((fake.lastCall("save_settings_draft")!.args as { draft: AppSettings })
+        .draft.roomIdleConfirmationSeconds).toBe(30);
     } finally { rendered.cleanup(); }
   });
 
-  it.each([undefined, false, true])("filters container controls and search with flag %s", async (flag) => {
+  it.each([undefined, false, true])(
+    "filters container controls and search with flag %s",
+    async (flag) => {
     const { rendered, $ } = await renderModal({ containerOptionsEnabled: flag });
     try {
-      expect(!!rendered.root.querySelector(tid("settings.general.containerCredentialsFromHost"))).toBe(flag === true);
+      expect(!!rendered.root.querySelector(tid("settings.general.containerCredentialsFromHost")))
+        .toBe(flag === true);
       expect(rendered.root.textContent?.includes("Container Coding Agents")).toBe(flag === true);
-      expect(rendered.root.querySelector('[data-ac-setting="containerOptionsEnabled"]')).toBeNull();
+      expect($<HTMLInputElement>(field("containerOptionsEnabled")).checked).toBe(flag === true);
       for (const query of ["container", "docker", "credentials"]) {
         type($<HTMLInputElement>(SEARCH), query);
-        const expected = searchGeneralSettings(query).filter(e => flag === true || e.key !== "containerCredentialsFromHost");
-        expect(rendered.root.querySelectorAll(".settings-general-result")).toHaveLength(expected.length);
+        const expected = searchGeneralSettings(query)
+          .filter(e => flag === true || e.key !== "containerCredentialsFromHost");
+        expect(rendered.root.querySelectorAll(".settings-general-result"))
+          .toHaveLength(expected.length);
         const counts = Array.from(rendered.root.querySelectorAll(".settings-general-cat-count"))
           .reduce((sum, el) => sum + Number(el.textContent), 0);
         expect(counts).toBe(expected.length);
-        expect(!!rendered.root.querySelector(tid("settings.general.result.containerCredentialsFromHost"))).toBe(flag === true);
+        expect(!!rendered.root.querySelector(
+          tid("settings.general.result.containerCredentialsFromHost")
+        ))
+          .toBe(flag === true);
       }
       if (flag === true) {
         $<HTMLButtonElement>(tid("settings.general.result.containerCredentialsFromHost")).click();
-        await waitFor(() => expect(document.activeElement).toBe($(tid("settings.general.containerCredentialsFromHost"))));
+        await waitFor(() =>
+          expect(document.activeElement).toBe(
+            $(tid("settings.general.containerCredentialsFromHost"))
+          ));
       } else {
         key($(SEARCH), "Enter");
-        expect(document.activeElement?.getAttribute("data-ac-testid")).not.toBe("settings.general.containerCredentialsFromHost");
+        expect(document.activeElement?.getAttribute("data-ac-testid"))
+          .not.toBe("settings.general.containerCredentialsFromHost");
       }
     } finally { rendered.cleanup(); }
+  });
+
+  type Modal = Awaited<ReturnType<typeof renderModal>>;
+  const boxes = (m: Modal) => flagKeys.map((key) => m.$<HTMLInputElement>(field(key)));
+  const checked = (m: Modal) => boxes(m).map((box) => box.checked);
+  const values = (draft: AppSettings) => flagKeys.map((key) => draft[key]);
+
+  function checkGroups(m: Modal) {
+    const root = m.$(pane("featureFlags"));
+    const groups = Array.from(root.querySelectorAll('.settings-section[role="group"]'));
+    expect(groups).toHaveLength(2);
+    const divider = root.querySelector("hr.settings-feature-flags-divider");
+    expect(groups[0]!.nextElementSibling).toBe(divider);
+    expect(groups[1]!.previousElementSibling).toBe(divider);
+    expect(groups[1]!.classList.contains("settings-feature-flags-dev")).toBe(true);
+    expect(root.querySelectorAll(".settings-hint-warning")).toHaveLength(1);
+    expect(root.querySelector(".settings-hint-warning")).toBe(groups[1]);
+    groups.forEach((group, i) => {
+      const title = group.querySelector(".settings-section-title")!;
+      expect(title.textContent).toBe(i === 0 ? stable : development);
+      expect(document.getElementById(group.getAttribute("aria-labelledby")!)).toBe(title);
+      const labels = Array.from(group.querySelectorAll("label"), (el) => el.dataset.acSetting);
+      expect(labels).toEqual(i === 0 ? flagKeys.slice(0, 7) : flagKeys.slice(7));
+    });
+    // Pin all visible text, including the single warning and no badges or extra notices.
+    const rows = flags.map(([, label, note]) => label + note);
+    expect(root.textContent).toBe(
+      "Feature flags" + stable + rows.slice(0, 7).join("") + development + rows.slice(7).join(""),
+    );
+  }
+
+  it("shows missing defaults, associates notes and focuses results in both groups", async () => {
+    const m = await renderModal({}, true);
+    try {
+      m.$(cat("featureFlags")).click();
+      checkGroups(m);
+      expect(checked(m)).toEqual(defaults);
+      flags.forEach(([key, label, note], i) => {
+        const box = m.$<HTMLInputElement>(field(key));
+        expect(box.type).toBe("checkbox");
+        expect(box.closest("label")?.textContent).toBe(label);
+        expect(box.dataset.acState).toBe(defaults[i] ? "checked" : "unchecked");
+        const id = box.getAttribute("aria-describedby");
+        if (note) {
+          const hint = m.$(field(key + ".hint"));
+          expect(document.getElementById(id!)).toBe(hint);
+          expect(hint.textContent).toBe(note);
+        } else expect(id).toBeNull();
+      });
+      for (const [key, title] of [
+        ["remoteAgentHelpEnabled", stable], ["containerOptionsEnabled", development],
+      ] as const) {
+        type(m.$<HTMLInputElement>(SEARCH), key);
+        const result = m.$(field("result." + key));
+        expect(result.querySelector(".settings-general-result-path")?.textContent)
+          .toBe("Feature flags › " + title);
+        result.click();
+        await waitFor(() => expect(document.activeElement).toBe(m.$(field(key))));
+        expect(m.$(pane("featureFlags")).hidden).toBe(false);
+      }
+    } finally { m.rendered.cleanup(); }
+  });
+
+  function captureSaves(fake: FakeTransport, firstSave?: Promise<void>) {
+    const saved: AppSettings[] = [];
+    fake.onInvoke("save_settings_draft", async ({ draft }) => {
+      const copy: AppSettings = JSON.parse(JSON.stringify(draft));
+      saved.push(copy);
+      if (saved.length === 1) await firstSave;
+      fake.resolve("get_settings", settingsSnapshot(copy));
+    });
+    return saved;
+  }
+
+  it("edits each flag independently and retains all twelve across a log-only save", async () => {
+    const m = await renderModal({ logLevel: "info" }, true);
+    const saved = captureSaves(m.fake);
+    try {
+      m.$(cat("featureFlags")).click();
+      const expected = [...defaults];
+      boxes(m).forEach((box, i) => {
+        expect(box.disabled).toBe(false);
+        box.click();
+        expected[i] = !expected[i];
+        expect(checked(m)).toEqual(expected);
+      });
+      checkGroups(m);
+      expect(m.$(field("containerCredentialsFromHost"))).toBeTruthy();
+      type(m.$<HTMLInputElement>(SEARCH), "docker");
+      expect(m.$(field("result.containerCredentialsFromHost"))).toBeTruthy();
+      m.$(SAVE).click();
+      expect(boxes(m).every((box) => box.disabled)).toBe(true);
+      await waitFor(() => expect(m.onClose).toHaveBeenCalledOnce());
+      expect(saved).toHaveLength(1);
+      expect(values(saved[0]!)).toEqual(opposite);
+    } finally { m.rendered.cleanup(); }
+
+    resetUiStoresForTests();
+    const next = await renderModal(saved[0]);
+    try {
+      expect(checked(next)).toEqual(opposite);
+      checkGroups(next);
+      const logSave = captureSaves(next.fake);
+      next.$(cat("system")).click();
+      type(next.$<HTMLSelectElement>(field("logLevel")), "debug", "change");
+      next.$(SAVE).click();
+      await waitFor(() => expect(next.onClose).toHaveBeenCalledOnce());
+      expect(logSave[0]!.logLevel).toBe("debug");
+      expect(values(logSave[0]!)).toEqual(values(saved[0]!));
+    } finally { next.rendered.cleanup(); }
+  });
+
+  it("discards pending flags on cancel and hides credentials when containers are off", async () => {
+    const m = await renderModal({ containerOptionsEnabled: true });
+    try {
+      m.$(cat("featureFlags")).click();
+      m.$(field("containerOptionsEnabled")).click();
+      expect(m.$(field("containerCredentialsFromHost"))).toBeNull();
+      type(m.$<HTMLInputElement>(SEARCH), "docker");
+      expect(m.$(field("result.containerCredentialsFromHost"))).toBeNull();
+      m.$(tid("settings.cancel")).click();
+      expect(m.onClose).toHaveBeenCalledOnce();
+      expect(m.fake.callsFor("save_settings_draft")).toHaveLength(0);
+    } finally { m.rendered.cleanup(); }
+    resetUiStoresForTests();
+    const next = await renderModal({ containerOptionsEnabled: true });
+    try {
+      expect(next.$<HTMLInputElement>(field("containerOptionsEnabled")).checked).toBe(true);
+    } finally { next.rendered.cleanup(); }
+  });
+
+  it.each(["get_settings", "save_settings_draft"])("retries flags after %s fails", async (cmd) => {
+    const m = await renderModal({ specBoardEnabled: false });
+    try {
+      m.$(cat("featureFlags")).click();
+      m.$(field("specBoardEnabled")).click();
+      m.fake.reject(cmd, "settings failed");
+      m.$(SAVE).click();
+      await waitFor(() =>
+        expect(m.$(".modal-save-error")?.textContent).toContain("settings failed"),
+      );
+      expect(m.onClose).not.toHaveBeenCalled();
+      expect(m.$<HTMLInputElement>(field("specBoardEnabled")).checked).toBe(true);
+      expect(boxes(m).every((box) => !box.disabled)).toBe(true);
+      m.fake.resolve("get_settings", settingsSnapshot({ specBoardEnabled: false }));
+      const retry = captureSaves(m.fake);
+      m.$(SAVE).click();
+      await waitFor(() => expect(m.onClose).toHaveBeenCalledOnce());
+      expect(retry[0]!.specBoardEnabled).toBe(true);
+    } finally { m.rendered.cleanup(); }
+  });
+
+  it("blocks flag edits during the API endpoint save, then saves the next edit", async () => {
+    const m = await renderModal({
+      apiServerEnabled: false, apiServerPort: 8766, specBoardEnabled: false,
+    });
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const saved = captureSaves(m.fake, pending);
+    try {
+      m.$(cat("network")).click();
+      type(m.$<HTMLInputElement>(field("apiServerPort")), "8767");
+      m.$(field("apiServerEnabled")).click();
+      await waitFor(() => expect(saved).toHaveLength(1));
+      expect(saved[0]!.apiServerPort).toBe(8767);
+      m.$(cat("featureFlags")).click();
+      expect(m.$<HTMLButtonElement>(SAVE).disabled).toBe(false);
+      expect(boxes(m).every((box) => box.disabled)).toBe(true);
+      const spec = m.$<HTMLInputElement>(field("specBoardEnabled"));
+      spec.click();
+      expect(spec.checked).toBe(false);
+      m.fake.resolve("start_api_server", true);
+      m.fake.resolve("api_server_status", true);
+      release();
+      await waitFor(() => expect(boxes(m).every((box) => !box.disabled)).toBe(true));
+      expect(m.fake.callsFor("start_api_server")).toHaveLength(1);
+      expect(m.$<HTMLInputElement>(field("apiServerEnabled")).checked).toBe(true);
+      m.$(field("specBoardEnabled")).click();
+      m.$(SAVE).click();
+      await waitFor(() => expect(m.onClose).toHaveBeenCalledOnce());
+      expect(saved.map((draft) => draft.specBoardEnabled)).toEqual([false, true]);
+    } finally {
+      release();
+      m.rendered.cleanup();
+    }
+    resetUiStoresForTests();
+    const next = await renderModal(saved[1]);
+    try {
+      expect(next.$<HTMLInputElement>(field("specBoardEnabled")).checked).toBe(true);
+    } finally { next.rendered.cleanup(); }
   });
 
   it("opens on Appearance with the other panes hidden", async () => {
@@ -253,7 +513,9 @@ describe("SettingsModal General categories + search", () => {
         Array.from(rendered.root.querySelectorAll(".settings-general-cat")).map((b) =>
           b.querySelector(".settings-general-cat-label")!.textContent,
         ),
-      ).toEqual(["Appearance", "Terminal", "Agents", "Network & remote access", "System"]);
+      ).toEqual([
+        "Appearance", "Terminal", "Agents", "Network & remote access", "System", "Feature flags",
+      ]);
     } finally {
       rendered.cleanup();
     }
@@ -276,7 +538,11 @@ describe("SettingsModal General categories + search", () => {
   });
 
   it("indexes every rendered General control exactly once", async () => {
-    const { rendered, $ } = await renderModal({ containerOptionsEnabled: true, apiServerEnabled: true, webServerEnabled: true });
+    const { rendered, $ } = await renderModal({
+      containerOptionsEnabled: true,
+      apiServerEnabled: true,
+      webServerEnabled: true
+    });
     try {
       await waitFor(() => expect($(tid("settings.general.apiServerEnabled"))).toBeTruthy());
       const indexKeys = GENERAL_SETTINGS_INDEX.map((e) => e.key);
@@ -314,8 +580,10 @@ describe("SettingsModal General categories + search", () => {
       expect($(tid("settings.general.selectedRowRailColor.note")).textContent).toBe(
         "Default: the bar follows the theme, white in dark mode and #1A1A2E (near-black) in light mode. Any colour you enter here is used in both themes.",
       );
-      expect(rendered.root.querySelector(tid("settings.general.selectedRowRailWidth.note"))).toBeNull();
-      expect(searchGeneralSettings("bar color").map((e) => e.key)).toContain("selectedRowRailColor");
+      expect(rendered.root.querySelector(tid("settings.general.selectedRowRailWidth.note")))
+        .toBeNull();
+      expect(searchGeneralSettings("bar color").map((e) => e.key))
+        .toContain("selectedRowRailColor");
       type($<HTMLInputElement>(SEARCH), "bar color");
       $<HTMLButtonElement>(tid("settings.general.result.selectedRowRailColor")).click();
       await waitFor(() =>
@@ -329,9 +597,11 @@ describe("SettingsModal General categories + search", () => {
   it("indexes the scope checkboxes as one Scopes entry", async () => {
     const { rendered, $ } = await renderModal({ apiServerEnabled: true });
     try {
-      const scopeEntries = GENERAL_SETTINGS_INDEX.filter((e) => e.key.startsWith("apiClientMint") && /scope/i.test(e.key));
+      const scopeEntries = GENERAL_SETTINGS_INDEX.filter(
+        (e) => e.key.startsWith("apiClientMint") && /scope/i.test(e.key));
       expect(scopeEntries.map((e) => e.key)).toEqual(["apiClientMintScopes"]);
-      expect(searchGeneralSettings("session-transport").map((e) => e.key)).toEqual(["apiClientMintScopes"]);
+      expect(searchGeneralSettings("session-transport").map((e) => e.key))
+        .toEqual(["apiClientMintScopes"]);
       const wrappers = rendered.root.querySelectorAll('[data-ac-setting="apiClientMintScopes"]');
       expect(wrappers).toHaveLength(1);
       expect(wrappers[0].querySelectorAll('input[type="checkbox"]')).toHaveLength(3);
@@ -361,7 +631,8 @@ describe("SettingsModal General categories + search", () => {
         expect($(cat(c.id)).querySelector(".settings-general-cat-invalid-dot")).toBeNull();
       }
       expect($<HTMLButtonElement>(SAVE).disabled).toBe(true);
-      expect(rendered.root.querySelector(".modal-save-error")?.textContent).toContain("Typing hold");
+      expect(rendered.root.querySelector(".modal-save-error")?.textContent)
+        .toContain("Typing hold");
 
       type(input, "60");
       await waitFor(() => expect($(cat("terminal")).hasAttribute("data-ac-state")).toBe(false));
@@ -392,7 +663,7 @@ describe("SettingsModal General categories + search", () => {
       const counts = GENERAL_CATEGORIES.map(
         (c) => $(cat(c.id)).querySelector(".settings-general-cat-count")!.textContent,
       );
-      expect(counts).toEqual(["4", "0", "0", "0", "0"]);
+      expect(counts).toEqual(["4", "0", "0", "0", "0", "0"]);
       expect($(cat("terminal")).classList.contains("is-empty")).toBe(true);
       expect($(cat("appearance")).hasAttribute("aria-current")).toBe(false);
       expect($(".settings-general-result-path").textContent).toBe("Appearance › Hotkeys");
@@ -469,7 +740,10 @@ describe("SettingsModal General categories + search", () => {
   });
 
   it("saves edits made in different categories", async () => {
-    const { fake, rendered, $ } = await renderModal({ defaultShell: "/bin/bash", logLevel: "info" });
+    const { fake, rendered, $ } = await renderModal({
+      defaultShell: "/bin/bash",
+      logLevel: "info"
+    });
     try {
       const shell = $<HTMLInputElement>(tid("settings.general.defaultShell"));
       await waitFor(() => expect(shell.value).toBe("/bin/bash"));
@@ -490,7 +764,9 @@ describe("SettingsModal General categories + search", () => {
   it("wires each screenshot checkbox to its own field", async () => {
     const start = { screenshotHyprlandBind: true, screenshotCopyPath: false };
     for (const which of ["screenshotHyprlandBind", "screenshotCopyPath"] as const) {
-      const other = which === "screenshotHyprlandBind" ? "screenshotCopyPath" : "screenshotHyprlandBind";
+      const other = which === "screenshotHyprlandBind"
+        ? "screenshotCopyPath"
+        : "screenshotHyprlandBind";
       const { fake, rendered, $ } = await renderModal(start);
       try {
         $<HTMLButtonElement>(cat("appearance")).click();
@@ -552,7 +828,9 @@ describe("SettingsModal General categories + search", () => {
 
   // Round 4: at <=760px the categories wrap as chips. The bytes come from disk
   // because a CSS ?raw import evaluates to "" under Vitest (see agent-badge-css.test.ts).
-  it("stacks the categories as wrapping chips at 760px and keeps the red dot on the chip", async () => {
+  it(
+    "stacks the categories as wrapping chips at 760px and keeps the red dot on the chip",
+    async () => {
     const read = (f: string) => readFileSync(new URL(`../styles/${f}`, moduleUrl), "utf8");
     const css = (read("sidebar.css") + read("settings-modal.css")).replace(
       /\/\*[\s\S]*?\*\//g,

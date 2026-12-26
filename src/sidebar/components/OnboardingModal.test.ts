@@ -82,31 +82,52 @@ describe("OnboardingModal", () => {
     vi.mocked(CodingAgentsAPI.welcomeStatus).mockResolvedValue([]);
   });
 
-  it.each([false, true])("eligible Welcome installation actions require opt-in: %s", async (enabled) => {
-    setCurrentSettings(settings(enabled ? { codingAgentInstallEnabled: true } : {}));
-    vi.mocked(CodingAgentsAPI.welcomeStatus).mockResolvedValue([
-      { key: "codex", installed: false, testedLevel: "high", installCommand: "npm install -g @openai/codex" },
-    ]);
-    const root = document.createElement("div");
-    document.body.append(root);
-    const dispose = render(() => OnboardingModal({ onClose: vi.fn() }), root);
-    await settle();
+  it.each([false, true])(
+    "eligible Welcome installation actions require opt-in: %s",
+    async (enabled) => {
+      setCurrentSettings(settings(enabled ? { codingAgentInstallEnabled: true } : {}));
+      vi.mocked(CodingAgentsAPI.welcomeStatus).mockResolvedValue([
+        {
+          key: "codex",
+          installed: false,
+          testedLevel: "high",
+          installCommand: "npm install -g @openai/codex"
+        },
+      ]);
+      const root = document.createElement("div");
+      document.body.append(root);
+      const dispose = render(() => OnboardingModal({ onClose: vi.fn() }), root);
+      await settle();
 
-    const card = document.querySelector<HTMLButtonElement>('[data-ac-testid="onboarding.agentPreset.codex"]')!;
-    expect(card).not.toBeNull();
-    expect(document.querySelector('[data-ac-testid="onboarding.agentPreset.codex.status"]')?.textContent).toBe("Not installed");
-    expect(document.querySelector('[data-ac-testid="onboarding.agentPreset.codex.tested"]')?.textContent).toBe("AC Support: Stable");
-    card.click();
-    await settle();
-    expect(document.querySelector<HTMLButtonElement>('[data-ac-testid="onboarding.confirm"]')?.disabled).toBe(false);
-    const install = document.querySelector<HTMLButtonElement>('[data-ac-testid="onboarding.agentPreset.codex.install"]');
-    expect(install !== null).toBe(enabled);
-    expect(document.querySelector(".onboarding-card-install") !== null).toBe(enabled);
-    install?.click();
-    await settle();
-    expect(CodingAgentsAPI.install).toHaveBeenCalledTimes(enabled ? 1 : 0);
-    dispose();
-  });
+      const card = document.querySelector<HTMLButtonElement>(
+        '[data-ac-testid="onboarding.agentPreset.codex"]'
+      )!;
+      expect(card).not.toBeNull();
+      expect(
+        document.querySelector('[data-ac-testid="onboarding.agentPreset.codex.status"]')
+          ?.textContent
+      ).toBe("Not installed");
+      expect(
+        document.querySelector('[data-ac-testid="onboarding.agentPreset.codex.tested"]')
+          ?.textContent
+      ).toBe("AC Support: Stable");
+      card.click();
+      await settle();
+      expect(
+        document.querySelector<HTMLButtonElement>('[data-ac-testid="onboarding.confirm"]')
+          ?.disabled
+      ).toBe(false);
+      const install = document.querySelector<HTMLButtonElement>(
+        '[data-ac-testid="onboarding.agentPreset.codex.install"]'
+      );
+      expect(install !== null).toBe(enabled);
+      expect(document.querySelector(".onboarding-card-install") !== null).toBe(enabled);
+      install?.click();
+      await settle();
+      expect(CodingAgentsAPI.install).toHaveBeenCalledTimes(enabled ? 1 : 0);
+      dispose();
+    }
+  );
   afterEach(() => {
     document.body.innerHTML = "";
     vi.clearAllMocks();
@@ -178,7 +199,9 @@ describe("OnboardingModal", () => {
     const dispose = render(() => OnboardingModal({ onClose }), root);
     await settle();
 
-    const cancel = document.querySelector<HTMLButtonElement>('[data-ac-testid="onboarding.cancel"]');
+    const cancel = document.querySelector<HTMLButtonElement>(
+      '[data-ac-testid="onboarding.cancel"]'
+    );
     expect(cancel?.textContent).toBe("Cancel");
     cancel?.click();
     await settle();

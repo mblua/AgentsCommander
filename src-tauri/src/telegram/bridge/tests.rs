@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::settings::TelegramNetworkPollErrorLogging;
 
 #[test]
 fn poll_backoff_uses_plan_bounds_and_session_salt() {
@@ -202,7 +203,7 @@ fn agy_filter_keep_line_drops_logo_rows() {
     // Horizontal logo, frame 03:14:29.703 (all rows).
     let horizontal = [
         "▄▀▀▄        Antigravity CLI 1.1.19",
-        "     ▀▀▀▀▀▀       mariano.blua@gmail.com",
+        "     ▀▀▀▀▀▀       tester@example.com",
         "    ▀▀▀▀▀▀▀▀      Gemini 3.7 Flash (High)",
         "   ▄▀▀    ▀▀▄     \
         D:/0_repos/AgentsCommander_iac/.ac/wg-21-ac-dev-team-v3/__agent_ac-cli-tester-v3",
@@ -218,7 +219,7 @@ fn agy_filter_keep_line_drops_logo_rows() {
     // glyph, 2-space indent — dropped by patterns, not by glyph rules).
     let vertical = [
         "  Antigravity CLI 1.1.19",
-        "  mariano.blua@gmail.com (Google AI Pro)",
+        "  tester@example.com (Google AI Pro)",
         "  Gemini 3.7 Flash (High)",
     ];
     for line in vertical {
@@ -236,7 +237,7 @@ fn agy_filter_keep_line_pins_frame_031527_rows() {
     // The 4 exact rows of the vertical-logo response frame (L19-33),
     // with explicit outcomes.
     // DROPPED: account row by `Google AI Pro` pattern
-    assert!(!filter.keep_line("  mariano.blua@gmail.com (Google AI Pro)"));
+    assert!(!filter.keep_line("  tester@example.com (Google AI Pro)"));
     // DROPPED: model row by ` (High)` pattern
     assert!(!filter.keep_line("  Gemini 3.7 Flash (High)"));
     assert!(filter.keep_line(

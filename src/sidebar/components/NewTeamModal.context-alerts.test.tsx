@@ -127,7 +127,9 @@ describe("NewTeamModal context alerts", () => {
         input(repositoryInput, repoUrl);
         expect(button("Create").disabled).toBe(true);
         if (method === "Enter") {
-          repositoryInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+          repositoryInput.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+          );
         } else {
           click(button("Add Repo"));
         }
@@ -146,7 +148,9 @@ describe("NewTeamModal context alerts", () => {
             name: "dev-team",
             agents: ["_agent_dev-webpage-ui"],
             coordinator: "_agent_dev-webpage-ui",
-            repos: method === "No repos" ? [] : [{ url: repoUrl, agents: ["_agent_dev-webpage-ui"] }],
+            repos: method === "No repos"
+              ? []
+              : [{ url: repoUrl, agents: ["_agent_dev-webpage-ui"] }],
             contextAlertPercentages: [],
             agentSources: [{ agentRef: "_agent_dev-webpage-ui", sourceProjectPath: projectPath }],
           },
@@ -165,59 +169,64 @@ describe("NewTeamModal context alerts", () => {
     { pending: "   ", added: false },
     { pending: "https://github.com/acme/pending.git", added: true },
     { pending: "   ", added: true },
-  ])("blocks raw pending repository $pending with added=$added even when the control is bypassed", async ({ pending, added }) => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
-    const onClose = vi.fn();
-    rendered = renderWithFakeTransport(
-      () => <NewTeamModal projectPath={projectPath} onClose={onClose} />,
-      fake,
-    );
-    await advanceToStepThree();
-    const repositoryInput = field('input[placeholder="https://github.com/org/repo.git"]');
-    if (added) {
-      input(repositoryInput, repoUrl);
-      click(button("Add Repo"));
-    }
-    input(repositoryInput, pending);
-    const createButton = button("Create");
-    expect(createButton.disabled).toBe(true);
-    click(createButton);
-    createButton.disabled = false;
-    click(createButton);
-    createButton.disabled = true;
-    expect(createButton.disabled).toBe(true);
-    expect(repositoryInput.value).toBe(pending);
-    expect(document.body.querySelectorAll(".wizard-repo-card")).toHaveLength(added ? 1 : 0);
-    expect(document.body.querySelector('[role="alert"]')).toBeNull();
-    expect(document.body.querySelector(".entity-wizard-modal")?.getAttribute("aria-busy"))
-      .toBe("false");
-    expect(fake.callsFor("create_team")).toHaveLength(0);
-    expect(fake.callsFor("discover_project")).toHaveLength(0);
-    expect(onClose).not.toHaveBeenCalled();
-
-    if (pending === "   ") {
-      click(button("Add Repo"));
-      repositoryInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  ])(
+    "blocks raw pending repository $pending with added=$added even when the control is bypassed",
+    async ({ pending, added }) => {
+      const fake = new FakeTransport();
+      setupTransport(fake);
+      const onClose = vi.fn();
+      rendered = renderWithFakeTransport(
+        () => <NewTeamModal projectPath={projectPath} onClose={onClose} />,
+        fake,
+      );
+      await advanceToStepThree();
+      const repositoryInput = field('input[placeholder="https://github.com/org/repo.git"]');
+      if (added) {
+        input(repositoryInput, repoUrl);
+        click(button("Add Repo"));
+      }
+      input(repositoryInput, pending);
+      const createButton = button("Create");
+      expect(createButton.disabled).toBe(true);
+      click(createButton);
+      createButton.disabled = false;
+      click(createButton);
+      createButton.disabled = true;
+      expect(createButton.disabled).toBe(true);
       expect(repositoryInput.value).toBe(pending);
       expect(document.body.querySelectorAll(".wizard-repo-card")).toHaveLength(added ? 1 : 0);
-      expect(createButton.disabled).toBe(true);
+      expect(document.body.querySelector('[role="alert"]')).toBeNull();
+      expect(document.body.querySelector(".entity-wizard-modal")?.getAttribute("aria-busy"))
+        .toBe("false");
+      expect(fake.callsFor("create_team")).toHaveLength(0);
+      expect(fake.callsFor("discover_project")).toHaveLength(0);
+      expect(onClose).not.toHaveBeenCalled();
+
+      if (pending === "   ") {
+        click(button("Add Repo"));
+        repositoryInput.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+        );
+        expect(repositoryInput.value).toBe(pending);
+        expect(document.body.querySelectorAll(".wizard-repo-card")).toHaveLength(added ? 1 : 0);
+        expect(createButton.disabled).toBe(true);
+      }
+      click(button("Back"));
+      click(button("Next"));
+      expect(field('input[placeholder="https://github.com/org/repo.git"]').value).toBe(pending);
+      expect(document.body.querySelectorAll(".wizard-repo-card")).toHaveLength(added ? 1 : 0);
+      expect(button("Create").disabled).toBe(true);
+      input(field('input[placeholder="https://github.com/org/repo.git"]'), "");
+      expect(button("Create").disabled).toBe(false);
+      click(button("Create"));
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+      expect(fake.callsFor("create_team")).toHaveLength(1);
+      expect(fake.lastCall("create_team")?.args.repos).toEqual(
+        added ? [{ url: repoUrl, agents: ["_agent_dev-webpage-ui"] }] : [],
+      );
+      expect(fake.callsFor("discover_project")).toHaveLength(1);
     }
-    click(button("Back"));
-    click(button("Next"));
-    expect(field('input[placeholder="https://github.com/org/repo.git"]').value).toBe(pending);
-    expect(document.body.querySelectorAll(".wizard-repo-card")).toHaveLength(added ? 1 : 0);
-    expect(button("Create").disabled).toBe(true);
-    input(field('input[placeholder="https://github.com/org/repo.git"]'), "");
-    expect(button("Create").disabled).toBe(false);
-    click(button("Create"));
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
-    expect(fake.callsFor("create_team")).toHaveLength(1);
-    expect(fake.lastCall("create_team")?.args.repos).toEqual(
-      added ? [{ url: repoUrl, agents: ["_agent_dev-webpage-ui"] }] : [],
-    );
-    expect(fake.callsFor("discover_project")).toHaveLength(1);
-  });
+  );
 
   it("submits one, two, and three rows canonically without reordering visible drafts", async () => {
     const thresholdCases = [
@@ -298,57 +307,64 @@ describe("NewTeamModal context alerts", () => {
     expect(fake.callsFor("create_team")).toHaveLength(0);
   });
 
-  it("keeps creation, repository, member, and raw state after rejection without conflating errors", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
-    fake.reject("create_team", "create rejected");
-    const onClose = vi.fn();
-    rendered = renderWithFakeTransport(
-      () => <NewTeamModal projectPath={projectPath} onClose={onClose} />,
-      fake,
-    );
-    await advanceToStepThree();
-    const thresholdInput = addThreshold("80");
-    const repositoryInput = field('input[placeholder="https://github.com/org/repo.git"]');
-    input(repositoryInput, repoUrl);
-    click(button("Add Repo"));
-    input(repositoryInput, repoUrl);
-    click(button("Add Repo"));
-    expect(document.body.querySelector('[role="alert"][aria-label="Repository error"]'))
-      .toBeTruthy();
+  it(
+    "keeps creation, repository, member, and raw state after rejection without conflating errors",
+    async () => {
+      const fake = new FakeTransport();
+      setupTransport(fake);
+      fake.reject("create_team", "create rejected");
+      const onClose = vi.fn();
+      rendered = renderWithFakeTransport(
+        () => <NewTeamModal projectPath={projectPath} onClose={onClose} />,
+        fake,
+      );
+      await advanceToStepThree();
+      const thresholdInput = addThreshold("80");
+      const repositoryInput = field('input[placeholder="https://github.com/org/repo.git"]');
+      input(repositoryInput, repoUrl);
+      click(button("Add Repo"));
+      input(repositoryInput, repoUrl);
+      click(button("Add Repo"));
+      expect(document.body.querySelector('[role="alert"][aria-label="Repository error"]'))
+        .toBeTruthy();
 
-    expect(repositoryInput.value).toBe(repoUrl);
-    expect(document.body.querySelectorAll(".wizard-repo-card")).toHaveLength(1);
-    expect(button("Create").disabled).toBe(true);
-    input(repositoryInput, "");
-    expect(document.body.querySelector('[role="alert"][aria-label="Repository error"]')).toBeNull();
-    expect(button("Create").disabled).toBe(false);
-    click(button("Create"));
-    await waitFor(() => expect(
-      document.body.querySelector('[role="alert"][aria-label="Team creation error"]')?.textContent,
-    ).toContain("create rejected"));
-    expect(document.body.textContent).toContain("repo");
-    expect(thresholdInput.value).toBe("80");
-    expect(fake.lastCall("create_team")?.args.agents).toEqual(["_agent_dev-webpage-ui"]);
-    expect(fake.callsFor("discover_project")).toHaveLength(0);
-    expect(onClose).not.toHaveBeenCalled();
+      expect(repositoryInput.value).toBe(repoUrl);
+      expect(document.body.querySelectorAll(".wizard-repo-card")).toHaveLength(1);
+      expect(button("Create").disabled).toBe(true);
+      input(repositoryInput, "");
+      expect(
+        document.body.querySelector('[role="alert"][aria-label="Repository error"]')
+      ).toBeNull();
+      expect(button("Create").disabled).toBe(false);
+      click(button("Create"));
+      await waitFor(() => expect(
+        document.body.querySelector('[role="alert"][aria-label="Team creation error"]')
+          ?.textContent,
+      ).toContain("create rejected"));
+      expect(document.body.textContent).toContain("repo");
+      expect(thresholdInput.value).toBe("80");
+      expect(fake.lastCall("create_team")?.args.agents).toEqual(["_agent_dev-webpage-ui"]);
+      expect(fake.callsFor("discover_project")).toHaveLength(0);
+      expect(onClose).not.toHaveBeenCalled();
 
-    expect(repositoryInput.value).toBe("");
-    expect(button("Create").disabled).toBe(false);
-    expect(fake.callsFor("create_team")).toHaveLength(1);
-    expect(fake.lastCall("create_team")?.args.repos).toEqual([
-      { url: repoUrl, agents: ["_agent_dev-webpage-ui"] },
-    ]);
-    input(repositoryInput, repoUrl);
-    click(button("Add Repo"));
-    expect(document.body.querySelectorAll(".wizard-repo-card")).toHaveLength(1);
-    expect(button("Create").disabled).toBe(true);
-    input(thresholdInput, "81");
-    expect(document.body.querySelector('[role="alert"][aria-label="Team creation error"]')?.textContent)
-      .toContain("create rejected");
-    expect(document.body.querySelector('[role="alert"][aria-label="Repository error"]'))
-      .toBeTruthy();
-  });
+      expect(repositoryInput.value).toBe("");
+      expect(button("Create").disabled).toBe(false);
+      expect(fake.callsFor("create_team")).toHaveLength(1);
+      expect(fake.lastCall("create_team")?.args.repos).toEqual([
+        { url: repoUrl, agents: ["_agent_dev-webpage-ui"] },
+      ]);
+      input(repositoryInput, repoUrl);
+      click(button("Add Repo"));
+      expect(document.body.querySelectorAll(".wizard-repo-card")).toHaveLength(1);
+      expect(button("Create").disabled).toBe(true);
+      input(thresholdInput, "81");
+      expect(
+        document.body.querySelector('[role="alert"][aria-label="Team creation error"]')?.textContent
+      ).toContain("create rejected");
+      expect(document.body.querySelector('[role="alert"][aria-label="Repository error"]'))
+        .toBeTruthy();
+    }
+  );
 
   it("locks all step-three interactions around one immutable deferred request", async () => {
     const fake = new FakeTransport();

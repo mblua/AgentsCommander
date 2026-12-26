@@ -15,15 +15,15 @@ const AskAgentPanel: Component = () => {
   const handleSend = async () => {
     if (!selectedSessionId() || !specBoardStore.path || !instruction()) return;
     
-    const prompt = `Please edit the spec board Mermaid file at:\n\n"${specBoardStore.path}"\n\nUser request:\n${instruction()}\n\nKeep exactly one Mermaid diagram in the file. Save the file when done. The board watches the file and will update automatically.\r`;
+    const prompt = `Please edit the Markdown file open in the Spec Board at:\n\n"${specBoardStore.path}"\n\nUser request:\n${instruction()}\n\nSave the file when done. The board watches the file and will update automatically.\r`;
     
     try {
       await PtyAPI.write(selectedSessionId(), new TextEncoder().encode(prompt));
       setInstruction("");
-      setSpecBoardStore("showAskAgent", false);
+      setSpecBoardStore({ showAskAgent: false, actionError: null });
     } catch (err) {
       console.error(err);
-      setSpecBoardStore("renderError", "Failed to send to agent: " + String(err));
+      setSpecBoardStore("actionError", "Failed to send to agent: " + String(err));
     }
   };
 

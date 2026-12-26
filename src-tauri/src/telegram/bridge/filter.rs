@@ -292,7 +292,7 @@ fn is_low_alnum_line(trimmed: &str) -> bool {
 
 /// Chrome patterns for the Antigravity (agy) TUI, contains-based on the raw
 /// line. `Google AI Pro` covers the vertical-logo account row
-/// (`mariano.blua@gmail.com (Google AI Pro)`) — stable plan name, low collision.
+/// (`tester@example.com (Google AI Pro)`) — stable plan name, low collision.
 const AGY_CHROME_PATTERNS: &[&str] = &[
     "? for shortcuts",
     "esc to cancel",

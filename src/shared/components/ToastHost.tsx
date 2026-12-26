@@ -4,11 +4,13 @@ import { toastStore, type ToastKind } from "../stores/toasts";
 
 const ROLE_BY_KIND: Record<ToastKind, "alert" | "status"> = {
   error: "alert",
+  warning: "alert",
   success: "status",
   info: "status",
 };
 const ARIA_LIVE_BY_KIND: Record<ToastKind, "assertive" | "polite"> = {
   error: "assertive",
+  warning: "assertive",
   success: "polite",
   info: "polite",
 };

@@ -38,6 +38,7 @@ const SpecBoardToolbar: Component = () => {
       }
     } catch (e) {
       console.error(e);
+      setSpecBoardStore("actionError", String(e));
     }
   };
 
@@ -53,6 +54,7 @@ const SpecBoardToolbar: Component = () => {
       }
     } catch (e) {
       console.error(e);
+      setSpecBoardStore("actionError", String(e));
     }
   };
 
@@ -60,17 +62,11 @@ const SpecBoardToolbar: Component = () => {
     if (!specBoardStore.docId) return;
     try {
       const doc = await SpecBoardAPI.pickSave(specBoardStore.docId, specBoardStore.content, specBoardStore.repoRoot);
-      if (doc) setSpecBoardStore(doc);
+      if (doc) setSpecBoardStore({ ...doc, actionError: null });
     } catch (e) {
       console.error(e);
+      setSpecBoardStore("actionError", String(e));
     }
-  };
-
-  const handleZoomOut = () => setSpecBoardStore("previewZoom", z => Math.max(0.1, z - 0.1));
-  const handleZoomIn = () => setSpecBoardStore("previewZoom", z => z + 0.1);
-  const handleZoomReset = () => {
-    setSpecBoardStore("previewZoom", 1);
-    setSpecBoardStore("previewOffset", { x: 0, y: 0 });
   };
 
   const toggleAskAgent = () => {
@@ -86,12 +82,6 @@ const SpecBoardToolbar: Component = () => {
       <button onClick={handleSave} disabled={!specBoardStore.dirty && !!specBoardStore.path}>Save</button>
       <button onClick={handleSaveAs}>Save As</button>
       <button onClick={toggleAskAgent} disabled={!canAskAgent()}>Ask Agent</button>
-
-      <div style={{ flex: 1 }} />
-
-      <button onClick={handleZoomOut}>-</button>
-      <button onClick={handleZoomReset}>Reset Zoom</button>
-      <button onClick={handleZoomIn}>+</button>
     </div>
   );
 };

@@ -14,7 +14,7 @@ const SOURCES = Object.fromEntries(
 const ALLOWED: Record<PresentationModule, string[]> = {
   "session-status": [
     "shared/session-activity.test.ts",
-    "sidebar/components/ProjectPanel.tsx",
+    "sidebar/components/project-panel/rows/Identity.tsx",
     "sidebar/components/RootAgentBanner.tsx",
     "sidebar/components/SessionItem.tsx",
     "sidebar/components/TemporaryRoomsPanel.tsx",
@@ -22,7 +22,7 @@ const ALLOWED: Record<PresentationModule, string[]> = {
     "sidebar/components/session-status.test.ts",
   ],
   "replica-dot": [
-    "sidebar/components/ProjectPanel.tsx",
+    "sidebar/components/project-panel/rows/Replica.tsx",
   ],
 };
 

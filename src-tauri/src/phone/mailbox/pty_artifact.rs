@@ -134,7 +134,7 @@ impl MailboxPoller {
             settings.read().await.project_paths.clone()
         };
         let mut project_paths =
-            crate::config::settings::read_pty_input_project_paths_strict_offloaded()
+            crate::config::settings::instance::read_pty_input_project_paths_strict_offloaded()
                 .await
                 .ok()?
                 .unwrap_or(in_memory_paths);

@@ -15,6 +15,7 @@ pub(crate) mod non_stop;
 pub(crate) mod phone;
 pub(crate) mod project_settings;
 pub mod pty;
+pub(crate) mod question_board;
 pub(crate) mod quit_gate;
 pub(crate) mod repos;
 pub(crate) mod resource_monitor;

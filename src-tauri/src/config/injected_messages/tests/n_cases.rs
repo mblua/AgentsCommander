@@ -84,7 +84,7 @@ fn entry_without_template_or_with_wrong_type_degrades_only_that_entry() {
     let report: ProvisionReport =
         ensure_injected_messages(dir.path(), &warnings).expect("provision");
     assert_eq!(report.writer_disabled, None);
-    // The unreadable entry stays byte-identical and the four missing ids are
+    // The unreadable entry stays byte-identical and the six missing ids are
     // appended after it.
     let after = read(&main_path(dir.path()));
     assert!(after.starts_with(&table_valued));
@@ -278,7 +278,7 @@ fn scalar_entry_does_not_disable_the_file() {
     );
 
     let report = ensure_injected_messages(dir.path(), &warnings).expect("provision");
-    // The damaged entry is preserved verbatim and the four ids this binary
+    // The damaged entry is preserved verbatim and the six ids this binary
     // knows and the file lacks are appended after it.
     let after = read(&main_path(dir.path()));
     assert!(after.starts_with(source));
@@ -627,7 +627,7 @@ fn absent_version_keys_are_treated_as_current_and_never_written_back() {
         report.outcomes.get(CONTEXT_ALERT_MESSAGE_ID),
         Some(&EntryOutcome::AlreadyCurrent)
     );
-    // Absent version keys are never written back; the four missing ids are
+    // Absent version keys are never written back; the six missing ids are
     // appended after the operator's own bytes, which stay a prefix.
     let after = read(&main_path(dir.path()));
     assert!(after.starts_with(&source));
@@ -648,8 +648,8 @@ fn absent_version_keys_are_treated_as_current_and_never_written_back() {
 }
 
 #[test]
-fn known_messages_has_five_entries_with_unique_ids() {
-    assert_eq!(KNOWN_MESSAGES.len(), 5);
+fn known_messages_has_seven_entries_with_unique_ids() {
+    assert_eq!(KNOWN_MESSAGES.len(), 7);
     let ids: Vec<&str> = KNOWN_MESSAGES.iter().map(|spec| spec.id).collect();
     let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
     assert_eq!(unique.len(), ids.len(), "duplicate ids: {ids:?}");
@@ -661,6 +661,8 @@ fn known_messages_has_five_entries_with_unique_ids() {
             CI_FINISHED_MESSAGE_ID,
             BRANCH_STALE_MESSAGE_ID,
             NOTICE_BLIND_GAP_MESSAGE_ID,
+            crate::config::injected_messages::registry::QUESTION_ANSWERED_MESSAGE_ID,
+            crate::config::injected_messages::registry::QUESTION_CLOSED_BY_USER_MESSAGE_ID,
         ]
     );
     // Every documented token is a token the spec declares, which is what
@@ -716,12 +718,12 @@ fn canonical_seed_bytes_and_reference_bytes_regenerated() {
     // and checked against the specification: a comparison against
     // `canonical_*_bytes` alone cannot fail, so a header or ordering edit
     // would drift from the spec with nothing going red.
-    assert_eq!(EXPECTED_SEED.len(), 3712, "the pinned seed is 3712 bytes");
+    assert_eq!(EXPECTED_SEED.len(), 4509, "the pinned seed is 4509 bytes");
     assert_eq!(canonical_seed_bytes(&KNOWN_MESSAGES), EXPECTED_SEED);
     assert_eq!(
         EXPECTED_REFERENCE.len(),
-        3444,
-        "the pinned companion is 3444 bytes"
+        4315,
+        "the pinned companion is 4315 bytes"
     );
     assert_eq!(
         canonical_reference_bytes(&KNOWN_MESSAGES),
@@ -730,14 +732,14 @@ fn canonical_seed_bytes_and_reference_bytes_regenerated() {
 }
 
 #[test]
-fn coverage_version_is_two() {
-    assert_eq!(COVERAGE_VERSION, 2);
-    assert_eq!(KNOWN_MESSAGES.len(), 5);
+fn coverage_version_is_three() {
+    assert_eq!(COVERAGE_VERSION, 3);
+    assert_eq!(KNOWN_MESSAGES.len(), 7);
 }
 
 #[test]
-fn newer_coverage_version_literal_raised_to_three() {
-    assert_eq!(NEWER_COVERAGE_VERSION, 3);
+fn newer_coverage_version_literal_raised_to_four() {
+    assert_eq!(NEWER_COVERAGE_VERSION, 4);
     // A const block, so the invariant is checked when it can still be false:
     // a runtime assertion over two constants can never fail and would quietly
     // stop meaning anything.
@@ -814,4 +816,22 @@ fn unusable_path_preserves_state_and_keeps_rendering() {
         render(CONTEXT_ALERT_MESSAGE_ID, &alert_values(), &warnings),
         render_with_template(DEFAULT_CONTEXT_ALERT_TEMPLATE, &alert_values(), &warnings)
     );
+}
+
+#[test]
+fn question_notices_render_the_question_number() {
+    let warnings = crate::config::injected_messages::MessageWarnings::new();
+    let values = [(
+        crate::config::injected_messages::registry::TOKEN_QUESTION,
+        "41",
+    )];
+    for id in [
+        crate::config::injected_messages::registry::QUESTION_ANSWERED_MESSAGE_ID,
+        crate::config::injected_messages::registry::QUESTION_CLOSED_BY_USER_MESSAGE_ID,
+    ] {
+        let line = render(id, &values, &warnings);
+        assert!(line.contains("#41"), "{id}: {line}");
+        assert!(line.contains("--id 41"), "{id}: {line}");
+        assert!(!line.contains("%QUESTION%"), "{id}: {line}");
+    }
 }

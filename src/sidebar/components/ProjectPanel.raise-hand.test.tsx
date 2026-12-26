@@ -118,13 +118,17 @@ describe("ProjectPanel raise-hand communication slot", () => {
     try {
       await waitFor(() => {
         expect(
-          rendered.root.querySelector(`[data-ac-testid="${rowSlotTestId("wg-2-dev-team", "dev-webpage-ui")}"]`)
+          rendered.root.querySelector(
+            `[data-ac-testid="${rowSlotTestId("wg-2-dev-team", "dev-webpage-ui")}"]`
+          )
         ).not.toBeNull();
       });
 
       expect(rendered.root.querySelectorAll(".coord-communication-slot")).toHaveLength(1);
       expect(
-        rendered.root.querySelector(`[data-ac-testid="${rowSlotTestId("wg-1-dev-team", "architect")}"]`)
+        rendered.root.querySelector(
+          `[data-ac-testid="${rowSlotTestId("wg-1-dev-team", "architect")}"]`
+        )
       ).toBeNull();
 
       const slot = rendered.root.querySelector(
@@ -199,25 +203,28 @@ describe("ProjectPanel raise-hand communication slot", () => {
     }
   });
 
-  it("renders for a dormant (exited) coordinator session with restored raise-hand communication", async () => {
-    const exited = await mountProject(
-      [workgroup("wg-4-dev-team", "dev-webpage-ui", "Exited task")],
-      [
-        coordSession("wg-4-dev-team", "dev-webpage-ui", {
-          status: { exited: 0 },
-        }),
-      ]
-    );
-    try {
-      await waitFor(() => {
-        const slot = exited.root.querySelector(
-          `[data-ac-testid="${rowSlotTestId("wg-4-dev-team", "dev-webpage-ui")}"]`
-        );
-        expect(slot).not.toBeNull();
-        expect(slot?.getAttribute("data-kind")).toBe("raiseHand");
-      });
-    } finally {
-      exited.cleanup();
+  it(
+    "renders for a dormant (exited) coordinator session with restored raise-hand communication",
+    async () => {
+      const exited = await mountProject(
+        [workgroup("wg-4-dev-team", "dev-webpage-ui", "Exited task")],
+        [
+          coordSession("wg-4-dev-team", "dev-webpage-ui", {
+            status: { exited: 0 },
+          }),
+        ]
+      );
+      try {
+        await waitFor(() => {
+          const slot = exited.root.querySelector(
+            `[data-ac-testid="${rowSlotTestId("wg-4-dev-team", "dev-webpage-ui")}"]`
+          );
+          expect(slot).not.toBeNull();
+          expect(slot?.getAttribute("data-kind")).toBe("raiseHand");
+        });
+      } finally {
+        exited.cleanup();
+      }
     }
-  });
+  );
 });
