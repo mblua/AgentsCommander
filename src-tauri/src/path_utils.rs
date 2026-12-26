@@ -37,5 +37,14 @@ pub(crate) fn path_to_string_without_windows_verbatim_prefix(path: &Path) -> Str
     normalize_windows_verbatim_path(raw.as_ref())
 }
 
+/// Lowercased file stem of an executable path or name (`C:\x\Claude.EXE` -> `claude`).
+pub(crate) fn executable_basename(s: &str) -> String {
+    std::path::Path::new(s)
+        .file_stem()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or(s)
+        .to_lowercase()
+}
+
 #[cfg(test)]
 mod tests;

@@ -2,6 +2,7 @@
 //! the command port for the browser client.
 
 pub mod auth;
+pub(crate) mod automation_page;
 pub mod broadcast;
 pub(crate) mod command_port;
 pub(crate) mod commands;
@@ -16,7 +17,9 @@ use std::sync::Arc;
 
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{Query, State, WebSocketUpgrade};
-use axum::response::IntoResponse;
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::{from_fn_with_state, Next};
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use futures_util::{SinkExt, StreamExt};
@@ -30,7 +33,7 @@ use crate::session::manager::SessionManager;
 use crate::web_server::ServerTask;
 
 use self::auth::WebAccessToken;
-use self::broadcast::WsBroadcaster;
+use self::broadcast::{WsBroadcaster, WsClient};
 use self::command_port::WebCommandDispatcher;
 
 /// Shared state for the axum server.
@@ -138,6 +141,11 @@ pub(super) fn build_router(
     generation_token: CancellationToken,
     dist_path: Option<std::path::PathBuf>,
 ) -> Router {
+    let access = Arc::new(HttpAccess {
+        token: web_token.clone(),
+        cookie_name: format!("sid_{}", uuid::Uuid::new_v4().simple()),
+        cookie_value: WebAccessToken::new(uuid::Uuid::new_v4().to_string()),
+    });
     let state = AppState {
         web_token,
         session_mgr,
@@ -174,7 +182,93 @@ pub(super) fn build_router(
         }
     }
 
-    app
+    Router::new()
+        .fallback_service(app)
+        .layer(from_fn_with_state(access, authorize))
+}
+
+struct HttpAccess {
+    token: Arc<WebAccessToken>,
+    cookie_name: String,
+    cookie_value: WebAccessToken,
+}
+
+const PRIVATE: HeaderValue = HeaderValue::from_static("private, no-store");
+
+fn rejected() -> Response {
+    (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, PRIVATE)]).into_response()
+}
+
+impl HttpAccess {
+    fn valid_cookie(&self, headers: &HeaderMap) -> bool {
+        let mut found = false;
+        for field in headers.get_all(header::COOKIE) {
+            let Ok(cookies) = field.to_str() else {
+                return false;
+            };
+            for pair in cookies.split(';') {
+                let Some((name, value)) = pair.trim().split_once('=') else {
+                    return false;
+                };
+                if name.trim() == self.cookie_name {
+                    if found || !self.cookie_value.matches(value.trim()) {
+                        return false;
+                    }
+                    found = true;
+                }
+            }
+        }
+        found
+    }
+
+    // None denies access. Only an explicit static GET may issue a cookie.
+    fn issue_cookie(&self, request: &axum::extract::Request) -> Option<bool> {
+        let uri = request.uri();
+        let dynamic = matches!(uri.path(), "/ws" | "/api/sessions");
+        let key = if dynamic { "token" } else { "remoteToken" };
+        let Query(params) = Query::<Vec<(String, String)>>::try_from_uri(uri).ok()?;
+        let mut credentials = params.iter().filter(|(name, _)| name == key);
+        if let Some((_, value)) = credentials.next() {
+            if credentials.next().is_some() || value.is_empty() || !self.token.matches(value) {
+                return None;
+            }
+            return Some(!dynamic && request.method() == Method::GET);
+        }
+        (!dynamic
+            && matches!(*request.method(), Method::GET | Method::HEAD)
+            && self.valid_cookie(request.headers()))
+        .then_some(false)
+    }
+}
+
+async fn authorize(
+    State(access): State<Arc<HttpAccess>>,
+    request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    let Some(issue) = access.issue_cookie(&request) else {
+        return rejected();
+    };
+    let mut response = next.run(request).await;
+    let status = response.status();
+    let headers = response.headers_mut();
+    headers.insert(header::CACHE_CONTROL, PRIVATE);
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    if issue && (status.is_success() || status == StatusCode::NOT_MODIFIED) {
+        let cookie = format!(
+            "{}={}; Path=/; HttpOnly; SameSite=Strict",
+            access.cookie_name,
+            access.cookie_value.value()
+        );
+        headers.insert(
+            header::SET_COOKIE,
+            HeaderValue::from_str(&cookie).expect("UUID cookie"),
+        );
+    }
+    response
 }
 
 pub(super) fn spawn_server_on_listener<F>(
@@ -215,12 +309,11 @@ async fn ws_handler(
     Query(params): Query<HashMap<String, String>>,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    // In dev mode, skip token validation for easier testing
-    if !cfg!(debug_assertions) {
-        let token = params.get("token").cloned().unwrap_or_default();
-        if !state.web_token.matches(&token) {
-            return (axum::http::StatusCode::UNAUTHORIZED, "Invalid token").into_response();
-        }
+    let authenticated = state
+        .web_token
+        .matches(params.get("token").map_or("", String::as_str));
+    if !authenticated {
+        return rejected();
     }
 
     let connection_guard = match acquire_websocket_upgrade_guard(&state.admission) {
@@ -234,7 +327,9 @@ async fn ws_handler(
         generation_token: state.generation_token,
     };
 
-    ws.on_upgrade(move |socket| handle_ws_connection(socket, context, connection_guard))
+    ws.on_upgrade(move |socket| {
+        handle_ws_connection(socket, context, connection_guard, authenticated)
+    })
 }
 
 /// Public session view for the HTTP API, omits sensitive fields like `token`.
@@ -257,12 +352,11 @@ async fn api_sessions_handler(
     Query(params): Query<HashMap<String, String>>,
     State(state): State<AppState>,
 ) -> impl IntoResponse {
-    // Token validation (same as WS: skip in dev)
-    if !cfg!(debug_assertions) {
-        let token = params.get("token").cloned().unwrap_or_default();
-        if !state.web_token.matches(&token) {
-            return (axum::http::StatusCode::UNAUTHORIZED, "Invalid token").into_response();
-        }
+    if !state
+        .web_token
+        .matches(params.get("token").map_or("", String::as_str))
+    {
+        return rejected();
     }
 
     let mgr = state.session_mgr.read().await;
@@ -322,12 +416,13 @@ async fn handle_ws_connection(
     socket: WebSocket,
     context: WebSocketConnectionContext,
     connection_guard: WebSocketAdmissionGuard,
+    authenticated: bool,
 ) {
     let (mut ws_sender, mut ws_receiver) = socket.split();
     let connection_token = context.generation_token.child_token();
 
     // Subscribe to broadcasts
-    let mut broadcast_rx = context.broadcaster.subscribe();
+    let (client, mut broadcast_rx) = context.broadcaster.subscribe_client(authenticated);
 
     // Forward broadcasts to this client
     let send_token = connection_token.clone();
@@ -369,7 +464,7 @@ async fn handle_ws_connection(
             let Some(Ok(msg)) = next else {
                 break;
             };
-            if !handle_ws_frame(&recv_context, msg).await {
+            if !handle_ws_frame(&recv_context, &client, msg).await {
                 break;
             }
         }
@@ -378,11 +473,17 @@ async fn handle_ws_connection(
     reap_websocket_halves(send_task, recv_task, connection_token, connection_guard).await;
 }
 
-async fn handle_ws_frame(context: &WebSocketConnectionContext, msg: Message) -> bool {
+async fn handle_ws_frame(
+    context: &WebSocketConnectionContext,
+    client: &WsClient,
+    msg: Message,
+) -> bool {
     match msg {
         Message::Text(text) => {
-            run_admitted_websocket_frame(&context.admission, || handle_text_message(context, &text))
-                .await
+            run_admitted_websocket_frame(&context.admission, || {
+                handle_text_message(context, client, &text)
+            })
+            .await
         }
         Message::Binary(data) => {
             run_admitted_websocket_frame(&context.admission, || context.dispatcher.binary(&data))
@@ -430,7 +531,7 @@ where
 }
 
 /// Handle a JSON text command from a WS client.
-async fn handle_text_message(state: &WebSocketConnectionContext, text: &str) {
+async fn handle_text_message(state: &WebSocketConnectionContext, client: &WsClient, text: &str) {
     let parsed: serde_json::Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(_) => return,
@@ -446,24 +547,15 @@ async fn handle_text_message(state: &WebSocketConnectionContext, text: &str) {
     };
     let args = parsed.get("args").cloned().unwrap_or(serde_json::json!({}));
 
-    let response = state.dispatcher.dispatch(id, cmd, &args).await;
+    let response = state.dispatcher.dispatch(client, id, cmd, &args).await;
 
-    // Send response back to this specific client via broadcast
-    // (We use the broadcaster's text broadcast, which goes to all clients.
-    //  For command responses, we include the id so the client matches it.)
-    let response_text = response.to_string();
-    state.broadcaster.broadcast_event(
+    // Replies go only to the requesting connection (#5921). A reply that does not fit
+    // drops the connection (WsClient::send_event); the client rejects its pending calls
+    // when the socket closes.
+    let _ = client.send_event(
         "__cmd_response",
-        &serde_json::json!({
-            "id": id,
-            "data": response,
-        }),
+        &serde_json::json!({"id":id,"data":response}),
     );
-
-    // Actually, command responses should go to the requesting client only.
-    // Since we don't have a per-client sender here, we broadcast with the id.
-    // The client filters by id. This is acceptable for low client counts.
-    let _ = response_text; // suppress warning
 }
 
 #[cfg(has_embedded_dist)]

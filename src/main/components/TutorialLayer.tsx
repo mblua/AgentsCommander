@@ -19,6 +19,8 @@ const probe: Probe = {
   state: (id) => find(id)?.dataset.acState ?? null,
   value: (id) => find(id)?.dataset.acValue ?? null,
   matches: (selector) => document.querySelector(selector) !== null,
+  visible: (selector) =>
+    [...document.querySelectorAll(selector)].some((e) => e.getClientRects().length > 0),
   get projects() { return projectStore.projects; },
   get outcome() { return projectStore.newProjectOutcome; },
 };

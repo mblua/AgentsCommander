@@ -5,7 +5,7 @@ import { FakeTransport } from "../../shared/testing/fake-transport";
 import { resolveReplicaPickerCommands } from "../../shared/testing/replica-picker-fixture";
 import * as ui from "../../shared/testing/ui-harness";
 import { settingsStore } from "../../shared/stores/settings";
-import { toastStore } from "../../shared/stores/toasts";
+import { toastStore, type ToastKind } from "../../shared/stores/toasts";
 import type { AcAgentReplica, AgentConfig, Session } from "../../shared/types";
 import { projectStore } from "../stores/project";
 import { sessionsStore } from "../stores/sessions";
@@ -80,8 +80,18 @@ const q = <T extends HTMLElement = HTMLElement>(id: string) =>
 const picker = () => q("agentPicker.modal");
 const dialog = () => q("unleashConfirm.modal");
 const toasts = () => toastStore.items.map((toast) => toast.message);
+const KIND = new Map<string, ToastKind>([
+  [E1, "warning"], [E2, "error"], [E3, "warning"], [E4, "warning"],
+  [E5, "error"], [E6, "error"], [E7, "warning"], [E8, "warning"],
+  [E9, "error"], [E10, "error"], [E11, "error"], [E12, "warning"],
+  [E13, "error"],
+]);
 const expectToasts = (...expected: string[]) =>
-  waitFor(() => expect(toasts()).toEqual(expected));
+  waitFor(() =>
+    expect(toastStore.items.map((t) => [t.kind, t.message])).toEqual(
+      expected.map((m) => [KIND.get(m), m])
+    )
+  );
 
 const target = (overrides: Partial<Session> = {}) =>
   ui.session({

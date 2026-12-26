@@ -556,6 +556,23 @@ pub(crate) struct ProjectPathsWriteTransaction {
     pub(crate) revalidated_after_failure: bool,
 }
 
+#[track_caller]
+pub(crate) fn empty_project_transaction(
+    path: &Path,
+    operation: &'static str,
+) -> Result<ProjectPathsWriteTransaction, SettingsSaveError> {
+    Ok(ProjectPathsWriteTransaction {
+        _lock: SettingsFileLock::acquire_contextual(
+            path,
+            std::time::Duration::from_secs(2),
+            operation,
+        )?,
+        path: path.to_path_buf(),
+        fresh: AppSettings::default(),
+        revalidated_after_failure: false,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProjectPathsRepairStage {
     Read,

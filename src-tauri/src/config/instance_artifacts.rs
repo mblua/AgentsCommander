@@ -76,14 +76,16 @@ pub(crate) use names::{
     LOCAL_MARKDOWN_OVERRIDE_GLOB, LOGS_DIR_NAME, LOOP_STATE_TARGET_NAME,
     LOOP_STATE_TMP_TARGET_GLOB, MESSAGE_BUS_DB_FILENAME, MESSAGE_BUS_DB_GLOB,
     NAMING_MIGRATION_LOCK_NAME, NAMING_MIGRATION_STATE_NAME, NAMING_MIGRATION_STATE_TMP_GLOB,
-    ORPHAN_ARCHIVE_FILENAME, ORPHAN_ARCHIVE_ROTATION_GLOB, PROJECT_PATHS_BACKUP_FILE_NAME,
+    ORPHAN_ARCHIVE_FILENAME, ORPHAN_ARCHIVE_ROTATION_GLOB, PROJECT_COLORS_FILE,
+    PROJECT_COLORS_LOCK, PROJECT_COLORS_TRANSACTION, PROJECT_PATHS_BACKUP_FILE_NAME,
     PROJECT_PATHS_BACKUP_TMP_GLOB, PROJECT_PATHS_FILE_NAME, PROJECT_PATHS_RECOVERED_GLOB,
     PROJECT_PATHS_TMP_GLOB, PROJECT_REFRESH_REQUESTS_DIR_NAME, PROJECT_SETTINGS_TARGET_NAME,
-    PTY_INPUT_LOCKS_DIR_NAME, REMOTE_ACTIVITY_SNAPSHOT_FILE_NAME,
-    ROOT_AGENT_CONTEXT_TEMPLATE_FILENAME, SEEDED_CONTEXT_TEMPLATE_STATE_FILENAME,
-    SESSION_REQUESTS_DIR_NAME, SETTINGS_BACKUP_PREFIX, SETTINGS_BACKUP_ROTATION_GLOB,
-    SETTINGS_BACKUP_SUFFIX, SETTINGS_FILE_NAME, SETTINGS_LOCAL_OVERRIDE_FILE_NAME,
-    SETTINGS_LOCK_FILE_NAME, SETTINGS_MIGRATION_BACKUP_384_V1_NAME, SETTINGS_MIGRATION_BACKUP_GLOB,
+    PTY_INPUT_LOCKS_DIR_NAME, REMOTE_ACTIVITY_SNAPSHOT_FILE_NAME, ROOM_STOPS_FILE_NAME,
+    ROOM_STOPS_LOCK_NAME, ROOT_AGENT_CONTEXT_TEMPLATE_FILENAME,
+    SEEDED_CONTEXT_TEMPLATE_STATE_FILENAME, SESSION_REQUESTS_DIR_NAME, SETTINGS_BACKUP_PREFIX,
+    SETTINGS_BACKUP_ROTATION_GLOB, SETTINGS_BACKUP_SUFFIX, SETTINGS_FILE_NAME,
+    SETTINGS_LOCAL_OVERRIDE_FILE_NAME, SETTINGS_LOCK_FILE_NAME,
+    SETTINGS_MIGRATION_BACKUP_384_V1_NAME, SETTINGS_MIGRATION_BACKUP_GLOB,
     SETTINGS_OWNER_ENDPOINT_FILE_NAME, SETTINGS_OWNER_LOCK_FILE_NAME, SETTINGS_RETIRED_LOCK_NAME,
     SETTINGS_TMP_GLOB, SET_ASIDE_GLOB, SOURCE_CATALOG_BASE_LEDGER_NAME,
     SOURCE_CATALOG_LEDGER_ARTIFACT, SOURCE_CATALOG_LOCK_ARTIFACT,
@@ -252,6 +254,24 @@ pub(crate) const INSTANCE_ARTIFACTS: &[InstanceArtifact] = &[
         disposition: Disposition::Ignore,
         comment: "# AgentsCommander: naming-migration journal writer lock; created once and never \
         deleted",
+    },
+    InstanceArtifact {
+        name: PROJECT_COLORS_LOCK,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: instance project color palette and locks",
+    },
+    InstanceArtifact {
+        name: PROJECT_COLORS_TRANSACTION,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: instance project color palette and locks",
+    },
+    InstanceArtifact {
+        name: ROOM_STOPS_LOCK_NAME,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: room stops write lock (#6158)",
     },
     InstanceArtifact {
         name: TEMP_ROOM_GROUPS_LOCK_NAME,
@@ -647,6 +667,12 @@ pub(crate) const INSTANCE_ARTIFACTS: &[InstanceArtifact] = &[
         the same runtime artifact under a numeric suffix",
     },
     InstanceArtifact {
+        name: PROJECT_COLORS_FILE,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: instance project color palette and locks",
+    },
+    InstanceArtifact {
         name: PROJECT_PATHS_FILE_NAME,
         kind: ArtifactKind::File,
         disposition: Disposition::Ignore,
@@ -694,6 +720,12 @@ pub(crate) const INSTANCE_ARTIFACTS: &[InstanceArtifact] = &[
         disposition: Disposition::Ignore,
         comment: "# AgentsCommander: published remote CI activity snapshot (schema 1); replaced \
         atomically by the sweeper",
+    },
+    InstanceArtifact {
+        name: ROOM_STOPS_FILE_NAME,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: rooms that are working or stopped (#6158)",
     },
     InstanceArtifact {
         name: SESSION_REQUESTS_DIR_NAME,

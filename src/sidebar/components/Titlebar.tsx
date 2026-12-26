@@ -1,3 +1,4 @@
+import { noteMainWindow } from "../../shared/main-window-diagnostics";
 import { Component, Show, For, createSignal, createMemo, onMount, onCleanup } from "solid-js";
 import iconUrl from "../../assets/icon-16.png";
 import {
@@ -11,6 +12,7 @@ import { sidebarCompact } from "../../shared/sidebar-compact";
 import { extractWorkgroupName, computeTrailingText } from "../../shared/path-extractors";
 import { terminalStore } from "../../terminal/stores/terminal";
 import type { MainSidebarSide } from "../../shared/types";
+import ThemeButton from "./ThemeButton";
 import WebServerMenu from "./WebServerMenu";
 import ZoomStepper from "./ZoomStepper";
 import {
@@ -139,6 +141,22 @@ const ScreenshotHotkeyStatusChip: Component = () => {
 };
 
 const Titlebar: Component = () => {
+  const [themeError, setThemeError] = createSignal<{ message: string }>();
+  let themeErrorTimer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+
+  const showThemeError = (message: string) => {
+    if (disposed) return;
+    clearTimeout(themeErrorTimer);
+    setThemeError({ message });
+    themeErrorTimer = setTimeout(() => setThemeError(undefined), 3000);
+  };
+
+  onCleanup(() => {
+    disposed = true;
+    clearTimeout(themeErrorTimer);
+  });
+
   const [layoutOpen, setLayoutOpen] = createSignal(false);
   const [webServerOpen, setWebServerOpen] = createSignal(false);
   const [instanceLabel, setInstanceLabel] = createSignal("");
@@ -161,22 +179,28 @@ const Titlebar: Component = () => {
   const handleMinimize = async () => {
     if (!isTauri) return;
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
-    getCurrentWindow().minimize();
+    const win = getCurrentWindow();
+    noteMainWindow(win.label, { caller: "Titlebar", action: "minimize" });
+    win.minimize();
   };
   const handleMaximize = async () => {
     if (!isTauri) return;
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
     const win = getCurrentWindow();
     if (await win.isMaximized()) {
+      noteMainWindow(win.label, { caller: "Titlebar", action: "unmaximize" });
       win.unmaximize();
     } else {
+      noteMainWindow(win.label, { caller: "Titlebar", action: "maximize" });
       win.maximize();
     }
   };
   const handleClose = async () => {
     if (!isTauri) return;
     const { getCurrentWindow } = await import("@tauri-apps/api/window");
-    getCurrentWindow().close();
+    const win = getCurrentWindow();
+    noteMainWindow(win.label, { caller: "Titlebar", action: "close" });
+    win.close();
   };
 
   const applyWidthPreset = async (width: number) => {
@@ -228,7 +252,7 @@ const Titlebar: Component = () => {
     }
   });
 
-  return (
+  const titlebar = (
     <div class="titlebar" data-tauri-drag-region>
       <div class="titlebar-brand" data-tauri-drag-region>
         <img src={iconUrl} class="titlebar-icon" alt="" draggable={false} />
@@ -254,6 +278,7 @@ const Titlebar: Component = () => {
       <div class="titlebar-controls">
         <Show when={isTauri}>
           <>
+            <ThemeButton class="titlebar-btn" onError={showThemeError} />
             <ScreenshotHotkeyStatusChip />
             <WebServerMenu
               open={webServerOpen()}
@@ -326,6 +351,15 @@ const Titlebar: Component = () => {
         </Show>
       </div>
     </div>
+  );
+
+  return (
+    <>
+      {titlebar}
+      <Show when={themeError()} keyed>
+        {(error) => <div class="toast-error">{error.message}</div>}
+      </Show>
+    </>
   );
 };
 

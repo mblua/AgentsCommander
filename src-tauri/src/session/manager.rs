@@ -8,7 +8,6 @@ use crate::session::selection::payload::{
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use tokio::sync::RwLock;
 use uuid::Uuid;
 
 mod binding;
@@ -19,58 +18,28 @@ mod create;
 mod lookup;
 mod metadata;
 mod prompt;
+mod state;
 mod turn;
 
-use binding::retire_coding_agent_binding;
-pub(crate) use carrier::{
+use self::binding::retire_coding_agent_binding;
+pub(crate) use self::carrier::{
     acquire_carrier_mutation_permit, process_carrier_publication_gate, CarrierDisposition,
     CarrierMutationPermit, CarrierPhysicalIdentity, CarrierSnapshot, RaiseCarrierOutcome,
     RetiredCarrierRouteObservation,
 };
-use commit::{
+use self::commit::{
     append_finalized_live_activity, resolve_selection_commit_target, validate_lifecycle_mutations,
 };
-pub(crate) use lookup::{
+pub(crate) use self::lookup::{
     TerminalSnapshotFactsError, TerminalSnapshotRequesterFact, TerminalSnapshotSessionFact,
 };
-use prompt::apply_commit_prompt_domains;
-
-/// Verified host directory and exact launch profiles; IO stays with admission.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct PromptKey {
-    pub canonical_cwd: String,
-    pub agent_id: String,
-    pub requested_profile: Option<String>,
-    pub effective_profile: String,
-}
-
-impl PromptKey {
-    fn matches(&self, row: &Session) -> bool {
-        row.agent_id.as_ref() == Some(&self.agent_id)
-            && row.requested_profile == self.requested_profile
-            && row.effective_profile.as_ref() == Some(&self.effective_profile)
-            && row.backend_kind == SessionBackendKind::LocalProcess
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct RetainedPrompt {
-    pub last_prompt: Option<String>,
-    pub blocked: bool,
-}
-
-struct PendingPrompt {
-    key: PromptKey,
-    continuation: bool,
-    fresh: bool,
-    allow_retained_lookup: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct PendingCreateBinding {
-    session_id: Uuid,
-    nonce: Uuid,
-}
+use self::prompt::apply_commit_prompt_domains;
+pub(crate) use self::state::{
+    CodingAgentBinding, CommitDecision, CommitResult, LifecycleMutations, ManagerAggregateSnapshot,
+    PendingCreateBinding, PromptKey, RetainedPrompt, TurnObserver,
+};
+use self::state::{FinalizeMutation, SessionManagerState};
+pub use self::state::{SessionManager, UniqueLiveTokenError};
 
 impl PendingCreateBinding {
     pub(super) const fn new(session_id: Uuid, nonce: Uuid) -> Self {
@@ -80,84 +49,6 @@ impl PendingCreateBinding {
     pub const fn session_id(self) -> Uuid {
         self.session_id
     }
-}
-
-#[derive(Clone)]
-pub struct SessionManager {
-    activity: Arc<crate::config::activity_log::ActivityCoalescer>,
-    response_close: crate::pty::response_close::ResponseCloseState,
-    state: Arc<RwLock<SessionManagerState>>,
-    pub(crate) prompt_initialization: Arc<tokio::sync::OnceCell<()>>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum UniqueLiveTokenError {
-    NotFound,
-    Ambiguous,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct CodingAgentBinding {
-    pub id: String,
-    pub seed: Option<serde_json::Value>,
-    pub origin: Option<serde_json::Value>,
-}
-
-struct SessionManagerState {
-    retained_prompts: HashMap<PromptKey, RetainedPrompt>,
-    prompt_keys: HashMap<Uuid, PromptKey>,
-    pending_prompts: HashMap<Uuid, PendingPrompt>,
-    prompt_seed_blocked: HashSet<Uuid>,
-    prompts_writable: bool,
-    prompts_reusable: bool,
-    coding_agent_bindings: HashMap<Uuid, String>,
-    binding_seeds: HashMap<String, serde_json::Value>,
-    binding_origins: HashMap<String, serde_json::Value>,
-    failed_binding_recipes: HashMap<String, serde_json::Value>,
-    carrier_versions: HashMap<Uuid, u64>,
-    raise_nonces: HashMap<Uuid, Uuid>,
-    sessions: HashMap<Uuid, Session>,
-    order: Vec<Uuid>,
-    pending_create: HashMap<Uuid, Uuid>,
-    next_number: u32,
-    epoch: Uuid,
-    revision: u64,
-    selection: SessionSelection,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ManagerAggregateSnapshot {
-    pub coding_agent_bindings: HashMap<Uuid, String>,
-    pub binding_seeds: HashMap<String, serde_json::Value>,
-    pub binding_origins: HashMap<String, serde_json::Value>,
-    pub failed_binding_recipes: HashMap<String, serde_json::Value>,
-    pub sessions: Vec<Session>,
-    pub order: Vec<Uuid>,
-    pub pending_ids: HashSet<Uuid>,
-    pub selection: SessionSelection,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum CommitDecision {
-    Keep,
-    Clear,
-    Live(LiveRuntimeWitness),
-    Dormant(DormantRuntimeWitness),
-}
-
-#[derive(Debug, Clone, Copy)]
-enum FinalizeMutation {
-    Live(PendingCreateBinding, LiveRuntimeWitness),
-    Dormant(PendingCreateBinding, DormantRuntimeWitness, i32),
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct LifecycleMutations {
-    removals: Vec<Uuid>,
-    mark_exited: Vec<(Uuid, i32)>,
-    detached_intent: Vec<(Uuid, bool)>,
-    finalizations: Vec<FinalizeMutation>,
-    prompt_transfers: Vec<(Uuid, PendingCreateBinding)>,
 }
 
 impl LifecycleMutations {
@@ -195,21 +86,6 @@ impl LifecycleMutations {
         self.finalizations
             .push(FinalizeMutation::Dormant(binding, witness, exit_code));
     }
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct CommitResult {
-    pub removed_rows: Vec<SessionInfo>,
-    pub missing_ids: Vec<Uuid>,
-    pub changed_rows: Vec<SessionInfo>,
-    pub finalized_rows: Vec<SessionInfo>,
-    pub cleared_raise_hand_ids: Vec<Uuid>,
-    pub selection: Option<SessionSelection>,
-    /// #1149 - activity records built under the write guard and appended by
-    /// `SelectionCoordinator::commit` once the guard is gone. Carried out rather
-    /// than appended in place because the guard is a local of
-    /// `commit_selection_transition` and no append may hold it.
-    pub activity: Vec<crate::config::activity_log::ActivityRecord>,
 }
 
 fn log_selection_commit(
@@ -256,6 +132,12 @@ impl Default for SessionManager {
 impl SessionManager {
     pub(crate) fn activity_owner(&self) -> Arc<crate::config::activity_log::ActivityCoalescer> {
         Arc::clone(&self.activity)
+    }
+
+    /// Binds the one observer of armed turns, for this manager and all its clones.
+    /// Returns false when one was already bound.
+    pub(crate) fn bind_turn_observer(&self, observer: Arc<dyn TurnObserver>) -> bool {
+        self.turn_observer.set(observer).is_ok()
     }
 
     pub(crate) async fn mark_idle_with_carrier_permit(
@@ -391,7 +273,7 @@ impl SessionManager {
     {
         use crate::pty::idle_detector::PtyInputBoundaryFailure as Failure;
 
-        let (route_guard, was_idle, activity) = {
+        let (route_guard, was_idle, activity, agent_id, cwd) = {
             let settings_guard = Arc::clone(settings)
                 .try_current_read_owned()
                 .map_err(|_| Failure::RouteUnavailable)?;
@@ -467,10 +349,12 @@ impl SessionManager {
                 crate::config::activity_log::BusyReason::PtyInputBoundary,
                 &self.activity,
             );
+            let agent_id = session.agent_id.clone();
+            let cwd = session.working_directory.clone();
             let (mut route_guard, was_idle) = prepared;
             route_guard.retain_authority_guard(authority_route_guard);
             route_guard.retain_settings_guard(settings_guard);
-            (route_guard, was_idle, activity)
+            (route_guard, was_idle, activity, agent_id, cwd)
         }; // write guard released here
         crate::config::activity_log::append(activity, &self.activity);
         // The `mark_busy` this reaches through the idle callback then sees no
@@ -482,6 +366,7 @@ impl SessionManager {
         // so it sets no mark of its own; this cancels one a preceding control write
         // left, so a focus report before a `send --pty-input` cannot suppress its edge.
         idle_detector.clear_control_write(id);
+        self.notify_turn_armed(id, agent_id.as_deref(), &cwd);
         Ok(route_guard)
     }
 

@@ -1,4 +1,8 @@
-import { sessionActivity, type ActivitySession, type SessionActivity } from "../../shared/session-activity";
+import {
+  sessionActivity,
+  type ActivitySession,
+  type SessionActivity
+} from "../../shared/session-activity";
 
 export type SessionDotClass =
   | "active"

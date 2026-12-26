@@ -1,0 +1,92 @@
+/* The group rail that hides itself. Hidden, only a strip on the edge takes room; out, the rail
+   goes over the list. Every rule needs `.rail-auto` or the strip: without them, the rail is the
+   one in sidebar.css. */
+.rail-strip {
+  flex: 0 0 6px;
+  min-width: 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--sidebar-border);
+  background: var(--sidebar-surface);
+  cursor: default;
+}
+
+.sidebar-body[data-rail-side="left"] .rail-strip {
+  border-left: 0;
+  border-right: 1px solid var(--sidebar-border);
+}
+
+.rail-strip::before {
+  content: "";
+  width: 2px;
+  height: 34px;
+  border-radius: 2px;
+  background: var(--sidebar-fg-dim);
+}
+
+.rail-strip:hover::before,
+.rail-strip:focus-visible::before {
+  background: var(--sidebar-accent);
+}
+
+.rail-strip:focus-visible {
+  outline: 2px solid var(--sidebar-accent);
+  outline-offset: -2px;
+}
+
+.sidebar-body.rail-auto {
+  position: relative;
+  overflow: hidden;
+}
+
+/* Above the project headers of the list (20 to 22), below the menus of the action bar (100). */
+.sidebar-body.rail-auto .workgroup-group-rail {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 0;
+  z-index: 30;
+  background: var(--sidebar-bg);
+  transform: translateX(100%);
+  visibility: hidden;
+  transition: transform 140ms ease-out, visibility 0s 140ms;
+}
+
+.sidebar-body.rail-auto[data-rail-side="left"] .workgroup-group-rail {
+  right: auto;
+  left: 0;
+  transform: translateX(-100%);
+}
+
+/* `transform: none`, or the dialogs inside the rail would be laid out against it. The attribute
+   makes it win over the left side rule. */
+.sidebar-body.rail-auto.rail-out[data-rail-side] .workgroup-group-rail {
+  transform: none;
+  visibility: visible;
+  box-shadow: -10px 0 24px rgba(0, 0, 0, 0.45);
+  transition: transform 140ms ease-out;
+}
+
+.sidebar-body.rail-auto.rail-out[data-rail-side="left"] .workgroup-group-rail {
+  box-shadow: 10px 0 24px rgba(0, 0, 0, 0.45);
+}
+
+/* A level of its own would leave the dialogs of the rail behind the terminal. */
+.sidebar-body.rail-auto.rail-dialog .workgroup-group-rail {
+  z-index: auto;
+}
+
+@media (pointer: coarse) {
+  .rail-strip {
+    flex-basis: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar-body.rail-auto .workgroup-group-rail,
+  .sidebar-body.rail-auto.rail-out[data-rail-side] .workgroup-group-rail {
+    transition: none;
+  }
+}

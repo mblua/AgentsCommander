@@ -7,6 +7,7 @@
 //! `continuation_launch`, on-disk writes in `crate::config::sessions_persistence`.
 
 mod checkpoint;
+mod pending;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -20,11 +21,11 @@ use crate::config::sessions_persistence::{
 use crate::pty::manager::PtyManager;
 use crate::session::manager::{PendingCreateBinding, SessionManager};
 
-use super::envelope::FinalizedOwnedCarryCapability;
+use super::envelope::{FinalizedOwnedCarryCapability, OwnedReplacementContinuation};
 use super::replacement::{
     LifecycleEffectGuard, LifecycleEffectSlot, OwnedEffectState, OwnedLaunchReceipt,
-    OwnedReplacementContinuation, OwnedReplacementDescriptor, PendingCleanupEvidence,
-    ReplacementCleanupAuthority, ReplacementStage, SourceExecutorObservation,
+    OwnedReplacementDescriptor, PendingCleanupEvidence, ReplacementCleanupAuthority,
+    ReplacementStage,
 };
 use super::SelectionCoordinator;
 
@@ -300,7 +301,8 @@ impl OwnedReplacementContinuation {
                 return false;
             };
             progress.pending_carrier = Some(carrier.clone());
-            state.stage = ReplacementStage::FinalizedPendingReadback;
+            self.owner
+                .transition(&mut state, ReplacementStage::FinalizedPendingReadback);
         }
         // The rename is observed. Native recovery reads this same
         // publication only; it never repeats preparation or rename.
@@ -363,105 +365,6 @@ impl OwnedReplacementContinuation {
                         && progress.committed.is_none()
                 })
         })
-    }
-
-    /// Called after the producer receives the real failed create result and
-    /// observes its existing source handoff, with lexical target guards gone.
-    pub(crate) async fn finish_rolled_back_work(
-        &self,
-        manager: &SessionManager,
-        pty: &Arc<Mutex<PtyManager>>,
-        effect: LifecycleEffectGuard,
-        observed: bool,
-    ) -> bool {
-        if !observed || !self.precommit_rollback_completed() {
-            effect.complete(Err("replacement rollback handoff not observed".into()));
-            return false;
-        }
-        effect.complete(Ok(None));
-        let released = self.reservation_release_is_observed(pty);
-        if !released {
-            return false;
-        }
-        let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
-        let captured = self.owner.state.lock().ok().and_then(|state| {
-            let progress = state.replacement.as_ref()?;
-            if state.executor_nonce != self.executor_nonce
-                || !matches!(
-                    state.stage,
-                    ReplacementStage::Admitted | ReplacementStage::PendingCreate
-                )
-                || !progress.rollback_completed
-                || !progress.preparing_released
-                || progress.create_reservation.is_some()
-                || progress.work_reservation.is_some()
-                || !matches!(
-                    progress.context_prerequisite,
-                    None | Some(OwnedEffectState::Completed { .. })
-                )
-                || !state.effects.iter().all(|effect| {
-                    matches!(
-                        effect,
-                        OwnedEffectState::NotStarted | OwnedEffectState::Completed { .. }
-                    )
-                })
-            {
-                return None;
-            }
-            Some((progress.previous_carrier.clone(), progress.binding))
-        });
-        let Some((previous, binding)) = captured else {
-            return false;
-        };
-        let current = manager
-            .with_current_carrier_snapshot(&permit, |current| {
-                !current
-                    .rows
-                    .iter()
-                    .any(|row| row.id == binding.session_id())
-                    && crate::config::sessions_persistence::current_protected_carrier(
-                        &permit, &previous, current,
-                    )
-                    .is_some()
-                    && pty.try_lock().is_ok_and(|pty| {
-                        !pty.has_session(binding.session_id())
-                            && pty.backend_kind(binding.session_id()).is_none()
-                            && pty
-                                .response_close_state()
-                                .generation(binding.session_id())
-                                .is_none()
-                    })
-            })
-            .await;
-        if !current {
-            return false;
-        }
-        let verified = self.owner.state.lock().is_ok_and(|mut state| {
-            let Some(progress) = state.replacement.as_mut() else {
-                return false;
-            };
-            progress.work_transferred = true;
-            progress.reservations_released = true;
-            progress.terminal_verified = true;
-            state.publication_observed = true;
-            state.envelope_released = true;
-            state.stage = ReplacementStage::RolledBack;
-            true
-        });
-        drop(permit);
-        if verified {
-            #[cfg(test)]
-            if !self
-                .fixture_reached(ReplacementFixtureCut::BeforeTerminalRemoval)
-                .await
-            {
-                return verified;
-            }
-            if let Some(inner) = self.coordinator.upgrade() {
-                SelectionCoordinator { inner }.remove_terminal_entry(&self.owner);
-            }
-        }
-        verified
     }
 
     pub(crate) fn record_observed_work_transfer(
@@ -552,26 +455,33 @@ impl OwnedReplacementContinuation {
             };
             progress.current_checkpoint = Some(current);
             progress.terminal_verified = true;
-            state.stage = ReplacementStage::Completed;
+            self.owner
+                .transition(&mut state, ReplacementStage::Completed);
             true
         });
         drop(permit);
         if verified {
-            #[cfg(test)]
-            if !self
-                .fixture_reached(ReplacementFixtureCut::BeforeTerminalRemoval)
-                .await
-            {
-                return verified;
-            }
-            if let Some(inner) = self.coordinator.upgrade() {
-                SelectionCoordinator { inner }.remove_terminal_entry(&self.owner);
-            }
+            self.remove_verified().await;
         }
         verified
     }
 
-    /// Called only after this executor's setup body returned a real Err.
+    async fn remove_verified(&self) {
+        #[cfg(test)]
+        if !self
+            .fixture_reached(ReplacementFixtureCut::BeforeTerminalRemoval)
+            .await
+        {
+            return;
+        }
+        if let Some(inner) = self.coordinator.upgrade() {
+            SelectionCoordinator { inner }.remove_terminal_entry(&self.owner);
+        }
+    }
+
+    /// Called after this executor's setup body returned a real Err. The wake core also
+    /// enters it, through `try_rollback_failed_create`, when the create returned `Retained`
+    /// with B already launched (#6153).
     /// Waiter loss or ticket Drop never enters this cleanup path.
     /// Also called by the owned wake core at its two Admitted-stage exits,
     /// before any create call (#3263).
@@ -581,6 +491,18 @@ impl OwnedReplacementContinuation {
         pty: &Arc<Mutex<PtyManager>>,
         error: &str,
     ) -> bool {
+        self.try_rollback_failed_create(manager, pty, error)
+            .await
+            .is_ok()
+    }
+
+    /// `rollback_failed_create` with the reason of a refusal.
+    pub(crate) async fn try_rollback_failed_create(
+        &self,
+        manager: &SessionManager,
+        pty: &Arc<Mutex<PtyManager>>,
+        error: &str,
+    ) -> Result<(), &'static str> {
         self.claim_and_cleanup_pending(
             manager,
             pty,
@@ -593,7 +515,7 @@ impl OwnedReplacementContinuation {
         &self,
         manager: &SessionManager,
         pty: &Arc<Mutex<PtyManager>>,
-    ) -> bool {
+    ) -> Result<(), &'static str> {
         self.claim_and_cleanup_pending(
             manager,
             pty,
@@ -636,169 +558,16 @@ impl OwnedReplacementContinuation {
             )
     }
 
-    // The caller holds U; this decision holds only the owner lock and never awaits.
-    pub(super) fn claim_pending_cleanup_state(
-        &self,
-        pending_exists: bool,
-        launch_generation: Option<u64>,
-        cleanup_nonce: Uuid,
-        evidence: PendingCleanupEvidence<'_>,
-    ) -> Option<crate::config::sessions_persistence::PublishedCarrier> {
-        self.owner.state.lock().ok().and_then(|mut state| {
-            if state.executor_nonce != self.executor_nonce
-                || !matches!(
-                    state.stage,
-                    ReplacementStage::Admitted | ReplacementStage::PendingCreate
-                )
-                || state.effects.iter().any(|effect| {
-                    matches!(
-                        effect,
-                        OwnedEffectState::Running(_) | OwnedEffectState::Ambiguous(_)
-                    )
-                })
-            {
-                return None;
-            }
-            let stage = state.stage;
-            let progress = state.replacement.as_mut()?;
-            let stopped = matches!(
-                progress.source_executor,
-                SourceExecutorObservation::Stopped
-                    | SourceExecutorObservation::Returned { failed: true }
-            );
-            if matches!(
-                evidence,
-                PendingCleanupEvidence::ObservedSourceStoppedOrReturnedFailure
-            ) && (!stopped || stage != ReplacementStage::PendingCreate)
-            {
-                return None;
-            }
-            if progress.cleanup != ReplacementCleanupAuthority::Executor(self.executor_nonce)
-                || progress.initial_b.is_some()
-                || progress.committed.is_some()
-                || progress.pending_carrier.is_some()
-                || progress.launch.as_ref().map(|launch| launch.generation) != launch_generation
-                || (stage == ReplacementStage::PendingCreate && !pending_exists)
-            {
-                return None;
-            }
-            progress.create_failed = true;
-            progress.cleanup = ReplacementCleanupAuthority::Claimed(cleanup_nonce);
-            let carrier = progress.previous_carrier.clone();
-            if let PendingCleanupEvidence::ActualSetupFailure(error) = evidence {
-                state.completion = Some(Err(error.to_owned()));
-            }
-            Some(carrier)
-        })
-    }
-
-    pub(super) async fn claim_and_cleanup_pending(
-        &self,
-        manager: &SessionManager,
-        pty: &Arc<Mutex<PtyManager>>,
-        evidence: PendingCleanupEvidence<'_>,
-    ) -> bool {
-        let Some(binding) = self.binding() else {
-            return false;
-        };
-        let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
-        let pending = manager.get_pending_session(binding).await;
-        let launch = match self.owner.state.lock() {
-            Ok(state) => state
-                .replacement
-                .as_ref()
-                .and_then(|progress| progress.launch.clone()),
-            Err(_) => return false,
-        };
-        if let Some(launch) = launch.as_ref() {
-            if !pending
-                .as_ref()
-                .is_some_and(|row| row.token == launch.token && row.backend_kind == launch.backend)
-            {
-                return false;
-            }
-        }
-        let runtime_matches = pty
-            .try_lock()
-            .is_ok_and(|pty| self.pending_cleanup_runtime_matches(binding, launch.as_ref(), &pty));
-        if !runtime_matches {
-            return false;
-        }
-        let cleanup_nonce = Uuid::new_v4();
-        let claim = self.claim_pending_cleanup_state(
-            pending.is_some(),
-            launch.as_ref().map(|launch| launch.generation),
-            cleanup_nonce,
-            evidence,
-        );
-        drop(permit);
-        let Some(carrier) = claim else {
-            return false;
-        };
-        let Some(effect) = self.start_effect(LifecycleEffectSlot::PendingRollback) else {
-            return false;
-        };
-        let killed = self.kill_pending_runtime(binding, pending.as_ref(), launch.as_ref(), pty);
-        if let Err(error) = killed {
-            effect.complete(Err(error));
-            return false;
-        }
-        let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
-        let claimed = self.pending_cleanup_is_claimed(cleanup_nonce);
-        if !claimed {
-            return false;
-        }
-        let runtime_absent = self.pending_cleanup_runtime_absent(binding, pty);
-        if !runtime_absent {
-            effect.complete(Err(
-                "replacement pending runtime changed after cleanup".into()
-            ));
-            return false;
-        }
-        if let Err(error) = manager
-            .rollback_pending_create_with_carrier_permit(&permit, binding)
-            .await
-        {
-            effect.complete(Err(error));
-            return false;
-        }
-        let released = manager
-            .with_current_carrier_snapshot(&permit, |current| {
-                crate::config::sessions_persistence::abort_owned_carrier_replacement(
-                    &permit,
-                    &carrier,
-                    self.owner.operation,
-                    binding.session_id(),
-                    current,
-                )
-            })
-            .await;
-        if !released {
-            effect.complete(Err(
-                "replacement Preparing rollback requires reconciliation".into(),
-            ));
-            return false;
-        }
-        let reservations = self.owner.state.lock().ok().and_then(|mut state| {
-            let progress = state.replacement.as_mut()?;
-            progress.preparing_released = true;
-            Some((
-                progress.create_reservation.take(),
-                progress.work_reservation.take(),
-            ))
-        });
-        drop(permit);
-        drop(reservations);
-        effect.complete(Ok(None));
-        if let Ok(mut state) = self.owner.state.lock() {
-            if let Some(progress) = state.replacement.as_mut() {
-                progress.rollback_completed = true;
-            }
-        }
-        true
-    }
-
     pub(crate) fn start_effect(&self, slot: LifecycleEffectSlot) -> Option<LifecycleEffectGuard> {
+        #[cfg(test)]
+        self.fixture_context(slot);
+        let effect = self.try_start_effect(slot);
+        if slot == LifecycleEffectSlot::ContextPreparation && effect.is_none() {
+            self.log_create_retained("observation=context_effect_refused");
+        }
+        effect
+    }
+    fn try_start_effect(&self, slot: LifecycleEffectSlot) -> Option<LifecycleEffectGuard> {
         let mut state = self.owner.state.lock().ok()?;
         let progress = state.replacement.as_ref()?;
         let cleanup_allows = match progress.cleanup {
@@ -873,29 +642,6 @@ impl OwnedReplacementContinuation {
         }) {
             Some(ReplacementFixtureAction::PublicationLeaf(kind)) => Some(kind),
             _ => None,
-        }
-    }
-
-    fn kill_pending_runtime(
-        &self,
-        binding: PendingCreateBinding,
-        pending: Option<&crate::session::session::Session>,
-        launch: Option<&OwnedLaunchReceipt>,
-        pty: &Arc<Mutex<PtyManager>>,
-    ) -> Result<(), String> {
-        match pty.try_lock() {
-            Ok(pty) => match pty.backend_kind(binding.session_id()) {
-                Some(kind)
-                    if pending.is_some_and(|row| row.backend_kind == kind)
-                        && self.pending_cleanup_runtime_matches(binding, launch, &pty) =>
-                {
-                    pty.kill_for_kind(binding.session_id(), kind)
-                        .map_err(|error| error.to_string())
-                }
-                None if self.pending_cleanup_runtime_matches(binding, launch, &pty) => Ok(()),
-                _ => Err("replacement pending runtime identity changed".into()),
-            },
-            Err(_) => Err("replacement pending runtime unavailable".into()),
         }
     }
 

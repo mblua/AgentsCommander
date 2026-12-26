@@ -843,16 +843,38 @@ async fn p44_invalid_settings_denied(ctx: &P44Context) {
     drop(authority);
 }
 
+#[derive(Default)]
+struct ArmedTurns(std::sync::Mutex<Vec<(Uuid, String)>>);
+
+impl TurnObserver for ArmedTurns {
+    fn turn_armed(&self, id: Uuid, cwd: &str) {
+        self.0.lock().unwrap().push((id, cwd.to_string()));
+    }
+}
+
 #[tokio::test]
 async fn e2992_p44_retained_settings_permit() {
     use crate::config::settings::SettingsAvailability;
     use std::time::Duration;
 
     let (_temp, ctx, entered_rx, release_tx) = p44_fixture().await;
+    let turns = Arc::new(ArmedTurns::default());
+    assert!(ctx
+        .manager
+        .bind_turn_observer(Arc::clone(&turns) as Arc<dyn TurnObserver>));
     p44_contention_denied(&ctx).await;
     let _no_entry = p44_retained_write(&ctx, entered_rx, &release_tx).await;
+    // The target has no coding agent yet, so nobody hears its turns.
+    ctx.manager.arm_agent_turn(ctx.target).await;
+    assert!(turns.0.lock().unwrap().is_empty());
     let authority = p44_stale_permit_denied(&ctx).await;
+    let mut state = ctx.manager.state.write().await;
+    let target = state.sessions.get_mut(&ctx.target).unwrap();
+    target.agent_id = Some("claude".to_string());
+    drop(state);
     let _replacement_release_tx = p44_replacement_write(&ctx, authority).await;
+    let target_cwd = ctx.paths[1].to_string_lossy().into_owned();
+    assert_eq!(*turns.0.lock().unwrap(), [(ctx.target, target_cwd)]);
     p44_invalid_settings_denied(&ctx).await;
     let owner = ctx.owner;
     tokio::task::spawn_blocking(move || {

@@ -1,10 +1,12 @@
 import "./shared/styles/scrollbars.css";
 import "./shared/styles/select.css";
 import "./shared/console-capture";
+import { onCleanup } from "solid-js";
+import { installMainPageDiagnostics } from "./shared/main-window-diagnostics";
 import { render } from "solid-js/web";
 import { WindowErrorBoundary } from "./shared/window-error-boundary";
 import { startLanguage } from "./shared/language";
-import { isTauri } from "./shared/platform";
+import { isQuestionsPage, isTauri } from "./shared/platform";
 import TerminalApp from "./terminal/App";
 import BrowserApp from "./browser/App";
 import SpecBoardApp from "./spec-board/App";
@@ -12,6 +14,7 @@ import ResourceMonitorApp from "./resource-monitor/App";
 import WatchersApp from "./watchers/App";
 import ScreenshotOverlayApp from "./screenshot-overlay/App";
 import MainApp from "./main/App";
+import QuestionsApp from "./questions/App";
 import { initAutomationBridge } from "./shared/automation-bridge";
 import { initLogLevelForWindow } from "./shared/log-level";
 import { harvestIpcBlackBox, installIpcBlackBox } from "./shared/ipc-blackbox";
@@ -30,9 +33,14 @@ void startLanguage();
 
 if (isTauri) {
   void initAutomationBridge();
+} else if (isQuestionsPage) {
+  void initAutomationBridge("questions");
 }
 
 void initLogLevelForWindow();
+
+const disposePageDiagnostics = isTauri ? installMainPageDiagnostics() : undefined;
+if (disposePageDiagnostics) import.meta.hot?.dispose(disposePageDiagnostics);
 
 // #1652 / #1707 - installed for EVERY window, but it runs only when the
 // backend's boot snapshot of `ipcBlackBoxEnabled` is true (a save applies on the
@@ -42,7 +50,16 @@ void installIpcBlackBox(BlackBoxAPI.enabled);
 const isLegacyDetached =
   windowType === "terminal" && params.get("detached") === "true";
 
-if (!isTauri) {
+if (windowType === "questions") {
+  render(
+    () => (
+      <WindowErrorBoundary label="questions">
+        <QuestionsApp />
+      </WindowErrorBoundary>
+    ),
+    root
+  );
+} else if (!isTauri) {
   render(
     () => (
       <WindowErrorBoundary label="browser">
@@ -108,11 +125,14 @@ if (!isTauri) {
   // the install started above, so this line does not need to.
   void harvestIpcBlackBox(BlackBoxAPI.report);
   render(
-    () => (
-      <WindowErrorBoundary label="main">
-        <MainApp />
-      </WindowErrorBoundary>
-    ),
+    () => {
+      if (disposePageDiagnostics) onCleanup(disposePageDiagnostics);
+      return (
+        <WindowErrorBoundary label="main">
+          <MainApp />
+        </WindowErrorBoundary>
+      );
+    },
     root
   );
 }

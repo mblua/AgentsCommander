@@ -158,15 +158,19 @@ assert.ok(dom.window.document.querySelector('[data-component="Coding Agent profi
 assert.ok(dom.window.document.querySelector('[data-component="Coding Agents selector panel"]'));
 assert.ok(dom.window.document.querySelector('[data-component="Coding Agents selector title"]'));
 assert.ok(dom.window.document.querySelector('[data-component="Coding agent selector"]'));
-assert.ok(dom.window.document.querySelector('[data-component="Coding Agent profile modal variant switcher"]'));
-assert.ok(dom.window.document.querySelector('[data-component="Coding Agent profile modal variant A layout"]'));
-assert.ok(dom.window.document.querySelector('[data-component="Coding Agent profile modal variant B layout"]'));
-assert.ok(dom.window.document.querySelector('[data-component="Coding Agent profile modal variant C layout"]'));
-assert.ok(dom.window.document.querySelector('[data-component="Coding Agent profile selector panel"]'));
-assert.ok(dom.window.document.querySelector('[data-component="Selected Coding Agent available profile cards"]'));
-assert.ok(dom.window.document.querySelector('[data-component="Selected profile launch parameter summary"]'));
-assert.ok(dom.window.document.querySelector('[data-component="Selected profile projected parameters panel"]'));
-assert.ok(dom.window.document.querySelector('[data-component="Coding Agent profile modal footer actions"]'));
+for (const component of [
+  'Coding Agent profile modal variant switcher',
+  'Coding Agent profile modal variant A layout',
+  'Coding Agent profile modal variant B layout',
+  'Coding Agent profile modal variant C layout',
+  'Coding Agent profile selector panel',
+  'Selected Coding Agent available profile cards',
+  'Selected profile launch parameter summary',
+  'Selected profile projected parameters panel',
+  'Coding Agent profile modal footer actions',
+]) {
+  assert.ok(dom.window.document.querySelector(`[data-component="${component}"]`));
+}
 assert.match(html, /Copy component description/);
 assert.match(html, /Coding Agents/);
 assert.doesNotMatch(html, /data-component="Coding agent provider selector title"/);
@@ -852,20 +856,21 @@ const modalCloseAction =
   .find((button) => button.textContent === 'Close modal');
 assert.ok(modalCloseAction, 'modal menu should include a Close modal action');
 modalCloseAction.click();
-assert.equal(profileModal?.classList.contains('open'), false, 'Close modal menu action should close the profile modal');
+assert.equal(profileModal?.classList.contains('open'), false,
+  'Close modal menu action should close the profile modal');
 
-dom.window.openCodingAgentProfileModal(codingAgentTarget.closest('[data-component]'));
-assert.equal(profileModal?.classList.contains('open'), true, 'modal should reopen for set-default coverage');
-dom.window.document.querySelector('#profileDefaultButton')?.click();
-assert.equal(profileModal?.classList.contains('open'), false, 'Set selected profile as default should close the profile modal');
-dom.window.openCodingAgentProfileModal(codingAgentTarget.closest('[data-component]'));
-assert.equal(profileModal?.classList.contains('open'), true, 'modal should reopen for instance coverage');
-dom.window.document.querySelector('#profileInstanceButton')?.click();
-assert.equal(profileModal?.classList.contains('open'), false, 'Set just for instance should close the profile modal');
-dom.window.openCodingAgentProfileModal(codingAgentTarget.closest('[data-component]'));
-assert.equal(profileModal?.classList.contains('open'), true, 'modal should reopen for Cancel coverage');
-dom.window.document.querySelector('#profileCancelButton')?.click();
-assert.equal(profileModal?.classList.contains('open'), false, 'Cancel should close the profile modal');
+for (const [buttonId, coverage, action] of [
+  ['profileDefaultButton', 'set-default', 'Set selected profile as default'],
+  ['profileInstanceButton', 'instance', 'Set just for instance'],
+  ['profileCancelButton', 'Cancel', 'Cancel'],
+]) {
+  dom.window.openCodingAgentProfileModal(codingAgentTarget.closest('[data-component]'));
+  assert.equal(profileModal?.classList.contains('open'), true,
+    `modal should reopen for ${coverage} coverage`);
+  dom.window.document.querySelector(`#${buttonId}`)?.click();
+  assert.equal(profileModal?.classList.contains('open'), false,
+    `${action} should close the profile modal`);
+}
 assertNoRuntimeErrors();
 dom.window.__componentCaptureLastResult = undefined;
 copiedText = '';

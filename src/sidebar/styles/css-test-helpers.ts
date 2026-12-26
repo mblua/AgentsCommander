@@ -78,6 +78,8 @@ export function scanSheet(url: URL): ScannedRule[] {
 export function soleRuleBody(rules: ScannedRule[], selector: string): string {
   const hits = rules.filter((r) => r.selectors.includes(selector));
   const hit = hits[0];
-  if (hits.length !== 1 || hit === undefined) throw new Error(`expected 1 rule for ${selector}, got ${hits.length}`);
+  if (hits.length !== 1 || hit === undefined) throw new Error(
+    `expected 1 rule for ${selector}, got ${hits.length}`
+  );
   return hit.body;
 }

@@ -162,7 +162,16 @@ Profiles live in two places: the global `agents.30.instance.no-git.json` (the ma
 
 The full `codingAgentProfiles` schema (including `schemaVersion`) is in the [settings reference](../reference/settings.md#coding-agent-profiles). The matrix uses schema version 2; older pre-v2 profile fields are no longer read: they are ignored. Before any save drops them, AC keeps the original once as `settings.30.instance.no-git.pre-384-v1.json` and writes settings without them; the `open-project` and `new-project` CLI commands keep them and write no backup.
 
-**Dispatch a profile per wake.** `send --mode wake --profile <A-Z>` applies the letter to the coding agent the wake spawns or respawns (see [cli.md](../reference/cli.md) `send`). The letter is a dispatch-time request: it wins over a pinned replica profile for that spawn, is never written to `tooling.profile`/`currentCodingAgent`/`lastCodingAgent`, and the receipt reports the effective letter and any cell fallback (`fallbackApplied`). There is still no `profile` subcommand; everything else about profiles is configured in Settings or by editing `agents.30.instance.no-git.json` and the per-agent `config.json` files.
+**Dispatch a profile per wake.** `send --mode wake --profile <A-Z>` applies the letter to the coding agent the wake spawns or respawns (see [cli.md](../reference/cli.md) `send`). The letter is a dispatch-time request: it wins over a pinned replica profile for that spawn, is never written to `tooling.profile`/`currentCodingAgent`/`lastCodingAgent`, and the receipt reports the effective letter and any cell fallback (`fallbackApplied`).
+
+**Edit profiles from the CLI.** You can also read and edit profiles with [`coding-agent profile`](../reference/cli.md#coding-agent-profile) (`list`, `add`, `update`, `clear`, `remove`). Agents must use it instead of editing `agents.30.instance.no-git.json` by hand. For example, to list `claude`'s profiles and add a profile **B** cell with additional arguments:
+
+```bash
+agentscommander coding-agent profile list --id claude
+agentscommander coding-agent profile add --id claude --letter B --args "--effort max"
+```
+
+Replica and matrix `config.json` files (assignment, origin default) are still edited in the GUI or by hand.
 
 ## Troubleshooting
 

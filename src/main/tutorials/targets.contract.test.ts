@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   AGENCY, DESC_FILLED, IDS, INSTALL, NAME_TYPED, NEW_OPEN_DISABLED, NO_TEMPLATE,
   templateRowSelector, ROOM_HEADER_CLASS, TEAM_STEPS, projectHeaderId, projectMenuId,
-  orchRowId, roomHeaderSelector,
+  orchRowId, roomHeaderSelector, ORCH_GROUP_SELECTOR,
 } from "./create-first-team";
 import { automationIdPart } from "../../sidebar/components/replica-repo-badges";
 import { BANNER, RM_IDS } from "./root-agent-message";
@@ -22,7 +22,11 @@ const OWNERS: Record<string, string> = {
 };
 const hasTestid = (src: string, id: string) => src.includes('data-ac-testid="' + id + '"');
 const ownerOf = (id: string) => OWNERS[id.split(".")[0] ?? ""];
-const PANEL = read(`${SIDEBAR}ProjectPanel.tsx`);
+const panelSources = [
+  `${SIDEBAR}ProjectPanel.tsx`,
+  ...Object.keys(import.meta.glob("../../sidebar/components/project-panel/**/*.{ts,tsx}")).sort(),
+].map(read);
+const panelHas = (literal: string) => panelSources.some((src) => src.includes(literal));
 const KINDS = ["newAgent", "newTeam", "newRoom"] as const;
 
 describe("tutorial targets contract", () => {
@@ -44,20 +48,20 @@ describe("tutorial targets contract", () => {
   });
 
   it("project ids come from ProjectPanel templates", () => {
-    expect(PANEL).toContain("const projectAutomationId = () => automationIdPart(proj.path);");
+    expect(panelHas("const projectAutomationId = () => automationIdPart(proj.path);")).toBe(true);
     const header = "project.header.${projectAutomationId()}";
-    expect(PANEL).toContain("data-ac-testid={`" + header + "`}");
+    expect(panelHas("data-ac-testid={`" + header + "`}")).toBe(true);
     expect(projectHeaderId("X")).toBe(header.replace("${projectAutomationId()}", "X"));
     for (const kind of KINDS) {
       const menu = `project.action.${kind}.\${projectAutomationId()}.projectMenu`;
-      expect(PANEL).toContain("data-ac-testid={`" + menu + "`}");
+      expect(panelHas("data-ac-testid={`" + menu + "`}")).toBe(true);
       expect(projectMenuId(kind, "X")).toBe(menu.replace("${projectAutomationId()}", "X"));
     }
   });
 
   it("room header class, title and selector escaping", () => {
     const re = /class="ac-wg-header ac-wg-header--collapsible"\s+title=\{wg\.path\}/;
-    expect(PANEL).toMatch(re);
+    expect(panelSources.some((src) => re.test(src))).toBe(true);
     expect("ac-wg-header ac-wg-header--collapsible".startsWith(ROOM_HEADER_CLASS)).toBe(true);
     expect(roomHeaderSelector('a"b\\c')).toBe('.ac-wg-header[title="a\\"b\\\\c"]');
   });
@@ -102,9 +106,12 @@ describe("tutorial targets contract", () => {
   it("bubble areas: dialog and menu markers exist in their owner files", () => {
     for (const k of KINDS) expect(read(OWNERS[k]!), k).toContain('data-ac-role="dialog"');
     expect(read(OWNERS.actionBar!)).toContain('data-ac-role="menu"');
-    const at = PANEL.indexOf("project.action.newAgent.");
+    const id = "project.action.newAgent.${projectAutomationId()}.projectMenu";
+    const owner = panelSources.find((src) => src.includes(id));
+    expect(owner).toBeDefined();
+    const at = owner!.indexOf(id);
     expect(at).toBeGreaterThan(0);
-    expect(PANEL.slice(Math.max(0, at - 300), at)).toContain('class="session-context-menu"');
+    expect(owner!.slice(Math.max(0, at - 300), at)).toContain('class="session-context-menu"');
   });
 
   it("bubbles are yellow, the ring stays cyan", () => {
@@ -125,10 +132,13 @@ describe("tutorial targets contract", () => {
   });
 
   it("P12: orchestrator row id shape and the bubble action row wrap", () => {
-    expect(PANEL).toContain(
-      "`replica.row.${automationIdPart(rowContext)}.${automationIdPart(replica.path)}`");
-    expect(PANEL).toContain('item.wg.taskTitle, "quick")');
+    expect(panelHas(
+      "`replica.row.${automationIdPart(rowContext)}.${automationIdPart(replica.path)}`"
+    )).toBe(true);
+    expect(panelHas('item.wg.taskTitle, "quick")')).toBe(true);
     expect(orchRowId("/a/b")).toBe(`replica.row.quick.${automationIdPart("/a/b")}`);
+    expect(panelHas('class="coord-quick-access-group"')).toBe(true);
+    expect(ORCH_GROUP_SELECTOR).toBe(".coord-quick-access-group");
     const css = read("../styles/main.css");
     const start = css.indexOf(".tutorial-bubble-actions {");
     expect(start).toBeGreaterThan(-1);

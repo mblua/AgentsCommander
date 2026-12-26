@@ -437,44 +437,140 @@ fn revalidate_loop_current_detects_deleted_disabled_and_changed_configs() {
 /// read `Changed` and no audit row would be written at all.
 #[tokio::test]
 async fn records_session_start_on_a_coalesced_pending_run() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let project_dir = tmp.path().join("project");
-    let ac_root = project_dir.join(".ac");
-    let mut config = sample_config();
-    config.policy.session_start = crate::config::loops::LoopSessionStart::Accumulate;
-    config.trigger.expr = "* * * * *".to_string();
-    let dir = write_loop_config(&ac_root, &config).expect("write config");
+    use chrono::Timelike;
+    use serde_json::{json, Value};
 
-    let app = audit_writer_app();
-    let scheduler = LoopScheduler::new();
-    let mut state = LoopState {
-        pending_due_at: Some(Utc::now() - chrono::Duration::minutes(30)),
-        pending_run_id: Some(Uuid::new_v4()),
-        ..LoopState::default()
+    for _ in 0..3 {
+        let mut config = sample_config();
+        config.policy.session_start = crate::config::loops::LoopSessionStart::Accumulate;
+        config.trigger.expr = "* * * * *".to_string();
+        let project = project_with_loop(&config);
+        let dir = loop_dir(&project.path().join(".ac"), &config.loop_def.id);
+        let (_instance, owner) = p43_active_owner(project.path());
+        let transitions = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let context = SchedulerContext::Headless {
+            owner,
+            transitions: Arc::clone(&transitions),
+        };
+        let scheduler = LoopScheduler::new();
+        let run = Uuid::new_v4();
+        let due = Utc::now() - chrono::Duration::minutes(30);
+        let state = LoopState {
+            last_checked_at: Some(due),
+            last_due_at: Some(due),
+            pending_due_at: Some(due),
+            pending_run_id: Some(run),
+            ..LoopState::default()
+        };
+        write_loop_state_atomic(&dir, &state).unwrap();
+
+        let mut states = Vec::new();
+        let mut audits = Vec::new();
+        let mut events = Vec::new();
+        let minute = || {
+            Utc::now()
+                .with_second(0)
+                .unwrap()
+                .with_nanosecond(0)
+                .unwrap()
+        };
+        let start = minute();
+        for step in 0..3 {
+            let mut report = delivered_report();
+            if step < 2 {
+                report.kind = LoopAuditKind::PendingBusy;
+            }
+            install_report_gate(&scheduler, report);
+            scheduler
+                .scan_loop(&context, project.path(), &dir, false, false)
+                .await
+                .unwrap();
+            assert!(!gate_is_untaken(&scheduler));
+            states.push(std::fs::read(dir.join(LOOP_STATE_FILE)).unwrap());
+            let audit = dir.join(crate::config::loops::LOOP_AUDIT_FILE);
+            audits.push(std::fs::read_to_string(audit).unwrap());
+            let recorded = transitions.lock().unwrap();
+            events.push(recorded.iter().map(|e| e.3.clone()).collect::<Vec<_>>());
+        }
+        if minute() != start {
+            continue;
+        }
+
+        let counts = events
+            .iter()
+            .map(|v| v.iter().filter(|k| *k == "coalesced").count());
+        assert_eq!(counts.collect::<Vec<_>>(), [1, 1, 1]);
+        let rows: Vec<Vec<Value>> = audits
+            .iter()
+            .map(|a| {
+                a.lines()
+                    .map(|line| serde_json::from_str(line).unwrap())
+                    .collect()
+            })
+            .collect();
+        for snapshot in &rows {
+            let count = snapshot
+                .iter()
+                .filter(|r| r["kind"] == "coalescedPending")
+                .count();
+            assert_eq!(count, 1);
+        }
+        let first: LoopState = serde_json::from_slice(&states[0]).unwrap();
+        assert_eq!(rows[0][0]["sessionStart"], "accumulate");
+        assert_eq!(rows[0][0]["runId"], json!(run));
+        assert_eq!(rows[0][0]["dueAt"], json!(start));
+        assert_eq!(first.last_due_at, Some(start));
+        assert_eq!(first.pending_run_id, Some(run));
+        assert_eq!(first.pending_due_at, Some(due));
+        assert_eq!(states[1], states[0]);
+        assert_eq!(audits[1], audits[0]);
+        assert_eq!(events[1], events[0]);
+
+        let last: LoopState = serde_json::from_slice(&states[2]).unwrap();
+        assert_eq!(events[2], ["coalesced", "delivered"]);
+        assert_eq!(rows[2].len(), 2);
+        assert_eq!(rows[2][1]["kind"], "delivered");
+        assert_eq!(rows[2][1]["runId"], json!(run));
+        assert_eq!(rows[2][1]["dueAt"], json!(due));
+        assert_eq!(last.last_due_at, Some(due));
+        assert_eq!(last.pending_run_id, None);
+        assert_eq!(last.pending_due_at, None);
+        return;
+    }
+    panic!("three scan sequences crossed a UTC minute boundary");
+}
+
+#[test]
+fn coalesced_due_uses_utc_seconds() {
+    use super::super::record::coalesced_due;
+    use chrono::TimeZone;
+
+    let at = |minute, second, millis| {
+        Utc.with_ymd_and_hms(2026, 1, 15, 18, minute, second)
+            .unwrap()
+            + chrono::Duration::milliseconds(millis)
     };
+    let due = |pending, last, now| coalesced_due("* * * * *", pending, last, now).unwrap();
+    let pending = at(5, 0, 177);
+    for last in [None, Some(at(4, 0, 0))] {
+        assert_eq!(due(pending, last, at(5, 0, 819)), None);
+    }
+    let manual = at(5, 42, 321);
+    let six = at(6, 0, 0);
+    assert_eq!(due(manual, None, at(5, 59, 999)), None);
+    assert_eq!(due(manual, None, six), Some(six));
+    assert_eq!(due(pending, None, at(6, 0, 177)), Some(six));
 
-    scheduler
-        .maybe_coalesce_pending(
-            &SchedulerContext::Native(Arc::new(app.handle().clone())),
-            &project_dir,
-            &dir,
-            &config,
-            &mut state,
-            0,
-            None,
-        )
-        .await
-        .expect("coalesce pending");
-
-    let content = std::fs::read_to_string(dir.join(crate::config::loops::LOOP_AUDIT_FILE))
-        .expect("audit read");
-    let last = content
-        .lines()
-        .rfind(|line| !line.trim().is_empty())
-        .expect("an audit row");
-    let row: serde_json::Value = serde_json::from_str(last).expect("audit row as value");
-    assert_eq!(row["kind"], serde_json::json!("coalescedPending"));
-    assert_eq!(row["sessionStart"], serde_json::json!("accumulate"));
+    for last in [six, at(6, 0, 177)] {
+        for now in [at(6, 0, 819), at(6, 0, 101), at(5, 59, 0)] {
+            assert_eq!(due(pending, Some(last), now), None);
+        }
+    }
+    let now = at(7, 0, 819);
+    let seven = due(pending, Some(six), now);
+    assert_eq!(seven, Some(at(7, 0, 0)));
+    assert_eq!(due(pending, seven, now), None);
+    assert_eq!(due(pending, seven, at(12, 33, 0)), Some(at(12, 0, 0)));
 }
 
 /// AC-17 test 2 - the missed-while-closed writer records the real value.

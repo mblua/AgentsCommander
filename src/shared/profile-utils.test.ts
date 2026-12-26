@@ -244,8 +244,8 @@ describe("profile utils", () => {
   });
 
   it("preserves Windows path backslashes in argv text", () => {
-    expect(parseArgvText("--config C:\\Users\\maria\\codex.json")).toEqual({
-      argv: ["--config", "C:\\Users\\maria\\codex.json"],
+    expect(parseArgvText("--config C:\\Users\\tester\\codex.json")).toEqual({
+      argv: ["--config", "C:\\Users\\tester\\codex.json"],
       error: null,
     });
     expect(
@@ -267,7 +267,7 @@ describe("profile utils", () => {
     const argv = [
       "C:\\Program Files\\Codex\\codex.exe",
       "--config",
-      "C:\\Users\\maria\\codex.json",
+      "C:\\Users\\tester\\codex.json",
       "C:\\Program Files\\Codex\\",
     ];
     expect(parseArgvText(stringifyArgv(argv))).toEqual({ argv, error: null });

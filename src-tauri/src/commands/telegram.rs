@@ -6,6 +6,9 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
+use crate::commands::session::resume_probe::{
+    resolve_claude_projects_dir, transcript_id_from_args,
+};
 use crate::config::sessions_persistence::persist_current_state_result;
 use crate::config::settings::SettingsState;
 use crate::network::OutboundNetwork;
@@ -179,13 +182,13 @@ pub(crate) fn derive_reader(
     let attach_time = chrono::Utc::now();
     // The EFFECTIVE argv names the transcript id AC minted; the
     // CONFIGURED `shell_args` alone still decide the projects directory.
-    let transcript_id = crate::commands::session::transcript_id_from_args(identity_args);
+    let transcript_id = transcript_id_from_args(identity_args);
 
     match agent_kind {
         Some(CodingAgentKind::Claude) => match backend_kind {
-            SessionBackendKind::LocalProcess => match resolved_claude_projects_dir.or_else(|| {
-                crate::commands::session::resolve_claude_projects_dir(shell, shell_args, cwd)
-            }) {
+            SessionBackendKind::LocalProcess => match resolved_claude_projects_dir
+                .or_else(|| resolve_claude_projects_dir(shell, shell_args, cwd))
+            {
                 Some(p) => Ok(Some(SessionReaderKind::Claude {
                     project_dir: p,
                     transcript_id,

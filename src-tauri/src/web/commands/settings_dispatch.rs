@@ -90,6 +90,12 @@ pub(super) async fn dispatch_settings_command(
             Ok(json!(null))
         }
 
+        "set_theme_light" => {
+            let value = require_json::<bool>(args, "value")?;
+            crate::commands::config::set_theme_light_inner(&state.settings, value).await?;
+            Ok(Value::Null)
+        }
+
         "set_rail_collapse" => {
             // (#965) STRICT parse. Deliberately NOT `unwrap_or_default()` / `unwrap_or(false)`:
             // this setter writes a FULL snapshot, so a payload that is missing or malforms

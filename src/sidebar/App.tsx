@@ -78,9 +78,7 @@ import {
 import Titlebar from "./components/Titlebar";
 import ActionBar from "./components/ActionBar";
 import RootAgentBanner from "./components/RootAgentBanner";
-import ProjectPanel from "./components/ProjectPanel";
-import TemporaryRoomsPanel from "./components/TemporaryRoomsPanel";
-import RoomGroupRail from "./components/RoomGroupRail";
+import SidebarBody from "./components/SidebarBody";
 import OnboardingModal from "./components/OnboardingModal";
 import ContextTemplateUpdateModal from "./components/ContextTemplateUpdateModal";
 import AutoUnarchiveModal from "./components/AutoUnarchiveModal";
@@ -104,6 +102,7 @@ interface SidebarAppProps {
   railSide?: MainSidebarSide;
 }
 const HYDRATION_RETRY_DELAYS = [50, 100, 250, 500, 1000] as const;
+const SESSION_LIST_RETRY_MS = 250;
 /// #1857: the ONE tag the aggregated blocked-menu toast is pushed under. The
 /// per-session tags keyed by session id are gone: N sticky toasts could bury
 /// one another past MAX_VISIBLE, and only one of them can be acted on at a time.
@@ -201,6 +200,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
   const releaseRoomActivityObserver = acquireRoomActivityObserver();
   onCleanup(releaseRoomActivityObserver);
   const [showOnboarding, setShowOnboarding] = createSignal(false);
+  const [sessionsReady, setSessionsReady] = createSignal(false);
   const railProjects = createMemo(() => [
     ...projectStore.projects, ...tempRoomsStore.railProjects(),
   ]);
@@ -416,7 +416,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
         blocked.length > 1 ? ` (and ${blocked.length - 1} more waiting)` : "";
       toastStore.push({
         message: `${newest.name}: ${newest.message}${suffix}`,
-        kind: "info",
+        kind: "warning",
         durationMs: null,
         pinned: true,
         tag: BLOCKED_MENU_TAG,
@@ -907,13 +907,16 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
       })
     );
 
-    const rowMembershipGeneration = sessionsStore.rowMembershipGeneration;
-    const sessions = await SessionAPI.list();
-    bailIfDisposed();
-    sessionsStore.setSessionsIfRowMembershipUnchanged(
-      sessions,
-      rowMembershipGeneration,
-    );
+    // A list that raced with a created or closed session is discarded: ask again.
+    for (;;) {
+      const generation = sessionsStore.rowMembershipGeneration;
+      const sessions = await SessionAPI.list();
+      bailIfDisposed();
+      if (sessionsStore.setSessionsIfRowMembershipUnchanged(sessions, generation)) break;
+      await new Promise((resolve) => setTimeout(resolve, SESSION_LIST_RETRY_MS));
+      bailIfDisposed();
+    }
+    setSessionsReady(true);
 
     // #592 - surface profile drift edited OUTSIDE the app (a hand edit to
     // agents.30.instance.no-git.json, or any path that does not emit coding_agent_profiles_updated)
@@ -1123,18 +1126,13 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
         </Show>
         <ActionBar />
         <RootAgentBanner compact={sidebarCompact()} railSide={railSide()} />
-        <div class="sidebar-body" data-rail-side={railSide()}>
-          <Show when={railSide() === "left"}>
-            <RoomGroupRail projects={railProjects()} surface={props.embedded ? "embedded" : "sidebar"} />
-          </Show>
-          <div class="sidebar-scrollable" ref={sidebarScrollableEl}>
-            <TemporaryRoomsPanel />
-            <ProjectPanel />
-          </div>
-          <Show when={railSide() === "right"}>
-            <RoomGroupRail projects={railProjects()} surface={props.embedded ? "embedded" : "sidebar"} />
-          </Show>
-        </div>
+        <SidebarBody
+          railProjects={railProjects()}
+          railSide={railSide()}
+          surface={props.embedded ? "embedded" : "sidebar"}
+          scrollRef={(element) => { sidebarScrollableEl = element; }}
+          ready={sessionsReady()}
+        />
       </div>
       <Show when={showOnboarding()}>
         <OnboardingModal onClose={() => setShowOnboarding(false)} />

@@ -193,14 +193,109 @@ html.light-theme .titlebar-version {
 
 /* Terminal Context Panels */
 .workgroup-task-panel,
+.last-prompt-row {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  flex-shrink: 0;
+}
+
+.workgroup-task-panel,
 .last-prompt-panel {
   padding: var(--spacing-sm) var(--spacing-md);
   background: rgba(255, 255, 255, 0.02);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  flex-shrink: 0;
   min-height: 40px;
   max-height: 120px;
   overflow-y: auto;
+}
+
+.last-prompt-row {
+  display: flex;
+}
+
+/* Keep the fixed alert below the titlebar even when the prompt extends past the viewport. */
+.last-prompt-row > .toast-error {
+  top: 40px;
+  bottom: auto;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--spacing-sm));
+  z-index: 2001; /* Above the persistent toast host if the window is very short. */
+}
+
+.last-prompt-panel {
+  flex: 1;
+  min-width: 0;
+}
+
+.question-board-slot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 12px;
+  border-left: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.browser-terminal .last-prompt-row:first-child .question-board-slot {
+  padding-right: 42px;
+}
+
+.question-board-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--terminal-fg);
+  opacity: 0.8;
+  cursor: pointer;
+}
+
+.question-board-button:hover {
+  background: var(--sidebar-hover);
+  opacity: 1;
+}
+
+.question-board-button:focus-visible {
+  outline: 2px solid var(--focus-ring, #00d4ff);
+  outline-offset: 1px;
+  opacity: 1;
+}
+
+.question-board-button svg {
+  width: 44px;
+  height: auto;
+}
+
+.question-board-button path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+
+.question-board-button text {
+  fill: var(--sidebar-fg);
+  font: 700 11px var(--font-ui);
+}
+
+.question-board-button .has-questions path {
+  fill: var(--status-pending);
+  stroke: none;
+}
+
+.question-board-button .has-blocking path {
+  fill: var(--status-exited);
+}
+
+.question-board-button .has-questions text {
+  fill: #000;
+}
+
+html.light-theme .question-board-button .has-questions text {
+  fill: #fff;
 }
 
 .workgroup-task-label,
@@ -441,7 +536,12 @@ html.light-theme .quit-confirm-btn-quit:focus-visible {
 html.light-theme .workgroup-task-panel,
 html.light-theme .last-prompt-panel {
   background: rgba(0, 0, 0, 0.03);
-  border-bottom-color: rgba(0, 0, 0, 0.08);
+}
+
+html.light-theme .workgroup-task-panel,
+html.light-theme .last-prompt-row,
+html.light-theme .question-board-slot {
+  border-color: rgba(0, 0, 0, 0.08);
 }
 
 /* Xterm draws its own DOM slider over the viewport, so the global

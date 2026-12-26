@@ -3,7 +3,7 @@ import {
   onUiAutomationRequest,
   type UiTerminalOperation,
 } from "./ipc";
-import { isTauri } from "./platform";
+import { isQuestionsPage, isTauri } from "./platform";
 import type {
   UiAutomationAction,
   UiAutomationDiagnostics,
@@ -53,10 +53,10 @@ async function resolveAutomationWindowLabel(explicit?: string): Promise<string> 
 }
 
 export async function initAutomationBridge(windowLabel?: string): Promise<void> {
-  if (started || !isTauri) return;
+  if (started || (!isTauri && !isQuestionsPage)) return;
 
   const enabled = await AutomationAPI.enabled().catch(() => false);
-  if (!enabled) return;
+  if (enabled !== true) return;
 
   const resolvedWindowLabel = await resolveAutomationWindowLabel(windowLabel);
   await onUiAutomationRequest((request) => {

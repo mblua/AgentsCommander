@@ -30,6 +30,7 @@
   "apiServerEnabled": false,
   "apiServerPort": 8124,
   "autoGenerateTaskTitle": true,
+  "autoHideGroupRail": true,
   "autoSelfClearByAgent": {},
   "autoSelfClearEnabled": true,
   "branchStalenessEnabled": true,

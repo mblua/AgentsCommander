@@ -81,6 +81,50 @@ impl AgentUpdateOperations for TestOperations {
     }
 }
 
+impl QuestionBoardOperations for TestOperations {
+    fn question_board_list(&self) -> QuestionBoardResult<'_> {
+        Box::pin(async { Err("not used".to_string()) })
+    }
+
+    fn question_board_answer(&self, _: i64, _: Vec<String>, _: String) -> QuestionBoardResult<'_> {
+        Box::pin(async { Err("not used".to_string()) })
+    }
+
+    fn question_board_close(&self, _id: i64) -> QuestionBoardResult<'_> {
+        Box::pin(async { Err("not used".to_string()) })
+    }
+
+    fn question_board_reopen(&self, _id: i64) -> QuestionBoardResult<'_> {
+        Box::pin(async { Err("not used".to_string()) })
+    }
+
+    fn question_board_set_room_hidden(&self, key: String, hidden: bool) -> QuestionBoardResult<'_> {
+        Box::pin(async move {
+            if key == "valid" && hidden {
+                Ok(json!({"ok":true}))
+            } else {
+                Err("invalid room".into())
+            }
+        })
+    }
+
+    fn question_board_status(&self) -> QuestionBoardResult<'_> {
+        Box::pin(async { Err("not used".to_string()) })
+    }
+    fn question_board_view_changed(&self, _: String, _: String) -> QuestionBoardResult<'_> {
+        panic!("unexpected question_board_view_changed")
+    }
+}
+
+impl RoomStopsOperations for TestOperations {
+    fn room_stops_list(&self) -> RoomStopsResult<'_> {
+        Box::pin(async { Ok(json!("rooms")) })
+    }
+    fn room_stops_mark(&self, _path: String, mark: Value) -> RoomStopsResult<'_> {
+        Box::pin(async { read_room_mark(mark).map(|mark| json!(format!("{mark:?}"))) })
+    }
+}
+
 impl WebOperations for TestOperations {
     fn selection(&self) -> &crate::session::selection::SelectionCoordinator {
         panic!("unexpected selection")
@@ -406,12 +450,40 @@ async fn recognized_updates_including_malformed_args_bypass_restore_lookup() {
     .await;
     assert_eq!(answer, json!({"id": 9, "result": true}));
     assert_eq!(take_log(&host), ["answer:codex:true"]);
+    let rooms = dispatch(&state, 9, "room_stops_list", &json!({})).await;
+    assert_eq!(rooms["result"], "rooms");
     let guarded = dispatch(&state, 10, "destroy_session", &json!({})).await;
     assert_eq!(
         guarded,
         json!({"id": 10, "error": "selectionCoordinatorBusy"})
     );
     assert_eq!(take_log(&host), ["restore"]);
+}
+
+#[tokio::test]
+async fn question_board_commands_reach_their_dispatch() {
+    let (state, _, _, _) = fixture(None, None);
+    let status = dispatch(&state, 1, "question_board_status", &json!({})).await;
+    assert_eq!(status, json!({"id": 1, "error": "not used"}));
+    let cmd = "question_board_set_room_hidden";
+    let args = json!({"roomKey":"valid","hidden":true});
+    assert_eq!(
+        dispatch(&state, 2, cmd, &args).await,
+        json!({"id":2,"result":{"ok":true}})
+    );
+    let args = json!({"roomKey":"bad","hidden":false});
+    assert_eq!(
+        dispatch(&state, 3, cmd, &args).await,
+        json!({"id":3,"error":"invalid room"})
+    );
+    let settle = dispatch(&state, 4, "room_stops_settle", &json!({})).await;
+    assert_eq!(settle["error"], "Unknown command: room_stops_settle");
+    let all = json!({"opened":"Opened","dismissed":"Dismissed","restored":"Restored","other":null});
+    for (mark, read) in all.as_object().unwrap() {
+        let args = json!({ "path": "/w/room-1", "mark": mark });
+        let answer = dispatch(&state, 5, "room_stops_mark", &args).await;
+        assert_eq!(answer["result"], *read, "{answer}");
+    }
 }
 
 #[tokio::test]

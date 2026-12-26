@@ -1,36 +1,33 @@
-import { Component, For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, untrack, createComputed } from "solid-js";
+import {
+  Component, For, Show, createEffect, createMemo, createSignal,
+  onCleanup, onMount, untrack, createComputed,
+} from "solid-js";
 import { Portal } from "solid-js/web";
-import type { AcAgentReplica, AcWorkgroup, NonStopGroupConfig, WorkgroupGroup } from "../../shared/types";
-import type { ProjectState } from "../stores/project";
-import { entityDirNumber, entityShortLabel } from "../../shared/entity-prefix";
+import type { WorkgroupGroup } from "../../shared/types";
 import { setSidebarCompactMode } from "../../shared/sidebar-compact";
-import { projectStore } from "../stores/project";
+import { projectStore, type ProjectState } from "../stores/project";
 import { projectCollapseStore } from "../stores/project-collapse";
 import { railCollapseStore } from "../stores/rail-collapse";
+import { holdRail, WHOLE_RAIL } from "../stores/rail-hold";
+import { sidebarViewStore } from "../stores/sidebar-view";
 import {
-  compileWorkgroupGroups,
-  groupMatchesWorkgroup,
-  isUngroupedWorkgroup,
-  nonStopDisplayName,
-  nonStopMatchesWorkgroup,
-  workgroupGroupsStore,
-  type CompiledWorkgroupGroup,
-  type WorkgroupGroupSelection,
+  compileWorkgroupGroups, isUngroupedWorkgroup, workgroupGroupsStore, type WorkgroupGroupSelection,
 } from "../stores/workgroup-groups";
 import {
-  isReplicaWorking,
-  splitRoomsByActive,
-  roomCiRunning,
-  roomHasBlockedMenu,
-  roomHasRaisedHand,
-} from "./room-session";
+  buttonContent, buttonIdentity, favoriteRailTestIds, groupButtonFor, nonStopButtonFor,
+  nonStopFavoriteRailTestIds, projectRailTestIds, railContextTargetFor, tooltipFor,
+  type GroupButton, type RailButtonTestIds, type RailContextTarget,
+} from "./rail-group-button";
 import WorkgroupGroupsModal from "./WorkgroupGroupsModal";
 import RaiseHandIcon from "./RaiseHandIcon";
 import BlockedMenuIcon from "./BlockedMenuIcon";
 import ArchiveIcon from "./ArchiveIcon";
 import ArchivedProjectsModal from "./ArchivedProjectsModal";
 
-import { emitRailDiagnostic, railToken, railObjectId, railEntity, railTag, reconcileRailGroups, createRailGestureTracker, type RailFields } from "../rail-diagnostics";
+import {
+  emitRailDiagnostic, railToken, railObjectId, railEntity, railTag,
+  reconcileRailGroups, createRailGestureTracker, type RailFields,
+} from "../rail-diagnostics";
 import { isDebugEnabled } from "../../shared/console-capture";
 
 type RailSurface = "embedded" | "sidebar";
@@ -56,26 +53,6 @@ interface RoomGroupRailProps {
   surface?: RailSurface;
 }
 
-interface GroupButton {
-  key: string;
-  name: string;
-  counter: string;
-  working: boolean;
-  raiseHand: boolean;
-  blockedMenu: boolean;
-  selection: WorkgroupGroupSelection;
-  rooms: AcWorkgroup[];
-  title: string;
-  reorderable: boolean;
-  groupId: string | null;
-  groupIndex: number | null;
-}
-
-type RailContextTarget =
-  | { kind: "project"; projectPath: string }
-  | { kind: "group"; projectPath: string; groupId: string }
-  | { kind: "nonstop"; projectPath: string };
-
 const REORDER_HOLD_MS = 2000;
 const REORDER_MOVE_CANCEL_PX = 6;
 const CONTEXT_MENU_VIEWPORT_MARGIN = 8;
@@ -92,143 +69,6 @@ interface ReorderState {
   startY: number;
 }
 
-function roomNumber(name: string): number {
-  return entityDirNumber(name) ?? Number.MAX_SAFE_INTEGER;
-}
-
-function roomTooltipLabel(roomName: string): string {
-  return entityShortLabel(roomName) ?? roomName;
-}
-
-function tooltipFor(folderName: string, rooms: AcWorkgroup[]): string {
-  // ONE list and ONE sort over both row kinds: a working replica entry
-  // (`replica` set) and a room's CI entry (`replica` null). Room number is the
-  // primary key for both, so a CI-only wg1 sorts above a working wg2; an
-  // "append CI after the replicas" rule would invert that.
-  const entries: { room: AcWorkgroup; replica: AcAgentReplica | null }[] = [];
-  for (const room of rooms) {
-    for (const replica of room.agents) {
-      if (isReplicaWorking(room, replica)) entries.push({ room, replica });
-    }
-    if (roomCiRunning(room)) entries.push({ room, replica: null });
-  }
-  const rows = [...entries]
-    .sort((a, b) => {
-      const roomDelta = roomNumber(a.room.name) - roomNumber(b.room.name);
-      if (roomDelta !== 0) return roomDelta;
-      if (!a.replica || !b.replica) return (a.replica ? 0 : 1) - (b.replica ? 0 : 1);
-      return a.replica.name.localeCompare(b.replica.name, "en", { sensitivity: "base", numeric: true });
-    })
-    .map(({ room, replica }) => `${roomTooltipLabel(room.name)}:(${replica ? replica.name : "CI"})`);
-  const body = rows.length > 0 ? rows.join("\n") : "No running agents";
-  return `${folderName}\n${body}`;
-}
-
-function buttonContent(
-  projectPath: string,
-  name: string,
-  rooms: AcWorkgroup[]
-): Pick<GroupButton, "name" | "counter" | "working" | "raiseHand" | "blockedMenu"> {
-  // The counter and the dot read the active meaning (session working OR
-  // room CI running). The `working` field name is kept: renaming it would touch
-  // RailButton and the dot testids for no behavior gain.
-  const active = splitRoomsByActive(projectPath, rooms).active.length;
-  return {
-    name,
-    counter: `${active}/${rooms.length}`,
-    working: active > 0,
-    raiseHand: rooms.some(roomHasRaisedHand),
-    blockedMenu: rooms.some(roomHasBlockedMenu),
-  };
-}
-
-type RailButtonTestIds = {
-  button: string;
-  raiseHand: string;
-  blockedMenu: string;
-  dot: string;
-};
-
-function projectRailTestIds(key: string): RailButtonTestIds {
-  return {
-    button: `workgroupGroups.button.${key}`,
-    raiseHand: `workgroupGroups.raiseHand.${key}`,
-    blockedMenu: `workgroupGroups.blockedMenu.${key}`,
-    dot: `workgroupGroups.dot.${key}`,
-  };
-}
-
-function favoriteRailTestIds(folderName: string, groupId: string): RailButtonTestIds {
-  const key = `${folderName}.${groupId}`;
-  return {
-    button: `workgroupGroups.favoriteButton.${key}`,
-    raiseHand: `workgroupGroups.favoriteRaiseHand.${key}`,
-    blockedMenu: `workgroupGroups.favoriteBlockedMenu.${key}`,
-    dot: `workgroupGroups.favoriteDot.${key}`,
-  };
-}
-
-// A DISJOINT prefix on purpose, not `favoriteRailTestIds(folderName, "nonstop")`.
-// That helper keys on the group id, and nothing reserves the string "nonstop":
-// `createGroupId` falls back to `group-N` (:373-382) and settings.50.personal.no-git.json is
-// hand-editable. A real group with id "nonstop" would then emit a duplicate
-// data-ac-testid, which the automation bridge rejects as `duplicate_selector`.
-function nonStopFavoriteRailTestIds(folderName: string): RailButtonTestIds {
-  return {
-    button: `workgroupGroups.favoriteNonStopButton.${folderName}`,
-    raiseHand: `workgroupGroups.favoriteNonStopRaiseHand.${folderName}`,
-    blockedMenu: `workgroupGroups.favoriteNonStopBlockedMenu.${folderName}`,
-    dot: `workgroupGroups.favoriteNonStopDot.${folderName}`,
-  };
-}
-
-function groupButtonFor(
-  project: ProjectState,
-  group: WorkgroupGroup,
-  groupIndex: number | null,
-  reorderable: boolean,
-  compiled: readonly CompiledWorkgroupGroup[]
-): GroupButton {
-  const rooms = project.workgroups.filter((room) => groupMatchesWorkgroup(compiled, group.id, room));
-  return {
-    key: group.id,
-    ...buttonContent(project.path, group.name, rooms),
-    selection: { kind: "group", id: group.id },
-    rooms,
-    title: tooltipFor(project.folderName, rooms),
-    reorderable,
-    groupId: group.id,
-    groupIndex,
-  };
-}
-
-// Built here, not inline in ProjectRailSection, because the Favorites
-// section renders the SAME entry. Two copies would drift on display name,
-// counter, running dot, raise-hand or tooltip.
-function nonStopButtonFor(project: ProjectState, nonStop: NonStopGroupConfig): GroupButton {
-  const rooms = project.workgroups.filter((room) => nonStopMatchesWorkgroup(nonStop, room));
-  return {
-    key: "nonstop",
-    ...buttonContent(project.path, nonStopDisplayName(nonStop.name), rooms),
-    selection: { kind: "nonstop" },
-    rooms,
-    title: tooltipFor(project.folderName, rooms),
-    reorderable: false,
-    groupId: null,
-    groupIndex: null,
-  };
-}
-
-// Keyed on the selection, not on `groupId`. The Non-stop button carries
-// `groupId: null` because it is not a `groups[]` record, so the previous
-// `button.groupId ? group : project` ternary routed it to the project target and
-// the Favorite item never rendered.
-function railContextTargetFor(projectPath: string, button: GroupButton): RailContextTarget {
-  if (button.selection.kind === "nonstop") return { kind: "nonstop", projectPath };
-  if (button.groupId) return { kind: "group", projectPath, groupId: button.groupId };
-  return { kind: "project", projectPath };
-}
-
 function isSelected(projectPath: string, button: GroupButton): boolean {
   if (!workgroupGroupsStore.isActiveProject(projectPath)) return false;
   const current = workgroupGroupsStore.selection(projectPath);
@@ -237,6 +77,7 @@ function isSelected(projectPath: string, button: GroupButton): boolean {
 }
 
 function selectFromRail(project: ProjectState, selection: WorkgroupGroupSelection): void {
+  sidebarViewStore.show("rooms");
   workgroupGroupsStore.select(project.path, selection);
   projectCollapseStore.collapseAllExceptKnown(
     project.path,
@@ -344,10 +185,6 @@ const RailButton: Component<{
     </span>
   </button>);
 };
-
-function buttonIdentity(button: GroupButton): string {
-  return JSON.stringify([button.selection.kind, button.selection.kind === "group" ? button.selection.id : null]);
-}
 
 function favoriteIdentity(entry: FavoriteEntry): string {
   return JSON.stringify([entry.project.path, entry.button.selection.kind, entry.button.selection.kind === "group" ? entry.button.selection.id : null]);
@@ -524,6 +361,9 @@ const ProjectRailSection: Component<{
     return result;
   });
   const [reorderState, setReorderState] = createSignal<ReorderState | null>(null);
+  const holdOwner = props.project.path; // Fixed for this block; not readable on disposal.
+  createEffect(() => holdRail(holdOwner, "drag", reorderState() !== null));
+  onCleanup(() => holdRail(holdOwner, "drag", false));
   let holdTimer: number | null = null;
   let suppressClickGroupId: string | null = null;
   let projectEl: HTMLDivElement | undefined;
@@ -920,6 +760,8 @@ const RoomGroupRail: Component<RoomGroupRailProps> = (props) => {
     onCleanup(() => document.removeEventListener("click", containContextMenuClick, false));
   });
   let dismissContextMenu: ((ev?: Event) => void) | null = null;
+  let contextMenuCloseTimer: number | undefined;
+  let contextMenuRegistrationTimer: number | undefined;
 
   createEffect(() => {
     workgroupGroupsStore.reconcileActiveProject(props.projects.map((project) => project.path));
@@ -930,6 +772,13 @@ const RoomGroupRail: Component<RoomGroupRailProps> = (props) => {
     return path ? (props.projects.find((project) => project.path === path) ?? null) : null;
   });
 
+  createEffect(() => holdRail(WHOLE_RAIL, "menu", contextTarget() !== null));
+  createEffect(() => holdRail(WHOLE_RAIL, "dialog", showArchived() || editingProject() !== null));
+  onCleanup(() => {
+    holdRail(WHOLE_RAIL, "menu", false);
+    holdRail(WHOLE_RAIL, "dialog", false);
+  });
+
   let previousProjects: ProjectState[] = [];
   createComputed(() => {
     const projects = props.projects;
@@ -938,7 +787,15 @@ const RoomGroupRail: Component<RoomGroupRailProps> = (props) => {
     previousProjects = projects;
   });
 
+  const cancelContextMenuClose = () => {
+    window.clearTimeout(contextMenuCloseTimer);
+    contextMenuCloseTimer = undefined;
+  };
+
   const cleanupContextMenu = () => {
+    cancelContextMenuClose();
+    window.clearTimeout(contextMenuRegistrationTimer);
+    contextMenuRegistrationTimer = undefined;
     if (!dismissContextMenu) return;
     window.removeEventListener("click", dismissContextMenu);
     window.removeEventListener("contextmenu", dismissContextMenu);
@@ -963,29 +820,42 @@ const RoomGroupRail: Component<RoomGroupRailProps> = (props) => {
     });
   };
 
+  const closeContextMenu = () => {
+    setContextTarget(null);
+    cleanupContextMenu();
+  };
+
+  const scheduleContextMenuClose = () => {
+    cancelContextMenuClose();
+    const timer = window.setTimeout(() => {
+      if (contextMenuCloseTimer !== timer) return;
+      contextMenuCloseTimer = undefined;
+      if (!contextMenuEl?.matches(":hover")) closeContextMenu();
+    }, 1500);
+    contextMenuCloseTimer = timer;
+  };
+
   const openContextMenu = (event: MouseEvent, target: RailContextTarget) => {
     event.preventDefault();
     event.stopPropagation();
     cleanupContextMenu();
     setContextMenuPos({ x: event.clientX, y: event.clientY });
     setContextTarget(target);
+    scheduleContextMenuClose();
     const dismiss = (ev?: Event) => {
       if (ev instanceof KeyboardEvent && ev.key !== "Escape") return;
-      setContextTarget(null);
-      cleanupContextMenu();
+      closeContextMenu();
     };
-    dismissContextMenu = dismiss;
-    setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      if (contextMenuRegistrationTimer !== timer) return;
+      contextMenuRegistrationTimer = undefined;
       positionContextMenu(event.clientX, event.clientY);
+      dismissContextMenu = dismiss;
       window.addEventListener("click", dismiss);
       window.addEventListener("contextmenu", dismiss);
       window.addEventListener("keydown", dismiss as EventListener);
-    });
-  };
-
-  const closeContextMenu = () => {
-    setContextTarget(null);
-    cleanupContextMenu();
+    }, 0);
+    contextMenuRegistrationTimer = timer;
   };
 
   createEffect(() => {
@@ -1082,6 +952,8 @@ const RoomGroupRail: Component<RoomGroupRailProps> = (props) => {
             }}
             class="session-context-menu"
             style={{ left: `${contextMenuPos().x}px`, top: `${contextMenuPos().y}px` }}
+            onPointerEnter={cancelContextMenuClose}
+            onPointerLeave={scheduleContextMenuClose}
             data-ac-testid="workgroupGroups.contextMenu"
             data-ac-role="menu"
           >

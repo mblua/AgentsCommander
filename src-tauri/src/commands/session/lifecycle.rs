@@ -751,7 +751,7 @@ pub(crate) async fn prepare_restore_lifecycle_authority<R: tauri::Runtime>(
         return Err(crate::session::selection::SelectionCoordinatorError::Unavailable.to_string());
     };
     let mut root_directory = if root_request {
-        Some(crate::config::root_agent::ensure_root_agent_dir()?)
+        Some(crate::config::root_agent::startup::ensure_root_agent_dir()?)
     } else {
         None
     };
@@ -788,7 +788,7 @@ pub(crate) async fn prepare_restore_lifecycle_authority<R: tauri::Runtime>(
                 return Ok((authority, root_directory));
             }
             LifecycleAuthorityAdmission::NeedsRootDirectory => {
-                root_directory = Some(crate::config::root_agent::ensure_root_agent_dir()?);
+                root_directory = Some(crate::config::root_agent::startup::ensure_root_agent_dir()?);
             }
             LifecycleAuthorityAdmission::Waiting => {
                 transaction.invalidate_restore_ownership();

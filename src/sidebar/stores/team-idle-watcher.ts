@@ -6,12 +6,19 @@ import { settingsStore } from "../../shared/stores/settings";
 import { sessionsStore } from "./sessions";
 import { projectStore } from "./project";
 import type { ProjectState } from "./project";
-import { findReplicaSession, isRoomSessionBusy, roomCiRunning, roomIsRawActive } from "../components/room-session-source";
+import {
+  findReplicaSession,
+  isRoomSessionBusy,
+  roomCiRunning,
+  roomIsRawActive
+} from "../components/room-session-source";
 import { confirmedRoomIsActive, roomActivityKey } from "./room-activity";
 
 export const GRACE_MS = 4000;
 
 const [osFocused, setOsFocused] = createSignal(true);
+/** The main window has the focus; followed while the watcher runs. */
+export { osFocused };
 
 export function shouldSuppressBeep(
   roomKey: string,
@@ -135,7 +142,11 @@ function captureCompletion(
   sample: RoomSample,
   generation: number,
 ): CompletionLatch | undefined {
-  if (!previous || !allSessionsIdle(sample.busy) || !hasBusyToIdleTransition(previous, sample.busy)) return;
+  if (
+    !previous ||
+    !allSessionsIdle(sample.busy) ||
+    !hasBusyToIdleTransition(previous, sample.busy)
+  ) return;
   const contributingIds = new Set<string>();
   for (const [id, busy] of previous) {
     if (busy && sample.busy.get(id) === false) contributingIds.add(id);

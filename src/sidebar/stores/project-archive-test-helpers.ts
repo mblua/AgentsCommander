@@ -1,7 +1,10 @@
 import { vi } from "vitest";
 import type { TaskSnapshot } from "../../shared/types";
 
-type ProjectMethods = Record<"open" | "newProject" | "discover" | "remove" | "archive" | "unarchive", ReturnType<typeof vi.fn>>;
+type ProjectMethods = Record<
+  "open" | "newProject" | "discover" | "remove" | "archive" | "unarchive",
+  ReturnType<typeof vi.fn>
+>;
 
 export function createArchiveIpcMock({ projectMethods }: { projectMethods: ProjectMethods }) {
   return {

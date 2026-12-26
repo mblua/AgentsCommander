@@ -218,7 +218,7 @@ fn assert_frozen(id: &str, hits: &[Hit], pin: &Pin) {
 #[test]
 fn the_inventory_is_the_certified_file_set() {
     let sources = rust_sources();
-    assert_eq!(sources.len(), 1728, "inventory count");
+    assert_eq!(sources.len(), 1794, "inventory count");
     for (path, text) in &sources {
         assert!(path.starts_with("src-tauri/src/"), "path form: {path}");
         assert!(!path.contains('\\'), "path separator: {path}");
@@ -469,11 +469,8 @@ fn p10_is_frozen() {
     let pin = Pin {
         total: 4,
         distinct: 4,
-        sha256: "57281ABE448E14C1C8FF2682B3B331BAF24D8FA8228A9B71BE1E3E3C150709CC",
-        per_file: &[
-            ("config/coding_agent_profiles.rs", 2),
-            ("config/coding_agent_profiles/replica_profile.rs", 2),
-        ],
+        sha256: "131AA5D48253C25642FA4F0D8DFEA5F035119B1C37B701B5FCEE786F1D90775D",
+        per_file: &[("config/coding_agent_profiles/replica_profile.rs", 4)],
     };
     assert_frozen("P10", &line_census(P10, Scope::All), &pin);
 }

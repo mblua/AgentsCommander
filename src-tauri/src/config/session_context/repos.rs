@@ -1,60 +1,7 @@
-//! Writes the combined context file and holds path checks for repos,
-//! Agent Matrix folders and the .ac root. It does not render templates.
+//! Repo and agent paths, shared directories and cache keys.
+use crate::filesystem::directories;
 
-use super::detect_git_branch;
-use super::{
-    canonical_or_original, display_path, find_ac_root, is_replica_agent_dir,
-    managed_template_local_override, resolve_replica_matrix_root, simple_hash,
-    strip_yaml_frontmatter, ROLE_MD_FILENAME,
-};
-use crate::config::instance_artifacts::CONTEXT_CACHE_DIR_NAME;
-use crate::filesystem::{directories, documents};
-use std::ffi::OsStr;
 use std::path::Path;
-
-pub(crate) fn write_combined_context_file(
-    cwd: &str,
-    resolved_paths: &[(String, std::path::PathBuf)],
-    filename_prefix: &str,
-) -> Result<String, String> {
-    let mut combined = String::new();
-    let mut first = true;
-
-    for (label, path) in resolved_paths {
-        // The base read still runs and still surfaces its error even when
-        // an override exists, so an unreadable, non-UTF-8 or directory-shaped base is
-        // reported exactly as it is today.
-        let base_content = documents::read_configured_context(path)
-            .map_err(|e| format!("Failed to read context file {}: {}", path.display(), e))?;
-        let content = managed_template_local_override(path).unwrap_or(base_content);
-        let content: &str = if path.file_name() == Some(OsStr::new(ROLE_MD_FILENAME)) {
-            strip_yaml_frontmatter(&content)
-        } else {
-            &content
-        };
-        if first {
-            combined.push_str(content);
-            first = false;
-        } else {
-            combined.push_str(&format!("\n\n---\n\n# Context: {label}\n\n"));
-            combined.push_str(content);
-        }
-    }
-
-    let config_dir = super::super::config_dir()
-        .ok_or_else(|| "Could not resolve app config directory".to_string())?;
-    let context_dir = config_dir.join(CONTEXT_CACHE_DIR_NAME);
-    crate::filesystem::session_context::ensure_context_directory(&context_dir)
-        .map_err(|e| format!("Failed to create context-cache dir: {e}"))?;
-
-    let hash = simple_hash(cwd);
-    let file_path = context_dir.join(format!("{filename_prefix}-{hash}.md"));
-    crate::filesystem::session_context::write_context_cache(&file_path, &combined)
-        .map_err(|e| format!("Failed to write combined context file: {e}"))?;
-
-    Ok(file_path.to_string_lossy().to_string())
-}
-
 pub(crate) fn resolved_paths_include_path(
     resolved_paths: &[(String, std::path::PathBuf)],
     candidate: &std::path::Path,
@@ -308,4 +255,185 @@ pub(crate) fn render_agent_repos_containerized(
     }
 
     md
+}
+
+/// Backstop for a project or a room that predates shared locations. Bootstrap
+/// (`config::seeded_context_templates`) and room creation (`commands::entity_creation`)
+/// create these eagerly and hard-error on failure.
+///
+/// Takes BOTH the raw and the canonical agent root and applies the SAME two-name Root
+/// guard as the content selection at :187-188. A Root Agent directory that is a junction
+/// onto a replica path has a raw basename of `ac-root-agent` and a canonical basename of
+/// `__agent_<name>`; guarding on one name only would create directories on that Root
+/// Agent's behalf. `T10` pins this.
+///
+/// Resolves with the SAME `replica_shared_roots` the renderer uses, from the SAME
+/// canonical root, so creation and rendering can never disagree about which directories
+/// entry 5 and entry 6 name. `T13` pins that a session start creates them and `T6b` that
+/// the resolver gates the creation.
+///
+/// Best-effort on purpose: refusing to start a session because a shared directory could
+/// not be created would be a worse outcome than the grant it protects. A grant over a
+/// directory that is missing fails at use time with an ordinary filesystem error, and
+/// the warning below names the path. `T11` pins that a failure does not fail the session.
+pub(crate) fn ensure_replica_shared_locations(agent_root: &str, canonical_root: &str) {
+    if crate::config::root_agent::is_root_agent_dir_name(agent_root)
+        || crate::config::root_agent::is_root_agent_dir_name(canonical_root)
+    {
+        return;
+    }
+    let Some((ac_root, room_root)) = replica_shared_roots(canonical_root) else {
+        return;
+    };
+    if let Err(e) = crate::config::shared_locations::create_project_shared_dirs(&ac_root) {
+        log::warn!(
+            "[session_context] #1795 could not create project shared dirs under {}: {}",
+            ac_root.display(),
+            e
+        );
+    }
+    if let Err(e) = crate::config::shared_locations::create_room_shared_dir(&room_root) {
+        log::warn!(
+            "[session_context] #1795 could not create room shared dir under {}: {}",
+            room_root.display(),
+            e
+        );
+    }
+}
+
+/// Resolve the canonical Agent Matrix root for a WG replica from config.json "identity".
+pub(crate) fn resolve_replica_matrix_root(replica_root: &str) -> Result<Option<String>, String> {
+    if !is_replica_agent_dir(replica_root) {
+        return Ok(None);
+    }
+    let replica_path = std::path::Path::new(replica_root);
+    crate::config::replica_identity::read_and_repair_wg_replica_config(
+        replica_path,
+        crate::config::replica_identity::WG_REPLICA_REQUIRED_CONTEXT,
+    )
+    // Canonicalize so the embedded matrix path matches the canonicalized
+    // replica root (`canonical_root` in `ensure_session_context_with_config`)
+    // and the skills roots. Without this, a non-canonical base dir (e.g. CI
+    // runner 8.3 short names or differing case) makes the matrix path diverge
+    // from every other rendered path and from `assert_contains_canonical_path`.
+    .map(|(_, identity)| Some(display_path(&canonical_or_original(&identity.matrix_dir))))
+    .map_err(|e| {
+        format!(
+            "Invalid Room replica identity for '{}': {}",
+            replica_path.display(),
+            e
+        )
+    })
+}
+
+pub(crate) fn canonical_or_original(path: &std::path::Path) -> std::path::PathBuf {
+    crate::filesystem::session_context::canonical_context_source(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
+pub(crate) fn find_ac_root(path: &std::path::Path) -> Option<std::path::PathBuf> {
+    crate::config::ac_root::find_ac_root_ancestor(path).map(|p| canonical_or_original(&p))
+}
+
+/// The project `.ac` root and the room root for an authoritative room replica, or
+/// `None` for anything else.
+///
+/// #1795. This is deliberately STRICTER than `phone::messaging::workgroup_root`, which
+/// gates Golden Rule branch A. `workgroup_root` walks ancestors and accepts any
+/// descendant, at any depth, of any `room-<n>-`/`wg-<n>-` directory under any parent
+/// (`phone/messaging.rs:146-157`, `:372-383`). Entry 4 can afford that, because it
+/// renders a path INSIDE the room. Entry 5 renders paths in the room's PARENT, so the
+/// loose predicate would grant read and write over `<anything>/plans`, `<anything>/tools`,
+/// `<anything>/errors` and `<anything>/project-shared` for an input such as
+/// `C:/x/room-1-t/__agent_dev/sub/nested` or `C:/x/room-1-t/notanagent`. Those are not
+/// attacks; they are ordinary directories that exist and resolve, and round 1's resolver
+/// would have granted them. This one fails closed instead.
+///
+/// The three checks below are exactly the first three of
+/// `config::ac_root::wg_replica_layout_from_agent_dir` (`config/ac_root.rs:127-173`),
+/// and they are pure NAME checks, so this function touches no disk and section 6's
+/// deterministic byte budget is unaffected (3.2).
+///
+/// There is no Root Agent check here and none is needed: `ROOT_AGENT_DIR_NAME` is
+/// `"ac-root-agent"` (`config.rs:49`), which never begins with `__agent_`, so check
+/// one already rejects every Root Agent directory. The Root Agent exclusion that IS
+/// load-bearing lives at the call sites: `session_context.rs:187-188` for rendering and
+/// `ensure_replica_shared_locations` for creation, both testing the raw AND the
+/// canonical basename.
+pub(crate) fn replica_shared_roots(
+    agent_root: &str,
+) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let agent_path = Path::new(agent_root);
+
+    // 1. the agent directory itself must be an `__agent_` replica
+    if !agent_path
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .map(|name| name.starts_with("__agent_"))
+        .unwrap_or(false)
+    {
+        return None;
+    }
+
+    // 2. its DIRECT parent must be the room root. Using the parent rather than
+    //    `workgroup_root`'s ancestor walk is what rejects a nested non-replica.
+    let room_root = agent_path.parent()?;
+    if !crate::config::entity_prefix::has_entity_prefix(
+        room_root.file_name().and_then(std::ffi::OsStr::to_str)?,
+    ) {
+        return None;
+    }
+
+    // 3. the room's parent must be a Project AC Root BY NAME (`.ac`).
+    let ac_root = room_root.parent()?;
+    if !crate::config::ac_root::is_ac_root_name(
+        ac_root.file_name().and_then(std::ffi::OsStr::to_str)?,
+    ) {
+        return None;
+    }
+
+    Some((ac_root.to_path_buf(), room_root.to_path_buf()))
+}
+
+pub(crate) fn is_replica_agent_dir(cwd: &str) -> bool {
+    std::path::Path::new(cwd)
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .map(|name| name.starts_with("__agent_"))
+        .unwrap_or(false)
+}
+
+/// Detect git branch for a given directory path.
+pub(crate) fn detect_git_branch(dir: &str) -> Option<String> {
+    crate::process::git::context::detect_session_branch(dir)
+}
+
+/// Convert a path to a stable, user-facing display string on Windows.
+pub(crate) fn display_path(path: &std::path::Path) -> String {
+    crate::path_utils::path_to_string_without_windows_verbatim_prefix(path)
+}
+
+/// The Root Agent's dedicated context builder.
+///
+/// Root never enters `build_replica_context`, so the global sentinel token can
+/// never reach that builder's `$AGENTSCOMMANDER_CONTEXT` branch and no
+/// `Ok(None)` fallback can drop Root's mandatory governance. The code-owned
+/// runtime prologue is always the first resolved path, even when `context[]` is
+/// absent, null, non-array, or empty; the configured raw Root files follow in
+/// their stored order.
+pub(crate) fn root_context_candidate(root: &str) -> bool {
+    crate::config::root_agent::is_root_agent_dir_name(root)
+        || crate::config::root_agent::is_root_agent_path(root)
+        || crate::filesystem::session_context::canonical_context_source(root).is_ok_and(|path| {
+            crate::config::root_agent::is_root_agent_dir_name(&display_path(&path))
+        })
+}
+
+/// Simple deterministic hash for a string (for temp file naming).
+pub(crate) fn simple_hash(s: &str) -> u64 {
+    let mut hash: u64 = 5381;
+    for byte in s.bytes() {
+        hash = hash.wrapping_mul(33).wrapping_add(u64::from(byte));
+    }
+    hash
 }

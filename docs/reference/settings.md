@@ -24,7 +24,8 @@ The settings file in that directory is `settings.30.instance.no-git.json`. Relea
 
 - The file is **JSON** (not JSONC, not YAML). Comments are not allowed.
 - AC reads at startup and on `update_settings` IPC calls.
-- If you edit `settings.30.instance.no-git.json` **while the app is running**, your changes may be clobbered by the next in-memory save. For manual-only fields such as `specBoardEnabled`, edit while AC is closed, or reload settings before using any Settings save path.
+- Edit `settings.30.instance.no-git.json` while AC is closed. If you edit it while AC runs,
+  reload settings before saving in the app. Otherwise the next save can overwrite your edits.
 - `terminalSnapshotsEnabled` is security-sensitive and defaults to `true`. AgentsCommander's own writers serialize through a file lock, and only the dedicated Settings compare-and-set action can change an explicit value. One exception follows from the default: in a legacy file with no `terminalSnapshotsEnabled` key, any unrelated whole-settings save materializes `true`, because an absent key already means enabled. Write an explicit `false` if you want the capability off. An out-of-process editor that ignores that lock remains last-writer authority.
 - AC tolerates unknown fields (`serde` skips them) so adding a field will not break an older binary, but the older binary will not honor it.
 
@@ -73,6 +74,7 @@ A minimal `settings.30.instance.no-git.json`:
   ],
   "telegramBots": [],
   "raiseTerminalOnClick": true,
+  "autoHideGroupRail": true,
   "voiceToTextEnabled": false,
   "geminiApiKey": "",
   "geminiModel": "gemini-2.5-flash",
@@ -333,6 +335,43 @@ The chip colour and the notice have separate switches, because they have differe
 
 The two `gitSweep*` dials are manual-only (no UI) and are read from the in-memory settings, so an edit takes effect on the next **restart**.
 
+### Feature flags
+
+Open **Settings → General → Feature flags**, change any checkboxes and select **Save**.
+The groups stay in the same order when you change values. Each notification has its own
+switch. Where indicated, restart AgentsCommander after saving.
+If `settings.50.personal.no-git.json` sets a flag, its value takes precedence on restart.
+The numeric sweep settings, including `ciSweepMinIntervalSecs` and `branchStalenessIntervalSecs`,
+remain file-only.
+
+#### Stable
+
+| Setting | Key | Default | Applies |
+|---|---|---|---|
+| Menu guard | `menuGuardEnabled` | `true` | |
+| Remote agent help downloads | `remoteAgentHelpEnabled` | `true` | Restart to load help. |
+| Auto-generate task titles | `autoGenerateTaskTitle` | `true` | Next eligible orchestrator launch |
+| Check CI activity | `ciActivityEnabled` | `true` | Restart |
+| Notify orchestrator of CI activity | `ciActivityNotifyOrchestrator` | `true` | Restart |
+| Check branch staleness | `branchStalenessEnabled` | `true` | Restart |
+| Notify orchestrator of branch staleness | `branchStalenessNotifyOrchestrator` | `true` | Restart |
+
+#### In development, do not use
+
+| Setting | Key | Default | Applies |
+|---|---|---|---|
+| Co-managed rooms | `coManagedEnabled` | `false` | Restart |
+| Container options | `containerOptionsEnabled` | `false` | Reload settings or restart. |
+| Coding agent installation actions | `codingAgentInstallEnabled` | `false` | |
+| Spec Board button | `specBoardEnabled` | `false` | |
+| Web browser (WWW) button | `webBrowserEnabled` | `false` | |
+
+The Container options flag shows or hides container settings. The Spec Board and WWW
+switches only affect the sidebar buttons. Spec Board commands and the browser CLI remain
+available. The installation switch shows or hides the command, copy action, Install and output.
+Presence and support indicators and agent selection stay available. Backend authorization and
+installer behavior are unchanged.
+
 ### Window & UI
 
 | Field | Type | Default | Description |
@@ -340,6 +379,7 @@ The two `gitSweep*` dials are manual-only (no UI) and are read from the in-memor
 | `sidebarAlwaysOnTop` | bool | `false` | Pin sidebar above other windows. |
 | `mainAlwaysOnTop` | bool | `false` | Pin the unified main window. |
 | `raiseTerminalOnClick` | bool | `true` | Raise the terminal window when clicking a session. |
+| `autoHideGroupRail` | bool | `true` | Hide the group rail and show it over the sidebar when the pointer reaches the window edge. |
 | `mainSidebarWidth` | number | platform-default | Sidebar pane width inside the main window. Clamped to `[200, 600]`. |
 | `mainSidebarSide` | `"left" \| "right"` | `"right"` | Side of the main window where the sidebar lives. |
 | `mainZoom` / `terminalZoom` / `sidebarZoom` | number | `1.0` | Per-window zoom (1.0 = 100%). |
@@ -347,9 +387,9 @@ The two `gitSweep*` dials are manual-only (no UI) and are read from the in-memor
 | `mainWindowDisplayState` | `"normal"` \| `"maximized"` | `"normal"` | Saved display state of the unified main window. The key is optional; a missing value reads as `normal`. Fullscreen and minimized are never saved. |
 | `sidebarGeometry` / `terminalGeometry` | object \| null | `null` | Legacy keys from the two-window layout. AC reads them at load; when the file has no `mainGeometry` and no local overlay pins it, `terminalGeometry` seeds `mainGeometry`. |
 | `themeLight` | bool | `false` | Light theme on; dark theme when false. Fresh and missing values default to dark. |
-| `specBoardEnabled` | bool | `false` | Shows the Spec Board toolbar button when true. This only controls the sidebar toolbar entrypoint; backend Spec Board commands remain callable and this is not an access-control or security boundary. |
-| `webBrowserEnabled` | bool | `false` | Shows the sidebar **WWW** (embedded web browser) button when true. Manual opt-in only: set it in `settings.30.instance.no-git.json` while AC is closed, then restart. Gates the button only; the CLI path that opens the browser is unchanged. |
-| `codingAgentInstallEnabled` | bool | `false` | Shows eligible Coding Agent installation actions (command, copy, Install and output) when `true`. To opt in, close AgentsCommander, set this key to `true` in the active configuration directory's `settings.30.instance.no-git.json`, then restart. Omitted or `false` hides the actions; presence/support chips and agent selection remain available. Controls UI visibility only, not backend authorization or installer correctness. |
+| `specBoardEnabled` | bool | `false` | Shows the Spec Board toolbar button. |
+| `webBrowserEnabled` | bool | `false` | Shows the **WWW** browser button in the sidebar. |
+| `codingAgentInstallEnabled` | bool | `false` | Shows eligible installation actions. |
 | `sidebarStyle` | string | `"noir-minimal"` | Sidebar visual variant. Options: `noir-minimal`, `card-sections`, `command-center`, `deep-space`, `arctic-ops`, `obsidian-mesh`, `neon-circuit`. |
 | `soundsEnabled` | bool | `true` | Master switch for all app-emitted sounds. |
 | `teamIdleBeepEnabled` | bool | `true` | Beep when a team transitions from busy → all-idle. Gated by `soundsEnabled`. |
@@ -370,7 +410,7 @@ The main window's placement is the pair `mainGeometry` + `mainWindowDisplayState
 
 While the app runs, AC coalesces moves and resizes for 500 ms and then saves both keys. On every accepted quit route it awaits one flush of the latest placement for at most 2 seconds before quitting; a flush that times out or fails logs the failure and the quit continues, so the next start uses the placement already on disk.
 
-At startup AC converts the saved physical rectangle to logical pixels and restores it when it is still visible on a connected monitor (more than a 50 px overlap in both axes). An off-screen rectangle falls back to the centered default: no larger than 1400x900, centered on the primary monitor (with no monitor reported, AC assumes a 1920x1080 screen at the origin). A saved `"maximized"` state is requested after the window opens; if maximizing fails, AC logs a warning and leaves the window normal. On a testable build, a launch placement (`AC_TEST_WINDOW_PLACEMENT` or its CLI flags) overrides both saved keys for that launch. See [Windowing and multimonitor tests](../testing/10-windowing-and-multimonitor.md).
+At startup AC converts the saved physical rectangle to logical pixels and restores it when it is still visible on a connected monitor (more than a 50 px overlap in both axes). An off-screen rectangle falls back to the centered default: no larger than 1400x900, centered on the primary monitor (with no monitor reported, AC assumes a 1920x1080 screen at the origin). A saved `"maximized"` state is requested after the window opens; if maximizing fails, AC logs a warning and leaves the window normal. On a testable build, a launch placement (`AC_TEST_WINDOW_PLACEMENT` or its CLI flags) overrides both saved keys for that launch.
 
 Every writer that saves the whole settings object keeps a present, non-`null` on-disk value of each key, so unrelated settings saves do not clobber a hand-edited placement; a missing key or an explicit `null` counts as absent and can be filled from the caller's value. The narrow placement command is the only writer that changes the values deliberately. A window move or an accepted quit rewrites them, so edit these keys while AC is closed.
 
@@ -437,7 +477,7 @@ Seven top-level keys, all in `settings.30.instance.no-git.json`, all global. `co
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `coManagedEnabled` | bool | `false` | Global Co-managed switch. **Off by default because the feature is in development.** While `false`, no room is co-managed, the **Co-managed** checkbox is not drawn and no Jev call is made, whatever the room flags say. No UI control: edit `settings.30.instance.no-git.json` and restart AC. |
+| `coManagedEnabled` | bool | `false` | Global switch in [Feature flags](#feature-flags). |
 | `jevApiKey` | string | `""` | Jev API key. Plaintext — protect your account. **Empty means the feature is inert**, in every room, whatever the room flags say. |
 | `jevModel` | string | `jev-1.13.0` | Classification model. A **pinned** version, not a floating tag. |
 | `jevEndpoint` | string | `https://api.typesafe.ai/v1/systemone` | The Typesafe System One endpoint the candidate text and catalog questions are sent to. |
@@ -446,6 +486,9 @@ Seven top-level keys, all in `settings.30.instance.no-git.json`, all global. `co
 | `jevMargin` | f32 | `0.15` | Minimum margin the winner must hold over the runner-up. |
 
 **Why the model default is pinned.** The `0.70` threshold and the `0.15` margin were **measured on `jev-1.13.0`**. That is why the default is a pinned version rather than a floating tag: changing the model leaves those two numbers unmeasured, and AC cannot tell you what they should be instead.
+
+With the global switch off, AC hides the Co-managed checkbox and makes no Jev calls.
+All rooms remain unmanaged regardless of their individual flags.
 
 #### The room file: `<room-root>/.co-managed/config.json`
 
@@ -499,9 +542,10 @@ distributed agents. The API's IP/ADDRESS display and `apiServerEnabled`,
 `apiServerBind`, and `apiServerPort` do not configure the web listener.
 
 The safe defaults remain `webServerEnabled: false` and
-`webServerBind: "127.0.0.1"`. External access is an explicit opt-in, and it
-exposes live terminal content to every party that can reach and authenticate to
-the listener.
+`webServerBind: "127.0.0.1"`. The question board button can start the server for
+the current session, only on a loopback address and without changing these
+settings. External access is an explicit opt-in, and it exposes live terminal
+content to every party that can reach and authenticate to the listener.
 
 To configure Web Remote Access for a trusted LAN:
 

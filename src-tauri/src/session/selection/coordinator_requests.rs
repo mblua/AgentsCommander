@@ -16,10 +16,13 @@ use uuid::Uuid;
 #[cfg(test)]
 use super::admission::BlockingSeedWorkState;
 use super::admission::{
-    CoordinatorPhase, CriticalAdmissionGuard, CriticalAdmissionKey, CriticalAdmissionKind,
-    CriticalAdmissionOutcome, CriticalAdmissionReservation, WatchdogKillOutcome,
+    CoordinatorPhase, CriticalAdmissionKey, CriticalAdmissionKind, CriticalAdmissionOutcome,
+    WatchdogKillOutcome,
 };
-use super::envelope::{CoordinatorEnvelope, RestoreSubmissionPhaseGuard};
+use super::envelope::{
+    CoordinatorEnvelope, CriticalAdmissionGuard, CriticalAdmissionReservation,
+    RestoreSubmissionPhaseGuard,
+};
 use super::payload::{
     SelectionCause, SelectionCoordinatorError, SelectionMode, SessionSelection,
     TrustedCreateIntent, TrustedResourceIntent,

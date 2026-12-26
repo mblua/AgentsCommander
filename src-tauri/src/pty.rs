@@ -1,6 +1,18 @@
 //! Pseudo-terminal sessions: local and container backends, input routing and
 //! injection, output handling, idle and menu detection, and the session manager.
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PendingSpawn {
+    pub cwd: String,
+    pub label: String,
+}
+
+pub(crate) trait ArchiveLiveness: Send + Sync {
+    fn snapshot(&self, ids: &[uuid::Uuid]) -> (Vec<PendingSpawn>, Vec<bool>);
+}
+
+pub struct ArchivePty<'a>(pub(crate) &'a dyn ArchiveLiveness);
+
 pub(crate) mod agent_quota; // weekly quota reading per agent session
 pub mod backend;
 pub(crate) mod backend_kind;

@@ -7,34 +7,16 @@
 //! outbox files written by the CLI subprocess. On non-Windows the simulator
 //! remains an in-process Rust helper.
 
+use cli_test_fixture::{self as cli_binary, spawn_lock, Fixture as Tmp};
 #[cfg(not(target_os = "windows"))]
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard};
 
 #[cfg(not(target_os = "windows"))]
 use std::sync::mpsc;
 #[cfg(not(target_os = "windows"))]
 use std::time::{Duration, Instant};
-
-/// Excludes one test's open write descriptor on a freshly copied binary from
-/// overlapping another test's fork/exec.
-///
-/// These tests run in parallel and each copies the binary into its own temp dir
-/// before exec'ing it. `Command::spawn` forks, and the child inherits the write
-/// descriptor another thread still holds on *its* copy; exec'ing a binary that
-/// any process holds open for writing fails with `ETXTBSY`. Covering both the
-/// copy and the spawn closes that window. The lock is released before output is
-/// collected, so the binary runs themselves still overlap.
-static SPAWN_LOCK: Mutex<()> = Mutex::new(());
-
-fn spawn_lock() -> MutexGuard<'static, ()> {
-    // A test that panics elsewhere must not disable the guard for the rest.
-    SPAWN_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 fn command_for_binary(bin: &Path) -> Command {
     let mut command = Command::new(bin);
@@ -48,44 +30,6 @@ fn command_for_binary(bin: &Path) -> Command {
 fn config_dir_for_bin(bin: &Path) -> PathBuf {
     let stem = bin.file_stem().expect("bin stem").to_string_lossy();
     bin.parent().expect("bin parent").join(format!(".{stem}"))
-}
-
-struct Tmp(PathBuf);
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-impl Tmp {
-    fn new(prefix: &str) -> Self {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        std::process::id().hash(&mut h);
-        std::thread::current().id().hash(&mut h);
-        let path = std::env::temp_dir().join(format!(
-            "ac-{}-{}-{}",
-            prefix,
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos()),
-            h.finish()
-        ));
-        std::fs::create_dir_all(&path).expect("create tmp dir");
-        Self(path)
-    }
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-fn copy_binary_into(tmp: &Path) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let dst = tmp.join(src.file_name().expect("binary file name"));
-    {
-        let _guard = spawn_lock();
-        std::fs::copy(src, &dst).expect("copy binary");
-    }
-    dst
 }
 
 struct Fixture {
@@ -990,4 +934,10 @@ fn session_authority_reaches_daemon_and_returns_normally() {
         let msg: serde_json::Value = serde_json::from_str(&body).expect("delivered JSON");
         assert_eq!(msg["from"], from, "{from}: delivered message sender");
     }
+}
+
+fn copy_binary_into(tmp: &Path) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    let name = src.file_name().expect("binary file name").to_string_lossy();
+    cli_binary::place_binary(src, tmp, &name)
 }

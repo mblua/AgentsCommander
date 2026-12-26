@@ -129,7 +129,7 @@ impl ProtectedFixture {
         }
         tracker.mark_work_bootstrapped();
         tracker.try_enable_readiness().unwrap();
-        tracker.apply_settings(true, 30, past);
+        tracker.apply_settings(true, 60, past);
         // Re-publish the real route identities on the fake Instant timeline
         // before admitting this test's first policy. No retirement is forged.
         for (identity, eligible) in [(&member, true), (&leader, false)] {

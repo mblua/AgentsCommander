@@ -1,18 +1,36 @@
 //! Windows Restart Manager scan for room-delete diagnostics: finds processes holding files.
 //! Runs a bulk pass with binary-search fallback for bad files, then a per-file pass that
 //! attributes up to `MAX_FILES_PER_PROCESS` files to each blocker PID.
-//! Owns only short-lived RM sessions (`RmSession` ends them on drop); file collection and
-//! the report types live in the parent `wg_delete_diagnostic` module.
+//! Collects resources and owns short-lived RM sessions (`RmSession` ends them on drop).
 
-use super::collect_files_to_probe;
-use super::diagnostic_error;
-use super::win32_error;
-use super::BlockerProcess;
-use super::DiagnosticError;
-use super::MAX_FILES_PER_PROCESS;
+use super::blocker::{
+    diagnostic_error, win32_error, BlockerProcess, DiagnosticError, MAX_FILES_PER_PROCESS,
+};
 use crate::filesystem::room_diagnostics::room_lock_resource_exists as resource_exists;
 use std::path::Path;
 use std::path::PathBuf;
+
+#[cfg(windows)]
+const MAX_FILES_TO_PROBE: usize = 200;
+
+/// Walk the workgroup tree breadth-first and collect up to `MAX_FILES_TO_PROBE` absolute
+/// resource paths to feed `RmRegisterResources`.
+///
+/// Priority order in the output:
+///   1. **Directories** — WG root, top-level `repo-*` and `__agent_*` subdirs,
+///      and `messaging/` if present. Surfaces dir-handle holders (terminal
+///      cwd, IDE workspace open, file watchers via `ReadDirectoryChangesW`)
+///      that file-only registration misses.
+///   2. **Hot lock files** — lock-prone git metadata (`.lock`, `index`,
+///      `HEAD`, etc.) so the budget can't be exhausted on a single
+///      `.git/objects/` subtree.
+///   3. **Cold files** — everything else, until the cap is hit.
+///
+/// Skips dirs we can't read; never follows symlinks.
+#[cfg(windows)]
+pub(crate) fn collect_files_to_probe(wg_dir: &Path) -> Vec<PathBuf> {
+    crate::filesystem::room_diagnostics::collect_room_lock_resources(wg_dir, MAX_FILES_TO_PROBE)
+}
 
 use std::collections::{HashMap, HashSet};
 use std::os::windows::ffi::OsStrExt;

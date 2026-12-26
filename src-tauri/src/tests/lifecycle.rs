@@ -847,3 +847,35 @@ fn idle_git_and_discovery_are_held_by_the_real_restore_completion_barrier() {
     }
     assert_eq!(*starts.lock().unwrap(), ["idle", "git", "discovery"]);
 }
+
+#[test]
+fn claude_legacy_context_resolution_respects_command_and_exact_bytes() {
+    use crate::pty::context_scrape::{pattern, rows};
+
+    let legacy = r"(?:\[[^\]]+\] ctx|^ {2}Context [░█]+) (\d{1,3})%";
+    let current = r"(?:^ {2}Context [░█]+|^.*?\[[^\]]+\] ctx|\| ctx) (\d{1,3})%|\| ctx --";
+    let edited = format!("{legacy} ");
+    for (command, source, expected) in [
+        (Some("claude"), legacy, current),
+        (Some(r#""claude" --model opus"#), legacy, current),
+        (Some(r#""pi" --model claude"#), legacy, legacy),
+        (None, legacy, legacy), // codex fixture
+        (Some("claude"), edited.as_str(), edited.as_str()),
+        (Some("\"claude"), legacy, legacy),
+    ] {
+        let mut settings = settings_with_context_regex(source);
+        if let Some(command) = command {
+            settings.agents[0].command = command.to_string();
+        }
+        let id = settings.agents[0].id.clone();
+        let patterns = resolved(settings);
+        assert_eq!(patterns[&id], expected, "{command:?}");
+        if expected == current {
+            let compiled = pattern::compile(&patterns[&id]).unwrap();
+            assert_eq!(
+                rows::extract(&compiled, &["Opus | ctx 12%".into()]),
+                Some(12)
+            );
+        }
+    }
+}

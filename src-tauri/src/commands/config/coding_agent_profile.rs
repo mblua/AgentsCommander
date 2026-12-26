@@ -13,7 +13,19 @@ use crate::config::settings::{
     CodingAgentProfilesConfig, SettingsState,
 };
 
-use super::CodingAgentProfileResolutionResult;
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodingAgentProfileResolutionResult {
+    pub requested_profile: String,
+    pub effective_profile: String,
+    pub fallback_chain: Vec<String>,
+    pub fallback_applied: bool,
+    pub requested_profile_input: Option<String>,
+    pub instance_profile_override: Option<String>,
+    pub origin_default_profile: Option<String>,
+    pub agent_default_profile: Option<String>,
+    pub warnings: Vec<String>,
+}
 
 #[tauri::command]
 pub async fn update_coding_agent_profiles(

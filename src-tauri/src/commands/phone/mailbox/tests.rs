@@ -233,3 +233,10 @@ fn issue_3946_adapter_request_event_names_and_payloads() {
     assert!(refreshes.try_recv().is_err());
     assert!(settings.try_recv().is_err());
 }
+
+#[test]
+fn question_store_without_managed_state_is_not_available() {
+    let app = app();
+    let error = QuestionHost::question_store(app.handle()).err();
+    assert_eq!(error.as_deref(), Some("question board is not available"));
+}

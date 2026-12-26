@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 
 mod agent_order_and_derived_home;
 mod app_defaults_4766;
+mod auto_hide_group_rail_6158;
 mod e2432_n1_and_round7;
 mod e2432_round7_o2_fallback;
 mod id_hash_activation;

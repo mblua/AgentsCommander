@@ -40,9 +40,14 @@ async fn create_ac_project_fresh_root_emits_seed_manifest_in_production_build() 
     let root = tmp.path().join("FreshProject");
     let root_arg = root.to_string_lossy().to_string();
 
-    agentscommander_lib::commands::ac_discovery::create_ac_project(root_arg)
-        .await
-        .expect("create_ac_project on a fresh root succeeds");
+    agentscommander_lib::commands::ac_discovery::create_ac_project_with_settings(
+        &agentscommander_lib::config::settings::new_settings_state(
+            agentscommander_lib::config::settings::AppSettings::default(),
+        ),
+        root_arg,
+    )
+    .await
+    .expect("create_ac_project on a fresh root succeeds");
 
     assert!(root.join(".ac").is_dir(), "the fresh root gains an .ac");
     let manifest = std::fs::read_to_string(root.join(".ac").join("seed-manifest.toml")).expect(
