@@ -17,7 +17,7 @@ pub(crate) async fn internal_dirs(
     doc_id: &str,
 ) -> Result<(PathBuf, PathBuf), String> {
     let root = paths::canonicalize_existing_dir(repo_root).await?;
-    let base = root.join(".ac").join("mermaids");
+    let base = root.join(".ac").join("spec-board");
     Ok((
         base.join("snapshots").join(doc_id),
         base.join("drafts").join(doc_id),
@@ -43,7 +43,7 @@ pub(crate) async fn initialize_document_dirs(
 }
 
 pub(crate) async fn prepare_default_spec_directory(repo: &Path) -> Result<PathBuf, String> {
-    let default_dir = repo.join("specs").join("mermaids");
+    let default_dir = repo.join("specs");
     filesystem::create_spec_directory(&default_dir)
         .await
         .map_err(|e| format!("Failed to create default spec directory: {e}"))?;
@@ -163,7 +163,6 @@ pub(crate) async fn list_snapshots_from_dir(dir: &Path) -> Result<Vec<SpecBoardS
             created_at_ms: s.created_at_ms,
             source: s.source,
             content: s.content,
-            diagram_source: s.diagram_source,
             hash: s.hash,
         })
         .collect())

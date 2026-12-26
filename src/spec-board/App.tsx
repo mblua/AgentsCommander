@@ -1,5 +1,5 @@
 import { WindowErrorBoundary } from "../shared/window-error-boundary";
-import { Component, onMount, onCleanup, createEffect, createSignal, Show } from "solid-js";
+import { Component, onMount, onCleanup, createEffect, createSignal, on, Show } from "solid-js";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { specBoardStore, setSpecBoardStore } from "./stores/spec-board";
 import {
@@ -20,7 +20,6 @@ import type { UnlistenFn } from "../shared/transport";
 import SpecBoardTitlebar from "./components/SpecBoardTitlebar";
 import SpecBoardToolbar from "./components/SpecBoardToolbar";
 import SpecBoardEditor from "./components/SpecBoardEditor";
-import MermaidPreview from "./components/MermaidPreview";
 import ConflictBanner from "./components/ConflictBanner";
 import AskAgentPanel from "./components/AskAgentPanel";
 import SaveBeforeCloseModal from "./components/SaveBeforeCloseModal";
@@ -164,7 +163,7 @@ const SpecBoardApp: Component = () => {
       await QuitAPI.resolveGate(epoch, consent);
       return true;
     } catch (error) {
-      setSpecBoardStore("renderError", errorText(error));
+      setSpecBoardStore("actionError", errorText(error));
       return false;
     }
   };
@@ -244,7 +243,6 @@ const SpecBoardApp: Component = () => {
         docId: payload.docId,
         path: payload.path,
         content: payload.content,
-        diagramSource: payload.diagramSource,
         versionIndex: payload.versionIndex,
         versionCount: payload.versionCount,
         dirty: false,
@@ -371,6 +369,7 @@ const SpecBoardApp: Component = () => {
     }
     try {
       if (!(await saveCurrentDoc())) return; // Cancelled picker stays pending
+      setSpecBoardStore("actionError", null);
       if (epoch !== null) {
         await finishRoundAfterSave(epoch);
         return;
@@ -381,7 +380,7 @@ const SpecBoardApp: Component = () => {
       await forceCloseSpecBoardWindow();
     } catch (err) {
       console.error("Save failed", err);
-      setSpecBoardStore("renderError", String(err));
+      setSpecBoardStore("actionError", String(err));
     } finally {
       if (epoch !== null) {
         void endRoundProgress(epoch);
@@ -437,6 +436,14 @@ const SpecBoardApp: Component = () => {
     controlsRef.toggleAttribute("inert", gateLocked());
   });
 
+  // An error stays until the document changes or the action succeeds. Successes that may
+  // change nothing here clear it themselves: Save As, Save in the close dialog, Ask Agent.
+  createEffect(on(
+    () => [specBoardStore.docId, specBoardStore.content, specBoardStore.path, specBoardStore.dirty],
+    () => setSpecBoardStore("actionError", null),
+    { defer: true },
+  ));
+
   return (
     <div class="spec-board-container">
       {/* Kept first and outside the inert region: the drag surface and the
@@ -471,18 +478,17 @@ const SpecBoardApp: Component = () => {
 
           <div class="spec-board-main">
             <SpecBoardEditor editingLocked={gateLocked()} />
-            <MermaidPreview />
 
             <Show when={specBoardStore.showAskAgent}>
               <AskAgentPanel />
             </Show>
-            <Show when={specBoardStore.renderError}>
-              <div class="spec-board-error">{specBoardStore.renderError}</div>
+            <Show when={specBoardStore.actionError}>
+              <div class="spec-board-error">{specBoardStore.actionError}</div>
             </Show>
           </div>
 
           <div class="spec-board-footer">
-            <div>{specBoardStore.path || "Unsaved"} ({specBoardStore.fileKind})</div>
+            <div>{specBoardStore.path || "Unsaved"}</div>
             <div>
               {specBoardStore.dirty ? "Dirty " : ""}
               Version {specBoardStore.versionIndex} of {specBoardStore.versionCount}
