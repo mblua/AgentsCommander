@@ -37,8 +37,18 @@ struct RoomApp {
     dir: tempfile::TempDir,
 }
 
+/// Reads the store while the worker may be replacing it: Windows then answers with a sharing
+/// violation (32), which is retried. Any other read error fails the test at once.
 fn stored_room(store: &Path, room: &str) -> Option<RoomStop> {
-    let rooms = load_in(store).expect("readable store");
+    let deadline = Instant::now() + PATIENCE;
+    let rooms = loop {
+        match load_in(store) {
+            Err(e) if e.contains("(os error 32)") && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            read => break read.expect("readable store"),
+        }
+    };
     rooms.into_values().find(|stored| stored.path == room)
 }
 
