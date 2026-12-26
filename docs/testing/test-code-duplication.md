@@ -48,7 +48,7 @@ The gate passes jscpd an explicit file list: `git ls-files --cached --others --e
 - a new test file not yet `git add`-ed is scanned, unless it is gitignored;
 - only files that are both untracked **and** ignored are skipped — local evidence copies of the repo under `target/`, `src-tauri/target/`, `artifacts/` and similar — with no denylist to keep up to date.
 
-In CI (a clean checkout) the list is exactly the tracked files. The gate also fails when the scan finds **zero** files (`--fail-on-empty`), keeps `--no-gitignore` (and `gitignore: false` in `.jscpd.json`) as a second guard so an ignore entry cannot shrink the scan, and goes red, never truncating, if the full command line passes the 32,767-character Windows limit (jscpd 5.2.1 has no file-list input; the child is spawned with `shell: false`, never through `npx` or a `.cmd` shim). `.jscpd.json` ignores `**/node_modules/**`. Copies are detected across `.test.ts` and `.test.tsx` as well as within each format.
+In CI (a clean checkout) the list is exactly the tracked files. The gate also fails when the scan finds **zero** files (`--fail-on-empty`), keeps `--no-gitignore` (and `gitignore: false` in `.jscpd.json`) as a second guard so an ignore entry cannot shrink the scan, and goes red, never truncating, if the full command line passes the 32,767-character Windows limit (jscpd 5.4.4 has no file-list input; the child is spawned with `shell: false`, never through `npx` or a `.cmd` shim). `.jscpd.json` ignores `**/node_modules/**`. Copies are detected across `.test.ts` and `.test.tsx` as well as within each format.
 
 ## The recorded `main` baseline
 

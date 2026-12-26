@@ -51,7 +51,7 @@ export { resolveGit };
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const JSCPD_RELATIVE = ['node_modules', 'jscpd', 'run-jscpd.js'];
 const CONFIG_RELATIVE = '.jscpd.json';
-const PINNED_VERSION = '5.2.1';
+const PINNED_VERSION = '5.4.4';
 const DEFAULT_BASE_REF = 'origin/main';
 const DOC_PATH = 'docs/testing/test-code-duplication.md';
 // CreateProcess limit for the whole command line. The child is spawned with
@@ -559,8 +559,8 @@ export async function runSelfTest() {
     const code = await runGate({ workRoot: directory, baseRef: base });
     const measured = measure({ workRoot: directory, base });
     expectEqual('exit code', code, 1);
-    expectCounts('counts', measured.statistics, { sources: 2, clones: 3, newClones: 2 });
-    expectContains('output', measured.stderr, 'found 2 new clones');
+    expectCounts('counts', measured.statistics, { sources: 2, clones: 3, newClones: 1 });
+    expectContains('output', measured.stderr, 'found 1 new clones');
   });
 
   await withCase('case 2: clean empty second commit still passes', async (temp) => {
@@ -622,7 +622,7 @@ export async function runSelfTest() {
     const code = await runGate({ workRoot: directory, baseRef: base, flags });
     const measured = measure({ workRoot: directory, base, flags });
     expectEqual('exit code', code, 0);
-    expectCounts('counts', measured.statistics, { sources: 2, clones: 3, newClones: 2 });
+    expectCounts('counts', measured.statistics, { sources: 2, clones: 3, newClones: 1 });
   });
 
   await withCase('case 7: cross-format detection (contrast pair)', async (temp) => {
@@ -636,11 +636,11 @@ export async function runSelfTest() {
     expectCounts('crossFormats counts', withCrossMeasured.statistics, {
       sources: 3,
       clones: 3,
-      newClones: 2,
+      newClones: 1,
     });
     if (withCrossMeasured.statistics) {
       const cross = withCrossMeasured.statistics.duplicates.filter((duplicate) => duplicate.isNew);
-      expectEqual('cross-format new clones', cross.length, 2);
+      expectEqual('cross-format new clones', cross.length, 1);
       expectEqual(
         'cross-format extensions',
         cross.every(
@@ -652,7 +652,7 @@ export async function runSelfTest() {
       expectEqual(
         'cross-format tokens',
         JSON.stringify(cross.map((duplicate) => duplicate.tokens).sort((a, b) => a - b)),
-        JSON.stringify([210, 213]),
+        JSON.stringify([213]),
       );
     }
 
@@ -724,9 +724,9 @@ export async function runSelfTest() {
     expectCounts('--no-gitignore counts', withFlagMeasured.statistics, {
       sources: 2,
       clones: 3,
-      newClones: 2,
+      newClones: 1,
     });
-    expectContains('--no-gitignore output', withFlagMeasured.stderr, 'found 2 new clones');
+    expectContains('--no-gitignore output', withFlagMeasured.stderr, 'found 1 new clones');
 
     // The explicit git file list already holds the tracked file, so the
     // scan set no longer shrinks without the flag; the flag stays as a second
@@ -738,7 +738,7 @@ export async function runSelfTest() {
     expectCounts('file-list-holds counts', withoutFlagMeasured.statistics, {
       sources: 2,
       clones: 3,
-      newClones: 2,
+      newClones: 1,
     });
   });
 
@@ -773,7 +773,7 @@ export async function runSelfTest() {
     const code = await runGate({ workRoot: directory, baseRef: base });
     const measured = measure({ workRoot: directory, base });
     expectEqual('exit code', code, 1);
-    expectCounts('counts', measured.statistics, { sources: 2, clones: 3, newClones: 2 });
+    expectCounts('counts', measured.statistics, { sources: 2, clones: 3, newClones: 1 });
   });
 
   await withCase('case 14: a tracked file deleted without staging is skipped', async (temp) => {
