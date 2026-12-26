@@ -2,7 +2,7 @@ use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
-use super::{dispatch_room_stops_command, BoxResult, EntryMark, RoomStopsOperations};
+use super::{dispatch_room_stops_command, BoxResult, RoomStopsOperations};
 
 #[derive(Default)]
 struct FakeOperations(Mutex<Vec<String>>);
@@ -19,8 +19,8 @@ impl RoomStopsOperations for FakeOperations {
         self.record("list".into())
     }
 
-    fn room_stops_mark(&self, path: String, mark: EntryMark) -> BoxResult<'_> {
-        self.record(format!("{path}:{mark:?}"))
+    fn room_stops_mark(&self, path: String, mark: Value) -> BoxResult<'_> {
+        self.record(format!("{path}:{mark}"))
     }
 }
 
@@ -38,9 +38,9 @@ async fn list_and_every_mark_reach_their_operation() {
     let list = run("room_stops_list", json!({})).await;
     assert_eq!(list, Some(Ok(json!("list"))));
     for (mark, expected) in [
-        ("opened", "/w/room-1:Opened"),
-        ("dismissed", "/w/room-1:Dismissed"),
-        ("restored", "/w/room-1:Restored"),
+        ("opened", "/w/room-1:\"opened\""),
+        ("dismissed", "/w/room-1:\"dismissed\""),
+        ("restored", "/w/room-1:\"restored\""),
     ] {
         let args = json!({ "path": "/w/room-1", "mark": mark });
         let marked = run("room_stops_mark", args).await;
@@ -49,11 +49,8 @@ async fn list_and_every_mark_reach_their_operation() {
 }
 
 #[tokio::test]
-async fn an_unknown_mark_or_a_missing_argument_is_an_error() {
+async fn a_missing_argument_is_an_error() {
     for args in [
-        json!({ "path": "/w/room-1", "mark": "closed" }),
-        json!({ "path": "/w/room-1", "mark": "Opened" }),
-        json!({ "path": "/w/room-1", "mark": null }),
         json!({ "path": "/w/room-1" }),
         json!({ "mark": "opened" }),
         json!({ "path": 1, "mark": "opened" }),

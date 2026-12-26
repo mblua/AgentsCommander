@@ -120,8 +120,8 @@ impl RoomStopsOperations for TestOperations {
     fn room_stops_list(&self) -> RoomStopsResult<'_> {
         Box::pin(async { Ok(json!("rooms")) })
     }
-    fn room_stops_mark(&self, _path: String, _mark: EntryMark) -> RoomStopsResult<'_> {
-        panic!("unexpected room_stops_mark")
+    fn room_stops_mark(&self, _path: String, mark: Value) -> RoomStopsResult<'_> {
+        Box::pin(async { read_room_mark(mark).map(|mark| json!(format!("{mark:?}"))) })
     }
 }
 
@@ -478,6 +478,12 @@ async fn question_board_commands_reach_their_dispatch() {
     );
     let settle = dispatch(&state, 4, "room_stops_settle", &json!({})).await;
     assert_eq!(settle["error"], "Unknown command: room_stops_settle");
+    let all = json!({"opened":"Opened","dismissed":"Dismissed","restored":"Restored","other":null});
+    for (mark, read) in all.as_object().unwrap() {
+        let args = json!({ "path": "/w/room-1", "mark": mark });
+        let answer = dispatch(&state, 5, "room_stops_mark", &args).await;
+        assert_eq!(answer["result"], *read, "{answer}");
+    }
 }
 
 #[tokio::test]

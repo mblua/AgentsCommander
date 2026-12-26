@@ -327,13 +327,21 @@ impl QuestionBoardOperations for tauri::AppHandle {
     }
 }
 
+/// Reads the mark a browser sent; an unknown one is an error.
+fn read_room_mark(mark: Value) -> Result<EntryMark, String> {
+    serde_json::from_value(mark).map_err(|e| format!("Invalid field mark: {e}"))
+}
+
 impl RoomStopsOperations for tauri::AppHandle {
     fn room_stops_list(&self) -> RoomStopsResult<'_> {
         Box::pin(ask_room_stops(self, RoomStopsRequest::List))
     }
 
-    fn room_stops_mark(&self, path: String, mark: EntryMark) -> RoomStopsResult<'_> {
-        Box::pin(ask_room_stops(self, RoomStopsRequest::Mark { path, mark }))
+    fn room_stops_mark(&self, path: String, mark: Value) -> RoomStopsResult<'_> {
+        Box::pin(async move {
+            let mark = read_room_mark(mark)?;
+            ask_room_stops(self, RoomStopsRequest::Mark { path, mark }).await
+        })
     }
 }
 
