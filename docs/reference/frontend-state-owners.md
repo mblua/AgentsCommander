@@ -27,6 +27,8 @@ mapped path no longer exists. Add one line here when you add a store module.
 | `src/sidebar/stores/replica-volatile.ts` | `replicaVolatileStore` | per-replica volatile git, branch, dirty and last-message data |
 | `src/sidebar/stores/remote-activity.ts` | `remoteActivityStore` | remote activity by path |
 | `src/sidebar/stores/room-activity.ts` | module functions | room activity entries (observer-counted) |
+| `src/sidebar/stores/room-stops.ts` | `roomStopsStore` | room-stops list as the backend last sent it, first-load failure |
+| `src/sidebar/stores/room-stops-recorder.ts` | module functions | pending stop confirmations and their retries |
 | `src/sidebar/stores/team-idle-watcher.ts` | module functions | OS focus, busy-to-idle grace state |
 | `src/sidebar/stores/ci-activity-stamp.ts` | module functions | previous CI activity per key |
 | `src/sidebar/stores/coordinator-close.ts` | `pendingCoordinatorClose` | pending coordinator-close request |

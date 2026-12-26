@@ -17,6 +17,8 @@ import { confirmedRoomIsActive, roomActivityKey } from "./room-activity";
 export const GRACE_MS = 4000;
 
 const [osFocused, setOsFocused] = createSignal(true);
+/** The main window has the focus; followed while the watcher runs. */
+export { osFocused };
 
 export function shouldSuppressBeep(
   roomKey: string,
