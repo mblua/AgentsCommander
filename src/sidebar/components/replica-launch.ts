@@ -30,6 +30,31 @@ export function replicaScopeContext(
   };
 }
 
+/** What a replica needs to start, besides its coding agent. */
+export interface ReplicaLaunch {
+  path: string;
+  sessionName: string;
+  gitRepos: SessionRepoInput[];
+  resumeOnLaunch?: boolean;
+}
+
+/** Creates the session of a replica that has none, and shows its terminal. */
+export async function launchReplica(
+  pending: ReplicaLaunch,
+  agentId: string,
+  requestedProfile: string | null
+): Promise<void> {
+  const newSession = await SessionAPI.create({
+    cwd: pending.path,
+    sessionName: pending.sessionName,
+    agentId,
+    requestedProfile,
+    gitRepos: pending.gitRepos,
+    skipAutoResume: pending.resumeOnLaunch ? false : undefined,
+  });
+  await showSessionTerminal(newSession.id);
+}
+
 export async function showSessionTerminal(sessionId: string): Promise<void> {
   await SessionAPI.switch(sessionId);
   if (!isTauri) return;

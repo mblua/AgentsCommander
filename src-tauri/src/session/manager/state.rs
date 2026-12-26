@@ -4,7 +4,7 @@ use crate::session::selection::payload::{
 };
 use crate::session::session::{Session, SessionInfo};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -45,12 +45,20 @@ pub(crate) struct PendingCreateBinding {
     pub(super) nonce: Uuid,
 }
 
+/// Hears every message that reaches an agent session, with the session folder.
+/// Called with no session lock held; it must not block.
+pub(crate) trait TurnObserver: Send + Sync {
+    fn turn_armed(&self, id: Uuid, cwd: &str);
+}
+
 #[derive(Clone)]
 pub struct SessionManager {
     pub(super) activity: Arc<crate::config::activity_log::ActivityCoalescer>,
     pub(super) response_close: crate::pty::response_close::ResponseCloseState,
     pub(super) state: Arc<RwLock<SessionManagerState>>,
     pub(crate) prompt_initialization: Arc<tokio::sync::OnceCell<()>>,
+    /// Bound once with `bind_turn_observer`; every clone shares it.
+    pub(super) turn_observer: Arc<OnceLock<Arc<dyn TurnObserver>>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

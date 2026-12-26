@@ -134,6 +134,11 @@ use write::{
 #[cfg(test)]
 pub(crate) use retained_prompt::initialize_prompt_retention_in_dir;
 
+/// When the session snapshot was last saved: the app's last sign of life.
+pub(crate) fn snapshot_saved_at() -> Option<std::time::SystemTime> {
+    crate::filesystem::modified_at(&store::sessions_path()?)
+}
+
 // ── working-state derivation from sessions.json ──────────
 
 pub(crate) struct CandidateSession {
