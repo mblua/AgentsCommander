@@ -4,10 +4,14 @@
 mod civil;
 mod datetime;
 mod duration;
+mod local;
+#[cfg(feature = "cron")]
+mod schedule;
 mod text;
 mod zone;
 
 pub use datetime::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Timelike};
 pub use duration::{Duration, OutOfRangeError, TimeDelta};
+pub use local::Local;
 pub use text::{Formatted, ParseError, SecondsFormat};
 pub use zone::{FixedOffset, LocalResult, Utc, Zone};

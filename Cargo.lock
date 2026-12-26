@@ -6004,8 +6004,12 @@ name = "wall-clock"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "croner",
+ "iana-time-zone",
+ "jiff",
  "serde",
  "serde_json",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

@@ -12,10 +12,22 @@ workspace = true
 [lib]
 doctest = false
 
+[features]
+cron = ["dep:croner"]
+
 [dependencies]
+croner = { version = "5.1.1", default-features = false, features = ["std"], optional = true }
 serde = { version = "1", default-features = false }
 
+[target.'cfg(unix)'.dependencies]
+iana-time-zone = "0.1.65"
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Time"] }
+
 [dev-dependencies]
+croner = { version = "5.1.1", features = ["chrono"] }
 # Oracle for tests/against_chrono.rs. Removed in the last commit of #6164.
 real-chrono = { package = "chrono", version = "0.4.46", features = ["serde"] }
 serde_json = "1"

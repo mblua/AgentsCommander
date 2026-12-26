@@ -1,8 +1,10 @@
 //! Compares this crate with the real `chrono`, result by result.
 use real_chrono as theirs;
-use real_chrono::{TimeZone as _, Timelike as _};
+use real_chrono::{Datelike as _, TimeZone as _, Timelike as _};
 use std::fmt::Write as _;
 use std::panic::catch_unwind;
+#[cfg(unix)]
+use std::process::Command;
 use std::time::SystemTime;
 use wall_clock as ours;
 use wall_clock::{TimeZone as _, Timelike as _};
@@ -633,6 +635,276 @@ fn task_stamp_matches_chrono() {
     );
     assert!(!our("20261226_145327") && !their("20261226_145327"));
     assert!(ours::NaiveDateTime::parse_from_str("20261226-145327", "%Y%m%d-%H%M").is_err());
+}
+
+/// Set in the process that compares one system time zone.
+#[cfg(unix)]
+const CHILD: &str = "WALL_CLOCK_CHILD";
+#[cfg(unix)]
+const SYSTEM_ZONES: [&str; 23] = [
+    "UTC",
+    "America/New_York",
+    "America/Los_Angeles",
+    "America/Argentina/Buenos_Aires",
+    "Europe/Madrid",
+    "Europe/London",
+    "Australia/Sydney",
+    "Australia/Lord_Howe",
+    "America/Santiago",
+    "Asia/Kolkata",
+    // How the zone is chosen. One that is missing must be missing for both.
+    "",
+    "localtime",
+    ":America/New_York",
+    "/usr/share/zoneinfo/Europe/London",
+    "posix/Europe/London",
+    "america/new_york",
+    "Foo/Bar",
+    "<-03>3",
+    "EST5EDT,M3.2.0,M11.1.0",
+    // Southern rules, whatever the time zone files of the machine are like.
+    "AEST-10AEDT,M10.1.0,M4.1.0/3",
+    "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0",
+    // Hours only `jiff` accepts.
+    "EST5EDT,M3.2.0/26,M11.1.0",
+    "EST5EDT,M3.2.0/-1,M11.1.0",
+];
+
+/// Runs only this test again, in a process with that `TZ`.
+#[cfg(unix)]
+fn run_again(test: &str, zone: &str) -> std::process::Output {
+    Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test])
+        .env("TZ", zone)
+        .env(CHILD, "1")
+        .output()
+        .unwrap()
+}
+
+/// Shows what every process that failed printed.
+#[cfg(unix)]
+fn assert_passed(runs: &[(&str, std::process::Output)]) {
+    let mut failures = String::new();
+    for (zone, run) in runs {
+        let text = String::from_utf8_lossy(&run.stdout);
+        // A name that matches no test also exits with 0.
+        if !run.status.success() || !text.contains("1 passed") {
+            write!(failures, "TZ={zone:?}\n{text}").unwrap();
+        }
+    }
+    assert!(failures.is_empty(), "{failures}");
+}
+
+/// The system time zone is one for each process, so each one is compared in its own.
+#[cfg(unix)]
+fn in_every_system_zone(test: &str, compare: fn()) {
+    if std::env::var_os(CHILD).is_some() {
+        return compare();
+    }
+    assert_passed(&SYSTEM_ZONES.map(|zone| (zone, run_again(test, zone))));
+}
+
+/// Windows has no `TZ`: only the zone of the machine.
+#[cfg(windows)]
+fn in_every_system_zone(_: &str, compare: fn()) {
+    compare();
+}
+
+fn both_local(seconds: i64, nanos: u32) -> (ours::DateTime<ours::Local>, TheirLocal) {
+    let (our, their) = both(seconds, nanos);
+    (
+        our.with_timezone(&ours::Local),
+        their.with_timezone(&theirs::Local),
+    )
+}
+
+type TheirLocal = theirs::DateTime<theirs::Local>;
+
+fn their_offset(seconds: i64) -> i32 {
+    let at = theirs::DateTime::from_timestamp(seconds, 0).unwrap();
+    at.with_timezone(&theirs::Local).offset().local_minus_utc()
+}
+
+/// The first instant after each change of offset from 2026 to 2028, or one instant of 2026 in a
+/// zone without changes.
+fn changes() -> Vec<i64> {
+    let start_of = |year| {
+        let at = theirs::Utc.with_ymd_and_hms(year, 1, 1, 0, 0, 0);
+        at.unwrap().timestamp()
+    };
+    let (start, end, step) = (start_of(2026), start_of(2029), 1800);
+    let mut found = vec![];
+    for from in (start..end).step_by(step as usize) {
+        let (mut before, mut after) = (from, from + step);
+        if their_offset(before) == their_offset(after) {
+            continue;
+        }
+        while after - before > 1 {
+            let middle = i64::midpoint(before, after);
+            if their_offset(middle) == their_offset(before) {
+                before = middle;
+            } else {
+                after = middle;
+            }
+        }
+        found.push(after);
+    }
+    if found.is_empty() {
+        found.push(1_782_864_000);
+    }
+    found
+}
+
+#[test]
+fn local_text_matches_chrono() {
+    in_every_system_zone("local_text_matches_chrono", || {
+        // Up to the year 9999: past it, the offset is a known difference.
+        let (start, end) = (-60_000_000_000, YEAR_10000 - DAY);
+        let recent = (0, 4_102_444_800);
+        let mut random = Random::new();
+        for case in 0..2000 {
+            let (start, end) = if case % 2 == 0 { recent } else { (start, end) };
+            let (our, their) = both_local(random.between(start, end), random.fraction());
+            assert_eq!(our_texts(our), their_texts(&their));
+            let pattern = "%Y-%m-%d";
+            assert_eq!(
+                our.date_naive().format(pattern).to_string(),
+                their.date_naive().format(pattern).to_string()
+            );
+        }
+        let (our, their) = (ours::Local::now(), theirs::Local::now());
+        assert!(our.timestamp().abs_diff(their.timestamp()) < 60);
+        assert_eq!(
+            our.offset().local_minus_utc(),
+            their.offset().local_minus_utc()
+        );
+    });
+}
+
+/// Seconds, nanoseconds and offset.
+type Instant = (i64, u32, i32);
+
+fn our_local(at: ours::DateTime<ours::Local>) -> Instant {
+    let offset = at.offset().local_minus_utc();
+    (at.timestamp(), at.nanosecond(), offset)
+}
+
+fn their_local(at: TheirLocal) -> Instant {
+    let offset = at.offset().local_minus_utc();
+    (at.timestamp(), at.nanosecond(), offset)
+}
+
+#[test]
+fn local_readings_match_chrono() {
+    in_every_system_zone("local_readings_match_chrono", || {
+        for change in changes() {
+            let local = change + i64::from(their_offset(change - 1));
+            for step in (-3 * 3600..=4 * 3600).step_by(300) {
+                for second in [-1, 0, 1] {
+                    let reading = theirs::DateTime::from_timestamp(local + step + second, 0);
+                    let reading = reading.unwrap().naive_utc();
+                    let our = match ours::Local.with_ymd_and_hms(
+                        reading.year(),
+                        reading.month(),
+                        reading.day(),
+                        reading.hour(),
+                        reading.minute(),
+                        reading.second(),
+                    ) {
+                        ours::LocalResult::Single(at) => vec![our_local(at)],
+                        ours::LocalResult::Ambiguous(first, second) => {
+                            vec![our_local(first), our_local(second)]
+                        }
+                        ours::LocalResult::None => vec![],
+                    };
+                    let their = match theirs::Local.from_local_datetime(&reading) {
+                        theirs::LocalResult::Single(at) => vec![their_local(at)],
+                        theirs::LocalResult::Ambiguous(first, second) => {
+                            vec![their_local(first), their_local(second)]
+                        }
+                        theirs::LocalResult::None => vec![],
+                    };
+                    assert_eq!(our, their, "{reading}");
+                }
+            }
+        }
+    });
+}
+
+#[cfg(feature = "cron")]
+#[test]
+fn schedules_match_chrono() {
+    const EXPRESSIONS: [&str; 14] = [
+        "* * * * *",
+        "*/15 * * * *",
+        "0/15 * * * *",
+        "0 * * * *",
+        "30 * * * *",
+        "0 0 * * *",
+        "0 1 * * *",
+        "30 1 * * *",
+        "0 2 * * *",
+        "30 2 * * *",
+        "0 3 * * *",
+        "0 9 * * 1-5",
+        "0 */2 * * *",
+        "15 0 * * 0",
+    ];
+    in_every_system_zone("schedules_match_chrono", || {
+        let parser = croner::parser::CronParser::builder()
+            .sloppy_ranges(true)
+            .build();
+        let crons = EXPRESSIONS.map(|expression| parser.parse(expression).unwrap());
+        for change in changes() {
+            for seconds in (change - 30 * 3600..=change + 30 * 3600).step_by(1733) {
+                for nanos in [0, 123_456_789] {
+                    let (our, their) = both_local(seconds, nanos);
+                    for (cron, expression) in crons.iter().zip(EXPRESSIONS) {
+                        assert_eq!(
+                            our_local(cron.find_next_occurrence(&our, false).unwrap()),
+                            their_local(cron.find_next_occurrence(&their, false).unwrap()),
+                            "{expression} after {their:?}"
+                        );
+                        assert_eq!(
+                            our_local(cron.find_previous_occurrence(&our, true).unwrap()),
+                            their_local(cron.find_previous_occurrence(&their, true).unwrap()),
+                            "{expression} until {their:?}"
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// A zone file that is gone or cut short when it is read again leaves the zone as it was.
+#[cfg(unix)]
+#[test]
+fn a_failed_reread_matches_chrono() {
+    if std::env::var_os(CHILD).is_none() {
+        let folder = env!("CARGO_TARGET_TMPDIR");
+        let file = format!("{folder}/reread-{}.tzif", std::process::id());
+        std::fs::copy("/usr/share/zoneinfo/America/New_York", &file).unwrap();
+        let run = run_again("a_failed_reread_matches_chrono", &file);
+        // The child leaves half a file, or none if it failed early.
+        let _ = std::fs::remove_file(&file);
+        return assert_passed(&[(&file, run)]);
+    }
+    let file = std::env::var("TZ").unwrap();
+    let compare = |file_is: &str| {
+        let (our, their) = both_local(1_751_328_000, 0);
+        assert_eq!(our.to_rfc3339(), their.to_rfc3339(), "{file_is}");
+        assert_eq!(our.offset().local_minus_utc(), -14400, "{file_is}");
+    };
+    let wait_for_reread = || std::thread::sleep(std::time::Duration::from_millis(1100));
+    compare("complete");
+    let bytes = std::fs::read(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    wait_for_reread();
+    compare("missing");
+    std::fs::write(&file, &bytes[..bytes.len() / 2]).unwrap();
+    wait_for_reread();
+    compare("cut short");
 }
 
 /// The only accepted differences. Anything else goes back to the plan.
