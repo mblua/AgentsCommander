@@ -123,6 +123,16 @@ describe("state of an update", () => {
     });
   });
 
+  it("ignores the menu of an agent that exited while the orchestrator is alive", () => {
+    const worker = agentSession("dev", { ...BLOCKED_MENU, status: { exited: 0 } });
+    sessionsStore.setSessions([agentSession("lead"), worker]);
+    writeStatus("Build ready");
+    const update = text({ entry: entry({ stoppedAt: minutesAgo(3) }) });
+    expect(update).toMatchObject({
+      state: "stopped", label: null, time: "Stopped 3m ago", summary: "Build ready",
+    });
+  });
+
   it("says only when it stopped in any other live room", () => {
     live();
     const stopped = entry({ stoppedAt: minutesAgo(3), closedWhileWorking: true });

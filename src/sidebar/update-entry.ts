@@ -7,7 +7,7 @@ import type { RoomStopEntry } from "../shared/room-stops";
 import { sessionRuntimeState } from "../shared/session-activity";
 import type { AcAgentReplica, AcWorkgroup, Session } from "../shared/types";
 import { roomKey } from "./components/ReplicaBadges";
-import { findReplicaSession, roomHasBlockedMenu } from "./components/room-session-source";
+import { findReplicaSession, replicaHasBlockedMenu } from "./components/room-session-source";
 import { projectStore } from "./stores/project";
 import { effectiveAutoClosedAt, effectiveManuallyClosedAt } from "./stores/replica-volatile";
 import type { StoppedRoom } from "./stores/room-stops";
@@ -69,11 +69,18 @@ function orchestratorOf(room: AcWorkgroup): AcAgentReplica | undefined {
   return room.agents.length === 1 ? room.agents[0] : room.agents.find((a) => a.isCoordinator);
 }
 
+function isLive(session: Session | undefined): session is Session {
+  return session !== undefined && sessionRuntimeState(session.status) !== "exited";
+}
+
 function liveSessions(room: AcWorkgroup, sessions: readonly Session[]): Session[] {
-  return room.agents
-    .map((replica) => findReplicaSession(room, replica, sessions))
-    .filter((session) => session !== undefined)
-    .filter((session) => sessionRuntimeState(session.status) !== "exited");
+  return room.agents.map((replica) => findReplicaSession(room, replica, sessions)).filter(isLive);
+}
+
+/** An exited session can keep its last notice, but its menu is gone. */
+function menuIsWaiting({ room, sessions }: UpdateSource): boolean {
+  return room.agents.some((replica) =>
+    isLive(findReplicaSession(room, replica, sessions)) && replicaHasBlockedMenu(room, replica));
 }
 
 /** When the orchestrator was closed, if that was after the room stopped. */
@@ -106,17 +113,17 @@ function stateOf(
     return { state: "closed", label: null, time: timeAgo("Closed", closedAt, nowMs) };
   }
   if (hasOpenQuestions(questions)) return say("question", stopped);
-  return say(roomHasBlockedMenu(room) ? "menu" : "stopped", stopped);
+  return say(menuIsWaiting(source) ? "menu" : "stopped", stopped);
 }
 
 function firstLineWithText(text: string | null | undefined): string | undefined {
   return text?.split(/\r?\n/).map((line) => line.trim()).find((line) => line !== "");
 }
 
-function summaryOf({ room, sessions, questions }: UpdateSource, live: boolean): string {
+function summaryOf(source: UpdateSource): string {
+  const { room, sessions, questions } = source;
   if (hasOpenQuestions(questions) && questions.question?.trim()) return questions.question.trim();
-  // An exited session can keep its last notice, but its menu is gone.
-  if (live && roomHasBlockedMenu(room)) return "Interactive menu requires user input";
+  if (menuIsWaiting(source)) return "Interactive menu requires user input";
   const status = firstLineWithText(projectStore.taskSnapshot(room.path)?.status);
   if (status) return status;
   const orchestrator = orchestratorOf(room);
@@ -155,7 +162,7 @@ export function updateText(source: UpdateSource): UpdateText {
   return {
     title: room.taskTitle?.trim() || room.name,
     ...stateOf(source, live.length > 0),
-    summary: summaryOf(source, live.length > 0),
+    summary: summaryOf(source),
     dismissButton: entry.dismissed ? "Restore" : "Dismiss",
     terminalButton: terminalButtonOf(live),
     boardButton: boardButtonOf(source),
