@@ -64,6 +64,24 @@ describe("createQuestionBoardAPI", () => {
     ]);
   });
 
+  it("open(view) names the room and reportView sends what the page shows", async () => {
+    const fake = fakeTransport();
+    const api = createQuestionBoardAPI(fake.transport);
+    await api.open({ project: "Foo", room: "room-1-x" });
+    await api.reportView("Foo", "");
+    expect(fake.calls).toEqual([
+      { cmd: "question_board_open", args: { project: "Foo", room: "room-1-x" } },
+      { cmd: "question_board_view_changed", args: { project: "Foo", room: "" } },
+    ]);
+  });
+
+  it("onView listens to question_board_view", async () => {
+    const fake = fakeTransport();
+    const unlisten = await createQuestionBoardAPI(fake.transport).onView(() => undefined);
+    expect(fake.listens).toEqual(["question_board_view"]);
+    expect(unlisten).toBe(fake.unlisten);
+  });
+
   it("onChanged listens to question_board_changed", async () => {
     const fake = fakeTransport();
     const api = createQuestionBoardAPI(fake.transport);
@@ -84,6 +102,19 @@ describe("createQuestionBoardAPI", () => {
       "_blank",
       "noopener",
     );
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("open(view) in browser mode adds both names to the new tab, not view=app", async () => {
+    platform.isTauri = false;
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const fake = fakeTransport();
+    const view = { project: "Diseño & Añil", room: "room-1-x=y #ó+%26" };
+    await createQuestionBoardAPI(fake.transport).open(view);
+    const url = new URL(String(open.mock.calls[0][0]), "http://localhost");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      window: "questions", remoteToken: "", ...view,
+    });
     expect(fake.calls).toEqual([]);
   });
 });

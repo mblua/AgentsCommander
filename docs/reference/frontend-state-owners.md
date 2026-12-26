@@ -44,5 +44,6 @@ mapped path no longer exists. Add one line here when you add a store module.
 | `src/main/stores/tutorial-progress.ts` | `tutorialProgressStore` | saved tutorial flags: loaded, hint dismissed, team tutorial completed |
 | `src/main/stores/root-message-tutorial.ts` | `rootMessageStore` | running root-message tutorial flag (active; not saved) |
 | `src/main/stores/webBrowser.ts` | `webBrowserStore` | web browser snapshot, error |
+| `src/main/stores/question-board-view.ts` | `questionBoardViewStore` | project and room the question board page last reported from the web browser |
 | `src/terminal/stores/terminal.ts` | `terminalStore` | active task snapshot, read state, task cache |
 | `src/spec-board/stores/spec-board.ts` | `specBoardStore` | spec-board state |
