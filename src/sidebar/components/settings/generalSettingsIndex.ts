@@ -42,6 +42,7 @@ const SETTING_SECTIONS: SettingSection[] = [
       ["selectedRowRailColor", "Selected Row Bar Color", "rail colour hex selection"],
       ["sidebarAlwaysOnTop", "Sidebar always on top", "pin float above"],
       ["raiseTerminalOnClick", "Raise terminal when clicking sidebar", "focus bring front"],
+      ["autoHideGroupRail", "Auto-hide group rail", "hide groups edge hover"],
       ["roomNumberMask", "Room number mask", "format digits padding"],
     ],
   },

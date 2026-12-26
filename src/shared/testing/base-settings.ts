@@ -43,6 +43,7 @@ export function baseSettings(overrides: Partial<AppSettings> = {}): AppSettings 
     restartResumeAgentPrompt: ".",
     sidebarAlwaysOnTop: false,
     raiseTerminalOnClick: true,
+    autoHideGroupRail: true,
     soundsEnabled: false,
     teamIdleBeepEnabled: false,
     roomIdleConfirmationSeconds: 15,

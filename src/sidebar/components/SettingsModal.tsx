@@ -35,6 +35,7 @@ import FeatureFlagsSection from "./settings/FeatureFlagsSection";
 import IpcBlackBoxSetting from "./settings/IpcBlackBoxSetting";
 import Skills from "./settings/ProjectSkillSeedingSettings";
 import LanguageSetting from "./settings/LanguageSetting";
+import WindowBehaviorSettings from "./settings/WindowBehaviorSettings";
 import { selectSessionWindow } from "../../shared/context-history";
 import {
   TIMEOUT_SAVE_ERROR, isTimeoutKeyOfAgent, parseTimeoutInput, timeoutKey,
@@ -2617,26 +2618,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                 hint: "Not a valid colour. Enter a hash followed by six hex digits, for example #FFFFFF. While this is invalid the bar shows the theme default.",
                 note: "Default: the bar follows the theme, white in dark mode and #1A1A2E (near-black) in light mode. Any colour you enter here is used in both themes.",
               })}
-              <label data-ac-setting="sidebarAlwaysOnTop" class="settings-checkbox-field">
-                <input
-                  type="checkbox"
-                  class="settings-checkbox"
-                  checked={settings.data!.sidebarAlwaysOnTop}
-                  onChange={(e) => updateField("sidebarAlwaysOnTop", e.currentTarget.checked)}
-                />
-                <span>Sidebar always on top</span>
-              </label>
-              <label data-ac-setting="raiseTerminalOnClick" class="settings-checkbox-field">
-                <input
-                  type="checkbox"
-                  class="settings-checkbox"
-                  checked={settings.data!.raiseTerminalOnClick}
-                  onChange={(e) =>
-                    updateField("raiseTerminalOnClick", e.currentTarget.checked)
-                  }
-                />
-                <span>Raise terminal when clicking sidebar</span>
-              </label>
+              <WindowBehaviorSettings data={settings.data!} set={updateField} />
               <label data-ac-setting="roomNumberMask" class="settings-field">
                 <span class="settings-label">Room number mask</span>
                 <input
