@@ -168,6 +168,25 @@ describe("opening a room from outside its row", () => {
     expect(openingRoom()).toEqual([]);
   });
 
+  it("shows the picker when the saved agent was deleted after the discovery", async () => {
+    await mount({ coord: { currentCodingAgentId: "codex" } });
+    fake.resolve("get_settings", baseSettings({ agents: [agent("claude")] }));
+    await openProjectRoom();
+    await waitFor(() => expect(picker()).not.toBeNull());
+    expect(fake.callsFor("create_session")).toHaveLength(0);
+  });
+
+  it("shows the session that opened while the settings were read", async () => {
+    await mount({ coord: { currentCodingAgentId: "codex" } });
+    fake.onInvoke("get_settings", () => {
+      sessionsStore.setSessions([coordSession("idle")]);
+      return baseSettings({ agents: [agent("codex")] });
+    });
+    await openProjectRoom();
+    expect(switchedTo(fake)).toEqual(["s-1"]);
+    expect(fake.callsFor("create_session")).toHaveLength(0);
+  });
+
   it("creates one session for two requests in a row", async () => {
     await mount({ coord: { currentCodingAgentId: "codex" } });
     await Promise.all([openProjectRoom(), openProjectRoom()]);

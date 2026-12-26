@@ -1,6 +1,6 @@
 import { type Accessor, createMemo, createSignal, onCleanup } from "solid-js";
 import type { AcWorkgroup, AcAgentReplica, UnresolvedLoopTarget } from "../../../../shared/types";
-import { SessionAPI, WindowAPI, LoopAPI } from "../../../../shared/ipc";
+import { SessionAPI, SettingsAPI, WindowAPI, LoopAPI } from "../../../../shared/ipc";
 import { isTauri } from "../../../../shared/platform";
 import { launchErrorMessage } from "../../../../shared/launch-errors";
 import { projectStore } from "../../../stores/project";
@@ -331,16 +331,22 @@ export function createProjectSessions({
     return undefined;
   };
 
+  /** A deleted coding agent stays in the replica until the project is discovered again. */
+  const isConfigured = async (agentId: string) =>
+    (await SettingsAPI.get()).agents.some((agent) => agent.id === agentId);
+
   /** The row's click, except that a saved coding agent skips the picker. */
   const openOrchestrator = async (wg: AcWorkgroup) => {
     const replica = wg.agents.find((agent) => agent.isCoordinator);
     if (!replica) throw new Error(`${wg.name} has no orchestrator.`);
     const pending = pendingLaunchOf(replica, wg);
-    if (!replicaSession(wg, replica) && pending.currentAgentId) {
-      await launchReplica(
-        pending, pending.currentAgentId, pending.currentRequestedProfile ?? null
-      );
-      return;
+    const agentId = pending.currentAgentId;
+    if (!replicaSession(wg, replica) && agentId && (await isConfigured(agentId))) {
+      // Another client can open the room while the settings are read.
+      if (!replicaSession(wg, replica)) {
+        await launchReplica(pending, agentId, pending.currentRequestedProfile ?? null);
+        return;
+      }
     }
     const wokenId = await handleReplicaClick(replica, wg);
     if (wokenId) await showSessionTerminal(wokenId);
