@@ -457,6 +457,9 @@ pub struct AppSettings {
     /// Raise terminal window when sidebar is clicked
     #[serde(default = "default_true")]
     pub raise_terminal_on_click: bool,
+    /// #6158 Hide the group rail; the pointer at the window edge shows it over the sidebar.
+    #[serde(default = "default_true")]
+    pub auto_hide_group_rail: bool,
     /// #5914 Per-skill switch for seeding default project skills; missing means all on.
     #[serde(default)]
     pub project_skill_seeding: ProjectSkillSeeding,
