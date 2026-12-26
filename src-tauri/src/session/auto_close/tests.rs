@@ -880,9 +880,14 @@ fn issue_2158_focus_resize_keeps_team_anchor() {
         let id = fx.session(tuning);
         let members = vec![key(id, "t1")];
         fx.0.record_resize_at(id, Some(fx.at(30.0)));
-        let before = fx.0.silence_age(id).unwrap();
+        // Older than any stamp output can write, so equal clock readings cannot matter.
+        let mark = fx.1 - Duration::from_secs(1);
+        fx.0.touch_silence_at(id, Some(mark));
         fx.out(id, 31.0);
-        assert!(fx.0.silence_age(id).unwrap() <= before, "#2124 counts it");
+        assert!(
+            fx.0.silence_stamp_for_test(id).unwrap() > mark,
+            "#2124 counts it"
+        );
         assert_eq!(fx.tick(&members, 40.0)[0], Some(15), "focus repaint");
         fx.out(id, 34.0);
         assert_eq!(fx.tick(&members, 41.0)[0], Some(34), "work after the grace");
