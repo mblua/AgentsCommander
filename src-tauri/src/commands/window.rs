@@ -605,7 +605,7 @@ pub async fn focus_main_window(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
-/// Open the floating spec/Mermaid board window.
+/// Open the floating Spec Board window.
 /// If already open, just focus it.
 #[tauri::command]
 pub async fn open_spec_board_window(app: AppHandle) -> Result<(), String> {
