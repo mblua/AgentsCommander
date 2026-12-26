@@ -1,3 +1,9 @@
+use super::blocker::win32_error;
+#[cfg(windows)]
+use super::paths::path_is_under_windows;
+use super::paths::strip_long_prefix_str;
+#[cfg(windows)]
+use super::restart_manager::collect_files_to_probe;
 use super::*;
 
 /// §7.23 (covers G.4.8): `strip_long_prefix_str` handles drive paths,
@@ -509,7 +515,7 @@ fn workgroup_names_cannot_collide_with_sentinels() {
     assert!(validate_existing_name("DIRTY-REPOS", "Workgroup").is_ok());
 }
 
-/// #113 follow-up: `collect_files_to_probe` must include the WG root
+/// `collect_files_to_probe` must include the WG root
 /// directory plus every `repo-*`, `__agent_*`, and `messaging/` top-level
 /// subdir. Surfacing dir handles is what lets RM detect terminal-cwd /
 /// IDE-workspace-open / file-watcher blockers, which file-only registration
@@ -558,7 +564,7 @@ fn collect_files_to_probe_includes_wg_root_and_top_level_dirs() {
     );
 }
 
-/// #113 follow-up: the dir entries must come BEFORE files in the output
+/// Follow-up: the dir entries must come BEFORE files in the output
 /// so that, under the `MAX_FILES_TO_PROBE` cap, dirs are preferred. The
 /// plan calls this out explicitly: dir handles are the new signal, file
 /// handles were already covered.
@@ -621,20 +627,20 @@ fn merge_blocker_processes_combines_rm_files_and_cwd_by_pid() {
 #[test]
 fn path_is_under_windows_is_case_insensitive_prefix_aware_and_boundary_safe() {
     assert!(path_is_under_windows(
-        Path::new(r"C:\Users\Maria\WG\repo-foo"),
-        Path::new(r"c:\users\maria\wg")
+        Path::new(r"C:\Users\Tester\WG\repo-foo"),
+        Path::new(r"c:\users\tester\wg")
     ));
     assert!(path_is_under_windows(
-        Path::new(r"\??\C:\Users\Maria\WG\repo-foo"),
-        Path::new(r"C:\Users\Maria\WG")
+        Path::new(r"\??\C:\Users\Tester\WG\repo-foo"),
+        Path::new(r"C:\Users\Tester\WG")
     ));
     assert!(path_is_under_windows(
         Path::new(r"\??\UNC\server\share\WG\repo-foo"),
         Path::new(r"\\server\share\WG")
     ));
     assert!(!path_is_under_windows(
-        Path::new(r"C:\Users\Maria\WG2"),
-        Path::new(r"C:\Users\Maria\WG")
+        Path::new(r"C:\Users\Tester\WG2"),
+        Path::new(r"C:\Users\Tester\WG")
     ));
 }
 
@@ -642,9 +648,9 @@ fn path_is_under_windows_is_case_insensitive_prefix_aware_and_boundary_safe() {
 #[test]
 fn current_process_cwd_blocker_detects_self_cwd_under_wg() {
     let blocker = current_process_cwd_blocker_from_parts(
-        Path::new(r"C:\Users\Maria\WG"),
+        Path::new(r"C:\Users\Tester\WG"),
         4242,
-        Path::new(r"C:\Users\Maria\WG\repo-foo"),
+        Path::new(r"C:\Users\Tester\WG\repo-foo"),
         Some(Path::new(
             r"C:\Program Files\AgentsCommander\AgentsCommander.exe",
         )),
@@ -653,14 +659,14 @@ fn current_process_cwd_blocker_detects_self_cwd_under_wg() {
 
     assert_eq!(blocker.pid, 4242);
     assert_eq!(blocker.name, "AgentsCommander.exe");
-    assert_eq!(blocker.cwd.as_deref(), Some(r"C:\Users\Maria\WG\repo-foo"));
+    assert_eq!(blocker.cwd.as_deref(), Some(r"C:\Users\Tester\WG\repo-foo"));
     assert!(blocker.files.is_empty());
 
     assert!(
         current_process_cwd_blocker_from_parts(
-            Path::new(r"C:\Users\Maria\WG"),
+            Path::new(r"C:\Users\Tester\WG"),
             4242,
-            Path::new(r"C:\Users\Maria\outside"),
+            Path::new(r"C:\Users\Tester\outside"),
             None,
         )
         .is_none(),
@@ -743,4 +749,30 @@ fn room_lock_resources_small_budget_prefers_directories() {
     let result = crate::filesystem::room_diagnostics::collect_room_lock_resources(room, 2);
 
     assert_eq!(result, vec![room.to_path_buf(), repo]);
+}
+
+#[cfg(windows)]
+#[test]
+fn room_lock_resources_orders_dirs_hot_cold_and_caps_total() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let room = tmp.path();
+    let repo = room.join("repo-a");
+    let git = repo.join(".git");
+    std::fs::create_dir_all(&git).expect("git dir");
+    std::fs::create_dir(room.join("docs")).expect("docs");
+    std::fs::write(git.join("index"), "hot").expect("index");
+    std::fs::write(repo.join("b.lock"), "hot").expect("lock");
+    std::fs::write(room.join("TASK.md"), "cold").expect("task");
+    std::fs::write(room.join("z.txt"), "cold").expect("z");
+
+    let result = crate::filesystem::room_diagnostics::collect_room_lock_resources(room, 5);
+
+    let expected = vec![
+        room.to_path_buf(),
+        repo.clone(),
+        repo.join("b.lock"),
+        git.join("index"),
+        room.join("TASK.md"),
+    ];
+    assert_eq!(result, expected);
 }

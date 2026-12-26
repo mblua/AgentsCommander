@@ -1,3 +1,8 @@
+//! Row helpers shared by the `MessageStore` modules: row mapping (`ActuatingRow`,
+//! `IdempotencyRow`, `claimed_from_row`, `result_from_row`), audit inserts and tombstones.
+//! Also `terminalize_in_transaction` and source-plane/reason parsing.
+//! It holds no connection; callers pass in the transaction or connection.
+
 use super::types::ClaimedPtyInputOperation;
 use super::{
     response_work_key, MessageStoreError, ResponseTerminalPersistence, PTY_STATUS_ACTUATING,
@@ -431,11 +436,6 @@ fn commit_and_settle_terminal(
         );
     }
     Ok(())
-}
-
-pub fn retry_backoff_seconds(attempt: i64) -> i64 {
-    let exponent = attempt.saturating_sub(1).min(5) as u32;
-    5_i64.saturating_mul(2_i64.saturating_pow(exponent))
 }
 
 pub(super) fn insert_audit(

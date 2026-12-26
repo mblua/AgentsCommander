@@ -1,3 +1,9 @@
+//! `list-peers --snapshot-targets` discovery. Finds the terminal-snapshot targets a caller
+//! may see (Root Agent: room orchestrators across known projects; room orchestrator: the
+//! non-orchestrator members of its own room), applies the name filter, and prints JSON.
+//! Silent `[]` reasons and skip notes carry only fixed codes or integers, never paths.
+//! Target scanning and identity checks live in `crate::config::teams` and `path_identity`.
+
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -25,7 +31,7 @@ pub(super) fn snapshot_target_projection(
 }
 
 /// Why `--snapshot-targets` returned `[]` without scanning. The vocabulary is
-/// closed and compile-time: no path, name or FQN can reach it (#2228).
+/// closed and compile-time: no path, name or FQN can reach it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SnapshotTargetsSilentReason {
     NotRoomOrchestrator,
@@ -43,7 +49,7 @@ impl SnapshotTargetsSilentReason {
 
 /// Tier B: integers only. Never a path, a name, an FQN or a rule name, because
 /// every one of these candidates was found by scanning the caller's neighbours
-/// rather than supplied by the caller (#2228).
+/// rather than supplied by the caller.
 pub(super) fn snapshot_targets_counts_note(
     skips: crate::config::teams::SnapshotDiscoverySkips,
 ) -> String {
@@ -58,7 +64,7 @@ pub(super) fn snapshot_targets_reason_note(reason: SnapshotTargetsSilentReason) 
 }
 
 /// Tier A: the caller supplied `--root`, so naming the rule that rejected it
-/// discloses nothing the caller does not already own (#2228).
+/// discloses nothing the caller does not already own.
 pub(super) fn verify_snapshot_root(
     root_path: &Path,
 ) -> Result<crate::path_identity::VerifiedPathIdentity, String> {
@@ -82,7 +88,8 @@ pub(super) fn discover_snapshot_targets(
         if !crate::path_identity::same_object(&expected, &supplied) {
             return Err("invalid snapshot discovery root".to_string());
         }
-        let project_paths = crate::config::settings::read_terminal_snapshot_project_paths_strict()?;
+        let project_paths =
+            crate::config::settings::instance::read_terminal_snapshot_project_paths_strict()?;
         let discovered = crate::config::teams::discover_verified_terminal_snapshot_targets_counted(
             &project_paths,
         )?;

@@ -1,3 +1,37 @@
+//! Names of managed instruction files and the filename safety check.
+//! Defines `CLAUDE_MD_FILE_NAME`, `AGENTS_MD_FILE_NAME` and the internal `AC_CONTEXT_FILE_NAME`.
+//! `is_safe_instructions_filename` accepts only a bare, safe `*.md` name that cannot escape the
+//! agent root. Pure checks only: it reads and writes no files.
+
+/// AC-internal managed context file name; never a user instructions file.
+pub(crate) const AC_CONTEXT_FILE_NAME: &str = "last_ac_context.md";
+/// Built-in managed instructions file for Claude.
+pub(crate) const CLAUDE_MD_FILE_NAME: &str = "CLAUDE.md";
+/// Built-in managed instructions file for Codex, Antigravity and Pi.
+pub(crate) const AGENTS_MD_FILE_NAME: &str = "AGENTS.md";
+
+#[derive(Debug, Clone, Copy)]
+pub enum ManagedContextTarget {
+    Claude,
+    Antigravity,
+    Codex,
+    Pi,
+}
+
+impl ManagedContextTarget {
+    /// `pub` because the launch-time resolver in `agent_command.rs` and the
+    /// detection fallback in `commands/session.rs` map a detected target to its
+    /// filename.
+    pub fn filename(self) -> &'static str {
+        match self {
+            Self::Claude => CLAUDE_MD_FILE_NAME,
+            Self::Antigravity => AGENTS_MD_FILE_NAME,
+            Self::Codex => AGENTS_MD_FILE_NAME,
+            Self::Pi => AGENTS_MD_FILE_NAME,
+        }
+    }
+}
+
 /// True only for a bare, safe `*.md` filename that can be `cwd.join`ed and
 /// written without escaping the agent root (R1.5 + G9). This is a strict
 /// predicate: callers trim before calling, so any surrounding whitespace here
@@ -43,7 +77,7 @@ pub fn is_safe_instructions_filename(filename: &str) -> bool {
     }
     // G9: reject the exact AC-internal sentinel (case-insensitive). The
     // user-facing built-ins CLAUDE.md / AGENTS.md stay allowed.
-    if filename.eq_ignore_ascii_case("last_ac_context.md") {
+    if filename.eq_ignore_ascii_case(AC_CONTEXT_FILE_NAME) {
         return false;
     }
     // Windows reserved device names, checked case-insensitively on the segment

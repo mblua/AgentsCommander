@@ -22,6 +22,9 @@ use crate::{
 
 const WEB_STATUS_CONNECT_TIMEOUT_MS: u64 = 500;
 const API_SERVER_STOP_TIMEOUT_MS: u64 = 5_000;
+/// Final user-facing text: a menu start that joins a loopback-only start receives it verbatim.
+pub(crate) const WEB_SERVER_NOT_LOCAL: &str =
+    "Web server is off and its address is not local-only. Start it from the web server menu.";
 // Default mirrors container API token TTL; manual GUI mints get a longer cap.
 pub(crate) const MINT_API_CLIENT_DEFAULT_TTL_HOURS: i64 = 24;
 pub(crate) const MINT_API_CLIENT_MAX_TTL_DAYS: i64 = 30;
@@ -30,7 +33,7 @@ pub(crate) const MINT_API_CLIENT_NOTE: &str =
         requested pty-input scope does not grant actuation without an automatically bound live \
         container session.";
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MintApiClientResponse {
     pub client_id: String,
@@ -40,6 +43,29 @@ pub struct MintApiClientResponse {
     pub scopes: Vec<String>,
     pub expires_at: Option<String>,
     pub note: String,
+}
+
+impl std::fmt::Debug for MintApiClientResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            client_id,
+            token: _,
+            bound_fqn,
+            bound_root,
+            scopes,
+            expires_at,
+            note,
+        } = self;
+        f.debug_struct("MintApiClientResponse")
+            .field("client_id", client_id)
+            .field("token", &"[REDACTED]")
+            .field("bound_fqn", bound_fqn)
+            .field("bound_root", bound_root)
+            .field("scopes", scopes)
+            .field("expires_at", expires_at)
+            .field("note", note)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -181,7 +207,17 @@ pub(crate) fn build_web_server_owned_status(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn web_remote_url(bind: &str, port: u16, token: &str) -> Result<String, String> {
+    web_page_url(bind, port, token, "browser")
+}
+
+pub(crate) fn web_page_url(
+    bind: &str,
+    port: u16,
+    token: &str,
+    window: &str,
+) -> Result<String, String> {
     let destination_ip = match bind
         .parse::<IpAddr>()
         .map_err(|error| format!("Invalid web server bind address '{bind}': {error}"))?
@@ -193,14 +229,18 @@ pub(crate) fn web_remote_url(bind: &str, port: u16, token: &str) -> Result<Strin
     let socket_addr = SocketAddr::new(destination_ip, port);
 
     Ok(format!(
-        "http://{socket_addr}/?window=browser&remoteToken={token}"
+        "http://{socket_addr}/?window={window}&remoteToken={token}"
     ))
 }
 
-#[tauri::command]
-pub async fn open_web_remote(ws_handle: State<'_, WebServerHandle>) -> Result<(), String> {
+/// URL of the web page `window` with the persisted web token, only while this app process
+/// owns the running web server (checked before and after building the URL).
+pub(crate) fn authorized_web_page_url(
+    ws_handle: &WebServerHandle,
+    window: &str,
+) -> Result<String, String> {
     let settings = load_settings();
-    let authorized = ensure_web_remote_open_allowed(&settings, &ws_handle)?;
+    let authorized = ensure_web_remote_open_allowed(&settings, ws_handle)?;
 
     let token = crate::web::auth::read_persisted_web_token(crate::config::config_dir().as_deref())?;
 
@@ -208,14 +248,32 @@ pub async fn open_web_remote(ws_handle: State<'_, WebServerHandle>) -> Result<()
         .endpoint
         .as_ref()
         .ok_or("Web server is not owned by this app process")?;
-    let url = web_remote_url(bind, *port, token.trim())?;
+    let url = web_page_url(bind, *port, token.trim(), window)?;
 
     let current_settings = load_settings();
-    let revalidated = ensure_web_remote_open_allowed(&current_settings, &ws_handle)?;
+    let revalidated = ensure_web_remote_open_allowed(&current_settings, ws_handle)?;
     if revalidated != authorized {
         return Err("Web server is not owned by this app process".into());
     }
+    Ok(url)
+}
 
+/// URL of the web page `window` on the server this app process is running, whatever the saved
+/// settings say: a server started for this session only runs with `webServerEnabled` off.
+pub(crate) fn running_web_page_url(app: &tauri::AppHandle, window: &str) -> Result<String, String> {
+    let snapshot = app.state::<WebServerHandle>().snapshot();
+    match snapshot.endpoint {
+        Some((bind, port)) if snapshot.lifecycle == WebServerLifecycle::Running => {
+            let token = app.state::<Arc<WebAccessToken>>();
+            web_page_url(&bind, port, token.value(), window)
+        }
+        _ => Err("The web server is not running. Try again.".into()),
+    }
+}
+
+#[tauri::command]
+pub async fn open_web_remote(ws_handle: State<'_, WebServerHandle>) -> Result<(), String> {
+    let url = authorized_web_page_url(&ws_handle, "browser")?;
     open::that(&url).map_err(|e| format!("Failed to open browser: {e}"))?;
     Ok(())
 }
@@ -323,7 +381,10 @@ pub async fn mint_api_client(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "mint takes settings path plus each client field: scopes, ids, secret"
+)]
 pub(crate) fn mint_api_client_with_path(
     path: &Path,
     settings: &AppSettings,
@@ -444,7 +505,21 @@ pub(crate) fn bounded_mint_api_client_expiry(
     Ok(expires_at.to_rfc3339())
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Which configured bind addresses a start may open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WebServerBindRule {
+    Configured,
+    LoopbackOnly,
+}
+
+fn is_loopback_bind(bind: &str) -> bool {
+    bind.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "start needs each owned app handle: settings, token, managers, shutdown"
+)]
 pub(crate) fn begin_web_server_start(
     ws_handle: WebServerHandle,
     settings: SettingsState,
@@ -454,6 +529,7 @@ pub(crate) fn begin_web_server_start(
     broadcaster: WsBroadcaster,
     app_handle: tauri::AppHandle,
     shutdown: crate::shutdown::ShutdownSignal,
+    bind_rule: WebServerBindRule,
 ) -> WebServerStartWaiter {
     let lifecycle = ws_handle.clone();
     let factory_shutdown = shutdown.clone();
@@ -470,6 +546,9 @@ pub(crate) fn begin_web_server_start(
             let port = s.web_server_port;
             drop(s);
 
+            if bind_rule == WebServerBindRule::LoopbackOnly && !is_loopback_bind(&bind) {
+                return Err(WEB_SERVER_NOT_LOCAL.to_string());
+            }
             if !lifecycle.publish_effective_endpoint(generation, bind.clone(), port) {
                 return Err(WEB_SERVER_START_CANCELLED.to_string());
             }
@@ -523,8 +602,28 @@ pub(crate) fn begin_web_server_start(
     )
 }
 
+/// Starts the server from the app's managed state, only on a loopback bind.
+pub(crate) fn begin_loopback_web_server_start(app: &tauri::AppHandle) -> WebServerStartWaiter {
+    begin_web_server_start(
+        app.state::<WebServerHandle>().inner().clone(),
+        Arc::clone(&app.state::<SettingsState>()),
+        Arc::clone(&app.state::<Arc<WebAccessToken>>()),
+        Arc::clone(&app.state::<Arc<tokio::sync::RwLock<SessionManager>>>()),
+        Arc::clone(&app.state::<Arc<std::sync::Mutex<PtyManager>>>()),
+        app.state::<WsBroadcaster>().inner().clone(),
+        app.clone(),
+        app.state::<crate::shutdown::ShutdownSignal>()
+            .inner()
+            .clone(),
+        WebServerBindRule::LoopbackOnly,
+    )
+}
+
 // Tauri command: State<> injections push us over clippy's 7-arg threshold.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Tauri command: each argument is injected managed State or AppHandle"
+)]
 #[tauri::command]
 pub async fn start_web_server(
     app_handle: tauri::AppHandle,
@@ -545,6 +644,7 @@ pub async fn start_web_server(
         (*broadcaster).clone(),
         app_handle,
         shutdown.inner().clone(),
+        WebServerBindRule::Configured,
     );
     let started = waiter.wait().await?;
     if started {

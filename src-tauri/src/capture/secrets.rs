@@ -1,4 +1,4 @@
-//! Pre-egress secret detector for Co-managed (#2232 phase 6, plan section 7).
+//! Pre-egress secret detector for Co-managed.
 //!
 //! `telegram::redact` is the wrong tool for this job and is deliberately not
 //! widened: its policy covers `/bot<token>` URL shapes and `[?&]key=<value>`
@@ -106,6 +106,10 @@ struct CompiledRules {
     env_secret_assignment: Regex,
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "the eight patterns are fixed valid literals, so Regex::new cannot fail"
+)]
 fn compiled_rules(owner: &SecretRules) -> &CompiledRules {
     owner.rules.get_or_init(|| CompiledRules {
         // Plan section 7.1 rule 1.

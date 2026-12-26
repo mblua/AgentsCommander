@@ -1,15 +1,21 @@
+//! The `discover_project` Tauri command: AC discovery for one project folder.
+//!
+//! Unlike `discover_ac_agents`, it scans only the given path's Project AC Root: it ensures the
+//! root `.gitignore`, scans context templates and loops, builds the tree, sorts it, links teams
+//! and updates `DiscoveryBranchWatcher` for this project only. Coordinator-flag refresh runs
+//! in a spawned task so the returned tree never waits on session locks.
+//! The directory walk and per-replica fields live in `tree`; it owns no state.
+
 mod tree;
 
-use super::agent_discovery::scan_project_context_templates_recorded;
+use super::agent_discovery::{next_discovery_call_id, scan_project_context_templates_recorded};
 use super::branch_watcher::DiscoveryBranchWatcher;
 use super::gitignore::ensure_ac_root_gitignore_with_names;
 use super::model::AcDiscoveryResult;
-use super::DISCOVERY_CALL_ID;
 use crate::config::ac_root::existing_ac_root;
 use crate::config::settings::SettingsState;
 use crate::session::manager::SessionManager;
 use std::path::Path;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::Emitter;
 use tauri::{AppHandle, State};
@@ -51,7 +57,7 @@ pub(crate) async fn discover_project_inner(
     }
 
     let cfg = settings.read().await.clone();
-    // #552 snapshot the persisted badge/auto-closed store once (see discover_ac_agents).
+    // Snapshot the persisted badge/auto-closed store once (see discover_ac_agents).
     let clocks_snapshot: std::collections::HashMap<
         String,
         crate::config::coordinator_clocks::ClockEntry,
@@ -83,7 +89,7 @@ pub(crate) async fn discover_project_inner(
     // Placed AFTER the workspace-missing early return so non-AC folders don't
     // pay a wasted filesystem scan (§15 Finding F1).
     let teams_snapshot = crate::config::teams::discover_teams();
-    let call_id = DISCOVERY_CALL_ID.fetch_add(1, Ordering::Relaxed);
+    let call_id = next_discovery_call_id();
 
     let project_folder = base
         .file_name()
@@ -113,7 +119,7 @@ pub(crate) async fn discover_project_inner(
     // Recompute coordinator flags on every live session against the hoisted team
     // snapshot. Spawned (not awaited) so populating the project tree NEVER blocks on
     // `session_mgr` / inner `sessions` lock contention during the boot-concurrent
-    // session restore (#384 empty-tree hang fix). This refresh only emits
+    // session restore (empty-tree hang). This refresh only emits
     // `session_coordinator_changed` for live sessions; it is not needed to build the
     // returned tree (each replica's `is_coordinator` is computed inline above), so
     // moving it off the return path is behavior-preserving for the tree while keeping
@@ -184,7 +190,7 @@ async fn scan_project_context_updates(
         let base = base.to_path_buf();
         let ac_root = ac_root.to_path_buf();
         move || {
-            // #1065 Stage F: production records recognized context updates under the
+            // Production records recognized context updates under the
             // gate; a `#[cfg(test)]` lib build stays non-emitting.
             #[cfg(not(test))]
             let activation =

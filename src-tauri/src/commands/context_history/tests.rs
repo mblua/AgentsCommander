@@ -198,7 +198,7 @@ fn harness(registered: &[&str], teams: Vec<TeamMembers>, fallback_result: bool) 
     harness_with(settings, teams, fallback_result)
 }
 
-/// #4049: a harness over an explicit Settings snapshot.
+/// A harness over an explicit Settings snapshot.
 fn harness_with(settings: AppSettings, teams: Vec<TeamMembers>, fallback_result: bool) -> Harness {
     let fallbacks = Arc::new(AtomicUsize::new(0));
     let counted = Arc::clone(&fallbacks);
@@ -240,7 +240,7 @@ impl Harness {
                 cmd: command.into(),
                 callback: tauri::ipc::CallbackFn(0),
                 error: tauri::ipc::CallbackFn(1),
-                url: "http://tauri.localhost".parse().unwrap(),
+                url: crate::test_support::LOCAL_IPC_ORIGIN.parse().unwrap(),
                 body: tauri::ipc::InvokeBody::Json(json!({ "request": request })),
                 headers: Default::default(),
                 invoke_key: tauri::test::INVOKE_KEY.to_string(),
@@ -333,24 +333,10 @@ fn dispatch_returns_the_fallback_bool_for_unknown_commands() {
             }
             result
         };
-        let app = tauri::test::mock_builder()
-            .invoke_handler(move |invoke| dispatch(invoke, &fallback))
-            .build(tauri::test::mock_context(tauri::test::noop_assets()))
-            .expect("mock app");
-        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
-            .build()
-            .expect("webview");
-        let response = tauri::test::get_ipc_response(
-            &webview,
-            tauri::webview::InvokeRequest {
-                cmd: "get_context_history_reports".into(),
-                callback: tauri::ipc::CallbackFn(0),
-                error: tauri::ipc::CallbackFn(1),
-                url: "http://tauri.localhost".parse().unwrap(),
-                body: tauri::ipc::InvokeBody::Json(json!({})),
-                headers: Default::default(),
-                invoke_key: tauri::test::INVOKE_KEY.to_string(),
-            },
+        let response = crate::test_support::mock_ipc_response(
+            tauri::test::mock_builder().invoke_handler(move |invoke| dispatch(invoke, &fallback)),
+            "get_context_history_reports",
+            json!({}),
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         match result {
@@ -755,7 +741,7 @@ fn sidebar_exited_local_session_is_unknown() {
     assert!(response["entries"][0].get("windows").is_none());
 }
 
-// ---- Settings retention (#4049) ----------------------------------------------------------
+// ---- Settings retention ----------------------------------------------------------
 
 /// Settings registering `project` with history off and the given retention.
 fn disabled_settings(project: &str, retention: u32) -> AppSettings {
@@ -819,7 +805,7 @@ fn settings_retention_overrides_any_heatmap_file_for_every_report() {
     }
 }
 
-// ---- Session windows (#4091) -------------------------------------------------------------
+// ---- Session windows -------------------------------------------------------------
 
 /// A count-mode query: the newest `count` sessions before a fixed cutoff.
 fn recent(project: &str, agent: Option<&str>, count: u32) -> Value {

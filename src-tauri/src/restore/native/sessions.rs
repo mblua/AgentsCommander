@@ -1,3 +1,11 @@
+//! Startup restore of non-root persisted sessions, as `RestoreContext::restore_session`.
+//! Skips sessions whose CWD is gone (with an orphan archive record), then defers them as dormant
+//! or wakes them with a full PTY from the persisted recipe, based on `session_wake_decision`.
+//! Also re-attaches Telegram, collects restart resume targets and restores detached windows.
+//! Root agent restore lives in `roots`; it reuses `restore_detached_session` from here.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use super::{
     attach_persisted_telegram_if_configured, collect_restart_resume_target, commands,
     restore_session_should_become_active, session_spawn_recipe, session_wake_decision,
@@ -40,7 +48,7 @@ impl RestoreContext {
             return;
         }
 
-        // #248 — decide wake vs defer for this session.
+        // Decide wake vs defer for this session.
         // §DR2: use `agent_fqn_from_path` so WG replicas get project-precise
         // team membership and coordinator checks. Strict `is_coordinator`
         // (§AR2-strict) requires the FQN to avoid cross-project flag leaks.
@@ -133,7 +141,7 @@ impl RestoreContext {
             Ok(spawn) => spawn,
             Err(()) => return,
         };
-        // #1271 - rebuilt at restore time from the SAME settings
+        // Rebuilt at restore time from the SAME settings
         // snapshot that re-resolved the agent command (no
         // persistence, same rationale as the root-agent restore).
         let resolved_agent_host_shell = if resolved_spawn.is_some() {
@@ -159,6 +167,10 @@ impl RestoreContext {
         };
 
         // Wake: full PTY restore inside the restore transaction.
+        #[allow(
+            clippy::expect_used,
+            reason = "restore binding metadata is validated before spawn"
+        )]
         match commands::session::create_session_inner_for_restore(
             &self.restore_transaction_for_task,
             &self.session_mgr_clone,
@@ -171,11 +183,11 @@ impl RestoreContext {
             agent_label,
             false, // Persist tooling on restore
             ps.git_repos.clone(),
-            // (#630/#631) resume unless restarted fresh
+            // Resume unless restarted fresh
             skip_auto_resume_for_restore(ps.start_fresh_on_restore),
             resolved_spawn,
             resolved_agent_host_shell,
-            // #973 - headless caller: no terminal to measure, keep 120x30.
+            // Headless caller: no terminal to measure, keep 120x30.
             None,
             Some(ps.start_fresh_on_restore),
             is_coord
@@ -224,7 +236,7 @@ impl RestoreContext {
             progress.active_id = Some(info.id.clone());
         }
         progress.n_woken += 1;
-        // (#630/#631) Restore-decision trace (INFO during stabilization).
+        // Restore-decision trace (INFO during stabilization).
         log::info!(
             "[restore] woke '{}' (is_coord={}, live_is_coord={}, \
                     start_fresh_on_restore={})",
@@ -242,7 +254,7 @@ impl RestoreContext {
             .await;
         }
 
-        // (#1793) Pair the row with the session it just became;
+        // Pair the row with the session it just became;
         // both are in hand, so no correlation key is needed.
         collect_restart_resume_target(
             &info.id,

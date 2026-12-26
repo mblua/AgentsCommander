@@ -257,7 +257,7 @@ fn seed_preserve_case_files(root: &std::path::Path, a: &str, b: &str, unarchive:
         )
     };
     let mut managed = serde_json::to_value(super::super::AppSettings {
-        room_number_mask: "##".into(),
+        room_number_mask: "###".into(),
         root_token: Some("fixture".into()),
         ..super::super::AppSettings::default()
     })
@@ -283,7 +283,7 @@ fn seed_preserve_case_files(root: &std::path::Path, a: &str, b: &str, unarchive:
         project_paths: vec![a.to_owned(), b.to_owned()],
         project_path: Some(a.to_owned()),
         archived_project_paths: vec![b.to_owned()],
-        room_number_mask: "##".into(),
+        room_number_mask: "###".into(),
         root_token: Some("fixture".into()),
         ..super::super::AppSettings::default()
     };
@@ -389,7 +389,7 @@ fn project_archive_preserve_case(unarchive: bool, preserve_first: bool) {
     contender.finish();
     assert_preserve_case_sidecar(&path, &a, &b, unarchive);
     let managed = b3_object(&path);
-    assert_eq!(managed["roomNumberMask"], "##");
+    assert_eq!(managed["roomNumberMask"], "###");
     assert!(super::super::raw_project_projection(&managed).is_empty());
     eprintln!(
         "P03 unarchive={unarchive}/Preserve-first={preserve_first} diagnostics {}",

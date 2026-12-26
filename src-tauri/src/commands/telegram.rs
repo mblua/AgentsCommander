@@ -6,6 +6,9 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
+use crate::commands::session::resume_probe::{
+    resolve_claude_projects_dir, transcript_id_from_args,
+};
 use crate::config::sessions_persistence::persist_current_state_result;
 use crate::config::settings::SettingsState;
 use crate::network::OutboundNetwork;
@@ -37,11 +40,32 @@ pub(crate) async fn release_all_reader_demands<R: tauri::Runtime>(
     }
 }
 
+/// `Ok(None)`: no reader entry under the lock (no tasks). `Err(())`: no
+/// bridge state (`try_state` is `None`), so the stop is unobserved.
+pub(crate) async fn release_all_reader_demands_observed<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    session_id: Uuid,
+) -> Result<Option<tokio::task::JoinHandle<bool>>, ()> {
+    let Some(tg_state) = app.try_state::<TelegramBridgeState>() else {
+        return Err(());
+    };
+    let shutdown = {
+        let mut tg = tg_state.lock().await;
+        tg.reader_release_all(session_id)
+    };
+    Ok(shutdown.map(BridgeShutdown::spawn_stop_observation))
+}
+
 impl BridgeShutdown {
     pub fn spawn_wait_or_abort(self) {
         tauri::async_runtime::spawn(async move {
             self.wait_or_abort().await;
         });
+    }
+
+    /// The stop proof of `wait_until_stopped`, running in the background.
+    pub(crate) fn spawn_stop_observation(self) -> tokio::task::JoinHandle<bool> {
+        tokio::spawn(self.wait_until_stopped())
     }
 }
 
@@ -137,11 +161,14 @@ impl<R: tauri::Runtime> bridge::TelegramRuntime for AppHandle<R> {
 /// Container sessions require spawn-time memos. They never fall back to host
 /// config resolvers, because the host defaults are not the container filesystem.
 ///
-/// #260: agent selection is `Option<CodingAgentKind>`. Mutual exclusion is now
-/// structural (an enum is one variant or none), so the pre-#260
+/// Agent selection is `Option<CodingAgentKind>`. Mutual exclusion is now
+/// structural (an enum is one variant or none), so the old
 /// `debug_assert!(kinds_set <= 1, …)` guard was removed.
-// Eight parameters since #2454 split the identity slice from `shell_args` (D3-g).
-#[allow(clippy::too_many_arguments)]
+// Eight parameters: the identity slice is split from `shell_args`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "reader choice depends on shell, args, cwd, backend and agent homes"
+)]
 pub(crate) fn derive_reader(
     shell: &str,
     shell_args: &[String],
@@ -153,15 +180,15 @@ pub(crate) fn derive_reader(
     effective_codex_home: Option<&str>,
 ) -> Result<Option<SessionReaderKind>, String> {
     let attach_time = chrono::Utc::now();
-    // #2454: the EFFECTIVE argv names the transcript id AC minted; the
+    // The EFFECTIVE argv names the transcript id AC minted; the
     // CONFIGURED `shell_args` alone still decide the projects directory.
-    let transcript_id = crate::commands::session::transcript_id_from_args(identity_args);
+    let transcript_id = transcript_id_from_args(identity_args);
 
     match agent_kind {
         Some(CodingAgentKind::Claude) => match backend_kind {
-            SessionBackendKind::LocalProcess => match resolved_claude_projects_dir.or_else(|| {
-                crate::commands::session::resolve_claude_projects_dir(shell, shell_args, cwd)
-            }) {
+            SessionBackendKind::LocalProcess => match resolved_claude_projects_dir
+                .or_else(|| resolve_claude_projects_dir(shell, shell_args, cwd))
+            {
                 Some(p) => Ok(Some(SessionReaderKind::Claude {
                     project_dir: p,
                     transcript_id,
@@ -210,7 +237,7 @@ pub(crate) fn derive_reader(
         }
         Some(CodingAgentKind::Antigravity) => Ok(None),
         Some(CodingAgentKind::Pi) => Ok(None),
-        // #1873 - Muse has no reader and no PTY fallback contract; every caller
+        // Muse has no reader and no PTY fallback contract; every caller
         // returns before any bridge or filter is created.
         Some(CodingAgentKind::Muse) => {
             Err("Telegram bridge does not support Muse sessions".to_string())
@@ -259,7 +286,7 @@ async fn session_is_live<R: tauri::Runtime>(app: &AppHandle<R>, session_id: Uuid
     mgr.get_session(session_id).await.is_some()
 }
 
-/// True while `session_id` already holds a **Room** demand (#2456).
+/// True while `session_id` already holds a **Room** demand.
 ///
 /// An in-memory lookup under the bridge lock, the same query as the fast path
 /// in [`raise_reader_demand`], so the re-raise tick can skip a satisfied
@@ -276,7 +303,7 @@ pub(crate) async fn holds_room_reader_demand<R: tauri::Runtime>(
         .contains(&ReaderConsumer::Room)
 }
 
-/// The Room demand's release epoch for `session_id` (#2516), read under the
+/// The Room demand's release epoch for `session_id`, read under the
 /// bridge lock; [`DemandEpoch::ZERO`] when the bridge state is unmanaged.
 pub(crate) async fn room_demand_epoch<R: tauri::Runtime>(
     app: &AppHandle<R>,
@@ -299,8 +326,7 @@ pub(crate) async fn raise_reader_demand<R: tauri::Runtime>(
     raise_reader_demand_guarded(app, session_id, consumer, dest, None).await
 }
 
-/// Raise `consumer`'s demand on `session_id`'s transcript reader (#2232 phase 4
-/// section 5).
+/// Raise `consumer`'s demand on `session_id`'s transcript reader.
 ///
 /// Idempotent, and **adding a demand never restarts a running reader**: the new
 /// consumer joins it and a cut is recorded at the reader's frontier. When no
@@ -310,7 +336,7 @@ pub(crate) async fn raise_reader_demand<R: tauri::Runtime>(
 ///
 /// Returns `true` when a reader is running for the session afterwards.
 ///
-/// With `expected` set (#2516), the raise aborts and returns `false`, adding
+/// With `expected` set, the raise aborts and returns `false`, adding
 /// no demand, opening no capture slot and spawning no reader, when a release
 /// of this `(session_id, consumer)` demand has happened since the caller
 /// sampled `expected`. The check is the first statement under each bridge
@@ -527,7 +553,7 @@ pub(crate) async fn attach_telegram_bot_by_id<R: tauri::Runtime>(
 
     let bot = configured_telegram_attach_bot(&settings, bot_id).await?;
 
-    // #2232 phase 4: the reader no longer lives in the bridge. The bridge owns
+    // The reader no longer lives in the bridge. The bridge owns
     // the bot-side tasks; the reader is raised as a **Bot demand** below, which
     // starts one if none is running and otherwise attaches over the live one.
     let reader_mode = reader.is_some();
@@ -577,7 +603,7 @@ pub(crate) async fn attach_telegram_bot_by_id<R: tauri::Runtime>(
             if let Some(shutdown) = shutdown {
                 shutdown.spawn_wait_or_abort();
             }
-            // #2232 phase 4 section 5: this attach raises the Bot demand only
+            // This attach raises the Bot demand only
             // **after** persistence succeeds, so the rollback has no demand of
             // its own to release. Releasing here would tear down the demand of
             // an earlier, still-valid attach (an idempotent repeat attach lands
@@ -662,7 +688,7 @@ pub(crate) async fn detach_telegram_inner<R: tauri::Runtime>(
         shutdown.spawn_wait_or_abort();
     }
 
-    // #2232 phase 4 section 5: a live detach releases the **bot** demand even
+    // A live detach releases the **bot** demand even
     // when `sessions.json` persistence fails, so the reader stops sending and
     // a Room demand, if any, keeps capturing. The persistence error and event
     // below are unchanged.

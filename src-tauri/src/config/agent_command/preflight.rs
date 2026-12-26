@@ -1,4 +1,4 @@
-//! #3516 - preflight stages: the ordered 0-2 commands a launch runs before the
+//! Preflight stages: the ordered 0-2 commands a launch runs before the
 //! coding agent (Coding Agent level first, then the effective profile cell), and
 //! the identity frame that adds the configured chain to `cell_identity`.
 //! Pure resolution only; nothing here runs a stage.
@@ -6,8 +6,8 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use super::normalize_legacy_agent_command;
 use crate::config::coding_agent_profiles::ProfileResolution;
+use crate::config::command_text::normalize_legacy_agent_command;
 use crate::config::placeholders::{
     ac_placeholder_error, expand_placeholders_in_args, placeholder_context_for_launch_root,
     reject_unexpanded_markers, value_contains_ac_placeholder, PlaceholderContext,

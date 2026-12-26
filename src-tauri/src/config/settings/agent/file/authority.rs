@@ -1,3 +1,12 @@
+//! Owner-side authority for reading and saving agent files under the settings owner.
+//! Owns `observe_agent_file`, the `AgentFileAuthority` capture and recheck of the source
+//! context, `SettingsOwner::read_agent_files`, and `CatalogSourceOperationGuard`, the proof a
+//! personal catalog save runs under.
+//! It never builds an adoptable `AppSettings` projection; a `CatalogDraft` supplies the edited
+//! catalog and its bytes are published here through the catalog publication primitives.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use super::super::super::{
     capture_source_file, decode_project_state, io_error_kind_as_str, list_active_sources,
     production_instance_base, project_paths_path, raw_project_source_from_bytes,
@@ -7,12 +16,18 @@ use super::super::super::{
     SourceRef, SourceRevision, SourceScope, SETTINGS_CAPTURE_LIMIT,
 };
 use super::super::{
-    agents_instance_path, classify_registered_profile_inputs, RegisteredProfileCapture,
+    agents_instance_path, classify_registered_profile_inputs, collect_registered_profile_gate,
+    RegisteredProfileCapture,
 };
+#[cfg(test)]
+use super::AgentFileSources;
 use super::{
-    agent_file_sources_reply, prepare_agent_file_edits, snapshot_from_captured_source,
-    AgentFileEdits, AgentFileSaveOutcome, AgentFileSaveReply, AgentFileSourceOption,
-    AgentFileSourcePreferences, AgentFileSources, SelectedAgentFileSnapshot,
+    agent_file_sources_reply, snapshot_from_captured_source, AgentFileReadReply,
+    AgentFileReadRequest, AgentFileSaveOutcome, AgentFileSaveReply, AgentFileSourceOption,
+    AgentFileSourcePreferences, BoundedSourceObservation, SelectedAgentFileSnapshot,
+};
+use crate::config::coding_agents_catalog::publication::{
+    acquire_catalog_lock, publish_replace, CatalogPaths,
 };
 use crate::config::instance_artifacts::SETTINGS_LOCAL_OVERRIDE_FILE_NAME;
 use crate::config::settings::project_path as projects;
@@ -20,37 +35,6 @@ use crate::filesystem::settings_sources;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-// Source diagnostics retain bounded observations; Failure never means absence.
-#[derive(Debug, Clone)]
-pub(crate) enum BoundedSourceObservation {
-    Absent,
-    Bytes {
-        bytes: Vec<u8>,
-        witness: crate::path_identity::VerifiedPathIdentity,
-    },
-    Failure(String),
-}
-
-impl BoundedSourceObservation {
-    pub(crate) fn bytes(&self) -> Option<&[u8]> {
-        match self {
-            Self::Bytes { bytes, witness } => {
-                let _captured_identity = witness;
-                Some(bytes)
-            }
-            _ => None,
-        }
-    }
-
-    pub(crate) fn profile_input(&self) -> Result<Option<Vec<u8>>, String> {
-        match self {
-            Self::Absent => Ok(None),
-            Self::Bytes { bytes, .. } => Ok(Some(bytes.clone())),
-            Self::Failure(kind) => Err(kind.clone()),
-        }
-    }
-}
 
 pub(crate) fn observe_agent_file(path: &Path) -> BoundedSourceObservation {
     agent_file_checkpoint("observe", path);
@@ -67,6 +51,50 @@ pub(crate) fn observe_agent_file(path: &Path) -> BoundedSourceObservation {
         Ok((bytes, witness)) => BoundedSourceObservation::Bytes { bytes, witness },
         Err(_) => BoundedSourceObservation::Failure("sourceReadFailed".into()),
     }
+}
+
+pub(crate) fn read_agent_file_snapshot(
+    context: &SourceReadContext,
+    source: &SourceRef,
+) -> Result<SelectedAgentFileSnapshot, String> {
+    let path = context
+        .locator(source)
+        .map_err(|_| "sourceContextUnavailable")?;
+    let observation = observe_agent_file(&path);
+    let validation = (source.kind == SourceKind::RegisteredInstance)
+        .then(|| collect_registered_profile_gate(&context.settings_path));
+    snapshot_from_captured_source(context, source, &observation, validation.as_ref())
+}
+
+#[cfg(test)]
+pub(crate) fn list_agent_files(
+    current: &AppSettings,
+    path: &Path,
+) -> Result<AgentFileSources, String> {
+    let context =
+        SourceReadContext::from_settings(current, path).map_err(|_| "sourceContextUnavailable")?;
+    let sources = list_active_sources(&context)
+        .iter()
+        .map(|source| {
+            let snapshot = read_agent_file_snapshot(&context, source)?;
+            Ok(AgentFileSourceOption {
+                source: snapshot.source,
+                revision: snapshot.revision,
+                context_revision: snapshot.context_revision,
+                format: snapshot.format,
+                availability: snapshot.availability,
+                capabilities: snapshot.capabilities,
+                diagnostics: snapshot.diagnostics,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    agent_file_sources_reply(
+        sources,
+        current
+            .agent_file_source_by_menu
+            .clone()
+            .unwrap_or_default(),
+    )
 }
 
 pub(crate) fn same_captured_source(left: &CapturedSource, right: &CapturedSource) -> bool {
@@ -192,15 +220,6 @@ impl AgentFileAuthority {
     }
 }
 
-pub(crate) enum AgentFileReadRequest {
-    List,
-    Read(SourceRef),
-}
-pub(crate) enum AgentFileReadReply {
-    List(AgentFileSources),
-    Read(SelectedAgentFileSnapshot),
-}
-
 impl SettingsOwner {
     pub(crate) async fn read_agent_files(
         self: &Arc<Self>,
@@ -288,32 +307,42 @@ impl SettingsOwner {
     }
 }
 
+/// The change a catalog save applies to the personal catalog read under the owner lock.
+pub(crate) trait CatalogDraft {
+    fn apply_to(&self, before: &Value) -> Result<Value, String>;
+}
+
 // Constructed only while the closed catalog operation holds owner authority.
-pub(crate) struct CatalogSourceOperationGuard<'op, 'lease> {
-    pub(crate) owner: &'op SettingsOwner,
-    pub(crate) guard: &'op mut SettingsOperationGuard<'lease>,
-    pub(crate) authority: AgentFileAuthority,
-    pub(crate) source: SourceRef,
-    pub(crate) path: PathBuf,
-    pub(crate) expected: SourceRevision,
-    pub(crate) adopted: AppSettings,
+struct CatalogSourceOperationGuard<'op, 'lease> {
+    owner: &'op SettingsOwner,
+    guard: &'op mut SettingsOperationGuard<'lease>,
+    authority: AgentFileAuthority,
+    source: SourceRef,
+    path: PathBuf,
+    expected: SourceRevision,
+    adopted: AppSettings,
 }
 
 impl CatalogSourceOperationGuard<'_, '_> {
-    pub(crate) fn target(&self) -> &Path {
+    fn target(&self) -> &Path {
         &self.path
     }
 
-    pub(crate) fn verify_target_parent_chain(&self) -> Result<(), String> {
+    #[allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        reason = "the agent file path is built under a parent directory"
+    )]
+    fn verify_target_parent_chain(&self) -> Result<(), String> {
         crate::path_identity::verify_component_chain(self.path.parent().expect("parent"))
             .map_err(|_| "sourceContextUnavailable".to_owned())
     }
 
-    pub(crate) fn effect(&self) -> OperationEffect {
+    fn effect(&self) -> OperationEffect {
         self.guard.effect()
     }
 
-    pub(crate) fn prepare(&self, edits: &AgentFileEdits) -> Result<Vec<u8>, String> {
+    fn prepare(&self, draft: &impl CatalogDraft) -> Result<Vec<u8>, String> {
         let observation = observe_agent_file(&self.path);
         let snapshot = snapshot_from_captured_source(
             &self.authority.context,
@@ -327,10 +356,10 @@ impl CatalogSourceOperationGuard<'_, '_> {
         if !snapshot.capabilities.editable_save {
             return Err("sourceReadOnlyOrUnavailable".into());
         }
-        let before = crate::config::coding_agents_catalog::parse_strict_json(
+        let before = crate::config::catalog_format::parse_strict_json(
             observation.bytes().ok_or("sourceReadFailed")?,
         )?;
-        let candidate = prepare_agent_file_edits(&before, false, edits)?;
+        let candidate = draft.apply_to(&before)?;
         let encoded = serde_json::to_vec_pretty(&candidate).map_err(|_| "invalidSource")?;
         if encoded.len() > SETTINGS_CAPTURE_LIMIT {
             return Err("sourceTooLarge".into());
@@ -338,7 +367,7 @@ impl CatalogSourceOperationGuard<'_, '_> {
         Ok(encoded)
     }
 
-    pub(crate) fn recheck(&self) -> Result<(), String> {
+    fn recheck(&self) -> Result<(), String> {
         agent_file_checkpoint("catalog_pre_recheck", &self.path);
         self.authority.recheck(self.guard)?;
         self.owner
@@ -360,15 +389,15 @@ impl CatalogSourceOperationGuard<'_, '_> {
         Ok(())
     }
 
-    pub(crate) fn publish(&mut self, bytes: &[u8]) -> Result<(), String> {
+    fn publish(&mut self, bytes: &[u8]) -> Result<(), String> {
         let path = &self.path;
         self.guard.publish(SettingsPublisher::AgentsSave, |_| {
             agent_file_checkpoint("catalog_publish", path);
-            crate::config::coding_agents_catalog::replace_selected_personal_bytes(path, bytes)
+            replace_selected_personal_bytes(path, bytes)
         })
     }
 
-    pub(crate) fn finish(
+    fn finish(
         &self,
         mut outcome: AgentFileSaveOutcome,
         reason: Option<&str>,
@@ -443,7 +472,7 @@ impl CatalogSourceOperationGuard<'_, '_> {
         }
     }
 
-    pub(crate) fn interrupted(&self) -> AgentFileSaveReply {
+    fn interrupted(&self) -> AgentFileSaveReply {
         AgentFileSaveReply {
             outcome: if self.effect() == OperationEffect::Possible {
                 AgentFileSaveOutcome::PartialOrUnknown
@@ -457,13 +486,69 @@ impl CatalogSourceOperationGuard<'_, '_> {
     }
 }
 
+// E2432: narrow physical IO, no catalog initialization, migration or refresh.
+fn replace_selected_personal_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let paths = CatalogPaths::new(path.parent().ok_or("sourceContextUnavailable")?);
+    if path != paths.local {
+        return Err("sourceReadOnly".into());
+    }
+    publish_replace(path, bytes)
+}
+
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the authorized catalog path always has a parent directory"
+)]
+fn publish_selected_personal(
+    proof: &mut CatalogSourceOperationGuard<'_, '_>,
+    draft: &impl CatalogDraft,
+) -> AgentFileSaveReply {
+    let path = proof.target().to_path_buf();
+    let paths = CatalogPaths::new(path.parent().expect("authorized catalog parent"));
+    let lock = (|| {
+        if path != paths.local {
+            return Err("sourceReadOnly".into());
+        }
+        proof.verify_target_parent_chain()?;
+        // Locking never initializes a catalog or creates its parent directory.
+        acquire_catalog_lock(&paths)
+    })();
+    let _lock = match lock {
+        Ok(lock) => lock,
+        Err(reason) => return proof.finish(AgentFileSaveOutcome::Rejected, Some(&reason)),
+    };
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let bytes = proof.prepare(draft)?;
+        proof.recheck()?;
+        proof.publish(&bytes)
+    }));
+    let reason = match result {
+        Ok(Ok(())) => None,
+        Ok(Err(reason)) => Some(reason),
+        Err(_) => Some("catalogPublicationPanicked".into()),
+    };
+    let outcome = if reason.is_none() {
+        AgentFileSaveOutcome::Committed
+    } else if proof.effect() == OperationEffect::Possible {
+        AgentFileSaveOutcome::PartialOrUnknown
+    } else {
+        AgentFileSaveOutcome::Rejected
+    };
+    // Both panic containment and recovery remain INSIDE the catalog lock scope.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        proof.finish(outcome, reason.as_deref())
+    }))
+    .unwrap_or_else(|_| proof.interrupted())
+}
+
 impl SettingsOwner {
     pub(crate) fn save_catalog_source_blocking(
         &self,
         source: SourceRef,
         expected: SourceRevision,
         context_revision: String,
-        edits: AgentFileEdits,
+        draft: impl CatalogDraft,
     ) -> Result<AgentFileSaveReply, String> {
         let _admission = self
             .admit_operation()
@@ -527,7 +612,7 @@ impl SettingsOwner {
                 adopted: (*state).clone(),
             };
             agent_file_checkpoint("catalog_authorized", proof.target());
-            Ok(crate::config::coding_agents_catalog::publish_selected_personal(&mut proof, &edits))
+            Ok(publish_selected_personal(&mut proof, &draft))
         }))
         .unwrap_or_else(|_| {
             Ok(AgentFileSaveReply {

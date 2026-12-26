@@ -1,5 +1,16 @@
-use super::agent_fqn_from_path;
-use super::enumerate_project_dirs_strict;
+//! Privileged route checks for PTY input and terminal snapshots, plus synthetic reply peers.
+//! Proves the sender replica from its cwd, resolves the target, and applies the route policy
+//! in `verify_pty_input_route` and `verify_terminal_snapshot_route`.
+//! Also lists verified snapshot targets and builds Root and temp-room `PeerRow` rows.
+//! Owns no state. Identity parsing and replica checks live in `replica.rs`;
+//! broad message routing (`can_communicate`) lives in `membership.rs`.
+
+use super::identity::agent_fqn_from_path;
+use super::identity::enumerate_project_dirs_strict;
+use super::identity::strict_project_ac_root;
+use super::identity::PeerRow;
+use super::identity::ProjectOrigin;
+use super::identity::WgReplicaInfo;
 use super::replica::identity_fingerprint;
 use super::replica::incarnation_fingerprint;
 use super::replica::parse_strict_pty_fqn;
@@ -13,15 +24,13 @@ use super::replica::TerminalSnapshotTargetSyntax;
 use super::replica::VerifiedPtyInputIdentity;
 use super::replica::VerifiedPtyInputRoute;
 use super::replica::VerifiedTerminalSnapshotRoute;
-use super::strict_project_ac_root;
-use super::ProjectOrigin;
 use crate::filesystem::ac_discovery;
 use std::path::Path;
 use std::path::PathBuf;
 
 pub(crate) fn strict_wg_replica_anchor_from_cwd(cwd: &Path) -> Result<Option<PathBuf>, String> {
     let cwd_identity = crate::path_identity::verify_directory(cwd)?;
-    // #1535: an anchor binds only when it belongs to the project that owns
+    // An anchor binds only when it belongs to the project that owns
     // the cwd, i.e. its `wg_replica_layout.ac_root` equals the closest `.ac`
     // ancestor of the cwd. A `__agent_*` replica of an ANCESTOR project is
     // never an anchor for a nested-project cwd, so the ancestor's live
@@ -202,7 +211,7 @@ pub(crate) fn resolve_pty_input_target(
 }
 
 /// How many candidates the snapshot-target scan skipped, by kind. Counts only:
-/// nothing here may carry a path, a name, an FQN or a rule name (#2228 Tier B).
+/// nothing here may carry a path, a name, an FQN or a rule name.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct SnapshotDiscoverySkips {
     pub project_children: usize,
@@ -223,7 +232,7 @@ pub(crate) struct DiscoveredSnapshotTargets {
 
 /// Signature-preserving wrapper. `phone/mailbox.rs` iterates the returned
 /// `Vec` directly, so the counted form is additive and that caller compiles
-/// untouched (#2228).
+/// untouched.
 pub(crate) fn discover_verified_terminal_snapshot_targets(
     project_paths: &[String],
 ) -> Result<Vec<TerminalSnapshotTargetIdentity>, String> {
@@ -238,7 +247,7 @@ fn verify_unique_snapshot_projects(
     let mut project_objects = std::collections::HashSet::new();
     let mut verified_projects = Vec::new();
     for (name, path, origin) in projects {
-        // Defence-in-depth (#2228): after the skip at the enumeration site a
+        // Defence-in-depth: after the skip at the enumeration site a
         // scanned child that fails here can only have lost a TOCTOU race, so a
         // race degrades to a counted skip instead of aborting the whole scan.
         // No test covers this and none is claimed.
@@ -274,7 +283,7 @@ pub(crate) fn discover_verified_terminal_snapshot_targets_counted(
     let mut scanned_entries = 0usize;
     for (project, project_dir, origin) in projects {
         // Same defence-in-depth as the pre-pass above: no probe, no claimed
-        // coverage (#2228).
+        // coverage.
         let ac_root = match strict_project_ac_root(&project_dir) {
             Ok(Some(ac_root)) => ac_root,
             Ok(None) | Err(_) if origin == ProjectOrigin::ScannedChild => {
@@ -299,7 +308,7 @@ pub(crate) fn discover_verified_terminal_snapshot_targets_counted(
             if !crate::config::entity_prefix::has_entity_prefix(&name) {
                 continue;
             }
-            // #2228 Site B: a linked or junctioned room entry reaches this
+            // Site B: a linked or junctioned room entry reaches this
             // call with no metadata gate in front of it. Skip and count it
             // rather than aborting every other target of the scan.
             let Ok(workgroup_identity) = crate::path_identity::verify_directory(&workgroup_path)
@@ -322,7 +331,7 @@ pub(crate) fn discover_verified_terminal_snapshot_targets_counted(
                     continue;
                 };
                 let candidate = format!("{project}:{name}/{agent}");
-                // #2228 Site C: one stale or half-removed replica must not hide
+                // Site C: one stale or half-removed replica must not hide
                 // every other target.
                 let Ok(parsed) = parse_strict_pty_fqn(&candidate) else {
                     skips.replicas = skips.replicas.saturating_add(1);
@@ -418,7 +427,7 @@ pub fn verify_pty_input_route(
     })
 }
 
-/// Verify the distinct #1173 read capability. This deliberately does not call
+/// Verify the distinct read capability. This deliberately does not call
 /// the PTY-input route policy, mint input authority, or change Root actuation.
 pub(crate) fn verify_terminal_snapshot_route(
     sender_cwd: &Path,
@@ -459,4 +468,84 @@ pub(crate) fn verify_terminal_snapshot_route(
         target,
         kind: TerminalSnapshotAuthorityKind::Coordinator,
     })
+}
+
+/// Build a synthetic `PeerRow` for the canonical Root Agent reply target,
+/// or `None` if the caller is not an identity-verified WG coordinator (the
+/// only relationship that can address the Root Agent).
+///
+/// `wg` is the caller's WG-replica detection result (already computed by
+/// `discover_peers`); `project_paths` is the effective settings slice the
+/// caller scanned.
+pub(crate) fn build_root_agent_synthetic_peer(
+    wg: &WgReplicaInfo,
+    project_paths: &[String],
+) -> Option<PeerRow> {
+    // The caller is a coordinator iff `verified_wg_coordinator_target`
+    // accepts its own FQN. Re-uses the same identity-cross-reference path
+    // used by the root-sender side.
+    let my_fqn = format!("{}:{}/{}", wg.my_project, wg.my_wg_name, wg.my_agent_name);
+    super::replica::verified_wg_coordinator_target(&my_fqn, project_paths)?;
+
+    root_agent_peer()
+}
+
+/// The Root Agent row without the coordinator check (temp-room callers).
+pub(crate) fn root_agent_peer() -> Option<PeerRow> {
+    let root_dir = crate::config::root_agent::root_agent_dir().ok()?;
+    Some(synthetic_peer(
+        crate::config::root_agent::ROOT_AGENT_SENDER.to_string(),
+        root_dir,
+        "AgentsCommander Root Agent (canonical reply target).",
+    ))
+}
+
+/// One reply-target row per existing temp room of the app config dir.
+pub(crate) fn temp_room_peers() -> Vec<PeerRow> {
+    crate::config::config_dir().map_or_else(Vec::new, |base| temp_room_peers_in(&base))
+}
+
+/// One reply-target row per temp room under `base`; a read error is logged and empty.
+pub(crate) fn temp_room_peers_in(base: &Path) -> Vec<PeerRow> {
+    let names = match crate::config::temp_rooms::temp_room_names_in(base) {
+        Ok(names) => names,
+        Err(e) => {
+            log::warn!("[list-peers] temp rooms unreadable: {e}");
+            return Vec::new();
+        }
+    };
+    names
+        .into_iter()
+        .filter_map(|name| {
+            let suffix = name.strip_prefix("temp-room-")?.to_string();
+            let path = crate::path_utils::path_to_string_without_windows_verbatim_prefix(
+                &base.join(&name),
+            );
+            Some(synthetic_peer(
+                format!(
+                    "{}{suffix}",
+                    crate::config::temp_rooms::TEMP_ROOM_ADDRESS_PREFIX
+                ),
+                path,
+                "AgentsCommander Temporary Room agent (reply target).",
+            ))
+        })
+        .collect()
+}
+
+fn synthetic_peer(name: String, path: String, role: &str) -> PeerRow {
+    PeerRow {
+        name,
+        path,
+        // `status`/`session_status` reflect "we don't track it from here".
+        // The root session is in a different working-directory namespace
+        // than this verb scans — its working state is invisible to
+        // `compute_peer_status`.
+        session: crate::config::peer_status::PeerStatus::none(),
+        role: role.to_string(),
+        teams: Vec::new(),
+        reachable: true,
+        last_coding_agent: None,
+        coding_agents: std::collections::HashMap::new(),
+    }
 }

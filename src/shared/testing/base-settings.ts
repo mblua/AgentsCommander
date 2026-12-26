@@ -81,6 +81,7 @@ export function baseSettings(overrides: Partial<AppSettings> = {}): AppSettings 
     agentTemplatesPath: null,
     themeLight: false,
     specBoardEnabled: false,
+    webBrowserEnabled: false,
     gitSweepConcurrency: 1,
     gitSweepMinIntervalSecs: 10,
     resourceMonitorEnabled: true,
@@ -106,6 +107,7 @@ export function baseSettings(overrides: Partial<AppSettings> = {}): AppSettings 
     containerCredentialsFromHost: true,
     logLevel: null,
     activityLogEnabled: false,
+  ipcBlackBoxEnabled: false,
     contextHistorySessionWindows: [25, 100, 300],
     contextHistoryColorSessions: 300,
     ...overrides,
@@ -113,7 +115,7 @@ export function baseSettings(overrides: Partial<AppSettings> = {}): AppSettings 
   };
 }
 
-// Shared deviation set of the onboarding-pending fixtures (#2412): measured by
+// Shared deviation set of the onboarding-pending fixtures: measured by
 // `npm run dup:changed` as the one clone left after the per-file collapse.
 export function onboardingPendingSettings(overrides: Partial<AppSettings> = {}): AppSettings {
   return baseSettings({

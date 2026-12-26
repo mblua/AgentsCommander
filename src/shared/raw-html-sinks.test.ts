@@ -1,4 +1,4 @@
-// #4300 - every raw-HTML sink in production code must be on ALLOWED,
+// Every raw-HTML sink in production code must be on ALLOWED,
 // scanning src/**/*.ts and src/**/*.tsx, except test files. Comments are scanned too.
 // Text scans miss computed properties, computed spread keys, and aliases such as d.write(x).
 // javascript: URL sinks are out of scope. Substring evidence needs human review on every edit.
@@ -26,10 +26,6 @@ const ALLOWED: Record<string, { count: number; evidence: string[] }> = {
     evidence: [
       'import DOMPurify from "dompurify";', "DOMPurify.sanitize(", "innerHTML={html()}",
     ],
-  },
-  "spec-board/components/MermaidPreview.tsx": {
-    count: 1,
-    evidence: ['securityLevel: "strict"', "containerRef.innerHTML = svg;"],
   },
 };
 const SRC = new URL("../", import.meta.url);
@@ -74,7 +70,7 @@ function violations(sources: Record<string, string>): string[] {
   return found;
 }
 
-describe("#4300 raw-HTML sinks", () => {
+describe("raw-HTML sinks", () => {
   it("S1 scan sanity", () => {
     expect(Object.keys(SOURCES).sort()).toEqual(WALKED);
     expect(Object.keys(SOURCES).length).toBeGreaterThan(100);
@@ -106,7 +102,6 @@ describe("#4300 raw-HTML sinks", () => {
 
   it("S4 checker mutation controls", () => {
     const home = "main/components/HomeView.tsx";
-    const mermaid = "spec-board/components/MermaidPreview.tsx";
     expect(violations({
       ...SOURCES, "shared/__probe.ts": "document.body.innerHTML = location.hash;",
     })).toEqual(["shared/__probe.ts: 1 raw-HTML sink(s) not allowed"]);
@@ -114,11 +109,8 @@ describe("#4300 raw-HTML sinks", () => {
       ...SOURCES, [home]: SOURCES[home].replace("DOMPurify.sanitize(", "String("),
     })).toEqual([`${home}: missing "DOMPurify.sanitize("`]);
     expect(violations({
-      ...SOURCES, [mermaid]: SOURCES[mermaid].replace('"strict"', '"loose"'),
-    })).toEqual([`${mermaid}: missing "securityLevel: "strict""`]);
-    expect(violations({
-      ...SOURCES, [mermaid]: SOURCES[mermaid] + "\nel.outerHTML = s;",
-    })).toEqual([`${mermaid}: expected 1 sink(s), found 2`]);
+      ...SOURCES, [home]: SOURCES[home] + "\nel.outerHTML = s;",
+    })).toEqual([`${home}: expected 1 sink(s), found 2`]);
     const withoutHome = { ...SOURCES };
     delete withoutHome[home];
     expect(violations(withoutHome)).toEqual([`${home}: allowed file not found`]);

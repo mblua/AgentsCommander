@@ -1,10 +1,23 @@
-use super::REQUEST_KIND;
-use super::REQUEST_VERSION;
+//! Terminal snapshot requests: the deserialized `HostTerminalSnapshotRequest`, its
+//! validation (`validate`, `validate_correlation`) and a redacting `Debug` impl.
+//! `confirmation_tag` derives the request's confirmation tag; processing happens elsewhere.
+
 use serde::Deserialize;
 use serde::Serialize;
+use std::time::Duration;
 use terminal_snapshot_renderer::TerminalSnapshotFormat;
 use terminal_snapshot_renderer::TerminalSnapshotReasonCode;
 use uuid::Uuid;
+
+pub(super) const REQUEST_DIRECTORY: &str = "terminal-snapshot-requests";
+pub(super) const RESPONSE_DIRECTORY: &str = "terminal-snapshot-responses";
+pub(super) const RESPONSE_TTL: Duration = Duration::from_secs(60);
+pub(super) const MAX_DIRECTORY_ENTRIES: usize = 4_096;
+pub(super) const MAX_PER_POLL: usize = 256;
+pub(super) const CURSOR_CAP: usize = 4_096;
+
+pub(super) const REQUEST_KIND: &str = "terminal-snapshot";
+pub(super) const REQUEST_VERSION: u32 = 1;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

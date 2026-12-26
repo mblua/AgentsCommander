@@ -1,3 +1,11 @@
+//! `close-session` CLI verb: lets the Root Agent, a room orchestrator or the master/root token
+//! close another agent's sessions, under the shared close rule. Resolves `--target`, checks
+//! that rule (`teams::authorize_close_session`, skipped for master/root tokens), writes a
+//! `close-session` `OutboxMessage`, then polls one deadline (`--timeout` + 60s) for the
+//! daemon's `responses/<request_id>.json` or a rejection. Owns `CloseSessionArgs` and the
+//! exit-code contract (0 known status, 1 auth/IO/rejected, 2 outcome unknown). The actual
+//! shutdown runs in the daemon mailbox, not here.
+
 use clap::Args;
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -6,7 +14,7 @@ use crate::config::teams;
 use crate::filesystem::{directories, documents};
 use crate::phone::types::OutboxMessage;
 
-use super::send::agent_name_from_root;
+use super::send::{agent_name_from_root, session_sender_for_root};
 
 /// §1440: colchon fijo de la espera de response, sumado a `--timeout`.
 /// Cubre pickup (p90 10.1s observado), el probe de restore (5s), el
@@ -66,7 +74,7 @@ fn format_no_response_error(
 /// crashed mid-handle, response landed at an undeliverable path, still in
 /// flight, or still queued). "Outcome unknown" belongs in the exit-2 class;
 /// exit 0 or a fabricated failure here would re-create the silent-success /
-/// false-timeout surfaces #224 and #1440 were filed to eliminate.
+/// false-timeout surfaces this exit code exists to prevent.
 fn interpret_close_response_exit_code(content: &str) -> i32 {
     let resp: serde_json::Value = match serde_json::from_str(content) {
         Ok(v) => v,
@@ -113,8 +121,14 @@ fn print_status_prose(content: &str) {
 
 #[derive(Args)]
 #[command(after_help = "\
-AUTHORIZATION: Only orchestrators of the target agent's team can close sessions. \
-The master/root token bypasses this check.\n\n\
+AUTHORIZATION: The Root Agent can close any subagent or orchestrator in a room of a \
+registered project, but not itself. An orchestrator can close only subagents of its own team \
+in its own room. Other agents cannot close sessions. If more than one known project has the \
+target's project name, the request is rejected and no session is closed. Known projects are \
+the registered projects the app has loaded, their immediate child projects, and the projects \
+of room agents in sessions the app lists, including exited sessions. The request is also \
+rejected if the project of such a session cannot be found. The master/root token bypasses \
+these checks.\n\n\
 BEHAVIOR: By default, graceful shutdown is used — an exit command is injected into \
 the agent's PTY (e.g., /exit for Claude Code) and the system waits for clean exit. \
 If the agent doesn't exit within --timeout seconds, it falls back to force-kill. \
@@ -123,8 +137,15 @@ The CLI waits --timeout + 60 seconds for the daemon's response. A target with se
 sessions is closed sequentially (about --timeout each) and can outlast the wait: exit 2 \
 then means outcome unknown, the close keeps running server-side and is not cancelled; \
 verify with list-peers-lean.\n\n\
-DISCOVERY: Use `list-peers-lean` to get valid agent names. The `name` field of \
-each entry is the canonical FQN to pass to --target.")]
+DISCOVERY: --target takes `<project>:<room>/<agent>`: the project folder name, the room \
+folder under the project's `.ac` folder, and the agent name without `__agent_`. \
+`list-peers-lean --snapshot-targets` lists every room orchestrator and member of registered \
+projects for the Root Agent, and the subagents of its own room for an orchestrator; use each \
+entry's `name`. That list grants no authority, skips agents that fail identity checks, and \
+fails if two projects it scans (registered projects and the projects directly inside them) \
+share a name, or one folder is found twice; then write the name yourself. For the Root Agent, \
+the default `list-peers-lean` shows orchestrators and Temporary Rooms, not subagents. \
+Temporary Rooms are not valid targets.")]
 pub struct CloseSessionArgs {
     /// Session token from `AGENTSCOMMANDER_TOKEN`. Shape-validated in the CLI;
     /// per-session authorization happens at the daemon mailbox. See `--help` TOKEN VALIDATION
@@ -136,11 +157,9 @@ pub struct CloseSessionArgs {
     #[arg(long)]
     pub root: Option<String>,
 
-    /// Target agent name to close. Use `list-peers-lean` to discover valid names.
-    /// Accepts FQN form (e.g., "myproject:wg-1-ac-devs/dev-rust" — preferred,
-    /// matches the `name` field returned by `list-peers-lean`) or Room-local form
-    /// (e.g., "wg-1-ac-devs/dev-rust" — auto-resolved when unambiguous across
-    /// your project paths).
+    /// Target room agent: "<project>:<room>/<agent>" (e.g., "myproject:room-1-ac-devs/dev-rust"),
+    /// or a room-local name (e.g., "room-1-ac-devs/dev-rust") resolved when unambiguous across
+    /// your project paths. See DISCOVERY.
     #[arg(long)]
     pub target: String,
 
@@ -174,7 +193,20 @@ pub fn execute(args: CloseSessionArgs) -> i32 {
         }
     };
 
-    let sender = agent_name_from_root(&root);
+    // Pre-validate coordinator authorization.
+    // Check master token from LocalDir as additional bypass (independent of validate_cli_token).
+    let is_master = is_root || {
+        if let Some(ref token_str) = args.token {
+            crate::filesystem::master_token::matches(
+                crate::config::config_dir().as_deref(),
+                token_str,
+            )
+        } else {
+            false
+        }
+    };
+
+    let sender = close_session_sender(&root, is_master);
 
     // Resolve --target against known projects (Decision 2 / §AR2-shared).
     // Belt-and-braces alongside the mailbox-side resolver at handle_close_session
@@ -197,33 +229,12 @@ pub fn execute(args: CloseSessionArgs) -> i32 {
             }
         };
 
-    // Pre-validate coordinator authorization.
-    // Check master token from LocalDir as additional bypass (independent of validate_cli_token).
-    let is_master = is_root || {
-        if let Some(ref token_str) = args.token {
-            crate::filesystem::master_token::matches(
-                crate::config::config_dir().as_deref(),
-                token_str,
-            )
-        } else {
-            false
-        }
-    };
-
     if !is_master {
-        let discovered = teams::discover_teams_from_project_paths(&settings.project_paths);
-        if discovered.is_empty()
-            || !teams::is_coordinator_of(&sender, &resolved_target, &discovered)
+        if let Err(reason) =
+            teams::authorize_close_session(&sender, &resolved_target, &settings.project_paths, &[])
         {
-            log::error!(
-                "authorization denied — '{sender}' is not an orchestrator of '{resolved_target}'. \
-                 Only orchestrators can close sessions of their team agents."
-            );
-            eprintln!(
-                "Error: authorization denied — '{sender}' is not an orchestrator of \
-                 '{resolved_target}'. \
-                 Only orchestrators can close sessions of their team agents."
-            );
+            log::error!("{reason}");
+            eprintln!("Error: {reason}");
             return 1;
         }
     }
@@ -251,7 +262,7 @@ pub fn execute(args: CloseSessionArgs) -> i32 {
         return 1;
     }
 
-    let outbox_path = outbox_dir.join(format!("{msg_id}.json"));
+    let outbox_path = crate::phone::types::outbox_message_file(&outbox_dir, &msg_id);
     let json = match serde_json::to_string_pretty(&message) {
         Ok(j) => j,
         Err(e) => {
@@ -268,6 +279,16 @@ pub fn execute(args: CloseSessionArgs) -> i32 {
     }
 
     wait_for_close_response(&outbox_dir, &ac_dir, &request_id, &msg_id, args.timeout)
+}
+
+/// Master/root-token requests keep the path-derived sender. The daemon uses it to find the
+/// response directory for messages from the app outbox.
+fn close_session_sender(root: &str, is_master: bool) -> String {
+    if is_master {
+        agent_name_from_root(root)
+    } else {
+        session_sender_for_root(root)
+    }
 }
 
 fn close_session_outbox(ac_dir: &std::path::Path, is_root: bool) -> PathBuf {
@@ -331,11 +352,9 @@ fn wait_for_close_response(
     // handle_close_session). Pollear el response subsume la vieja espera de
     // "delivery confirmation", cuyo presupuesto fijo de 30s expiraba durante
     // cierres graceful normales de ~30s y reportaba un timeout falso (97.9%
-    // de los graceful, #1440).
-    let delivered_path = outbox_dir.join("delivered").join(format!("{msg_id}.json"));
-    let rejected_reason_path = outbox_dir
-        .join("rejected")
-        .join(format!("{msg_id}.reason.txt"));
+    // de los graceful).
+    let delivered_path = crate::phone::types::outbox_delivered_receipt(outbox_dir, msg_id);
+    let rejected_reason_path = crate::phone::types::outbox_rejected_reason(outbox_dir, msg_id);
 
     let responses_dir = ac_dir.join("responses");
     let response_path = responses_dir.join(format!("{request_id}.json"));

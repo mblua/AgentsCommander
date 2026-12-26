@@ -1,3 +1,9 @@
+//! UI automation wire format shared by the CLI and the app: folder and file names, env
+//! var `AC_UI_AUTOMATION`, backend selectors, timeouts and retry limits, plus the
+//! `UiAutomationSession`, `UiAutomationRequest`, `UiAutomationAction` and
+//! `UiAutomationResponse` types and `parse_terminal_operation`.
+//! Defines data only; reading and writing the files is done by other modules.
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -8,6 +14,7 @@ pub const RESPONSES_DIR: &str = "responses";
 pub const ENV_ENABLE: &str = "AC_UI_AUTOMATION";
 pub const BACKEND_AUTOMATION_WINDOW: &str = "__backend";
 pub const RESOURCE_WATCHDOG_BACKEND_SELECTOR: &str = "resourceMonitor.watchdog";
+pub const WINDOW_SNAPSHOT_BACKEND_SELECTOR: &str = "window.snapshot";
 
 pub(crate) const DEFAULT_TIMEOUT_MS: u64 = 5_000;
 pub(crate) const POLL_MS: u64 = 50;
@@ -18,7 +25,7 @@ pub(crate) const SESSION_READ_RETRY_DELAY_MS: u64 = 25;
 pub(crate) const CLI_MAX_AVAILABLE_TARGETS: usize = 8;
 pub(crate) const CLI_MAX_TARGET_TEXT_CHARS: usize = 80;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiAutomationSession {
     pub pid: u32,
@@ -30,7 +37,30 @@ pub struct UiAutomationSession {
     pub started_at_unix_ms: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+impl std::fmt::Debug for UiAutomationSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            pid,
+            token: _,
+            exe_path,
+            config_dir,
+            window_labels,
+            ready_window_labels,
+            started_at_unix_ms,
+        } = self;
+        f.debug_struct("UiAutomationSession")
+            .field("pid", pid)
+            .field("token", &"[REDACTED]")
+            .field("exe_path", exe_path)
+            .field("config_dir", config_dir)
+            .field("window_labels", window_labels)
+            .field("ready_window_labels", ready_window_labels)
+            .field("started_at_unix_ms", started_at_unix_ms)
+            .finish()
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiAutomationRequest {
     pub request_id: String,
@@ -42,6 +72,29 @@ pub struct UiAutomationRequest {
     pub value: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_unix_ms: Option<i64>,
+}
+
+impl std::fmt::Debug for UiAutomationRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            request_id,
+            token: _,
+            window,
+            action,
+            selector,
+            value,
+            expires_at_unix_ms,
+        } = self;
+        f.debug_struct("UiAutomationRequest")
+            .field("request_id", request_id)
+            .field("token", &"[REDACTED]")
+            .field("window", window)
+            .field("action", action)
+            .field("selector", selector)
+            .field("value", value)
+            .field("expires_at_unix_ms", expires_at_unix_ms)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -60,7 +113,7 @@ pub enum UiAutomationAction {
 }
 
 impl UiAutomationAction {
-    /// #944 - exhaustive on purpose. A new variant is a COMPILE error here, and the
+    /// Exhaustive on purpose. A new variant is a COMPILE error here, and the
     /// `None` terminator bounds the walk, so a variant cannot be silently left out of
     /// the iteration the way a hand-written `[UiAutomationAction; N]` array lets it be
     /// (name the variant in the forced match arm, forget the array, and the parity test
@@ -87,7 +140,7 @@ impl UiAutomationAction {
     /// `action_wire_name`, and yet is never yielded here, so the parity test below would
     /// not see it. It only bites a Rust-ONLY head-insertion: add the same member to the
     /// types.ts union and the set comparison goes red at once. Appending a variant (the
-    /// normal case, and what #944 itself did) is fully covered. Closing the hole outright
+    /// normal case, and what the original fix did) is fully covered. Closing the hole outright
     /// needs a derive macro (strum) or a hand-written length, and a hand-written length is
     /// the exact weakness this walk replaced.
     #[cfg(test)]

@@ -1,6 +1,11 @@
+//! The remote sweeper owns the activity snapshot, the per-key CI and staleness axes,
+//! the `gh` call token bucket, warn-once sets, the snapshot warning limiter and the
+//! `RemoteSweeper` handle that owns them. Data and small helpers only; the round logic that
+//! plans, queries and publishes lives in `sweeper/round.rs`.
+
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
@@ -10,20 +15,140 @@ use crate::config::remote_activity_cache::REMOTE_ACTIVITY_SNAPSHOT_MAX_AGE_SECS;
 use crate::config::settings::SettingsState;
 use crate::session::manager::SessionManager;
 
-use super::{
-    Axis, CiCompletionDecision, CiCompletionState, CiState, CompareAnswer, Emitter, FailureKind,
-    GhProbe, GhSpawner, JitterSource, LocalGitRunner, PublicationClock, RemoteActivityPayload,
-    RemoteTransition, StalenessState, TransitionKind, GH_BUDGET_BURST,
+use super::ci_parse::{CiCompletionDecision, CiCompletionState, CompareAnswer, QueryKey};
+use super::schedule::Axis;
+use super::seams::{
+    CiState, Emitter, FailureKind, GhProbe, GhSpawner, JitterSource, LocalGitRunner,
+    PublicationClock, RemoteActivityPayload, StalenessState,
 };
 
-/// The query unit: one network call per distinct `(nwo, head_sha, branch)` per
-/// axis. The branch belongs to the identity because one commit can carry runs
-/// from several branches, and only the repo's current branch may answer.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct QueryKey {
-    pub(crate) nwo: String,
-    pub(crate) sha40: String,
-    pub(crate) branch: String,
+/// Global ceiling on sweeper-issued `gh` calls, per minute, per process.
+/// GitHub's secondary budget is per account and per minute, and the same
+/// account may run a second instance on another machine, so the ceiling is
+/// set well under the budget rather than at it.
+pub(super) const MAX_GH_CALLS_PER_MINUTE: f64 = 30.0;
+/// Burst ceiling for the bucket. Equal to the per-minute rate: one minute of
+/// idleness buys at most one minute of work.
+pub(super) const GH_BUDGET_BURST: f64 = MAX_GH_CALLS_PER_MINUTE;
+
+/// The label rendered for `%BASE%` when neither GitHub nor the local clone can
+/// name the default branch. It is a label in a sentence, never a query argument,
+/// so an unresolved label degrades the text and nothing else. A `BranchStale`
+/// notice is NEVER suppressed for want of it.
+pub(super) const DEFAULT_BRANCH_LABEL: &str = "the default branch";
+
+/// One path's published answer. `behind_by` is `Some` only while `Stale`, which
+/// is the only state whose template renders it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct RemoteActivity {
+    pub(super) ci: CiState,
+    pub(super) staleness: StalenessState,
+    pub(super) behind_by: Option<u32>,
+    /// Snapshot-only detail: in-progress run ids and their PR numbers
+    /// (non-empty only while `ci` is `Running`) and the failure behind an
+    /// `Unknown` chip. Never part of `RemoteActivityPayload`.
+    pub(super) run_ids: Vec<u64>,
+    pub(super) pull_requests: Vec<u64>,
+    pub(super) failure: Option<FailureKind>,
+}
+
+impl RemoteActivity {
+    pub(super) fn unknown() -> Self {
+        Self {
+            ci: CiState::Unknown,
+            staleness: StalenessState::Unknown,
+            behind_by: None,
+            run_ids: Vec::new(),
+            pull_requests: Vec::new(),
+            failure: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TransitionKind {
+    CiStarted,
+    CiFinished,
+    BranchStale,
+}
+
+/// One notice candidate. The transition key is `(room_dir, repo_path, head_sha)`:
+/// the query unit is per commit, the notice unit is per room, because two rooms
+/// are two working contexts with two orchestrators.
+///
+/// `dead_code` is allowed on the fields past the drop log: they are the Phase B
+/// contract, and nothing in Phase A reads them (the in-file tests do).
+#[derive(Debug)]
+pub(crate) struct RemoteTransition {
+    pub repo_path: String,
+    pub room_dir: String,
+    pub nwo: String,
+    pub branch: String,
+    /// Full 40 characters, never abbreviated: an abbreviated SHA makes the CI
+    /// query answer `total_count: 0`, a confident, silent `Idle`.
+    pub head_sha: String,
+    pub kind: TransitionKind,
+    /// `Some` only for `BranchStale`.
+    pub behind_by: Option<u32>,
+    /// Non-empty iff `BranchStale`; `""` for `CiStarted`/`CiFinished`.
+    pub base_branch: String,
+    pub observed_at: DateTime<Local>,
+    /// The `wall` of the previous confirmed query for this key, never the previous
+    /// state CHANGE, so `observed_at - last_confirmed_at` is time since a
+    /// successful query and not time since the state moved.
+    pub last_confirmed_at: Option<DateTime<Local>>,
+}
+
+/// The path-keyed snapshot the UI consumer (Phase C) reads. Keyed by the EXACT
+/// path string the work list handed the sweeper (INV-3): any normalization here
+/// silently turns a consumer read into a miss, which renders as a permanent
+/// unknown chip with no error anywhere.
+///
+/// `.unwrap_or_else(|e| e.into_inner())` is required, not stylistic: one
+/// poisoning with `.unwrap()` takes the sweeper down forever.
+pub struct RemoteActivityState {
+    pub(super) snapshot: OnceLock<Mutex<HashMap<String, RemoteActivity>>>,
+}
+
+impl RemoteActivityState {
+    pub fn new() -> Self {
+        Self {
+            snapshot: OnceLock::new(),
+        }
+    }
+
+    pub(super) fn read_snapshot<T>(
+        &self,
+        read: impl FnOnce(&HashMap<String, RemoteActivity>) -> T,
+    ) -> T {
+        let snapshot = self
+            .snapshot
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        read(&snapshot)
+    }
+
+    pub(super) fn publish<'a>(
+        &self,
+        entries: impl Iterator<Item = (&'a String, &'a RemoteActivity)>,
+        live: &HashSet<String>,
+    ) {
+        let mut snapshot = self
+            .snapshot
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (path, activity) in entries {
+            snapshot.insert(path.clone(), activity.clone());
+        }
+        // GC runs UNCONDITIONALLY, including on an EMPTY work list: an empty
+        // list means every repo went away, and the correct chip state for a
+        // repo that went away is `Unknown`, which is what an emptied snapshot
+        // produces. A `if !paths.is_empty()` guard would leave the last
+        // colours on screen forever after the last room closes.
+        snapshot.retain(|path, _| live.contains(path));
+    }
 }
 
 pub(crate) struct CiAxis {
@@ -36,7 +161,7 @@ pub(crate) struct CiAxis {
     pub(crate) last_confirmed_at: Option<DateTime<Local>>,
     pub(crate) next_due: Option<Instant>,
     pub(crate) failure_interval: Option<Duration>,
-    /// #2473: the published answer's in-progress run ids / PR numbers (kept
+    /// The published answer's in-progress run ids / PR numbers (kept
     /// only while `chip` is `Running`) and the failure behind an `Unknown`
     /// chip. A round that is not due leaves them untouched, like `chip`.
     pub(crate) run_ids: Vec<u64>,
@@ -61,7 +186,7 @@ impl Default for CiAxis {
     }
 }
 
-/// What #2141 carries from a retired key to a live key on the same
+/// What the suppression carries from a retired key to a live key on the same
 /// `(nwo, branch)`. Deliberately just these two fields: see the seeding step.
 #[derive(Clone, Copy)]
 pub(crate) struct StalenessCarry {
@@ -201,14 +326,14 @@ pub(crate) struct KeyPlan {
 pub(crate) struct KeyOutcome {
     pub(crate) ci: Option<Result<CiState, FailureKind>>,
     /// Set when the CI answer was suppressed: the branch is the resolved default
-    /// branch, or it is identical to the default branch (#2126). Carried beside
+    /// branch, or it is identical to the default branch. Carried beside
     /// `ci` because `CiState` has no `Suppressed` value.
     pub(crate) ci_suppressed: bool,
     /// Set only when the identity compare was issued as an EXTRA `gh` call, so
     /// the reservation made for it is refunded when it was never made.
     pub(crate) ci_identity_call: bool,
     pub(crate) staleness: Option<CompareAnswer>,
-    /// #2473: `(run_ids, pull_requests)` of a non-suppressed `Ok` answer; empty
+    /// `(run_ids, pull_requests)` of a non-suppressed `Ok` answer; empty
     /// otherwise.
     pub(crate) ci_runs: (Vec<u64>, Vec<u64>),
     pub(crate) ci_completion: Option<CiCompletionState>,
@@ -235,7 +360,7 @@ pub(crate) struct TransitionMeta {
 /// injected emitter rather than an `AppHandle`: it never emits anything itself,
 /// so it must not acquire a Tauri transport dependency it does not need.
 pub(crate) struct RemoteSweeper {
-    pub(crate) remote_state: Arc<super::RemoteActivityState>,
+    pub(crate) remote_state: Arc<RemoteActivityState>,
     pub(crate) git_state: Arc<crate::pty::git_watcher::GitState>,
     pub(crate) session_manager: Arc<tokio::sync::RwLock<SessionManager>>,
     pub(crate) settings: SettingsState,
@@ -251,4 +376,10 @@ pub(crate) struct RemoteSweeper {
     pub(crate) snapshot_dir: Option<PathBuf>,
     pub(crate) publication_clock: PublicationClock,
     pub(crate) state: Mutex<SweeperState>,
+}
+
+impl RemoteSweeper {
+    pub(crate) fn lock_state(&self) -> std::sync::MutexGuard<'_, SweeperState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }

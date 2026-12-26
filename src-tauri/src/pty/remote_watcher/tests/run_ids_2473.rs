@@ -85,7 +85,6 @@ fn p2_outcome(
 
 #[tokio::test]
 async fn p2_apply_ci_clears_runs_on_suppressed_and_err_and_sets_failure_only_on_plain_err() {
-    let _guard = round_test_lock().await;
     let harness = Harness::new(AppSettings::default());
     let key = p2_key();
     let now = Instant::now();
@@ -242,7 +241,6 @@ fn p3_gh_count(harness: &Harness, needle: &str) -> usize {
 /// without any identity compare.
 #[tokio::test]
 async fn p3_producer_publishes_run_ids_prs_and_reason_end_to_end() {
-    let _guard = round_test_lock().await;
     let dir = tempfile::tempdir().expect("snapshot dir");
     let (harness, repo) = p3_setup(dir.path());
     let marker = format!(
@@ -351,7 +349,6 @@ async fn p3_producer_publishes_run_ids_prs_and_reason_end_to_end() {
 /// identical-to-default branch are suppressed to Idle with no detail.
 #[tokio::test]
 async fn p3_producer_publishes_runs_after_identity_compare_and_clears_them_when_suppressed() {
-    let _guard = round_test_lock().await;
     let dir = tempfile::tempdir().expect("snapshot dir");
     let settings = AppSettings {
         branch_staleness_enabled: false,
@@ -446,4 +443,42 @@ async fn p3_producer_publishes_runs_after_identity_compare_and_clears_them_when_
         persisted_of(dir.path(), &feature),
         expected_ci(PersistedCiState::Idle, &[], &[], None)
     );
+}
+
+fn merge_pin_run(id: u64, run_attempt: u64, sha: char) -> CiRunObservation {
+    CiRunObservation {
+        id,
+        workflow_id: 9,
+        run_attempt,
+        head_sha: sha_of(sha),
+        head_branch: "feature".to_string(),
+        status: Some("in_progress".to_string()),
+        conclusion: None,
+        updated_at: "2026-01-01T00:00:00Z".to_string(),
+        pull_requests: vec![id],
+    }
+}
+
+#[test]
+fn merge_ci_observations_ranks_identity_contradiction_over_stale_attempt() {
+    let mut state = CiCompletionState::default();
+    let base = [merge_pin_run(1, 2, 'a'), merge_pin_run(2, 1, 'a')];
+    assert_eq!(merge_ci_observations(&mut state, &base, true), Ok(()));
+    let stale = merge_pin_run(1, 1, 'a');
+    let moved = merge_pin_run(2, 1, 'b');
+    let rounds = [
+        (vec![stale.clone()], FailureKind::Incomplete),
+        (vec![moved.clone()], FailureKind::Other),
+        (vec![stale.clone(), moved.clone()], FailureKind::Other),
+        (vec![moved, stale], FailureKind::Other),
+    ];
+    for (round, expected) in rounds {
+        assert_eq!(
+            merge_ci_observations(&mut state, &round, true),
+            Err(expected)
+        );
+        assert_eq!(state.known.get(&1), Some(&base[0]));
+        assert_eq!(state.known.get(&2), Some(&base[1]));
+        assert!(!state.closing_ready);
+    }
 }

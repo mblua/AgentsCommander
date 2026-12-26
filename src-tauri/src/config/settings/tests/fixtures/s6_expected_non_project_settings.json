@@ -90,6 +90,7 @@
   "gitSweepConcurrency": 1,
   "gitSweepMinIntervalSecs": 10,
   "guideZoom": 1.0,
+  "ipcBlackBoxEnabled": false,
   "jevApiKey": "",
   "jevEndpoint": "https://api.typesafe.ai/v1/systemone",
   "jevMargin": 0.15000000596046448,
@@ -126,7 +127,7 @@
   "restartResumeOrchestratorPrompt": "AgentsCommander was restarted. Continue with the work that was in flight.",
   "restartResumeWakeWorkingAgents": false,
   "restoreCoordinatorWakeState": false,
-  "roomNumberMask": "#",
+  "roomNumberMask": "##",
   "screenshotCaptureHotkey": "Ctrl+Q",
   "screenshotHyprlandBind": false,
   "selectedRowRailColor": "#FFFFFF",
@@ -138,6 +139,7 @@
   "soundsEnabled": true,
   "specBoardEnabled": false,
   "teamIdleBeepEnabled": true,
+  "teamTutorialCompleted": false,
   "telegramBots": [],
   "telegramNetworkPollErrorLogging": {
     "firstFailureLevel": "warn",
@@ -150,6 +152,7 @@
   "terminalSnapshotsEnabled": true,
   "terminalZoom": 1.0,
   "themeLight": false,
+  "tutorialHintDismissed": false,
   "typingHoldSeconds": 30,
   "voiceAutoExecute": true,
   "voiceAutoExecuteDelay": 15,
@@ -169,6 +172,7 @@
     "x": 10.0,
     "y": 20.0
   },
+  "webBrowserEnabled": false,
   "webServerBind": "127.0.0.1",
   "webServerEnabled": false,
   "webServerPort": 8123

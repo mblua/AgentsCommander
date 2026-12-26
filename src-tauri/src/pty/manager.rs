@@ -1,3 +1,8 @@
+//! Session manager: `PtyManager` routes each session to its local or container `PtyBackend`
+//! by `SessionBackendKind`, tracks pending spawns, and forwards writes, kills and screen reads.
+//! Owns the route registry, prepares input writers and resolves backends for snapshot proofs.
+//! The private route_proof module handles proof reads and permit-checked writes.
+
 #[cfg(test)]
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -6,7 +11,7 @@ use uuid::Uuid;
 
 use crate::errors::AppError;
 use crate::pty::backend::{BackendSpawnSpec, PtyBackend, SessionBackendKind};
-use crate::pty::container_backend::ContainerTransportBackend;
+use crate::pty::container_backend::{ContainerTransportBackend, RouteRemovalError};
 use crate::pty::container_tokens::ContainerApiTokenManager;
 use crate::pty::context_scrape::{ContextSessionLiveness, ScreenRowsRead};
 use crate::pty::docker_runtime::DockerRuntime;
@@ -29,23 +34,38 @@ pub(crate) use response_close::{
     ReturnObservationContext, WorkAdmission, WorkDeliveryReservation,
 };
 pub(crate) use route_proof::lock_route_for_verified_write;
-pub use route_proof::{acquire_input_writer, lock_route_for_write, write_with_permit};
-use route_proof::{authority_route_proof, snapshot_route_proof};
+pub(crate) use route_proof::PtySnapshotRouteProof;
+pub use route_proof::{lock_route_for_write, write_with_permit};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PendingSpawn {
-    pub cwd: String,
-    pub label: String,
+use crate::pty::ArchiveLiveness;
+pub(crate) use crate::pty::PendingSpawn;
+
+impl ArchiveLiveness for Arc<Mutex<PtyManager>> {
+    fn snapshot(&self, ids: &[Uuid]) -> (Vec<PendingSpawn>, Vec<bool>) {
+        let pty = self
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        pty.archive_liveness(ids)
+    }
 }
 
 pub use crate::pty::input_route::{BackendWriteAuthority, PtyInputPermit, PtyRouteWriteGuard};
-use crate::pty::input_route::{NonWritingRouteProof, PendingRegistration, RouteRegistry};
+use crate::pty::input_route::{PendingRegistration, RouteRegistry};
 pub(crate) use crate::pty::input_route::{PtyAuthorityRouteProof, PtyRouteRemovalError};
 
-pub(crate) struct PtySnapshotRouteProof {
-    proof: NonWritingRouteProof,
-    backend: Arc<dyn PtyBackend>,
+pub async fn acquire_input_writer(
+    manager: &Arc<std::sync::Mutex<PtyManager>>,
     session_id: Uuid,
+) -> Result<PtyInputPermit, AppError> {
+    let preparation = {
+        let manager = manager
+            .lock()
+            .map_err(|_| AppError::PtyError("pty_manager_poisoned".to_string()))?;
+        manager
+            .registry
+            .prepare(session_id, &manager.response_close)?
+    };
+    preparation.acquire().await
 }
 
 pub(crate) struct SpawnMark {
@@ -197,7 +217,7 @@ impl PtyManager {
         })
     }
 
-    /// #1363 - a destroyed window releases every terminal-output attachment it held, in both
+    /// A destroyed window releases every terminal-output attachment it held, in both
     /// backends. The window that died is the only thing identified, so a session another window
     /// still watches keeps delivering.
     pub(crate) fn release_window_attachments(&self, label: &str) {
@@ -418,7 +438,7 @@ impl PtyManager {
         self.backend_for_kind(kind).terminate_job_for_session(id)
     }
 
-    /// #942 - publish the pre-stop witness for a session AC is about to kill outside the
+    /// Publish the pre-stop witness for a session AC is about to kill outside the
     /// PTY layer (resource-monitor tree kill). No-op when the session has no route.
     pub fn publish_stop_witness(&self, id: Uuid, source: &str) {
         let Ok(kind) = self.kind_for_session(id) else {
@@ -437,7 +457,7 @@ impl PtyManager {
         self.backend_for_kind(kind).get_screen_snapshot(id)
     }
 
-    /// #1388 - forwards to the routed backend. An unrouted id yields `true` ("no
+    /// Forwards to the routed backend. An unrouted id yields `true` ("no
     /// claim"), matching the trait default.
     ///
     /// **This deliberately inverts its two nearest siblings**, which answer
@@ -460,7 +480,7 @@ impl PtyManager {
         self.backend_for_kind(kind).get_pty_size(id)
     }
 
-    /// #1032 - forwards to the routed backend. A missing route is not "we could not read":
+    /// Forwards to the routed backend. A missing route is not "we could not read":
     /// every route removal is preceded by parser removal, so the session really is over.
     pub fn get_screen_rows(&self, id: Uuid) -> ScreenRowsRead {
         let Ok(kind) = self.kind_for_session(id) else {
@@ -469,7 +489,7 @@ impl PtyManager {
         self.backend_for_kind(kind).get_screen_rows(id)
     }
 
-    /// #2586 - best-effort rows for an observation, not a gate. `Unavailable` and
+    /// Best-effort rows for an observation, not a gate. `Unavailable` and
     /// `SessionOver` both answer `None`: an observer must not branch on why.
     pub fn screen_rows_snapshot(&self, id: Uuid) -> Option<Vec<String>> {
         match self.get_screen_rows(id) {
@@ -478,7 +498,7 @@ impl PtyManager {
         }
     }
 
-    /// #1171 - forwards to the routed backend. A missing route is `Gone` for the same reason
+    /// Forwards to the routed backend. A missing route is `Gone` for the same reason
     /// it is `SessionOver` above: every route removal is preceded by parser removal, so the
     /// session really is over.
     ///
@@ -522,14 +542,35 @@ impl PtyManager {
         manager: &Arc<std::sync::Mutex<PtyManager>>,
         session_id: Uuid,
     ) -> Result<PtyAuthorityRouteProof, AppError> {
-        authority_route_proof(manager, session_id)
+        let manager = manager
+            .lock()
+            .map_err(|_| AppError::PtyError("pty_manager_poisoned".to_string()))?;
+        manager.registry.authority_route_proof(session_id)
     }
 
     pub(crate) fn snapshot_route_proof(
         manager: &Arc<std::sync::Mutex<PtyManager>>,
         session_id: Uuid,
     ) -> Result<PtySnapshotRouteProof, AppError> {
-        snapshot_route_proof(manager, session_id)
+        let manager = manager
+            .lock()
+            .map_err(|_| AppError::PtyError("pty_manager_poisoned".to_string()))?;
+        #[allow(
+            clippy::expect_used,
+            reason = "with `require_route = true` and one session id the registry returns one \
+                      `Some` proof or an `Err`, never `None`"
+        )]
+        let proof = manager
+            .registry
+            .snapshot_route_proof(&[session_id], true)?
+            .pop()
+            .flatten()
+            .expect("required route proof");
+        Ok(route_proof::assemble_snapshot_proof(
+            manager.backend_for_kind(proof.backend_kind()),
+            proof,
+            session_id,
+        ))
     }
 
     pub(crate) fn snapshot_route_proofs(
@@ -544,10 +585,12 @@ impl PtyManager {
             .iter()
             .zip(proofs)
             .map(|(id, proof)| {
-                proof.map(|proof| PtySnapshotRouteProof {
-                    backend: manager_guard.backend_for_kind(proof.backend_kind()),
-                    proof,
-                    session_id: *id,
+                proof.map(|proof| {
+                    route_proof::assemble_snapshot_proof(
+                        manager_guard.backend_for_kind(proof.backend_kind()),
+                        proof,
+                        *id,
+                    )
                 })
             })
             .collect())
@@ -570,6 +613,61 @@ impl PtyManager {
 
     pub fn write_with_permit(permit: &PtyInputPermit, bytes: &[u8]) -> Result<(), AppError> {
         write_with_permit(permit, bytes)
+    }
+}
+
+impl PtyManager {
+    /// Installs the container route remover; `now` and `wait` drive its polling loop.
+    pub(crate) fn install_container_route_remover_with_clock(
+        pty_mgr: &Arc<Mutex<Self>>,
+        now: impl Fn() -> std::time::Instant + Send + Sync + 'static,
+        wait: impl Fn(std::time::Duration) + Send + Sync + 'static,
+    ) {
+        let weak_pty_mgr = Arc::downgrade(pty_mgr);
+        let container_backend = pty_mgr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .container_backend();
+        container_backend.set_route_remover(Arc::new(move |session_id, deadline| {
+            remove_container_route_until(&weak_pty_mgr, session_id, deadline, &now, &wait)
+        }));
+    }
+}
+
+fn remove_container_route_until(
+    weak_pty_mgr: &std::sync::Weak<Mutex<PtyManager>>,
+    session_id: Uuid,
+    deadline: std::time::Instant,
+    now: &dyn Fn() -> std::time::Instant,
+    wait: &dyn Fn(std::time::Duration),
+) -> Result<(), RouteRemovalError> {
+    let Some(pty_mgr) = weak_pty_mgr.upgrade() else {
+        return Ok(());
+    };
+    loop {
+        if now() >= deadline {
+            return Err(RouteRemovalError::Deadline("ptyManager"));
+        }
+        match pty_mgr.try_lock() {
+            Ok(pty_manager) => match pty_manager
+                .try_remove_route_if_kind(session_id, SessionBackendKind::ContainerTransport)
+            {
+                Ok(()) => return Ok(()),
+                Err(PtyRouteRemovalError::LockPoisoned) => {
+                    return Err(RouteRemovalError::LockPoisoned("ptyRouteRegistry"));
+                }
+                Err(PtyRouteRemovalError::Busy) => {}
+            },
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(RouteRemovalError::LockPoisoned("ptyManager"));
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {}
+        }
+        let remaining = deadline.saturating_duration_since(now());
+        if remaining.is_zero() {
+            return Err(RouteRemovalError::Deadline("ptyManager"));
+        }
+        wait(std::time::Duration::from_millis(2).min(remaining));
     }
 }
 

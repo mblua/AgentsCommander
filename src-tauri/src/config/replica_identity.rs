@@ -1,3 +1,10 @@
+//! Identity of a room replica and repair of its `config.json`.
+//! `expected_wg_replica_identity` derives the only valid identity (`WgReplicaIdentity`): the
+//! relative path from `__agent_<name>` to the `_agent_<name>` matrix in the same `.ac` root.
+//! Readers validate the stored identity (faults as `ReplicaConfigFault`); the repair path
+//! rewrites `identity` and the `context` list in the replica config.
+//! It does not create replicas or matrices.
+
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -18,7 +25,7 @@ pub struct WgReplicaIdentity {
     pub identity: String,
 }
 
-/// #2557 - why a replica config could not be read or validated. Classified at
+/// Why a replica config could not be read or validated. Classified at
 /// the source so callers never parse the message text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplicaConfigFault {
@@ -444,7 +451,7 @@ pub fn read_and_repair_wg_replica_config(
     expected_wg_replica_identity(replica_dir)?;
     let config_path = crate::config::config_file_path(replica_dir);
     let mut repaired_identity: Option<WgReplicaIdentity> = None;
-    // #2816 (C3) - the returned value is the decisions object as published,
+    // The returned value is the decisions object as published,
     // captured inside the guard: no re-read and no state overlay.
     let mut published: Option<Value> = None;
     crate::config::agent_config::update_existing_agent_config(&config_path, |obj, _state| {
@@ -468,7 +475,7 @@ pub fn read_and_repair_wg_replica_config(
     Ok((config, identity))
 }
 
-/// #2475 - test-only count of strict-reader calls, scoped to registered
+/// Test-only count of strict-reader calls, scoped to registered
 /// fixture roots so that concurrent tests reading their own tempdirs never move
 /// a fixture's count. The condition is the path, not the thread.
 #[cfg(test)]

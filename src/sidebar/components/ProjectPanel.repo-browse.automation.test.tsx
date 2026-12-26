@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { vi } from "vitest";
-// #944 - acceptance A and B, driven through the REAL automation bridge.
+// Acceptance A and B, driven through the REAL automation bridge.
 //
 // The whole chain runs here: executeAutomationRequest -> synthetic pointer/mouse
 // events -> Solid's directly-bound onMouseEnter/onMouseLeave -> the flyout. The
-// #943 suite next door fakes the hover with a target-only `new MouseEvent(...)`,
+// the suite next door fakes the hover with a target-only `new MouseEvent(...)`,
 // which is exactly the lie this action exists to stop telling.
 //
 // The platform mock is NOT decoration: `repoBrowseItems` is gated on
@@ -52,8 +52,9 @@ const repoA2 = `${wgAPath}\\repo-docs`;
 const wgBPath = `${projectPath}\\.ac\\wg-3-other-team`;
 const coordBPath = `${wgBPath}\\__agent_dev-rust`;
 
-const rowA = "replica.row.quick.wg-2-dev-team.dev-webpage-ui";
-const rowB = "replica.row.quick.wg-3-other-team.dev-rust";
+const rowA = "replica.row.quick.C-Project-.ac-wg-2-dev-team-__agent_dev-webpage-ui";
+const G = "replica.C-Project-.ac-wg-2-dev-team.groups";
+const rowB = "replica.row.quick.C-Project-.ac-wg-3-other-team-__agent_dev-rust";
 
 const entry0 = "replica.coord-a.menu.repo.0";
 const entry1 = "replica.coord-a.menu.repo.1";
@@ -168,7 +169,7 @@ function discoveryA(repoPaths: string[] = [repoA1]): AcDiscoveryResult {
 /** Both coordinators point at the SAME repo path, so the identity-check effect
  *  (:1831-1839) re-derives a live entry and cannot fire. The only thing left that
  *  can close the flyout on an A -> B menu switch is the handler-level
- *  `closeRepoFlyout()` at :2276 / :2322 - the #943 fix that B3 pins. */
+ *  `closeRepoFlyout()` at :2276 / :2322 - the fix that B3 pins. */
 function discoveryShared(shared: string): AcDiscoveryResult {
   return discovery({
     workgroups: [
@@ -227,7 +228,7 @@ function flyoutNode(): HTMLElement | null {
   return document.querySelector<HTMLElement>(".session-context-flyout");
 }
 
-describe("ProjectPanel repo Browse submenu, driven through the automation bridge (#944)", () => {
+describe("ProjectPanel repo Browse submenu, driven through the automation bridge", () => {
   let cleanupDom: (() => void) | null = null;
   let restoreRects: (() => void) | null = null;
   let restoreClientRects: (() => void) | null = null;
@@ -390,17 +391,19 @@ describe("ProjectPanel repo Browse submenu, driven through the automation bridge
     await setupPanel([coordASession([repo(repoA1, "AgentsCommander", "feature/x")])], discoveryA());
 
     ok(await act("contextClick", rowA));
-    await waitForTarget("replica.wg-2-dev-team.groups.trigger");
+    await waitForTarget(`${G}.trigger`);
 
-    ok(await act("hover", "replica.wg-2-dev-team.groups.trigger"));
+    ok(await act("hover", `${G}.trigger`));
 
-    expect(ok(await act("query", "replica.wg-2-dev-team.groups.flyout")).target.testId).toBe(
-      "replica.wg-2-dev-team.groups.flyout",
+    expect(ok(await act("query", `${G}.flyout`)).target.testId).toBe(
+      `${G}.flyout`,
     );
   });
 
   // B6
-  it("re-anchors from one repo entry to the next, and the flyout survives the 180 ms window", async () => {
+  it(
+    "re-anchors from one repo entry to the next, and the flyout survives the 180 ms window",
+    async () => {
     await setupPanel(
       [
         coordASession([
@@ -461,7 +464,9 @@ describe("ProjectPanel repo Browse submenu, driven through the automation bridge
   });
 
   // B9 - the chain test. Worth more than the rest of this file combined.
-  it("hovers into the submenu item across the Portal boundary, survives, and clicks it", async () => {
+  it(
+    "hovers into the submenu item across the Portal boundary, survives, and clicks it",
+    async () => {
     const fake = await setupPanel(
       [coordASession([repo(repoA1, "AgentsCommander", "feature/x")])],
       discoveryA(),

@@ -1,3 +1,9 @@
+//! `self-handoff-and-restart` CLI verb: queues a deferred respawn of the caller's own session
+//! on the same coding agent and profile letter, then a resume prompt from the archived
+//! `SELF-HANDOFF.md`. Owns `SelfRestartArgs` and `build_self_restart_outbox_message`, which
+//! reuses `self_clear::resolve_self_clear_sender`. The CLI waits only for the queue ack
+//! (exit 0 queued, 2 unknown); the respawn runs in the daemon.
+
 use clap::Args;
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -87,7 +93,7 @@ fn self_restart_queued_status(settle_secs: u64) -> String {
     )
 }
 
-/// #1632 - build the self-handoff-and-restart outbox message, INCLUDING its `from`.
+/// Build the self-handoff-and-restart outbox message, INCLUDING its `from`.
 ///
 /// This is a function rather than four inline lines inside `execute` on purpose. The landed
 /// `self_clear.rs` builds its `OutboxMessage` inline (`self_clear.rs:105-134`), which is why no

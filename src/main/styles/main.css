@@ -14,14 +14,6 @@
   overflow: hidden;
 }
 
-/* Sidebar pane preserves the legacy "no accidental text-select" UX that
- * sidebar.css used to set via `html, body, #root { user-select: none }`.
- * In unified mode terminal.css's html/body/#root rule wins the cascade
- * (later import), so we re-apply user-select scoped to the sidebar pane.
- * The terminal pane explicitly allows selection (xterm relies on it). */
-.main-sidebar-pane { user-select: none; }
-.main-terminal-pane { user-select: text; }
-
 .main-body {
   display: flex;
   flex-direction: row;
@@ -37,6 +29,11 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
+  /* Sidebar pane preserves the legacy "no accidental text-select" UX that
+   * sidebar.css used to set via `html, body, #root { user-select: none }`.
+   * In unified mode terminal.css's html/body/#root rule wins the cascade
+   * (later import), so we re-apply user-select scoped to the sidebar pane. */
+  user-select: none;
 }
 
 /* Embedded SidebarApp needs its root flex box to fill the pane vertically. */
@@ -45,7 +42,7 @@
   min-height: 0;
 }
 
-/* #2236 D13 — only a mode change animates, symmetrically. The class is added
+/* Only a mode change animates, symmetrically. The class is added
  * by the host hook right before the flip and removed on transitionend (or the
  * 400 ms fallback), so the pulse, hydration, presets and divider steps are
  * not animated. Suppressed under reduced motion. */
@@ -87,11 +84,13 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  /* #587 — containing block for the Resource Monitor overlay (.main-rm-pane). */
+  /* Containing block for the Resource Monitor overlay (.main-rm-pane). */
   position: relative;
+  /* The terminal pane explicitly allows selection (xterm relies on it). */
+  user-select: text;
 }
 
-/* #587 — Resource Monitor as a central-pane view. The RM overlay covers the
+/* Resource Monitor as a central-pane view. The RM overlay covers the
  * always-mounted terminal while RM is the selected central view (same pattern
  * as the Home overlay). z-index MUST exceed .home-view's z-index:10 (above) so
  * RM reliably covers Home too; .terminal-layout does not establish its own
@@ -227,7 +226,7 @@ html.light-theme .quit-confirm-body {
   color: rgba(0, 0, 0, 0.7);
 }
 
-/* --- Home view overlay (issue #164) --------------------------------------
+/* --- Home view overlay --------------------------------------
  * Architectural note: .home-view is rendered as a direct child of
  * .terminal-layout (see src/terminal/App.tsx), which is the positioned
  * containing block (`position: relative` set in terminal.css). It is
@@ -320,7 +319,11 @@ html.light-theme .quit-confirm-body {
   margin-bottom: 0.5em;
   color: var(--sidebar-fg);
 }
-.home-markdown h1 { font-size: 1.6em; border-bottom: 1px solid var(--sidebar-border); padding-bottom: 0.3em; }
+.home-markdown h1 {
+  font-size: 1.6em;
+  border-bottom: 1px solid var(--sidebar-border);
+  padding-bottom: 0.3em;
+}
 .home-markdown h2 { font-size: 1.3em; }
 .home-markdown h3 { font-size: 1.1em; }
 .home-markdown p, .home-markdown ul, .home-markdown ol { margin: 0.6em 0; }
@@ -354,7 +357,7 @@ html.light-theme .quit-confirm-body {
 html.light-theme .home-markdown code { background: rgba(0, 0, 0, 0.06); }
 html.light-theme .home-markdown pre { background: rgba(0, 0, 0, 0.05); }
 
-/* --- Error modal (#264) --------------------------------------------------
+/* --- Error modal --------------------------------------------------
  * Queued modal surfacing ERROR-level backend log events. One at a time; the
  * "N" counter shows queue depth. z-index sits above the quit-confirm modal
  * (10000) so a coincident error is visually dominant — and, via
@@ -413,7 +416,8 @@ html.light-theme .home-markdown pre { background: rgba(0, 0, 0, 0.05); }
   font-size: 12px;
   line-height: 1.5;
   white-space: pre-wrap;
-  word-break: break-word;
+  word-break: normal;
+  overflow-wrap: anywhere;
   background: rgba(0, 0, 0, 0.25);
   border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
   border-radius: 4px;
@@ -426,7 +430,7 @@ html.light-theme .home-markdown pre { background: rgba(0, 0, 0, 0.05); }
   outline: 2px solid var(--focus-ring, #00d4ff);
   outline-offset: -2px;
 }
-/* #3037 - popup mute field. The main window does not load sidebar.css, so the
+/* Popup mute field. The main window does not load sidebar.css, so the
    reused settings-checkbox classes are styled here, scoped to the error modal. */
 .error-modal .error-mute-field {
   margin: -4px 0 20px;
@@ -532,20 +536,20 @@ html.light-theme .error-modal-btn-copy:hover {
   color: #1a1a1e;
 }
 
-/* #2744 - these two read --fg-secondary, undefined and left undefined because
+/* These two read --fg-secondary, undefined and left undefined because
    its ten call sites pass four different alphas. Dark keeps each alpha. */
 html.light-theme .error-modal-counter,
 html.light-theme .error-modal-meta {
   color: #5a6172;
 }
 
-/* #2744 - error text literals picked for the dark surface. */
+/* Error text literals picked for the dark surface. */
 html.light-theme .home-status-error,
 html.light-theme .error-modal-title {
   color: #b91c1c;
 }
 
-/* #3367 — embedded web browser. The page is a native window laid over
+/* Embedded web browser. The page is a native window laid over
  * .web-browser-viewport by the backend; the DOM only draws the toolbar. */
 .main-web-browser-pane > .web-browser {
   display: flex;
@@ -619,3 +623,109 @@ html.light-theme .web-browser-error {
   flex: 1;
   min-height: 0;
 }
+
+/* --- #5228 Home tutorials, hint and guided overlay ----------------------- */
+.home-tutorials {
+  padding: var(--spacing-md) calc(var(--spacing-lg) * 1.5) var(--spacing-xs);
+  font-family: var(--font-ui);
+  color: var(--sidebar-fg);
+  flex-shrink: 0;
+}
+.home-tutorials h3 { margin: 0 0 var(--spacing-sm); font-size: 15px; }
+.home-tutorial-cards { display: flex; flex-wrap: wrap; gap: var(--spacing-md); }
+.home-tutorial-card {
+  max-width: 420px;
+  padding: var(--spacing-md);
+  border: 1px solid var(--sidebar-border);
+  border-radius: var(--radius-md);
+  background: var(--sidebar-hover);
+}
+.home-tutorial-card strong { display: block; font-size: var(--font-size-md); }
+.home-tutorial-card p {
+  margin: var(--spacing-xs) 0 var(--spacing-sm);
+  font-size: var(--font-size-sm);
+  color: var(--sidebar-fg-dim);
+}
+.home-tutorial-card button {
+  padding: var(--spacing-xs) var(--spacing-md);
+  border: 1px solid var(--sidebar-accent);
+  background: var(--btn-primary-bg, rgba(0, 212, 255, 0.2));
+  color: var(--btn-primary-fg, #00d4ff);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-sm);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+.home-tutorial-card button:disabled { opacity: 0.4; cursor: not-allowed; }
+.home-tutorial-card button:focus-visible { outline: 2px solid var(--sidebar-accent); }
+.home-tutorial-done {
+  display: inline-block;
+  margin-left: var(--spacing-sm);
+  padding: 0 var(--spacing-sm);
+  border: 1px solid var(--sidebar-accent);
+  border-radius: 999px;
+  color: var(--sidebar-accent);
+  font-size: 11px;
+  font-weight: normal;
+}
+.home-tutorial-card .home-tutorial-note { color: var(--sidebar-fg); }
+
+/* Above .modal-overlay (1000) and the right-click menus (.session-context-menu 9999),
+   so the ring shows on open dialogs and menus (#5228 AC-5228-002). */
+.tutorial-ring {
+  position: fixed;
+  z-index: 10000;
+  pointer-events: none;
+  border: 2px solid var(--sidebar-accent);
+  border-radius: var(--radius-md);
+  box-shadow: 0 0 12px var(--sidebar-accent);
+}
+.tutorial-bubble {
+  position: fixed;
+  z-index: 10000;
+  max-width: 260px;
+  padding: var(--spacing-sm) var(--spacing-md);
+  border: 1px solid var(--sidebar-warning, #e0a83a);
+  border-radius: var(--radius-md);
+  background: var(--sidebar-bg);
+  color: var(--sidebar-fg);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-sm);
+  box-shadow: 0 0 12px var(--sidebar-warning, #e0a83a), 0 8px 24px rgba(0, 0, 0, 0.5);
+}
+.tutorial-bubble p { margin: 0; }
+.tutorial-bubble--warn { border-width: 2px; border-style: dashed; }
+.tutorial-bubble-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-xs);
+  justify-content: flex-end;
+  margin-top: var(--spacing-sm);
+}
+.tutorial-bubble-actions [data-ac-testid="tutorial.link"] { flex-basis: 100%; }
+.tutorial-bubble button {
+  padding: 2px var(--spacing-sm);
+  border: 1px solid var(--sidebar-border);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--sidebar-fg);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+.tutorial-bubble button:focus-visible { outline: 2px solid var(--sidebar-warning, #e0a83a); }
+.tutorial-message {
+  margin: var(--spacing-sm) 0 0;
+  max-height: 160px;
+  overflow: auto;
+  font-family: var(--font-mono, monospace);
+  font-size: 11px;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.tutorial-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+}
+.tutorial-hint button { border: none; padding: 0 var(--spacing-xs); }

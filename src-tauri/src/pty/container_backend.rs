@@ -1,3 +1,10 @@
+//! Container transport backend: `ContainerTransportBackend` implements `PtyBackend` for sessions
+//! that run inside a container and talk to the host over a framed bridge transport.
+//! Owns session states (pending, attaching, active), bridge frame types such as
+//! `BridgeToHostFrame`, and `ContainerTransportTuning`.
+//! Submodules split spawn, start requests, transport, cleanup, retained cleanup, shutdown work and
+//! orphan sweeps. Container start/stop itself is delegated to a `ContainerRuntime`.
+
 use crate::errors::AppError;
 use crate::pty::backend::{BackendSpawnSpec, PtyBackend};
 use crate::pty::container_lifecycle::ContainerLifecycleSender;
@@ -15,7 +22,7 @@ use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, Notify};
 use uuid::Uuid;
@@ -34,8 +41,17 @@ mod sweep;
 mod test_support;
 mod transport;
 
-use retained_cleanup::RetainedContainerCleanupRegistry;
-use shutdown_work::ContainerShutdownWorkRegistry;
+pub(crate) use retained_cleanup::RouteRemovalError;
+use retained_cleanup::{RemovedSessionResources, RetainedContainerCleanupRegistry, RouteRemover};
+pub use shutdown_work::ContainerShutdownReport;
+use shutdown_work::{
+    ContainerShutdownWorkRegistry, ContainerSweepClock, CONTAINER_SHUTDOWN_POLL,
+    CONTAINER_SHUTDOWN_QUEUE_CAPACITY,
+};
+#[cfg(test)]
+use shutdown_work::{
+    SweepIdleAck, SweepIdleObserver, SweepProbe, CONTAINER_SHUTDOWN_WORKER_CAPACITY,
+};
 pub(crate) use start_request::container_child_env;
 
 pub const TRANSPORT_PROTOCOL_VERSION: u32 = 2;
@@ -43,52 +59,50 @@ pub const MAX_TRANSPORT_FRAME_BYTES: usize = crate::pty::backend::PTY_INPUT_MAX_
 const TRANSPORT_LOST_EXIT_CODE: i32 = 1;
 const CLEANUP_TASK_TIMEOUT: Duration = Duration::from_secs(10);
 const CONTAINER_DIAGNOSTIC_LOG_TAIL_LINES: usize = 80;
-const CONTAINER_SHUTDOWN_WORKER_CAPACITY: usize = 4;
-const CONTAINER_SHUTDOWN_QUEUE_CAPACITY: usize = 64;
-const CONTAINER_SHUTDOWN_FALLBACK_CAPACITY: usize = 1;
-const CONTAINER_SHUTDOWN_POLL: Duration = Duration::from_millis(2);
-const CONTAINER_SHUTDOWN_IDLE_RECHECK: Duration = Duration::from_secs(1);
-const CONTAINER_SHUTDOWN_DROP_GRACE: Duration = Duration::from_secs(1);
 const CONTAINER_GLOBAL_SWEEP_RETRY_BACKOFF: Duration = Duration::from_millis(10);
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RouteRemovalError {
-    Deadline(&'static str),
-    LockPoisoned(&'static str),
-}
-
-impl std::fmt::Display for RouteRemovalError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Deadline(owner) => {
-                write!(formatter, "route removal deadline reached owner={owner}")
-            }
-            Self::LockPoisoned(owner) => {
-                write!(formatter, "route removal lock poisoned owner={owner}")
-            }
-        }
-    }
-}
 
 pub(crate) trait ContainerBackgroundTasks {
     fn spawn_background(future: BoxFuture<'static, ()>);
 }
 
-type RouteRemover = Arc<dyn Fn(Uuid, Instant) -> Result<(), RouteRemovalError> + Send + Sync>;
+#[cfg(test)]
+impl ContainerShutdownWorkRegistry {
+    pub(super) fn set_idle_observer_for_test(&self, sender: std::sync::mpsc::Sender<SweepIdleAck>) {
+        self.shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .idle_observer = Some(SweepIdleObserver {
+            sender,
+            acked: false,
+        });
+    }
 
-fn lock_mutex_until<T>(mutex: &Mutex<T>, deadline: Instant) -> Option<MutexGuard<'_, T>> {
-    loop {
-        match mutex.try_lock() {
-            Ok(guard) => return Some(guard),
-            Err(TryLockError::Poisoned(error)) => return Some(error.into_inner()),
-            Err(TryLockError::WouldBlock) => {
-                let remaining = deadline.saturating_duration_since(Instant::now());
-                if remaining.is_zero() {
-                    return None;
-                }
-                std::thread::sleep(CONTAINER_SHUTDOWN_POLL.min(remaining));
-            }
-        }
+    fn snapshot(&self) -> (bool, usize, usize) {
+        let state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            state.phase.is_sealed(),
+            state.active_producers,
+            state.queued.len() + state.retained.len() + state.active.len(),
+        )
+    }
+
+    fn observation(&self) -> (bool, usize, usize, usize) {
+        let state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            state.phase.is_sealed(),
+            state.active_producers,
+            state.queued.len() + state.retained.len() + state.active.len(),
+            state.worker_count,
+        )
     }
 }
 
@@ -173,7 +187,7 @@ struct PendingSession {
     credential_binding: Option<ContainerCredentialBinding>,
     logical_resource_slot: Option<ResourceLogicalAgentSlot>,
     attach_notify: Option<Arc<Notify>>,
-    // #930 - dest of a copied host credential, threaded so every teardown funnel
+    // Dest of a copied host credential, threaded so every teardown funnel
     // can delete it. None when copy-in was not applicable.
     container_credential_path: Option<PathBuf>,
 }
@@ -241,20 +255,6 @@ impl std::fmt::Debug for ContainerCredentialBinding {
     }
 }
 
-struct RemovedSessionResources {
-    session_id: Uuid,
-    runtime_handle: Option<ContainerRuntimeHandle>,
-    api_client_id: Option<String>,
-    logical_resource_slot: Option<ResourceLogicalAgentSlot>,
-    container_credential_path: Option<PathBuf>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContainerShutdownReport {
-    pub terminal: bool,
-    pub retained: Vec<String>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TransportTicketError {
     Invalid,
@@ -280,7 +280,30 @@ pub struct ContainerTransportBackend {
     runtime_settings_override: Option<crate::config::settings::AppSettings>,
     #[cfg(test)]
     issued_tickets_for_test: Arc<Mutex<HashMap<Uuid, String>>>,
+    /// Per-backend hook run right after a Resize is published, without locks.
+    #[cfg(test)]
+    resize_published_hook: Arc<Mutex<Option<ResizePublishedHook>>>,
+    /// Spy: how many times the real prepublish resize mark ran.
+    #[cfg(test)]
+    resize_marks_for_test: Arc<std::sync::atomic::AtomicUsize>,
+    /// Per-backend observer of the deadline each shutdown entry receives.
+    #[cfg(test)]
+    shutdown_stage_observer: Arc<Mutex<Option<ShutdownStageObserver>>>,
 }
+
+#[cfg(test)]
+type ResizePublishedHook = Box<dyn FnMut(&ContainerTransportBackend) + Send>;
+
+/// Shutdown entry seen by a test observer, with the deadline it received.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ShutdownStage {
+    Begin(std::time::Instant),
+    Drain(std::time::Instant),
+}
+
+#[cfg(test)]
+pub(crate) type ShutdownStageObserver = Arc<dyn Fn(ShutdownStage) + Send + Sync>;
 
 impl ContainerTransportBackend {
     pub fn new(
@@ -320,6 +343,47 @@ impl ContainerTransportBackend {
             runtime_settings_override: None,
             #[cfg(test)]
             issued_tickets_for_test: Arc::new(Mutex::new(HashMap::new())),
+            #[cfg(test)]
+            resize_published_hook: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            resize_marks_for_test: Arc::default(),
+            #[cfg(test)]
+            shutdown_stage_observer: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_resize_published_hook(&self, hook: ResizePublishedHook) {
+        *self.resize_published_hook.lock().unwrap() = Some(hook);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_shutdown_stage_observer_for_test(&self, observer: ShutdownStageObserver) {
+        *self.shutdown_stage_observer.lock().unwrap() = Some(observer);
+    }
+
+    /// Copies the observer under its lock and calls it with the lock released.
+    #[cfg(test)]
+    fn observe_shutdown_stage(&self, stage: ShutdownStage) {
+        let observer = self.shutdown_stage_observer.lock().unwrap().clone();
+        if let Some(observer) = observer {
+            observer(stage);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn resize_marks_for_test(&self) -> usize {
+        self.resize_marks_for_test
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Runs the hook with its own lock released, so it may call back into the backend.
+    #[cfg(test)]
+    fn run_resize_published_hook(&self) {
+        let hook = self.resize_published_hook.lock().unwrap().take();
+        if let Some(mut hook) = hook {
+            hook(self);
+            *self.resize_published_hook.lock().unwrap() = Some(hook);
         }
     }
 
@@ -372,6 +436,14 @@ impl ContainerTransportBackend {
         &self,
         deadline: Instant,
     ) -> Result<Option<RouteRemover>, RouteRemovalError> {
+        self.route_remover_until_with_clock(deadline, &ContainerSweepClock::native())
+    }
+
+    fn route_remover_until_with_clock(
+        &self,
+        deadline: Instant,
+        clock: &ContainerSweepClock,
+    ) -> Result<Option<RouteRemover>, RouteRemovalError> {
         loop {
             match self.route_remover.try_lock() {
                 Ok(route_remover) => return Ok(route_remover.clone()),
@@ -379,11 +451,10 @@ impl ContainerTransportBackend {
                     return Err(RouteRemovalError::LockPoisoned("routeRemoverRegistry"))
                 }
                 Err(TryLockError::WouldBlock) => {
-                    let remaining = deadline.saturating_duration_since(Instant::now());
-                    if remaining.is_zero() {
+                    let site = "routeRemoverRegistry";
+                    if !clock.wait_until(site, deadline, CONTAINER_SHUTDOWN_POLL) {
                         return Err(RouteRemovalError::Deadline("routeRemoverRegistry"));
                     }
-                    std::thread::sleep(CONTAINER_SHUTDOWN_POLL.min(remaining));
                 }
             }
         }
@@ -514,24 +585,34 @@ impl PtyBackend for ContainerTransportBackend {
     }
 
     fn resize(&self, id: Uuid, cols: u16, rows: u16) -> Result<(), AppError> {
-        self.send_text_frame(
+        // The resize mark is taken after the queue slot is reserved and before the
+        // frame is published, so the bridge's repaint can never precede it.
+        self.send_marked_text_frame(
             id,
             HostToBridgeTextFrame::Resize {
                 version: TRANSPORT_PROTOCOL_VERSION,
                 cols,
                 rows,
             },
+            || {
+                #[cfg(test)]
+                self.resize_marks_for_test
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                self.fanout.record_resize(id);
+            },
         )?;
 
         {
-            let mut sessions = self.sessions.lock().unwrap();
+            let mut sessions = self
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(ContainerSessionState::Active(active)) = sessions.get_mut(&id) {
                 active.cols = cols;
                 active.rows = rows;
             }
         }
 
-        self.fanout.record_resize(id);
         self.fanout.resize_screen_and_broadcast(id, cols, rows);
         Ok(())
     }
@@ -551,7 +632,10 @@ impl PtyBackend for ContainerTransportBackend {
 
     fn has_session(&self, id: Uuid) -> bool {
         matches!(
-            self.sessions.lock().unwrap().get(&id),
+            self.sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&id),
             Some(ContainerSessionState::Active(_))
         )
     }
@@ -608,7 +692,7 @@ impl PtyBackend for ContainerTransportBackend {
         }
     }
 
-    /// #1171 - the same read as `get_screen_rows` above, on the seam that can also say
+    /// The same read as `get_screen_rows` above, on the seam that can also say
     /// "nothing changed", and with the same oracle: parser-absent IS this backend's liveness
     /// answer, so it maps to `Gone` rather than to `Missing`.
     ///

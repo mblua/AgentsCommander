@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 //
-// #777 Non-stop watchdog client. Tests the pure detection (buildSnapshot) against
+// Non-stop watchdog client. Tests the pure detection (buildSnapshot) against
 // seeded stores: the disparity signal is computed with the exact rail code
 // (roomIsWorking + projectStore.projects), so this proves counter parity and
-// the onset/clear flip. The #2180 alarm listener wiring in
+// the onset/clear flip. The alarm listener wiring in
 // startNonStopWatchdogClient is driven below inside a Solid root with the
 // FakeTransport seam; the createEffect + 10s keepalive path stays audited by
 // review (team-idle-watcher convention).
@@ -12,11 +12,21 @@ import { createRoot, onCleanup } from "solid-js";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import { acquireRoomActivityObserver } from "../stores/room-activity";
 import { NonStopAPI, __setTransportForTests } from "../../shared/ipc";
-import { baseSettings, discovery, resetUiStoresForTests, session } from "../../shared/testing/ui-harness";
+import {
+  baseSettings,
+  discovery,
+  resetUiStoresForTests,
+  session
+} from "../../shared/testing/ui-harness";
 import { projectStore } from "../stores/project";
 import { sessionsStore } from "../stores/sessions";
+import { tempRoomsStore } from "../stores/temp-rooms";
 import { settingsStore } from "../../shared/stores/settings";
-import { defaultGroupsConfig, defaultNonStop, workgroupGroupsStore } from "../stores/workgroup-groups";
+import {
+  defaultGroupsConfig,
+  defaultNonStop,
+  workgroupGroupsStore
+} from "../stores/workgroup-groups";
 import type { CiState, NonStopGroupConfig } from "../../shared/types";
 import { remoteActivityStore } from "../stores/remote-activity";
 import { playNonStopAlarm, stopNonStopAlarm, stopAllNonStopAlarms } from "../../shared/sound";
@@ -37,7 +47,7 @@ const projectPath = "C:\\Project";
 const wgPath = (name: string) => `${projectPath}\\.ac\\${name}`;
 const agentPath = (name: string) => `${wgPath(name)}\\__agent_dev-webpage-ui`;
 
-// #2202 - every room carries a CI-capable repo so a CI-only room can be seeded.
+// Every room carries a CI-capable repo so a CI-only room can be seeded.
 // The path is the EXACT string the remote-activity map is keyed by.
 const ciRepoPath = (name: string) => `${wgPath(name)}\\repo-AgentsCommander`;
 
@@ -48,7 +58,12 @@ function wgDiscovery(names: string[] = ["wg-1-dev-team", "wg-2-dev-team"]) {
       path: wgPath(name),
       task: null,
       agents: [
-        { name: "dev-webpage-ui", path: agentPath(name), repoPaths: [ciRepoPath(name)], isCoordinator: true },
+        {
+          name: "dev-webpage-ui",
+          path: agentPath(name),
+          repoPaths: [ciRepoPath(name)],
+          isCoordinator: true
+        },
       ],
     })),
   });
@@ -94,7 +109,7 @@ const activeNonStop = (): NonStopGroupConfig => ({
   telegram: { enabled: true, botId: null },
 });
 
-describe("#777 nonStopWatchdogClient buildSnapshot", () => {
+describe("nonStopWatchdogClient buildSnapshot", () => {
   let restore: (() => void) | null = null;
 
   beforeEach(() => {
@@ -116,12 +131,22 @@ describe("#777 nonStopWatchdogClient buildSnapshot", () => {
     sessionsStore.setSessions([workingSession("wg-1-dev-team"), workingSession("wg-2-dev-team")]);
     let snap = buildSnapshot();
     expect(snap).toHaveLength(1);
-    expect(snap[0]).toMatchObject({ disparity: false, working: 2, total: 2, notWorkingWorkgroups: [] });
+    expect(snap[0]).toMatchObject({
+      disparity: false,
+      working: 2,
+      total: 2,
+      notWorkingWorkgroups: []
+    });
 
     // wg-2 goes not-working (session removed) -> disparity, counter 1/2.
     sessionsStore.setSessions([workingSession("wg-1-dev-team")]);
     snap = buildSnapshot();
-    expect(snap[0]).toMatchObject({ disparity: true, working: 1, total: 2, notWorkingWorkgroups: ["wg-2-dev-team"] });
+    expect(snap[0]).toMatchObject({
+      disparity: true,
+      working: 1,
+      total: 2,
+      notWorkingWorkgroups: ["wg-2-dev-team"]
+    });
 
     // Recovery -> disparity clears.
     sessionsStore.setSessions([workingSession("wg-1-dev-team"), workingSession("wg-2-dev-team")]);
@@ -153,10 +178,10 @@ describe("#777 nonStopWatchdogClient buildSnapshot", () => {
     expect(JSON.stringify(buildSnapshot())).toBe(JSON.stringify(buildSnapshot()));
   });
 
-  it("#2202 a room waiting on CI is working: no disparity, no alert", async () => {
+  it("a room waiting on CI is working: no disparity, no alert", async () => {
     restore = await seed(activeNonStop());
 
-    // wg-1 has a working session, wg-2 only runs CI. Before #2202 this reported
+    // wg-1 has a working session, wg-2 only runs CI. Before the fix this reported
     // disparity: true / working: 1 / ["wg-2-dev-team"] and fired Telegram + beep.
     sessionsStore.setSessions([workingSession("wg-1-dev-team")]);
     publishCi([[ciRepoPath("wg-2-dev-team"), "running"]]);
@@ -177,7 +202,7 @@ describe("#777 nonStopWatchdogClient buildSnapshot", () => {
     });
   });
 
-  it("#2202 a single CI-only room reports no disparity, and a wholly idle group still does", async () => {
+  it("a single CI-only room reports no disparity, and a wholly idle group still does", async () => {
     restore = await seed(activeNonStop(), ["wg-1-dev-team"]);
 
     publishCi([[ciRepoPath("wg-1-dev-team"), "running"]]);
@@ -198,7 +223,7 @@ describe("#777 nonStopWatchdogClient buildSnapshot", () => {
   });
 });
 
-describe("#2180 nonStopWatchdogClient alarm listener", () => {
+describe("nonStopWatchdogClient alarm listener", () => {
   let restore: (() => void) | null = null;
 
   beforeEach(() => {
@@ -282,31 +307,34 @@ describe("#2180 nonStopWatchdogClient alarm listener", () => {
   it.each([
     ["before the listener registers", false],
     ["after the listener registered", true],
-  ] as const)("cleanup stops every alarm and detaches the listener %s", async (_label, registered) => {
-    const fake = await seedClient();
-    const dispose = startInRoot();
-    if (registered) await Promise.resolve();
+  ] as const)(
+    "cleanup stops every alarm and detaches the listener %s",
+    async (_label, registered) => {
+      const fake = await seedClient();
+      const dispose = startInRoot();
+      if (registered) await Promise.resolve();
 
-    dispose();
-    expect(vi.mocked(stopAllNonStopAlarms)).toHaveBeenCalledTimes(1);
+      dispose();
+      expect(vi.mocked(stopAllNonStopAlarms)).toHaveBeenCalledTimes(1);
 
-    // Before registration the unlisten lands one microtask after dispose() via
-    // the disposed latch; after it, onCleanup calls the stored unlisten directly.
-    // advanceTimersByTime would not settle either because no timer is involved.
-    await Promise.resolve();
-    fake.emitFromBackend("non_stop_alarm", {
-      projectPath: "C:\\P",
-      groupName: "Alert me!",
-      seconds: 7,
-      action: "start",
-    });
+      // Before registration the unlisten lands one microtask after dispose() via
+      // the disposed latch; after it, onCleanup calls the stored unlisten directly.
+      // advanceTimersByTime would not settle either because no timer is involved.
+      await Promise.resolve();
+      fake.emitFromBackend("non_stop_alarm", {
+        projectPath: "C:\\P",
+        groupName: "Alert me!",
+        seconds: 7,
+        action: "start",
+      });
 
-    expect(vi.mocked(playNonStopAlarm)).not.toHaveBeenCalled();
-    expect(vi.mocked(stopNonStopAlarm)).not.toHaveBeenCalled();
-  });
+      expect(vi.mocked(playNonStopAlarm)).not.toHaveBeenCalled();
+      expect(vi.mocked(stopNonStopAlarm)).not.toHaveBeenCalled();
+    }
+  );
 
   it("does not play anything before an event arrives", async () => {
-    const fake = await seedClient();
+    await seedClient();
     const dispose = startInRoot();
 
     expect(vi.mocked(playNonStopAlarm)).not.toHaveBeenCalled();
@@ -318,18 +346,29 @@ describe("#2180 nonStopWatchdogClient alarm listener", () => {
 describe("confirmed activity report effect", () => {
   let restore: () => void;
   let dispose: () => void;
-  beforeEach(() => { resetUiStoresForTests(); workgroupGroupsStore.resetForTests(); });
+  beforeEach(() => {
+    resetUiStoresForTests();
+    workgroupGroupsStore.resetForTests();
+  });
   afterEach(() => {
-    dispose?.(); restore?.(); resetUiStoresForTests(); workgroupGroupsStore.resetForTests();
-    vi.restoreAllMocks(); vi.useRealTimers();
+    dispose?.();
+    restore?.();
+    resetUiStoresForTests();
+    workgroupGroupsStore.resetForTests();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
   });
   it("reports at expiry, keepalive cannot reset it, removal omits the group and cleanup stops reports", async () => {
     restore = await seed(activeNonStop(), ["wg-1-dev-team"]);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"]
+    });
     sessionsStore.setSessions([workingSession("wg-1-dev-team")]);
     const report = vi.spyOn(NonStopAPI, "report");
     dispose = createRoot((d) => {
-      onCleanup(acquireRoomActivityObserver()); startNonStopWatchdogClient(); return d;
+      onCleanup(acquireRoomActivityObserver());
+      startNonStopWatchdogClient();
+      return d;
     });
     const last = () => report.mock.calls[report.mock.calls.length - 1][0];
     expect(last()[0]).toMatchObject({ working: 1, disparity: false });
@@ -342,10 +381,83 @@ describe("confirmed activity report effect", () => {
     expect(last()[0].working).toBe(1);
     vi.advanceTimersByTime(1);
     expect(report).toHaveBeenCalledTimes(initial + 2);
-    expect(last()[0]).toMatchObject({ working: 0, disparity: true, notWorkingWorkgroups: ["wg-1-dev-team"] });
-    projectStore.clear(); expect(last()).toEqual([]);
-    vi.advanceTimersByTime(10000); expect(last()).toEqual([]);
-    dispose(); const count = report.mock.calls.length;
-    vi.advanceTimersByTime(30000); expect(report).toHaveBeenCalledTimes(count);
+    expect(last()[0]).toMatchObject({
+      working: 0,
+      disparity: true,
+      notWorkingWorkgroups: ["wg-1-dev-team"]
+    });
+    projectStore.clear();
+    expect(last()).toEqual([]);
+    vi.advanceTimersByTime(10000);
+    expect(last()).toEqual([]);
+    dispose();
+    const count = report.mock.calls.length;
+    vi.advanceTimersByTime(30000);
+    expect(report).toHaveBeenCalledTimes(count);
+  });
+});
+
+// The Temporary Rooms group set feeds the watchdog like a project.
+describe("buildSnapshot - temp rooms", () => {
+  const TEMP_PATH = "agentscommander://temp-rooms";
+  const ROOM = { name: "temp-room-tr01", path: "/cfg/temp-room-tr01", unleashed: false };
+  let restore: (() => void) | null = null;
+
+  async function seedTemp(rooms: (typeof ROOM)[]) {
+    restore = await seed(activeNonStop());
+    const fake = new FakeTransport();
+    fake.resolve("list_temp_rooms", rooms);
+    fake.resolve("get_temp_room_groups", {
+      ...defaultGroupsConfig(),
+      nonStop: {
+        ...defaultNonStop(),
+        show: true,
+        regex: "^(temp-room-tr01)$",
+        sound: { enabled: true, seconds: 5 },
+      },
+    });
+    const prev = restore;
+    const back = __setTransportForTests(fake);
+    restore = () => {
+      back();
+      prev();
+    };
+    await tempRoomsStore.refresh();
+    await workgroupGroupsStore.ensureLoaded(TEMP_PATH);
+  }
+
+  beforeEach(() => {
+    resetUiStoresForTests();
+    workgroupGroupsStore.resetForTests();
+    tempRoomsStore.resetForTests();
+  });
+  afterEach(() => {
+    restore?.();
+    restore = null;
+    resetUiStoresForTests();
+    workgroupGroupsStore.resetForTests();
+    tempRoomsStore.resetForTests();
+  });
+
+  it("a temp room in Alert me! with no session is one not-working entry", async () => {
+    await seedTemp([ROOM]);
+    const temp = buildSnapshot().filter((r) => r.projectPath === TEMP_PATH);
+    expect(temp).toHaveLength(1);
+    expect(temp[0]).toMatchObject({ total: 1, working: 0, notWorkingWorkgroups: [ROOM.name] });
+  });
+
+  it("a working session at the room path counts as working", async () => {
+    await seedTemp([ROOM]);
+    sessionsStore.setSessions([
+      session({ id: "t1", name: ROOM.name, workingDirectory: ROOM.path, status: "running" }),
+    ]);
+    const temp = buildSnapshot().find((r) => r.projectPath === TEMP_PATH);
+    expect(temp).toMatchObject({ total: 1, working: 1, notWorkingWorkgroups: [] });
+  });
+
+  it("no temp rooms: no temp entry, the project entry is unchanged", async () => {
+    await seedTemp([]);
+    const snap = buildSnapshot();
+    expect(snap.map((r) => r.projectPath)).toEqual([projectPath]);
   });
 });

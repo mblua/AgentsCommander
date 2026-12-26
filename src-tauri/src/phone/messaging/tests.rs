@@ -338,6 +338,8 @@ fn workgroup_root_ok() {
     );
 }
 
+// Backslash separators exist only on Windows; workgroup_root_ok covers Unix.
+#[cfg(windows)]
 #[test]
 fn workgroup_root_ok_windows_style() {
     let p = Path::new(r"C:\foo\wg-42-team-x\__agent_a");
@@ -648,7 +650,7 @@ fn format_pty_wrap_matches_pty_wrap_fixed() {
     assert_eq!(PTY_WRAP_FIXED, 19);
 }
 
-/// #2232 phase 7: the composed sender is the display-only attribution for a
+/// Phase 7: the composed sender is the display-only attribution for a
 /// Co-managed-origin wake. The exact FQN stays the authorization input and
 /// is never merged with this string.
 #[test]

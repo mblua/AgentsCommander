@@ -1,3 +1,8 @@
+//! Clean of the TASK.md and TASK-status.jsonl pair. Archives both files, stages the
+//! canonical Clean description and a fresh status seed, and publishes them through a
+//! `TASK-clean.pending.json` journal so an interrupted clean can be recovered or refused.
+//! It expects the caller to hold the task lock; non-clean edits are handled by `flow`.
+
 use super::document::apply_clean;
 use super::document::parse_task;
 use super::document::render;
@@ -361,7 +366,10 @@ fn archive_clean_pair(
             (&journal.task, original_task),
             (&journal.status, original_status),
         ] {
-            let backup_hash = task_source_state(&root.join(side.backup.as_ref().unwrap()))
+            let Some(backup) = side.backup.as_ref() else {
+                return Err(clean_conflict("archive backup name missing"));
+            };
+            let backup_hash = task_source_state(&root.join(backup))
                 .map_err(write_failed)?
                 .hash;
             if backup_hash != Some(expected.hash.clone().unwrap_or_else(|| hash_bytes(&[]))) {

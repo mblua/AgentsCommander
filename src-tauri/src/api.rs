@@ -1,4 +1,4 @@
-//! In-daemon control-plane API (#791). A sibling of `web/`: same axum stack and
+//! In-daemon control-plane API. A sibling of `web/`: same axum stack and
 //! lifecycle, but a distinct trust model (per-client scoped tokens, not the
 //! single web token) and its own router. It exposes locally-bound send,
 //! list-peers, and container session-transport endpoints, funnelling sends
@@ -78,12 +78,8 @@ pub struct ApiServerStart<J> {
     pub readiness: oneshot::Receiver<Result<SocketAddr, String>>,
 }
 
-// The native window-screenshot capture path exists only on Windows
-// (`handlers::window_screenshot` and `screenshot::native`'s window-capture
-// region are both gated on it), so the limiter that bounds it is scoped the same
-// way. The `test` disjunct keeps the tests in `api/tests.rs` and the
-// route-level queue tests in `pty/terminal_snapshot/tests/acceptance.rs`, neither
-// of which is platform-gated.
+// The limiter also builds for cross-platform unit tests in api/tests.rs.
+// Route-level queue tests remain Windows-only.
 #[cfg(any(target_os = "windows", test))]
 pub(crate) const WINDOW_SCREENSHOT_MAX_ACTIVE: usize = 1;
 #[cfg(any(target_os = "windows", test))]
@@ -91,10 +87,6 @@ pub(crate) const WINDOW_SCREENSHOT_MAX_QUEUED: usize = 2;
 #[cfg(any(target_os = "windows", test))]
 pub(crate) const WINDOW_SCREENSHOT_MAX_ADMITTED: usize =
     WINDOW_SCREENSHOT_MAX_ACTIVE + WINDOW_SCREENSHOT_MAX_QUEUED;
-#[cfg(target_os = "windows")]
-pub(crate) const WINDOW_SCREENSHOT_ADVISORY_SOURCE_PIXELS: u64 = 16_777_216;
-#[cfg(target_os = "windows")]
-pub(crate) const WINDOW_SCREENSHOT_MAX_PNG_BYTES: usize = 16 * 1024 * 1024;
 
 #[cfg(any(target_os = "windows", test))]
 #[derive(Debug, Clone, Copy)]
@@ -128,16 +120,8 @@ pub(crate) struct WindowScreenshotLimiter {
     active: std::sync::Arc<tokio::sync::Semaphore>,
 }
 
-/// Owned admission and active permit pair. Created only after both permits are
-/// held, moved into the capture worker, and released together when the
-/// worker's native capture and PNG encoding finish. Holding both for the full
-/// worker lifetime keeps the limiter bounds intact even when the requesting
-/// HTTP client disconnects and the route future is dropped.
 #[cfg(any(target_os = "windows", test))]
-pub(crate) struct WindowScreenshotLease {
-    _admission: tokio::sync::OwnedSemaphorePermit,
-    _active: tokio::sync::OwnedSemaphorePermit,
-}
+pub(crate) use crate::screenshot::window_budget::WindowScreenshotLease;
 
 #[cfg(any(target_os = "windows", test))]
 impl WindowScreenshotLimiter {
@@ -170,19 +154,6 @@ impl WindowScreenshotLimiter {
     }
 }
 
-#[cfg(any(target_os = "windows", test))]
-impl WindowScreenshotLease {
-    pub(crate) fn new(
-        admission: tokio::sync::OwnedSemaphorePermit,
-        active: tokio::sync::OwnedSemaphorePermit,
-    ) -> Self {
-        Self {
-            _admission: admission,
-            _active: active,
-        }
-    }
-}
-
 pub(crate) trait ApiRequestResources:
     ApiSendSettings + SessionWarningEvents + Send + Sync
 {
@@ -196,7 +167,10 @@ pub(crate) trait ApiRequestResources:
 /// Shared state injected into every handler.
 #[derive(Clone)]
 pub struct ApiState {
-    #[allow(private_interfaces)]
+    #[allow(
+        private_interfaces,
+        reason = "pub field of pub ApiState holds the crate-private WindowScreenshotLimiter"
+    )]
     #[cfg(any(target_os = "windows", test))]
     pub window_screenshot_limiter: std::sync::Arc<WindowScreenshotLimiter>,
     /// Read-through client-token registry (mtime-gated).
@@ -261,7 +235,7 @@ enum ApiBindSource {
     Address { bind: String, port: u16 },
     /// Adopt a socket the caller already bound and still holds. Test-only: it exists so the
     /// terminal-snapshot acceptance tests can hand over a reserved loopback socket with no
-    /// window in which another process can take the port (#1768).
+    /// window in which another process can take the port.
     #[cfg(test)]
     Prebound(std::net::TcpListener),
 }
@@ -305,7 +279,7 @@ where
 
 /// Start the API server on a socket the caller already bound. The caller owns the port from the
 /// moment it binds until the server owns the same socket, so there is no reserve-then-rebind
-/// window (#1768). Test-only; production always goes through `start_server`.
+/// window. Test-only; production always goes through `start_server`.
 #[cfg(test)]
 pub(crate) fn start_server_on_listener<H>(
     listener: std::net::TcpListener,
@@ -482,7 +456,7 @@ async fn serve_api<J: ApiJoinTask>(
     dispatcher_handle: J,
 ) {
     log::info!("[api-server] listening on http://{addr}");
-    println!("[api-server] listening on http://{addr}");
+    log::info!("[api-server] listening on http://{addr}");
 
     let service = router.into_make_service_with_connect_info::<SocketAddr>();
     let server_shutdown = shutdown.clone();
@@ -507,12 +481,11 @@ fn warn_on_non_loopback(addr: SocketAddr) {
 restricts this port to the Docker/WSL subnet."
         );
         log::warn!("{warning}");
-        println!("{warning}");
     }
 }
 
 /// Turn a caller-owned blocking listener into the tokio listener the server serves on, without
-/// ever releasing the port (#1768).
+/// ever releasing the port.
 #[cfg(test)]
 fn adopt_prebound_listener(
     prebound: std::net::TcpListener,

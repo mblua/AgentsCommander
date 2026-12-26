@@ -1,3 +1,9 @@
+//! Return and close path of `ResponseCloseState`: policy candidates, request registration,
+//! admitting and settling returns, selecting a ticket and committing, finishing or retiring a
+//! response close. Mutates route state under the shared inner lock. Route lifecycle and the
+//! facts routes are built from live in `routes.rs`; reservations live in `admission.rs`.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use crate::pty::response_close::ResponseCloseError;
 use crate::pty::response_close::ResponseCloseInner;
 use crate::pty::response_close::ResponseClosePolicy;
@@ -88,7 +94,13 @@ impl ResponseCloseState {
                     .is_some_and(|p| p.nonce == context.nonce)
                 {
                     if submitted {
-                        route.policy.as_mut().unwrap().submitted = true;
+                        #[allow(
+                            clippy::unwrap_used,
+                            reason = "the guard above checked `route.policy` is `Some` under the \
+                                 same `inner` borrow"
+                        )]
+                        let policy = route.policy.as_mut().unwrap();
+                        policy.submitted = true;
                     } else {
                         route.diagnostic_policy_loss("mark_request_submitted", line!());
                         route.policy = None;
@@ -360,7 +372,15 @@ impl ResponseCloseState {
             if !actual_safe {
                 return Err(ResponseCloseError::Unknown);
             }
+            #[allow(
+                clippy::unwrap_used,
+                reason = "`route` was found by `get(&id)` above under the same `inner` borrow"
+            )]
             let route = inner.routes.get_mut(&id).unwrap();
+            #[allow(
+                clippy::unwrap_used,
+                reason = "`Self::safe` returned true, which requires `route.policy` to be `Some`"
+            )]
             let policy = route.policy.as_mut().unwrap();
             let selection_nonce = Uuid::new_v4();
             policy.selected = Some(selection_nonce);
@@ -415,6 +435,11 @@ impl ResponseCloseState {
                 }
                 return Err(ResponseCloseError::Unknown);
             }
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the guard above returned early unless this route exists with a matching \
+                     policy"
+            )]
             let route = inner.routes.get_mut(&ticket.session_id).unwrap();
             route.closing = Some(ticket.selection_nonce);
             route.closing_target = route
@@ -473,41 +498,18 @@ impl ResponseCloseState {
                     all_effects_completed: true,
                     retained_exited_confirmed: true,
                     selection_settled: true,
-                } => {
-                    if route.manager_working != Some(false) || route.eligible {
-                        if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) {
-                            log::debug!(
-                                target: DIAG_TARGET,
-                                "response_close_diag id=unknown site={} stage=finish \
-                                 outcome=dormant_row_group_rejected member={}",
-                                line!(),
-                                ticket.session_id
-                            );
-                        }
-                        return Err(StaleOrInvalidSettlement);
-                    }
-                    if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) {
-                        if let Some(route) = inner.routes.get(&ticket.session_id) {
-                            route.diagnostic_policy_loss("close_finished_route_removed", line!());
-                        }
-                    }
-                    if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) {
-                        log::debug!(
-                            target: DIAG_TARGET,
-                            "response_close_diag id=unknown site={} stage=finish outcome=dormant \
-                             member={}",
-                            line!(),
-                            ticket.session_id
-                        );
-                    }
-                    inner.routes.remove(&ticket.session_id);
-                }
+                } => finish_dormant_settlement(inner, ticket)?,
                 ResponseCloseSettlementOutcome::ReopenAfterKillFailure {
                     terminal_kill_failure: true,
                     all_effects_terminal: true,
                     original_backend_alive: true,
                     original_manager_identity_intact: true,
                 } => {
+                    #[allow(
+                        clippy::unwrap_used,
+                        reason = "the caller just looked up or checked this route under the same \
+                             `inner` borrow, so it is present"
+                    )]
                     let route = inner.routes.get_mut(&ticket.session_id).unwrap();
                     reopen_after_kill_failure(route, ticket.session_id);
                 }
@@ -524,6 +526,53 @@ impl ResponseCloseState {
                     return Err(StaleOrInvalidSettlement);
                 }
             }
+            Ok(())
+        })
+        .map_err(|_| StaleOrInvalidSettlement)?
+    }
+
+    fn discarded_close_matches(route: &ResponseCloseRoute, ticket: &ResponseCloseTicket) -> bool {
+        let b = ticket.committed_binding();
+        route.committed_binding.as_ref() == Some(&b)
+            && route.closing == Some(b.close_nonce)
+            && route.closing_target.as_deref() == Some(b.member.target.as_str())
+            && route.generation == b.member.generation
+    }
+
+    /// Read-only: the route still carries this ticket's exact committed close.
+    pub(crate) fn discarded_close_is_current(&self, ticket: &ResponseCloseTicket) -> bool {
+        self.with_inner(|inner| {
+            inner
+                .routes
+                .get(&ticket.session_id)
+                .is_some_and(|route| Self::discarded_close_matches(route, ticket))
+        })
+        .unwrap_or(false)
+    }
+
+    /// Retire this ticket's exact committed close after a quiescent discard.
+    pub(crate) fn retire_discarded_close(
+        &self,
+        ticket: &ResponseCloseTicket,
+    ) -> Result<(), StaleOrInvalidSettlement> {
+        self.with_inner(|inner| {
+            if !inner
+                .routes
+                .get(&ticket.session_id)
+                .is_some_and(|route| Self::discarded_close_matches(route, ticket))
+            {
+                return Err(StaleOrInvalidSettlement);
+            }
+            if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) {
+                log::debug!(
+                    target: DIAG_TARGET,
+                    "response_close_diag id=unknown site={} stage=discard_retire \
+                     outcome=removed member={}",
+                    line!(),
+                    ticket.session_id
+                );
+            }
+            inner.routes.remove(&ticket.session_id);
             Ok(())
         })
         .map_err(|_| StaleOrInvalidSettlement)?
@@ -548,6 +597,46 @@ fn finish_settlement_group_rejected(
         || current.confirmed_carrier_version != current.current_carrier_version
         || current.checkpoint_nonce != current.current_checkpoint_nonce
         || current.publication_epoch != current.current_publication_epoch
+}
+
+fn finish_dormant_settlement(
+    inner: &mut ResponseCloseInner,
+    ticket: &ResponseCloseTicket,
+) -> Result<(), StaleOrInvalidSettlement> {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "the only caller matched this ticket against its route under the same `inner` \
+                  borrow"
+    )]
+    let route = inner.routes.get(&ticket.session_id).unwrap();
+    if route.manager_working != Some(false) || route.eligible {
+        if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) {
+            log::debug!(
+                target: DIAG_TARGET,
+                "response_close_diag id=unknown site={} stage=finish \
+                 outcome=dormant_row_group_rejected member={}",
+                line!(),
+                ticket.session_id
+            );
+        }
+        return Err(StaleOrInvalidSettlement);
+    }
+    if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) {
+        if let Some(route) = inner.routes.get(&ticket.session_id) {
+            route.diagnostic_policy_loss("close_finished_route_removed", line!());
+        }
+    }
+    if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) {
+        log::debug!(
+            target: DIAG_TARGET,
+            "response_close_diag id=unknown site={} stage=finish outcome=dormant \
+             member={}",
+            line!(),
+            ticket.session_id
+        );
+    }
+    inner.routes.remove(&ticket.session_id);
+    Ok(())
 }
 
 fn reopen_after_kill_failure(route: &mut ResponseCloseRoute, session_id: Uuid) {

@@ -1,3 +1,4 @@
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 use crate::errors::AppError;
 use crate::pty::backend_kind::SessionBackendKind;
 use crate::pty::response_close::{
@@ -629,7 +630,10 @@ fn acquire_route_lifecycle(
 
 impl PtyAuthorityRouteProof {
     // Dormant until P05 integration; remove with real callers.
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "dormant until P05 integration; remove with real callers"
+    )]
     pub(crate) fn try_commit_response_close(
         &self,
         state: &ResponseCloseState,

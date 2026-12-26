@@ -3,27 +3,9 @@
 //! Each test copies the binary under test into a temp directory so
 //! `config_dir()` resolves to an isolated sibling config directory.
 
+use cli_test_fixture::{self as cli_binary, spawn_lock, Fixture as Tmp};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard};
-
-/// Excludes one test's open write descriptor on a freshly copied binary from
-/// overlapping another test's fork/exec.
-///
-/// These tests run in parallel and each copies the binary into its own temp dir
-/// before exec'ing it. `Command::spawn` forks, and the child inherits the write
-/// descriptor another thread still holds on *its* copy; exec'ing a binary that
-/// any process holds open for writing fails with `ETXTBSY`. Covering both the
-/// copy and the spawn closes that window. The lock is released before output is
-/// collected, so the binary runs themselves still overlap.
-static SPAWN_LOCK: Mutex<()> = Mutex::new(());
-
-fn spawn_lock() -> MutexGuard<'static, ()> {
-    // A test that panics elsewhere must not disable the guard for the rest.
-    SPAWN_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 fn command_for_binary(bin: &Path) -> Command {
     let mut command = Command::new(bin);
@@ -32,37 +14,6 @@ fn command_for_binary(bin: &Path) -> Command {
         command.env("AGENTSCOMMANDER_CONFIG_DIR", config_dir_for_bin(bin));
     }
     command
-}
-
-struct Tmp(PathBuf);
-
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-impl Tmp {
-    fn new(prefix: &str) -> Self {
-        let path =
-            std::env::temp_dir().join(format!("ac-{}-{}", prefix, uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&path).expect("create tmp dir");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-fn copy_binary_into(tmp: &Path) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let dst = tmp.join(src.file_name().expect("binary file name"));
-    {
-        let _guard = spawn_lock();
-        std::fs::copy(src, &dst).expect("copy binary");
-    }
-    dst
 }
 
 fn config_dir_for_bin(bin: &Path) -> PathBuf {
@@ -140,6 +91,11 @@ fn assert_registration_request(request: &serde_json::Value, project: &Path) {
     assert_eq!(request["reason"], "projectRegistered");
 }
 
+/// Hang guard for one CLI child. nextest runs every test in its own process
+/// and many at once, so a healthy debug `new-project` can pass 10 s on a loaded
+/// CI runner (#5204); 60 s still fails a real hang well before nextest does.
+const CHILD_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// Drain both pipes while waiting so output cannot defeat the child deadline.
 fn bounded_output(mut child: std::process::Child) -> std::process::Output {
     use std::io::Read;
@@ -159,7 +115,7 @@ fn bounded_output(mut child: std::process::Child) -> std::process::Output {
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
-            Ok(None) if start.elapsed() < Duration::from_secs(10) => {
+            Ok(None) if start.elapsed() < CHILD_DEADLINE => {
                 std::thread::sleep(Duration::from_millis(10));
             }
             result => {
@@ -208,7 +164,7 @@ fn run_success(bin: &Path, args: &[&str]) {
     );
 }
 
-/// Success capture that also exposes stderr: #1967 asserts the CLI diagnostics
+/// Success capture that also exposes stderr: tests assert the CLI diagnostics
 /// (stdout JSON plus stderr warnings) while keeping this file's frozen route
 /// set (the `issue_1867` isolation contract counts `command_for_binary` routes).
 fn run_json(bin: &Path, args: &[&str]) -> (serde_json::Value, String) {
@@ -237,7 +193,7 @@ fn run_json(bin: &Path, args: &[&str]) -> (serde_json::Value, String) {
 }
 
 /// Failure capture returning the raw output so the caller can assert the exact
-/// exit status, stdout and stderr (the #1967 unavailable diagnostic).
+/// exit status, stdout and stderr (the unavailable diagnostic).
 fn run_failure(bin: &Path, args: &[&str]) -> std::process::Output {
     let mut command = command_for_binary(bin);
     command
@@ -449,3 +405,9 @@ mod p05;
 mod registration;
 mod source_pins;
 use source_pins::{normalized_production_source, production_token_count};
+
+fn copy_binary_into(tmp: &Path) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    let name = src.file_name().expect("binary file name").to_string_lossy();
+    cli_binary::place_binary(src, tmp, &name)
+}

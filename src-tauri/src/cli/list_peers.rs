@@ -1,8 +1,15 @@
+//! `list-peers` and `list-peers-lean` CLI verbs: print the caller's team peers as JSON, full
+//! (`PeerInfo`) or compact (`LeanPeerInfo`), with an exact-FQN `--peer` filter. Owns
+//! `ListPeersArgs`, `ListPeersLeanArgs` and `apply_peer_filter`. Peer discovery and session
+//! status come from `config::teams` and `config::sessions_persistence`; the
+//! `--snapshot-targets` view lives in the `snapshot` submodule.
+
 use clap::Args;
 use std::collections::HashMap;
 #[cfg(test)]
 use std::path::PathBuf;
 
+use crate::config::sessions_persistence::PersistedPeerIndex;
 pub use crate::config::teams::peer_projection::LeanPeerInfo;
 #[cfg(test)]
 use crate::config::teams::{
@@ -17,9 +24,10 @@ use crate::session::session::SessionCommunicationKind;
 mod snapshot;
 
 #[cfg(test)]
+use crate::config::peer_status::PeerStatus;
+#[cfg(test)]
 use crate::config::sessions_persistence::{
     build_session_index_from, canon_or_norm, compute_peer_status, norm_path, CandidateSession,
-    PeerStatus,
 };
 use snapshot::{
     apply_snapshot_target_filter, discover_snapshot_targets, serialize_snapshot_targets,
@@ -303,7 +311,7 @@ pub fn execute(args: ListPeersArgs) -> i32 {
         }
     };
 
-    let peers = match discover_peers(&root) {
+    let peers = match discover_peers::<PersistedPeerIndex>(&root) {
         Ok(peers) => peers,
         Err(e) => {
             eprintln!("Error: {e}");
@@ -370,7 +378,7 @@ pub fn execute_lean(args: ListPeersLeanArgs) -> i32 {
         };
     }
 
-    let peers = match discover_peers(&root) {
+    let peers = match discover_peers::<PersistedPeerIndex>(&root) {
         Ok(peers) => peers,
         Err(e) => {
             eprintln!("Error: {e}");

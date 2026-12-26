@@ -76,7 +76,7 @@ function modalText(): string {
   return document.body.textContent ?? "";
 }
 
-describe("ProjectPanel edit-team modal (#669)", () => {
+describe("ProjectPanel edit-team modal", () => {
   let cleanupDom: (() => void) | null = null;
   let rendered: ReturnType<typeof renderWithFakeTransport> | null = null;
 
@@ -94,7 +94,9 @@ describe("ProjectPanel edit-team modal (#669)", () => {
     document.body.replaceChildren();
   });
 
-  it("keeps the edit team modal, raw threshold node, and unsaved repo open across refreshes", async () => {
+  it(
+    "keeps the edit team modal, raw threshold node, and unsaved repo open across refreshes",
+    async () => {
     const fake = new FakeTransport();
     setupTransport(fake);
 

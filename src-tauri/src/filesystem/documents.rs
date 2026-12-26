@@ -215,8 +215,16 @@ pub(crate) fn read_cli_outbox_text(path: &Path) -> io::Result<String> {
     std::fs::read_to_string(path)
 }
 
+/// Writes `<name>.tmp` beside `path`, then renames it over `path`, so an outbox
+/// scanner (which only takes `*.json`) never reads a half-written message.
 pub(crate) fn write_cli_outbox_message(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    std::fs::write(path, bytes)
+    let mut tmp_name = path.as_os_str().to_owned();
+    tmp_name.push(".tmp");
+    let tmp = PathBuf::from(tmp_name);
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 pub(crate) fn write_cli_session_document(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -250,7 +258,7 @@ pub(crate) fn append_harness_audit(path: &Path, line: &str) -> io::Result<()> {
     writeln!(file, "{line}")
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
 pub(crate) fn write_window_screenshot(path: &Path, bytes: &[u8]) -> io::Result<()> {
     std::fs::write(path, bytes)
 }
@@ -413,6 +421,10 @@ pub(crate) fn canonical_config_document(path: &Path) -> io::Result<PathBuf> {
 
 pub(crate) fn publish_web_access_token(config_dir: &Path, token: &str) -> io::Result<()> {
     std::fs::write(config_dir.join("web-token.txt"), token)
+}
+
+pub(crate) fn read_web_access_token(config_dir: &Path) -> io::Result<String> {
+    read_config_document(&config_dir.join("web-token.txt"))
 }
 
 #[cfg(test)]

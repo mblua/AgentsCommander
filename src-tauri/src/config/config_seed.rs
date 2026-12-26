@@ -1,4 +1,4 @@
-//! #598 - seed a template config folder (e.g. `.claude`) into a coding-agent
+//! Seed a template config folder (e.g. `.claude`) into a coding-agent
 //! replica at spawn time.
 //!
 //! Two phases:
@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 
 use crate::config::placeholders::{PlaceholderContext, PlaceholderRootKind};
+use crate::config::seed_destination::validate_config_seed_dest;
 use crate::config::seed_manifest::ResourceBoundKind;
-use crate::config::settings::{validate_config_seed_dest, ConfigSeedConfig};
 
 /// Files at or below this size are read so the 3 AC tokens can be substituted in
 /// their CONTENT. Larger files are streamed via `std::fs::copy` (M4), never read
@@ -39,7 +39,7 @@ pub enum ConfigSeedTier {
     MatrixBase,
     WorkspaceProfile,
     WorkspaceBase,
-    /// #769 Phase 2 - the shipped default config-folder master at
+    /// The shipped default config-folder master at
     /// `<config_dir>/coding-agents/_seed/<dest>/`. Appended LAST (lowest
     /// precedence) by the spawn caller. Unlike the four tiers above, this one is
     /// ABSENT-ONLY and NON-EMPTY-GATED in `perform_config_seed`: it fills
@@ -50,7 +50,7 @@ pub enum ConfigSeedTier {
     CatalogDefault,
 }
 
-/// #2162 - one candidate source folder: its tier, whether it carries the
+/// One candidate source folder: its tier, whether it carries the
 /// `.<os>` suffix, and the composed path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigSeedCandidate {
@@ -60,7 +60,7 @@ pub struct ConfigSeedCandidate {
     pub path: PathBuf,
 }
 
-/// #2162 - compile-time host OS token. `None` on any other target, which then
+/// Compile-time host OS token. `None` on any other target, which then
 /// contributes no OS candidates. Not user-overridable.
 pub fn host_os_token() -> Option<&'static str> {
     if cfg!(target_os = "linux") {
@@ -74,7 +74,7 @@ pub fn host_os_token() -> Option<&'static str> {
     }
 }
 
-/// #2162 - marker appended to the tier name in logs when an OS variant won.
+/// Marker appended to the tier name in logs when an OS variant won.
 pub(crate) fn os_marker(os_specific: bool) -> &'static str {
     if os_specific {
         "+os"
@@ -86,7 +86,7 @@ pub(crate) fn os_marker(os_specific: bool) -> &'static str {
 #[derive(Debug, Clone)]
 pub struct ResolvedConfigSeed {
     /// Candidate source folders, highest precedence first: matrix profile,
-    /// matrix base, workspace profile, workspace base. #2162: each tier is
+    /// matrix base, workspace profile, workspace base. Each tier is
     /// preceded by its `.<os>` variant when an OS token is supplied. Pure path
     /// math; no filesystem touched at resolve time.
     pub candidates: Vec<ConfigSeedCandidate>,
@@ -131,7 +131,7 @@ pub(crate) enum ConfigSeedSkipReason {
         dest: PathBuf,
         error: String,
     },
-    /// #1065 Stage F: the per-project seed-manifest gate timed out behind a
+    /// The per-project seed-manifest gate timed out behind a
     /// cooperating writer (or an unsafe/reparse project path failed closed), so
     /// seeding is skipped rather than racing that writer (plan section 6.5).
     GateUnavailable {
@@ -176,7 +176,7 @@ pub(crate) enum ConfigSeedReport {
 /// Resolve the seed candidates + destination. Returns `None` (and warns/debug-
 /// logs) on any problem; NEVER returns an error that aborts the launch (M7).
 pub fn resolve_config_seed(
-    cfg: &ConfigSeedConfig,
+    dest: &str,
     effective_letter: &str,
     context: Option<&PlaceholderContext>,
     os_token: Option<&str>,
@@ -186,13 +186,13 @@ pub fn resolve_config_seed(
         log::debug!("[config-seed] launch root is not an AC replica/root-agent; skipping seed");
         return None;
     }
-    let dest_name = cfg.dest.trim();
+    let dest_name = dest.trim();
     if let Err(e) = validate_config_seed_dest(dest_name) {
         // M7: a settings.json that bypassed save-time validation can still carry
         // a bad dest. Fail soft rather than abort the launch.
         log::warn!(
             "[config-seed] invalid dest '{}', skipping seed: {}",
-            cfg.dest,
+            dest,
             e
         );
         return None;
@@ -206,7 +206,7 @@ pub fn resolve_config_seed(
     // config; see ConfigSeedTier), so the matrix tiers mirror the workspace
     // naming (`default_profile_<l><dest>` / `default<dest>`) instead.
     //
-    // #2162: within EACH tier the `.<os>` variant is pushed first and the base
+    // Within EACH tier the `.<os>` variant is pushed first and the base
     // second, so an OS folder refines its own tier and never jumps one. With
     // `os_token == None` only the four plain candidates are produced.
     let mut candidates: Vec<ConfigSeedCandidate> = Vec::new();
@@ -267,14 +267,16 @@ pub fn resolve_config_seed(
     })
 }
 
-mod copy;
-mod perform;
+pub(crate) mod copy;
+pub(crate) mod perform;
 
+#[cfg(test)]
 pub(crate) use copy::copy_tree;
 #[cfg(test)]
 pub(crate) use copy::is_nonempty_seed_dir;
 #[cfg(test)]
 pub(crate) use perform::perform_config_seed;
+#[cfg(test)]
 pub(crate) use perform::perform_config_seed_recorded;
 
 #[cfg(test)]

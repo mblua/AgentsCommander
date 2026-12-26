@@ -1,18 +1,72 @@
+//! Strict parsing and composition of the local and project override catalog layers.
+//! Parses layer JSON into `LocalLayer` rows (patches, removals, order) and rejects unknown
+//! fields; `compose_local_layer` merges rows onto base definitions by key and validates.
+//! Also applies the built-in support gate (`apply_support_gate`).
+//! Pure: it reads no files; reading and resolving layers lives in `snapshot`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::config::settings::{CodingAgentEnv, CodingAgentEnvSource, ConfigSeedConfig};
-
-use super::{
-    active_builtin_agent_support, catalog_diagnostic, definition_problem_reason,
-    expect_json_object, expect_json_string, is_supported_builtin, parse_catalog_schema2,
-    parse_strict_json, reject_unknown_json_fields, validate_catalog_key, validate_definition,
-    validate_install_commands, CatalogDiagnostic, CodingAgentDefinition, IdleBurstConfig,
-    InstallCommands, LayerDescription, LocalFieldPatch, CATALOG_SCHEMA_VERSION,
-    REPORT_CODE_INVALID_DEFINITION,
+use crate::config::catalog_format::{
+    parse_strict_json, validate_catalog_key, validate_update_command_string,
+};
+use crate::config::coding_agents_catalog::definition::{
+    active_builtin_agent_support, definition_problem_reason, is_supported_builtin,
+    CATALOG_SCHEMA_VERSION,
+};
+use crate::config::coding_agents_catalog::layer_managed::{
+    catalog_diagnostic, expect_json_object, expect_json_string, reject_unknown_json_fields,
+    CatalogDiagnostic, LayerDescription, REPORT_CODE_INVALID_DEFINITION,
+};
+use crate::config::settings::{
+    parse_catalog_schema2, validate_definition, validate_install_commands, CodingAgentDefinition,
+    CodingAgentEnv, CodingAgentEnvSource, ConfigSeedConfig, IdleBurstConfig, InstallCommands,
 };
 
-/// #2736 - a local `installCommands` patch. For the three per-OS keys,
+// ---------------------------------------------------------------------------
+// The strict local layer schema and its composition.
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LocalFieldPatch {
+    pub(crate) label: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) color: Option<String>,
+    pub(crate) command: Option<String>,
+    /// `None` = absent; `Some(None)` = explicit `null`.
+    #[expect(
+        clippy::option_option,
+        reason = "Absent inherits/omits; null clears; value replaces; keep patch/wire historic JSON"
+    )]
+    pub(crate) instructions_filename: Option<Option<String>>,
+    pub(crate) envs: Option<Vec<CodingAgentEnv>>,
+    pub(crate) isolated_home: Option<bool>,
+    /// `None` = absent; `Some(None)` = explicit `null`; `Some(Some(_))` = object.
+    #[expect(
+        clippy::option_option,
+        reason = "Absent inherits/omits; null clears; value replaces; keep patch/wire historic JSON"
+    )]
+    pub(crate) config_seed: Option<Option<ConfigSeedPatch>>,
+    pub(crate) removable: Option<bool>,
+    pub(crate) update_commands: Option<Vec<String>>,
+    pub(crate) auto_update: Option<bool>,
+    /// `None` = absent; `Some(None)` = explicit `null`; `Some(Some(_))` = object.
+    #[expect(
+        clippy::option_option,
+        reason = "Absent inherits/omits; null clears; value replaces; keep patch/wire historic JSON"
+    )]
+    pub(crate) idle_burst: Option<Option<IdleBurstConfig>>,
+    /// `None` = absent; `Some(None)` = explicit `null`; `Some(Some(_))` = object.
+    #[expect(
+        clippy::option_option,
+        reason = "Absent inherits/omits; null clears; value replaces; keep patch/wire historic JSON"
+    )]
+    pub(crate) install_commands: Option<Option<InstallCommandsPatch>>,
+}
+
+/// A local `installCommands` patch. For the three per-OS keys,
 /// `None` = absent (inherit), `Some(None)` = explicit `null` (clear).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct InstallCommandsPatch {
@@ -87,26 +141,6 @@ pub(crate) const LOCAL_ENV_FIELDS: &[&str] = &["key", "value", "source", "enable
 pub(crate) const LOCAL_CONFIG_SEED_FIELDS: &[&str] = &["enabled", "dest"];
 pub(crate) const LOCAL_IDLE_BURST_FIELDS: &[&str] = &["maxBytes", "maxSecs", "priorSilenceSecs"];
 pub(crate) const LOCAL_INSTALL_COMMANDS_FIELDS: &[&str] = &["default", "windows", "macos", "linux"];
-
-pub(crate) fn validate_update_command_string(
-    command: &str,
-    context: &str,
-    index: usize,
-) -> Result<(), String> {
-    if command.trim().is_empty() {
-        return Err(format!("{context}: updateCommands item {index} is blank"));
-    }
-    if command
-        .chars()
-        .any(|c| c.is_control() || c == '\u{2028}' || c == '\u{2029}')
-    {
-        return Err(format!(
-            "{context}: updateCommands item {index} contains a Unicode control character, U+2028 \
-                or U+2029"
-        ));
-    }
-    Ok(())
-}
 
 pub(crate) fn parse_update_commands_value(
     value: &serde_json::Value,
@@ -224,7 +258,7 @@ pub(crate) fn parse_idle_burst_patch(
     Ok(config)
 }
 
-/// #2736 - the strict local `installCommands` patch: an object whose only
+/// The strict local `installCommands` patch: an object whose only
 /// members are the four platform keys; `default` must be a string, each
 /// per-OS key a string or `null`. Values are checked after composition.
 pub(crate) fn parse_install_commands_patch(
@@ -501,6 +535,11 @@ fn parse_local_order(
     })
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the definition was checked to be a JSON object before this call"
+)]
 fn parse_schema2_local_layer(bytes: &[u8]) -> Result<LocalLayer, String> {
     let catalog = parse_catalog_schema2(bytes).map_err(|e| e.to_string())?;
     let rows = catalog
@@ -541,7 +580,7 @@ pub(crate) fn merge_config_seed(
     merged
 }
 
-/// #2124 - merge the local `idleBurst` patch by presence: an absent subfield
+/// Merge the local `idleBurst` patch by presence: an absent subfield
 /// inherits the base value; an object after a missing or `null` base starts from
 /// all-absent, i.e. the launch-time defaults.
 pub(crate) fn merge_idle_burst(
@@ -561,7 +600,7 @@ pub(crate) fn merge_idle_burst(
     merged
 }
 
-/// #2736 - merge the local `installCommands` patch by presence onto the base
+/// Merge the local `installCommands` patch by presence onto the base
 /// object, or onto an empty `default` when there is none. A blank resulting
 /// `default` fails the composed re-validation.
 pub(crate) fn merge_install_commands(

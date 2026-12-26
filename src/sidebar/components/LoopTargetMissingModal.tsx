@@ -3,10 +3,10 @@ import { automationAttrs } from "../../shared/automation-hooks";
 import type { UnresolvedLoopTarget } from "../../shared/types";
 
 /**
- * #2171 - startup notice for Loops whose configured room cannot be resolved in
- * this project. Presentational only: it holds no state and performs no IPC; the
- * owner (ProjectPanel) loads the alerts, opens the Loop configuration, disables
- * the Loop (#2733) and keeps the per-row errors.
+ * Startup notice for Loops of this project that cannot run: the room cannot
+ * be resolved or the cron expression is not valid. Presentational only: it
+ * holds no state and performs no IPC; the owner (ProjectPanel) loads the alerts,
+ * opens the Loop configuration, disables the Loop and keeps the per-row errors.
  */
 const LoopTargetMissingModal: Component<{
   alerts: UnresolvedLoopTarget[];
@@ -33,6 +33,7 @@ const LoopTargetMissingModal: Component<{
 
   return (
     <div
+      role="none"
       class="modal-overlay"
       onClick={props.onDismiss}
       onKeyDown={dismissOnEscape}
@@ -51,13 +52,12 @@ const LoopTargetMissingModal: Component<{
       >
         <div class="agent-modal-header">
           <span id="loopTargetMissingTitle" class="agent-modal-title">
-            Loop target not found
+            Loops that cannot run
           </span>
         </div>
         <div class="new-agent-form" id="loopTargetMissingDescription">
           <p style={{ margin: "0", "line-height": "1.5" }}>
-            These Loops point at a room that does not exist in this project, so they cannot
-            run.
+            These Loops cannot run. Open each one and fix the problem shown under its name.
           </p>
           <For each={props.alerts}>
             {(alert) => (

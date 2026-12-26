@@ -1,3 +1,13 @@
+//! `DiscoveryBranchWatcher`: the background poll behind discovery git and task events.
+//!
+//! Owns the per-project replica repo map plus the gate caches for `ac_discovery_branch_updated`,
+//! `session_git_repos` and `workgroup_task_updated` (Gates A, B and C). Every 15s tick reads
+//! the shared git snapshot and TASK state, then emits only on change.
+//! It never spawns `git`: the global sweeper in `pty::git_watcher` polls and this module reads.
+//! Payload types and TASK snapshot logic live in `task_snapshot`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use super::model::AcWorkgroup;
 use super::replica_read::{normalize_projected_path, projected_path_string};
 use super::task_snapshot::{
@@ -23,10 +33,10 @@ pub struct DiscoveryBranchWatcher {
     /// `settings.project_paths` entries (which may be parent dirs holding many projects).
     /// Keying by the direct parent prevents both (a) the original overwrite-across-projects
     /// bug (Grinch #1) and (b) the double-registration that occurs when `project_paths`
-    /// contains both a parent and a child (Grinch #12).
+    /// contains both a parent and a child.
     pub(crate) replicas: Mutex<HashMap<String, Vec<ReplicaBranchEntry>>>,
     /// Last-emitted `ac_discovery_branch_updated` payload per replica, gating that
-    /// emission (panel UI + the #943 B2 per-repo branches). Holds the whole payload,
+    /// emission (panel UI + the per-repo branches). Holds the whole payload,
     /// not just the single-repo branch it held before B2, so the gate fires on
     /// per-repo drift and on a repo-set change: the same branch text under a
     /// different repo list is not the same event.
@@ -73,7 +83,7 @@ impl DiscoveryBranchWatcher {
         })
     }
 
-    /// #1298 - the ONLY way to mutate `replicas`. Owns the lock scope and republishes
+    /// The ONLY way to mutate `replicas`. Owns the lock scope and republishes
     /// the flattened watched repo-path list to the global git sweeper on the way out,
     /// so the map cannot be changed without the sweeper learning about it. The
     /// sweeper is push-fed rather than holding a handle to this watcher so that
@@ -89,22 +99,31 @@ impl DiscoveryBranchWatcher {
         f: impl FnOnce(&mut HashMap<String, Vec<ReplicaBranchEntry>>) -> R,
     ) -> R {
         let result = {
-            let mut map = self.replicas.lock().unwrap();
+            let mut map = self
+                .replicas
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             f(&mut map)
         };
         let paths: Vec<String> = {
-            let map = self.replicas.lock().unwrap();
+            let map = self
+                .replicas
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             map.values()
                 .flatten()
                 .flat_map(|e| e.repos.iter().map(|(_, path)| path.clone()))
                 .collect()
         };
-        // #2064 - the room half of the same map, pushed in the same
+        // The room half of the same map, pushed in the same
         // guard-released window: `remote_watcher` needs (repo path, room dir) to
         // route a transition to the room that owns the repo. `room_dir` is the
         // parent of the replica path, so no new filesystem discovery happens.
         let rooms: Vec<(String, String)> = {
-            let map = self.replicas.lock().unwrap();
+            let map = self
+                .replicas
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let mut rooms = Vec::new();
             for entry in map.values().flatten() {
                 let Some(room_dir) = std::path::Path::new(&entry.replica_path)
@@ -203,11 +222,11 @@ impl DiscoveryBranchWatcher {
         });
         self.discovery_cache
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|k, _| valid.contains(k));
         self.repos_cache
             .lock()
-            .unwrap()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .retain(|k, _| valid.contains(k));
     }
 
@@ -222,8 +241,14 @@ impl DiscoveryBranchWatcher {
             }
         });
         {
-            let mut dc = self.discovery_cache.lock().unwrap();
-            let mut rc = self.repos_cache.lock().unwrap();
+            let mut dc = self
+                .discovery_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut rc = self
+                .repos_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             for p in replica_paths {
                 dc.remove(p);
                 rc.remove(p);
@@ -244,6 +269,11 @@ impl DiscoveryBranchWatcher {
                 "[DiscoveryBranchWatcher] thread started, polling every {}s",
                 BRANCH_POLL_INTERVAL.as_secs()
             );
+            #[allow(
+                clippy::expect_used,
+                reason = "existing failure mode: the watcher thread panics \
+                          if no runtime can be built"
+            )]
             let rt = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -269,7 +299,7 @@ impl DiscoveryBranchWatcher {
     }
 
     fn refreshed_repos(&self, entry: &ReplicaBranchEntry) -> Vec<SessionRepo> {
-        // #1298 - pure map reads. This loop no longer spawns `git`: the global
+        // Pure map reads. This loop no longer spawns `git`: the global
         // `GitSweeper` is the only polling producer, and this poll consumes its
         // published snapshot. An unpublished path reads `None`, which is the
         // same "unknown" a failed detection produced before.
@@ -286,10 +316,10 @@ impl DiscoveryBranchWatcher {
             .map(|((label, path), status)| SessionRepo {
                 label: label.clone(),
                 source_path: path.clone(),
-                // #1028 - `branch` keeps its old behaviour exactly: a failed
+                // `branch` keeps its old behaviour exactly: a failed
                 // detection reports `None`, with no hold.
                 branch: status.as_ref().and_then(|s| s.branch.clone()),
-                // #1028 - identical shape to GitWatcher::poll, over the SAME
+                // Identical shape to GitWatcher::poll, over the SAME
                 // shared map. Both badge writers must compute `dirty` the same
                 // way: they take turns writing this vec, and if only one of them
                 // computed it the other would write `None` every 15s and flicker
@@ -303,115 +333,147 @@ impl DiscoveryBranchWatcher {
             .collect()
     }
 
+    /// Polls one replica: runs Gates A and B for its refreshed repo state.
+    async fn poll_replica_entry(&self, entry: &ReplicaBranchEntry) {
+        // Capture the session's git_repos_gen (if a session exists) BEFORE running
+        // detections.
+        // Used for CAS on set_git_repos_if_gen.
+        let (session_id_opt, gen_snapshot) = {
+            let mgr = self.session_manager.read().await;
+            match mgr.find_by_name(&entry.session_name).await {
+                Some(id) => {
+                    let r#gen = mgr.get_git_repos_gen(id).await.unwrap_or(0);
+                    (Some(id), r#gen)
+                }
+                None => (None, 0),
+            }
+        };
+
+        let refreshed = self.refreshed_repos(entry);
+
+        self.emit_discovery_if_changed(entry, &refreshed);
+        if !self.repos_changed(entry, &refreshed) {
+            return;
+        }
+        if let Some(session_id) = session_id_opt {
+            self.publish_session_git_repos(entry, session_id, refreshed, gen_snapshot)
+                .await;
+        }
+        // If no session exists yet (un-instantiated replica), Gate A has already
+        // covered
+        // the display surface — no session to push git_repos into.
+    }
+
+    fn emit_discovery_if_changed(&self, entry: &ReplicaBranchEntry, refreshed: &[SessionRepo]) {
+        // Gate A: emit ac_discovery_branch_updated (AcDiscoveryPanel's branch
+        // chip, plus the per-repo branches for cold replicas).
+        //
+        // `branch` keeps its exact old semantics (single-repo only, None for
+        // multi-repo, so the panel chip still hides there). `repo_branches` is
+        // the vec `refreshed` already holds and Gate A used to discard, which
+        // is the whole of Module B2: a cold multi-repo coordinator learns each
+        // repo's branch without a single new git spawn.
+        let payload = DiscoveryBranchPayload {
+            replica_path: entry.replica_path.clone(),
+            branch: if entry.repos.len() == 1 {
+                refreshed[0].branch.clone()
+            } else {
+                None
+            },
+            repo_branches: refreshed.iter().map(|r| r.branch.clone()).collect(),
+            repo_paths: refreshed.iter().map(|r| r.source_path.clone()).collect(),
+            repo_dirty: refreshed.iter().map(|r| r.dirty).collect(),
+        };
+        // Gate on the whole payload. Comparing only the single-repo `branch`
+        // (what this did before B2) means a multi-repo replica whose repo just
+        // changed branch compares None against None and never re-emits.
+        let discovery_changed = {
+            let mut cache = self
+                .discovery_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if cache.get(&entry.replica_path) == Some(&payload) {
+                false
+            } else {
+                cache.insert(entry.replica_path.clone(), payload.clone());
+                true
+            }
+        };
+        if discovery_changed {
+            let _ = self.app_handle.emit("ac_discovery_branch_updated", payload);
+        }
+    }
+
+    /// Gate B cache: records `refreshed` and reports whether it differs.
+    fn repos_changed(&self, entry: &ReplicaBranchEntry, refreshed: &[SessionRepo]) -> bool {
+        // Gate B: emit session_git_repos (full per-repo state for SessionItem).
+        // Independent cache so multi-repo replicas re-emit on per-repo drift even when
+        // Gate A stays None.
+        let mut cache = self
+            .repos_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let prev = cache.get(&entry.replica_path).map(Vec::as_slice);
+        if prev == Some(refreshed) {
+            false
+        } else {
+            cache.insert(entry.replica_path.clone(), refreshed.to_vec());
+            true
+        }
+    }
+
+    async fn publish_session_git_repos(
+        &self,
+        entry: &ReplicaBranchEntry,
+        session_id: Uuid,
+        refreshed: Vec<SessionRepo>,
+        gen_snapshot: u64,
+    ) {
+        // CAS write: skip if a refresh bumped gen during our detection window.
+        let wrote = {
+            let mgr = self.session_manager.read().await;
+            mgr.set_git_repos_if_gen(session_id, refreshed.clone(), gen_snapshot)
+                .await
+        };
+        if wrote {
+            let _ = self.app_handle.emit(
+                "session_git_repos",
+                SessionGitReposPayload {
+                    session_id: session_id.to_string(),
+                    repos: refreshed.clone(),
+                },
+            );
+        } else {
+            log::debug!(
+                "[DiscoveryBranchWatcher] gen mismatch for {} — refresh landed during \
+                poll; skipping stale emit",
+                entry.replica_path
+            );
+            // Clear our own cache entry so next tick re-evaluates against the fresh
+            // list.
+            self.repos_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&entry.replica_path);
+        }
+    }
+
     pub(crate) async fn poll(&self) -> Result<(), String> {
         // Flatten per-project entries.
         let entries: Vec<ReplicaBranchEntry> = {
-            let map = self.replicas.lock().unwrap();
+            let map = self
+                .replicas
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             map.values().flatten().cloned().collect()
         };
 
-        // Gate A + Gate B (existing replica-driven git detection). Wrapped so
-        // an empty `entries` (no project loaded) still falls through to Gate C,
+        // Gate A + Gate B (existing replica-driven git detection). An empty
+        // `entries` (no project loaded) still falls through to Gate C,
         // which is also driven by active sessions — sessions can exist for
         // workgroups whose project is not in `settings.projectPaths`.
-        if !entries.is_empty() {
-            for entry in &entries {
-                // Capture the session's git_repos_gen (if a session exists) BEFORE running
-                // detections.
-                // Used for CAS on set_git_repos_if_gen (Grinch #14).
-                let (session_id_opt, gen_snapshot) = {
-                    let mgr = self.session_manager.read().await;
-                    match mgr.find_by_name(&entry.session_name).await {
-                        Some(id) => {
-                            let gen = mgr.get_git_repos_gen(id).await.unwrap_or(0);
-                            (Some(id), gen)
-                        }
-                        None => (None, 0),
-                    }
-                };
-
-                let refreshed = self.refreshed_repos(entry);
-
-                // Gate A: emit ac_discovery_branch_updated (AcDiscoveryPanel's branch
-                // chip, plus #943 B2's per-repo branches for cold replicas).
-                //
-                // `branch` keeps its exact old semantics (single-repo only, None for
-                // multi-repo, so the panel chip still hides there). `repo_branches` is
-                // the vec `refreshed` already holds and Gate A used to discard, which
-                // is the whole of Module B2: a cold multi-repo coordinator learns each
-                // repo's branch without a single new git spawn.
-                let payload = DiscoveryBranchPayload {
-                    replica_path: entry.replica_path.clone(),
-                    branch: if entry.repos.len() == 1 {
-                        refreshed[0].branch.clone()
-                    } else {
-                        None
-                    },
-                    repo_branches: refreshed.iter().map(|r| r.branch.clone()).collect(),
-                    repo_paths: refreshed.iter().map(|r| r.source_path.clone()).collect(),
-                    repo_dirty: refreshed.iter().map(|r| r.dirty).collect(),
-                };
-                // Gate on the whole payload. Comparing only the single-repo `branch`
-                // (what this did before B2) means a multi-repo replica whose repo just
-                // changed branch compares None against None and never re-emits.
-                let discovery_changed = {
-                    let mut cache = self.discovery_cache.lock().unwrap();
-                    if cache.get(&entry.replica_path) == Some(&payload) {
-                        false
-                    } else {
-                        cache.insert(entry.replica_path.clone(), payload.clone());
-                        true
-                    }
-                };
-                if discovery_changed {
-                    let _ = self.app_handle.emit("ac_discovery_branch_updated", payload);
-                }
-
-                // Gate B: emit session_git_repos (full per-repo state for SessionItem).
-                // Independent cache so multi-repo replicas re-emit on per-repo drift even when
-                // Gate A stays None.
-                let repos_changed = {
-                    let mut cache = self.repos_cache.lock().unwrap();
-                    let prev = cache.get(&entry.replica_path);
-                    if prev == Some(&refreshed) {
-                        false
-                    } else {
-                        cache.insert(entry.replica_path.clone(), refreshed.clone());
-                        true
-                    }
-                };
-                if repos_changed {
-                    if let Some(session_id) = session_id_opt {
-                        // CAS write: skip if a refresh bumped gen during our detection window.
-                        let wrote = {
-                            let mgr = self.session_manager.read().await;
-                            mgr.set_git_repos_if_gen(session_id, refreshed.clone(), gen_snapshot)
-                                .await
-                        };
-                        if wrote {
-                            let _ = self.app_handle.emit(
-                                "session_git_repos",
-                                SessionGitReposPayload {
-                                    session_id: session_id.to_string(),
-                                    repos: refreshed.clone(),
-                                },
-                            );
-                        } else {
-                            log::debug!(
-                            "[DiscoveryBranchWatcher] gen mismatch for {} — refresh landed during \
-                                poll; skipping stale emit",
-                            entry.replica_path
-                        );
-                            // Clear our own cache entry so next tick re-evaluates against the fresh
-                            // list.
-                            self.repos_cache.lock().unwrap().remove(&entry.replica_path);
-                        }
-                    }
-                    // If no session exists yet (un-instantiated replica), Gate A has already
-                    // covered
-                    // the display surface — no session to push git_repos into.
-                }
-            }
+        for entry in &entries {
+            self.poll_replica_entry(entry).await;
         }
 
         // Gate C: TASK.md detection. Runs every tick whether or not Gate A/B
@@ -461,7 +523,9 @@ impl DiscoveryBranchWatcher {
         } else {
             tokio::task::spawn_blocking(move || {
                 let roots = crate::config::sessions_persistence::normalize_project_roots(&archived);
-                crate::phone::mailbox::retain_unarchived_session_dirs(sessions, &roots)
+                crate::config::sessions_persistence::retain_unarchived_session_dirs(
+                    sessions, &roots,
+                )
             })
             .await
             .map_err(|e| format!("archived task-session filter task failed: {e}"))?
@@ -492,7 +556,12 @@ impl DiscoveryBranchWatcher {
     /// stat-change, reads (with size cap), re-stats (defends against torn
     /// in-place editor saves), and emits if content actually changed.
     pub(crate) async fn check_workgroup_task(&self, wg_root: PathBuf, session_ids: Vec<Uuid>) {
-        let previous = self.task_cache.lock().unwrap().get(&wg_root).cloned();
+        let previous = self
+            .task_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&wg_root)
+            .cloned();
         let sentinel = previous.as_ref().map(|entry| entry.sentinel.clone());
         let root = wg_root.clone();
         let next =
@@ -536,7 +605,10 @@ impl DiscoveryBranchWatcher {
         });
         match shipped {
             Ok(next) => {
-                self.task_cache.lock().unwrap().insert(wg_root, next);
+                self.task_cache
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(wg_root, next);
             }
             Err(error) => log::warn!(
                 "[DiscoveryBranchWatcher] task emit failed for {}: {}; retrying next pass",

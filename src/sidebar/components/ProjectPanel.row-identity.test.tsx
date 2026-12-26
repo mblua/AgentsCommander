@@ -16,7 +16,7 @@ import { settingsStore } from "../../shared/stores/settings";
 import { clockStore } from "../stores/clock";
 import { automationIdPart } from "./replica-repo-badges";
 
-// #748 — the lost-first-click root cause: volatile events (coordinator clock,
+// The lost-first-click root cause: volatile events (coordinator clock,
 // close markers, repo branch) used to replace every project object reference,
 // so the reference-keyed <For>s disposed and re-created the whole clickable
 // panel DOM. A click whose press straddled that swap never fired (Chromium
@@ -32,9 +32,7 @@ const workgroupPath = `${projectPath}\\.ac\\${workgroupName}`;
 const coordName = "dev-webpage-ui";
 const coordPath = `${workgroupPath}\\__agent_${coordName}`;
 
-const rowSelector = `[data-ac-testid="replica.row.quick.${automationIdPart(
-  workgroupName,
-)}.${automationIdPart(coordName)}"]`;
+const rowSelector = `[data-ac-testid="replica.row.quick.${automationIdPart(coordPath)}"]`;
 
 function isoMinutesAgo(minutes: number): string {
   return new Date(clockStore.nowMs - minutes * 60_000).toISOString();
@@ -62,7 +60,7 @@ function coordDiscovery(taskTitle = "Row identity") {
   });
 }
 
-describe("ProjectPanel row identity across volatile events (#748)", () => {
+describe("ProjectPanel row identity across volatile events", () => {
   let cleanupDom: (() => void) | null = null;
 
   beforeEach(() => {

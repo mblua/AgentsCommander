@@ -1,16 +1,109 @@
-use super::{
-    is_link_or_reparse, ROOT_AGENT_DEFAULT_CONTEXT, ROOT_AGENT_OLD_DEFAULT_CONTEXT,
-    ROOT_AGENT_PRE_979_DEFAULT_CONTEXT, SKILL_MD_FILENAME,
-};
-#[cfg(test)]
-use super::{FAIL_ROOT_ROLE_WRITE_MARKER, FAIL_ROOT_ROLE_WRITE_ONCE};
+//! File helpers for the Root Agent: role file and default skill file staging and publishing.
+//! Writes, replaces and syncs `Role.md` atomically, and publishes missing default skill files.
+//! Also repairs the Root `config.json` `context` array and reads `lastCodingAgent`.
+//! Raw file calls live in `crate::filesystem::agent_files`; the provisioning flow that uses
+//! these helpers lives in `provisioning`.
+//! Validates Root Agent directories and skill file entries.
+
+use crate::config::shared_locations::SKILL_MD_FILENAME;
 use crate::filesystem::agent_files;
 use crate::filesystem::projects::entities::roles;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(test)]
+use std::sync::atomic::Ordering;
 
-static ROOT_ROLE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+pub(crate) const CONTEXT_TOKEN_GLOBAL: &str = "$AGENTSCOMMANDER_CONTEXT";
+/// Canonical Root context order. The selected file owns all instructional prose.
+pub(crate) const ROOT_AGENT_DEFAULT_CONTEXT: &[&str] =
+    &["../Context.root-agent.md", roles::ROLE_FILE_NAME];
+/// Frozen pre-979 default, kept for exact legacy recognition during migration.
+const ROOT_AGENT_PRE_979_DEFAULT_CONTEXT: &[&str] = &[
+    CONTEXT_TOKEN_GLOBAL,
+    "../Context.root-agent.md",
+    roles::ROLE_FILE_NAME,
+];
+/// Older default, kept because it must still upgrade to the new default (and so
+/// gain the Root supplement) rather than degrade to a bare `["Role.md"]`.
+const ROOT_AGENT_OLD_DEFAULT_CONTEXT: &[&str] = &[CONTEXT_TOKEN_GLOBAL, roles::ROLE_FILE_NAME];
+#[cfg(test)]
+static FAIL_ROOT_ROLE_WRITE_ONCE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+#[cfg(test)]
+pub(crate) const FAIL_ROOT_ROLE_WRITE_MARKER: &str = "FAIL_ROOT_ROLE_WRITE_ONCE";
+
+pub(crate) fn validate_root_agent_root_path(root_dir: &Path) -> Result<(), String> {
+    match agent_files::inspect_root_agent_entry(root_dir) {
+        Ok(metadata) => {
+            if is_link_or_reparse(&metadata) || !metadata.is_dir() {
+                return Err(format!(
+                    "Root agent directory {} exists but is not a regular directory",
+                    root_dir.display()
+                ));
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!(
+            "Failed to inspect root agent directory {}: {}",
+            root_dir.display(),
+            e
+        )),
+    }
+}
+
+pub(crate) fn is_link_or_reparse(metadata: &std::fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+pub(crate) fn validate_root_agent_skills_root(skills_root: &Path) -> Result<(), String> {
+    let metadata = agent_files::inspect_root_agent_entry(skills_root).map_err(|e| {
+        format!(
+            "Failed to inspect root agent skills directory {}: {}",
+            skills_root.display(),
+            e
+        )
+    })?;
+    if is_link_or_reparse(&metadata) || !metadata.is_dir() {
+        return Err(format!(
+            "Root agent skills path {} exists but is not a regular directory",
+            skills_root.display()
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_default_skill_directory(skill_dir: &Path) -> Result<(), String> {
+    let metadata = agent_files::inspect_root_agent_entry(skill_dir).map_err(|e| {
+        format!(
+            "Failed to inspect root agent default skill directory {}: {}",
+            skill_dir.display(),
+            e
+        )
+    })?;
+    if is_link_or_reparse(&metadata) || !metadata.is_dir() {
+        return Err(format!(
+            "Root agent default skill path {} exists but is not a regular directory",
+            skill_dir.display()
+        ));
+    }
+    Ok(())
+}
 
 pub(crate) fn write_role_file(
     file: &mut agent_files::RootAgentStage,
@@ -41,7 +134,7 @@ pub(crate) fn unique_role_temp_path(role_path: &Path) -> std::path::PathBuf {
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
         .unwrap_or(roles::ROLE_FILE_NAME);
-    let counter = ROOT_ROLE_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let counter = crate::filesystem::next_temp_name_sequence();
     parent.join(format!(
         ".{file_name}.{}.{}.tmp",
         std::process::id(),
@@ -92,7 +185,7 @@ pub(crate) fn unique_default_skill_temp_path(path: &Path) -> PathBuf {
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
         .unwrap_or(SKILL_MD_FILENAME);
-    let counter = ROOT_ROLE_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let counter = crate::filesystem::next_temp_name_sequence();
     parent.join(format!(
         ".{file_name}.{}.{}.tmp",
         std::process::id(),
@@ -267,7 +360,7 @@ pub(crate) fn replace_existing_file_windows(
     })
 }
 
-/// #664: shared atomic replace-existing primitive. Delegates to the vetted
+/// Shared atomic replace-existing primitive. Delegates to the vetted
 /// role-file replace path (plain rename on Unix; rename-if-absent else
 /// `ReplaceFileW(REPLACEFILE_WRITE_THROUGH)` on Windows). The CALLER is
 /// responsible for creating, writing, fsyncing, dropping the temp handle, and
@@ -285,7 +378,7 @@ pub(crate) fn merge_root_agent_config(config_path: &Path) -> Result<(), String> 
         obj.entry("tooling".to_string())
             .or_insert_with(|| Value::Object(serde_json::Map::new()));
 
-        // #979: strip every exact global sentinel from the Root `context[]`.
+        // Strip every exact global sentinel from the Root `context[]`.
         // Compute the replacement from the immutable borrow FIRST so it ends
         // before `obj.insert`. Exact-default recognition runs before the generic
         // filter, so the oldest `[token, Role.md]` form gains the Root supplement
@@ -308,7 +401,7 @@ pub(crate) fn merge_root_agent_config(config_path: &Path) -> Result<(), String> 
                 // and is later resolved as a path. Non-string values are preserved.
                 let filtered: Vec<Value> = arr
                     .iter()
-                    .filter(|value| value.as_str() != Some(super::CONTEXT_TOKEN_GLOBAL))
+                    .filter(|value| value.as_str() != Some(CONTEXT_TOKEN_GLOBAL))
                     .cloned()
                     .collect();
                 if filtered.len() == arr.len() {
@@ -340,7 +433,7 @@ pub(crate) fn context_array_matches(arr: &[Value], expected: &[&str]) -> bool {
 }
 
 pub fn read_last_coding_agent(root_dir: &str) -> Option<String> {
-    // #2786 (C1) - the raw loader with field-level extraction, as before C1:
+    // (C1) - the raw loader with field-level extraction, as before C1:
     // an unrelated malformed field must not hide `lastCodingAgent`.
     crate::config::agent_config::read_agent_local_config_json(Path::new(root_dir))
         .ok()??

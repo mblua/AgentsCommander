@@ -1,3 +1,8 @@
+//! One sweeper round of the remote watcher: plan which `QueryKey`s are due, reserve their `gh`
+//! calls from the token budget, run the queries with bounded concurrency, publish the result
+//! and refund unused reservations. Holds no state of its own; it works on `SweeperState` via
+//! `RemoteSweeper`. Parsing `gh` output and building commands live in sibling modules.
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -11,7 +16,8 @@ use super::super::sweeper_state::{RemoteSweeper, SweeperState};
 use super::super::{
     activity_for, due, persisted_repo_ci, query_key, CiState, KeyOutcome, KeyPlan, PathFacts,
     QueryKey, RemoteActivity, RemoteActivityPayload, SnapshotPersistence, StalenessCarry,
-    DEFAULT_BRANCH_LABEL, GH_BUDGET_BURST, MAX_GH_CALLS_PER_MINUTE, QUERY_CONCURRENCY,
+    StalenessState, DEFAULT_BRANCH_LABEL, GH_BUDGET_BURST, MAX_GH_CALLS_PER_MINUTE,
+    QUERY_CONCURRENCY,
 };
 
 pub(super) struct RoundReservations {
@@ -101,7 +107,7 @@ impl RemoteSweeper {
     }
 
     pub(super) fn carry_staleness(&self, groups: &BTreeMap<QueryKey, Vec<usize>>) {
-        // #2141: retire keys no path maps to any more, carrying the STALENESS
+        // Retire keys no path maps to any more, carrying the STALENESS
         // axis to a live key on the same `(nwo, branch)` first. A local commit
         // moves `head_sha`, so it retires the old key and creates a new one that
         // would otherwise start at `confirmed = None`; `None -> Stale` is not the
@@ -371,7 +377,7 @@ impl RemoteSweeper {
         let mut payload = RemoteActivityPayload {
             repo_paths: Vec::with_capacity(facts.len()),
             ci_states: Vec::with_capacity(facts.len()),
-            staleness_states: Vec::with_capacity(facts.len()),
+            staleness_states: Vec::<StalenessState>::with_capacity(facts.len()),
             behind_by: Vec::with_capacity(facts.len()),
         };
         for (fact, activity) in facts.iter().zip(activities) {
@@ -390,7 +396,7 @@ impl RemoteSweeper {
             self.lock_state().last_payload = Some(payload);
         }
 
-        // #2374 - publish the neutral whole-file snapshot. The entries are
+        // Publish the neutral whole-file snapshot. The entries are
         // cloned from the same post-GC snapshot the payload was built from, and
         // this runs AFTER transitions were processed and the payload was emitted,
         // so persistence can never delay or suppress either. The publication

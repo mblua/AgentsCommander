@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 //
-// #1363 - the frontend attachment surface. Three properties the restored #961
+// The frontend attachment surface. Three properties the restored fix
 // seed/reconcile suite does not cover, because F introduces them:
 //
 //   1. ORDERING. Attach and detach are async invokes whose completion order is
 //      not their call order. A `detach(A)` from an earlier transition landing
 //      after a later `attach(A)` would leave the window displaying a session
 //      it is no longer attached to: a silent freeze indistinguishable from
-//      #1363 itself. The per-window promise chain plus the desired-state check
+//      the original bug. The per-window promise chain plus the desired-state check
 //      after every await is what prevents it, and it is load-bearing, not
 //      belt-and-braces (plan 5.1).
 //   2. A REJECTED INVOKE MUST NOT POISON the chain, or one transport failure
@@ -20,6 +20,7 @@
 // the two-window criterion as one jsdom process can honestly express: see the
 // comment on that test.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { __setTransportForTests } from "../../shared/ipc";
 import TerminalView from "./TerminalView";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
@@ -373,6 +374,9 @@ vi.mock("../../shared/platform", () => ({
   isBrowser: false,
 }));
 
+const currentWindow = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: currentWindow }));
+
 const SNAP = [83, 78, 65, 80]; // "SNAP"
 const GONE = [71, 79, 78, 69]; // "GONE" — produced while detached
 const LIVE = [76, 73, 86, 69]; // "LIVE"
@@ -530,7 +534,8 @@ async function passTwoAnimationFrames(): Promise<void> {
   await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 }
 
-function setupTransport(fake: FakeTransport): void {
+function setupTransport(): FakeTransport {
+  const fake = new FakeTransport();
   fake.resolve("pty_write", undefined);
   fake.resolve("pty_resize", undefined);
   fake.resolve("set_last_prompt", undefined);
@@ -542,6 +547,12 @@ function setupTransport(fake: FakeTransport): void {
     cols: null,
     sequence: 0,
   }));
+  return fake;
+}
+
+function mountSessionA(fake: FakeTransport, lockedSessionId?: string) {
+  terminalStore.setActiveSessionForTests(SESSION_A);
+  return renderWithFakeTransport(() => <TerminalView lockedSessionId={lockedSessionId} />, fake);
 }
 
 function instancesFor(sessionId: string): FakeTerminalInstance[] {
@@ -560,13 +571,14 @@ function detachedSessionIds(fake: FakeTransport): string[] {
   return fake.callsFor("detach_terminal_output").map((call) => String(call.args.sessionId));
 }
 
-describe("TerminalView attachment (#1363)", () => {
+describe("TerminalView attachment", () => {
   let cleanupDom: (() => void) | null = null;
   let cleanupResizeObserver: (() => void) | null = null;
   let warn: ReturnType<typeof vi.spyOn>;
   let debug: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    currentWindow.mockReset().mockReturnValue({ label: "main" });
     cleanupDom = installBrowserDomStubs();
     cleanupResizeObserver = installControllableResizeObserver();
     resetUiStoresForTests();
@@ -600,8 +612,7 @@ describe("TerminalView attachment (#1363)", () => {
   // resume and attach B — the window would end up attached to a session it is
   // not displaying, and A's stream would stop arriving.
   it("never attaches a superseded target and ends attached to the last selection", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const detachGate = deferred<void>();
     let detachCalls = 0;
     fake.onInvoke("detach_terminal_output", () => {
@@ -609,8 +620,7 @@ describe("TerminalView attachment (#1363)", () => {
       return detachCalls === 1 ? detachGate.promise : undefined;
     });
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(attachedSessionIds(fake)).toEqual([SESSION_A]));
 
@@ -636,8 +646,7 @@ describe("TerminalView attachment (#1363)", () => {
 
   // One rejected invoke must cost exactly one transition, not the window.
   it("keeps transitioning after a rejected attach, and owes no detach for it", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     let attachCalls = 0;
     fake.onInvoke("activate_terminal_output", (args) => {
       attachCalls += 1;
@@ -653,8 +662,7 @@ describe("TerminalView attachment (#1363)", () => {
       };
     });
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(attachedSessionIds(fake)).toEqual([SESSION_A]));
       await flushPromises();
@@ -682,31 +690,44 @@ describe("TerminalView attachment (#1363)", () => {
   // foreign session — so the only thing that can catch it is the registration
   // itself. What it costs is the bridge multiplier of plan 7.4: every attached
   // window deserializing every other attached window's flush.
-  it("registers the pty_output listener scoped to this window", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
-
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+  it.each(["main", "terminal-1"])("scopes pty_output and respects close ownership on %s", async (
+    label,
+  ) => {
+    const main = label === "main";
+    const unlisten = vi.fn();
+    const onCloseRequested = vi.fn(async (_handler: () => void) => unlisten);
+    currentWindow.mockReturnValue({ label, onCloseRequested });
+    const fake = setupTransport();
+    // Disposal queues a detach after the harness restores its previous transport.
+    const restore = __setTransportForTests(fake);
     try {
-      await waitFor(() => expect(fake.listensFor("pty_output")).toHaveLength(1));
-
-      const [registration] = fake.listensFor("pty_output");
-      expect(registration.options?.scopeToCurrentWindow).toBe(true);
-      // Spelled out separately: an absent option is the `Any` default, which is
-      // exactly the regression this test exists to fail on. The flag becoming
-      // a concrete window label is pinned in `transport-tauri.test.ts`.
-      expect(registration.options).not.toBeUndefined();
+      const rendered = mountSessionA(fake, main ? undefined : SESSION_A);
+      try {
+        await waitFor(() => expect(fake.listensFor("pty_output")).toHaveLength(1));
+        const [registration] = fake.listensFor("pty_output");
+        expect(registration.options?.scopeToCurrentWindow).toBe(true);
+        expect(registration.options).not.toBeUndefined();
+        await waitFor(() => expect(currentWindow).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(attachedSessionIds(fake)).toEqual([SESSION_A]));
+        expect(onCloseRequested).toHaveBeenCalledTimes(main ? 0 : 1);
+        expect(detachedSessionIds(fake)).toEqual([]);
+        for (const [close] of onCloseRequested.mock.calls) close();
+        await passTwoAnimationFrames();
+        expect(detachedSessionIds(fake)).toEqual(main ? [] : [SESSION_A]);
+        expect(unlisten).not.toHaveBeenCalled();
+      } finally {
+        rendered.cleanup();
+      }
+      await waitFor(() => expect(detachedSessionIds(fake)).toEqual([SESSION_A]));
+      expect(unlisten).toHaveBeenCalledTimes(main ? 0 : 1);
     } finally {
-      rendered.cleanup();
+      restore();
     }
   });
 
   it("executes all visible-terminal operations through public xterm APIs with no PTY effects", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const fake = setupTransport();
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(instancesFor(SESSION_A)[0]?.scrollToBottomCalls).toBe(1));
       const terminal = instancesFor(SESSION_A)[0];
@@ -777,10 +798,8 @@ describe("TerminalView attachment (#1363)", () => {
 
   it("ui-terminal top during the settle window marks scroll intent and prevents bottoming", async () => {
     xterm.autoCompleteWrites = false;
-    const fake = new FakeTransport();
-    setupTransport(fake);
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const fake = setupTransport();
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(instancesFor(SESSION_A)[0]?.writes).toEqual([SNAP]));
       const terminal = instancesFor(SESSION_A)[0];
@@ -816,10 +835,8 @@ describe("TerminalView attachment (#1363)", () => {
 
   it("ui-terminal query during the settle window is read-only and does not suppress bottoming", async () => {
     xterm.autoCompleteWrites = false;
-    const fake = new FakeTransport();
-    setupTransport(fake);
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const fake = setupTransport();
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(instancesFor(SESSION_A)[0]?.writes).toEqual([SNAP]));
       const terminal = instancesFor(SESSION_A)[0];
@@ -842,10 +859,8 @@ describe("TerminalView attachment (#1363)", () => {
   });
 
   it("fails closed for hidden, mismatched, replaced, disconnected, and destroyed terminal entries", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const fake = setupTransport();
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(instancesFor(SESSION_A)[0]?.scrollToBottomCalls).toBe(1));
       const terminalA = instancesFor(SESSION_A)[0];
@@ -912,8 +927,7 @@ describe("TerminalView attachment (#1363)", () => {
   });
 
   it("unregisters the controller on unmount and a remount owns the replacement", async () => {
-    const fakeA = new FakeTransport();
-    setupTransport(fakeA);
+    const fakeA = setupTransport();
     terminalStore.setActiveSessionForTests(SESSION_A);
     const first = renderWithFakeTransport(() => <TerminalView />, fakeA);
     await waitFor(() => expect(instancesFor(SESSION_A)[0]?.scrollToBottomCalls).toBe(1));
@@ -929,8 +943,7 @@ describe("TerminalView attachment (#1363)", () => {
 
     resetUiStoresForTests();
     terminalStore.setActiveSessionForTests(SESSION_A);
-    const fakeB = new FakeTransport();
-    setupTransport(fakeB);
+    const fakeB = setupTransport();
     const second = renderWithFakeTransport(() => <TerminalView />, fakeB);
     try {
       await waitFor(() => expect(instancesFor(SESSION_A)[0]?.scrollToBottomCalls).toBe(1));
@@ -962,8 +975,7 @@ describe("TerminalView attachment (#1363)", () => {
   // holds. A chunk lost in that window is silent and permanent: its sequence is
   // above the seed's, so the watermark never replays it.
   it("does not attach until the pty_output listener has registered", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
 
     // Hold the registration open. Nothing is recorded as listening until the
     // gate releases, which is exactly the state the invariant is about.
@@ -976,8 +988,7 @@ describe("TerminalView attachment (#1363)", () => {
       return realListen(event, callback, options);
     }) as typeof fake.listen;
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       // The terminal is built and visible; only the attach is withheld.
       await waitFor(() => expect(instancesFor(SESSION_A)).toHaveLength(1));
@@ -1013,8 +1024,7 @@ describe("TerminalView attachment (#1363)", () => {
   // render the stream, so attaching would only ask the backend to emit into
   // nothing — and it must still not poison the chain for anything else.
   it("leaves the window unattached when the listener registration fails", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const realListen = fake.listen.bind(fake);
     fake.listen = (async (event: string, callback, options) => {
       if (event === "pty_output") {
@@ -1023,8 +1033,7 @@ describe("TerminalView attachment (#1363)", () => {
       return realListen(event, callback, options);
     }) as typeof fake.listen;
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(instancesFor(SESSION_A)).toHaveLength(1));
       await flushPromises();
@@ -1043,18 +1052,16 @@ describe("TerminalView attachment (#1363)", () => {
   });
 
   // Criterion L, frontend half. An unavailable parser still attaches — refusing
-  // would leave the terminal black for the life of the session (#955) — and it
+  // would leave the terminal black for the life of the session — and it
   // emits chunks with NO sequence. Such a chunk is written live on arrival, and
   // the attach settling without a snapshot must not write it a second time:
   // there is no reset on that path, so there is nothing to replay.
   it("writes an unsequenced chunk exactly once when the attach returns no snapshot", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const attach = deferred<null>();
     fake.onInvoke("activate_terminal_output", () => attach.promise);
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(attachedSessionIds(fake)).toEqual([SESSION_A]));
       const terminal = instancesFor(SESSION_A)[0];
@@ -1083,8 +1090,7 @@ describe("TerminalView attachment (#1363)", () => {
   // history ring but emits nothing. Re-seeding on every attach is what makes
   // that output appear instead of being hidden under a resumed live stream.
   it("shows the output produced while detached, with no gap and no duplicated block", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     let attachesOfA = 0;
     fake.onInvoke("activate_terminal_output", (args) => {
       const sessionId = String(args.sessionId);
@@ -1098,8 +1104,7 @@ describe("TerminalView attachment (#1363)", () => {
           { sessionId, data: [...SNAP, ...GONE], rows: null, cols: null, sequence: 5 };
     });
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(instancesFor(SESSION_A)[0]?.writes).toHaveLength(1));
       const terminal = instancesFor(SESSION_A)[0];
@@ -1135,8 +1140,7 @@ describe("TerminalView attachment (#1363)", () => {
   // views on one session both render the stream, each with its own attachment)
   // and criterion G (no hidden or unknown session ever reaches Terminal.write).
   it("gives each mounted view its own attachment and writes only the visible session", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
 
     terminalStore.setActiveSessionForTests(SESSION_A);
     const rendered = renderWithFakeTransport(
@@ -1191,7 +1195,7 @@ describe("TerminalView attachment (#1363)", () => {
     }
   });
 
-  // #1439: a re-attach can settle with NO snapshot (the backend grid reconcile
+  // A re-attach can settle with NO snapshot (the backend grid reconcile
   // refused the seed) while the PTY sits at the grid the other window drove it
   // to. The attach settle must invalidate the viewport dedup key and re-impose
   // this window's grid: the embedded box did not change across the detach, so
@@ -1199,8 +1203,7 @@ describe("TerminalView attachment (#1363)", () => {
   // key primed before the detach, finds them equal, and never invokes
   // `pty_resize`, leaving live bytes to garble this xterm indefinitely.
   it("a re-attach that resolves without a snapshot resyncs the viewport before live writes land", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     // The fit dims (80x24, pinned by the FakeTerminal and FitAddon mocks) must
     // differ from the entry's spawnViewport, or the FIRST sync would dedup at
     // creation time and the priming assert below would be vacuous.
@@ -1227,8 +1230,7 @@ describe("TerminalView attachment (#1363)", () => {
           rows: Number(call.args.rows),
         }));
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(instancesFor(SESSION_A)[0]?.writes).toHaveLength(1));
       const terminal = instancesFor(SESSION_A)[0];
@@ -1288,7 +1290,7 @@ describe("TerminalView attachment (#1363)", () => {
     }
   });
 
-  // #1489 - the attach replay must be ordered: every retained live byte was
+  // The attach replay must be ordered: every retained live byte was
   // written on arrival and queued BEFORE the reset+snapshot, so the snapshot
   // write must have parsed completely before the retained replay is written.
   // The snapshot carries sequence 1 (pinned below LIVE's 5: with sequence >= 5
@@ -1297,8 +1299,7 @@ describe("TerminalView attachment (#1363)", () => {
   // duplicated replay).
   it("waits for the snapshot write to parse before replaying retained live output", async () => {
     xterm.autoCompleteWrites = false;
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const attachGate = deferred<PtyScreenSnapshot | null>();
     fake.onInvoke("activate_terminal_output", (args) => {
       const sessionId = String(args.sessionId);
@@ -1308,8 +1309,7 @@ describe("TerminalView attachment (#1363)", () => {
       return { sessionId, data: SNAP, rows: null, cols: null, sequence: 0 };
     });
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(attachedSessionIds(fake)).toEqual([SESSION_A]));
       const terminal = instancesFor(SESSION_A)[0];
@@ -1354,19 +1354,18 @@ describe("TerminalView attachment (#1363)", () => {
     }
   });
 
-  // #1489 - after replay and the fitted resize, the attach must bottom the
+  // After replay and the fitted resize, the attach must bottom the
   // viewport to the current screen exactly once. The attach fetch is held so
   // the selectSession priming sync fires with the PRE-snapshot grid (80x24),
   // exactly as in production where the attach IPC round-trip spans animation
-  // frames; the snapshot carries rows 27 / cols 81, so after the #1439 dedup
+  // frames; the snapshot carries rows 27 / cols 81, so after the dedup
   // key invalidation the settle's own resize is NOT deduplicated. pty_resize
   // is gated so the history simulation provably lands after the reset (the
   // reset zeroes the buffer metrics) and before the bottoming. PRE-FIX RED:
   // no settle at all — scrollToBottomCalls stays 0 and viewportY (0) <
   // baseY (108).
   it("settles the viewport to the current screen exactly once after replay and fit", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const attachGate = deferred<PtyScreenSnapshot | null>();
     const resizeGate = deferred<void>();
     fake.onInvoke("pty_resize", (args) => {
@@ -1391,8 +1390,7 @@ describe("TerminalView attachment (#1363)", () => {
           rows: Number(call.args.rows),
         }));
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(attachedSessionIds(fake)).toEqual([SESSION_A]));
       const terminal = instancesFor(SESSION_A)[0];
@@ -1461,13 +1459,12 @@ describe("TerminalView attachment (#1363)", () => {
     }
   });
 
-  // #1532 replaces the falsified direct xterm round-trip with one real,
+  // Replaces the falsified direct xterm round-trip with one real,
   // App-owned split-layout pulse. The observer/settlement cases below use a
   // controllable ResizeObserver and the shared deterministic frame queue.
 
   it("dispatches one non-empty request and publishes the bounded unhandled trace after settlement", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const requests: MainTerminalLayoutPulseRequest[] = [];
     const capture = (event: Event) => {
       requests.push(
@@ -1475,8 +1472,7 @@ describe("TerminalView attachment (#1363)", () => {
       );
     };
     window.addEventListener(MAIN_TERMINAL_LAYOUT_PULSE_REQUEST_EVENT, capture);
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(instancesFor(SESSION_A)[0]?.scrollToBottomCalls).toBe(1));
       expect(requests).toHaveLength(1);
@@ -1505,8 +1501,7 @@ describe("TerminalView attachment (#1363)", () => {
   ] as const)(
     "resumes ordinary final fit/send after a %s/%s pulse result",
     async (status, reason) => {
-      const fake = new FakeTransport();
-      setupTransport(fake);
+      const fake = setupTransport();
       const requests: MainTerminalLayoutPulseRequest[] = [];
       const respond = (event: Event) => {
         const request = (
@@ -1518,8 +1513,7 @@ describe("TerminalView attachment (#1363)", () => {
         request.complete(pulseResult(request, "failed", "exception"));
       };
       window.addEventListener(MAIN_TERMINAL_LAYOUT_PULSE_REQUEST_EVENT, respond);
-      terminalStore.setActiveSessionForTests(SESSION_A);
-      const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+      const rendered = mountSessionA(fake);
       try {
         await waitFor(() =>
           expect(instancesFor(SESSION_A)[0]?.scrollToBottomCalls).toBe(1),
@@ -1539,8 +1533,7 @@ describe("TerminalView attachment (#1363)", () => {
   );
 
   it("preserves user scroll intent while the accepted layout pulse is pending", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const requests: MainTerminalLayoutPulseRequest[] = [];
     const hold = (event: Event) => {
       const request = (
@@ -1550,8 +1543,7 @@ describe("TerminalView attachment (#1363)", () => {
       requests.push(request);
     };
     window.addEventListener(MAIN_TERMINAL_LAYOUT_PULSE_REQUEST_EVENT, hold);
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(requests).toHaveLength(1));
       const terminal = instancesFor(SESSION_A)[0];
@@ -1582,8 +1574,7 @@ describe("TerminalView attachment (#1363)", () => {
 
   it("records delivered epochs immediately and only publishes two-fit same-entry acknowledgements", async () => {
     const frames = installDeterministicAnimationFrames();
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const requests: MainTerminalLayoutPulseRequest[] = [];
     const hold = (event: Event) => {
       const request = (
@@ -1593,8 +1584,7 @@ describe("TerminalView attachment (#1363)", () => {
       requests.push(request);
     };
     window.addEventListener(MAIN_TERMINAL_LAYOUT_PULSE_REQUEST_EVENT, hold);
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await flushFramesUntil(frames, () => requests.length === 1);
       const request = requests[0];
@@ -1675,8 +1665,7 @@ describe("TerminalView attachment (#1363)", () => {
 
   it("does not qualify a same-width event-only observer delivery as an expansion acknowledgement", async () => {
     const frames = installDeterministicAnimationFrames();
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const requests: MainTerminalLayoutPulseRequest[] = [];
     const hold = (event: Event) => {
       const request = (
@@ -1686,8 +1675,7 @@ describe("TerminalView attachment (#1363)", () => {
       requests.push(request);
     };
     window.addEventListener(MAIN_TERMINAL_LAYOUT_PULSE_REQUEST_EVENT, hold);
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await flushFramesUntil(frames, () => requests.length === 1);
       const request = requests[0];
@@ -1748,8 +1736,7 @@ describe("TerminalView attachment (#1363)", () => {
     "keeps a current live %s sample non-null for App numeric validation",
     async (_label, corrupt, matchesCorruption) => {
       const frames = installDeterministicAnimationFrames();
-      const fake = new FakeTransport();
-      setupTransport(fake);
+      const fake = setupTransport();
       const requests: MainTerminalLayoutPulseRequest[] = [];
       const hold = (event: Event) => {
         const request = (
@@ -1759,8 +1746,7 @@ describe("TerminalView attachment (#1363)", () => {
         requests.push(request);
       };
       window.addEventListener(MAIN_TERMINAL_LAYOUT_PULSE_REQUEST_EVENT, hold);
-      terminalStore.setActiveSessionForTests(SESSION_A);
-      const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+      const rendered = mountSessionA(fake);
       try {
         await flushFramesUntil(frames, () => requests.length === 1);
         const request = requests[0];
@@ -1793,8 +1779,7 @@ describe("TerminalView attachment (#1363)", () => {
     "abandons an observer record after %s invalidates the captured entry",
     async (scenario) => {
       const frames = installDeterministicAnimationFrames();
-      const fake = new FakeTransport();
-      setupTransport(fake);
+      const fake = setupTransport();
       const requests: MainTerminalLayoutPulseRequest[] = [];
       const hold = (event: Event) => {
         const request = (
@@ -1804,8 +1789,7 @@ describe("TerminalView attachment (#1363)", () => {
         requests.push(request);
       };
       window.addEventListener(MAIN_TERMINAL_LAYOUT_PULSE_REQUEST_EVENT, hold);
-      terminalStore.setActiveSessionForTests(SESSION_A);
-      const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+      const rendered = mountSessionA(fake);
       let cleaned = false;
       try {
         await flushFramesUntil(frames, () => requests.length === 1);
@@ -1862,8 +1846,7 @@ describe("TerminalView attachment (#1363)", () => {
 
   it("joins the restored observer resize and publishes its trace only after transport success", async () => {
     const frames = installDeterministicAnimationFrames();
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const restoredResize = deferred<void>();
     let holdRestoredResize = false;
     let heldRestoredResize = false;
@@ -1888,8 +1871,7 @@ describe("TerminalView attachment (#1363)", () => {
       requests.push(request);
     };
     window.addEventListener(MAIN_TERMINAL_LAYOUT_PULSE_REQUEST_EVENT, hold);
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await flushFramesUntil(frames, () => requests.length === 1);
       const request = requests[0];
@@ -1944,8 +1926,7 @@ describe("TerminalView attachment (#1363)", () => {
     "does not publish late joined-success trace after %s",
     async (_label, scenario) => {
       const frames = installDeterministicAnimationFrames();
-      const fake = new FakeTransport();
-      setupTransport(fake);
+      const fake = setupTransport();
       const restoredResize = deferred<void>();
       let holdRestoredResize = false;
       let heldRestoredResize = false;
@@ -1970,8 +1951,7 @@ describe("TerminalView attachment (#1363)", () => {
         requests.push(request);
       };
       window.addEventListener(MAIN_TERMINAL_LAYOUT_PULSE_REQUEST_EVENT, hold);
-      terminalStore.setActiveSessionForTests(SESSION_A);
-      const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+      const rendered = mountSessionA(fake);
       let cleaned = false;
       try {
         await flushFramesUntil(frames, () => requests.length === 1);
@@ -2093,8 +2073,7 @@ describe("TerminalView attachment (#1363)", () => {
 
   it("keeps a joined failure trace-free before, during, and after its ordinary retry", async () => {
     const frames = installDeterministicAnimationFrames();
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const restoredResize = deferred<void>();
     let holdRestoredResize = false;
     let heldRestoredResize = false;
@@ -2119,8 +2098,7 @@ describe("TerminalView attachment (#1363)", () => {
       requests.push(request);
     };
     window.addEventListener(MAIN_TERMINAL_LAYOUT_PULSE_REQUEST_EVENT, hold);
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await flushFramesUntil(frames, () => requests.length === 1);
       const request = requests[0];
@@ -2159,8 +2137,7 @@ describe("TerminalView attachment (#1363)", () => {
   });
 
   it("bypasses a cached tuple for direct final confirmation and never publishes after failure/retry", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     let failFinalConfirmation = false;
     fake.onInvoke("pty_resize", (args) => {
       if (
@@ -2182,8 +2159,7 @@ describe("TerminalView attachment (#1363)", () => {
       requests.push(request);
     };
     window.addEventListener(MAIN_TERMINAL_LAYOUT_PULSE_REQUEST_EVENT, hold);
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(requests).toHaveLength(1));
       await flushPromises();
@@ -2208,8 +2184,7 @@ describe("TerminalView attachment (#1363)", () => {
   it.each(["null", "empty", "rejected", "discarded snapshot", "replay failure"] as const)(
     "invalidates the prior generation before a pending seed and keeps %s re-attach trace-free",
     async (outcome) => {
-      const fake = new FakeTransport();
-      setupTransport(fake);
+      const fake = setupTransport();
       const reattach = deferred<PtyScreenSnapshot | null>();
       let aAttachments = 0;
       fake.onInvoke("activate_terminal_output", (args) => {
@@ -2233,8 +2208,7 @@ describe("TerminalView attachment (#1363)", () => {
         request.complete(pulseResult(request, "completed", "completed"));
       };
       window.addEventListener(MAIN_TERMINAL_LAYOUT_PULSE_REQUEST_EVENT, respond);
-      terminalStore.setActiveSessionForTests(SESSION_A);
-      const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+      const rendered = mountSessionA(fake);
       try {
         await waitFor(() =>
           expect(queryTerminalTarget(instancesFor(SESSION_A)[0].element!).layoutPulse).toMatchObject({
@@ -2310,8 +2284,7 @@ describe("TerminalView attachment (#1363)", () => {
   );
 
   it("omits the new generation trace while snapshot parsing is pending and publishes only after settlement", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const reattach = deferred<PtyScreenSnapshot | null>();
     let aAttachments = 0;
     fake.onInvoke("activate_terminal_output", (args) => {
@@ -2332,8 +2305,7 @@ describe("TerminalView attachment (#1363)", () => {
       request.complete(pulseResult(request, "completed", "completed"));
     };
     window.addEventListener(MAIN_TERMINAL_LAYOUT_PULSE_REQUEST_EVENT, respond);
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() =>
         expect(queryTerminalTarget(instancesFor(SESSION_A)[0].element!).layoutPulse).toMatchObject({
@@ -2372,8 +2344,7 @@ describe("TerminalView attachment (#1363)", () => {
   });
 
   it("keeps an empty snapshot on the ordinary viewport-sync path without an adjacent-column pulse", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const requests: MainTerminalLayoutPulseRequest[] = [];
     const capture = (event: Event) => {
       requests.push(
@@ -2388,8 +2359,7 @@ describe("TerminalView attachment (#1363)", () => {
       cols: 80,
       sequence: 0,
     }));
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(attachedSessionIds(fake)).toEqual([SESSION_A]));
       const terminal = instancesFor(SESSION_A)[0];
@@ -2406,8 +2376,7 @@ describe("TerminalView attachment (#1363)", () => {
   });
 
   it("sends the fitted container grid to the PTY before requesting the seed snapshot", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     fitViewport.cols = 100;
     fitViewport.rows = 30;
     fake.onInvoke("activate_terminal_output", (args) => ({
@@ -2418,8 +2387,7 @@ describe("TerminalView attachment (#1363)", () => {
       sequence: 0,
     }));
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() =>
         expect(instancesFor(SESSION_A)[0]?.scrollToBottomCalls).toBe(1)
@@ -2458,8 +2426,7 @@ describe("TerminalView attachment (#1363)", () => {
 
   it("initial attach ends with the same geometry as detach -> reattach", async () => {
     xterm.autoCompleteWrites = false;
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     fitViewport.cols = 100;
     fitViewport.rows = 30;
     fake.onInvoke("activate_terminal_output", (args) => ({
@@ -2470,8 +2437,7 @@ describe("TerminalView attachment (#1363)", () => {
       sequence: 0,
     }));
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(instancesFor(SESSION_A)[0]?.writes).toEqual([MULTIVIEW]));
       const terminal = instancesFor(SESSION_A)[0];
@@ -2530,15 +2496,13 @@ describe("TerminalView attachment (#1363)", () => {
 
   it("snapshot replay never resizes a populated buffer on the aligned path", async () => {
     xterm.autoCompleteWrites = false;
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     fitViewport.cols = 100;
     fitViewport.rows = 30;
     const attachGate = deferred<PtyScreenSnapshot | null>();
     fake.onInvoke("activate_terminal_output", () => attachGate.promise);
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(attachedSessionIds(fake)).toEqual([SESSION_A]));
       const terminal = instancesFor(SESSION_A)[0];
@@ -2585,10 +2549,8 @@ describe("TerminalView attachment (#1363)", () => {
     let cleanupRendered: (() => void) | null = null;
 
     try {
-      const fake = new FakeTransport();
-      setupTransport(fake);
-      terminalStore.setActiveSessionForTests(SESSION_A);
-      const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+      const fake = setupTransport();
+      const rendered = mountSessionA(fake);
       cleanupRendered = rendered.cleanup;
 
       await flushPromises();
@@ -2629,7 +2591,7 @@ describe("TerminalView attachment (#1363)", () => {
     }
   });
 
-  // #1489 - every async continuation of an attach transaction must be inert
+  // Every async continuation of an attach transaction must be inert
   // once a newer attach owns the session. Four scenarios: a held
   // generation-1 snapshot callback fenced by the shared drain (main, the
   // snapshot-class variant), a generation-1 live byte still queued when
@@ -2640,8 +2602,7 @@ describe("TerminalView attachment (#1363)", () => {
   it("a stale attach generation cannot mutate a newer replay", async () => {
     // ── main: generation 1's held snapshot callback stays inert ──
     xterm.autoCompleteWrites = false;
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     fake.onInvoke("activate_terminal_output", (args) => ({
       sessionId: String(args.sessionId),
       data: SNAP,
@@ -2661,8 +2622,7 @@ describe("TerminalView attachment (#1363)", () => {
           line.startsWith("[terminal] attach " + sessionId + " settled:")
         ).length;
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(instancesFor(SESSION_A)[0]?.writes).toHaveLength(1));
       const terminal = instancesFor(SESSION_A)[0];
@@ -2722,8 +2682,7 @@ describe("TerminalView attachment (#1363)", () => {
 
     // ── sub-step A: FIFO residue fenced by the shared drain ──
     xterm.autoCompleteWrites = false;
-    const fakeA = new FakeTransport();
-    setupTransport(fakeA);
+    const fakeA = setupTransport();
     const attachGateA = deferred<PtyScreenSnapshot | null>();
     let attachesOfA = 0;
     fakeA.onInvoke("activate_terminal_output", (args) => {
@@ -2792,8 +2751,7 @@ describe("TerminalView attachment (#1363)", () => {
 
     // ── sub-step B: synchronous 50-MiB queue-guard throw releases the drain ──
     xterm.autoCompleteWrites = false;
-    const fakeB = new FakeTransport();
-    setupTransport(fakeB);
+    const fakeB = setupTransport();
     const attachGateB = deferred<PtyScreenSnapshot | null>();
     fakeB.onInvoke("activate_terminal_output", (args) => {
       const sessionId = String(args.sessionId);
@@ -2839,8 +2797,7 @@ describe("TerminalView attachment (#1363)", () => {
 
     // ── sub-step C: unregistered replay residue fenced by the shared drain ──
     xterm.autoCompleteWrites = false;
-    const fakeC = new FakeTransport();
-    setupTransport(fakeC);
+    const fakeC = setupTransport();
     const attachGateC = deferred<PtyScreenSnapshot | null>();
     let attachesOfC = 0;
     fakeC.onInvoke("activate_terminal_output", (args) => {
@@ -2935,15 +2892,14 @@ describe("TerminalView attachment (#1363)", () => {
     }
   });
 
-  // #1489 - ordinary live output must never bottom a viewport the user
+  // Ordinary live output must never bottom a viewport the user
   // deliberately scrolled up. The settle sequence is the only bottoming path;
   // `writeLivePtyOutput` never calls `scrollToBottom`. The settle-window
   // sub-step proves the wheel guard (4.5): a real wheel event in the
   // post-replay/pre-settle window suppresses the one-shot bottoming while the
   // settled record is still emitted.
   it("ordinary live output never bottoms a user who scrolled up", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const settledRecordsOf = (sessionId: string) =>
       debug.mock.calls
         .map((call: unknown[]) => String(call[0]))
@@ -2951,8 +2907,7 @@ describe("TerminalView attachment (#1363)", () => {
           line.startsWith("[terminal] attach " + sessionId + " settled:")
         ).length;
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(instancesFor(SESSION_A)[0]?.writes).toHaveLength(1));
       const terminal = instancesFor(SESSION_A)[0];
@@ -2967,7 +2922,7 @@ describe("TerminalView attachment (#1363)", () => {
       expect(terminal.scrollToBottomCalls).toBe(1);
       expect(terminal.buffer.active.viewportY).toBe(0);
 
-      // Settle-window sub-step (wheel guard, #1489 4.5): switch away and back
+      // Settle-window sub-step (wheel guard, 4.5): switch away and back
       // (second generation, gated writes); complete the second replay; before
       // the settle's rAF (a setTimeout(0) in this harness) fires, dispatch a
       // real wheel event on `terminal.element` - the marker suppresses only
@@ -3001,13 +2956,12 @@ describe("TerminalView attachment (#1363)", () => {
     }
   });
 
-  // #1489 - an attach settle over a meaningful multi-viewport history must
+  // An attach settle over a meaningful multi-viewport history must
   // bottom to the current screen: bufferLength and baseY reflect the parsed
   // history, and the settled record carries the normal-buffer evidence.
   it("attach settle preserves meaningful multi-viewport history", async () => {
     xterm.autoCompleteWrites = false;
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     fake.onInvoke("activate_terminal_output", (args) => {
       const sessionId = String(args.sessionId);
       if (sessionId !== SESSION_A) {
@@ -3022,8 +2976,7 @@ describe("TerminalView attachment (#1363)", () => {
       };
     });
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(instancesFor(SESSION_A)[0]?.writes).toHaveLength(1));
       const terminal = instancesFor(SESSION_A)[0];
@@ -3059,12 +3012,11 @@ describe("TerminalView attachment (#1363)", () => {
     }
   });
 
-  // #1489 - a near-64-KiB ring replay stays exactly-once with one settle:
+  // A near-64-KiB ring replay stays exactly-once with one settle:
   // the live bytes are written on arrival, the snapshot re-seeds, and the
   // retention replays after it — never duplicated.
   it("near-64-KiB ring replay stays exactly-once with one settle", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const attachGate = deferred<PtyScreenSnapshot | null>();
     fake.onInvoke("activate_terminal_output", (args) => {
       const sessionId = String(args.sessionId);
@@ -3074,8 +3026,7 @@ describe("TerminalView attachment (#1363)", () => {
       return { sessionId, data: SNAP, rows: null, cols: null, sequence: 0 };
     });
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(attachedSessionIds(fake)).toEqual([SESSION_A]));
       const terminal = instancesFor(SESSION_A)[0];
@@ -3101,14 +3052,13 @@ describe("TerminalView attachment (#1363)", () => {
     }
   });
 
-  // #1489 Codex lifecycle: an idle multi-viewport scrollback with overlapping
+  // Codex lifecycle: an idle multi-viewport scrollback with overlapping
   // live events settles at the bottom; a user scroll-up survives ordinary live
   // output and the re-attach; the second attach's settle records the
   // alternate-screen evidence (the alternate buffer has no scrollback, so the
   // bottoming is a no-op there).
   it("Codex lifecycle: idle multi-viewport replay, overlap, scroll-up, and re-attach", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const attachGates = [
       deferred<PtyScreenSnapshot | null>(),
       deferred<PtyScreenSnapshot | null>(),
@@ -3124,8 +3074,7 @@ describe("TerminalView attachment (#1363)", () => {
       return { sessionId, data: SNAP, rows: null, cols: null, sequence: 0 };
     });
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(attachedSessionIds(fake)).toEqual([SESSION_A]));
       const terminal = instancesFor(SESSION_A)[0];
@@ -3194,15 +3143,14 @@ describe("TerminalView attachment (#1363)", () => {
     }
   });
 
-  // #1489 Pi lifecycle: a near-64-KiB ring replay with a switch away
+  // Pi lifecycle: a near-64-KiB ring replay with a switch away
   // mid-replay and back. Both generations' pipelines are held on gated
   // writes; completing them in reverse order (B's generation, then A's)
   // proves exactly-once screen content, one settle per attach, and inert
   // stale callbacks.
   it("Pi lifecycle: ring replay with switch-away/back and exactly-once live bytes", async () => {
     xterm.autoCompleteWrites = false;
-    const fake = new FakeTransport();
-    setupTransport(fake);
+    const fake = setupTransport();
     const attachGate = deferred<PtyScreenSnapshot | null>();
     let attachesOfA = 0;
     fake.onInvoke("activate_terminal_output", (args) => {
@@ -3217,8 +3165,7 @@ describe("TerminalView attachment (#1363)", () => {
       return { sessionId, data: SNAP, rows: null, cols: null, sequence: 0 };
     });
 
-    terminalStore.setActiveSessionForTests(SESSION_A);
-    const rendered = renderWithFakeTransport(() => <TerminalView />, fake);
+    const rendered = mountSessionA(fake);
     try {
       await waitFor(() => expect(attachedSessionIds(fake)).toEqual([SESSION_A]));
       const terminal = instancesFor(SESSION_A)[0];

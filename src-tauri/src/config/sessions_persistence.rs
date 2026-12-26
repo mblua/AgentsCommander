@@ -1,3 +1,9 @@
+//! Persistence of sessions to `sessions.json` and peer status built from it.
+//! This file re-exports the load, save, carrier, orphan and project-scope submodules, and
+//! builds a cwd index of saved sessions (`build_session_index`) that `compute_peer_status`
+//! uses to report a peer's `PeerStatus` (working, waiting, exited, blocked menu).
+//! The index and status code only read; writes go through the `persist` and `write` submodules.
+
 mod carrier;
 #[cfg(test)]
 pub(crate) use carrier::poison_discard_slot_for_test;
@@ -25,8 +31,9 @@ pub(crate) use carrier::{
     classify_lifecycle_carrier_scope, current_protected_carrier, finish_carrier_replacement,
     manual_discard_carrier, register_published_carrier, renew_carrier_replacement,
     restore_carrier_scopes_are_empty, retained_carrier_for_replacement, retire_carrier_for_discard,
-    retire_manual_discard_carrier, unconfirmed_replacement_work_waits, with_confirmed_carrier,
-    CarrierCheckpointTransition, CreateCarrierScope, InitialCarrierIntent, PublishedCarrier,
+    retire_closing_carrier_for_discard, retire_manual_discard_carrier,
+    unconfirmed_replacement_work_waits, with_confirmed_carrier, CarrierCheckpointTransition,
+    CreateCarrierScope, InitialCarrierIntent, PublishedCarrier,
 };
 pub use live_update::{
     clear_blocked_menu_and_persist, clear_start_fresh_and_persist_result,
@@ -54,8 +61,9 @@ pub(crate) use persist::{
 };
 pub(crate) use project_scope::{
     default_creation_gate_enforcement, enforce_creation_gate, is_under_normalized_archived_roots,
-    normalize_project_roots, raw_project_path_containing, session_retention_project_paths,
-    working_directory_under_any_project_path, CreationGateEnforcement,
+    normalize_project_roots, raw_project_path_containing, retain_unarchived_session_dirs,
+    session_retention_project_paths, working_directory_under_any_project_path,
+    CreationGateEnforcement,
 };
 #[cfg(test)]
 pub(crate) use project_scope::{normalize_call_count, reset_normalize_call_count};
@@ -86,9 +94,9 @@ pub(crate) use write::{save_sessions_to_dir_for_test, FixturePublicationActionKi
 use carrier::{publication_slot, ProtectionPhase, PublicationCheckpoint};
 #[cfg(test)]
 use live_update::{
-    clear_blocked_menu_and_persist_to_dir, clear_user_input_transitions_and_persist_to_dir_result,
-    raise_hand_and_persist_to_dir_result, set_blocked_menu_and_persist_to_dir,
-    write_start_fresh_and_persist_to_dir_result,
+    clear_blocked_menu_and_persist_to_dir, clear_user_input_transitions_and_persist_lazy_result,
+    clear_user_input_transitions_and_persist_to_dir_result, raise_hand_and_persist_to_dir_result,
+    set_blocked_menu_and_persist_to_dir, write_start_fresh_and_persist_to_dir_result,
 };
 #[cfg(test)]
 use orphan::{prepare_persist_snapshot, OrphanSweepCounts, ORPHAN_ARCHIVE_FILENAME};
@@ -126,7 +134,7 @@ use write::{
 #[cfg(test)]
 pub(crate) use retained_prompt::initialize_prompt_retention_in_dir;
 
-// ── Issue #206: working-state derivation from sessions.json ──────────
+// ── working-state derivation from sessions.json ──────────
 
 pub(crate) struct CandidateSession {
     pub(crate) id: String,
@@ -136,44 +144,24 @@ pub(crate) struct CandidateSession {
     pub(crate) context_percent: Option<u8>,
     pub(crate) agent_id: Option<String>,
     pub(crate) effective_profile: Option<String>,
-    /// #1669 - the row is parked on a blocking terminal menu
+    /// The row is parked on a blocking terminal menu
     /// (`communication.kind == BlockedMenu && visible`).
     pub(crate) blocked_menu: bool,
-    /// #1669 - the agent-specific notice for that menu, when the row carries one.
+    /// The agent-specific notice for that menu, when the row carries one.
     pub(crate) blocked_menu_message: Option<String>,
 }
 
-pub(crate) struct PeerStatus {
-    pub(crate) working: bool,
-    pub(crate) session_status: &'static str,
-    pub(crate) status_legacy: &'static str,
-    pub(crate) session_id: Option<String>,
-    pub(crate) waiting_for_input: bool,
-    pub(crate) exit_code: Option<i32>,
-    pub(crate) context_percent: Option<u8>,
-    pub(crate) agent_id: Option<String>,
-    pub(crate) effective_profile: Option<String>,
-    /// #1669 - the chosen session is parked on a blocking terminal menu.
-    pub(crate) blocked_menu: bool,
-    /// #1669 - the agent-specific notice for that menu, when there is one.
-    pub(crate) blocked_menu_message: Option<String>,
-}
+use crate::config::peer_status::{PeerSessionIndex, PeerStatus};
 
-impl PeerStatus {
-    fn none() -> Self {
-        PeerStatus {
-            working: false,
-            session_status: "none",
-            status_legacy: "unknown",
-            session_id: None,
-            waiting_for_input: false,
-            exit_code: None,
-            context_percent: None,
-            agent_id: None,
-            effective_profile: None,
-            blocked_menu: false,
-            blocked_menu_message: None,
-        }
+pub(crate) type PersistedPeerIndex = HashMap<String, Vec<CandidateSession>>;
+
+impl PeerSessionIndex for PersistedPeerIndex {
+    fn load() -> Self {
+        build_session_index()
+    }
+
+    fn status(&self, peer_path: &str, expected_name: Option<&str>) -> PeerStatus {
+        compute_peer_status(peer_path, expected_name, self)
     }
 }
 
@@ -207,7 +195,7 @@ pub(crate) fn build_session_index_from(
             continue;
         };
         let key = canon_or_norm(&ps.working_directory);
-        // #1669: a blocked terminal is a visible BlockedMenu communication. RaiseHand
+        // A blocked terminal is a visible BlockedMenu communication. RaiseHand
         // and cleared/invisible communications are not blocked terminals.
         let blocked_menu = ps
             .communication
@@ -291,8 +279,8 @@ pub(crate) fn compute_peer_status(
             }
         };
 
-    // #1669: `snapshot_sessions` deliberately preserves `communication` for exited
-    // rows (#747), so a crash between the block and the exit can leave a stale
+    // `snapshot_sessions` deliberately preserves `communication` for exited
+    // rows, so a crash between the block and the exit can leave a stale
     // BlockedMenu on a session whose terminal is gone. A terminal that exited is
     // not waiting on a menu, so suppress the pair rather than report a false
     // positive alongside sessionStatus == "exited".

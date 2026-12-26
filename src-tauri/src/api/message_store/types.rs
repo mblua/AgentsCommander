@@ -1,3 +1,38 @@
+//! Requests, results and errors for `MessageStore`: `EnqueueRequest`, `EnqueueResult`,
+//! `LeasedMessage`, `PtyInputEnqueueRequest`, `HostPtyInputRejectionRequest`,
+//! `PtyInputEnqueueResult`, `ClaimedPtyInputOperation` and `DuePtyInputCandidate`.
+//! Data only; the store logic lives in the sibling modules.
+
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum MessageStoreError {
+    #[error("config_dir is unavailable")]
+    MissingConfigDir,
+    #[error("message body exceeds 256 KiB")]
+    BodyTooLarge,
+    #[error("sqlite: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("io: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("blocking task failed: {0}")]
+    BlockingTask(String),
+    #[error("idempotency_conflict")]
+    IdempotencyConflict,
+    #[error("capacity_exceeded")]
+    CapacityExceeded,
+    #[error("operation_not_found")]
+    OperationNotFound,
+    #[error("invalid_state_transition")]
+    InvalidTransition,
+    #[error("actuation_commit_ambiguous")]
+    ActuationCommitAmbiguous,
+    #[error("store_corrupt")]
+    StoreCorrupt,
+    #[error("unsafe_store_path")]
+    UnsafePath,
+}
+
 #[derive(Debug, Clone)]
 pub struct EnqueueRequest {
     pub sender_fqn: String,

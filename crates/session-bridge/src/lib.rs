@@ -1,3 +1,9 @@
+//! Session bridge inside a container: runs the agent PTY and relays its I/O to
+//! the host over a WebSocket, using the bridge transport frames defined here.
+//! It owns only the live PTY and socket; it does not persist sessions or settings.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::env;
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
@@ -187,7 +193,9 @@ pub async fn run_bridge(config: BridgeConfig) -> BridgeResult<()> {
         let child = Arc::clone(&child);
         std::thread::spawn(move || loop {
             let status = {
-                let mut child = child.lock().unwrap();
+                let mut child = child
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 child.try_wait()
             };
             match status {
@@ -303,7 +311,10 @@ async fn handle_host_message(
 ) -> BridgeResult<bool> {
     match message {
         Message::Binary(data) => {
-            writer.lock().unwrap().write_all(&data)?;
+            writer
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .write_all(&data)?;
             Ok(true)
         }
         Message::Text(text) => {

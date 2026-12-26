@@ -1,3 +1,13 @@
+//! The selection coordinator worker loop over `SelectionTransaction`.
+//!
+//! Receives `CoordinatorEnvelope`s, dispatches each `CoordinatorJob` to its handler and
+//! checks every arm released its admission hold. After shutdown it drains the queue:
+//! callers get `Unavailable`, queued rollbacks still run, plain finalizers roll back and
+//! owned finalizers are left retained. Job bodies live in `execute`, the lifecycle
+//! executor and the host; post-join cleanup lives in `shutdown_cleanup`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::sync::Arc;
 
 use tokio::sync::mpsc;
@@ -19,6 +29,11 @@ use super::replacement_fixture::{
     ReplacementFixtureControl, ReplacementFixtureCut, ReplacementFixtureEnvelopeTrace,
 };
 
+#[allow(
+    clippy::expect_used,
+    reason = "selection start contract binds the lifecycle executor \
+              before any job runs"
+)]
 impl<C: SelectionContext> SelectionTransaction<C> {
     pub(super) async fn worker_loop(
         host: C::Host,
@@ -491,9 +506,7 @@ impl<C: SelectionContext> SelectionTransaction<C> {
             Some(result) => {
                 let observed = result.clone();
                 hold.release();
-                if owned.is_some() {
-                    drop(hold._create_ticket.take());
-                }
+                drop(hold._create_ticket.take());
                 if let Some(owned) = owned {
                     if let Ok(mut state) = owned.owner.state.lock() {
                         state.completion = Some(observed);

@@ -1,7 +1,9 @@
 import { Component, createSignal, Show, For, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import type { Session, TelegramBotConfig, RepoMatch } from "../../shared/types";
-import { SessionAPI, TelegramAPI, SettingsAPI, WindowAPI, emitOpenSettings } from "../../shared/ipc";
+import {
+  SessionAPI, TelegramAPI, SettingsAPI, WindowAPI, emitOpenSettings
+} from "../../shared/ipc";
 import { extractProjectName, trimTrailingSlashes } from "../../shared/path-extractors";
 import { isTauri } from "../../shared/platform";
 import { bridgesStore } from "../stores/bridges";
@@ -21,7 +23,9 @@ import { quotaChipAttrs } from "./agent-quota";
 import { TelegramIcon } from "./TelegramIcon";
 import DetachIcon from "./DetachIcon";
 import ReattachIcon from "./ReattachIcon";
-import { orphanNoticeKey, profileDisplayLabel, sessionOrphanNotice, sessionProfileBadge, sessionTierBadge } from "../../shared/profile-utils";
+import {
+  orphanNoticeKey, profileDisplayLabel, sessionOrphanNotice, sessionProfileBadge, sessionTierBadge
+} from "../../shared/profile-utils";
 import { sessionDotClass } from "./session-status";
 import { RowKeyProxy, onRowKey } from "./RowKeyProxy";
 
@@ -46,7 +50,9 @@ export function micButtonClass(
   micError: string | null,
   voiceEnabled: boolean,
 ): string {
-  return `session-item-mic ${recording ? "recording" : ""} ${processing ? "processing" : ""} ${micError ? "error" : ""} ${!voiceEnabled ? "disabled" : ""}`;
+  return `session-item-mic ${recording ? "recording" : ""} ${
+    processing ? "processing" : ""
+  } ${micError ? "error" : ""} ${!voiceEnabled ? "disabled" : ""}`;
 }
 
 /** Thunks keep the old ternary chain's lazy reads (and tracked deps). */
@@ -56,7 +62,8 @@ export function micButtonTitle(
   processing: () => boolean,
   micError: () => string | null,
 ): string {
-  if (!voiceEnabled) return "Enable voice-to-text in Settings and set a Gemini API key to use this.";
+  if (!voiceEnabled)
+    return "Enable voice-to-text in Settings and set a Gemini API key to use this.";
   if (recording()) return "Stop recording";
   if (processing()) return "Transcribing...";
   return micError() || "Voice to text";
@@ -93,7 +100,7 @@ export function sessionDisplayName(
       const projectFolder = originProject() || pathProject;
       const normalized = trimTrailingSlashes(wd.replaceAll("\\", "/"));
       const parts = normalized.split("/");
-      const agentDir = parts[parts.length - 1].replace(/^__?agent_/, "");
+      const agentDir = (parts.at(-1) ?? "").replace(/^__?agent_/, "");
       return `${agentDir}@${projectFolder}`;
     }
     const normalized = trimTrailingSlashes(wd.replaceAll("\\", "/"));
@@ -101,12 +108,12 @@ export function sessionDisplayName(
     if (parts.length >= 2) {
       return parts.slice(-2).join("/");
     }
-    return parts[parts.length - 1] || session.name;
+    return parts.at(-1) || session.name;
   }
   return session.name;
 }
 
-// #1730 - the bare identity for agent-name-chip: exactly the non-dim text the
+// The bare identity for agent-name-chip: exactly the non-dim text the
 // deleted .session-item-name div rendered, minus the "@project" suffix that
 // sessionDisplayName() appends in its extractProjectName branch (the only branch
 // that appends one). Split on "/" first: the fallback branch returns
@@ -135,7 +142,7 @@ const SessionItem: Component<{
   isActive: boolean;
   originProject?: string;
   extraContextAction?: SessionContextExtraAction;
-  /** #3532 P11 - project whose context history colors the CTX badge. */
+  /** Project whose context history colors the CTX badge. */
   historyProjectPath?: string;
 }> = (props) => {
   const [showBotMenu, setShowBotMenu] = createSignal(false);
@@ -150,7 +157,9 @@ const SessionItem: Component<{
   const sessionAgentLabel = () => {
     if (props.session.agentLabel) return props.session.agentLabel;
     if (!props.session.agentId) return null;
-    return settingsStore.current?.agents?.find((a) => a.id === props.session.agentId)?.label ?? null;
+    return settingsStore.current?.agents
+      ?.find((a) => a.id === props.session.agentId)
+      ?.label ?? null;
   };
   const profileBadge = () => sessionProfileBadge(props.session);
   const ctxVisible = () =>
@@ -170,14 +179,16 @@ const SessionItem: Component<{
     const cfg = settingsStore.current?.codingAgentProfiles;
     const letter = props.session.effectiveProfile || props.session.requestedProfile;
     if (!cfg || !letter) return `Profile ${badge}`;
-    return profileDisplayLabel(cfg, settingsStore.current?.agents ?? [], props.session.agentId, letter);
+    return profileDisplayLabel(
+      cfg, settingsStore.current?.agents ?? [], props.session.agentId, letter
+    );
   };
   const sessionHasLivePty = () => !isInactive() && typeof props.session.status === "string";
   const isRecording = () => voiceRecorder.recordingSessionId() === props.session.id;
   const isProcessing = () => voiceRecorder.processingSessionId() === props.session.id;
   const isAutoExecuting = () => voiceRecorder.autoExecuteSessionId() === props.session.id;
   const isTypingWarning = () => voiceRecorder.typingWarnSessionId() === props.session.id;
-  // #1730 - the voice indicators replace the status chips, but never the identity.
+  // The voice indicators replace the status chips, but never the identity.
   const voiceQuiet = () =>
     !isRecording() && !isProcessing() && !isAutoExecuting() && !isTypingWarning() &&
     !voiceRecorder.micError();
@@ -216,8 +227,9 @@ const SessionItem: Component<{
   const openBotChooser = async () => {
     const settings = await SettingsAPI.get();
     const bots = settings.telegramBots || [];
-    if (bots.length === 1) {
-      await TelegramAPI.attach(props.session.id, bots[0].id);
+    const onlyBot = bots[0];
+    if (bots.length === 1 && onlyBot) {
+      await TelegramAPI.attach(props.session.id, onlyBot.id);
     } else if (bots.length > 1) {
       setAvailableBots(bots);
       setShowBotMenu(true);
@@ -308,7 +320,7 @@ const SessionItem: Component<{
     await toggleDetach("context detach/attach toggle failed:");
   };
 
-  // #2568 - keyed by agent, so a dismissal outlives a relaunch of the agent.
+  // Keyed by agent, so a dismissal outlives a relaunch of the agent.
   const orphanNotice = () => {
     const key = orphanNoticeKey(props.session);
     if (!key || sessionsStore.orphanNoticeDismissedByAgentKey[key]) return null;
@@ -399,20 +411,23 @@ const SessionItem: Component<{
 
   const isInactive = () => props.session.id.startsWith("inactive-");
 
-  // #2271 - the Co-managed sidecar is keyed by session id and deliberately
+  // The Co-managed sidecar is keyed by session id and deliberately
   // outside Session, so a list refresh cannot wipe it.
   const isComanaged = () =>
     sessionsStore.comanagedBySessionId[props.session.id] ?? false;
 
   const displayName = () => sessionDisplayName(props.session, () => props.originProject);
-  // #1730 - sessionChipName mirrors sessionDisplayName; keep the pair together.
+  // sessionChipName mirrors sessionDisplayName; keep the pair together.
   const chipName = () =>
     sessionChipName(displayName(), props.session.workingDirectory, () => props.originProject);
   const chipTitle = () => `${displayName()}\n${props.session.workingDirectory}`;
 
   return (
     <div
-      class={`session-item session-item-enter ${props.isActive ? "active" : ""} ${isInactive() ? "inactive-member" : ""}`}
+      class={`session-item session-item-enter ${props.isActive ? "active" : ""} ${
+        isInactive() ? "inactive-member" : ""
+      }`}
+      role="none"
       onClick={isInactive() ? undefined : handleClick}
       onKeyDown={onRowKey(() => { if (!isInactive()) void handleClick(); })}
       onContextMenu={isInactive() ? undefined : handleContextMenu}
@@ -424,7 +439,9 @@ const SessionItem: Component<{
         <RowKeyProxy label={displayName()} />
       </Show>
       <div
-        class={`session-item-status ${sessionDotClass(props.session, { inactive: isInactive() })}${isComanaged() ? " comanaged" : ""}`}
+        class={`session-item-status ${sessionDotClass(
+          props.session, { inactive: isInactive() }
+        )}${isComanaged() ? " comanaged" : ""}`}
         data-ac-comanaged={isComanaged() ? "true" : "false"}
         title={isComanaged() ? "Co-managed" : undefined}
       />
@@ -478,7 +495,7 @@ const SessionItem: Component<{
             {chipName()}
           </span>
           <Show when={voiceQuiet()}>
-            {/* #1167 - one constant coding-agent style for every sidebar row.
+            {/* One constant coding-agent style for every sidebar row.
                 This emits the same class pair the workgroup/Coordinator rows
                 emit (ProjectPanel.tsx:2271), so the two cannot drift apart
                 again. No data-agent and no `running`: the badge must not vary
@@ -505,7 +522,11 @@ const SessionItem: Component<{
                 colorSessions={settingsStore.current?.contextHistoryColorSessions}
               />
             </Show>
-            <Show when={props.session.isCoordinator && !isInactive() && props.session.gitRepos.length > 0}>
+            <Show
+              when={
+                props.session.isCoordinator && !isInactive() && props.session.gitRepos.length > 0
+              }
+            >
               <div class="session-item-branches">
                 <For each={props.session.gitRepos}>{(repo) => (
                   <div class="session-item-branch" title={repoBranchLabel(repo)}>
@@ -578,7 +599,7 @@ const SessionItem: Component<{
             style={telegramUi(bridge()).style}
           ><TelegramIcon /></button>
           <Show when={showBotMenu()}>
-            <div class="session-item-bot-menu" onClick={(e) => e.stopPropagation()}>
+            <div class="session-item-bot-menu" role="none" onClick={(e) => e.stopPropagation()}>
               <For each={availableBots()}>
                 {(bot) => (
                   <button
@@ -632,6 +653,7 @@ const SessionItem: Component<{
             class="session-context-menu"
             ref={contextMenuEl}
             style={{ left: `${contextMenuPos().x}px`, top: `${contextMenuPos().y}px` }}
+            role="none"
             onClick={(e) => e.stopPropagation()}
             data-ac-testid={`session.${props.session.id}.menu`}
             data-ac-role="menu"
@@ -652,7 +674,9 @@ const SessionItem: Component<{
             >
               Coding Agent
             </button>
-            <Show when={props.session.isCoordinator && !isInactive() && repoMenuEntries().length > 0}>
+            <Show
+              when={props.session.isCoordinator && !isInactive() && repoMenuEntries().length > 0}
+            >
               <div class="context-separator" />
               <For each={repoMenuEntries()}>
                 {(repo, index) => (

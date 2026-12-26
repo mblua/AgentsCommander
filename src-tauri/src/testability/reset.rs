@@ -1,6 +1,11 @@
+//! Testable build reset: `TestResetArgs` and `execute` remove the testable config and
+//! project dirs next to the executable after validating each candidate path (including
+//! Windows reparse point checks), printing a JSON result.
+
 use crate::filesystem::directories;
 use clap::Args;
 use serde::Serialize;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::window_placement::TESTABLE_EXE_NAME;
@@ -59,7 +64,7 @@ fn execute_inner(args: TestResetArgs) -> Result<TestResetOutput, String> {
             serde_json::json!({"message": e.to_string()}),
         )
     })?;
-    let exe_name = exe_path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let exe_name = exe_path.file_name().and_then(OsStr::to_str).unwrap_or("");
     if exe_name != TESTABLE_EXE_NAME {
         return Err(error_json(
             "refusing_non_testeable_binary",
@@ -95,7 +100,7 @@ fn execute_inner(args: TestResetArgs) -> Result<TestResetOutput, String> {
         )
     })?;
     if active {
-        // #1773: name the holder so a red test points at its cause. Diagnostic
+        // Name the holder so a red test points at its cause. Diagnostic
         // only: the refusal below does not depend on the lookup's outcome.
         let lookup = crate::testability::mutex_holders::find_holders(&mutex_guard);
         return Err(error_json(

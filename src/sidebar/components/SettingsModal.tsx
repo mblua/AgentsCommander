@@ -3,35 +3,14 @@ import { createStore, produce } from "solid-js/store";
 import { isTauri, isWindows } from "../../shared/platform";
 import { trimTrailingSlashes } from "../../shared/path-extractors";
 import type {
-  AppSettings,
-  AgentConfig,
-  CodingAgentEnv,
-  CodingAgentDefinition,
-  LogLevel,
-  TelegramBotConfig,
-  ProfileCellConfig,
-  ApiClientMintResponse,
-  ApiClientMintScope,
-  SessionBackendKind,
-  Session,
-  SettingsSnapshot,
-  WatcherConfig,
-  WatcherEntry,
-  WatcherPatternPreview,
-  WatcherReachEntry,
-  WatcherReachRow,
-  QuotaSourceConfig,
+  AppSettings, AgentConfig, CodingAgentEnv, CodingAgentDefinition, LogLevel,
+  TelegramBotConfig, ProfileCellConfig, ApiClientMintResponse, ApiClientMintScope,
+  SessionBackendKind, Session, SettingsSnapshot, WatcherConfig, WatcherEntry,
+  WatcherReachEntry, WatcherReachRow, QuotaSourceConfig,
 } from "../../shared/types";
 import { agentsUnreadableNotice } from "../../shared/types";
-import {
-  SettingsAPI,
-  TelegramAPI,
-  ReposAPI,
-  CodingAgentsAPI,
-  PtyAPI,
-  assertCodingAgentMoveOrder,
-  onCodingAgentSettingsUpdated,
-} from "../../shared/ipc";
+import { SettingsAPI, TelegramAPI, ReposAPI, CodingAgentsAPI, PtyAPI, assertCodingAgentMoveOrder,
+  onCodingAgentSettingsUpdated } from "../../shared/ipc";
 import { toastStore } from "../../shared/stores/toasts";
 import { validateScreenshotHotkeySyntax } from "../../shared/screenshot-hotkey";
 import { letterFromCaptureEvent, parseAppHotkey } from "../../shared/app-hotkey";
@@ -48,7 +27,14 @@ import { createAgentDragReorder } from "./settings/agentDragReorder";
 import { GripIcon } from "./settings/GripIcon";
 import { PreflightFields } from "./settings/PreflightFields";
 import { PreflightTestPanel } from "./settings/PreflightTestPanel";
+import { CodingAgentsTransfer, type TransferImportHandler } from "./settings/CodingAgentsTransfer";
+import WatchersSettings, { WATCHER_PREVIEW_DEBOUNCE_MS } from "./settings/WatchersSettings";
 import ContextHistorySettings, * as ctxHistory from "./settings/ContextHistorySettings";
+import ScreenshotSettings from "./settings/ScreenshotSettings";
+import FeatureFlagsSection from "./settings/FeatureFlagsSection";
+import IpcBlackBoxSetting from "./settings/IpcBlackBoxSetting";
+import Skills from "./settings/ProjectSkillSeedingSettings";
+import LanguageSetting from "./settings/LanguageSetting";
 import { selectSessionWindow } from "../../shared/context-history";
 import {
   TIMEOUT_SAVE_ERROR, isTimeoutKeyOfAgent, parseTimeoutInput, timeoutKey,
@@ -57,62 +43,38 @@ import AgentAutoUpdateStatusList from "./AgentAutoUpdateStatusList";
 import XMarkIcon from "./XMarkIcon";
 import AgentHelpTipsModal from "./AgentHelpTipsModal";
 import {
-  EMPTY_AGENT_HELP_OVERLAY,
-  docsUrlFor,
-  loadAgentHelpOverlay,
-  paramsExampleFor,
-  resolveAgentHelpEntry,
-  resolveAgentHelpGeneral,
-  type AgentHelpOverlay,
+  EMPTY_AGENT_HELP_OVERLAY, docsUrlFor, loadAgentHelpOverlay, paramsExampleFor,
+  resolveAgentHelpEntry, resolveAgentHelpGeneral, type AgentHelpOverlay,
 } from "../../shared/agent-help";
-import { mergeSettingsForSavePreservingProjects } from "./settings-save";
+import { SharedIdentityWarning } from "./settings/SharedIdentityWarning";
+import { mergeSettingsForSavePreservingProjects, saveSkillAwareDraft } from "./settings-save";
 import {
-  GENERAL_CATEGORIES,
-  countByCategory,
-  generalCategoryLabel,
-  searchGeneralSettings,
-  type GeneralCategoryId,
-  type GeneralSettingEntry,
+  GENERAL_CATEGORIES, countByCategory, generalCategoryLabel, searchGeneralSettings,
+  type GeneralCategoryId, type GeneralSettingEntry,
 } from "./settings/generalSettingsIndex";
 import { applySelectedRowRail, isValidRailColor, isValidRailWidth } from "../selected-row-rail";
 import { QuotaRemaining } from "./AgentQuotaRemaining";
 import {
-  canEnableWatcher,
   distinctCommandStems,
   isWatcherConfig,
   newWatcherConfig,
   nextWatcherId,
   reachRequestFingerprint,
   renameWatcherEntry,
-  selectorMode,
   sortedWatcherIds,
-  toggleCommandStem,
-  validateWatcherId,
-  watcherBudgetNotice,
   watcherReachRequest,
-  watcherReachSummary,
-  withSelectorMode,
   withWatcherInvariant,
 } from "./settings-watchers";
 import {
-  AC_MATRIX_ROOT_PLACEHOLDER,
-  AC_REPLICA_ROOT_PLACEHOLDER,
-  AC_WORKSPACE_ROOT_PLACEHOLDER,
-  commandExecutableBasename,
-  defaultInstructionsFilename,
-  defaultQuotaSourceForNewAgent,
-  executableTokenBasename,
-  hasAcPlaceholder,
-  hasEnabledEnvKey,
-  isCodexAgent,
-  nextAvailableProfileLetter,
-  parseArgvText,
-  profileBadgeKind,
-  profileCellHoldsData,
-  profileEnvOrigin,
-  profileSlotHolders,
-  resolveProfileLabel,
-  resolveProfilePreview,
+  AC_MATRIX_ROOT_PLACEHOLDER, AC_REPLICA_ROOT_PLACEHOLDER,
+  AC_WORKSPACE_ROOT_PLACEHOLDER, commandExecutableBasename,
+  defaultInstructionsFilename, defaultQuotaSourceForNewAgent,
+  executableTokenBasename, hasAcPlaceholder,
+  hasEnabledEnvKey, isCodexAgent,
+  nextAvailableProfileLetter, parseArgvText,
+  profileBadgeKind, profileCellHoldsData,
+  profileEnvOrigin, profileSlotHolders,
+  resolveProfileLabel, resolveProfilePreview,
   shouldMaskEnvValue,
   sortedProfileLetters,
   suggestedContextRegex,
@@ -123,7 +85,7 @@ import {
 
 type ProfileCellEnvRow = { key: string; value: string };
 
-const DEFAULT_ROOM_NUMBER_MASK = "#";
+const DEFAULT_ROOM_NUMBER_MASK = "##";
 const ROOM_NUMBER_MASK_MAX_WIDTH = 9;
 
 const AC_PLACEHOLDER_HELP = [
@@ -327,8 +289,8 @@ const appSettingsOnly = (snapshot: AppSettings | null): AppSettings | null => {
 const ROOM_IDLE_CONFIRMATION_SECONDS_DEFAULT = 15;
 const ROOM_IDLE_CONFIRMATION_SECONDS_MIN = 1;
 const ROOM_IDLE_CONFIRMATION_SECONDS_MAX = 3600;
-const RESPONSE_CLOSE_IDLE_SECONDS_DEFAULT = 30;
-const RESPONSE_CLOSE_IDLE_SECONDS_MIN = 1;
+const RESPONSE_CLOSE_IDLE_SECONDS_DEFAULT = 60;
+const RESPONSE_CLOSE_IDLE_SECONDS_MIN = 60;
 const RESPONSE_CLOSE_IDLE_SECONDS_MAX = 3600;
 const TYPING_HOLD_SECONDS_DEFAULT = 30;
 const TYPING_HOLD_SECONDS_MIN = 1;
@@ -401,444 +363,6 @@ const PlaintextSecretHint: Component<{ path: string | null; testId: string }> = 
     Anyone who can read that file can read this value.
   </div>
 );
-
-/** #1171 - how long the pattern and reach previews wait before asking the backend. */
-const WATCHER_PREVIEW_DEBOUNCE_MS = 300;
-
-/** #1171 - the sentinel of the "no session" option, which exercises the compile-only path. */
-const WATCHER_NO_SESSION = "";
-
-/**
- * #1171 - one row of the Watchers tab.
- *
- * A component rather than a `render*` helper because each row owns a debounced pattern
- * preview and its timer; inside `<For>` every row gets its own reactive scope, so the cleanup
- * is the framework's job instead of a bookkeeping map keyed by watcher id.
- *
- * Reach is NOT owned here. Whether a row holds one of an agent's 8 slots depends on every
- * other row of the draft and on the draft's agents, so one call for the whole section answers
- * every row at once and each row renders the `entries` its `id` indexes.
- */
-const WatcherRow: Component<{
-  id: string;
-  config: WatcherConfig;
-  otherIds: string[];
-  stems: string[];
-  sessions: Session[];
-  /** This row's half of the section's answer; `null` while none is displayed. */
-  reach: WatcherReachEntry[] | null;
-  reachError: string;
-  onChange: (next: WatcherConfig) => void;
-  onRename: (nextId: string) => void;
-  onRemove: () => void;
-}> = (props) => {
-  const [renameDraft, setRenameDraft] = createSignal(props.id);
-  const [renaming, setRenaming] = createSignal(false);
-  const [preview, setPreview] = createSignal<WatcherPatternPreview | null>(null);
-  const [previewError, setPreviewError] = createSignal("");
-  const [testSessionId, setTestSessionId] = createSignal(WATCHER_NO_SESSION);
-
-  // Preselect the active session when it qualifies, i.e. when it is an agent session. A
-  // plain shell has a screen but nothing a watcher would ever be configured against.
-  //
-  // Reactive rather than read once on mount: the modal is opened by `emitOpenSettings` and by
-  // tests before the session store has hydrated, and a one-shot read would then preselect
-  // nothing for the rest of the modal's life. It stops the moment the user picks, so a later
-  // hydration never overrides a deliberate choice.
-  let sessionPickedByUser = false;
-  createEffect(() => {
-    if (sessionPickedByUser) return;
-    const active = props.sessions.find((s) => s.id === sessionsStore.activeId);
-    if (active) setTestSessionId(active.id);
-  });
-
-  /** An empty pattern is a valid regex that matches every row, so enabling is gated on one. */
-  const enableBlocked = () => !props.config.enabled && !canEnableWatcher(props.config);
-
-  const renameError = () =>
-    renameDraft() === props.id ? null : validateWatcherId(renameDraft(), props.otherIds);
-
-  const applyRename = () => {
-    if (renameError() || renameDraft() === props.id) return;
-    props.onRename(renameDraft());
-    setRenaming(false);
-  };
-
-  // Debounced and generation-guarded: the user types, and a slow answer for an older pattern
-  // must never overwrite the answer for the current one.
-  let previewGeneration = 0;
-  createEffect(() => {
-    const pattern = props.config.pattern;
-    const sessionId = testSessionId();
-    // Taken BEFORE the empty-pattern branch. Clearing the preview without advancing the
-    // generation leaves an answer for the previous pattern still entitled to paint, so a
-    // slow "Compiles. Matches 30 of 30 rows." lands on a row that no longer has a pattern.
-    const generation = (previewGeneration += 1);
-    if (!pattern) {
-      setPreview(null);
-      setPreviewError("");
-      return;
-    }
-    const timer = setTimeout(() => {
-      PtyAPI.previewWatcherPattern(pattern, sessionId || undefined)
-        .then((result) => {
-          if (generation !== previewGeneration) return;
-          setPreview(result);
-          setPreviewError("");
-        })
-        .catch((err: unknown) => {
-          if (generation !== previewGeneration) return;
-          setPreview(null);
-          setPreviewError(errorMessage(err));
-        });
-    }, WATCHER_PREVIEW_DEBOUNCE_MS);
-    onCleanup(() => clearTimeout(timer));
-  });
-
-  const update = <K extends keyof WatcherConfig>(key: K, value: WatcherConfig[K]) =>
-    props.onChange({ ...props.config, [key]: value });
-
-  return (
-    <div
-      class="settings-section"
-      data-ac-testid={`settings.watchers.row.${props.id}`}
-      data-ac-role="group"
-      data-ac-state={props.config.enabled ? "enabled" : "disabled"}
-    >
-      <div class="settings-color-row">
-        <span class="settings-section-title">{props.id}</span>
-        <button
-          class="settings-agent-remove"
-          onClick={props.onRemove}
-          title={`Delete "${props.id}"`}
-          aria-label={`Delete watcher ${props.id}`}
-          data-ac-testid={`settings.watchers.remove.${props.id}`}
-          data-ac-role="button"
-        >
-          <TrashIcon />
-        </button>
-      </div>
-
-      {/* Refused rather than merely discouraged: an empty pattern matches every row, so
-          enabling one would fill the per-tick caps, turn the ring over, go degraded and
-          displace a useful watcher out of an agent's budget. Disabling stays available even
-          when the pattern is empty, which is the state a hand-written file can arrive in. */}
-      <label class="settings-checkbox-field">
-        <input
-          type="checkbox"
-          class="settings-checkbox"
-          checked={props.config.enabled}
-          disabled={enableBlocked()}
-          onChange={(e) => {
-            if (e.currentTarget.checked && !canEnableWatcher(props.config)) {
-              e.currentTarget.checked = false;
-              return;
-            }
-            update("enabled", e.currentTarget.checked);
-          }}
-          data-ac-testid={`settings.watchers.enabled.${props.id}`}
-          data-ac-role="checkbox"
-          data-ac-state={enableBlocked() ? "blocked" : "available"}
-        />
-        <span>Enabled</span>
-      </label>
-
-      <label class="settings-field">
-        <span class="settings-label">Mode</span>
-        <select
-          class="settings-input"
-          value={props.config.mode}
-          onChange={(e) =>
-            update("mode", e.currentTarget.value as WatcherConfig["mode"])
-          }
-          data-ac-testid={`settings.watchers.mode.${props.id}`}
-          data-ac-role="combobox"
-        >
-          <option value="occurrence">Occurrence — every match is an event</option>
-          <option value="state">State — a reading, re-reported only when it changes</option>
-        </select>
-      </label>
-
-      <label class="settings-field">
-        <span class="settings-label">Pattern</span>
-        <input
-          class="settings-input"
-          type="text"
-          value={props.config.pattern}
-          onInput={(e) => update("pattern", e.currentTarget.value)}
-          placeholder="Read \((.+)\)"
-          spellcheck={false}
-          data-ac-testid={`settings.watchers.pattern.${props.id}`}
-          data-ac-role="textbox"
-        />
-      </label>
-      {/* The pattern is handed to the engine verbatim, never trimmed: a leading space is an
-          anchor, and the pattern is the only thing keeping a watcher narrow. */}
-      <div class="settings-label-hint">
-        Taken exactly as written, including leading and trailing spaces.
-      </div>
-
-      <div class="settings-field">
-        <span class="settings-label">Applies to</span>
-        <select
-          class="settings-input"
-          value={selectorMode(props.config)}
-          onChange={(e) =>
-            props.onChange(
-              withSelectorMode(
-                props.config,
-                e.currentTarget.value === "all" ? "all" : "selected"
-              )
-            )
-          }
-          data-ac-testid={`settings.watchers.selectorMode.${props.id}`}
-          data-ac-role="combobox"
-        >
-          <option value="all">All agents</option>
-          <option value="selected">Selected commands</option>
-        </select>
-      </div>
-
-      <Show when={selectorMode(props.config) === "selected"}>
-        <div
-          class="settings-api-client-scopes"
-          data-ac-testid={`settings.watchers.stems.${props.id}`}
-          data-ac-role="group"
-        >
-          <For each={props.stems}>
-            {(stem) => (
-              <label class="settings-api-client-scope">
-                <input
-                  type="checkbox"
-                  class="settings-checkbox"
-                  checked={(props.config.commands ?? []).includes(stem)}
-                  onChange={() => props.onChange(toggleCommandStem(props.config, stem))}
-                  data-ac-testid={`settings.watchers.stem.${props.id}.${stem}`}
-                  data-ac-role="checkbox"
-                />
-                <span>{stem}</span>
-              </label>
-            )}
-          </For>
-        </div>
-        {/* A stem no agent currently has is not an error: it simply reaches nobody until
-            such an agent exists. Free text is how that case is expressible at all. */}
-        <label class="settings-field">
-          <span class="settings-label">Commands</span>
-          <input
-            class="settings-input"
-            type="text"
-            value={(props.config.commands ?? []).join(", ")}
-            onInput={(e) =>
-              update(
-                "commands",
-                e.currentTarget.value
-                  .split(",")
-                  .map((entry) => entry.trim())
-                  .filter(Boolean)
-              )
-            }
-            placeholder="claude, codex"
-            spellcheck={false}
-            data-ac-testid={`settings.watchers.commands.${props.id}`}
-            data-ac-role="textbox"
-          />
-        </label>
-      </Show>
-
-      {/* Reach and allocation answer different questions, so they are worded differently:
-          `entries` is what this selector reaches, `allocated` is whether the row holds a slot
-          after Save. A rejected call renders the error rather than the previous answer, which
-          would belong to a draft that no longer exists. */}
-      <div
-        class="settings-label-hint"
-        data-ac-testid={`settings.watchers.reach.${props.id}`}
-        data-ac-role="status"
-      >
-        <Show
-          when={props.reachError}
-          fallback={
-            <Show when={props.reach} fallback="Resolving reach...">
-              {(entries) => (
-                <>
-                  {watcherReachSummary(props.config, entries())}
-                  {watcherBudgetNotice(props.config, entries())}
-                </>
-              )}
-            </Show>
-          }
-        >
-          {`Reach unknown: ${props.reachError}`}
-        </Show>
-      </div>
-
-      <Show when={props.config.mode === "occurrence"}>
-        <label class="settings-field">
-          <span class="settings-label">Deduplicate by</span>
-          <select
-            class="settings-input"
-            value={props.config.dedupe}
-            onChange={(e) =>
-              update("dedupe", e.currentTarget.value as WatcherConfig["dedupe"])
-            }
-            data-ac-testid={`settings.watchers.dedupe.${props.id}`}
-            data-ac-role="combobox"
-          >
-            <option value="row">Row text</option>
-            <option value="capture">Captured groups</option>
-            <option value="none">Nothing — count every match</option>
-          </select>
-        </label>
-        <label class="settings-field">
-          <span class="settings-label">Dedupe window (ms)</span>
-          <input
-            class="settings-input settings-input-sm"
-            type="number"
-            min="0"
-            step="100"
-            value={props.config.dedupeWindowMs}
-            onInput={(e) => {
-              const value = Number.parseInt(e.currentTarget.value, 10);
-              // The editor must not be able to write a value the Rust decoder would reject:
-              // a negative or unrepresentable one reclassifies this very row as unrecognised,
-              // which would take it out of the editor in the middle of being edited and leave
-              // the user with a warning naming an id they can no longer reach.
-              if (Number.isSafeInteger(value) && value >= 0) {
-                update("dedupeWindowMs", value);
-              }
-            }}
-            data-ac-testid={`settings.watchers.dedupeWindow.${props.id}`}
-            data-ac-role="spinbutton"
-          />
-        </label>
-      </Show>
-
-      <label class="settings-field">
-        <span class="settings-label">Captured against</span>
-        <input
-          class="settings-input"
-          type="text"
-          value={props.config.capturedAgainst ?? ""}
-          onInput={(e) => update("capturedAgainst", e.currentTarget.value || null)}
-          placeholder="claude 2.1.212"
-          data-ac-testid={`settings.watchers.capturedAgainst.${props.id}`}
-          data-ac-role="textbox"
-        />
-      </label>
-      <div class="settings-label-hint">
-        Free text. A TUI's layout changes between versions, and this is where the version
-        the pattern was written against is recorded.
-      </div>
-
-      <label class="settings-field">
-        <span class="settings-label">Test against</span>
-        <select
-          class="settings-input"
-          value={testSessionId()}
-          onChange={(e) => {
-            sessionPickedByUser = true;
-            setTestSessionId(e.currentTarget.value);
-          }}
-          data-ac-testid={`settings.watchers.testSession.${props.id}`}
-          data-ac-role="combobox"
-        >
-          <option value={WATCHER_NO_SESSION}>No session (check syntax only)</option>
-          <For each={props.sessions}>
-            {(session) => <option value={session.id}>{session.name}</option>}
-          </For>
-        </select>
-      </label>
-
-      <div
-        class="settings-label-hint"
-        data-ac-testid={`settings.watchers.preview.${props.id}`}
-        data-ac-role="status"
-      >
-        <Show when={previewError()}>{`Preview failed: ${previewError()}`}</Show>
-        <Show when={!previewError() && preview()}>
-          {(result) => (
-            <Show
-              when={result().compiles}
-              fallback={`Does not compile: ${result().error ?? "unknown error"}`}
-            >
-              <Show
-                when={result().sampled}
-                fallback="Compiles. No session read, so nothing was matched against."
-              >
-                {`Compiles. Matches ${result().matchedRows} of ${result().totalRows} rows.`}
-                <Show when={result().capturesVolatile}>
-                  {" The capture changes between samples: in state mode this fires constantly."}
-                </Show>
-                <For each={result().samples}>
-                  {(sample) => <div class="settings-hint">{sample}</div>}
-                </For>
-              </Show>
-            </Show>
-          )}
-        </Show>
-      </div>
-
-      <Show
-        when={renaming()}
-        fallback={
-          <button
-            class="settings-add-btn"
-            onClick={() => {
-              setRenameDraft(props.id);
-              setRenaming(true);
-            }}
-            data-ac-testid={`settings.watchers.renameStart.${props.id}`}
-            data-ac-role="button"
-          >
-            Rename
-          </button>
-        }
-      >
-        <label class="settings-field">
-          <span class="settings-label">New id</span>
-          <input
-            class="settings-input"
-            type="text"
-            value={renameDraft()}
-            onInput={(e) => setRenameDraft(e.currentTarget.value)}
-            spellcheck={false}
-            data-ac-testid={`settings.watchers.renameInput.${props.id}`}
-            data-ac-role="textbox"
-          />
-        </label>
-        {/* Stated rather than implied: the id is the map key AND the grouping key the
-            activity window and the history counters use, so this really is delete plus
-            create and already-recorded activations keep the old id. */}
-        <div class="settings-label-hint">
-          Renaming deletes this watcher and creates a new one. Activations already recorded
-          keep the old id.
-        </div>
-        <Show when={renameError()}>
-          <div class="settings-api-client-error">{renameError()}</div>
-        </Show>
-        <div class="settings-color-row">
-          <button
-            class="settings-add-btn"
-            onClick={applyRename}
-            disabled={!!renameError() || renameDraft() === props.id}
-            data-ac-testid={`settings.watchers.renameConfirm.${props.id}`}
-            data-ac-role="button"
-          >
-            Rename
-          </button>
-          <button
-            class="settings-add-btn"
-            onClick={() => setRenaming(false)}
-            data-ac-testid={`settings.watchers.renameCancel.${props.id}`}
-            data-ac-role="button"
-          >
-            Cancel
-          </button>
-        </div>
-      </Show>
-    </div>
-  );
-};
 
 const SettingsModal: Component<{ onClose: () => void; section?: string }> = (props) => {
   const seededSettings = cloneSettings(appSettingsOnly(settingsStore.current));
@@ -980,6 +504,17 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     return apiServerRunning() ? `Running on ${apiServerStatusAddress()}` : "Stopped";
   };
 
+  const autoUpdateEdits = new Map<string, number>();
+  let editRevision = 0;
+  const withPendingEdits = (saved: AppSettings) => {
+    const draft = cloneSettings(saved);
+    for (const command of autoUpdateEdits.keys()) {
+      const value = settings.data?.agentAutoUpdateByCommand[command];
+      if (draft && value !== undefined) draft.agentAutoUpdateByCommand[command] = value;
+    }
+    return draft;
+  };
+
   const saveCurrentSettingsDraft = async (): Promise<AppSettings> => {
     if (!settings.data) throw new Error("Settings are not loaded.");
     const terminalSnapshotsDraft = settings.data.terminalSnapshotsEnabled;
@@ -988,9 +523,15 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       await SettingsAPI.get(),
       modalSeed(),
     );
-    await SettingsAPI.saveDraft(nextSettings);
+    const captured = new Map(autoUpdateEdits);
+    await saveSkillAwareDraft(
+      nextSettings, settings.data, modalSeed(), SettingsAPI, [...captured.keys()],
+    );
+    for (const [command, revision] of captured) {
+      if (autoUpdateEdits.get(command) === revision) autoUpdateEdits.delete(command);
+    }
     const nextModalSeed = cloneSettings(nextSettings);
-    const nextDraft = cloneSettings({
+    const nextDraft = withPendingEdits({
       ...nextSettings,
       terminalSnapshotsEnabled: terminalSnapshotsDraft,
     });
@@ -1003,7 +544,9 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     );
     setModalSeed(nextModalSeed);
     adoptBackendAgentOrder(nextSettings.agents);
-    setDraftDirty(terminalSnapshotsDraft !== terminalSnapshotsOpeningValue());
+    setDraftDirty(
+      autoUpdateEdits.size > 0 || terminalSnapshotsDraft !== terminalSnapshotsOpeningValue(),
+    );
     return nextSettings;
   };
 
@@ -1124,8 +667,8 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       if (current !== "") setApiClientMintRoot("");
       return;
     }
-    if (!options.some((option) => option.path === current)) {
-      setApiClientMintRoot(options[0].path);
+    const firstOption = options[0]; if (firstOption && !options.some((o) => o.path === current)) {
+      setApiClientMintRoot(firstOption.path);
     }
   });
 
@@ -1363,6 +906,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       const nextSettings = cloneSettings(appSettingsOnly(loaded));
       if (nextSettings) {
         nextSettings.apiServerEnabled = apiServerRunning();
+        autoUpdateEdits.clear();
         setSettings("data", nextSettings);
         setModalSeed(cloneSettings(appSettingsOnly(loaded)));
       }
@@ -1636,6 +1180,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     if (!draftDirty()) {
       const nextSettings = cloneSettings(appSettingsOnly(loaded));
       if (nextSettings) nextSettings.apiServerEnabled = apiRunning;
+      autoUpdateEdits.clear();
       setSettings("data", nextSettings);
       dropPreflightTimeoutDrafts(() => true);
       const loadedSeed = cloneSettings(appSettingsOnly(loaded));
@@ -1665,7 +1210,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", key as any, value as any);
+    setSettings("data", key, value);
   };
 
   // #2236 D17: capture-phase document listener, so it runs before Solid's
@@ -1937,14 +1482,14 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     (opener?.isConnected ? opener : fallback)?.focus();
   };
 
-  const updateAgent = (
+  const updateAgent = <K extends keyof AgentConfig>(
     index: number,
-    field: keyof AgentConfig,
-    value: string | boolean | string[] | CodingAgentEnv[]
+    field: K,
+    value: AgentConfig[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "agents", index, field as any, value as any);
+    setSettings("data", "agents", index, field, value);
     if (field !== "command") return;
     const agentId = settings.data.agents[index]?.id;
     if (!agentId || !pendingQuotaSeed.has(agentId)) return;
@@ -2046,6 +1591,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     if (!settings.data) return;
     const command = settings.data.agents[index]?.command;
     if (!command) return; // never write an empty-string key
+    autoUpdateEdits.set(command, ++editRevision);
     setDraftDirty(true);
     setSettings("data", "agentAutoUpdateByCommand", (map) => ({
       ...map,
@@ -2053,15 +1599,15 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     }));
   };
 
-  const updateAgentEnv = (
+  const updateAgentEnv = <K extends keyof CodingAgentEnv>(
     agentIndex: number,
     rowIndex: number,
-    field: keyof CodingAgentEnv,
-    value: string | boolean
+    field: K,
+    value: CodingAgentEnv[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "agents", agentIndex, "envs", rowIndex, field as any, value as any);
+    setSettings("data", "agents", agentIndex, "envs", rowIndex, field, value);
   };
 
   const addAgentEnv = (agentIndex: number) => {
@@ -2245,7 +1791,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
 
   const displayedProfileCellCommand = (agentId: string, letter: string): string => {
     const key = profileCellKey(agentId, letter);
-    if (Object.prototype.hasOwnProperty.call(profileCellText, key)) {
+    if (Object.hasOwn(profileCellText, key)) {
       return profileCellText[key] ?? "";
     }
     return profileCell(agentId, letter)?.command ?? "";
@@ -2253,7 +1799,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
 
   const cellEnvRows = (agentId: string, letter: string): ProfileCellEnvRow[] => {
     const key = profileCellKey(agentId, letter);
-    if (Object.prototype.hasOwnProperty.call(profileCellEnvRows, key)) {
+    if (Object.hasOwn(profileCellEnvRows, key)) {
       return profileCellEnvRows[key] ?? [];
     }
     const env = profileCell(agentId, letter)?.env ?? {};
@@ -2306,7 +1852,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       })),
     );
 
-  const addAgent = (preset?: Omit<AgentConfig, "id">) => {
+  const addAgent = (preset?: Omit<AgentConfig, "id"> & { id?: string }) => {
     if (!settings.data) return;
     setDraftDirty(true);
     const agent: AgentConfig = preset
@@ -2325,6 +1871,11 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     if (seeded) setQuotaSource(agent.id, seeded);
     else pendingQuotaSeed.add(agent.id);
     setActiveAgentId(agent.id);
+  };
+
+  const importCodingAgents: TransferImportHandler = (added, profiles) => {
+    setSettings("data", "codingAgentProfiles", profiles);
+    for (const agent of added) addAgent(agent);
   };
 
   /** #1965 — a preset captured from an older catalog generation must not be
@@ -2353,14 +1904,14 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     }
   };
 
-  const updateBot = (
+  const updateBot = <K extends keyof TelegramBotConfig>(
     index: number,
-    field: keyof TelegramBotConfig,
-    value: string | number
+    field: K,
+    value: TelegramBotConfig[K]
   ) => {
     if (!settings.data) return;
     setDraftDirty(true);
-    setSettings("data", "telegramBots", index, field as any, value as any);
+    setSettings("data", "telegramBots", index, field, value);
   };
 
   const addBot = () => {
@@ -2389,8 +1940,8 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       const chatId = await TelegramAPI.sendTest(bot.token);
       updateBot(index, "chatId", chatId);
       setTestResult({ id: bot.id, ok: true });
-    } catch (e: any) {
-      setTestResult({ id: bot.id, ok: false, msg: e?.toString() });
+    } catch (e: unknown) {
+      setTestResult({ id: bot.id, ok: false, msg: (e as { toString(): string } | null | undefined)?.toString() });
     }
     setTestingBot(null);
   };
@@ -2441,7 +1992,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     let inSingle = false;
     let inDouble = false;
     while (index < tokens.length) {
-      const token = tokens[index];
+      const token = tokens[index] ?? ""; // index < tokens.length
       if (tokenHasUnclosedQuote(token, "'")) inSingle = !inSingle;
       if (tokenHasUnclosedQuote(token, '"')) inDouble = !inDouble;
       index += 1;
@@ -2453,7 +2004,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   const codexHasManualResume = (tokens: string[], codexIndex: number): boolean => {
     let index = codexIndex + 1;
     while (index < tokens.length) {
-      const token = tokens[index].toLowerCase();
+      const token = (tokens[index] ?? "").toLowerCase(); // index < tokens.length
       if (token === "-c" || token === "--config") {
         index = advancePastConfigValue(tokens, index + 1);
         continue;
@@ -2645,7 +2196,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
   const validateResponseCloseIdleSeconds = (): string | null => {
     if (!settings.data) return null;
     return parseResponseCloseIdleSeconds(responseCloseIdleSecondsText()) === null
-      ? "Idle seconds after response: seconds must be a whole number from 1 to 3600"
+      ? "Idle seconds after response: seconds must be a whole number from 60 to 3600"
       : null;
   };
 
@@ -2674,6 +2225,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     agents: !!(validateCoordinatorIdle() || validateRoomIdleConfirmationSeconds()),
     network: !!validateApiServerSettings(),
     system: false,
+    featureFlags: false,
   }));
 
   const currentValidationError = (): string | null =>
@@ -2701,11 +2253,11 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       terminalSnapshotsEnabled: authoritative.terminalSnapshotsEnabled,
     };
     const reloadedSeed = cloneSettings(reloadedSettings);
-    setSettings("data", cloneSettings(reloadedSettings));
+    setSettings("data", withPendingEdits(reloadedSettings));
     setModalSeed(reloadedSeed);
     adoptBackendAgentOrder(reloadedSettings.agents);
     setTerminalSnapshotsOpeningValue(authoritative.terminalSnapshotsEnabled);
-    setDraftDirty(false);
+    setDraftDirty(autoUpdateEdits.size > 0);
     setSaveError(TERMINAL_SNAPSHOT_CONFLICT_MESSAGE);
     // #1173 — the draft above already persisted the new bind/port, so the
     // conflict must not skip the restart the success path runs; otherwise the
@@ -2722,11 +2274,11 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     wasApiServerRunning: boolean,
   ) => {
     const nextModalSeed = cloneSettings(nextSettings);
-    setSettings("data", cloneSettings(nextSettings));
+    setSettings("data", withPendingEdits(nextSettings));
     setModalSeed(nextModalSeed);
     adoptBackendAgentOrder(nextSettings.agents);
     setTerminalSnapshotsOpeningValue(nextSettings.terminalSnapshotsEnabled);
-    setDraftDirty(false);
+    setDraftDirty(autoUpdateEdits.size > 0);
     if (wasApiServerRunning && apiServerEndpointChanged(nextSettings, seedBeforeSave)) {
       await restartApiServerAfterEndpointSave(nextSettings);
     }
@@ -2777,7 +2329,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
         : draftSettings;
       await applySavedSettings(nextSettings, seedBeforeSave, wasApiServerRunning);
       setSaving(false);
-      closeSettings();
+      if (!autoUpdateEdits.size) closeSettings();
     } catch (err: unknown) {
       setSaveError(errorMessage(err));
       setSaving(false);
@@ -2869,8 +2421,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     </div>
   );
 
-  // #2704 - General tab categories + search. All five panes stay mounted (inactive ones
-  // get `hidden`) so field drafts, hints, mint results and testids survive switching.
+  // #2704 - Hide inactive panes to preserve drafts, hints, mint results and testids.
   const generalPane = (id: GeneralCategoryId, children: JSX.Element) => (
     <section
       class="settings-general-pane"
@@ -3031,6 +2582,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
           {generalPane("appearance", <>
             <div class="settings-section">
               <div class="settings-section-title">Window</div>
+              <LanguageSetting />
               <label data-ac-setting="sidebarStyle" class="settings-field">
                 <span class="settings-label">App Theme</span>
                 <select
@@ -3070,9 +2622,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                   type="checkbox"
                   class="settings-checkbox"
                   checked={settings.data!.sidebarAlwaysOnTop}
-                  onChange={(e) =>
-                    updateField("sidebarAlwaysOnTop", e.currentTarget.checked)
-                  }
+                  onChange={(e) => updateField("sidebarAlwaysOnTop", e.currentTarget.checked)}
                 />
                 <span>Sidebar always on top</span>
               </label>
@@ -3121,23 +2671,12 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                   data-ac-testid="settings.general.screenshotCaptureHotkey"
                 />
               </label>
-              <label data-ac-setting="screenshotHyprlandBind" class="settings-checkbox-field">
-                <input
-                  type="checkbox"
-                  class="settings-checkbox"
-                  checked={settings.data!.screenshotHyprlandBind ?? false}
-                  onChange={(e) =>
-                    updateField("screenshotHyprlandBind", e.currentTarget.checked)
-                  }
-                  data-ac-testid="settings.general.screenshotHyprlandBind"
-                />
-                <span class="settings-label">Add the screenshot shortcut to Hyprland for me</span>
-              </label>
-              <div class="settings-hint">
-                Linux with Hyprland (Omarchy): AgentsCommander writes its own marked lines in
-                ~/.config/hypr/bindings.lua and keeps them in step with the key above. Turn off
-                to remove them.
-              </div>
+              <ScreenshotSettings
+                hyprlandBind={settings.data!.screenshotHyprlandBind ?? false}
+                copyPath={settings.data!.screenshotCopyPath ?? false}
+                onHyprlandBind={(on) => updateField("screenshotHyprlandBind", on)}
+                onCopyPath={(on) => updateField("screenshotCopyPath", on)}
+              />
               <label data-ac-setting="sidebarCompactHotkey" class="settings-field">
                 <span class="settings-label">Compact sidebar hotkey</span>
                 <input
@@ -3511,9 +3050,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                   type="checkbox"
                   class="settings-checkbox"
                   checked={settings.data!.autoSelfClearEnabled}
-                  onChange={(e) =>
-                    updateField("autoSelfClearEnabled", e.currentTarget.checked)
-                  }
+                  onChange={(e) => updateField("autoSelfClearEnabled", e.currentTarget.checked)}
                   data-ac-testid="settings.general.autoSelfClearEnabled"
                 />
                 <span>
@@ -3523,6 +3060,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
               </label>
             </div>
 
+            <Skills data={settings.data!} busy={saving() || apiServerBusy()} set={updateField} />
             <Show when={containerOptionsEnabled()}>
               <div class="settings-section">
                 <div class="settings-section-title">Container Coding Agents</div>
@@ -3874,28 +3412,29 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                   class="settings-checkbox"
                   checked={settings.data!.activityLogEnabled}
                   disabled={saving()}
-                  onChange={(e) =>
-                    updateField("activityLogEnabled", e.currentTarget.checked)
-                  }
+                  onChange={(e) => updateField("activityLogEnabled", e.currentTarget.checked)}
                   data-ac-testid="settings.general.activityLogEnabled"
                   data-ac-role="checkbox"
-                  data-ac-state={
-                    settings.data!.activityLogEnabled ? "checked" : "unchecked"
-                  }
+                  data-ac-state={settings.data!.activityLogEnabled ? "checked" : "unchecked"}
                 />
                 <span>Record activity log (activity.jsonl)</span>
               </label>
-              <div
-                class="settings-hint"
-                data-ac-testid="settings.general.activityLogEnabled.hint"
-              >
+              <div class="settings-hint" data-ac-testid="settings.general.activityLogEnabled.hint">
                 Writes a diagnostic timeline (app start/stop, heartbeat, session busy/idle
                 edges) that no other feature reads. Applies on the next launch; the current
                 session is unaffected. Existing activity.jsonl files are left untouched.
                 Disabled by default.
               </div>
+              <IpcBlackBoxSetting
+                checked={settings.data!.ipcBlackBoxEnabled ?? false}
+                disabled={saving()}
+                onChange={(on) => updateField("ipcBlackBoxEnabled", on)}
+              />
             </div>
           </>)}
+          {generalPane("featureFlags", <FeatureFlagsSection
+            settings={settings.data!} disabled={saving() || apiServerBusy()} onChange={updateField}
+          />)}
       </div>
     </div>
   );
@@ -3955,7 +3494,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                     data-ac-role="textbox"
                     data-ac-state={readOnly() ? "disabled" : "editable"}
                   />
-                  <label class="settings-env-toggle" title="Enable row">
+                  <label class="settings-env-toggle" title="Enable row" aria-label="Enable row">
                     <input
                       type="checkbox"
                       class="settings-checkbox"
@@ -4007,10 +3546,10 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
             <span>Isolate CODEX_HOME for this Codex agent</span>
           </label>
           <Show when={agent.isolatedHome}>
-            <div
+            <output
               class="settings-codex-home-preview warning settings-env-managed"
               title="Variable seteada por AgentsCommander"
-              role="status"
+              style={{ display: "block" }}
               aria-label="Variable seteada por AgentsCommander"
               data-ac-testid={`settings.agentRow.${agentIndex}.codexHomeIsolation.preview`}
               data-ac-role="status"
@@ -4020,7 +3559,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
               <Show when={hasUserCodexHome()}>
                 <span> Saved CODEX_HOME rows are kept but overridden while isolation is on.</span>
               </Show>
-            </div>
+            </output>
           </Show>
           <Show when={!agent.isolatedHome && hasUserCodexHome()}>
             <div
@@ -4190,6 +3729,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
           </div>
           </div>
         </div>
+        <SharedIdentityWarning agents={displayedAgents()} index={i()} />
 
         <Show when={expanded()}>
           <div class="settings-agent-editor" data-ac-testid={`settings.agentRow.${i()}.editor`}>
@@ -4661,75 +4201,6 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     </div>
   );
 
-  const renderWatchersTab = () => (
-    <>
-      <div class="settings-section">
-        <div class="settings-section-title">Watchers</div>
-        <div class="settings-label-hint">
-          Regular expressions run over what a coding agent prints, every 200 ms. Matches
-          appear in the watcher activity window. Best-effort: activations can be missed, so
-          this is an indicator and not an audit log.
-        </div>
-      </div>
-
-      <Show when={unreadableWatcherIds().length > 0}>
-        {/* Named rather than hidden, and deliberately not offered for editing: the backend
-            preserves what it could not parse, and so does this editor. */}
-        <div
-          class="settings-section"
-          data-ac-testid="settings.watchers.unreadable"
-          data-ac-role="status"
-        >
-          <div class="settings-api-client-warning">
-            {`Not shown because this version could not read them: ${unreadableWatcherIds().join(", ")}. They are left exactly as written in settings.30.instance.no-git.json.`}
-          </div>
-        </div>
-      </Show>
-
-      <For each={watcherIds()}>
-        {(id) => {
-          const entry = () => watcherMap()[id];
-          return (
-            <Show when={isWatcherConfig(entry()) ? (entry() as WatcherConfig) : null}>
-              {(config) => (
-                <WatcherRow
-                  id={id}
-                  config={config()}
-                  otherIds={watcherIds().filter((other) => other !== id)}
-                  stems={commandStems()}
-                  sessions={agentSessions()}
-                  // Indexed by id, not by position: the request leaves unrecognised rows out,
-                  // so response positions do not match table positions.
-                  reach={reachAnswer() ? reachByWatcherId().get(id) ?? [] : null}
-                  reachError={reachError()}
-                  onChange={(next) => setWatcherConfig(id, next)}
-                  onRename={(nextId) => renameWatcher(id, nextId)}
-                  onRemove={() => removeWatcher(id)}
-                />
-              )}
-            </Show>
-          );
-        }}
-      </For>
-
-      <Show when={watcherIds().length === 0}>
-        <div class="settings-label-hint" data-ac-testid="settings.watchers.empty">
-          No watchers configured. Nothing is evaluated and nothing costs anything until you
-          add one.
-        </div>
-      </Show>
-
-      <button
-        class="settings-add-btn"
-        onClick={addWatcher}
-        data-ac-testid="settings.watchers.add"
-        data-ac-role="button"
-      >
-        Add Watcher
-      </button>
-    </>
-  );
-
   const renderResourcesTab = () => (
     <>
       <div class="settings-section">
@@ -4970,7 +4441,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
 
         <Show when={expanded()}>
           <div class="settings-profile-field-label-row">
-            <label class="settings-profile-field-label">Additional arguments</label>
+            <span class="settings-profile-field-label">Additional arguments</span>
             <button
               type="button"
               class="settings-field-help"
@@ -5419,6 +4890,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
 
         <div class="settings-compare-wrap">
           <div class="settings-compare-toolbar">
+            <CodingAgentsTransfer data={settings.data} onImport={importCodingAgents} />
             <select
               class="settings-input settings-rail-count-select"
               value={railCount() === 2 ? "2" : "1"}
@@ -5787,7 +5259,22 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
             <Show when={activeTab() === "resources"}>
               {renderResourcesTab()}
             </Show>
-            <Show when={activeTab() === "watchers"}>{renderWatchersTab()}</Show>
+            <Show when={activeTab() === "watchers"}>
+              <WatchersSettings
+                watcherIds={watcherIds()}
+                unreadableWatcherIds={unreadableWatcherIds()}
+                watcherMap={watcherMap()}
+                commandStems={commandStems()}
+                agentSessions={agentSessions()}
+                reachAnswer={reachAnswer()}
+                reachByWatcherId={reachByWatcherId()}
+                reachError={reachError()}
+                onChange={setWatcherConfig}
+                onRename={renameWatcher}
+                onRemove={removeWatcher}
+                onAdd={addWatcher}
+              />
+            </Show>
             <Show when={activeTab() === "integrations"}>
               {renderIntegrationsTab()}
             </Show>
@@ -5817,7 +5304,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                   updateField("contextHistorySessionWindows", counts);
                   const colour = settings.data!.contextHistoryColorSessions;
                   if (colour === undefined || !counts.includes(colour)) {
-                    updateField("contextHistoryColorSessions", counts[counts.length - 1]);
+                    updateField("contextHistoryColorSessions", counts.at(-1));
                   }
                 }}
                 onColorSessions={(sessions) => updateField("contextHistoryColorSessions", sessions)}

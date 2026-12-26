@@ -21,7 +21,7 @@ import {
   normalizeProjectPathForCompare,
 } from "./project-refresh";
 import { deepEqual, mergeDiscoveryResult } from "./project-merge";
-// #1283 baseline cycle break (2026-08-12 plan amendment): the ProjectState
+// Baseline cycle break (2026-08-12 plan amendment): the ProjectState
 // interface moved to ./project-merge; the type-only import below creates the
 // local binding used at createSignal<ProjectState[]> and the re-export keeps
 // every existing consumer compiling.
@@ -56,11 +56,11 @@ const [initState, setInitState] = createSignal<{ attempted: boolean; pathCount: 
   attempted: false,
   pathCount: 0,
 });
-const inFlightLoads = new Map<string, Promise<void>>();
+const inFlightLoads = new Map<string, Promise<string | null>>();
 const inFlightReloads = new Map<string, Promise<void>>();
 const archiveChangeTails = new Map<string, Promise<void>>();
 const queuedReloads = new Set<string>();
-// #1077: conflict IDs already surfaced as a sticky toast. Retained across
+// Conflict IDs already surfaced as a sticky toast. Retained across
 // repeated initFromSettings runs (reconnects, remounts) so one conflict yields
 // exactly one toast; cleared by the store's reset lifecycle (clear()).
 const seenConflictIds = new Set<string>();
@@ -72,6 +72,14 @@ const taskRequests = new Map<string, number>();
 const taskErrors = new Set<string>();
 let taskGeneration = 0;
 let nextTaskRequest = 0;
+
+export const NEW_PROJECT_PICKER_TITLE = "Select a folder for your project";
+/** #5228 - last New Project result; `seq` grows on every result. */
+export type NewProjectOutcome = { seq: number; path: string | null; created: boolean };
+const [newProjectOutcome, setNewProjectOutcome] =
+  createSignal<NewProjectOutcome>({ seq: 0, path: null, created: false });
+const noteNewProject = (path: string | null, created: boolean) =>
+  setNewProjectOutcome((o) => ({ seq: o.seq + 1, path, created }));
 
 function loadedTaskRooms(): Map<string, string> {
   return new Map(projects().flatMap(project => project.workgroups.map(wg =>
@@ -237,7 +245,7 @@ function formatLoadError(e: unknown): string {
   }
 }
 
-// ── #1077 resolution report: runtime validation + conflict presentation ──────
+// ── Resolution report: runtime validation + conflict presentation ──────
 
 const INVALID_REPORT_MESSAGE =
   "The project list could not be read from settings (unexpected response). " +
@@ -467,6 +475,7 @@ function issueBlockingText(issue: ProjectPathIssue): string {
 }
 
 export const projectStore = {
+  get newProjectOutcome() { return newProjectOutcome(); },
   taskSnapshot(path: string) { return taskSnapshots().get(normalizePath(path)); },
   refreshTaskSnapshot,
   refreshTaskSnapshots,
@@ -495,9 +504,9 @@ export const projectStore = {
     return initState();
   },
 
-  async loadProject(path: string) {
+  async loadProject(path: string): Promise<string | null> {
     const normalized = normalizePath(path);
-    if (projects().some((p) => normalizePath(p.path) === normalized)) return;
+    if (projects().some((p) => normalizePath(p.path) === normalized)) return null;
     const existing = inFlightLoads.get(normalized);
     if (existing) return existing;
 
@@ -511,9 +520,12 @@ export const projectStore = {
           discoverAndAppendIfCurrent(reg.path, normalizedReg)
         );
         setLastLoadError(null);
+        return null;
       } catch (e) {
         console.error("Failed to load project:", e);
-        setLastLoadError(formatLoadError(e));
+        const message = formatLoadError(e);
+        setLastLoadError(message);
+        return message;
       } finally {
         loadingCount--;
         if (loadingCount === 0) setLoading(false);
@@ -528,7 +540,7 @@ export const projectStore = {
     projectPaths: string[],
     legacyPath: string | null,
     archivedProjectPaths: string[] = [],
-    // #1077: the transport-untrusted resolution report. Absent/undefined is the
+    // The transport-untrusted resolution report. Absent/undefined is the
     // sole legacy fallback; a present-but-malformed report fails closed.
     report?: unknown
   ) {
@@ -611,17 +623,27 @@ export const projectStore = {
     await runSerializedArchiveChange(normalized, () =>
       discoverAndAppendIfCurrent(reg.path, normalized)
     );
+    noteNewProject(normalized, true);
   },
 
-  async pickAndCheck(): Promise<{ picked: string | null; hasWorkspace: boolean }> {
-    const picked = await AgentCreatorAPI.pickFolder();
-    if (!picked) return { picked: null, hasWorkspace: false };
+  async pickAndCheck(): Promise<{
+    picked: string | null;
+    hasWorkspace: boolean;
+    loadError: string | null;
+  }> {
+    const picked = await AgentCreatorAPI.pickFolder(undefined, NEW_PROJECT_PICKER_TITLE);
+    if (!picked) {
+      noteNewProject(null, false);
+      return { picked: null, hasWorkspace: false, loadError: null };
+    }
 
     const hasWorkspace = await ProjectAPI.checkPath(picked);
+    let loadError: string | null = null;
     if (hasWorkspace) {
-      await projectStore.loadProject(picked);
+      loadError = await projectStore.loadProject(picked);
+      noteNewProject(normalizePath(picked), false);
     }
-    return { picked, hasWorkspace };
+    return { picked, hasWorkspace, loadError };
   },
 
 
@@ -642,6 +664,7 @@ export const projectStore = {
         );
         if (index === -1) return proj;
         const wg = proj.workgroups[index];
+        if (wg === undefined) return proj; // unreachable: index !== -1 above
         if (wg.task === task && (wg.taskTitle ?? undefined) === normalizedTitle) return proj;
         anyChanged = true;
         const workgroups = proj.workgroups.slice();

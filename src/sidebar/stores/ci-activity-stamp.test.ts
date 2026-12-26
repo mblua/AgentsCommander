@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
 //
-// #2202 - the CI-stop activity stamp. The watcher is a falling-edge detector over
+// The CI-stop activity stamp. The watcher is a falling-edge detector over
 // `roomCiRunning`, the same predicate the rail counter, dot, tooltip, row
 // tint and watchdog read, so the stamp cannot disagree with what the user sees.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createRoot } from "solid-js";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import { __setTransportForTests } from "../../shared/ipc";
-import { baseSettings, discovery, resetUiStoresForTests, session, waitFor } from "../../shared/testing/ui-harness";
+import {
+  baseSettings,
+  discovery,
+  resetUiStoresForTests,
+  session,
+  waitFor
+} from "../../shared/testing/ui-harness";
 import type { CiState } from "../../shared/types";
 import { projectStore } from "./project";
 import { sessionsStore } from "./sessions";
@@ -61,8 +67,18 @@ async function seed() {
   await settingsStore.load();
   await projectStore.createAndLoad(projectPath);
   sessionsStore.setSessions([
-    session({ id: COORD_SESSION, name: `${ROOM}/orchestrator`, workingDirectory: coordPath, status: "idle" }),
-    session({ id: "session-member", name: `${ROOM}/member`, workingDirectory: memberPath, status: "idle" }),
+    session({
+      id: COORD_SESSION,
+      name: `${ROOM}/orchestrator`,
+      workingDirectory: coordPath,
+      status: "idle"
+    }),
+    session({
+      id: "session-member",
+      name: `${ROOM}/member`,
+      workingDirectory: memberPath,
+      status: "idle"
+    }),
   ]);
   return restore;
 }
@@ -70,7 +86,7 @@ async function seed() {
 const stampOf = (sessionId: string): number | undefined =>
   sessionsStore.lastActivityBySessionId[sessionId];
 
-describe("#2202 CI-stop activity stamp", () => {
+describe("CI-stop activity stamp", () => {
   let restore: (() => void) | null = null;
   let dispose: (() => void) | null = null;
 

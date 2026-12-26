@@ -461,3 +461,56 @@ fn p05_root_send_resolves_remote_registration_without_own_project_fallback() {
         "authorization denied",
     );
 }
+
+// #5335 P02: the CLI close check counts only the loaded `projectPaths`.
+#[test]
+fn p05_close_session_counts_only_loaded_projects() {
+    let fixture = ReadonlyFixture::new();
+    let tmp = fixture._tmp.path();
+    let remote = tmp.join("Other/RegisteredRemote");
+    std::fs::create_dir_all(remote.join(".ac")).unwrap();
+    let root = fixture.config.join("ac-root-agent");
+    std::fs::create_dir_all(&root).unwrap();
+    let write = |paths: Vec<&Path>, archived: Vec<&Path>| {
+        let value = serde_json::json!({
+            "defaultShell":"powershell.exe", "defaultShellArgs":[],
+            "agents":[], "projectPaths":paths, "archivedProjectPaths":archived,
+            "startOnlyCoordinators":true, "sidebarZoom":1.25
+        });
+        std::fs::write(
+            fixture.config.join("settings.30.instance.no-git.json"),
+            serde_json::to_vec_pretty(&value).unwrap(),
+        )
+        .unwrap();
+    };
+    let close = |caller: &str, target: &str, diagnostic: &str| {
+        let args = ["close-session", "--token", P05_TOKEN, "--timeout", "0"];
+        let argv = [&args[..], &["--root", caller, "--target", target]].concat();
+        fixture.assert_denied(&argv, diagnostic);
+    };
+    let ambiguous = "close-session rejected: project name 'RegisteredRemote' is ambiguous \
+                     because more than one known project uses it; no session was closed";
+    let orchestrator_rule = "authorization denied: only an orchestrator can close subagents \
+                             of its own team in its own room";
+    let (peer, coord) = (
+        "RegisteredRemote:room-01-devs/peer",
+        "RegisteredRemote:room-01-devs/coord",
+    );
+
+    write(vec![&fixture.project, &remote], vec![]);
+    close(&fixture.coordinator, peer, ambiguous);
+    close(root.to_str().unwrap(), peer, ambiguous);
+    let root_outbox = fixture.outbox_for_root(root.to_str().unwrap());
+    assert!(!root_outbox.exists() || std::fs::read_dir(root_outbox).unwrap().next().is_none());
+
+    // A registration that was never created does not count.
+    write(
+        vec![&fixture.project, &tmp.join("Missing/RegisteredRemote")],
+        vec![],
+    );
+    close(&fixture.peer, coord, orchestrator_rule);
+
+    // Archived paths are not passed to the check (C6).
+    write(vec![&fixture.project], vec![&remote]);
+    close(&fixture.peer, coord, orchestrator_rule);
+}

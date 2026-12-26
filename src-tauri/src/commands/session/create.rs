@@ -1,8 +1,10 @@
 use crate::commands::session::lifecycle::LifecycleEntryAuthority;
 use crate::config::agent_command::AgentSpawnCommand;
+use crate::phone::mailbox::host::MailboxSessionCreate;
 use crate::pty::backend::PtyViewport;
 use crate::pty::backend::ResolvedAgentHostShell;
 use crate::pty::manager::PtyManager;
+use crate::session::create_contracts::ERR_WAKE_CREATE_RETAINED;
 use crate::session::manager::SessionManager;
 use crate::session::selection::SelectionCause;
 use crate::session::selection::SelectionTransaction;
@@ -119,7 +121,10 @@ pub(crate) async fn create_owned_response_replacement_in_context<R: tauri::Runti
 }
 
 // Shared by Tauri command + restore path; collapsing args would force a context struct.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "public create entry takes shell, cwd, agent and viewport inputs apart"
+)]
 pub async fn create_session_inner<R: tauri::Runtime>(
     app: &AppHandle<R>,
     session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>,
@@ -174,9 +179,78 @@ pub async fn create_session_inner<R: tauri::Runtime>(
     .await
 }
 
+// #3263: a mailbox wake must not wait forever on a create that retained without input.
+pub(crate) async fn create_session_inner_for_wake<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    request: MailboxSessionCreate<'_>,
+) -> Result<SessionInfo, String> {
+    let MailboxSessionCreate {
+        session_mgr,
+        pty_mgr,
+        shell,
+        shell_args,
+        cwd,
+        session_name,
+        agent_id,
+        agent_label,
+        skip_tooling_save,
+        git_repos,
+        skip_auto_resume,
+        resolved_spawn,
+        resolved_agent_host_shell,
+        viewport,
+        selection_intent,
+    } = request;
+    wake_create_result(
+        create_session_inner_impl(
+            app,
+            session_mgr,
+            pty_mgr,
+            shell,
+            shell_args,
+            cwd,
+            session_name,
+            agent_id,
+            agent_label,
+            skip_tooling_save,
+            git_repos,
+            skip_auto_resume,
+            resolved_spawn,
+            resolved_agent_host_shell,
+            viewport,
+            selection_intent,
+            None,
+            None,
+            None,
+            None,
+            false,
+            None,
+            crate::config::sessions_persistence::default_creation_gate_enforcement(),
+            None,
+            None,
+            None,
+            None,
+        )
+        .await?,
+    )
+}
+
+pub(super) fn wake_create_result(completion: CreateCompletion) -> Result<SessionInfo, String> {
+    match completion {
+        CreateCompletion::Retained => Err(ERR_WAKE_CREATE_RETAINED.to_string()),
+        CreateCompletion::Finalized(info) => Ok(info),
+        CreateCompletion::Deferred(_) => {
+            Err("create unexpectedly deferred finalization".to_string())
+        }
+    }
+}
+
 pub(crate) use crate::session::create_contracts::PtyTargetCreateStep;
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "create variant adds PTY target ownership to the create inputs"
+)]
 pub(crate) async fn create_session_inner_with_pty_target_ownership<R: tauri::Runtime>(
     app: &AppHandle<R>,
     session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>,
@@ -280,7 +354,10 @@ pub(crate) async fn create_persisted_root_for_restore<R: tauri::Runtime>(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "restore create passes persisted session fields as separate inputs"
+)]
 pub(crate) async fn create_session_inner_for_restore<R: tauri::Runtime>(
     transaction: &SelectionTransaction<R>,
     session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>,
@@ -336,7 +413,10 @@ pub(crate) async fn create_session_inner_for_restore<R: tauri::Runtime>(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "impl threads every create, restore and inline-selection input"
+)]
 pub(crate) async fn create_session_inner_impl<R: tauri::Runtime>(
     app: &AppHandle<R>,
     session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>,

@@ -1,3 +1,11 @@
+//! Agent identity for profiles and the physical identity carrier.
+//! Owns `agent_profile_identity`, orphan adoption in `adopt_orphaned_profiles`, the
+//! `coding_agent_identity_physical` carrier and its refresh under a held lock, the canonical
+//! identity projection hash and bootstrap revisions, and `write_identity_rows` on save.
+//! It does not repair profile cells; that is `repair_coding_agent_profiles_config` in the parent.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use super::super::super::{
     apply_project_decode_to_value, production_instance_base, read_disk_object_for_write_typed,
     AppSettings, CodingAgentProfilesConfig, SettingsSaveError, SettingsSaveStage,
@@ -16,7 +24,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-/// #2450: stable, local-only identity of an agent, used to re-bind orphaned
+/// Stable, local-only identity of an agent, used to re-bind orphaned
 /// profiles. NOT the per-cell digest: a cell's own hash changes whenever that cell
 /// is edited, so keying a cell's home by it would move the home on every edit.
 /// The case-folded label is mixed in so two agents sharing a command and env stay
@@ -29,7 +37,7 @@ pub fn agent_profile_identity(agent: &AgentConfig) -> String {
         .filter(|row| row.enabled)
         .map(|row| (row.key.clone(), row.value.clone()))
         .collect();
-    let mut buf = crate::config::agent_command::profile_hash_preimage(&agent.command, &env);
+    let mut buf = crate::config::command_text::profile_hash_preimage(&agent.command, &env);
     buf.push_str("label\u{0}");
     buf.push_str(&agent.label.to_ascii_lowercase());
     buf.push('\u{0}');
@@ -41,7 +49,7 @@ pub(crate) fn is_identity_shape(identity: &str) -> bool {
     identity.len() == 16 && identity.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// #2450: an agent's profile entry holds nothing real: absent, empty, or exactly
+/// An agent's profile entry holds nothing real: absent, empty, or exactly
 /// the empty `A` that repair creates, with no label overrides.
 pub(crate) fn is_profile_gap(profiles: &CodingAgentProfilesConfig, id: &str) -> bool {
     let no_labels = profiles
@@ -64,7 +72,7 @@ pub(crate) fn is_profile_gap(profiles: &CodingAgentProfilesConfig, id: &str) -> 
     no_labels && no_cells
 }
 
-/// #2450: re-bind an orphaned profile set to the agent that now carries its
+/// Re-bind an orphaned profile set to the agent that now carries its
 /// identity. Returns true when anything moved. NO-OP while any overlay is in
 /// force. Runs before every `repair_coding_agent_profiles_config` call, because
 /// repair fills a gap with an empty `A` that would otherwise hide it.
@@ -161,6 +169,11 @@ pub(crate) fn coding_agent_identity_physical_from_raw(
 
 /// Borrow the caller's settings file lock; never reenter a locking loader.
 /// Physical overlay bytes retain identity fields unknown to the typed view.
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "serialized settings are always a JSON object"
+)]
 pub(crate) fn coding_agent_identity_with_physical_overlay(
     mut value: Value,
     path: &Path,
@@ -199,6 +212,11 @@ pub(crate) fn coding_agent_identity_with_physical_overlay(
 
 /// Refresh clone-based state replacements while borrowing their file lock.
 /// Unavailable raw inputs clear transition evidence rather than retaining a stale seed source.
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "serialized settings are always a JSON object"
+)]
 pub(crate) fn refresh_coding_agent_identity_at_locked_path(
     settings: &mut AppSettings,
     path: &Path,
@@ -347,7 +365,7 @@ pub(crate) fn bootstrap_binding_revision(
     Ok(revision)
 }
 
-/// #2450: record `identityByAgent[id]` for every agent actually written to the
+/// Record `identityByAgent[id]` for every agent actually written to the
 /// base file. Under an overlay those are the agents `restore_base` leaves, so a
 /// clone is restored first and an overlay's effective definition is never
 /// recorded; `restore_base` itself still runs last over `out`. Rows for other

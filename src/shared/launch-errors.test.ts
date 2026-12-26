@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { launchErrorMessage } from "./launch-errors";
 
 describe("launchErrorMessage", () => {
-  it("maps the Resource Monitor cap rejection to a friendly, actionable message with counts", () => {
+  it(
+    "maps the Resource Monitor cap rejection to a friendly, actionable message with counts", () => {
     const raw = "Resource Monitor cap reached: 16/16 agent groups are active";
     expect(launchErrorMessage(raw)).toBe(
       "Resource Monitor cap reached (16/16). Close an agent or raise the limit in Settings > Resources."
@@ -50,7 +51,8 @@ describe("launchErrorMessage", () => {
   });
 
   it("falls_back_when_the_id_cannot_be_parsed", () => {
-    const expected = `Can't restart this session: its coding agent is no longer in Settings. ${FIX}`;
+    const expected =
+      `Can't restart this session: its coding agent is no longer in Settings. ${FIX}`;
     for (const raw of [
       "unresolved_coding_agent_reference: matches no configured coding agent",
       "unresolved_coding_agent_reference: '' matches no configured coding agent",
@@ -71,7 +73,7 @@ describe("launchErrorMessage", () => {
   });
 });
 
-describe("launchErrorMessage counts (#4445 S8786)", () => {
+describe("launchErrorMessage counts", () => {
   const CAP = "Resource Monitor cap reached: ";
   const done = " Close an agent or raise the limit in Settings > Resources.";
   const head = (ratio: string) => `Resource Monitor cap reached${ratio}.${done}`;

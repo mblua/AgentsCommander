@@ -1,3 +1,9 @@
+//! The `delete_workgroup` Tauri command: deletes one room directory after safety checks.
+//! Checks link/reparse roots, live sessions and dirty repos, then renames and removes the room
+//! under the project gate (`gated_workgroup_delete_with`) and prunes its config scope.
+//! A blocked rename runs the diagnostic in `crate::commands::wg_delete_diagnostic`.
+//! The rename/remove primitives live in `crate::config::entity_creation::directories`.
+
 use super::delete_guard::{
     ensure_no_live_sessions_under_manager, validate_delete_root_not_link_or_reparse,
 };
@@ -12,7 +18,7 @@ use tauri::{AppHandle, Manager, State};
 
 /// Delete a single workgroup directory from `{project_path}/.ac/{wg_name}/`
 /// Returns dirty repo list as an Err if any repos have uncommitted/unpushed work.
-/// Project-only gated workgroup-delete primitive (#1063, plan sections 5.4/6.3).
+/// Project-only gated workgroup-delete primitive (plan sections 5.4/6.3).
 ///
 /// Acquires the project seed-manifest gate, runs `delete` under it, prunes the
 /// workgroup config scope when the logical path was removed (`Deleted`/`Partial`),
@@ -73,7 +79,7 @@ pub async fn delete_workgroup(
         }
     }
 
-    // Preflight rename probe (#113 follow-up): try an atomic same-parent rename
+    // Preflight rename probe (follow-up): try an atomic same-parent rename
     // BEFORE remove_dir_all. NTFS rename requires DELETE access on every open
     // handle to the dir or any descendant; if any blocker holds a handle without
     // FILE_SHARE_DELETE (terminal cwd, VSCode workspace open, file watcher,
@@ -81,8 +87,8 @@ pub async fn delete_workgroup(
     // and we run the diagnostic on the still-intact tree. On success the dir is
     // re-parented to a sentinel name and removed; the user-visible WG is gone.
     //
-    // #1063: acquire the project-only seed-manifest gate around the atomic rename
-    // and (#1065 Stage F) activated prune inside blocking work, then release it
+    // Acquire the project-only seed-manifest gate around the atomic rename
+    // and (Stage F) activated prune inside blocking work, then release it
     // before the async blocker diagnostics that
     // `delete_workgroup_dir_backend_with_outcome` runs.
     let project_root = Path::new(&project_path).to_path_buf();
@@ -107,7 +113,7 @@ pub async fn delete_workgroup(
         outcome,
     )
     .await?;
-    // (#621) Drop the workgroup's coordinator_clocks keys from the in-memory store
+    // Drop the workgroup's coordinator_clocks keys from the in-memory store
     // and persist immediately (this command is not on the auto-close flush tick).
     if let Some(project_name) = Path::new(&project_path)
         .file_name()
@@ -132,7 +138,7 @@ pub async fn delete_workgroup(
     Ok(())
 }
 
-// #1063: production `delete_workgroup` now runs the delete under the project gate
+// Production `delete_workgroup` now runs the delete under the project gate
 // via `gated_workgroup_delete_with` and interprets the outcome with
 // `delete_workgroup_dir_backend_with_outcome`, so this ungated convenience wrapper
 // is retained for tests only.
@@ -253,10 +259,15 @@ pub(crate) fn check_workgroup_repos_dirty(wg_dirs: &[PathBuf]) -> Vec<(String, S
 pub(crate) use crate::config::entity_creation::directories::WgDeleteOutcome;
 
 pub(crate) fn try_atomic_delete_wg(wg_dir: &Path) -> WgDeleteOutcome {
-    try_atomic_delete_wg_with_remove(
+    let outcome = try_atomic_delete_wg_with_remove(
         wg_dir,
         crate::config::entity_creation::directories::remove_room_orphan,
-    )
+    );
+    if outcome.logical_path_removed() {
+        // A room that is gone keeps no Unleash flag.
+        crate::config::unleashed_replicas::forget_under(wg_dir);
+    }
+    outcome
 }
 
 pub(crate) fn try_atomic_delete_wg_with_remove(

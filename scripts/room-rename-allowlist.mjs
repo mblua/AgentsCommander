@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// #1614 plan section 9.4 AC1: the visible-text gate, and the script that
+// Plan section 9.4 AC1: the visible-text gate, and the script that
 // derives and classifies the allowlist beside it.
 //
 //   node scripts/room-rename-allowlist.mjs sweep [--rev <rev>]
@@ -130,7 +130,7 @@ const GATES = {
 // MOVE, whatever else it looks like.
 const FROZEN = {
   "src-tauri/src/config/session_context.rs": [
-    [3735, 3736], // LEGACY_GIT_SCOPE_*_BEFORE_1072, frozen by #1072
+    [3735, 3736], // LEGACY_GIT_SCOPE_*_BEFORE_1072, frozen
     [3769, 4025], // legacy_rendered_default_context_for_generation, whole body
   ],
   "src-tauri/src/config/root_agent.rs": [
@@ -264,7 +264,6 @@ const DOCS_KEEP = {
   },
   "docs/reference/directory-layout.md": { 51: "P0-identifier" },
   "docs/screenshots/hero.png": { 0: "P2-fixture" },
-  "docs/testing/README.md": { 182: "P0-identifier" },
   "docs/testing/destructive-filesystem-regression.md": {
     148: "P0-identifier", 179: "P2-fixture", 182: "P2-fixture", 198: "P2-fixture",
     200: "P2-fixture", 207: "P0-identifier", 228: "P2-fixture", 241: "P2-fixture",

@@ -1,4 +1,4 @@
-//! Scoped, revocable, per-client API token registry (#791 §5).
+//! Scoped, revocable, per-client API token registry.
 //!
 //! The store is host-only (`api-clients.json` in `config_dir()`, outside any
 //! workgroup mount). Tokens are stored HASHED (SHA-256); the plaintext is shown
@@ -7,6 +7,7 @@
 //! on every request via an mtime-gated reload cache (§0.5 HIGH-2): a CLI-side
 //! mint/revoke takes effect on the next request. The file is the source of
 //! truth; the in-memory copy is a cache keyed by mtime.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use std::collections::{HashMap, VecDeque};
 use std::io::ErrorKind;
@@ -178,19 +179,9 @@ pub fn hash_token(secret: &str) -> String {
     format!("sha256:{hex}")
 }
 
-/// Constant-time equality over two equal-length strings (the fixed-length hex
-/// digests). Mirrors `MasterToken::matches` (`lib.rs:89`). The length check
-/// leaks only length, which for fixed-length digests is a constant.
+/// Compare fixed-length hex digests using the shared token comparison.
 pub fn constant_time_eq(a: &str, b: &str) -> bool {
-    let a = a.as_bytes();
-    let b = b.as_bytes();
-    if a.len() != b.len() {
-        return false;
-    }
-    a.iter()
-        .zip(b.iter())
-        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
-        == 0
+    crate::token_comparison::equal(a, b)
 }
 
 /// Whether the client is expired as of `now`. A present-but-unparseable

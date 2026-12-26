@@ -28,7 +28,7 @@ fn read_sync_updates_old_generated_coordinator_template() {
     assert_eq!(content, get_default_coordinator_template());
 }
 
-/// #1030 failing-first migration proof for the STATELESS population (E4 row 4):
+/// Failing-first migration proof for the STATELESS population (E4 row 4):
 /// the `assert_ne` is the only check that fails if the v4 rule edit is skipped
 /// while the freeze lands, and the assert! is the only one that fails if the
 /// const is never wired into `is_known_generated_coordinator_template`. The
@@ -73,7 +73,7 @@ fn read_sync_updates_pristine_v3_coordinator_template() {
     assert_eq!(content, get_default_coordinator_template());
 }
 
-/// #1030: the SEEDED population (E4 row 3), which is the branch every existing
+/// The SEEDED population (E4 row 3), which is the branch every existing
 /// workspace with a trusted state entry is in, so this is the test that proves
 /// the migration actually reaches them. A pristine v3 body whose
 /// lastSeededSha256 equals the file hash auto-updates and persists the bump.
@@ -159,8 +159,8 @@ fn read_sync_updates_seeded_v3_coordinator_and_bumps_version() {
         .expect("read seeded state");
     let parsed: serde_json::Value = serde_json::from_str(&state).expect("parse seeded state");
     assert_eq!(
-        parsed["templates"]["coordinator"]["currentVersion"], 6,
-        "coordinator current_version must be bumped to 6 by the #1614 room rename"
+        parsed["templates"]["coordinator"]["currentVersion"], 8,
+        "coordinator current_version must be bumped to 8"
     );
     assert_eq!(
         parsed["templates"]["coordinator"]["lastSeededSha256"]
@@ -290,7 +290,7 @@ fn dismiss_suppresses_same_file_and_default_hash() {
     );
 }
 
-/// #1748 retargeted this pair at the coordinator: `global` is distribution-owned
+/// This pair targets the coordinator: `global` is distribution-owned
 /// and has no ignore, dismiss or pending-update lifecycle any more (new test 5
 /// pins the rejection). The coordinator still has one, so the property survives.
 #[test]
@@ -331,7 +331,7 @@ fn ignored_v3_pair_becomes_pending_against_v4() {
     assert_eq!(updates.len(), 1);
     assert_eq!(updates[0].current_file_sha256, custom_hash);
     assert_eq!(updates[0].current_default_sha256, v4_hash);
-    assert_eq!(updates[0].current_default_version, 6);
+    assert_eq!(updates[0].current_default_version, 8);
     assert_eq!(
         std::fs::read_to_string(ac_root.join(COORDINATOR_CONTEXT_TEMPLATE_FILENAME))
             .expect("read preserved custom coordinator"),
@@ -388,13 +388,13 @@ fn ignored_v3_pair_becomes_pending_against_v4() {
 }
 
 #[test]
-fn ignored_current_v6_pair_remains_suppressed() {
+fn ignored_current_v8_pair_remains_suppressed() {
     let temp = tempfile::tempdir().expect("tempdir");
     let ac_root = temp.path().join(".ac");
     std::fs::create_dir(&ac_root).expect("create workspace");
     let custom = "# Current ignored custom coordinator\n";
     let custom_hash = hash_text(custom);
-    let v4_hash = hash_text(get_default_coordinator_template());
+    let v8_hash = hash_text(get_default_coordinator_template());
     std::fs::write(ac_root.join(COORDINATOR_CONTEXT_TEMPLATE_FILENAME), custom)
         .expect("write custom coordinator");
     let mut state = SeededContextTemplateState::default();
@@ -402,14 +402,14 @@ fn ignored_current_v6_pair_remains_suppressed() {
         "coordinator".to_string(),
         SeededContextTemplateEntry {
             template_id: "coordinator".to_string(),
-            current_version: Some(6),
-            last_seeded_sha256: Some(v4_hash.clone()),
+            current_version: Some(8),
+            last_seeded_sha256: Some(v8_hash.clone()),
             last_observed_sha256: Some(custom_hash.clone()),
-            ignored_default_sha256: Some(v4_hash),
+            ignored_default_sha256: Some(v8_hash),
             ignored_observed_sha256: Some(custom_hash),
         },
     );
-    persist_state(&ac_root, &state).expect("persist ignored v4 pair");
+    persist_state(&ac_root, &state).expect("persist ignored v8 pair");
 
     let mut clock = || fixed_publication_time();
     let mut publications = Vec::new();
@@ -419,7 +419,7 @@ fn ignored_current_v6_pair_remains_suppressed() {
         &mut clock,
         &mut |filename, publication| publications.push((filename, publication)),
     )
-    .expect("scan ignored v4 pair");
+    .expect("scan ignored v8 pair");
     assert!(updates.is_empty());
     assert!(publications.is_empty());
     assert_eq!(
@@ -441,7 +441,7 @@ fn ignored_current_v6_pair_remains_suppressed() {
         &mut clock,
     )
     .completion
-    .expect("classify ignored v4 pair");
+    .expect("classify ignored v8 pair");
     assert!(matches!(
         outcome.target_outcome,
         TemplatePublication::Skipped(ContextTemplateSkipReason::IgnoredByUser)
@@ -667,4 +667,83 @@ fn root_custom_template_is_preserved() {
         .expect("read root context"),
         custom
     );
+}
+
+fn seed_coordinator_state(root: &std::path::Path, version: u32, text: &str) {
+    let state = serde_json::json!({"schemaVersion":1,"templates":{"coordinator":{
+        "templateId":"coordinator","currentVersion":version,"lastSeededSha256":hash_text(text)
+    }}});
+    std::fs::write(
+        root.join(SEEDED_CONTEXT_TEMPLATE_STATE_FILENAME),
+        state.to_string(),
+    )
+    .unwrap();
+    let before = load_state(root, true).unwrap();
+    let spec = project_spec_by_filename(COORDINATOR_CONTEXT_TEMPLATE_FILENAME).unwrap();
+    let entry = before.trusted_entry(spec).unwrap();
+    assert_eq!(entry.current_version, Some(version));
+    assert_eq!(entry.last_seeded_sha256, Some(hash_text(text)));
+}
+
+#[test]
+fn coordinator_v8_publishes_once_for_missing_or_pristine_v6_or_v7() {
+    let v6 = super::super::specs::coordinator_v6();
+    let v7 = super::super::specs::coordinator_v7();
+    let name = COORDINATOR_CONTEXT_TEMPLATE_FILENAME;
+    let spec = project_spec_by_filename(name).unwrap();
+    for (previous, seeded) in [
+        (None, false),
+        (Some((6, v6)), false),
+        (Some((6, v6)), true),
+        (Some((7, v7)), false),
+        (Some((7, v7)), true),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join(".ac");
+        std::fs::create_dir(&root).unwrap();
+        if let Some((version, text)) = previous {
+            std::fs::write(root.join(name), text).unwrap();
+            if seeded {
+                seed_coordinator_state(&root, version, text);
+            }
+        }
+        if !seeded {
+            assert!(!root.join(SEEDED_CONTEXT_TEMPLATE_STATE_FILENAME).exists());
+        }
+
+        let at = fixed_publication_time();
+        assert_one_publication(&sync_for_read_at(&root, name, at), name, at);
+        let current = get_default_coordinator_template();
+        assert_eq!(std::fs::read_to_string(root.join(name)).unwrap(), current);
+        let state = load_state(&root, true).unwrap();
+        let entry = state.trusted_entry(spec).unwrap();
+        assert_eq!(entry.current_version, Some(8));
+        assert_eq!(entry.last_seeded_sha256, Some(hash_text(current)));
+        assert!(sync_for_read_at(&root, name, at).is_empty());
+    }
+}
+
+#[test]
+fn coordinator_read_preserves_local_edits_with_or_without_raise_hand() {
+    let v6 = super::super::specs::coordinator_v6();
+    let without_section = v6.split_once("## Raising Your Hand").unwrap().0;
+    let name = COORDINATOR_CONTEXT_TEMPLATE_FILENAME;
+    let v7 = super::super::specs::coordinator_v7();
+    for (custom, seeded) in [
+        (without_section, false),
+        (&v6[1..], false),
+        ("Local instructions: raise-hand", false),
+        (&v7[1..], false),
+        (&v7[1..], true),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join(".ac");
+        std::fs::create_dir(&root).unwrap();
+        if seeded {
+            seed_coordinator_state(&root, 7, v7);
+        }
+        std::fs::write(root.join(name), custom).unwrap();
+        assert!(sync_for_read_at(&root, name, fixed_publication_time()).is_empty());
+        assert_eq!(std::fs::read_to_string(root.join(name)).unwrap(), custom);
+    }
 }

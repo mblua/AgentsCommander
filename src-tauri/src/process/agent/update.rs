@@ -42,7 +42,7 @@ pub(crate) enum UpdaterStepOutcome {
     /// the `ContainedSpawnError::Containment` arm. On Unix `TargetProcessOwner::spawn` uses
     /// a plain spawn, which can fail but has no containment step to fail, so the variant is
     /// never produced and `dead_code` is correct to say so.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code, reason = "only produced on Windows"))]
     ContainmentFailed,
 }
 
@@ -253,7 +253,9 @@ impl TargetProcessOwner {
         }
         #[cfg(unix)]
         if !cleanup_required && self.pgid > 0 {
-            // SAFETY: the retained positive group belongs to this step.
+            // SAFETY: spawn_native records pgid via i32::try_from(child.id()); the > 0
+            // guard makes -self.pgid representable. kill accepts that group selector and SIGKILL
+            // without accessing caller memory.
             unsafe {
                 libc::kill(-self.pgid, libc::SIGKILL);
             }
@@ -312,19 +314,27 @@ impl TargetProcessOwner {
         cleanup_required: bool,
         attempt: &mut crate::process::host::job::SettlementAttempt,
     ) {
+        if cleanup_required {
+            self.terminate_direct_child();
+            self.await_direct_child_exit(attempt).await;
+        }
+        drop(self.child.take());
+    }
+
+    /// Kills the containment scope and the direct child, recording each failure.
+    fn terminate_direct_child(&mut self) {
         let defects = &mut self.defects;
 
         #[cfg(windows)]
-        if cleanup_required {
-            if let Some(job) = self.job.as_ref() {
-                if let Err(error) = job.terminate_checked() {
-                    defects.push(format!("job termination failed: {error}"));
-                }
+        if let Some(job) = self.job.as_ref() {
+            if let Err(error) = job.terminate_checked() {
+                defects.push(format!("job termination failed: {error}"));
             }
         }
         #[cfg(unix)]
-        if cleanup_required && self.pgid > 0 {
-            // SAFETY: the group was created for this updater step.
+        if self.pgid > 0 {
+            // SAFETY: self.pgid > 0 makes its negation a representable group
+            // selector. kill accepts SIGKILL and has no caller-memory arguments.
             let result = unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
             if result != 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) {
                 defects.push(format!(
@@ -333,48 +343,53 @@ impl TargetProcessOwner {
                 ));
             }
         }
-        if cleanup_required {
-            if let Some(child) = self.child.as_mut() {
-                if let Err(error) = child.start_kill() {
-                    defects.push(format!("direct child termination failed: {error}"));
-                }
+        if let Some(child) = self.child.as_mut() {
+            if let Err(error) = child.start_kill() {
+                defects.push(format!("direct child termination failed: {error}"));
             }
         }
-        if cleanup_required {
-            if let Some(child) = self.child.as_mut() {
-                let mut wait_defect_recorded = false;
-                loop {
-                    match child.try_wait() {
-                        Ok(Some(_)) => break,
-                        Ok(None) => {}
-                        Err(error) => {
-                            if !wait_defect_recorded {
-                                defects.push(format!("direct child wait failed: {error}"));
-                                wait_defect_recorded = true;
-                            }
-                        }
+    }
+
+    /// Polls the direct child until it exits, re-killing on each attempt expiry.
+    async fn await_direct_child_exit(
+        &mut self,
+        attempt: &mut crate::process::host::job::SettlementAttempt,
+    ) {
+        let defects = &mut self.defects;
+        let Some(child) = self.child.as_mut() else {
+            return;
+        };
+        let mut wait_defect_recorded = false;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => {}
+                Err(error) => {
+                    if !wait_defect_recorded {
+                        defects.push(format!("direct child wait failed: {error}"));
+                        wait_defect_recorded = true;
                     }
-                    if attempt.expired() {
-                        record_update_attempt_expiry(defects, "direct-child settlement");
-                        #[cfg(windows)]
-                        if let Some(job) = self.job.as_ref() {
-                            let _ = job.terminate_checked();
-                        }
-                        #[cfg(unix)]
-                        if self.pgid > 0 {
-                            // SAFETY: this remains the retained group identity.
-                            unsafe {
-                                libc::kill(-self.pgid, libc::SIGKILL);
-                            }
-                        }
-                        let _ = child.start_kill();
-                        attempt.restart();
-                    }
-                    tokio::time::sleep(PROCESS_SETTLEMENT_POLL.min(attempt.remaining())).await;
                 }
             }
+            if attempt.expired() {
+                record_update_attempt_expiry(defects, "direct-child settlement");
+                #[cfg(windows)]
+                if let Some(job) = self.job.as_ref() {
+                    let _ = job.terminate_checked();
+                }
+                #[cfg(unix)]
+                if self.pgid > 0 {
+                    // SAFETY: self.pgid > 0 makes its negation a valid group selector.
+                    // kill accepts SIGKILL and takes no pointers into Rust memory.
+                    unsafe {
+                        libc::kill(-self.pgid, libc::SIGKILL);
+                    }
+                }
+                let _ = child.start_kill();
+                attempt.restart();
+            }
+            tokio::time::sleep(PROCESS_SETTLEMENT_POLL.min(attempt.remaining())).await;
         }
-        drop(self.child.take());
     }
 
     async fn settle_native_proof(
@@ -557,7 +572,7 @@ pub(crate) async fn wait_for_target_cancellation(cancel: &mut tokio::sync::watch
 /// no stdin, output tail-captured concurrently with the wait (a chatty command
 /// must never block on the 64KB pipe buffer). Per-step timeout kills the WHOLE
 /// tree (Windows `JobObject`, Unix process-group kill).
-/// #2589 - one updater step's process, with `search_path` as its PATH so a
+/// One updater step's process, with `search_path` as its PATH so a
 /// GUI-launched app finds agents installed in the user's bin dirs.
 fn build_update_step_command(
     cmd: &str,

@@ -1,3 +1,6 @@
+//! Processes terminal snapshot requests from the mailbox, using the host
+//! state it is given. It does not render images itself.
+
 use super::failure::publish_correlated_ingress_failure;
 use super::failure::publish_host_outcome;
 use super::failure::publish_trusted_failure;
@@ -23,7 +26,7 @@ pub(crate) trait TerminalSnapshotHost: Clone + Send + Sync + 'static {
     ) -> Option<&Arc<tokio::sync::RwLock<crate::session::manager::SessionManager>>>;
     fn pty_manager_opt(&self) -> Option<&Arc<std::sync::Mutex<crate::pty::manager::PtyManager>>>;
     fn settings_opt(&self) -> Option<&crate::config::settings::SettingsState>;
-    fn restore_opt(&self) -> Option<&Arc<crate::RestoreInProgress>>;
+    fn restore_opt(&self) -> Option<&Arc<crate::pty::terminal_snapshot::RestoreInProgress>>;
     fn purge_opt(&self) -> Option<&Arc<crate::session::purge_guard::PurgeGuard>>;
 }
 
@@ -173,7 +176,10 @@ fn read_owned_request(
     Some((request, request_id, token, expires_at))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "claimed request carries ownership, paths, identities and permit"
+)]
 pub(super) async fn process_claimed<H: TerminalSnapshotHost>(
     scanner_ownership: ScannerTaskOwnership,
     host: &H,

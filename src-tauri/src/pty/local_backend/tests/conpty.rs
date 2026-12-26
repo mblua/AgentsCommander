@@ -178,7 +178,7 @@ impl CursorReplyWorker {
                 admitted
             },
             |chunk| {
-                fanout.handle_output(&token, &id.to_string(), chunk.to_vec());
+                fanout.handle_output(&token, &id.to_string(), chunk);
                 out.lock().unwrap().extend_from_slice(chunk);
                 if chunk.ends_with(b"TAIL\x1b[6n") || chunk == b"FINAL" {
                     seen_tx.send(chunk.to_vec()).unwrap();
@@ -445,7 +445,7 @@ fn issue_3029_cursor_query_positive_control() {
                     admitted
                 },
                 |bytes| {
-                    fanout.handle_output(&token, &id.to_string(), bytes.to_vec());
+                    fanout.handle_output(&token, &id.to_string(), bytes);
                     output.extend_from_slice(bytes);
                 },
                 || {
@@ -548,6 +548,8 @@ impl CursorSessionCleanup {
             .unwrap()
             .process_id()
             .unwrap();
+        // SAFETY: OpenProcess takes scalar rights/PID values; pid comes from this backend child.
+        // The null result is rejected below before Self takes sole handle ownership.
         let process = unsafe {
             OpenProcess(
                 PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
@@ -575,6 +577,8 @@ impl CursorSessionCleanup {
             .registration_token_for_session(self.id)
             .is_none());
         assert_eq!(
+            // SAFETY: self.process is the non-null OpenProcess handle retained by new. stop does
+            // not close it; Drop closes it only after both WaitForSingleObject calls return.
             unsafe {
                 windows_sys::Win32::System::Threading::WaitForSingleObject(self.process, 5000)
             },
@@ -587,9 +591,13 @@ impl Drop for CursorSessionCleanup {
     fn drop(&mut self) {
         // Cleanup is always driven by the caller, including when an assertion unwinds.
         let result = self.backend.kill(self.id);
+        // SAFETY: new retained this non-null handle; backend.kill does not own or close it. Drop
+        // still owns it here and waits before the sole CloseHandle below.
         let exited = unsafe {
             windows_sys::Win32::System::Threading::WaitForSingleObject(self.process, 5000)
         };
+        // SAFETY: new stored the non-null OpenProcess handle in this non-Clone guard. The Drop wait
+        // returned; this Drop is its sole CloseHandle, also during unwinding.
         unsafe {
             windows_sys::Win32::Foundation::CloseHandle(self.process);
         }
@@ -756,7 +764,10 @@ fn assert_no_temp_files(dir: &Path) {
     }
 }
 
-#[allow(clippy::permissions_set_readonly_false)]
+#[allow(
+    clippy::permissions_set_readonly_false,
+    reason = "test clears readonly only to restore the file it made readonly"
+)]
 #[test]
 fn git_guard_writer_skips_unchanged_readonly_file() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -821,7 +832,10 @@ fn git_guard_writer_retries_in_use_destination_until_released() {
     assert_no_temp_files(dir.path());
 }
 
-#[allow(clippy::permissions_set_readonly_false)]
+#[allow(
+    clippy::permissions_set_readonly_false,
+    reason = "test resets readonly on its own temp file after the check"
+)]
 #[test]
 fn git_guard_sequence_shared_unique_and_noop() {
     let owners = crate::AppOwners::new();

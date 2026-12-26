@@ -8,7 +8,7 @@ import type {
 } from "../shared/types";
 
 /**
- * #1171 - the pure half of the activity window: merging, freezing and filtering.
+ * The pure half of the activity window: merging, freezing and filtering.
  *
  * Kept out of the TSX so the merge in particular can be tested directly. It is the piece
  * that decides whether a match arriving while the snapshot is in flight is shown once,
@@ -149,7 +149,8 @@ export function capPerSession(
   for (const [sessionId, seqs] of seqsBySession) {
     if (seqs.length <= limit) continue;
     seqs.sort((a, b) => b - a);
-    survivesFrom.set(sessionId, seqs[limit - 1]);
+    const threshold = seqs[limit - 1];
+    if (threshold !== undefined) survivesFrom.set(sessionId, threshold);
   }
   if (survivesFrom.size === 0) return rows.slice();
 

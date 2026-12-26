@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn coding_agent_profile_commands_route_past_unknown_command() {
-    // #859 regression: before web-router parity these five commands hit the
+    // Regression: before web-router parity these five commands hit the
     // `Unknown command` fallback. Empty args make each inner fail arg
     // validation instead, which proves the route now exists.
     let (state, _rx) = ws_state_for(AppSettings::default());
@@ -151,7 +151,7 @@ async fn move_coding_agent_tauri_registration_presence() {
             cmd: "move_coding_agent".to_string(),
             callback: tauri::ipc::CallbackFn(0),
             error: tauri::ipc::CallbackFn(1),
-            url: "http://tauri.localhost".parse().unwrap(),
+            url: crate::test_support::LOCAL_IPC_ORIGIN.parse().unwrap(),
             body: tauri::ipc::InvokeBody::Json(json!({
                 "id": "ov-a",
                 "neighborId": "ov-b",
@@ -291,7 +291,7 @@ async fn reorder_coding_agent_tauri_registration_presence() {
             cmd: "reorder_coding_agent".to_string(),
             callback: tauri::ipc::CallbackFn(0),
             error: tauri::ipc::CallbackFn(1),
-            url: "http://tauri.localhost".parse().unwrap(),
+            url: crate::test_support::LOCAL_IPC_ORIGIN.parse().unwrap(),
             body: tauri::ipc::InvokeBody::Json(json!({
                 "id": "ov-a",
                 "expectedIds": overlay_order,
@@ -407,4 +407,4 @@ async fn apply_coding_agent_profile_selection_web_dispatch_broadcasts() {
     assert_eq!(event["payload"]["updatedCount"], json!(1));
 }
 
-// ── #1941 scoped selection-lock transport parity ────────────────────
+// ── Scoped selection-lock transport parity ────────────────────

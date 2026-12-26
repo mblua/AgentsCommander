@@ -1,21 +1,31 @@
-use super::ActorState;
-use super::AlertBatch;
-use super::AlertClock;
-use super::AttemptPreparation;
-use super::AttemptSnapshot;
-use super::ContextAlertRuntime;
-use super::DeliveryCompletion;
-use super::ErrorMarker;
-use super::InFlightSlot;
-use super::LatchState;
-use super::MemberIdentityFingerprint;
-use super::MemberPolicyResolution;
-use super::ResolutionRecovery;
-use super::SessionAlertState;
-use super::CONTEXT_ALERT_MAINTENANCE_INTERVAL;
-use super::FIRST_RETRY_DELAY;
-use super::HOLD_RECHECK_DELAY;
-use super::MAX_RETRY_DELAY;
+//! Single-task context-alert actor loop driven by `run_context_alert_actor`.
+//!
+//! Owns its `ActorState` (per-session policy, latches, error markers, pending batches) and one
+//! `InFlightSlot`, so at most one delivery runs at a time. It consumes `ContextSample`s, latches
+//! threshold crossings into batches, retries failures via `retry_delay`, runs periodic
+//! maintenance and cancels in-flight work on shutdown. It does not resolve policy, build routes
+//! or deliver notices; that goes through the `ContextAlertRuntime` trait (`runtime.rs`).
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
+use super::model::ActorState;
+use super::model::AlertBatch;
+use super::model::AlertClock;
+use super::model::AttemptPreparation;
+use super::model::AttemptSnapshot;
+use super::model::ContextAlertRuntime;
+use super::model::DeliveryCompletion;
+use super::model::ErrorMarker;
+use super::model::InFlightSlot;
+use super::model::LatchState;
+use super::model::MemberIdentityFingerprint;
+use super::model::MemberPolicyResolution;
+use super::model::ResolutionRecovery;
+use super::model::SessionAlertState;
+use super::model::CONTEXT_ALERT_MAINTENANCE_INTERVAL;
+use super::model::FIRST_RETRY_DELAY;
+use super::model::HOLD_RECHECK_DELAY;
+use super::model::MAX_RETRY_DELAY;
 use crate::pty::context_scrape::ContextSample;
 use futures::future::BoxFuture;
 use std::collections::HashSet;
@@ -464,18 +474,7 @@ pub(super) fn reconcile_policy(
             } else if !batch.thresholds.is_empty() {
                 state.batches.insert(generation, batch);
             }
-            if let Some(session) = state.sessions.get_mut(&session_id) {
-                for threshold in old_thresholds {
-                    if session.outstanding.get(&threshold) == Some(&generation) {
-                        session.outstanding.remove(&threshold);
-                    }
-                }
-                if let Some(current) = state.batches.get(&generation) {
-                    for threshold in &current.thresholds {
-                        session.outstanding.insert(*threshold, generation);
-                    }
-                }
-            }
+            refresh_outstanding(state, session_id, generation, old_thresholds);
         }
         for (observed, thresholds, failure_count) in replacements {
             create_batch(
@@ -506,6 +505,26 @@ pub(super) fn reconcile_policy(
             .latches
             .entry(*threshold)
             .or_insert(LatchState::Armed);
+    }
+}
+
+fn refresh_outstanding(
+    state: &mut ActorState,
+    session_id: Uuid,
+    generation: u64,
+    old_thresholds: Vec<u8>,
+) {
+    if let Some(session) = state.sessions.get_mut(&session_id) {
+        for threshold in old_thresholds {
+            if session.outstanding.get(&threshold) == Some(&generation) {
+                session.outstanding.remove(&threshold);
+            }
+        }
+        if let Some(current) = state.batches.get(&generation) {
+            for threshold in &current.thresholds {
+                session.outstanding.insert(*threshold, generation);
+            }
+        }
     }
 }
 
@@ -791,16 +810,21 @@ async fn finish_in_flight_shutdown(
 ) {
     if let Some(slot) = in_flight.take() {
         slot.cancellation.cancel();
-        if let Err(error) = slot.join.await {
-            log::warn!("[context-alert] delivery wrapper join failed during shutdown: {error}");
-        } else if let Ok(completion) = completion_rx.try_recv() {
-            if let Err(error) = completion.result {
-                log::warn!(
-                    "[context-alert] delivery generation={} ended with error \
+        match slot.join.await {
+            Err(error) => {
+                log::warn!("[context-alert] delivery wrapper join failed during shutdown: {error}");
+            }
+            _ => {
+                if let Ok(completion) = completion_rx.try_recv() {
+                    if let Err(error) = completion.result {
+                        log::warn!(
+                            "[context-alert] delivery generation={} ended with error \
                      during shutdown: {}",
-                    completion.generation,
-                    error
-                );
+                            completion.generation,
+                            error
+                        );
+                    }
+                }
             }
         }
     }
@@ -810,7 +834,7 @@ fn reconcile_canceled_batch(
     state: &mut ActorState,
     session_id: Uuid,
     fingerprint: &MemberIdentityFingerprint,
-    current_policy: Option<super::ResolvedPolicy>,
+    current_policy: Option<super::model::ResolvedPolicy>,
     generation: u64,
     now: Instant,
 ) -> ResolutionRecovery {
@@ -867,7 +891,7 @@ fn pause_batch_for_identity(
 
 fn ready_attempt_matches(
     state: &mut ActorState,
-    attempt: &super::ReadyAttempt,
+    attempt: &super::model::ReadyAttempt,
     generation: u64,
     now: Instant,
 ) -> bool {
@@ -893,6 +917,10 @@ fn ready_attempt_matches(
         // Only a context alert ever reaches this actor, so the invariant
         // is named rather than defaulted: a remote notice must never
         // silently count as "no thresholds crossed".
+        #[allow(
+            clippy::expect_used,
+            reason = "only context-alert attempts reach this actor; they carry thresholds"
+        )]
         let attempt_thresholds = attempt
             .thresholds()
             .expect("a context-alert attempt always carries thresholds");

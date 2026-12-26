@@ -1,4 +1,14 @@
-import { Component, createSignal, createMemo, createEffect, on, For, Show, onMount, onCleanup } from "solid-js";
+import {
+  Component,
+  createSignal,
+  createMemo,
+  createEffect,
+  on,
+  For,
+  Show,
+  onMount,
+  onCleanup
+} from "solid-js";
 import type { AcTeam } from "../../shared/types";
 import { EntityAPI } from "../../shared/ipc";
 import { projectStore } from "../stores/project";
@@ -9,7 +19,7 @@ const NewWorkgroupModal: Component<{
   onClose: () => void;
 }> = (props) => {
   const initiallyUnique = props.teams.length === 1;
-  const initialTeam = initiallyUnique ? props.teams[0].name : "";
+  const initialTeam = initiallyUnique ? (props.teams[0]?.name ?? "") : "";
   const [selectedTeam, setSelectedTeam] = createSignal(initialTeam);
   const [taskTitle, setTaskTitle] = createSignal("");
   const [teamSearch, setTeamSearch] = createSignal(initialTeam);
@@ -19,6 +29,9 @@ const NewWorkgroupModal: Component<{
   let listElement!: HTMLDivElement;
   let compositionActive = false;
   let suppressFocus = false;
+  // The key that confirmed or left an option, held until its keyup so the
+  // autorepeat that lands on Search after the handoff is consumed (P4).
+  let heldKey: string | null = null;
   const [error, setError] = createSignal("");
   const [creating, setCreating] = createSignal(false);
 
@@ -57,7 +70,44 @@ const NewWorkgroupModal: Component<{
     setActiveIndex(index);
     if (index >= 0) listElement.children[index]?.scrollIntoView({ block: "nearest" });
   };
+  const consumeHeldKey = (e: KeyboardEvent): boolean => {
+    if (heldKey === null || e.key !== heldKey) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    return true;
+  };
+  const releaseHeldKey = (e: KeyboardEvent) => {
+    if (e.key === heldKey) heldKey = null;
+  };
+  const insideCombobox = (node: EventTarget | null) =>
+    node instanceof Node && (node === searchInput || listElement.contains(node));
+  // Move focus back to Search without reopening the list, then close it.
+  const returnToSearch = () => {
+    suppressFocus = true;
+    try {
+      searchInput.focus();
+    } finally {
+      suppressFocus = false;
+    }
+    closeTeamList();
+  };
+  const handleOptionKeyDown = (e: KeyboardEvent, name: string) => {
+    const confirms = e.key === "Enter" || e.key === " ";
+    if (!confirms && e.key !== "Escape" && !(e.key === "Tab" && e.shiftKey)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.repeat || e.isComposing || compositionActive) return;
+    heldKey = e.key;
+    returnToSearch();
+    if (confirms) confirmTeam(name);
+  };
+  const handleListFocusOut = (e: FocusEvent) => {
+    if (insideCombobox(e.relatedTarget)) return;
+    closeTeamList();
+    heldKey = null;
+  };
   const handleTeamKeyDown = (e: KeyboardEvent) => {
+    if (consumeHeldKey(e)) return;
     if (e.isComposing || compositionActive) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       moveActiveTeam(e);
@@ -74,9 +124,11 @@ const NewWorkgroupModal: Component<{
       closeTeamList();
     }
   };
-  const handleTeamBlur = () => {
+  const handleTeamBlur = (e: FocusEvent) => {
+    if (insideCombobox(e.relatedTarget)) return;
     closeTeamList();
     compositionActive = false;
+    heldKey = null;
   };
   const handleTeamsRefresh = () => {
     resetActive();
@@ -109,14 +161,15 @@ const NewWorkgroupModal: Component<{
       props.onClose();
       // intentionally do NOT clear creating() — modal unmounts; any in-flight
       // keydown event in the close transition stays guarded.
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error("create_workgroup failed:", e);
-      setError(typeof e === "string" ? e : e.message || "Failed to create room");
+      setError(typeof e === "string" ? e : (e as Error).message || "Failed to create room");
       setCreating(false);
     }
   };
 
   const handleKeyDown = (e: KeyboardEvent) => {
+    if (consumeHeldKey(e)) return;
     if (e.defaultPrevented || e.isComposing || compositionActive) return;
     if (e.target instanceof Element && e.target.closest("button")) return;
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -126,14 +179,19 @@ const NewWorkgroupModal: Component<{
   };
 
   const handleDocumentKeyDown = (e: KeyboardEvent) => {
-    if (!e.defaultPrevented && !e.isComposing && !compositionActive && e.key === "Escape") props.onClose();
+    if (
+      !e.defaultPrevented && !e.isComposing && !compositionActive && e.key === "Escape"
+    ) props.onClose();
   };
 
   document.addEventListener("keydown", handleDocumentKeyDown);
   onCleanup(() => document.removeEventListener("keydown", handleDocumentKeyDown));
+  onCleanup(() => {
+    heldKey = null;
+  });
 
   return (
-    <div class="modal-overlay" onKeyDown={handleKeyDown}>
+    <div class="modal-overlay" role="none" onKeyDown={handleKeyDown} onKeyUp={releaseHeldKey}>
       <div class="agent-modal new-room-modal" data-ac-testid="newRoom.modal" data-ac-role="dialog">
         <div class="agent-modal-header">
           <span class="agent-modal-title">New Room</span>
@@ -154,7 +212,9 @@ const NewWorkgroupModal: Component<{
               aria-autocomplete="list"
               aria-expanded={listOpen()}
               aria-controls="new-room-team-list"
-              aria-activedescendant={activeIndex() >= 0 ? `new-room-team-option-${activeIndex()}` : undefined}
+              aria-activedescendant={
+                activeIndex() >= 0 ? `new-room-team-option-${activeIndex()}` : undefined
+              }
               placeholder="Search teams..."
               value={teamSearch()}
               onInput={handleTeamInput}
@@ -165,11 +225,19 @@ const NewWorkgroupModal: Component<{
               }}
               onBlur={handleTeamBlur}
               on:keydown={handleTeamKeyDown}
+              on:keyup={releaseHeldKey}
               onCompositionStart={() => { compositionActive = true; }}
               onCompositionEnd={() => { compositionActive = false; }}
             />
             <Show when={filteredTeams().length === 0}>
-              <div role="status" class="new-room-hint" data-ac-testid="newRoom.team.empty">{props.teams.length === 0 ? "No teams available." : "No teams match your search."}</div>
+              <output
+                class="new-room-hint"
+                data-ac-role="status"
+                data-ac-testid="newRoom.team.empty"
+                style={{ display: "block" }}
+              >
+                {props.teams.length === 0 ? "No teams available." : "No teams match your search."}
+              </output>
             </Show>
             <div
               ref={listElement}
@@ -179,7 +247,11 @@ const NewWorkgroupModal: Component<{
               aria-label="Team"
               hidden={!listOpen()}
               data-ac-testid="newRoom.team.list"
-              data-ac-detail={JSON.stringify({ options: filteredTeams().map(team => team.name), active: activeIndex() })}
+              data-ac-detail={JSON.stringify({
+                options: filteredTeams().map(team => team.name),
+                active: activeIndex()
+              })}
+              onFocusOut={handleListFocusOut}
             >
               <For each={filteredTeams()}>
                 {(team, index) => (
@@ -187,13 +259,19 @@ const NewWorkgroupModal: Component<{
                     id={`new-room-team-option-${index()}`}
                     class="new-room-team-option"
                     role="option"
+                    tabindex="-1"
                     aria-selected={index() === activeIndex()}
                     data-ac-testid={`newRoom.team.option.${index()}`}
                     data-ac-role="text"
                     data-ac-detail={team.name}
                     data-ac-state={index() === activeIndex() ? "active" : "inactive"}
                     onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => confirmTeam(team.name)}
+                    onClick={(e) => {
+                      // A focused option (tabindex -1) hands focus back first.
+                      if (document.activeElement === e.currentTarget) returnToSearch();
+                      confirmTeam(team.name);
+                    }}
+                    onKeyDown={(e) => handleOptionKeyDown(e, team.name)}
                   >{team.name}</div>
                 )}
               </For>
@@ -219,7 +297,11 @@ const NewWorkgroupModal: Component<{
               data-ac-testid="newRoom.taskTitle"
               data-ac-detail="Task title (optional)"
             />
-            <span class="new-room-hint" data-ac-testid="newRoom.taskTitle.hint" data-ac-role="text">Leave empty to start with Clean.</span>
+            <span
+              class="new-room-hint"
+              data-ac-testid="newRoom.taskTitle.hint"
+              data-ac-role="text"
+            >Leave empty to start with Clean.</span>
             <span id="task-keyhint" class="new-room-hint">Enter to create</span>
           </div>
 
@@ -233,7 +315,13 @@ const NewWorkgroupModal: Component<{
         </div>
 
         <div class="new-agent-footer">
-          <button data-ac-testid="newRoom.cancel" type="button" class="new-agent-cancel-btn" onClick={() => props.onClose()} disabled={creating()}>Cancel</button>
+          <button
+            data-ac-testid="newRoom.cancel"
+            type="button"
+            class="new-agent-cancel-btn"
+            onClick={() => props.onClose()}
+            disabled={creating()}
+          >Cancel</button>
           <button
             class="new-agent-create-btn"
             data-ac-testid="newRoom.create"

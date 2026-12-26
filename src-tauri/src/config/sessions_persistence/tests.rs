@@ -1,5 +1,6 @@
 use super::{
     append_orphan_archive_record, clear_blocked_menu_and_persist_to_dir,
+    clear_user_input_transitions_and_persist_lazy_result,
     clear_user_input_transitions_and_persist_to_dir_result, filter_sessions_for_normalized_roots,
     filter_sessions_for_project_paths, filter_sessions_for_project_paths_blocking,
     is_under_normalized_archived_roots, load_sessions_purging_outside_project_paths_in_dir,
@@ -33,6 +34,7 @@ mod project_paths;
 mod replacement;
 mod serde_snapshot;
 mod strip_args;
+mod user_input_lazy;
 
 /// §1295 — held for the WHOLE of any test that counts orphan sweeps or
 /// reads/writes the shared archive, so a concurrently-running test cannot
@@ -419,8 +421,7 @@ async fn run_unavailable_project_state_child(child_marker: &str) {
                     Err(error) => format!("F1 child wait failed: {error}"),
                     _ => "F1 child exceeded 60 seconds".to_string(),
                 };
-                child.kill().expect("kill unfinished F1 child");
-                child.wait().expect("reap unfinished F1 child");
+                reap_unfinished_f1_child(&mut child);
                 break Err(reason);
             }
         }
@@ -436,4 +437,9 @@ async fn run_unavailable_project_state_child(child_marker: &str) {
     );
     let status = result.expect("isolated F1 child must finish within its deadline");
     assert!(status.success(), "isolated F1 child failed: {status}");
+}
+
+fn reap_unfinished_f1_child(child: &mut std::process::Child) {
+    child.kill().expect("kill unfinished F1 child");
+    child.wait().expect("reap unfinished F1 child");
 }

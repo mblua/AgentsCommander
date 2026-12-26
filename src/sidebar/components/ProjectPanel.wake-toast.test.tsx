@@ -13,9 +13,9 @@ const workgroupName = "wg-1-dev-team";
 const workgroupPath = `${projectPath}\\.ac\\${workgroupName}`;
 const replicaName = "dev-webpage-ui";
 const replicaPath = `${workgroupPath}\\__agent_${replicaName}`;
-const rowSelector = `[data-ac-testid="replica.row.quick.${automationIdPart(workgroupName)}.${automationIdPart(replicaName)}"]`;
+const rowSelector = `[data-ac-testid="replica.row.quick.${automationIdPart(replicaPath)}"]`;
 
-describe("ProjectPanel wake-a-stopped-replica toast (#2573)", () => {
+describe("ProjectPanel wake-a-stopped-replica toast", () => {
   describeRestartToast({
     failName: "waking_a_stopped_replica_shows_the_plain_error_toast",
     okName: "a_successful_wake_shows_no_toast",
@@ -32,7 +32,9 @@ describe("ProjectPanel wake-a-stopped-replica toast (#2573)", () => {
               task: null,
               taskTitle: "Wake toast",
               teamName: "dev-team",
-              agents: [{ name: replicaName, path: replicaPath, repoPaths: [], isCoordinator: true }],
+              agents: [
+                { name: replicaName, path: replicaPath, repoPaths: [], isCoordinator: true }
+              ],
             },
           ],
         }),

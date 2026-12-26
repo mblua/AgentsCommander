@@ -1,3 +1,7 @@
+//! Session restart commands: replace a running session with a new one through
+//! the selection transaction, then retire the old session.
+//! It owns no persistent data; it does not create sessions from scratch.
+
 pub(crate) mod context;
 pub(crate) mod execution;
 mod settlement;
@@ -21,9 +25,9 @@ pub(crate) use super::agent_command::resolve_restart_selected_agent_id;
 pub(crate) use super::agent_command::restart_skip_auto_resume_with_intent;
 #[cfg(test)]
 pub(crate) use super::agent_command::MatchedSelection;
-use crate::commands::session::prepare_restore_lifecycle_authority;
+use crate::commands::session::lifecycle::prepare_restore_lifecycle_authority;
+use crate::commands::session::lifecycle::LifecycleEntryAuthority;
 use crate::commands::session::restart::execution::execute_restart_transaction_in_context;
-use crate::commands::session::LifecycleEntryAuthority;
 use crate::config::settings::SettingsState;
 use crate::pty::manager::PtyManager;
 use crate::session::manager::SessionManager;
@@ -49,13 +53,13 @@ pub(crate) use crate::session::selection::RestartJobRequest;
 /// `skip_auto_resume = Some(false)`. A session is "deferred" (PTY `Exited(0)`
 /// at startup) for any of the following reasons:
 ///
-///   1. `restoreCoordinatorWakeState = false` (the new-policy default per
-///      issue #248) defers every persisted session regardless of agent type.
+///   1. `restoreCoordinatorWakeState = false` (the new-policy default)
+///      defers every persisted session regardless of agent type.
 ///   2. `restoreCoordinatorWakeState = true` defers all non-coordinator team
 ///      members (these are never auto-woken on startup under the new policy).
 ///   3. `restoreCoordinatorWakeState = true` defers coordinators whose PTY
 ///      status was `Exited(_)` at the prior shutdown (the state-sensitive
-///      branch added by issue #248).
+///      branch).
 ///   4. The user explicitly closed the session during the prior run.
 ///
 /// In all four cases, `skip_auto_resume = Some(false)` allows the next PTY
@@ -64,7 +68,10 @@ pub(crate) use crate::session::selection::RestartJobRequest;
 ///
 /// The restarted session is automatically activated, Telegram bridges are
 /// re-attached, and state is persisted.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "restart takes state handles plus agent, profile and resume options"
+)]
 pub async fn restart_session_inner<R: tauri::Runtime>(
     app: &AppHandle<R>,
     session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>,
@@ -89,7 +96,10 @@ pub async fn restart_session_inner<R: tauri::Runtime>(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "adds activate_after to the restart inputs of restart_session_inner"
+)]
 pub async fn restart_session_inner_with_activation<R: tauri::Runtime>(
     app: &AppHandle<R>,
     session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>,
@@ -118,7 +128,10 @@ pub async fn restart_session_inner_with_activation<R: tauri::Runtime>(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "full restart takes intent, comms override and gate enforcement too"
+)]
 pub(crate) async fn restart_session_inner_with_intent<R: tauri::Runtime>(
     app: &AppHandle<R>,
     _session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>,
@@ -150,7 +163,7 @@ pub(crate) async fn restart_session_inner_with_intent<R: tauri::Runtime>(
         )
         .await?;
 
-    // #2232 phase 4 section 5.2: the restart replaces the session UUID, so
+    // Section 5.2: the restart replaces the session UUID, so
     // `execute_restart_transaction` owns the reader lifecycle on both the
     // success and failure paths (release the old id, then raise the
     // replacement's own demands). Nothing reader-related is done here.

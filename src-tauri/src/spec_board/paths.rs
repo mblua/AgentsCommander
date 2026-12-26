@@ -1,3 +1,7 @@
+//! Spec board path checks: resolves the repo root from settings and validates user paths
+//! into a `ValidatedPath` (under a repo root, no link ancestors, no `.ac` component,
+//! supported extension). Filesystem access goes through `crate::filesystem::spec_board`.
+
 use std::path::{Component, Path, PathBuf};
 
 use crate::config::settings::AppSettings;
@@ -90,11 +94,21 @@ pub(crate) async fn validate_user_path(
         canonical_parent.join(suffix)
     };
 
+    accept_resolved_path(path, canonical_candidate, roots).await
+}
+
+/// Checks the real file behind `path`: `resolved` may differ from it when `path` is a link.
+pub(crate) async fn accept_resolved_path(
+    path: &Path,
+    resolved: PathBuf,
+    roots: Vec<PathBuf>,
+) -> Result<ValidatedPath, String> {
+    reject_unsupported_extension(&resolved)?;
     for root in roots {
-        if path_is_under(&canonical_candidate, &root) {
-            reject_link_ancestors(&root, &canonical_candidate).await?;
+        if path_is_under(&resolved, &root) {
+            reject_link_ancestors(&root, &resolved).await?;
             return Ok(ValidatedPath {
-                path: canonical_candidate,
+                path: resolved,
                 repo_root: root,
             });
         }
@@ -209,8 +223,8 @@ pub(crate) fn reject_unsupported_extension(path: &Path) -> Result<(), String> {
         .and_then(std::ffi::OsStr::to_str)
         .map(str::to_ascii_lowercase);
     match ext.as_deref() {
-        Some("mmd" | "mermaid" | "md") => Ok(()),
-        _ => Err("Spec board supports only .mmd, .mermaid, and .md files".to_string()),
+        Some("md") => Ok(()),
+        _ => Err("Spec board supports only .md files".to_string()),
     }
 }
 
@@ -229,7 +243,8 @@ pub(crate) fn path_is_under(path: &Path, root: &Path) -> bool {
     let root_key = path_compare_key(root);
     path_key == root_key
         || path_key
-            .strip_prefix(&(root_key + std::path::MAIN_SEPARATOR_STR))
+            // keys are always backslash-separated (path_compare_key)
+            .strip_prefix(&(root_key + "\\"))
             .is_some()
 }
 

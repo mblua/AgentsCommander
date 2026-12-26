@@ -1,3 +1,10 @@
+//! Project creation seeds default project skills according to the user's per-skill switch.
+//!
+//! `create_ac_project` makes the project directory and AC root if missing, pins both, takes
+//! the seed-manifest project gate, writes the root `.gitignore` and, only for a fresh root,
+//! the default context templates (recording each publication), then seeds the catalog.
+//! Low-level directory creation lives in `filesystem::projects`; it holds no state.
+
 use super::gitignore::ensure_ac_root_gitignore;
 use crate::config::ac_root::{ac_root_for_project, canonical_ac_root_label, existing_ac_root};
 use crate::filesystem::projects::{self as project_fs, discovery};
@@ -16,9 +23,21 @@ pub async fn check_project_path(path: String) -> Result<bool, String> {
 
 /// Create a canonical .ac/ directory inside the given path.
 #[tauri::command]
-pub async fn create_ac_project(path: String) -> Result<(), String> {
+pub async fn create_ac_project(
+    settings: tauri::State<'_, crate::config::settings::SettingsState>,
+    path: String,
+) -> Result<(), String> {
+    create_ac_project_with_settings(settings.inner(), path).await
+}
+
+/// `create_ac_project` with the settings state passed in (tests and the command share it).
+pub async fn create_ac_project_with_settings(
+    settings: &crate::config::settings::SettingsState,
+    path: String,
+) -> Result<(), String> {
+    let settings = std::sync::Arc::clone(settings);
     crate::config::seed_manifest::run_blocking_owned(move || {
-        // #1065 Stage F: the bare fresh-root create publishes its project context
+        // The bare fresh-root create publishes its project context
         // templates under the sole production token; a `#[cfg(test)]` lib build
         // stays non-emitting so unit fixtures keep manifest-free `.ac` roots.
         #[cfg(not(test))]
@@ -26,12 +45,13 @@ pub async fn create_ac_project(path: String) -> Result<(), String> {
         #[cfg(test)]
         let activation: Option<crate::config::seed_manifest::ManifestActivationToken> = None;
         create_ac_project_impl(&path, activation.as_ref(), |ac_root, on_publication| {
-            crate::config::session_context::create_default_context_templates_with_publications(
+            crate::config::session_context::create_default_context_templates_under_settings(
+                &settings,
                 ac_root,
                 on_publication,
             )
         })?;
-        // #1318 - a fresh `.ac` root seeds the catalog + masters immediately
+        // A fresh `.ac` root seeds the catalog + masters immediately
         // (no restart needed). INSIDE this blocking closure, so the gate acquire
         // runs on the blocking thread. Fail-soft: any error is logged and the
         // boot loop covers the project at the next boot.
@@ -141,7 +161,7 @@ where
     })?;
     if created {
         ensure_ac_root_gitignore(&ac_root)?;
-        // #1065 Stage F: record each freshly created project context template under
+        // Record each freshly created project context template under
         // the held gate at its commit-point time. A pre-existing `.ac` is not
         // backfilled (the `else` branch creates no templates), preserving the bare
         // create's no-backfill contract (acceptance item 38).

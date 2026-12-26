@@ -1,3 +1,7 @@
+//! Mailbox PTY spawn authority: decides when the mailbox poller may spawn or
+//! replace a PTY session for a delivery target.
+//! It owns no persistent data; it does not deliver message bodies.
+
 mod target;
 
 use super::poller::{owned_replacement_launch_recipe, read_guarded_agent_state, MailboxPoller};
@@ -150,11 +154,12 @@ impl MailboxPoller {
         }
         let in_memory_paths = {
             let settings = app.pty_settings();
-            let paths = settings.read().await.project_paths.clone();
-            paths
+            settings.read().await.project_paths.clone()
         };
         let mut paths =
-            match crate::config::settings::read_pty_input_project_paths_strict_offloaded().await {
+            match crate::config::settings::instance::read_pty_input_project_paths_strict_offloaded()
+                .await
+            {
                 Ok(paths) => paths.unwrap_or(in_memory_paths),
                 Err(_) => return None,
             };
@@ -285,7 +290,7 @@ impl MailboxPoller {
             matching,
             target,
         )?;
-        // #1271 - same-snapshot host shell: built from the SAME cloned
+        // Same-snapshot host shell: built from the SAME cloned
         // AppSettings that resolved the spawn above (mailbox.rs:5420), before
         // any await, so the pair can never mix across a configuration change.
         let host_shell = Some(crate::pty::backend::ResolvedAgentHostShell {
@@ -650,7 +655,10 @@ impl MailboxPoller {
         guard.restore_communication(id, communication.clone()).await
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "spawn consumes distinct borrowed proofs, each with its own lifetime"
+    )]
     pub(crate) fn spawn_pty_input_target<
         'poller,
         'host,

@@ -1,3 +1,9 @@
+//! `self-handoff-and-switch` CLI verb: queues a respawn of the caller's own Room replica
+//! session on another configured coding agent and/or profile letter, then a resume prompt
+//! from the archived `SELF-HANDOFF.md`. Owns `SelfSwitchArgs` and the
+//! `--list-coding-agents` discovery text built from settings. The CLI sends a
+//! `SELF_SWITCH_ACTION` message and waits only for the queue ack; the switch runs in the daemon.
+
 use clap::Args;
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -122,7 +128,7 @@ fn single_quote_arg_for_copy(arg: &str) -> String {
 }
 
 fn render_coding_agent_discovery(settings: &crate::config::settings::AppSettings) -> String {
-    // #2716 (B3, option C): an unreadable agents layer is not "none configured".
+    // An unreadable agents layer is not "none configured".
     if let Some(path) = settings.agents_layer.unreadable_path() {
         return crate::config::settings::agents_unreadable_cli_error(path);
     }

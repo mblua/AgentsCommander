@@ -1,10 +1,14 @@
+//! Wake receipt helpers for internal delivery, private to the parent module.
+//! `background_resume` decides resume; `mark_response_submitted` records response wake work.
+//! `check_cancellation` and `check_purge` stop delivery when canceled or purged.
+
 use crate::config::coordinator_clocks::CoordinatorClocksState;
 use crate::phone::mailbox::handoff::internal_wake_resumes;
 use crate::phone::mailbox::pty_claim::ResponseWakeWork;
 use crate::phone::types::OutboxMessage;
 use uuid::Uuid;
 
-// #2411 An idle auto-close destroys the record, so a no-session wake of an
+// An idle auto-close destroys the record, so a no-session wake of an
 // auto-closed orchestrator resumes its conversation. Same key as create and
 // auto-close. The std mutex is never held across an await.
 pub(super) fn background_resume(
@@ -40,25 +44,32 @@ pub(super) fn mark_response_submitted(response: Option<&ResponseWakeWork>, msg: 
             None
         }
     }) {
-        if let Ok(candidate) = attempt.candidate.lock() {
-            if let Some(candidate) = candidate.as_ref() {
+        match attempt.candidate.lock() {
+            Ok(candidate) => {
+                if let Some(candidate) = candidate.as_ref() {
+                    response_diag_local!(
+                        "mark_request_submitted",
+                        "true_invocation",
+                        Uuid::parse_str(&msg.id).ok()
+                    );
+                    attempt
+                        .state
+                        .mark_request_submitted(&candidate.context, true);
+                } else {
+                    response_diag_local!(
+                        "mark_request_submitted",
+                        "candidate_absent",
+                        None::<Uuid>
+                    );
+                }
+            }
+            _ => {
                 response_diag_local!(
                     "mark_request_submitted",
-                    "true_invocation",
-                    Uuid::parse_str(&msg.id).ok()
+                    "candidate_lock_failure",
+                    None::<Uuid>
                 );
-                attempt
-                    .state
-                    .mark_request_submitted(&candidate.context, true);
-            } else {
-                response_diag_local!("mark_request_submitted", "candidate_absent", None::<Uuid>);
             }
-        } else {
-            response_diag_local!(
-                "mark_request_submitted",
-                "candidate_lock_failure",
-                None::<Uuid>
-            );
         }
     } else {
         response_diag_local!(

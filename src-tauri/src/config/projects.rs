@@ -7,13 +7,15 @@
 //! mutable `&mut AppSettings` borrow plus a `&Path`. Callers own the
 //! lock-acquire and the `save_settings` call.
 
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 pub(crate) mod ac_root_gitignore;
 
 use crate::filesystem::config_locations;
 use crate::filesystem::projects as project_fs;
 use std::collections::HashSet;
 use std::ops::ControlFlow;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use super::ac_root::{ac_root_for_project, existing_ac_root, has_ac_root};
 use super::settings::AppSettings;
@@ -27,6 +29,24 @@ pub(crate) use super::settings::{
     display_canonical, normalize_for_compare, IssueKind, ProjectPathPersistenceState,
     ProjectSource, RawJsonField, RawStringField, ResolvedPair, SideStatus, StructuralIssue,
 };
+
+/// Ensure the Project AC Root .gitignore exists and contains all required exclusion patterns.
+/// Called during project creation, workgroup creation, and opportunistically during discovery.
+///
+/// Also ignores every configured agent's instructions filename, read
+/// from the saved settings. Callers that already hold an `AppSettings` call
+/// [`self::ac_root_gitignore::ensure_ac_root_gitignore_with_names`] directly.
+pub(crate) fn ensure_ac_root_gitignore(ac_root: &Path) -> Result<(), String> {
+    // Test builds never read the developer's real `settings.json` through this
+    // writer: they get the legacy floor rows only.
+    #[cfg(not(test))]
+    let configured = crate::config::agent_command::managed_instructions_filenames(
+        &crate::config::settings::load_settings_for_cli_strict()?,
+    );
+    #[cfg(test)]
+    let configured: Vec<String> = Vec::new();
+    self::ac_root_gitignore::ensure_ac_root_gitignore_with_names(ac_root, &configured)
+}
 
 pub(crate) fn configured_project_is_dir(path: &Path) -> bool {
     project_fs::project_path_is_dir(path)
@@ -104,6 +124,15 @@ pub enum ProjectError {
         operation: &'static str,
         error: String,
     },
+    #[error(
+        "project folder name '{name}' is already used by project '{existing_name}' at \
+         {existing_path}; rename the folder or remove that project first"
+    )]
+    DuplicateProjectName {
+        name: String,
+        existing_name: String,
+        existing_path: String,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -145,6 +174,7 @@ pub fn register_existing_project(
         return Err(ProjectError::AcRootMissing(abs));
     }
     let abs_str = abs.to_string_lossy().into_owned();
+    ensure_unique_project_name(settings, &abs_str)?;
     let registered = upsert_project_path(settings, &abs_str);
     Ok(ProjectRegistration {
         path: abs_str,
@@ -168,7 +198,7 @@ pub fn register_new_project(
     let store = NewProjectSettingsStore::CallerOwned;
     #[cfg(not(test))]
     let store = NewProjectSettingsStore::Production;
-    // #1065 Stage F: production activates seed-manifest emission for the CLI
+    // Stage F: production activates seed-manifest emission for the CLI
     // `new-project` fresh-root registration path; a `#[cfg(test)]` lib build stays
     // non-emitting so existing unit tests keep manifest-free temp projects.
     #[cfg(not(test))]
@@ -191,15 +221,15 @@ impl NewProjectSettingsStore {
     fn begin(
         &self,
         settings: &AppSettings,
-    ) -> Result<Option<crate::config::settings::SettingsProjectTransaction>, ProjectError> {
-        let target: crate::config::settings::SettingsFileTarget = match self {
+    ) -> Result<Option<super::settings::instance::SettingsProjectTransaction>, ProjectError> {
+        let target: super::settings::instance::SettingsFileTarget = match self {
             #[cfg(test)]
             Self::CallerOwned => return Ok(None),
             #[cfg(test)]
-            Self::Path(path) => crate::config::settings::SettingsFileTarget::for_test_path(path),
+            Self::Path(path) => super::settings::instance::SettingsFileTarget::for_test_path(path),
             #[cfg(not(test))]
             Self::Production => {
-                crate::config::settings::instance_settings_target().ok_or_else(|| {
+                super::settings::instance::instance_settings_target().ok_or_else(|| {
                     ProjectError::ProjectSettingsFailed {
                         operation: "refresh",
                         error: "Could not determine settings directory".to_string(),
@@ -223,16 +253,19 @@ fn register_new_project_with_store(
     store: NewProjectSettingsStore,
     activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
 ) -> Result<ProjectRegistration, ProjectError> {
+    check_new_project_name(settings, raw_path)?;
+    let seeding = settings.project_skill_seeding.clone();
     let prepared = prepare_new_project_impl(raw_path, activation, |ac_root, on_publication| {
         crate::config::session_context::create_default_context_templates_with_publications(
             ac_root,
+            seeding.saved(),
             on_publication,
         )
     })?;
     let mut transaction = store.begin(settings)?;
-    let checkpoint: Option<crate::config::settings::SettingsProjectCheckpoint> = transaction
+    let checkpoint: Option<super::settings::instance::SettingsProjectCheckpoint> = transaction
         .as_ref()
-        .map(crate::config::settings::SettingsProjectTransaction::checkpoint)
+        .map(super::settings::instance::SettingsProjectTransaction::checkpoint)
         .transpose()
         .map_err(|error| ProjectError::ProjectSettingsFailed {
             operation: "refresh",
@@ -256,7 +289,7 @@ fn register_new_project_with_store(
             error: "project metadata is malformed".to_string(),
         });
     }
-    let result = commit_prepared_new_project(&mut candidate, &prepared);
+    let result = commit_prepared_new_project(&mut candidate, &prepared)?;
     prepared.revalidate()?;
     let saved = result.created || result.registered;
     if saved {
@@ -323,8 +356,11 @@ impl PreparedNewProject {
     }
 }
 
-pub(crate) fn prepare_new_project(raw_path: &str) -> Result<PreparedNewProject, ProjectError> {
-    // #1065 Stage F: the production build activates seed-manifest emission for the
+pub(crate) fn prepare_new_project(
+    raw_path: &str,
+    settings: &crate::config::settings::SettingsState,
+) -> Result<PreparedNewProject, ProjectError> {
+    // Stage F: the production build activates seed-manifest emission for the
     // GUI/web fresh-root registration path; a `#[cfg(test)]` lib build stays
     // non-emitting so existing unit tests keep manifest-free temp projects.
     #[cfg(not(test))]
@@ -332,7 +368,8 @@ pub(crate) fn prepare_new_project(raw_path: &str) -> Result<PreparedNewProject, 
     #[cfg(test)]
     let activation: Option<crate::config::seed_manifest::ManifestActivationToken> = None;
     prepare_new_project_impl(raw_path, activation.as_ref(), |ac_root, on_publication| {
-        crate::config::session_context::create_default_context_templates_with_publications(
+        crate::config::session_context::create_default_context_templates_under_settings(
+            settings,
             ac_root,
             on_publication,
         )
@@ -411,14 +448,14 @@ where
         .revalidate_owner()
         .map_err(|error| ProjectError::ProjectSetupChanged(abs.clone(), error.to_string()))?;
     if created {
-        if let Err(e) = crate::commands::ac_discovery::ensure_ac_root_gitignore(&ac_root) {
+        if let Err(e) = ensure_ac_root_gitignore(&ac_root) {
             return Err(ProjectError::AcRootGitignoreFailed(ac_root.clone(), e));
         }
     } else {
         // Gitignore sweep (Round-1 G15): best-effort when `.ac` pre-existed
         // because a transient FS error on someone else's gitignore should not
         // fail registration of a valid project.
-        if let Err(e) = crate::commands::ac_discovery::ensure_ac_root_gitignore(&ac_root) {
+        if let Err(e) = ensure_ac_root_gitignore(&ac_root) {
             log::warn!(
                 concat!(
                     "[projects] gitignore sweep failed on pre-existing ",
@@ -431,7 +468,7 @@ where
     }
 
     {
-        // #1065 Stage F: record each freshly created project context template into
+        // Stage F: record each freshly created project context template into
         // the seed manifest at its commit-point time, under the gate held since
         // acquisition (plan sections 5.2/6.3). `activation` is `None` for a test or
         // unactivated caller, so the closure is a no-op and setup stays manifest-free.
@@ -469,16 +506,22 @@ where
 pub(crate) fn commit_prepared_new_project(
     settings: &mut AppSettings,
     prepared: &PreparedNewProject,
-) -> ProjectRegistration {
+) -> Result<ProjectRegistration, ProjectError> {
     let abs_str = prepared.abs.to_string_lossy().into_owned();
+    ensure_unique_project_name(settings, &abs_str)?;
     let registered = upsert_project_path(settings, &abs_str);
-    ProjectRegistration {
+    Ok(ProjectRegistration {
         path: abs_str,
         registered,
         created: prepared.created,
-    }
+    })
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the match arm runs only when exactly one match exists"
+)]
 pub fn resolve_project_reference(
     project_paths: &[String],
     raw_project: &str,
@@ -558,7 +601,7 @@ fn upsert_project_path(settings: &mut AppSettings, abs_path: &str) -> bool {
     appended
 }
 
-/// #778: remove the entry whose `normalize_for_compare` key matches `abs_path`,
+/// Remove the entry whose `normalize_for_compare` key matches `abs_path`,
 /// then re-derive the legacy `project_path` head. The inverse of
 /// `upsert_project_path`; used by the `remove_project` command AFTER it has
 /// reconciled `project_paths` from disk, so removing against the fresh list
@@ -579,7 +622,7 @@ pub fn remove_project_path(settings: &mut AppSettings, abs_path: &str) -> bool {
     removed
 }
 
-/// #881: move `abs_path` from the active list to the archived list.
+/// Move `abs_path` from the active list to the archived list.
 pub fn archive_project_path(settings: &mut AppSettings, abs_path: &str) -> bool {
     let key = normalize_for_compare(abs_path);
     let matched = settings
@@ -744,6 +787,81 @@ fn path_compare_key(s: &str) -> String {
         s.strip_prefix(r"\\?\").unwrap_or(s).to_string()
     };
     normalize_for_compare(&without_extended)
+}
+
+/// #5339: the folder a path points to. Canonical when it exists (follows
+/// symlinks); otherwise a lexical clean so a trailing `..` is resolved.
+fn resolved_project_path(raw: &str) -> PathBuf {
+    let path = Path::new(raw);
+    if let Ok(canonical) = project_fs::canonical_project_path(path) {
+        return canonical;
+    }
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// (identity key, folder name) of a project path.
+fn project_identity(raw: &str) -> (String, Option<String>) {
+    let resolved = resolved_project_path(raw);
+    let name = resolved
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    (path_compare_key(&resolved.to_string_lossy()), name)
+}
+
+/// #5339: reject a folder name already used by another active or archived
+/// project (case-insensitive). Re-opening the same folder is never checked.
+fn ensure_unique_project_name(settings: &AppSettings, abs_path: &str) -> Result<(), ProjectError> {
+    let (key, name) = project_identity(abs_path);
+    if settings
+        .project_paths
+        .iter()
+        .any(|p| project_identity(p).0 == key)
+    {
+        return Ok(());
+    }
+    let Some(name) = name else {
+        return Ok(());
+    };
+    let folded = name.to_lowercase();
+    let clash = settings
+        .project_paths
+        .iter()
+        .chain(&settings.archived_project_paths)
+        .find_map(|p| match project_identity(p) {
+            (other_key, Some(other)) if other_key != key && other.to_lowercase() == folded => {
+                Some((other, p.clone()))
+            }
+            _ => None,
+        });
+    match clash {
+        Some((existing_name, existing_path)) => Err(ProjectError::DuplicateProjectName {
+            name,
+            existing_name,
+            existing_path,
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Pre-check for new-project flows, before any filesystem effect.
+pub(crate) fn check_new_project_name(
+    settings: &AppSettings,
+    raw_path: &str,
+) -> Result<(), ProjectError> {
+    let abs = absolutise(raw_path)?;
+    ensure_unique_project_name(settings, &abs.to_string_lossy())
 }
 
 #[cfg(test)]

@@ -1,18 +1,18 @@
-//! The resolution and routing seam for API sends (#791 §8, §0.5 HIGH-3).
+//! The resolution and routing seam for API sends.
 //!
 //! Both the filesystem poller and the API resolve and route through the SAME
 //! `can_communicate` / `resolve_agent_target`, so the two planes cannot diverge
 //! in canonicalization for the non-root verb set. Actuation is NOT performed
 //! here: `api/handlers/send.rs` queues the send durably and `api/dispatcher.rs`
 //! delivers it through `MailboxPoller::deliver_wake_with_origin` with
-//! `WakeDeliveryOrigin::DbQueue` (#1177 removed the inline delivery path that
-//! used to live in this file). Root-Agent routing is intentionally API-excluded
+//! `WakeDeliveryOrigin::DbQueue`. Root-Agent routing is intentionally API-excluded
 //! in increment 1 (`can_communicate` does not model the root branches) and
 //! rejected at the boundary.
 
 use std::path::Path;
 
 use crate::api::message_store::INLINE_BODY_MAX_BYTES;
+use crate::config::sessions_persistence::PersistedPeerIndex;
 use crate::config::settings::SettingsState;
 
 use super::error::ApiError;
@@ -162,7 +162,7 @@ pub async fn resolve_api_send_target<H: ApiSendSettings + ?Sized>(
 pub fn lean_peers_via_api(
     bound_root: &str,
 ) -> Result<Vec<crate::config::teams::peer_projection::LeanPeerInfo>, ApiError> {
-    crate::config::teams::lean_peers(bound_root)
+    crate::config::teams::lean_peers::<PersistedPeerIndex>(bound_root)
         .map_err(|e| ApiError::Internal(format!("peer discovery failed: {e}")))
 }
 

@@ -1,3 +1,8 @@
+//! Tauri commands for the resource monitor: `get_resource_snapshot` and `kill_resource_group`.
+//! Runs the kill transaction through the selection coordinator, verifies the group settled
+//! and finalizes dead sessions with bounded retries.
+//! Snapshot and termination logic is delegated to `crate::resource_monitor`.
+
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -33,7 +38,7 @@ pub async fn get_resource_snapshot(
         .map_err(|e| e.to_string())
 }
 
-/// #647 A: route the manual RM Kill through the per-agent Job Object (the only
+/// A: route the manual RM Kill through the per-agent Job Object (the only
 /// mechanism that bypasses per-handle `PROCESS_TERMINATE` stripping by an AV/EDR),
 /// then VERIFY the kill via the reaper before tearing the session down.
 ///
@@ -233,7 +238,7 @@ const SETTLE_BUDGET: Duration = Duration::from_millis(2500);
 /// Re-poll interval while a concurrent kill owns the `Terminating` state.
 const SETTLE_POLL: Duration = Duration::from_millis(75);
 
-/// #647 (Step 7): re-run `kill_group` until the group leaves `Terminating` or the
+/// Step 7: re-run `kill_group` until the group leaves `Terminating` or the
 /// budget elapses. `kill_group` is idempotent under concurrency: while another call
 /// owns `Terminating` it early-returns that state with no side effects; once the owner
 /// settles to `Terminated` it early-returns `Terminated`; a settled `Quarantined`
@@ -278,7 +283,7 @@ async fn verify_kill_settled_diagnostic(
     }
 }
 
-/// #647 A (grinch HIGH-1 invariant): finalize the kill (full PTY teardown + flip the
+/// Grinch HIGH-1 invariant: finalize the kill (full PTY teardown + flip the
 /// tile to `Exited`) ONLY on a result whose state is the verified `Terminated`. This is
 /// STRICTER than `!quarantined`: `kill_group`'s early return for an already-`Terminating`
 /// group (a concurrent kill, e.g. a watchdog tick still mid observe/verify) also reports

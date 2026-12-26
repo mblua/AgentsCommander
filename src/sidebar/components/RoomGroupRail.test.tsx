@@ -1,21 +1,16 @@
 // @vitest-environment jsdom
 import { createSignal, onCleanup, onMount, Show } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AcWorkgroup, Session, WorkgroupGroupsConfig } from "../../shared/types";
+import type { AcWorkgroup, CiState, Session, WorkgroupGroupsConfig } from "../../shared/types";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
-  click,
-  contextMenu,
-  input,
-  renderWithFakeTransport,
-  resetUiStoresForTests,
-  session,
-  waitFor,
+  __disposeSettingsSubscriptionsForTests, settingsStore,
+} from "../../shared/stores/settings";
+import {
+  click, contextMenu, input, renderWithFakeTransport, resetUiStoresForTests, session, waitFor,
 } from "../../shared/testing/ui-harness";
-import type { ProjectState } from "../stores/project";
 import { sessionsStore } from "../stores/sessions";
 import { remoteActivityStore } from "../stores/remote-activity";
-import type { CiState } from "../../shared/types";
 import {
   defaultGroupsConfig,
   defaultNonStop,
@@ -26,7 +21,7 @@ import { entityDirNumber, entityShortLabel } from "../../shared/entity-prefix";
 import RoomGroupRail from "./RoomGroupRail";
 import { setLogLevel } from "../../shared/console-capture";
 import { __setTransportForTests, type RailDiagnosticRecord } from "../../shared/ipc";
-import { projectStore } from "../stores/project";
+import { projectStore, type ProjectState } from "../stores/project";
 import { railEntity } from "../rail-diagnostics";
 
 const projectPath = "C:\\Project";
@@ -336,6 +331,7 @@ async function openGroupsEditorFrom(el: Element): Promise<void> {
   await waitFor(() => expect(target("workgroupGroups.contextMenu").textContent).toContain("Edit"));
   click(target("workgroupGroups.contextMenu.edit"));
   await waitFor(() => expect(target("workgroupGroups.modal")).not.toBeNull());
+  await settingsStore.load().catch(() => {});
 }
 
 /** A session that makes the given workgroup "working" (running dot class). */
@@ -349,7 +345,7 @@ function replicaSession(roomName: string, overrides: Partial<Session> = {}): Ses
   });
 }
 
-// #2202 - the CI half of the rail. The replica's configured `repoPaths` carries
+// The CI half of the rail. The replica's configured `repoPaths` carries
 // the EXACT string the remote-activity payload is keyed by (the map normalizes
 // nothing), and the store replaces the WHOLE map per update, so every repo of
 // interest is published in ONE call.
@@ -457,6 +453,7 @@ describe("RoomGroupRail", () => {
   });
 
   afterEach(() => {
+    __disposeSettingsSubscriptionsForTests();
     resetUiStoresForTests();
     document.body.replaceChildren();
     vi.useRealTimers();
@@ -673,7 +670,7 @@ describe("RoomGroupRail", () => {
     }
   });
 
-  it("shows the working dot on All and on the group whose workgroup is running (#746)", async () => {
+  it("shows the working dot on All and on the group whose workgroup is running", async () => {
     const { rendered } = mountPreparedRail([replicaSession("wg-1-dev-team")]);
     try {
       await waitFor(() => expect(railButtonOrder()).toEqual(["all", "ungrouped", "ui", "rust"]));
@@ -693,7 +690,7 @@ describe("RoomGroupRail", () => {
     }
   });
 
-  it("shows the working dot on Ungrouped when an ungrouped workgroup is running (#746)", async () => {
+  it("shows the working dot on Ungrouped when an ungrouped workgroup is running", async () => {
     const { rendered } = mountPreparedRail([replicaSession("wg-3-docs-team")]);
     try {
       await waitFor(() => expect(railButtonOrder()).toEqual(["all", "ungrouped", "ui", "rust"]));
@@ -703,7 +700,7 @@ describe("RoomGroupRail", () => {
     }
   });
 
-  it("keeps every dot off for waiting/pending agents, matching the counter (#746)", async () => {
+  it("keeps every dot off for waiting/pending agents, matching the counter", async () => {
     const fake = new FakeTransport();
     fake.resolve("get_project_groups", groupsConfig());
     sessionsStore.setSessions([
@@ -721,7 +718,7 @@ describe("RoomGroupRail", () => {
     }
   });
 
-  it("focuses and selects the new row's name input after Add group (#746)", async () => {
+  it("focuses and selects the new row's name input after Add group", async () => {
     const fake = new FakeTransport();
     fake.resolve("get_project_groups", groupsConfig());
 
@@ -744,7 +741,7 @@ describe("RoomGroupRail", () => {
       });
 
       // Typing must not drop focus: <Index> keeps the row's DOM stable while
-      // updateGroup replaces the row object per keystroke (the #614 trap).
+      // updateGroup replaces the row object per keystroke (the keyed-row trap).
       input(added, "B");
       input(added, "Ba");
       await waitFor(() => {
@@ -757,7 +754,7 @@ describe("RoomGroupRail", () => {
     }
   });
 
-  it("#777 pins the Non-stop button after Ungrouped with the live counter + running dot", async () => {
+  it("pins the Non-stop button after Ungrouped with the live counter + running dot", async () => {
     const fake = new FakeTransport();
     fake.resolve(
       "get_project_groups",
@@ -781,7 +778,7 @@ describe("RoomGroupRail", () => {
     }
   });
 
-  it("#777 hides the Non-stop button when show=false", async () => {
+  it("hides the Non-stop button when show=false", async () => {
     const fake = new FakeTransport();
     fake.resolve("get_project_groups", groupsConfig({ nonStop: { ...defaultNonStop(), show: false } }));
     fake.onInvoke("update_project_groups", (args) => args.config);
@@ -795,7 +792,7 @@ describe("RoomGroupRail", () => {
     }
   });
 
-  it("#2036 excludes Alert me!-only rooms from the Ungrouped counter", async () => {
+  it("excludes Alert me!-only rooms from the Ungrouped counter", async () => {
     const fake = new FakeTransport();
     fake.resolve(
       "get_project_groups",
@@ -823,7 +820,7 @@ describe("RoomGroupRail", () => {
     }
   });
 
-  it("#2036 keeps a hidden Alert me!-only room out of Ungrouped", async () => {
+  it("keeps a hidden Alert me!-only room out of Ungrouped", async () => {
     const fake = new FakeTransport();
     fake.resolve(
       "get_project_groups",
@@ -878,7 +875,7 @@ describe("RoomGroupRail", () => {
 
     const { rendered } = mountReorderRail(groupsConfig(), fake);
     try {
-      const { projectRail, ui, rust } = await measureReorderTargets();
+      const { ui } = await measureReorderTargets();
 
       vi.useFakeTimers();
       pointer(ui, "pointerdown", { clientY: 90 });
@@ -913,7 +910,7 @@ describe("RoomGroupRail", () => {
 
     const { rendered } = mountReorderRail(config, fake);
     try {
-      const { projectRail, ui, rust, docs } = await measureReorderTargets(true);
+      const { rust } = await measureReorderTargets(true);
 
       vi.useFakeTimers();
       pointer(rust, "pointerdown", { clientY: 124 });
@@ -935,7 +932,7 @@ describe("RoomGroupRail", () => {
 
     const { rendered } = mountReorderRail(config, fake);
     try {
-      const { projectRail, ui, rust, docs } = await measureReorderTargets(true);
+      const { docs } = await measureReorderTargets(true);
 
       vi.useFakeTimers();
       pointer(docs, "pointerdown", { clientY: 158 });
@@ -960,7 +957,7 @@ describe("RoomGroupRail", () => {
 
     const { rendered } = mountReorderRail(config, fake);
     try {
-      const { projectRail, ui, rust, docs } = await measureReorderTargets(true);
+      const { docs } = await measureReorderTargets(true);
 
       vi.useFakeTimers();
       pointer(docs, "pointerdown", { clientY: 158 });
@@ -992,7 +989,7 @@ describe("RoomGroupRail", () => {
     try {
       window.addEventListener("unhandledrejection", onUnhandled);
       ({ rendered } = mountReorderRail(groupsConfig(), fake));
-      const { projectRail, ui, rust } = await measureReorderTargets();
+      const { ui } = await measureReorderTargets();
 
       vi.useFakeTimers();
       pointer(ui, "pointerdown", { clientY: 90 });
@@ -1076,7 +1073,7 @@ describe("RoomGroupRail", () => {
   });
 });
 
-// #1614 section 9.1 frontend tests / section 15.4. F4 (`RoomGroupRail.tsx:67`,
+// Section 9.1 frontend tests / section 15.4. F4 (`RoomGroupRail.tsx:67`,
 // `roomNumber`, the rail SORT KEY) and F5 (`:72`, `roomTooltipLabel`, the visible
 // tooltip row). Left unrewired, F4 collapses every Room to
 // `Number.MAX_SAFE_INTEGER` and sorts it last, and F5 shows the raw directory
@@ -1086,7 +1083,7 @@ describe("RoomGroupRail", () => {
 // The legacy `wg-*` projects above are deliberately untouched (Rule P2): the
 // label is an IDENTITY, so decision D7 requires a Room to read ROOM1 and a
 // legacy Workgroup to keep reading WG1 in the very same rail.
-describe("RoomGroupRail, Rooms (#1614 F4/F5)", () => {
+describe("RoomGroupRail, Rooms", () => {
   beforeEach(() => {
     resetUiStoresForTests();
   });
@@ -1170,7 +1167,7 @@ describe("RoomGroupRail, Rooms (#1614 F4/F5)", () => {
     expect(roomTooltipLabel("not-an-entity")).toBe("not-an-entity");
   });
 
-  it("#2202 counts a CI-only room in the counter, the dot and the tooltip", async () => {
+  it("counts a CI-only room in the counter, the dot and the tooltip", async () => {
     const fake = new FakeTransport();
     fake.resolve("get_project_groups", groupsConfig({ groups: [] }));
     publishCi([[ciRepoPath("wg-1-dev-team"), "running"]]);
@@ -1195,7 +1192,7 @@ describe("RoomGroupRail, Rooms (#1614 F4/F5)", () => {
     }
   });
 
-  it("#2202 shows the replica row and the CI row for a room that is both", async () => {
+  it("shows the replica row and the CI row for a room that is both", async () => {
     const fake = new FakeTransport();
     fake.resolve("get_project_groups", groupsConfig({ groups: [] }));
     sessionsStore.setSessions([replicaSession("wg-1-dev-team")]);
@@ -1219,7 +1216,7 @@ describe("RoomGroupRail, Rooms (#1614 F4/F5)", () => {
     }
   });
 
-  it("#2202 leaves the counter at 0/1 when the CI repo belongs to a non-coordinator", async () => {
+  it("leaves the counter at 0/1 when the CI repo belongs to a non-coordinator", async () => {
     const fake = new FakeTransport();
     fake.resolve("get_project_groups", groupsConfig({ groups: [] }));
     publishCi([[ciRepoPath("wg-1-dev-team"), "running"]]);
@@ -1240,7 +1237,7 @@ describe("RoomGroupRail, Rooms (#1614 F4/F5)", () => {
     }
   });
 
-  it("#2202 sorts the tooltip by room number across both row kinds", async () => {
+  it("sorts the tooltip by room number across both row kinds", async () => {
     const fake = new FakeTransport();
     fake.resolve("get_project_groups", groupsConfig({ groups: [] }));
     // wg2 works, wg1 only runs CI. Room number wins over row kind: an
@@ -1269,6 +1266,7 @@ describe("RoomGroupRail, Rooms (#1614 F4/F5)", () => {
 describe("RoomGroupRail native menu boundary", () => {
   beforeEach(() => resetUiStoresForTests());
   afterEach(() => {
+    __disposeSettingsSubscriptionsForTests();
     setLogLevel("info");
     resetUiStoresForTests();
     document.body.replaceChildren();
@@ -1387,6 +1385,7 @@ describe("RoomGroupRail native menu boundary", () => {
       expect(peerOpen()).toBe(true);
       expect(bubble).toHaveBeenCalledTimes(1);
       if (action === "edit") {
+        await settingsStore.load().catch(() => {});
         expect(document.querySelectorAll('[data-ac-testid="workgroupGroups.modal"]')).toHaveLength(1);
         expect(mounted.fake.callsFor("update_project_groups")).toHaveLength(0);
       } else {

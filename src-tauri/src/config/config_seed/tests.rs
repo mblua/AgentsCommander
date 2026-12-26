@@ -28,11 +28,8 @@ fn ctx_with(replica: &Path, ac_root: Option<&Path>, matrix: Option<&Path>) -> Pl
     }
 }
 
-fn seed_cfg(dest: &str) -> ConfigSeedConfig {
-    ConfigSeedConfig {
-        enabled: true,
-        dest: dest.to_string(),
-    }
+fn seed_cfg(dest: &str) -> String {
+    dest.to_owned()
 }
 
 fn write_file(path: &Path, content: &[u8]) {
@@ -73,7 +70,7 @@ fn seed_swap_fixture() -> (tempfile::TempDir, ResolvedConfigSeed, PathBuf) {
     (temp, resolved, replica)
 }
 
-// ---- #2162 OS-aware tiers ---------------------------------------------
+// ---- OS-aware tiers ---------------------------------------------
 
 /// Expected candidate pair (OS variant first, then base) for one tier.
 fn os_pair(tier: ConfigSeedTier, root: &Path, folder: &str, os: &str) -> Vec<ConfigSeedCandidate> {

@@ -22,7 +22,7 @@ import { splitRoomsByActive, splitRoomsByWorking } from "./room-session";
 import RoomGroupRail from "./RoomGroupRail";
 import type { CiState } from "../../shared/types";
 
-// #1755 leg 2 — ProjectPanel must put `working` on the right elements in the
+// ProjectPanel must put `working` on the right elements in the
 // right states and take it off again. Every test below carries its idle control
 // INSIDE the same run, so a detector that tints everything fails rather than
 // passing on a lucky positive.
@@ -47,7 +47,7 @@ const ORCHESTRATOR = "orchestrator";
 const WORKER = "worker";
 const BYSTANDER = "bystander";
 
-// #1783 - the second room. It exists to separate "this room is working" from
+// The second room. It exists to separate "this room is working" from
 // "something somewhere is working". With a single room those are the same
 // proposition in every frame, so no single-room test can tell them apart. It is
 // mutation M6 in the plan's section 8 that this room kills, and nothing else in
@@ -62,9 +62,9 @@ const sessionName = (name: string, wg = wgName): string => `${wg}/${name}`;
 const sessionId = (name: string): string => `session-${name}`;
 
 const rowTestId = (context: string, replica: string, wg = wgName): string =>
-  `replica.row.${automationIdPart(context)}.${automationIdPart(wg)}.${automationIdPart(replica)}`;
+  `replica.row.${automationIdPart(context)}.${automationIdPart(replicaPath(replica, wg))}`;
 
-// #2131 - the repo every row in the CI tint block points at. `ciRepoPath()` is the
+// The repo every row in the CI tint block points at. `ciRepoPath()` is the
 // exact string the remote-activity payload is keyed by, which is why it is written
 // once and shared by the discovery and the publish helper.
 const CI_REPO_DIR = "repo-AgentsCommander";
@@ -82,8 +82,18 @@ function ciDiscovery() {
         agents: [
           // Both room-1 rows carry the SAME repo path: the orchestrator must tint on
           // it and the worker must not, in the same render.
-          { name: ORCHESTRATOR, path: replicaPath(ORCHESTRATOR), repoPaths: [ciRepoPath()], isCoordinator: true },
-          { name: WORKER, path: replicaPath(WORKER), repoPaths: [ciRepoPath()], isCoordinator: false },
+          {
+            name: ORCHESTRATOR,
+            path: replicaPath(ORCHESTRATOR),
+            repoPaths: [ciRepoPath()],
+            isCoordinator: true
+          },
+          {
+            name: WORKER,
+            path: replicaPath(WORKER),
+            repoPaths: [ciRepoPath()],
+            isCoordinator: false
+          },
         ],
       },
       {
@@ -98,7 +108,12 @@ function ciDiscovery() {
             repoPaths: [ciRepoPath(IDLE_ROOM)],
             isCoordinator: true,
           },
-          { name: IDLE_MEMBER, path: replicaPath(IDLE_MEMBER, IDLE_ROOM), repoPaths: [], isCoordinator: false },
+          {
+            name: IDLE_MEMBER,
+            path: replicaPath(IDLE_MEMBER, IDLE_ROOM),
+            repoPaths: [],
+            isCoordinator: false
+          },
         ],
       },
     ],
@@ -135,7 +150,9 @@ async function mountCiPanel(options: { withRail?: boolean } = {}) {
   // that word too, so textContent is not a mount proof.
   await waitFor(() =>
     expect(
-      rendered.root.querySelector(`[data-ac-testid="${rowTestId("workgroups", ORCHESTRATOR, wgName)}"]`)
+      rendered.root.querySelector(
+        `[data-ac-testid="${rowTestId("workgroups", ORCHESTRATOR, wgName)}"]`
+      )
     ).not.toBeNull()
   );
   return { ...rendered, cleanup: () => { rendered.cleanup(); disposeActivity(); } };
@@ -153,11 +170,17 @@ function publishCi(ci: CiState, repoPath: string = ciRepoPath()): void {
 }
 
 /** The chip element for one row context and replica, by the test id the panel emits:
- *  `replica.repoBadge.<context>.<wg>.<replica>.<index>.<label>`. */
+ *  `replica.repoBadge.<context>.<replicaPath>.<index>.<label>`. */
 const chipSelector = (context: string, replica: string, wg: string = wgName): string =>
-  `[data-ac-testid="replica.repoBadge.${automationIdPart(context)}.${automationIdPart(wg)}.${automationIdPart(replica)}.0.${CI_REPO_LABEL}"]`;
+  `[data-ac-testid="replica.repoBadge.${automationIdPart(context)}`
+  + `.${automationIdPart(replicaPath(replica, wg))}.0.${CI_REPO_LABEL}"]`;
 
-function chip(root: HTMLElement, context: string, replica: string, wg: string = wgName): HTMLElement {
+function chip(
+  root: HTMLElement,
+  context: string,
+  replica: string,
+  wg: string = wgName
+): HTMLElement {
   const el = root.querySelector<HTMLElement>(chipSelector(context, replica, wg));
   if (!el) throw new Error(`missing repo chip: ${chipSelector(context, replica, wg)}`);
   return el;
@@ -195,7 +218,12 @@ function tintDiscovery() {
         task: null,
         taskTitle: "Working tint",
         agents: [
-          { name: ORCHESTRATOR, path: replicaPath(ORCHESTRATOR), repoPaths: [], isCoordinator: true },
+          {
+            name: ORCHESTRATOR,
+            path: replicaPath(ORCHESTRATOR),
+            repoPaths: [],
+            isCoordinator: true
+          },
           { name: WORKER, path: replicaPath(WORKER), repoPaths: [], isCoordinator: false },
           { name: BYSTANDER, path: replicaPath(BYSTANDER), repoPaths: [], isCoordinator: false },
         ],
@@ -247,7 +275,12 @@ function twoRoomDiscovery() {
         task: null,
         taskTitle: "Working tint",
         agents: [
-          { name: ORCHESTRATOR, path: replicaPath(ORCHESTRATOR), repoPaths: [], isCoordinator: true },
+          {
+            name: ORCHESTRATOR,
+            path: replicaPath(ORCHESTRATOR),
+            repoPaths: [],
+            isCoordinator: true
+          },
           { name: WORKER, path: replicaPath(WORKER), repoPaths: [], isCoordinator: false },
           { name: BYSTANDER, path: replicaPath(BYSTANDER), repoPaths: [], isCoordinator: false },
         ],
@@ -302,7 +335,7 @@ const subgroups = (root: HTMLElement): Element[] => [
 const anySubgroupWorking = (root: HTMLElement): boolean =>
   subgroups(root).some((el) => el.classList.contains("working"));
 
-describe("ProjectPanel working tint (#1755)", () => {
+describe("ProjectPanel working tint", () => {
   let cleanupDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -459,8 +492,10 @@ describe("ProjectPanel working tint (#1755)", () => {
     }
   });
 
-  it("7. a quick-access row still tints when its own orchestrator session is the only one working", async () => {
-    // Acceptance criterion 3. Since #1783 the quick-access predicate is
+  it(
+    "7. a quick-access row still tints when its own orchestrator session is the only one working",
+    async () => {
+    // Acceptance criterion 3. Since the change the quick-access predicate is
     // room-wide, so this test isolates the orchestrator: it is the ONLY working
     // agent in the room, which is the one case a peers-only implementation
     // (wiring the row to runningCoordinatorPeers) would get wrong. The two
@@ -493,8 +528,10 @@ describe("ProjectPanel working tint (#1755)", () => {
     }
   });
 
-  it("8. a quick-access row tints when a room member works and its own session is idle", async () => {
-    // #1783 acceptance criteria 1 and 2. Three controls live in this one render:
+  it(
+    "8. a quick-access row tints when a room member works and its own session is idle",
+    async () => {
+    // Acceptance criteria 1 and 2. Three controls live in this one render:
     // the control room's quick row (kills a constant-true predicate, a
     // project-wide "anything is working" predicate, and a room-wide check
     // hand-rolled off raw session status), and the SAME orchestrator's
@@ -515,7 +552,7 @@ describe("ProjectPanel working tint (#1755)", () => {
         replicaSession(IDLE_ORCHESTRATOR, "idle", false, IDLE_ROOM),
         replicaSession(IDLE_MEMBER, "running", true, IDLE_ROOM),
       ]);
-      // Gate only. True before and after #1783 and under every mutation probe,
+      // Gate only. True before and after the change and under every mutation probe,
       // so it settles the store without ever masking one.
       await waitFor(() =>
         expect(row(rendered.root, "workgroups", WORKER).classList.contains("working")).toBe(true)
@@ -539,7 +576,7 @@ describe("ProjectPanel working tint (#1755)", () => {
   });
 
   it("9. the room-wide rule does not leak into either .ac-wg-subgroup context", async () => {
-    // #1783 acceptance criteria 4 and 5. renderReplicaItem is a shared factory,
+    // Acceptance criteria 4 and 5. renderReplicaItem is a shared factory,
     // so an edit that forgets to condition on rowContext tints every member row
     // of a working room. TWO rowContext values render inside .ac-wg-subgroup,
     // "workgroups" (ProjectPanel.tsx:2870) and "selected" (:2810), and this test
@@ -592,7 +629,9 @@ describe("ProjectPanel working tint (#1755)", () => {
     }
   });
 
-  it("boundary: jsdom resolves this cascade by order, not specificity, so leg 2 never asserts colour", () => {
+  it(
+    "boundary: jsdom resolves this cascade by order, not specificity, so leg 2 never asserts colour",
+    () => {
     // Not one of leg 2's seven assertions. It pins the measured boundary the
     // plan relies on, so that the justification for pinning the cascade from the
     // bytes cannot go stale silently. The pair is the exact one from structural
@@ -628,7 +667,7 @@ describe("ProjectPanel working tint (#1755)", () => {
   });
 });
 
-describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
+describe("ProjectPanel orchestrator CI working tint", () => {
   let cleanupDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -644,7 +683,9 @@ describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
     document.body.replaceChildren();
   });
 
-  it("13. tints the orchestrator row in both room contexts while its chip is ci-running", async () => {
+  it(
+    "13. tints the orchestrator row in both room contexts while its chip is ci-running",
+    async () => {
     const rendered = await mountCiPanel();
     try {
       sessionsStore.setSessions([
@@ -660,8 +701,10 @@ describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
 
       // Untinted before the store has anything to say, with the chips present and
       // silent: this half is what makes the flip below a measurement.
-      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working")).toBe(false);
-      expect(row(rendered.root, "selected", ORCHESTRATOR).classList.contains("working")).toBe(false);
+      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working"))
+        .toBe(false);
+      expect(row(rendered.root, "selected", ORCHESTRATOR).classList.contains("working"))
+        .toBe(false);
       expect(chip(rendered.root, "workgroups", ORCHESTRATOR).className).not.toContain("ci-running");
 
       publishCi("running");
@@ -669,7 +712,8 @@ describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
         expect(chip(rendered.root, "workgroups", ORCHESTRATOR).className).toContain("ci-running")
       );
       expect(chip(rendered.root, "selected", ORCHESTRATOR).className).toContain("ci-running");
-      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working")).toBe(true);
+      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working"))
+        .toBe(true);
       expect(row(rendered.root, "selected", ORCHESTRATOR).classList.contains("working")).toBe(true);
       // Control in the same render: the worker's session is idle and its row is
       // untinted, so "the CI term tints every row" fails here.
@@ -678,10 +722,13 @@ describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
       // Removal half: CI stops, the tint goes with it.
       publishCi("idle");
       await waitFor(() =>
-        expect(chip(rendered.root, "workgroups", ORCHESTRATOR).className).not.toContain("ci-running")
+        expect(chip(rendered.root, "workgroups", ORCHESTRATOR).className)
+          .not.toContain("ci-running")
       );
-      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working")).toBe(false);
-      expect(row(rendered.root, "selected", ORCHESTRATOR).classList.contains("working")).toBe(false);
+      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working"))
+        .toBe(false);
+      expect(row(rendered.root, "selected", ORCHESTRATOR).classList.contains("working"))
+        .toBe(false);
     } finally {
       rendered.cleanup();
     }
@@ -700,8 +747,10 @@ describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
 
       // No store entry at all: a user without `gh`, or with the feature off. The chip
       // is present and silent, and the row is untinted.
-      expect(chip(rendered.root, "workgroups", ORCHESTRATOR).className).toBe("ac-discovery-badge branch");
-      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working")).toBe(false);
+      expect(chip(rendered.root, "workgroups", ORCHESTRATOR).className)
+        .toBe("ac-discovery-badge branch");
+      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working"))
+        .toBe(false);
 
       // `idle` - the chip may not print CI text. The gate is a real transition:
       // `running` must first tint the row and print its title, so the neutral title
@@ -710,15 +759,18 @@ describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
       await waitFor(() =>
         expect(chip(rendered.root, "workgroups", ORCHESTRATOR).className).toContain("ci-running")
       );
-      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working")).toBe(true);
+      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working"))
+        .toBe(true);
       expect(chip(rendered.root, "workgroups", ORCHESTRATOR).title).toBe(
         `${ciRepoPath()} (status unknown) - CI running`
       );
       publishCi("idle");
       await waitFor(() =>
-        expect(chip(rendered.root, "workgroups", ORCHESTRATOR).className).not.toContain("ci-running")
+        expect(chip(rendered.root, "workgroups", ORCHESTRATOR).className)
+          .not.toContain("ci-running")
       );
-      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working")).toBe(false);
+      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working"))
+        .toBe(false);
       expect(chip(rendered.root, "workgroups", ORCHESTRATOR).title).toBe(
         `${ciRepoPath()} (status unknown)`
       );
@@ -728,12 +780,15 @@ describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
       await waitFor(() =>
         expect(chip(rendered.root, "workgroups", ORCHESTRATOR).className).toContain("ci-running")
       );
-      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working")).toBe(true);
+      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working"))
+        .toBe(true);
       publishCi("unknown");
       await waitFor(() =>
-        expect(chip(rendered.root, "workgroups", ORCHESTRATOR).className).not.toContain("ci-running")
+        expect(chip(rendered.root, "workgroups", ORCHESTRATOR).className)
+          .not.toContain("ci-running")
       );
-      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working")).toBe(false);
+      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working"))
+        .toBe(false);
       expect(chip(rendered.root, "workgroups", ORCHESTRATOR).title).toBe(
         `${ciRepoPath()} (status unknown)`
       );
@@ -742,7 +797,9 @@ describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
     }
   });
 
-  it("15. does not tint a non-orchestrator row or another room from the same CI state", async () => {
+  it(
+    "15. does not tint a non-orchestrator row or another room from the same CI state",
+    async () => {
     const rendered = await mountCiPanel();
     try {
       sessionsStore.setSessions([
@@ -759,7 +816,8 @@ describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
       );
 
       // Positive control and the negatives in one render.
-      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working")).toBe(true);
+      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working"))
+        .toBe(true);
       // WORKER carries the SAME repoPath, so its repoBadges() is non-empty and only
       // the orchestrator gate can keep it untinted.
       expect(row(rendered.root, "workgroups", WORKER).classList.contains("working")).toBe(false);
@@ -772,7 +830,8 @@ describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
       // untinted row is the isCoord() gate talking, not an empty repoBadges().
       expect(
         rendered.root.querySelector(
-          `[data-ac-testid^="replica.repoBadge.workgroups.${automationIdPart(wgName)}.${automationIdPart(WORKER)}."]`
+          `[data-ac-testid^="replica.repoBadge.workgroups.`
+            + `${automationIdPart(replicaPath(WORKER))}."]`
         )
       ).toBeNull();
     } finally {
@@ -780,11 +839,14 @@ describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
     }
   });
 
-  it("16. #2202 CI alone makes the room active on the rail and the wash, and changes no order", async () => {
+  it(
+    "16. CI alone makes the room active on the rail and the wash, and changes no order",
+    async () => {
     const rendered = await mountCiPanel({ withRail: true });
     try {
       await waitFor(() => {
-        expect(rendered.root.querySelector(chipSelector("workgroups", ORCHESTRATOR))).not.toBeNull();
+        expect(rendered.root.querySelector(chipSelector("workgroups", ORCHESTRATOR)))
+          .not.toBeNull();
         expect(
           rendered.root.querySelector('[data-ac-testid="workgroupGroups.button.all"]')
         ).not.toBeNull();
@@ -799,10 +861,11 @@ describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
       // In-run positive control: the row IS tinted, so the assertions below cannot
       // pass because nothing happened.
       await waitFor(() =>
-        expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working")).toBe(true)
+        expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working"))
+          .toBe(true)
       );
 
-      // #2202 - the session-only primitive is unchanged: neither room is WORKING.
+      // The session-only primitive is unchanged: neither room is WORKING.
       const split = splitRoomsByWorking(projectStore.projects[0].workgroups);
       expect(split.working.map((group) => group.name)).toEqual([]);
       expect(split.notWorking.map((group) => group.name)).toEqual([wgName, IDLE_ROOM]);
@@ -833,14 +896,16 @@ describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
     }
   });
 
-  it("17. the CI tint reaches the Orchestrators strip and the room tree in the same render", async () => {
+  it(
+    "17. the CI tint reaches the Orchestrators strip and the room tree in the same render",
+    async () => {
     const rendered = await mountCiPanel();
     try {
       sessionsStore.setSessions([
         replicaSession(ORCHESTRATOR, "idle"),
         replicaSession(WORKER, "idle"),
       ]);
-      // #2151 - the strip row must exist before it is asserted on, or an absent row
+      // The strip row must exist before it is asserted on, or an absent row
       // would let the assertion below fail (or pass) for the wrong reason.
       await waitFor(() =>
         expect(
@@ -855,13 +920,16 @@ describe("ProjectPanel orchestrator CI working tint (#2131)", () => {
 
       // The point of the issue: one orchestrator, one frame, both surfaces tinted.
       expect(row(rendered.root, "quick", ORCHESTRATOR).classList.contains("working")).toBe(true);
-      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working")).toBe(true);
+      expect(row(rendered.root, "workgroups", ORCHESTRATOR).classList.contains("working"))
+        .toBe(true);
     } finally {
       rendered.cleanup();
     }
   });
 
-  it("18. #2202 the strip tint and the rail agree on the CI room, and the order is untouched", async () => {
+  it(
+    "18. the strip tint and the rail agree on the CI room, and the order is untouched",
+    async () => {
     const rendered = await mountCiPanel({ withRail: true });
     try {
       sessionsStore.setSessions([

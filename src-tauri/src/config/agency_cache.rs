@@ -1,3 +1,10 @@
+//! Local cache of Agency role templates fetched from a GitHub repository.
+//! `update_cache` fetches the repo with git, normalizes each role into a `Role.md` in a staging
+//! dir, and swaps it in as the live cache in the config dir; `status_cache` and the list
+//! helpers report it. A `.lock` file (`CacheLock`) guards updates and stale locks are recovered.
+//! Leftover `.next-`/`.prev-` dirs from an interrupted publish are restored or removed.
+//! It does not apply templates to agents; template parsing lives in `config::role_templates`.
+
 #[cfg(test)]
 use std::fs;
 use std::fs::File;
@@ -16,6 +23,7 @@ use crate::filesystem::agency_templates::{
 
 use crate::filesystem::projects::entities::roles;
 
+use crate::config::instructions_filename::{AGENTS_MD_FILE_NAME, CLAUDE_MD_FILE_NAME};
 use crate::config::role_templates::{
     agency_template_metas_from_cache, agency_templates_dir, agency_templates_status,
     collect_agency_templates_from_dir, parse_agency_template_frontmatter,
@@ -162,8 +170,8 @@ impl CacheLock {
 impl Drop for CacheLock {
     fn drop(&mut self) {
         if let Err(e) = remove_agency_file(&self.path) {
-            eprintln!(
-                "Warning: failed to remove Agency template cache lock {}: {}",
+            log::warn!(
+                "Failed to remove Agency template cache lock {}: {}",
                 self.path.display(),
                 e
             );
@@ -449,7 +457,10 @@ fn normalize_agency_role_tree(
         let entry = entry.map_err(|e| format!("Failed to read Agency role entry: {e}"))?;
         let path = entry.path();
         let file_name = entry.file_name().to_string_lossy().to_string();
-        if matches!(file_name.as_str(), "CLAUDE.md" | "AGENTS.md") {
+        if matches!(
+            file_name.as_str(),
+            CLAUDE_MD_FILE_NAME | AGENTS_MD_FILE_NAME
+        ) {
             return Err(format!(
                 "Agency role tree {} contains managed prompt file {}",
                 division_root.display(),

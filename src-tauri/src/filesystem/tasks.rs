@@ -7,6 +7,72 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 pub(crate) const TASK_FILE_NAME: &str = "TASK.md";
+pub(crate) const TASK_STATUS_FILE_NAME: &str = "TASK-status.jsonl";
+
+pub(crate) struct BoardFileType {
+    pub(crate) regular: bool,
+    pub(crate) symlink: bool,
+    pub(crate) reparse: bool,
+}
+
+impl From<fs::Metadata> for BoardFileType {
+    fn from(meta: fs::Metadata) -> Self {
+        #[cfg(windows)]
+        use std::os::windows::fs::MetadataExt;
+        Self {
+            regular: meta.is_file(),
+            symlink: meta.is_symlink(),
+            #[cfg(windows)]
+            reparse: meta.file_attributes() & 0x400 != 0, // FILE_ATTRIBUTE_REPARSE_POINT
+            #[cfg(not(windows))]
+            reparse: false,
+        }
+    }
+}
+
+impl BoardFileType {
+    fn allowed(&self) -> bool {
+        self.regular && !self.symlink && !self.reparse
+    }
+}
+
+pub(crate) fn board_text<R: Read>(
+    before: BoardFileType,
+    open: impl FnOnce() -> Option<(R, BoardFileType)>,
+) -> Option<String> {
+    if !before.allowed() {
+        return None;
+    }
+    let (reader, handle) = open()?;
+    if !handle.allowed() {
+        return None;
+    }
+    const LIMIT: u64 = 256 * 1024;
+    let mut text = String::new();
+    reader.take(LIMIT + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 <= LIMIT && !text.is_empty()).then_some(text)
+}
+
+pub(crate) fn read_board_task(room: &Path) -> Option<String> {
+    let path = room.join(TASK_FILE_NAME);
+    board_text(fs::symlink_metadata(&path).ok()?.into(), || {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
+        }
+        let file = options.open(path).ok()?;
+        let kind = file.metadata().ok()?.into();
+        Some((file, kind))
+    })
+}
 
 pub(crate) fn read_task_title_text(path: &Path) -> std::io::Result<String> {
     std::fs::read_to_string(path)
@@ -153,7 +219,7 @@ pub(crate) fn rename_task_artifact_with_retry(source: &Path, target: &Path) -> s
             Err(e) => return Err(e),
         }
     }
-    unreachable!()
+    unreachable!("the last rename attempt always returns")
 }
 
 pub(crate) fn read_task_artifact(path: &Path) -> std::io::Result<Vec<u8>> {

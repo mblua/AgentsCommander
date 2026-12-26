@@ -1,3 +1,9 @@
+//! `list-sessions` CLI verb: reads `sessions.json` directly and prints sessions with runtime
+//! data as JSON, optionally filtered by `--status`. Owns `ListSessionsArgs` and the
+//! `SessionEntry` output shape, including the derived `raisedHand` flag. Warns on stderr when
+//! no running daemon is detected, since the file may then be stale. It does not ask the
+//! daemon for live state.
+
 use clap::Args;
 use serde::Serialize;
 
@@ -32,10 +38,25 @@ struct SessionEntry {
     id: String,
     name: String,
     working_directory: String,
-    status: serde_json::Value,
+    status: EntryStatus,
     waiting_for_input: bool,
     raised_hand: bool,
     created_at: String,
+}
+
+/// Output `status`: the persisted status, or the `"unknown"` sentinel when absent.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+enum EntryStatus {
+    Known(SessionStatus),
+    Unknown(UnknownStatus),
+}
+
+/// Serializes as the string `"unknown"`.
+#[derive(Debug, Serialize)]
+enum UnknownStatus {
+    #[serde(rename = "unknown")]
+    Unknown,
 }
 
 /// Convert a `SessionStatus` to its string tag (for filtering).
@@ -48,13 +69,13 @@ fn status_tag(status: &SessionStatus) -> &'static str {
     }
 }
 
-/// #698/#747 - derive the public `raisedHand` boolean from a persisted row.
+/// Derive the public `raisedHand` boolean from a persisted row.
 /// True when the row is a coordinator, has a present status, and carries a
 /// visible `RaiseHand` communication. `Exited` status is deliberately NOT a
-/// disqualifier since #747: a dormant restored coordinator legitimately keeps
+/// disqualifier: a dormant restored coordinator legitimately keeps
 /// its persisted raised hand until real user input clears it. Every real-exit
 /// path clears `communication` in the same critical section (`mark_exited`),
-/// so an exited row with a visible hand can only be the #747 dormant restore.
+/// so an exited row with a visible hand can only be a dormant restore.
 /// Missing status, missing/hidden/non-raise communication, non-coordinator,
 /// and restore-only rows map to false.
 fn raised_hand_from_persisted(s: &PersistedSession) -> bool {
@@ -68,16 +89,16 @@ fn raised_hand_from_persisted(s: &PersistedSession) -> bool {
 
 /// Convert a `PersistedSession` (with runtime fields) to a CLI output entry.
 fn to_entry(s: &PersistedSession) -> SessionEntry {
-    let status_value = match &s.status {
-        Some(st) => serde_json::to_value(st).unwrap_or(serde_json::json!("unknown")),
-        None => serde_json::json!("unknown"),
+    let status = match &s.status {
+        Some(st) => EntryStatus::Known(st.clone()),
+        None => EntryStatus::Unknown(UnknownStatus::Unknown),
     };
 
     SessionEntry {
         id: s.id.clone().unwrap_or_default(),
         name: s.name.clone(),
         working_directory: s.working_directory.clone(),
-        status: status_value,
+        status,
         waiting_for_input: s.waiting_for_input.unwrap_or(false),
         raised_hand: raised_hand_from_persisted(s),
         created_at: s.created_at.clone().unwrap_or_default(),
@@ -98,7 +119,7 @@ pub fn execute(args: ListSessionsArgs) -> i32 {
         }
     }
 
-    // Issue #231: detect whether the daemon is running before trusting
+    // Detect whether the daemon is running before trusting
     // sessions.json. Warn on stderr if not — preserve stdout JSON and exit 0.
     //
     // When the caller filters by `--status exited`, the natural expectation is

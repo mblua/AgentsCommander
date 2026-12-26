@@ -20,7 +20,7 @@ fn function_name(line: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
-/// #1149 - the only functions allowed to write `Session::status` in
+/// The only functions allowed to write `Session::status` in
 /// production, alongside the lifecycle helper in manager/commit.rs. Each one
 /// either records the working-state edge it causes or is
 /// covered by the heartbeat backstop; an assignment anywhere else silently
@@ -46,66 +46,118 @@ fn ownership_violations(files: &[(String, String)]) -> Vec<String> {
             if trimmed.starts_with("//") {
                 continue;
             }
-            // #1149 - all four variants, not only `Active`. The birth-edge
-            // writer, `record.status = SessionStatus::Running` in
-            // `commit_selection_transition`, was unguarded, so a future
-            // assignment of exactly that shape would have passed CI and
-            // silently reintroduced the unrecorded-birth defect. The guard's
-            // reach ends where `production_prefix` cuts, so it protects the
-            // writer table only above the `#[cfg(test)] impl SessionManager`
-            // marker, which is exactly what A12 complements.
-            for variant in ["Active", "Running", "Idle", "Exited"] {
-                if line.contains(&format!("= SessionStatus::{variant}"))
-                    && !(path.ends_with("session/manager.rs")
-                        && STATUS_WRITER_OWNERS.contains(&function.as_str())
-                        || path.ends_with("session/manager/commit.rs")
-                            && function == "apply_lifecycle_mutations")
-                {
-                    violations.push(format!(
-                        "{path}:{} {variant} assignment in {function}",
-                        index + 1
-                    ));
-                }
-            }
-
-            for event in [
-                "session_switched",
-                "session_created",
-                "session_destroyed",
-                "session_communication_changed",
-            ] {
-                if !line.contains(&format!("\"{event}\"")) {
-                    continue;
-                }
-                let allowed = path.ends_with("session/selection.rs")
-                    && matches!(
-                        function.as_str(),
-                        "publish_selection"
-                            | "publish_created"
-                            | "publish_destroyed"
-                            | "publish_communication_cleared"
-                            | "publish_session_communication"
-                    );
-                if !allowed {
-                    violations.push(format!("{path}:{} {event} owner is {function}", index + 1));
-                }
-            }
-
-            if line.contains("pub async fn mark_exited(&self")
-                || line.contains("pub async fn get_active(&self")
-                || line.contains("pub async fn switch_session(&self")
-                || line.contains("pub async fn set_active_only(&self")
-                || line.contains("pub async fn clear_active(&self")
-                || line.contains("pub async fn clear_active_if(&self")
-            {
-                violations.push(format!(
-                    "{path}:{} removed production manager mutator {function}",
-                    index + 1
-                ));
-            }
+            line_violations(path, &function, index, line, &mut violations);
         }
     }
     violations
+}
+
+fn line_violations(
+    path: &str,
+    function: &str,
+    index: usize,
+    line: &str,
+    violations: &mut Vec<String>,
+) {
+    // All four variants, not only `Active`. The birth-edge
+    // writer, `record.status = SessionStatus::Running` in
+    // `commit_selection_transition`, was unguarded, so a future
+    // assignment of exactly that shape would have passed CI and
+    // silently reintroduced the unrecorded-birth defect. The guard's
+    // reach ends where `production_prefix` cuts, so it protects the
+    // writer table only above the `#[cfg(test)] impl SessionManager`
+    // marker, which is exactly what A12 complements.
+    for variant in ["Active", "Running", "Idle", "Exited"] {
+        if line.contains(&format!("= SessionStatus::{variant}"))
+            && !(path.ends_with("session/manager.rs") && STATUS_WRITER_OWNERS.contains(&function)
+                || path.ends_with("session/manager/commit.rs")
+                    && function == "apply_lifecycle_mutations")
+        {
+            violations.push(format!(
+                "{path}:{} {variant} assignment in {function}",
+                index + 1
+            ));
+        }
+    }
+
+    for event in [
+        "session_switched",
+        "session_created",
+        "session_destroyed",
+        "session_communication_changed",
+    ] {
+        if !line.contains(&format!("\"{event}\"")) {
+            continue;
+        }
+        let allowed = path.ends_with("session/selection.rs")
+            && matches!(
+                function,
+                "publish_selection"
+                    | "publish_created"
+                    | "publish_destroyed"
+                    | "publish_communication_cleared"
+                    | "publish_session_communication"
+            );
+        if !allowed {
+            violations.push(format!("{path}:{} {event} owner is {function}", index + 1));
+        }
+    }
+
+    if line.contains("pub async fn mark_exited(&self")
+        || line.contains("pub async fn get_active(&self")
+        || line.contains("pub async fn switch_session(&self")
+        || line.contains("pub async fn set_active_only(&self")
+        || line.contains("pub async fn clear_active(&self")
+        || line.contains("pub async fn clear_active_if(&self")
+    {
+        violations.push(format!(
+            "{path}:{} removed production manager mutator {function}",
+            index + 1
+        ));
+    }
+}
+
+#[test]
+fn ownership_violations_reports_each_kind_once() {
+    let files = vec![(
+        "src/x/other.rs".to_string(),
+        "fn rogue() {\n    s.status = SessionStatus::Idle;\n    emit(\"session_created\");\n}\n\
+         pub async fn mark_exited(&self) {}\n"
+            .to_string(),
+    )];
+    assert_eq!(
+        ownership_violations(&files),
+        vec![
+            "src/x/other.rs:2 Idle assignment in rogue".to_string(),
+            "src/x/other.rs:3 session_created owner is rogue".to_string(),
+            "src/x/other.rs:5 removed production manager mutator mark_exited".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn ownership_violations_accepts_allowed_owners() {
+    let files = vec![
+        (
+            "src/session/manager.rs".to_string(),
+            "fn mark_idle_with_carrier_permit() {\n    s.status = SessionStatus::Idle;\n}\n"
+                .to_string(),
+        ),
+        (
+            "src/session/manager/commit.rs".to_string(),
+            "fn apply_lifecycle_mutations() {\n    s.status = SessionStatus::Exited;\n}\n"
+                .to_string(),
+        ),
+        (
+            "src/session/selection.rs".to_string(),
+            "fn publish_created() {\n    emit(\"session_created\");\n}\n".to_string(),
+        ),
+        (
+            "src/x/other.rs".to_string(),
+            "fn ok() {\n    // pub async fn mark_exited(&self) {}\n}\n".to_string(),
+        ),
+    ];
+    assert_eq!(ownership_violations(&files), Vec::<String>::new());
 }
 
 fn collect_rust_sources(dir: &Path, files: &mut Vec<(String, String)>) {
@@ -296,10 +348,11 @@ fn the_lifecycle_mutation_helper_owns_status_only_in_its_commit_module() {
 #[test]
 fn coordinator_jobs_are_typed_data_without_managed_handles_or_futures() {
     let source = include_str!("../../selection.rs");
+    let envelope = include_str!("../envelope.rs");
     assert!(
-        coordinator_job_handle_violations(source).is_empty(),
+        coordinator_job_handle_violations(envelope).is_empty(),
         "CoordinatorJob contains a managed handle or arbitrary executable field: {:?}",
-        coordinator_job_handle_violations(source)
+        coordinator_job_handle_violations(envelope)
     );
     let fixture = include_str!("../../create_contracts/fixture.rs");
     let opaque = &source[source.find("pub(crate) struct OpaqueFixtureInput").unwrap()

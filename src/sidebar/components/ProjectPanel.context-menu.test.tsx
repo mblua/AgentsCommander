@@ -20,12 +20,12 @@ import type { AcDiscoveryResult, Session, TaskSnapshot } from "../../shared/type
 import { toastStore } from "../../shared/stores/toasts";
 import { automationIdPart } from "./replica-repo-badges";
 
-// Issue #545: gray (never launched) and red (exited) replicas could not open a
+// Gray (never launched) and red (exited) replicas could not open a
 // right-click menu, blocking the Coding Agent selector and the clear-task broom
 // before/between launches.
 //   - gray (no session): Coding Agent + Matrix folder + Replica folder + broom menu.
 //   - red (exited): the FULL active-replica menu (Restart Session, Coding Agent,
-//     Matrix/Replica folders, Detach session) PLUS the clear-task broom (#545 rework).
+//     Matrix/Replica folders, Detach session) PLUS the clear-task broom.
 //   - green (running): the full menu, including the broom.
 
 const projectPath = "C:\\Project";
@@ -41,11 +41,11 @@ const otherMemberPath = `${otherWorkgroupPath}\\__agent_dev-rust`;
 // renderReplicaItem builds rowTestId() from rowContext + wg.name + replica.name
 // via automationIdPart (which keeps these slugs verbatim). The non-coordinator
 // member always renders in the "workgroups" section.
-const memberRowTestId = "replica.row.workgroups.wg-2-dev-team.dev-rust";
-const otherRowTestId = "replica.row.workgroups.wg-3-other-team.dev-rust";
-const coordQuickRowTestId = "replica.row.quick.wg-2-dev-team.dev-webpage-ui";
+const memberRowTestId = "replica.row.workgroups.C-Project-.ac-wg-2-dev-team-__agent_dev-rust";
+const otherRowTestId = "replica.row.workgroups.C-Project-.ac-wg-3-other-team-__agent_dev-rust";
+const coordQuickRowTestId = "replica.row.quick.C-Project-.ac-wg-2-dev-team-__agent_dev-webpage-ui";
 
-// #545: taskTitle/task are parametrized so tests can drive the broom's
+// taskTitle/task are parametrized so tests can drive the broom's
 // snapshot-aware disable predicate across Clean/empty/real titles.
 function sidebarSnapshot(root: string, overrides: Partial<TaskSnapshot> = {}): TaskSnapshot {
   return { workgroupRoot: root, task: "description", taskTitle: "USER title", description: "description",
@@ -129,7 +129,7 @@ function memberSession(overrides: Partial<Session> = {}): Session {
   });
 }
 
-// #1536 - a second workgroup for A->B menu-replacement tests. Same agent names
+// A second workgroup for A->B menu-replacement tests. Same agent names
 // as wg-2 but distinct paths, so rows and sessions stay unambiguous.
 function otherSession(overrides: Partial<Session> = {}): Session {
   return session({
@@ -141,7 +141,7 @@ function otherSession(overrides: Partial<Session> = {}): Session {
   });
 }
 
-// #1536 - wg-2-dev-team (same shape as projectDiscovery) plus wg-3-other-team.
+// wg-2-dev-team (same shape as projectDiscovery) plus wg-3-other-team.
 function projectDiscoveryTwoWorkgroups(
   taskTitle: string | null = "Context menu states",
   task: string | null = null
@@ -244,9 +244,9 @@ function replicaMenu(): HTMLElement | null {
   return document.querySelector<HTMLElement>(".session-context-menu");
 }
 
-// #2528: the Coding Agent item carries exactly one of the two testids.
+// The Coding Agent item carries exactly one of the two testids.
 const LIVE_CODING_AGENT = "replica.member-session.menu.coding-agent";
-const INACTIVE_CODING_AGENT = "replica.inactive.menu.coding-agent";
+const INACTIVE_CODING_AGENT = `replica.inactive.${automationIdPart(memberPath)}.menu.coding-agent`;
 function expectCodingAgentTestId(menu: HTMLElement, present: string, absent: string): HTMLButtonElement {
   const codingAgent = menu.querySelector<HTMLButtonElement>(`[data-ac-testid="${present}"]`);
   expect(codingAgent).not.toBeNull();
@@ -272,7 +272,7 @@ function findBroom(menu: HTMLElement): HTMLButtonElement | null {
   );
 }
 
-// #1536 - the Edit TASK title item (mirrors findBroom; no data-ac-testid).
+// The Edit TASK title item (mirrors findBroom; no data-ac-testid).
 function findEditTitleButton(menu: HTMLElement): HTMLButtonElement | null {
   return (
     Array.from(menu.querySelectorAll("button")).find((b) =>
@@ -434,7 +434,7 @@ async function assertBroomState({ root, disabled, title }: { root: ParentNode; d
   expect(broom!.title).toBe(title);
 }
 
-describe("ProjectPanel replica context menu — gray/red (#545)", () => {
+describe("ProjectPanel replica context menu — gray/red", () => {
   let rendered: ReturnType<typeof renderWithFakeTransport> | null = null;
 
   const setupPanel = registerTaskPanelFixture({ onRendered: next => { rendered = next; } });
@@ -455,7 +455,7 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
     const menu = replicaMenu()!;
     expect(menu.textContent).not.toContain("Restart Session");
     expect(menu.textContent).not.toContain("Detach session");
-    // #2528: gray menu Coding Agent carries the static inactive testid.
+    // Gray menu Coding Agent carries the static inactive testid.
     await expectClickOpensPicker(expectCodingAgentTestId(menu, INACTIVE_CODING_AGENT, LIVE_CODING_AGENT));
   });
 
@@ -510,7 +510,7 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
     return fake;
   }
 
-  function expectTaskLabelsWithoutTooltips(title = "USER title"): void {
+  function expectTaskLabelsWithTitleTooltip(title = "USER title"): void {
     const labels = taskLabels();
     expect(labels.some(label => label.classList.contains("ac-wg-task"))).toBe(true);
     expect(labels.some(label => label.classList.contains("coord-task-title"))).toBe(true);
@@ -518,7 +518,7 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
       expect(label.textContent).toBe(title);
       expect(label.tabIndex).toBe(0);
       expect(label.hasAttribute("aria-describedby")).toBe(false);
-      expect(label.hasAttribute("title")).toBe(false);
+      expect(label.getAttribute("title")).toBe(title);
       if (label.classList.contains("ac-wg-task")) {
         expect(label.getAttribute("data-ac-testid")).toBe(
           "workgroup.taskTitle." + automationIdPart(projectPath) + ".workgroups.wg-2-dev-team"
@@ -530,7 +530,7 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
     expect(document.querySelector(".sidebar-task-tooltip, [role='tooltip']")).toBeNull();
   }
 
-  function exerciseTaskLabelsWithoutTooltips(): void {
+  function exerciseTaskLabelsWithTitleTooltip(): void {
     vi.useFakeTimers();
     try {
       for (const label of taskLabels()) {
@@ -538,23 +538,23 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
         label.focus();
         expect(document.activeElement).toBe(label);
         vi.advanceTimersByTime(500);
-        expectTaskLabelsWithoutTooltips();
+        expectTaskLabelsWithTitleTooltip();
         label.blur();
         label.focus();
         vi.advanceTimersByTime(500);
-        expectTaskLabelsWithoutTooltips();
+        expectTaskLabelsWithTitleTooltip();
         label.blur();
         label.dispatchEvent(new Event("pointerleave"));
         vi.advanceTimersByTime(500);
-        expectTaskLabelsWithoutTooltips();
+        expectTaskLabelsWithTitleTooltip();
       }
     } finally { vi.useRealTimers(); }
   }
 
   it("keeps header and quick-row titles focusable without tooltips on hover or refocus", async () => {
     await statusPanel();
-    expectTaskLabelsWithoutTooltips();
-    exerciseTaskLabelsWithoutTooltips();
+    expectTaskLabelsWithTitleTooltip();
+    exerciseTaskLabelsWithTitleTooltip();
   });
 
   it("keeps titles without tooltips after status refresh, null and failed reads", async () => {
@@ -563,12 +563,12 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
       fake.resolve("task_get_snapshot_at", sidebarSnapshot(workgroupPath, { status }));
       await projectStore.refreshTaskSnapshot(workgroupPath);
       expect(projectStore.taskSnapshot(workgroupPath)?.status).toBe(status);
-      exerciseTaskLabelsWithoutTooltips();
+      exerciseTaskLabelsWithTitleTooltip();
     }
     fake.reject("task_get_snapshot_at", "unreadable");
     await projectStore.refreshTaskSnapshot(workgroupPath);
-    expectTaskLabelsWithoutTooltips();
-    exerciseTaskLabelsWithoutTooltips();
+    expectTaskLabelsWithTitleTooltip();
+    exerciseTaskLabelsWithTitleTooltip();
   });
 
   it("refreshes repeated titles after successful Clean and preserves snapshot on failure", async () => {
@@ -582,7 +582,7 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
       await waitFor(() => expect(error).toHaveBeenCalledWith("Failed to clear task title:", "failed Clean"));
     } finally { error.mockRestore(); }
     expect(projectStore.taskSnapshot(workgroupPath)).toEqual(snapshot);
-    expectTaskLabelsWithoutTooltips();
+    expectTaskLabelsWithTitleTooltip();
     fake.resolve("task_clean_at", { workgroupRoot: workgroupPath, task: null });
     fake.resolve("task_get_snapshot_at", sidebarSnapshot(workgroupPath, { taskTitle: "Clean", status: null }));
     contextMenu(findRow(rendered!.root, memberRowTestId));
@@ -591,31 +591,18 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
     // Titles follow discovery; snapshot refresh owns status independently.
     fake.resolve("discover_project", projectDiscovery("Clean"));
     await projectStore.reloadProject(projectPath);
-    await waitFor(() => expectTaskLabelsWithoutTooltips("Clean"));
+    await waitFor(() => expectTaskLabelsWithTitleTooltip("Clean"));
     expect(projectStore.taskSnapshot(workgroupPath)?.status).toBeNull();
   });
 
-  it("preserves the native context menu inside the project regex filter row", async () => {
+  it("project header has no regex filter row; right-click opens the replica menu", async () => {
     await setupPanel([coordSession()]);
 
     const header = rendered!.root.querySelector<HTMLElement>(".project-header");
-    const filterInput = header?.querySelector<HTMLInputElement>(".project-filter-input");
     expect(header).not.toBeNull();
-    expect(filterInput).not.toBeNull();
-
-    const inputContextMenu = new MouseEvent("contextmenu", {
-      bubbles: true,
-      cancelable: true,
-      clientX: 80,
-      clientY: 96,
-    });
-
-    expect(filterInput!.dispatchEvent(inputContextMenu)).toBe(true);
-    expect(inputContextMenu.defaultPrevented).toBe(false);
-    expect(replicaMenu()).toBeNull();
+    expect(rendered!.root.querySelector(".project-header .project-filter-input")).toBeNull();
 
     contextMenu(header!);
-
     await waitFor(() => {
       const menu = replicaMenu();
       expect(menu).not.toBeNull();
@@ -638,7 +625,6 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       const call = fake.lastCall("open_in_explorer");
       expect(call).toBeDefined();
@@ -647,7 +633,7 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
     expect(fake.lastCall("open_in_explorer")!.args.path).not.toBe(memberPath);
   });
 
-  // #2611 — normalizePath (module-private) is reached through the Matrix folder
+  // normalizePath (module-private) is reached through the Matrix folder
   // action: identityPath -> matrixFolderFromIdentityPath -> normalizePath.
   it.each([
     ["C:\\a\\..\\b\\identity.json", "C:\\b"],
@@ -673,7 +659,6 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       expect(fake.lastCall("open_in_explorer")?.args.path).toBe(expected);
     });
@@ -693,7 +678,6 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       const call = fake.lastCall("open_in_explorer");
       expect(call).toBeDefined();
@@ -716,7 +700,6 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       const call = fake.lastCall("open_in_explorer");
       expect(call).toBeDefined();
@@ -739,7 +722,6 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
     });
 
     click(action!);
-
     await waitFor(() => {
       const call = fake.lastCall("open_in_explorer");
       expect(call).toBeDefined();
@@ -786,16 +768,17 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
       "docs",
       "cli",
       "Open Matrix folder",
+      "Unleash",
       "Close Session (Ctrl+Shift+W)",
       "Detach session",
       "Attach Telegram",
+      "New loop",
       "Add to Group",
       "Edit TASK title",
       "Clear task title",
     ]);
 
     click(document.querySelector('[data-ac-testid="replica.coord-session.menu.repo.2"]')!);
-
     await waitFor(() =>
       expect(fake.lastCall("open_in_explorer")?.args).toEqual({
         path: "C:\\Project\\.ac\\wg-2-dev-team\\repo-docs-secondary",
@@ -832,7 +815,7 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
     await projectStore.createAndLoad(otherProjectPath);
     await waitFor(() => expect(rendered!.root.textContent).toContain("OtherProject"));
 
-    contextMenu(findRow(findProjectPanel(rendered!.root, otherProjectPath), coordQuickRowTestId));
+    contextMenu(findRow(findProjectPanel(rendered!.root, otherProjectPath), coordQuickRowTestId.replace("C-", "D-Other")));
 
     let items: HTMLButtonElement[] = [];
     await waitFor(() => {
@@ -884,9 +867,10 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
         "AgentsCommander",
         "docs",
         "Open Matrix folder",
+        "New loop",
         "Add to Group",
         "Edit TASK title",
-        "Clear task title",
+        "Clear task title", "Unleash",
       ]);
     });
 
@@ -1117,7 +1101,7 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
     await waitFor(() => expect(fake.callsFor("discover_project").length).toBeGreaterThan(initialDiscoveryCalls));
     await waitFor(() => {
       const toast = toastStore.items.find(
-        (item) => item.kind === "info" && item.message.includes("Agent was removed")
+        (item) => item.kind === "warning" && item.message.includes("Agent was removed")
       );
       expect(toast).toBeTruthy();
       expect(toast!.message).toContain("hidden cleanup folder remains");
@@ -1279,10 +1263,10 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
       expect(menu!.textContent).toContain("Coding Agent");
       expect(menu!.textContent).toContain("Open Replica's Folder");
       expect(menu!.textContent).toContain("Detach session");
-      // ...and gains the broom (#545 rework).
+      // ...and gains the broom.
       expect(menu!.textContent).toContain("Clear task title");
     });
-    // #2528: red uses the live menu, so the testid carries the sessionId.
+    // Red uses the live menu, so the testid carries the sessionId.
     expectCodingAgentTestId(replicaMenu()!, LIVE_CODING_AGENT, INACTIVE_CODING_AGENT);
   });
 
@@ -1359,9 +1343,9 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
     expect(menu.textContent).toContain("Coding Agent");
     expect(menu.textContent).toContain("Open Replica's Folder");
     expect(menu.textContent).toContain("Detach session");
-    // #545: the broom now renders in EVERY dot state, including green.
+    // The broom now renders in EVERY dot state, including green.
     expect(menu.textContent).toContain("Clear task title");
-    // #2528: live Coding Agent testid; clicking it swaps the menu for the picker.
+    // Live Coding Agent testid; clicking it swaps the menu for the picker.
     await expectClickOpensPicker(expectCodingAgentTestId(menu, LIVE_CODING_AGENT, INACTIVE_CODING_AGENT));
   });
 
@@ -1424,7 +1408,7 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
     });
   });
 
-  // ===== #545: broom-on-all-states + cold cleanAt fallback =====
+  // ===== Broom-on-all-states + cold cleanAt fallback ===========
 
   // The broom now renders in every active (live) dot state, not just red/exited.
   // One representative each for running / idle / waiting; they share the
@@ -1549,7 +1533,7 @@ describe("ProjectPanel replica context menu — gray/red (#545)", () => {
   });
 });
 
-describe("ProjectPanel replica context menu — session actions (#1673)", () => {
+describe("ProjectPanel replica context menu — session actions", () => {
   let cleanupDom: (() => void) | null = null;
   let rendered: ReturnType<typeof renderWithFakeTransport> | null = null;
 
@@ -1658,24 +1642,26 @@ describe("ProjectPanel replica context menu — session actions (#1673)", () => 
       const open = findExactMenuButton(menu, "Detach session")!;
       const attach = findExactMenuButton(menu, "Attach Telegram")!;
       const add = findExactMenuButton(menu, "Add to Group")!;
-
-      expect(matrix.nextElementSibling).toBe(close);
+      expect(matrix.nextElementSibling?.nextElementSibling).toBe(close);
       expect(close.nextElementSibling?.classList.contains("context-separator")).toBe(true);
       const labels = menuButtonLabels(menu);
       expect(labels.indexOf("Attach Telegram")).toBe(labels.indexOf("Detach session") + 1);
-      expect(labels.indexOf("Add to Group")).toBe(labels.indexOf("Attach Telegram") + 1);
+      const attachIndex = labels.indexOf("Attach Telegram");
+      expect(attachIndex).toBeGreaterThanOrEqual(0);
+      expect(labels.indexOf("New loop")).toBe(attachIndex + 1);
+      expect(labels.indexOf("Add to Group")).toBe(attachIndex + 2);
       expect(open).not.toBeNull();
       expect(add).not.toBeNull();
       expect(attach.querySelector("svg")).not.toBeNull();
-      // #1731 - Add to Group's gutter now holds the tinted user-plus SVG. The
+      // Add to Group's gutter now holds the tinted user-plus SVG. The
       // emoji it used to hold moved to Create new group; the gutter must be left
       // with NO text glyph at all, which is what the empty textContent pins.
       const addIcon = add.querySelector<HTMLElement>(".session-context-option-icon");
       expect(addIcon?.querySelector(".session-context-group-add-icon")).not.toBeNull();
       expect(addIcon?.textContent).toBe("");
-      // #1708 - the detach entry carries the sized, tinted SVG, not a text glyph.
+      // The detach entry carries the sized, tinted SVG, not a text glyph.
       expect(open.querySelector(".session-context-detach-icon")).not.toBeNull();
-      // #1708 - with no bridge the Telegram icon falls back to the Telegram blue.
+      // With no bridge the Telegram icon falls back to the Telegram blue.
       // jsdom's cssstyle may normalise the hex to rgb(), so accept either form.
       const attachIconColor =
         attach.querySelector<HTMLElement>(".session-context-option-icon")!.style.color;
@@ -1693,12 +1679,13 @@ describe("ProjectPanel replica context menu — session actions (#1673)", () => 
       expect(detachedLabels.indexOf("Attach Telegram")).toBe(
         detachedLabels.indexOf("Re-attach session") + 1,
       );
-      expect(detachedLabels.indexOf("Add to Group")).toBe(
-        detachedLabels.indexOf("Attach Telegram") + 1,
-      );
+      const detachedIndex = detachedLabels.indexOf("Attach Telegram");
+      expect(detachedIndex).toBeGreaterThanOrEqual(0);
+      expect(detachedLabels.indexOf("New loop")).toBe(detachedIndex + 1);
+      expect(detachedLabels.indexOf("Add to Group")).toBe(detachedIndex + 2);
       expect(reattach).not.toBeNull();
       expect(detachedAttach).not.toBeNull();
-      // #1708 - the detached state shows the mirrored icon, also sized and tinted.
+      // The detached state shows the mirrored icon, also sized and tinted.
       expect(reattach.querySelector(".session-context-detach-icon")).not.toBeNull();
     } finally {
       if (replicaMenu()) dispatchDismiss("click");
@@ -1706,19 +1693,19 @@ describe("ProjectPanel replica context menu — session actions (#1673)", () => 
     }
   });
 
-  it("moves the group emoji into the Create new group gutter (#1731)", async () => {
+  it("moves the group emoji into the Create new group gutter", async () => {
     await setupPanel();
     const menu = await openMenu(findRow(rendered!.root, coordQuickRowTestId));
     // The flyout renders through a Portal, so it is reached from the document,
     // not from the menu element.
     click(findExactMenuButton(menu, "Add to Group")!);
-    const createTestId = `replica.${automationIdPart("wg-2-dev-team")}.groups.create`;
+    const createTestId = `replica.${automationIdPart(workgroupPath)}.groups.create`;
     await waitFor(() =>
       expect(document.querySelector(`[data-ac-testid="${createTestId}"]`)).not.toBeNull(),
     );
     const create = document.querySelector<HTMLElement>(`[data-ac-testid="${createTestId}"]`)!;
     expect(create.querySelector(".session-context-option-icon")?.textContent).toBe("\u{1F465}");
-    // #1731 constraint 3 - an emoji ignores `color`, so this row carries no
+    // An emoji ignores `color`, so this row carries no
     // colour class; one here would be dead CSS.
     expect(create.querySelector(".session-context-group-add-icon")).toBeNull();
   });
@@ -1854,9 +1841,10 @@ describe("ProjectPanel replica context menu — session actions (#1673)", () => 
       expect(menuButtonLabels(menu).indexOf(botTwo.label)).toBe(
         menuButtonLabels(menu).indexOf("Attach Telegram") + 2,
       );
-      expect(menuButtonLabels(menu).indexOf("Add to Group")).toBe(
-        menuButtonLabels(menu).indexOf(botTwo.label) + 1,
-      );
+      const botIndex = menuButtonLabels(menu).indexOf(botTwo.label);
+      expect(botIndex).toBeGreaterThanOrEqual(0);
+      expect(menuButtonLabels(menu).indexOf("New loop")).toBe(botIndex + 1);
+      expect(menuButtonLabels(menu).indexOf("Add to Group")).toBe(botIndex + 2);
       expect(add).not.toBeNull();
       expectNoTelegramCalls(fake);
 
@@ -2347,7 +2335,7 @@ describe("ProjectPanel replica context menu — session actions (#1673)", () => 
   });
 });
 
-describe("ProjectPanel replica context menu — Edit TASK title (#1536)", () => {
+describe("ProjectPanel replica context menu — Edit TASK title", () => {
   let rendered: ReturnType<typeof renderWithFakeTransport> | null = null;
 
   const setupPanel = registerTaskPanelFixture({ onRendered: next => { rendered = next; } });
@@ -2658,7 +2646,7 @@ describe("ProjectPanel replica context menu — Edit TASK title (#1536)", () => 
   });
 
   // 9.2.8 - A->B replacement regression (BLOCKER 1): right-clicking another
-  // replica replaces the menu directly (never through null, #943); no stale
+  // replica replaces the menu directly (never through null); no stale
   // editor or captured save target may survive into the new menu.
   it("never lets a stale editor survive a right-click replacement onto another workgroup", async () => {
     const fake = await setupPanel([coordSession(), otherSession()], projectDiscoveryTwoWorkgroups());
@@ -2680,7 +2668,7 @@ describe("ProjectPanel replica context menu — Edit TASK title (#1536)", () => 
       expect(replicaMenu()!.querySelector(".session-context-title-edit")).not.toBeNull();
     });
 
-    // Right-click the wg-3 member row: #943 direct replacement, never through null.
+    // Right-click the wg-3 member row: direct replacement, never through null.
     contextMenu(findRow(rendered!.root, otherRowTestId));
     await waitFor(() => {
       const menu = replicaMenu();
@@ -2769,7 +2757,7 @@ describe("ProjectPanel replica context menu — Edit TASK title (#1536)", () => 
   });
 });
 
-describe("isTaskClean (#545)", () => {
+describe("isTaskClean", () => {
   it("treats empty/missing and the exact Clean sentinel as clean", () => {
     expect(isTaskClean("")).toBe(true);
     expect(isTaskClean(null)).toBe(true);

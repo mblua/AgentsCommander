@@ -1,9 +1,17 @@
+//! Coding-agent profile cells and their physical storage by base hash.
+//! Owns `ProfileCellConfig`, `ProfileSlotConfig`, `PhysicalProfileSets`, the read-only ID
+//! projection `project_physical_profiles`, regrouping edits in `canonical_profile_source`,
+//! orphan quarantine and `repair_coding_agent_profiles_config`.
+//! Identity and orphan adoption live in `identity`; the registered raw gate lives in `registered`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 mod identity;
 mod registered;
 
 use super::super::{
     configuration_identity, configuration_identity_debug, default_profiles_schema_version,
-    default_true, refresh_agent_id_hashes, refresh_pair_id_hashes, CodingAgentProfilesConfig,
+    default_true, CodingAgentProfilesConfig,
 };
 use super::{
     deserialize_agent_id_hash, deserialize_agent_id_hash_debug, raw_configuration_command,
@@ -26,7 +34,7 @@ pub(crate) use registered::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -183,6 +191,11 @@ pub(crate) fn validate_profile_orphans(
     Ok(Some(object.clone()))
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the cell values are JSON objects created in this function"
+)]
 pub(crate) fn normalized_profile_cells(value: Option<&Value>) -> Result<Value, String> {
     let mut cells = profile_object(value, "cells")?;
     for (letter, raw) in &mut cells {
@@ -238,7 +251,7 @@ pub(crate) fn physical_profile_rows(
             return Err("invalidAgentKey".into());
         }
         if !registered {
-            crate::config::coding_agents_catalog::validate_catalog_key(id)?;
+            crate::config::catalog_format::validate_catalog_key(id)?;
         }
         if !seen.insert(id.to_owned()) {
             return Err(format!("duplicateAgentKey: {id}"));
@@ -361,6 +374,11 @@ pub(crate) fn physical_profile_sets(
 }
 
 /// A read-only compatibility view. Never serialize this projection as storage.
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the projection inserts codingAgentProfiles before reading it"
+)]
 pub(crate) fn project_physical_profiles(source: &Value, registered: bool) -> Result<Value, String> {
     let sets = physical_profile_sets(source, registered)?;
     let mut projected = source.clone();
@@ -437,6 +455,7 @@ pub(crate) fn canonical_profile_source(
     }
     let mut sets = physical_profile_sets(before, registered)?;
     let next_rows = physical_profile_rows(incoming, registered)?;
+    release_unheld_profile_sets(&mut sets, &next_rows);
     let empty = serde_json::json!({});
     let incoming_profiles = profile_container(incoming, registered).unwrap_or(&empty);
     let compatible_draft =
@@ -528,7 +547,39 @@ pub(crate) fn canonical_profile_source(
     )
 }
 
+/// #5910: a set is released when a row leaves or lands on its hash and no
+/// saved row stays on it. The landing row then writes its own cells.
+fn release_unheld_profile_sets(sets: &mut PhysicalProfileSets, next: &BTreeMap<String, String>) {
+    let held: BTreeSet<&String> = next
+        .iter()
+        .filter(|(id, hash)| sets.rows.get(*id) == Some(*hash))
+        .map(|(_, hash)| hash)
+        .collect();
+    let left = sets
+        .rows
+        .iter()
+        .filter(|(id, hash)| next.get(*id) != Some(*hash));
+    let landed = next
+        .iter()
+        .filter(|(id, hash)| sets.rows.get(*id) != Some(*hash));
+    let released: Vec<String> = left
+        .chain(landed)
+        .map(|(_, hash)| hash)
+        .filter(|hash| !held.contains(hash))
+        .cloned()
+        .collect();
+    for hash in released {
+        sets.cells.remove(&hash);
+        sets.labels.remove(&hash);
+    }
+}
+
 /// Write the regrouped physical profile sets into a copy of `before`.
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the result root is a JSON object built in this function"
+)]
 fn write_canonical_profile_source(
     before: &Value,
     incoming: &Value,
@@ -594,6 +645,11 @@ fn write_canonical_profile_source(
 }
 
 /// Quarantine legacy profile records whose agent ID no longer has a physical row.
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the quarantine value was validated as an array"
+)]
 fn quarantine_orphan_profiles(
     result: &mut PhysicalProfileSets,
     legacy_cells: &Map<String, Value>,
@@ -635,6 +691,11 @@ fn quarantine_orphan_profiles(
 }
 
 /// Carry raw extension keys of unchanged cells into the submitted cells.
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the known-fields value is a JSON object built from typed settings"
+)]
 fn preserve_unknown_cell_keys(cells: &mut Value, old_cells: &Value) -> Result<(), String> {
     if let (Some(new_cells), Some(previous)) = (cells.as_object_mut(), old_cells.as_object()) {
         for (letter, cell) in new_cells {
@@ -695,60 +756,9 @@ pub(crate) fn refresh_physical_source_rows(
     Ok(())
 }
 
-/// Catalog keys become transient IDs; physical definitions remain untouched.
-pub(crate) fn decode_physical_catalog(
-    value: &Value,
-) -> Result<(Vec<AgentConfig>, CodingAgentProfilesConfig), String> {
-    if !matches!(
-        value.get("schemaVersion").and_then(Value::as_u64),
-        Some(1 | 2)
-    ) {
-        return Err("unsupportedCatalogSchema".into());
-    }
-    if value.get("schemaVersion").and_then(Value::as_u64) == Some(2) {
-        crate::config::coding_agents_catalog::parse_catalog_schema2(
-            &serde_json::to_vec(value).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-    }
-    let sets = physical_profile_sets(value, false)?;
-    let projected = project_physical_profiles(value, false)?;
-    let mut agents = Vec::new();
-    for raw in value
-        .get("agents")
-        .and_then(Value::as_array)
-        .ok_or("invalidAgentsArray")?
-    {
-        let key = raw
-            .get("key")
-            .and_then(Value::as_str)
-            .ok_or("invalidAgentKey")?;
-        if !sets.rows.contains_key(key) {
-            continue;
-        }
-        crate::config::coding_agents_catalog::validate_catalog_key(key)?;
-        let mut row = raw.as_object().cloned().ok_or("invalidAgentRow")?;
-        row.insert("id".into(), Value::String(key.to_owned()));
-        row.entry("label".to_owned())
-            .or_insert_with(|| Value::String(String::new()));
-        row.entry("color".to_owned())
-            .or_insert_with(|| Value::String(String::new()));
-        agents.push(serde_json::from_value(Value::Object(row)).map_err(|e| e.to_string())?);
-    }
-    let profiles = serde_json::json!({
-        "profilesByAgent":projected.get("codingAgentProfiles"),
-        "profileLabelsByAgent":projected.get("profileLabels"),
-        "profileSlots":value.get("profileSlots").cloned().unwrap_or_else(|| serde_json::json!({}))
-    });
-    let mut profiles = serde_json::from_value(profiles).map_err(|e| e.to_string())?;
-    refresh_agent_id_hashes(&mut agents);
-    refresh_pair_id_hashes(&agents, &mut profiles);
-    Ok((agents, profiles))
-}
-
 pub(crate) fn duplicate_profile_document(bytes: &[u8], path: &Path) -> Option<String> {
     serde_json::from_slice::<Value>(bytes).ok()?;
-    crate::config::coding_agents_catalog::parse_strict_json(bytes)
+    crate::config::catalog_format::parse_strict_json(bytes)
         .err()
         .map(|reason| {
             format!(
@@ -827,7 +837,7 @@ pub fn repair_coding_agent_profiles_config(
         changed |= cells.len() != original_cells_len;
     }
 
-    // #548: prune invalid (non A..Z) letters from each agent's label-override map,
+    // Prune invalid (non A..Z) letters from each agent's label-override map,
     // mirroring the cell-letter prune above. Never creates override entries and never
     // prunes by agent id (an override for a not-yet-loaded agent is harmless and may
     // precede its agent in load order, per plan 3.7). `retain` keeps every valid key,

@@ -21,7 +21,7 @@ import {
   workgroupGroupsStore,
 } from "../stores/workgroup-groups";
 
-// #1624 - the coordinator tile order stays frozen while a sidebar context menu
+// The coordinator tile order stays frozen while a sidebar context menu
 // (or its flyout) is open, even with the pointer OUTSIDE the sidebar. The menu
 // renders through a Solid <Portal> under document.body, so the store's
 // DOM-derived `sidebarMenuOpen` lock (fed by a MutationObserver) is what holds
@@ -33,10 +33,10 @@ const coordAPath = `${wg1Path}\\__agent_coord-a`;
 const wg2Path = `${projectPath}\\.ac\\wg-2-dev-team`;
 const coordBPath = `${wg2Path}\\__agent_coord-b`;
 
-const coordARowTestId = "replica.row.quick.wg-1-dev-team.coord-a";
-const coordBRowTestId = "replica.row.quick.wg-2-dev-team.coord-b";
-const groupsTriggerTestId = "replica.wg-1-dev-team.groups.trigger";
-const groupsFlyoutTestId = "replica.wg-1-dev-team.groups.flyout";
+const coordARowTestId = "replica.row.quick.C-Project-.ac-wg-1-dev-team-__agent_coord-a";
+const coordBRowTestId = "replica.row.quick.C-Project-.ac-wg-2-dev-team-__agent_coord-b";
+const groupsTriggerTestId = "replica.C-Project-.ac-wg-1-dev-team.groups.trigger";
+const groupsFlyoutTestId = "replica.C-Project-.ac-wg-1-dev-team.groups.flyout";
 
 function projectDiscovery() {
   return discovery({
@@ -114,7 +114,7 @@ function mouse(el: Element, type: "mouseenter" | "mouseleave"): void {
  *  without flushing first would hit a menu that is not yet listening. */
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-describe("ProjectPanel sidebar order lock (#1624)", () => {
+describe("ProjectPanel sidebar order lock", () => {
   let cleanupDom: (() => void) | null = null;
   let rendered: ReturnType<typeof renderWithFakeTransport> | null = null;
 
@@ -169,24 +169,27 @@ describe("ProjectPanel sidebar order lock (#1624)", () => {
     document.body.replaceChildren();
   });
 
-  it("keeps the coordinator order frozen while a context menu is open even with the pointer outside", async () => {
-    await setupPanel();
-    await openCoordinatorMenu();
+  it(
+    "keeps the coordinator order frozen while a context menu is open even with the pointer outside",
+    async () => {
+      await setupPanel();
+      await openCoordinatorMenu();
 
-    vi.useFakeTimers();
-    try {
-      sessionsStore.markActivity(SESSION_A);
-      vi.advanceTimersByTime(1000);
-      sessionsStore.setSidebarPointerInside(false);
-      sessionsStore.markActivity(SESSION_B);
-      vi.advanceTimersByTime(1000);
-      await Promise.resolve();
-      expect(quickOrder()).toEqual([coordARowTestId, coordBRowTestId]);
-      expect(sessionsStore.sidebarMenuOpen).toBe(true);
-    } finally {
-      vi.useRealTimers();
+      vi.useFakeTimers();
+      try {
+        sessionsStore.markActivity(SESSION_A);
+        vi.advanceTimersByTime(1000);
+        sessionsStore.setSidebarPointerInside(false);
+        sessionsStore.markActivity(SESSION_B);
+        vi.advanceTimersByTime(1000);
+        await Promise.resolve();
+        expect(quickOrder()).toEqual([coordARowTestId, coordBRowTestId]);
+        expect(sessionsStore.sidebarMenuOpen).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
     }
-  });
+  );
 
   it("releases on Escape", async () => {
     await setupPanel();
@@ -242,37 +245,40 @@ describe("ProjectPanel sidebar order lock (#1624)", () => {
     }
   });
 
-  it("releases when a menu action closes the menu and opens a modal (modals are out of scope)", async () => {
-    await setupPanel();
-    await openCoordinatorMenu();
+  it(
+    "releases when a menu action closes the menu and opens a modal (modals are out of scope)",
+    async () => {
+      await setupPanel();
+      await openCoordinatorMenu();
 
-    vi.useFakeTimers();
-    try {
-      sessionsStore.markActivity(SESSION_A);
-      vi.advanceTimersByTime(1000);
-      sessionsStore.markActivity(SESSION_B);
-      vi.advanceTimersByTime(1000);
-      await Promise.resolve();
-      expect(quickOrder()).toEqual([coordARowTestId, coordBRowTestId]);
+      vi.useFakeTimers();
+      try {
+        sessionsStore.markActivity(SESSION_A);
+        vi.advanceTimersByTime(1000);
+        sessionsStore.markActivity(SESSION_B);
+        vi.advanceTimersByTime(1000);
+        await Promise.resolve();
+        expect(quickOrder()).toEqual([coordARowTestId, coordBRowTestId]);
 
-      const codingAgentButton = Array.from(
-        menu()!.querySelectorAll<HTMLButtonElement>(".session-context-option")
-      ).find((button) => (button.textContent ?? "").includes("Coding Agent"));
-      expect(codingAgentButton).toBeDefined();
-      click(codingAgentButton!);
-      await Promise.resolve();
-      expect(menu()).toBeNull();
-      expect(document.querySelector(".modal-overlay")).not.toBeNull();
-      expect(sessionsStore.sidebarMenuOpen).toBe(false);
+        const codingAgentButton = Array.from(
+          menu()!.querySelectorAll<HTMLButtonElement>(".session-context-option")
+        ).find((button) => (button.textContent ?? "").includes("Coding Agent"));
+        expect(codingAgentButton).toBeDefined();
+        click(codingAgentButton!);
+        await Promise.resolve();
+        expect(menu()).toBeNull();
+        expect(document.querySelector(".modal-overlay")).not.toBeNull();
+        expect(sessionsStore.sidebarMenuOpen).toBe(false);
 
-      sessionsStore.markActivity(SESSION_B);
-      vi.advanceTimersByTime(1000);
-      await Promise.resolve();
-      expect(quickOrder()).toEqual([coordBRowTestId, coordARowTestId]);
-    } finally {
-      vi.useRealTimers();
+        sessionsStore.markActivity(SESSION_B);
+        vi.advanceTimersByTime(1000);
+        await Promise.resolve();
+        expect(quickOrder()).toEqual([coordBRowTestId, coordARowTestId]);
+      } finally {
+        vi.useRealTimers();
+      }
     }
-  });
+  );
 
   it("keeps the lock across menu replacement", async () => {
     await setupPanel();
@@ -330,31 +336,34 @@ describe("ProjectPanel sidebar order lock (#1624)", () => {
     }
   });
 
-  it("releases through the replica-menu grace timer (250 ms) with the pointer outside", async () => {
-    await setupPanel();
-    await openCoordinatorMenu();
+  it(
+    "releases through the replica-menu grace timer (250 ms) with the pointer outside",
+    async () => {
+      await setupPanel();
+      await openCoordinatorMenu();
 
-    vi.useFakeTimers();
-    try {
-      sessionsStore.markActivity(SESSION_A);
-      vi.advanceTimersByTime(1000);
-      sessionsStore.setSidebarPointerInside(false); // the menu alone holds the lock
-      mouse(menu()!, "mouseleave"); // arms scheduleReplicaCtxMenuClose (250 ms)
-      expect(menu()).not.toBeNull(); // the close is only scheduled
+      vi.useFakeTimers();
+      try {
+        sessionsStore.markActivity(SESSION_A);
+        vi.advanceTimersByTime(1000);
+        sessionsStore.setSidebarPointerInside(false); // the menu alone holds the lock
+        mouse(menu()!, "mouseleave"); // arms scheduleReplicaCtxMenuClose (250 ms)
+        expect(menu()).not.toBeNull(); // the close is only scheduled
 
-      vi.advanceTimersByTime(300);
-      await Promise.resolve();
-      expect(menu()).toBeNull();
-      expect(sessionsStore.sidebarMenuOpen).toBe(false);
+        vi.advanceTimersByTime(300);
+        await Promise.resolve();
+        expect(menu()).toBeNull();
+        expect(sessionsStore.sidebarMenuOpen).toBe(false);
 
-      sessionsStore.markActivity(SESSION_B);
-      vi.advanceTimersByTime(1000);
-      await Promise.resolve();
-      expect(quickOrder()).toEqual([coordBRowTestId, coordARowTestId]);
-    } finally {
-      vi.useRealTimers();
+        sessionsStore.markActivity(SESSION_B);
+        vi.advanceTimersByTime(1000);
+        await Promise.resolve();
+        expect(quickOrder()).toEqual([coordBRowTestId, coordARowTestId]);
+      } finally {
+        vi.useRealTimers();
+      }
     }
-  });
+  );
 
   it("releases the group flyout on its 180 ms timer while the parent menu lock holds, then releases the parent on its own timer", async () => {
     await setupPanel();

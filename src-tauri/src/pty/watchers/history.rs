@@ -1,4 +1,4 @@
-//! #1171 - the per-session in-RAM ring the activity window reads, and the per-session status
+//! The per-session in-RAM ring the activity window reads, and the per-session status
 //! the engine publishes beside it.
 //!
 //! Mould: `SessionWarningBuffer` (`session/warnings.rs:39-51`), with four deliberate
@@ -12,7 +12,37 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use uuid::Uuid;
 
-use super::{WatcherMatchPayload, WatcherMode};
+use crate::config::settings::WatcherMode;
+
+/// The IPC contract. Mould: `ContextUsagePayload` (`context_scrape/mod.rs:104-115`).
+///
+/// **No `skip_serializing_if` on any field**, for the reason that payload documents in
+/// writing: an absent key must never become a third state beside null and the value. A
+/// frontend row is self-contained once inserted, which is why `session_id` is repeated on
+/// every match rather than read from the batch.
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WatcherMatchPayload {
+    pub session_id: String,
+    /// Monotonic per session, assigned by the engine as the match passes the caps. The SAME
+    /// value the ring stores, so the window merges snapshot and stream on `(sessionId, seq)`
+    /// instead of guessing. Without it two matches from one tick are indistinguishable, and
+    /// identical rows at two positions are required to count twice.
+    pub seq: u64,
+    /// The key of the root `watchers` map. The same grouping key everywhere.
+    pub watcher_id: String,
+    pub mode: WatcherMode,
+    /// The TICK's instant, not the match's: a match has no instant of its own.
+    pub at: chrono::DateTime<chrono::Utc>,
+    /// Groups 1..n IN ORDER, without group 0. `Option` per element because an optional group
+    /// may not participate, and `""` is not "did not capture".
+    pub captures: Vec<Option<String>>,
+    /// The logical row, truncated to `MAX_ROW_BYTES` on a char boundary.
+    pub row: String,
+    /// Whether `row` lost bytes to the cap. `row.length >= 256` cannot answer this in
+    /// TypeScript, because the cap is on bytes and the row is multibyte.
+    pub row_truncated: bool,
+}
 
 /// Hard cap per session, oldest dropped first.
 ///

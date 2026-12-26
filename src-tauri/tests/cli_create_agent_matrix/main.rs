@@ -3,27 +3,9 @@
 //! Each test copies the binary under test into a temp directory so
 //! `config_dir()` resolves to an isolated sibling config directory.
 
+use cli_test_fixture::{self as cli_binary, spawn_lock, Fixture as Tmp};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard};
-
-/// Excludes one test's open write descriptor on a freshly copied binary from
-/// overlapping another test's fork/exec.
-///
-/// These tests run in parallel and each copies the binary into its own temp dir
-/// before exec'ing it. `Command::spawn` forks, and the child inherits the write
-/// descriptor another thread still holds on *its* copy; exec'ing a binary that
-/// any process holds open for writing fails with `ETXTBSY`. Covering both the
-/// copy and the spawn closes that window. The lock is released before output is
-/// collected, so the binary runs themselves still overlap.
-static SPAWN_LOCK: Mutex<()> = Mutex::new(());
-
-fn spawn_lock() -> MutexGuard<'static, ()> {
-    // A test that panics elsewhere must not disable the guard for the rest.
-    SPAWN_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 fn command_for_binary(bin: &Path) -> Command {
     let mut command = Command::new(bin);
@@ -32,47 +14,6 @@ fn command_for_binary(bin: &Path) -> Command {
         command.env("AGENTSCOMMANDER_CONFIG_DIR", config_dir_for_bin(bin));
     }
     command
-}
-
-struct Tmp(PathBuf);
-
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-impl Tmp {
-    fn new(prefix: &str) -> Self {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        std::process::id().hash(&mut h);
-        std::thread::current().id().hash(&mut h);
-        let path = std::env::temp_dir().join(format!(
-            "ac-{}-{}-{}",
-            prefix,
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos()),
-            h.finish()
-        ));
-        std::fs::create_dir_all(&path).expect("create tmp dir");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-fn copy_binary_into(tmp: &Path) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let dst = tmp.join(src.file_name().expect("binary file name"));
-    {
-        let _guard = spawn_lock();
-        std::fs::copy(src, &dst).expect("copy binary");
-    }
-    dst
 }
 
 fn config_dir_for_bin(bin: &Path) -> PathBuf {
@@ -139,7 +80,7 @@ fn project_with_workspace(tmp: &Path) -> PathBuf {
 }
 
 /// Assert a CLI-emitted path string points to the same directory/file as
-/// `expected`. #1077: `create-agent-matrix` prints the SELECTED CANONICAL path
+/// `expected`. `create-agent-matrix` prints the SELECTED CANONICAL path
 /// (§3.4), so a raw `tmp.path()` expectation breaks on a CI runner whose %TEMP%
 /// is an 8.3 short name (`RUNNER~1` vs the canonical `runneradmin`).
 /// Canonicalizing both sides compares filesystem identity, robust to 8.3
@@ -869,3 +810,9 @@ fn create_agent_matrix_from_cached_agency_template_seeds_role_without_skills() {
 }
 
 mod launch;
+
+fn copy_binary_into(tmp: &Path) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    let name = src.file_name().expect("binary file name").to_string_lossy();
+    cli_binary::place_binary(src, tmp, &name)
+}

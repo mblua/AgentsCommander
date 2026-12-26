@@ -1,3 +1,8 @@
+//! Web command dispatch for PTY sessions: list, create, destroy, switch and rename
+//! sessions, set the last prompt, resize, read size, drain warnings, and
+//! `subscribe_session`, which returns a screen snapshot for a session.
+//! Works through the `PtyManager` in `WsState` and broadcasts changes to web clients.
+
 use super::args::{require_str, str_or, str_vec_or, terminal_dimension};
 use super::{WebSessionCreate, WsState};
 use crate::web::event_broadcast::broadcast_all;
@@ -92,10 +97,7 @@ pub(super) async fn dispatch_session_command(
             let cols = terminal_dimension(args, "cols", 120)?;
             let rows = terminal_dimension(args, "rows", 30)?;
             let uuid = Uuid::parse_str(&session_id).map_err(|e| e.to_string())?;
-            state
-                .pty_mgr
-                .lock()
-                .unwrap()
+            lock_pty_mgr(state)
                 .resize(uuid, cols, rows)
                 .map_err(|e| e.to_string())?;
             Ok(json!(null))
@@ -107,7 +109,7 @@ pub(super) async fn dispatch_session_command(
             let session_id = require_str(args, "sessionId")?;
             let uuid = Uuid::parse_str(&session_id).map_err(|e| e.to_string())?;
 
-            let size = state.pty_mgr.lock().unwrap().get_pty_size(uuid);
+            let size = lock_pty_mgr(state).get_pty_size(uuid);
             match size {
                 Some((rows, cols)) => Ok(json!({ "rows": rows, "cols": cols })),
                 None => Err(format!("Session not found: {session_id}")),
@@ -117,11 +119,19 @@ pub(super) async fn dispatch_session_command(
     }
 }
 
+/// Lock the PTY manager, recovering a poisoned lock.
+fn lock_pty_mgr(state: &WsState) -> std::sync::MutexGuard<'_, crate::pty::manager::PtyManager> {
+    state
+        .pty_mgr
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn subscribe_session_command(state: &WsState, args: &Value) -> Result<Value, String> {
     let session_id = require_str(args, "sessionId")?;
     let uuid = Uuid::parse_str(&session_id).map_err(|e| e.to_string())?;
 
-    let pty_mgr = state.pty_mgr.lock().unwrap();
+    let pty_mgr = lock_pty_mgr(state);
     let snapshot = pty_mgr.get_screen_snapshot(uuid);
     let size = snapshot
         .as_ref()
@@ -174,7 +184,7 @@ async fn create_session_command(state: &WsState, args: &Value) -> Result<Value, 
     };
     let (shell, shell_args, agent_label, resolved_agent_host_shell) =
         if let Some(spawn) = resolved_spawn.as_ref() {
-            // #1271 - same snapshot rule as the native path: the resolved
+            // Same snapshot rule as the native path: the resolved
             // agent stays the command-to-run; the configured default host
             // shell (copied from this same config guard) travels separately
             // to the backend.

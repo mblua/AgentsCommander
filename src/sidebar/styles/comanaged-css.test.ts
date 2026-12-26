@@ -8,7 +8,7 @@ import {
   type ScannedRule,
 } from "./css-test-helpers";
 
-// #2271 / #2408 - the Co-managed ring. jsdom never applies sidebar.css (see
+// The Co-managed ring. jsdom never applies sidebar.css (see
 // working-tint-css.test.ts), so the bytes on disk are the only place the
 // declarations, the token values and the contrast of the ring can be pinned.
 //
@@ -162,7 +162,7 @@ function measuredMatrix(): Measured[] {
   return out;
 }
 
-describe("Co-managed ring CSS (#2408)", () => {
+describe("Co-managed ring CSS", () => {
   it("all three selectors share exactly the non-layout outline declarations", () => {
     for (const selector of RING_SELECTORS) {
       const rule = ruleFor(selector);
@@ -190,13 +190,22 @@ describe("Co-managed ring CSS (#2408)", () => {
     expect(declValue(dot, "height")).toBe("8px");
 
     const activity: Array<[string, string]> = [
-      [".session-item-status.active", "background: var(--status-active); box-shadow: 0 0 6px var(--status-active);"],
+      [
+        ".session-item-status.active",
+        "background: var(--status-active); box-shadow: 0 0 6px var(--status-active);"
+      ],
       [".session-item-status.running", "background: var(--status-running);"],
       [".session-item-status.idle", "background: var(--status-idle);"],
       [".session-item-status.exited", "background: var(--status-exited);"],
       [".session-item-status.offline", "background: var(--status-offline);"],
-      [".replica-item .session-item-status.pending", "background: var(--status-pending); box-shadow: 0 0 6px var(--status-pending);"],
-      [".replica-item .session-item-status.waiting", "background: var(--status-waiting); box-shadow: 0 0 6px var(--status-waiting);"],
+      [
+        ".replica-item .session-item-status.pending",
+        "background: var(--status-pending); box-shadow: 0 0 6px var(--status-pending);"
+      ],
+      [
+        ".replica-item .session-item-status.waiting",
+        "background: var(--status-waiting); box-shadow: 0 0 6px var(--status-waiting);"
+      ],
     ];
     for (const [selector, body] of activity) {
       expect(ruleFor(selector).body.trim(), selector).toBe(body);
@@ -216,7 +225,7 @@ describe("Co-managed ring CSS (#2408)", () => {
   });
 });
 
-describe("Co-managed ring contrast (#2408)", () => {
+describe("Co-managed ring contrast", () => {
   it("arithmetic controls: 21:1, ~4.48:1, and a ~2.32:1 pair the >= 3 validator rejects", () => {
     const white = parseHex("#ffffff");
     const black = contrast(parseHex("#000000"), white);
@@ -233,7 +242,9 @@ describe("Co-managed ring contrast (#2408)", () => {
     );
   });
 
-  it("measured default/noir-minimal/command-center surfaces: all 16 named ratios are >= 3:1", () => {
+  it(
+    "measured default/noir-minimal/command-center surfaces: all 16 named ratios are >= 3:1",
+    () => {
     const matrix = measuredMatrix();
     expect(matrix).toHaveLength(16);
     for (const { name, ratio } of matrix) {
@@ -262,14 +273,19 @@ describe("Co-managed ring contrast (#2408)", () => {
       for (const rule of scoped) {
         for (const [prop, value] of declarations(rule.body)) {
           if (prop.startsWith("background")) {
-            expect(allowed.has(value), `${style}: ${rule.selectors.join(", ")} ${prop}: ${value}`).toBe(true);
+            expect(
+              allowed.has(value),
+              `${style}: ${rule.selectors.join(", ")} ${prop}: ${value}`
+            ).toBe(true);
           }
         }
       }
     }
   });
 
-  it("unmeasured by design: card-sections, deep-space, arctic-ops (translucent/gradient ancestors)", () => {
+  it(
+    "unmeasured by design: card-sections, deep-space, arctic-ops (translucent/gradient ancestors)",
+    () => {
     // The source-only compositor cannot model these paints, so no ratio is
     // manufactured for them; reviewer visual inspection covers them.
     for (const style of ["card-sections", "deep-space", "arctic-ops"]) {

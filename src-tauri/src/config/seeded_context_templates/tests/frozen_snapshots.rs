@@ -58,7 +58,7 @@ fn issue_2832_every_exact_snapshot_migrates_despite_state_and_preserves_backup()
             cases += 1;
         }
     }
-    assert_eq!(cases, 48);
+    assert_eq!(cases, 52);
     println!("issue_2832 exact-snapshot/state cases: {cases}");
 }
 
@@ -96,7 +96,7 @@ fn issue_2832_custom_bytes_survive_absent_and_forged_state() {
             }
         }
     }
-    assert_eq!(cases, 208);
+    assert_eq!(cases, 224);
     println!("issue_2832 custom-byte/state cases: {cases}");
 }
 
@@ -244,8 +244,8 @@ fn issue_2832_state_persistence_failure_keeps_published_v9_and_backup() {
     assert_eq!(backup_files(temp.path()).len(), 1);
 }
 
-/// #1614 AC7.9 and AC7.11. #1748 retired the PROJECT global recognizer, so
-/// this constant's only recognizer is now the #979 standalone classifier; the
+/// AC7.9 and AC7.11. The PROJECT global recognizer is retired, so
+/// this constant's only recognizer is now the standalone classifier; the
 /// snapshot must still be accepted by it and be != the current default -- the
 /// `assert_ne` is what proves the rename actually moved the default rather than
 /// freezing a copy of something unchanged.
@@ -267,7 +267,7 @@ fn frozen_pre_room_rename_global_template_is_recognized() {
     );
 }
 
-/// #1614 AC7.1b: the merge-resolution guard for the #1605 collision. Two
+/// AC7.1b: the merge-resolution guard for the platform-rules collision. Two
 /// limbs, catching two different failures.
 ///
 /// The `||`-chain limb catches a three-way merge over two adjacent
@@ -284,8 +284,8 @@ fn frozen_pre_room_rename_global_template_is_recognized() {
 /// re-base both constants really were 539 bytes and F4406596...316A.
 #[test]
 fn both_frozen_global_generations_are_standalone_recognized_and_distinct() {
-    // The ||-chain limb: #1748 left one recognizer for these bytes, and neither
-    // generation may be dropped from it.
+    // The ||-chain limb: retiring the global recognizer left one recognizer
+    // for these bytes, and neither generation may be dropped from it.
     assert!(is_known_generated_standalone_global_template(
         GLOBAL_CONTEXT_TEMPLATE_BEFORE_HOST_PLATFORM_RULES
     ));
@@ -293,7 +293,7 @@ fn both_frozen_global_generations_are_standalone_recognized_and_distinct() {
         GLOBAL_CONTEXT_TEMPLATE_BEFORE_ROOM_RENAME
     ));
 
-    // The != limb: the v4 body (main's, #1605) and the v5 body (this
+    // The != limb: the v4 body (main's) and the v5 body (this
     // plan's, re-based in 15.3) are two different generations.
     assert_ne!(
         GLOBAL_CONTEXT_TEMPLATE_BEFORE_HOST_PLATFORM_RULES,
@@ -332,17 +332,17 @@ fn frozen_pre_room_rename_coordinator_template_is_recognized() {
         .contains("workgroup"));
 }
 
-/// #1614 AC7.11 at the SPEC layer. The persisted-state layer is asserted by
+/// AC7.11 at the SPEC layer. The persisted-state layer is asserted by
 /// the `read_sync` tests, so the bump is pinned on both sides.
 #[test]
 fn seeded_template_versions_were_bumped() {
     let [global, coordinator, ..] = project_specs();
     assert_eq!(global.current_version, 6, "global 5 -> 6");
-    assert_eq!(coordinator.current_version, 6, "coordinator 5 -> 6");
+    assert_eq!(coordinator.current_version, 8, "coordinator 7 -> 8");
     assert_eq!(root_spec().current_version, 10, "rootAgent 9 -> 10");
 }
 
-/// #1614 AC7.1 and AC7.2. The expected values come from the frozen base and
+/// AC7.1 and AC7.2. The expected values come from the frozen base and
 /// are written into the plan (section 3.12 Table B), NOT read back from the
 /// constants they check. That is what makes this criterion non-self-
 /// referential: a later coordinated rename that moved both the constant and
@@ -383,12 +383,12 @@ fn frozen_snapshots_are_byte_exact_at_d7008b34() {
     );
 }
 
-// Stage E (#1064) recognized-predecessor exhaustiveness sentinel (plan
+// Stage E recognized-predecessor exhaustiveness sentinel (plan
 // section 10.2 item 17, 10.6, acceptance item 31): the coordinator recognizer
 // must accept the current default AND every frozen generated predecessor
 // (pre-cross-workgroup v3, pre-token-minimization v2, pre-raise-hand), but not
 // custom content. A mutation that recognizes only one generation fails here.
-// #1748 retired the PROJECT global recognizer, so the arms that asserted its
+// The PROJECT global recognizer is retired, so the arms that asserted its
 // narrowness are gone; the standalone arms below are what remains.
 #[test]
 fn stage_e_all_recognized_coordinator_predecessors_are_generated_and_custom_is_not() {
@@ -434,7 +434,7 @@ fn project_specs_bump_global_to_v6_and_add_platform_specs() {
     );
 
     assert_eq!(coordinator.id, "coordinator");
-    assert_eq!(coordinator.current_version, 6);
+    assert_eq!(coordinator.current_version, 8);
     assert_eq!(
         (coordinator.current_content)(),
         get_default_coordinator_template()
@@ -482,4 +482,32 @@ fn project_specs_bump_global_to_v6_and_add_platform_specs() {
     assert!(!windows.is_known_generated.is_some_and(|matches| matches(
         crate::config::session_context::DEFAULT_HOST_PLATFORM_RULES_LINUX
     )));
+}
+
+#[test]
+fn coordinator_v6_matches_frozen_bytes_and_requires_an_exact_match() {
+    use sha2::{Digest, Sha256};
+
+    let v6 = super::super::specs::coordinator_v6();
+    assert_eq!(v6.len(), 2511);
+    assert_eq!(
+        format!("{:x}", Sha256::digest(v6.as_bytes())),
+        "a70ddc3bc55ff6a26ff571c14fd025ff02ee11c5bfd47690614d403b3610c69d"
+    );
+    assert!(is_known_generated_coordinator_template(v6));
+    assert!(!is_known_generated_coordinator_template(&v6[1..]));
+}
+
+#[test]
+fn coordinator_v7_matches_frozen_bytes_and_requires_an_exact_match() {
+    use sha2::{Digest, Sha256};
+
+    let v7 = super::super::specs::coordinator_v7();
+    assert_eq!(v7.len(), 2173);
+    assert_eq!(
+        format!("{:x}", Sha256::digest(v7.as_bytes())),
+        "139b03e4e07505013d09c8e1c3e6b32fc4102c216f73610cd1aff765e56866f3"
+    );
+    assert!(is_known_generated_coordinator_template(v7));
+    assert!(!is_known_generated_coordinator_template(&v7[1..]));
 }

@@ -4,13 +4,11 @@ import { settingsStore } from "../../shared/stores/settings";
 import { voiceRecorder, formatRecordingTime } from "../../shared/voice-recorder";
 import { PtyAPI, WindowAPI, emitOpenSettings } from "../../shared/ipc";
 import { isTauri } from "../../shared/platform";
+import { language, message } from "../../shared/language";
 import type { TypingHoldSnapshot } from "../../shared/types";
 import TypingHoldIcon from "./TypingHoldIcon";
 
-const MIC_DISABLED_TITLE =
-  "Enable voice-to-text in Settings and set a Gemini API key to use this.";
-
-// #2337 - the backend owns the padlock; this is only the read cadence.
+// The backend owns the padlock; this is only the read cadence.
 const TYPING_HOLD_POLL_MS = 500;
 
 const StatusBar: Component<{ detached?: boolean }> = (props) => {
@@ -19,9 +17,11 @@ const StatusBar: Component<{ detached?: boolean }> = (props) => {
   const isRecording = () => !!voiceRecorder.recordingSessionId();
   const isProcessing = () => !!voiceRecorder.processingSessionId();
   const micTitle = () => {
-    if (!settingsStore.voiceEnabled) return MIC_DISABLED_TITLE;
-    if (isRecording()) return "Release to stop";
-    return isProcessing() ? "Transcribing..." : "Hold to record (Ctrl+Shift+R)";
+    if (!settingsStore.voiceEnabled) return message("statusBar.voiceDisabled");
+    if (isRecording()) return message("statusBar.releaseToStop");
+    return isProcessing()
+      ? message("statusBar.transcribing")
+      : message("statusBar.holdToRecord", { shortcut: "Ctrl+Shift+R" });
   };
 
   const fullCommand = createMemo(() => {
@@ -66,7 +66,7 @@ const StatusBar: Component<{ detached?: boolean }> = (props) => {
 
   onCleanup(cleanup);
 
-  // #1171 - opens the activity window scoped to this session, or focuses and re-scopes it
+  // Opens the activity window scoped to this session, or focuses and re-scopes it
   // when it is already open. Tauri-only: the web client renders this same StatusBar but has
   // no such window and no arm for the command, and a button that returns a raw error is
   // worse than an absent one.
@@ -84,19 +84,19 @@ const StatusBar: Component<{ detached?: boolean }> = (props) => {
     void PtyAPI.write(sessionId, encoder.encode("\x15"));
   };
 
-  // #2337 - the snapshot is stored with the session it came from. Rendering only
+  // The snapshot is stored with the session it came from. Rendering only
   // when the ids agree keeps a slow fetch for tab A from painting over tab B and
   // makes the closed state and pending count per session.
   const [typingHold, setTypingHold] = createSignal<{
     sessionId: string;
     snapshot: TypingHoldSnapshot;
   } | null>(null);
-  // #2337 - pending is per session: a toggle for tab A must not disable tab B's
+  // Pending is per session: a toggle for tab A must not disable tab B's
   // padlock (and must not swallow B's clicks) while it is in flight.
   const [typingHoldPending, setTypingHoldPending] = createSignal<ReadonlySet<string>>(
     new Set(),
   );
-  // #2337 - one order for every writer of `typingHold`: polls and toggles share
+  // One order for every writer of `typingHold`: polls and toggles share
   // this sequence, so a poll that left before a toggle cannot land after it and
   // repaint the pre-toggle state.
   let typingHoldSeq = 0;
@@ -122,13 +122,13 @@ const StatusBar: Component<{ detached?: boolean }> = (props) => {
   const typingHoldTitle = () => {
     const snapshot = typingHoldSnapshot();
     // No snapshot yet: make no claim about a count.
-    if (!snapshot) return "Hold message delivery to this session";
+    if (!snapshot) return message("statusBar.holdDelivery");
     return snapshot.closed
-      ? `Release held messages and resume delivery (${snapshot.heldCount} held)`
-      : `Hold message delivery to this session (${snapshot.heldCount} held)`;
+      ? message("statusBar.releaseDeliveryCount", { count: snapshot.heldCount })
+      : message("statusBar.holdDeliveryCount", { count: snapshot.heldCount });
   };
 
-  // #2337 - poll while this bar is mounted. The effect re-runs on every active
+  // Poll while this bar is mounted. The effect re-runs on every active
   // session change: cleanup drops the timer AND the previous session's late
   // responses (the `cancelled` flag), so a slow fetch for tab A can never paint
   // over tab B. A failed poll keeps the last known snapshot and retries on the
@@ -186,15 +186,21 @@ const StatusBar: Component<{ detached?: boolean }> = (props) => {
   };
 
   return (
-    <div class="status-bar">
+    <div class="status-bar" lang={language()}>
       <div class="status-bar-left">
         <Show when={props.detached}>
           <div class="status-bar-item">
-            <span class="status-bar-detached">DETACHED</span>
+            <span
+              class="status-bar-detached"
+              data-ac-testid="statusBar.detached"
+              data-ac-role="text"
+            >
+              {message("statusBar.detached")}
+            </span>
           </div>
         </Show>
         <Show when={fullCommand()}>
-          <div class="status-bar-item status-bar-command">
+          <div class="status-bar-item status-bar-command" lang="">
             <span class="status-bar-accent" title={fullCommand()}>
               {fullCommand()}
             </span>
@@ -209,11 +215,11 @@ const StatusBar: Component<{ detached?: boolean }> = (props) => {
         <Show when={isProcessing()}>
           <div class="status-bar-item status-bar-processing">
             <span class="status-bar-spinner" />
-            <span>Transcribing...</span>
+            <span>{message("statusBar.transcribing")}</span>
           </div>
         </Show>
         <Show when={voiceRecorder.micError()}>
-          <div class="status-bar-item status-bar-error">
+          <div class="status-bar-item status-bar-error" lang="en">
             {voiceRecorder.micError()}
           </div>
         </Show>
@@ -224,7 +230,7 @@ const StatusBar: Component<{ detached?: boolean }> = (props) => {
             <button
               class="status-bar-btn status-bar-btn-mic-cancel"
               onClick={handleCancelRecording}
-              title="Cancel recording"
+              title={message("statusBar.cancelRecording")}
             >
               &#x2715;
             </button>
@@ -241,7 +247,7 @@ const StatusBar: Component<{ detached?: boolean }> = (props) => {
             <button
               class="status-bar-btn"
               onClick={handleOpenWatchers}
-              title="Watcher activity"
+              title={message("statusBar.watcherActivity")}
               data-ac-testid="statusBar.watchers"
               data-ac-role="button"
             >
@@ -274,7 +280,10 @@ const StatusBar: Component<{ detached?: boolean }> = (props) => {
           <button
             class="status-bar-btn status-bar-btn-clear"
             onClick={handleClearInput}
-            title="Clear agent input (Ctrl+U)"
+            title={message("statusBar.clearInput", { shortcut: "Ctrl+U" })}
+            data-ac-testid="statusBar.clear"
+            data-ac-role="button"
+            data-ac-detail={message("statusBar.clearInput", { shortcut: "Ctrl+U" })}
           >
             &#x232B;
           </button>

@@ -1,3 +1,10 @@
+//! Backend stage of a session create: environment, config seed, preflight and PTY spawn.
+//! `spawn` records effective args, builds the child environment and resource registration,
+//! runs the config seed under `ConfigSeedLockState`, gates preflight stages, then calls
+//! `PtyManager::spawn` and hands off to `publication::complete`.
+//! Owns no long-lived state; on failure it releases the launch permit and rolls back.
+//! Resume-argument injection and context files are in `context`; publication in `publication`.
+
 use crate::app_state::ConfigSeedLockState;
 use crate::commands::session::create::admission::acquire_lifecycle_create_publication_region;
 use crate::commands::session::create::admission::release_resource_launch_permit;
@@ -37,6 +44,28 @@ use tauri::Manager;
 
 use super::publication;
 
+fn pending_environment<R: tauri::Runtime>(
+    ctx: &CreateBodyContext<'_, R>,
+    pending: &mut PendingLaunch,
+    injected_claude_config_dir: Option<&str>,
+    session_env_warnings: &mut Vec<crate::pty::container_paths::ContainerEnvWarning>,
+) -> SpawnEnvironment {
+    prepare_environment(
+        ctx,
+        SpawnEnvironmentInput {
+            session: &pending.session,
+            agent_id: &pending.agent_id,
+            agent_label: &pending.agent_label,
+            is_root_agent: pending.is_root_agent,
+            injected_claude_config_dir,
+            container_path_context: pending.container_path_context.as_ref(),
+            resource_monitor: &pending.resource_monitor,
+            resource_permit: &mut pending.resource_permit,
+            session_env_warnings,
+        },
+    )
+}
+
 pub(crate) async fn spawn<'a: 'b, 'b, R: tauri::Runtime>(
     ctx: &'b CreateBodyContext<'a, R>,
     input: ContextReady,
@@ -62,7 +91,7 @@ pub(crate) async fn spawn<'a: 'b, 'b, R: tauri::Runtime>(
     // Bind once, broadcast to two consumers: the store write is for later
     // `pending.mgr.get_session` callers; the local-clone write is for the imminent emit.
     //
-    // DO NOT REMOVE OR GATE THIS CAPTURE. Issue #65 regression guard: removing
+    // DO NOT REMOVE OR GATE THIS CAPTURE. Regression guard: removing
     // or wrapping in a condition reintroduces the exact bug this plan fixes.
     // See _plans/bug-statusbar-dynamic-launch-args.md §10 and §15 for rationale.
     let effective = pending.shell_args.clone();
@@ -78,11 +107,12 @@ pub(crate) async fn spawn<'a: 'b, 'b, R: tauri::Runtime>(
     if let Some(continuation) = owned_replacement {
         if !continuation.validate_source().await {
             release_resource_launch_permit(&pending.resource_monitor, &mut pending.resource_permit);
+            continuation.log_create_retained("branch=spawn_source");
             return Ok(CreateCompletion::Retained);
         }
     }
     pending.session.effective_shell_args = Some(effective);
-    // #3516 - the folder share lives to the end of `spawn`, so a preflight test never
+    // The folder share lives to the end of `spawn`, so a preflight test never
     // overlaps this launch.
     let (_share, stages) = share_and_stages(ctx, &pending, &spawn_cwd);
     let stages = match stages {
@@ -90,28 +120,25 @@ pub(crate) async fn spawn<'a: 'b, 'b, R: tauri::Runtime>(
         Err(message) => return fail_launch(ctx, pending, message).await,
     };
 
-    let environment = prepare_environment(
+    let environment = pending_environment(
         ctx,
-        SpawnEnvironmentInput {
-            session: &pending.session,
-            agent_id: &pending.agent_id,
-            agent_label: &pending.agent_label,
-            is_root_agent: pending.is_root_agent,
-            injected_claude_config_dir: injected_claude_config_dir.as_deref(),
-            container_path_context: pending.container_path_context.as_ref(),
-            resource_monitor: &pending.resource_monitor,
-            resource_permit: &mut pending.resource_permit,
-            session_env_warnings: &mut session_env_warnings,
-        },
+        &mut pending,
+        injected_claude_config_dir.as_deref(),
+        &mut session_env_warnings,
     );
-    // #598 - seed the config folder before the PTY starts so the agent sees the
+    // Seed the config folder before the PTY starts so the agent sees the
     // templated config. Best-effort: never aborts the spawn. This is the single
     // execution chokepoint every real spawn funnels through (create / replica /
     // other variants, delivery / mailbox / web wakes); prevalidation never hits
     // it because it discards the spawn. Per Q2 this runs on EVERY spawn,
     // including loop/scheduler resume-wakes (overwrite every spawn).
     let seed_report = match prepare_config_seed_stage(ctx, &mut pending).await? {
-        None => return Ok(CreateCompletion::Retained),
+        None => {
+            if let Some(c) = owned_replacement {
+                c.log_create_retained("branch=seed_none");
+            }
+            return Ok(CreateCompletion::Retained);
+        }
         Some(Ok(report)) => report,
         Some(Err(error)) => {
             release_resource_launch_permit(&pending.resource_monitor, &mut pending.resource_permit);
@@ -123,11 +150,16 @@ pub(crate) async fn spawn<'a: 'b, 'b, R: tauri::Runtime>(
     let seed = seed_report.as_ref();
     match gate_launch(ctx, &mut pending, stages, &spawn_cwd, &environment, seed).await? {
         LaunchGate::Passed => {}
-        LaunchGate::Superseded => return Ok(CreateCompletion::Retained),
+        LaunchGate::Superseded => {
+            if let Some(c) = owned_replacement {
+                c.log_create_retained("branch=gate_superseded");
+            }
+            return Ok(CreateCompletion::Retained);
+        }
         LaunchGate::Refused(message) => return fail_launch(ctx, pending, message).await,
     }
 
-    // #2124 - the idle tuning this launch hands the detector: the agent kind
+    // The idle tuning this launch hands the detector: the agent kind
     // plus the EFFECTIVE catalog entry matched to the configured command.
     // One settings snapshot, released before the blocking filesystem read;
     // no lock is held across that I/O.
@@ -159,7 +191,7 @@ pub(crate) async fn spawn<'a: 'b, 'b, R: tauri::Runtime>(
     spawn_backend(ctx, input, spawn_spec, launch_witness, spawn_mark).await
 }
 
-/// #3516 - shares the launch folder (local only) and resolves the preflight stages.
+/// Shares the launch folder (local only) and resolves the preflight stages.
 /// The share is returned even on refusal so it is held across `fail_launch`.
 fn share_and_stages<'c, R: tauri::Runtime>(
     ctx: &'c CreateBodyContext<'_, R>,
@@ -200,7 +232,7 @@ enum LaunchGate {
     Refused(String),
 }
 
-/// #3516 - strict seed, then the same revalidation pair as `spawn_backend` inside
+/// Strict seed, then the same revalidation pair as `spawn_backend` inside
 /// `run_chain_if_current`, so a superseded restart runs zero preflights.
 async fn gate_launch<R: tauri::Runtime>(
     ctx: &CreateBodyContext<'_, R>,
@@ -245,7 +277,8 @@ async fn gate_launch<R: tauri::Runtime>(
             &pending.mgr,
             pty_mgr,
         )
-        .await?;
+        .await
+        .inspect_err(|_| continuation.log_create_retained("revalidate=chain"))?;
         Ok(true)
     };
     let outcome = match run_chain_if_current(revalidate, pty_mgr, stages, &chain_env).await? {
@@ -300,7 +333,7 @@ async fn spawn_backend<R: tauri::Runtime>(
         ..
     } = ctx;
     let id = input.session.id;
-    // (#2413) Spawn fence: set BEFORE the first await of spawn, so a drop at
+    // Spawn fence: set BEFORE the first await of spawn, so a drop at
     // any point inside or after spawn keeps the close markers cleared.
     if let Some(t) = marker_ticket
         .lock()
@@ -312,10 +345,13 @@ async fn spawn_backend<R: tauri::Runtime>(
     if let Some(continuation) = owned_replacement {
         if !continuation.validate_source().await {
             release_resource_launch_permit(&input.resource_monitor, &mut input.resource_permit);
+            continuation.log_create_retained("branch=backend_source");
             return Ok(CreateCompletion::Retained);
         }
     }
-    if owned_replacement.is_some() {
+    if let Some(continuation) = owned_replacement {
+        #[cfg(test)]
+        continuation.arm_collision();
         revalidate_owned_create_effect(
             create_owner,
             &mut input.resource_permit,
@@ -323,7 +359,8 @@ async fn spawn_backend<R: tauri::Runtime>(
             &input.mgr,
             pty_mgr,
         )
-        .await?;
+        .await
+        .inspect_err(|_| continuation.log_create_retained("revalidate=backend"))?;
     }
     let backend_effect = match start_create_effect(
         inline_transaction,
@@ -333,11 +370,17 @@ async fn spawn_backend<R: tauri::Runtime>(
         CreateEffectStart::Started(effect) => effect,
         CreateEffectStart::Retain => {
             release_resource_launch_permit(&input.resource_monitor, &mut input.resource_permit);
+            if let Some(c) = owned_replacement {
+                c.log_create_retained("branch=effect_refused");
+            }
             return Ok(CreateCompletion::Retained);
         }
     };
     #[cfg(test)]
     if !backend_spawn_fixture_ready(owned_replacement).await {
+        if let Some(c) = owned_replacement {
+            c.log_create_retained("branch=fixture_stop");
+        }
         return Ok(CreateCompletion::Retained);
     }
     let spawn_result = PtyManager::spawn(pty_mgr, input.session.backend_kind, spawn_spec).await;
@@ -381,7 +424,7 @@ fn child_environment(
     let mut configured_env = recipe_env
         .map(<[(std::string::String, std::string::String)]>::to_vec)
         .unwrap_or_default();
-    // #930 - inject the copy directory as a host-path CLAUDE_CONFIG_DIR so the
+    // Inject the copy directory as a host-path CLAUDE_CONFIG_DIR so the
     // container env translation below maps it to /workspace/.claude and the copied
     // token is actually read. Only present when we will copy and the user set none.
     if let Some(dir) = injected_claude_config_dir {
@@ -421,7 +464,7 @@ fn resource_launch_metadata(
     agent_id: &Option<String>,
     agent_label: &Option<String>,
 ) -> ResourceLaunchMetadata {
-    // #516 - human-readable WG + agent identity for the Resource Monitor row,
+    // Human-readable WG + agent identity for the Resource Monitor row,
     // derived from the deterministic spawn cwd (not the user-renamable
     // session.name). Root agents carry no wg-/__agent_ segments, so label them
     // explicitly with the bare replica dir name.
@@ -440,7 +483,7 @@ fn resource_launch_metadata(
             (None, None)
         }
     };
-    // #566 - project folder name for the Resource Monitor row, derived from
+    // Project folder name for the Resource Monitor row, derived from
     // the same deterministic spawn cwd as the (workgroup, agent) pair above.
     let project = crate::config::teams::project_from_path(cwd);
     ResourceLaunchMetadata {
@@ -473,7 +516,7 @@ async fn run_config_seed_work(
             control.enter();
         }
         let _seed_guard = lock.blocking_lock_owned();
-        // #1065 Stage F: production records the config-seed publication
+        // Stage F: production records the config-seed publication
         // under the per-project gate, acquired AFTER this global lock
         // (plan section 6.3 lock order) and dropped before returning; a
         // `#[cfg(test)]` lib build stays non-emitting.
@@ -481,7 +524,7 @@ async fn run_config_seed_work(
         let activation = Some(crate::config::seed_manifest::ManifestActivationToken::production());
         #[cfg(test)]
         let activation: Option<crate::config::seed_manifest::ManifestActivationToken> = None;
-        let report = crate::config::config_seed::perform_config_seed_recorded(
+        let report = crate::config::config_seed::perform::perform_config_seed_recorded(
             &seed,
             &id.to_string(),
             activation.as_ref(),
@@ -602,7 +645,7 @@ async fn prepare_config_seed_stage<'a: 'b, 'b, R: tauri::Runtime>(
         }
     }
 
-    // #1063 test-only barrier: the seed transaction (if any) has acquired and
+    // Test-only barrier: the seed transaction (if any) has acquired and
     // released the project gate, but the create is still pending and unfinalized,
     // so a deletion's pending-inclusive snapshot must still observe it. No-op in
     // production.
@@ -650,6 +693,18 @@ struct SpawnEnvironmentInput<'a> {
     session_env_warnings: &'a mut Vec<crate::pty::container_paths::ContainerEnvWarning>,
 }
 
+/// Credential env for a spawn: none for plain shells (temp rooms get it).
+fn credential_env_for(
+    agent_id: Option<&str>,
+    token: &uuid::Uuid,
+    cwd: &str,
+) -> Vec<(String, String)> {
+    if agent_id.is_none() {
+        return Vec::new();
+    }
+    crate::pty::credentials::build_credentials_env(token, cwd)
+}
+
 fn prepare_environment<R: tauri::Runtime>(
     ctx: &CreateBodyContext<'_, R>,
     input: SpawnEnvironmentInput<'_>,
@@ -671,11 +726,7 @@ fn prepare_environment<R: tauri::Runtime>(
         ..
     } = ctx;
     let id = session.id;
-    let extra_env = if agent_id.is_some() {
-        crate::pty::credentials::build_credentials_env(&session.token, cwd)
-    } else {
-        Vec::new()
-    };
+    let extra_env = credential_env_for(agent_id.as_deref(), &session.token, cwd);
     let configured_env = child_environment(
         resolved_spawn.map(|spawn| spawn.child_env.as_slice()),
         injected_claude_config_dir,
@@ -824,14 +875,14 @@ fn build_spawn_spec<R: tauri::Runtime>(
     BackendSpawnSpec {
         id,
         agent_id: agent_id.clone(),
-        // #942 - the CLI identity from the canonical detector (`agent_kind`, resolved
+        // The CLI identity from the canonical detector (`agent_kind`, resolved
         // at the top of this function). The profile id above cannot stand in for it:
         // it is opaque, several profiles can drive the same CLI, and a coding-agent
         // launch can carry no profile id at all.
         coding_agent: agent_kind,
         cmd: shell.to_owned(),
         args: shell_args.to_vec(),
-        // #1271 - the configured host shell paired with a resolved agent
+        // The configured host shell paired with a resolved agent
         // command, carried as one immutable snapshot (never as loose
         // program/argument fields, so the pairing invariant cannot drift).
         resolved_agent_host_shell: resolved_agent_host_shell.cloned(),
@@ -841,7 +892,7 @@ fn build_spawn_spec<R: tauri::Runtime>(
         } else {
             Some(cwd.to_owned())
         },
-        // #973 - open the PTY at the size the terminal is actually going to be, so the
+        // Open the PTY at the size the terminal is actually going to be, so the
         // frontend never has to resize a child that is still starting up. Callers with no
         // view (restore loop, delivery loop, mailbox, CLI, tests) get PtyViewport::DEFAULT,
         // which is the 120x30 AC always used.

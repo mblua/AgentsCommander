@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// #2236 phase 5 — what a REAL xterm Terminal can prove. It does not assert
+// What a REAL xterm Terminal can prove. It does not assert
 // "no bytes for Ctrl+Shift+E": an unvetoed build produces no bytes either.
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -33,11 +33,13 @@ function bytesFor(init: KeyboardEventInit): number[] {
   terminal.onData((data) => bytes.push(...Array.from(data, (c) => c.charCodeAt(0))));
   const textarea = host.querySelector("textarea");
   if (!textarea) throw new Error("real xterm rendered no textarea");
-  textarea.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init }));
+  textarea.dispatchEvent(
+    new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init })
+  );
   return bytes;
 }
 
-describe("real xterm keyboard facts (#2236 D8)", () => {
+describe("real xterm keyboard facts", () => {
   it("positive control: Ctrl+E writes 0x05", () => {
     expect(bytesFor({ key: "e", code: "KeyE", keyCode: 69, ctrlKey: true })).toEqual([0x05]);
   });
@@ -54,7 +56,9 @@ describe("real xterm keyboard facts (#2236 D8)", () => {
 
   it("rot tripwire: installed @xterm/xterm matches package-lock.json", () => {
     const lock = JSON.parse(readFileSync(new URL("../../../package-lock.json", moduleUrl), "utf8"));
-    const installed = JSON.parse(readFileSync(new URL("../../../node_modules/@xterm/xterm/package.json", moduleUrl), "utf8"));
+    const installed = JSON.parse(
+      readFileSync(new URL("../../../node_modules/@xterm/xterm/package.json", moduleUrl), "utf8")
+    );
     expect(installed.version).toBe(lock.packages["node_modules/@xterm/xterm"].version);
   });
 });

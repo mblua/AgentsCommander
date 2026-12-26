@@ -1,4 +1,4 @@
-//! #1149 - append-only per-agent activity log: `<config_dir>/activity.jsonl`.
+//! Append-only per-agent activity log: `<config_dir>/activity.jsonl`.
 //!
 //! One JSON object per line, schema-versioned (`v`), self-contained, written at
 //! the instant of the event it describes. Nothing is ever buffered in memory
@@ -300,7 +300,6 @@ pub struct ActivityCoalescer {
     last_idle_at: OnceLock<Mutex<LastIdleAt>>,
 }
 
-#[allow(clippy::new_without_default)]
 impl ActivityCoalescer {
     pub fn new() -> Self {
         Self {

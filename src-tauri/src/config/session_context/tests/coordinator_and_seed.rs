@@ -47,7 +47,8 @@ fn self_handoff_skill_contract_is_shared_by_constant_and_root_template() {
 
 #[test]
 fn root_template_before_self_handoff_skill_remains_recognized() {
-    let current = crate::config::root_agent::default_root_context_template().replace("\r\n", "\n");
+    let current =
+        crate::config::root_agent::frozen_root_context_snapshots()[12].replace("\r\n", "\n");
     let start = current.find("following the `self-handoff` skill").unwrap();
     let end = current[start..].find("\n2. Run:").unwrap() + start;
     let old_step = concat!(
@@ -85,7 +86,7 @@ fn bootstrap_self_handoff_skill_is_indexed_in_replica_context() {
     assert_self_handoff_skill_contract(&content);
 }
 
-/// #1369 (C4) AC-3: the #664 heuristic's verdict is invariant across the
+/// AC-3: the healing heuristic's verdict is invariant across the
 /// rename. Neither spelling is in the closed `is_known_legacy_default_heading`
 /// list, so a rendered context carrying either heading is rejected whether or
 /// not the fast-path guard in `looks_like_generated_legacy_default_context`
@@ -97,7 +98,7 @@ fn legacy_default_heuristic_rejects_both_repos_headings() {
 
     // The reconstruction re-derives the skills section from the matrix root
     // it extracts out of the content, so the fixture must be built with the
-    // index of a REAL root, exactly as the #664 healing tests do.
+    // index of a REAL root, exactly as the healing tests do.
     let temp = tempfile::tempdir().expect("tempdir");
     let ac_root = temp.path().join(".ac");
     let matrix_root = ac_root.join("_agent_dev-rust");
@@ -310,17 +311,16 @@ fn privileged_pty_context_is_added_only_to_verified_workgroup_coordinator() {
 
 #[test]
 fn coordinator_template_no_longer_carries_inline_self_maintenance() {
-    // #640: the coordinator's self-maintenance directive moved OUT of the raw
+    // The coordinator's self-maintenance directive moved OUT of the raw
     // template into the gated SELF_MAINTENANCE_AUTO_SECTION (single source).
-    // The raw template must no longer carry it, must keep the screenshot
-    // guidance that preceded the removed block, and stay em-dash-free.
     let tpl = get_default_coordinator_template();
     assert!(!tpl.contains("## Self-Maintenance"));
     assert!(!tpl.contains("self-handoff-and-clear"));
-    // Screenshot guidance (the content immediately before the removed block)
-    // must survive the removal: this is the §8.C3 DRIFT guard for :1905.
     assert!(tpl.contains("## Sending Screenshots"));
-    assert!(tpl.contains("names can be misleading."));
+    assert!(tpl.contains("telegram-send-image"));
+    assert!(!tpl.contains("Screenshot Capture Paths"));
+    assert!(!tpl.contains("CopyFromScreen"));
+    assert!(!tpl.contains("Greenshot"));
     assert!(
         !tpl.contains('\u{2014}'),
         "coordinator template must stay em-dash-free"
@@ -328,23 +328,23 @@ fn coordinator_template_no_longer_carries_inline_self_maintenance() {
 }
 
 #[test]
-fn coordinator_template_carries_raise_hand_guidance_and_shared_template_does_not() {
-    // #684: the coordinator template gains a short raise-hand usage guide
-    // beside the screenshot guidance. It must be coordinator-only, so the
-    // shared agent template (every non-coordinator agent) must NOT carry it.
+fn default_templates_omit_raise_hand_guidance() {
+    for template in [
+        get_default_coordinator_template(),
+        get_default_agent_template(),
+    ] {
+        assert!(!template.contains("## Raising Your Hand"));
+        assert!(!template.contains("raise-hand"));
+        assert!(!template.contains("raised-hand indicator"));
+    }
     let coordinator = get_default_coordinator_template();
-    assert!(coordinator.contains("## Raising Your Hand"));
-    assert!(coordinator.contains("raise-hand --token <AGENTSCOMMANDER_TOKEN>"));
-    assert!(coordinator.contains("Sidebar raised-hand indicator for your orchestrator row"));
-
-    let shared = get_default_agent_template();
-    assert!(!shared.contains("## Raising Your Hand"));
-    assert!(!shared.contains("raise-hand --token"));
+    assert!(coordinator.contains("## Sending Screenshots"));
+    assert!(coordinator.ends_with("rejected.\n"));
 }
 
 #[test]
 fn coordinator_template_carries_cross_workgroup_rule() {
-    // #1030: the user-approved cross-workgroup bullet, verbatim. Asserted as
+    // The user-approved cross-workgroup bullet, verbatim. Asserted as
     // ONE exact string rather than fragments: a body keeping the routing and
     // reply fragments but dropping the "only when your role, the user, or the
     // Root Agent authorizes it" clause between them would satisfy a fragment
@@ -378,7 +378,7 @@ fn coordinator_template_carries_cross_workgroup_rule() {
 
 #[test]
 fn materialized_context_gates_self_maintenance_directive_by_flag() {
-    // #640: the gated SELF_MAINTENANCE_AUTO_SECTION is appended to a coding
+    // The gated SELF_MAINTENANCE_AUTO_SECTION is appended to a coding
     // agent's materialized context only when auto_self_clear is true. Driven
     // through the production materialize path, not the raw template.
     let temp = tempfile::tempdir().expect("tempdir");
@@ -410,7 +410,7 @@ fn materialized_context_gates_self_maintenance_directive_by_flag() {
     assert!(!off_content.contains("following the `self-handoff` skill"));
 }
 
-/// #2031: a rendered replica context file carries the Answering section once.
+/// A rendered replica context file carries the Answering section once.
 #[test]
 fn materialized_replica_context_carries_answering_section() {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -435,7 +435,7 @@ fn materialized_replica_context_carries_answering_section() {
 
 #[test]
 fn coordinator_on_disk_legacy_self_maintenance_is_stripped_and_replaced() {
-    // #640 M1: an existing workgroup froze the OLD `## Self-Maintenance` block
+    // An existing workgroup froze the OLD `## Self-Maintenance` block
     // into its persisted Context.coordinator.md on disk. The render-time strip
     // must remove it so the materialized context has EXACTLY ONE such section
     // (the new gated one) when ON, and ZERO when OFF (proving OFF truly

@@ -10,7 +10,6 @@ use super::*;
 use crate::pty::inject::validate_pty_input_text;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 mod engine;
@@ -19,7 +18,7 @@ mod provisioning;
 
 // ---- fixtures ---------------------------------------------------------
 
-/// #1614 AC7.12 / D17, recognizer family 5. `injected-messages.toml` is a
+/// AC7.12 / D17, recognizer family 5. `injected-messages.toml` is a
 /// USER-OWNED file: an entry the user has not edited is refreshed
 /// automatically when a new default ships, and reconciliation decides that
 /// by hashing the user's `template` against `known_default_sha256`.
@@ -103,7 +102,7 @@ const EXPECTED_SEED: &str = concat!(
 #
 # See injected-messages.default.toml for the current canonical set.
 schema_version = 1
-coverage_version = 2
+coverage_version = 3
 
 [messages.context-alert]
 # Injected into the orchestrator's terminal when a member crosses a configured
@@ -167,6 +166,27 @@ template = '''
 template = '''
  AgentsCommander could not reach GitHub for %GAP%; the previous confirmed state is from %SINCE%.
 '''
+
+[messages.question-answered]
+# Injected into the terminal of the agent that posted a question board question
+# when the user answers it.
+# Placeholders:
+#   %QUESTION%  question number, e.g. 41
+template = '''
+[AgentsCommander question board] The user answered your question #%QUESTION%. Read it with "##,
+    r##"`question get --id %QUESTION%`, then reply with `question reply` or close it with "##,
+    r##"`question close`.
+'''
+
+[messages.question-closed-by-user]
+# Injected into the terminal of the agent that posted a question board question
+# when the user closes it from the board.
+# Placeholders:
+#   %QUESTION%  question number, e.g. 41
+template = '''
+[AgentsCommander question board] The user closed your question #%QUESTION% (closed-by-user). "##,
+    r##"Read it with `question get --id %QUESTION%`; no reply is needed.
+'''
 "##
 );
 
@@ -181,7 +201,7 @@ const EXPECTED_REFERENCE: &str = concat!(
 #
 # To change what AgentsCommander injects, edit injected-messages.toml instead.
 schema_version = 1
-coverage_version = 2
+coverage_version = 3
 
 [messages.context-alert]
 # Supported placeholders: %MEMBER%, %WORKGROUP%, %THRESHOLDS%, %OBSERVED%
@@ -249,6 +269,29 @@ template = '''
 #   %SINCE%  time of the previous confirmed state, local with a numeric UTC offset
 template = '''
  AgentsCommander could not reach GitHub for %GAP%; the previous confirmed state is from %SINCE%.
+'''
+
+[messages.question-answered]
+# Supported placeholders: %QUESTION%
+# Injected into the terminal of the agent that posted a question board question
+# when the user answers it.
+# Placeholders:
+#   %QUESTION%  question number, e.g. 41
+template = '''
+[AgentsCommander question board] The user answered your question #%QUESTION%. Read it with "##,
+    r##"`question get --id %QUESTION%`, then reply with `question reply` or close it with "##,
+    r##"`question close`.
+'''
+
+[messages.question-closed-by-user]
+# Supported placeholders: %QUESTION%
+# Injected into the terminal of the agent that posted a question board question
+# when the user closes it from the board.
+# Placeholders:
+#   %QUESTION%  question number, e.g. 41
+template = '''
+[AgentsCommander question board] The user closed your question #%QUESTION% (closed-by-user). "##,
+    r##"Read it with `question get --id %QUESTION%`; no reply is needed.
 '''
 "##
 );
@@ -353,14 +396,17 @@ fn reference_path(dir: &Path) -> PathBuf {
 
 // ---- write counter (N14) ---------------------------------------------
 
+/// Dirs whose writes are being counted. A write is logged only under one of
+/// them, so tests counting different dirs in parallel cannot pollute each
+/// other, and no test lock is needed.
+static COUNTED_DIRS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static WRITE_LOG: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
-static COUNTING: AtomicBool = AtomicBool::new(false);
-/// Held for the whole of any test that counts writes, so a concurrently
-/// running test cannot pollute the log.
-static COUNTING_LOCK: Mutex<()> = Mutex::new(());
 
 pub(super) fn record_write(path: &Path) {
-    if !COUNTING.load(Ordering::SeqCst) {
+    let counted = COUNTED_DIRS
+        .lock()
+        .is_ok_and(|dirs| dirs.iter().any(|dir| path.starts_with(dir)));
+    if !counted {
         return;
     }
     if let Ok(mut log) = WRITE_LOG.lock() {
@@ -368,26 +414,24 @@ pub(super) fn record_write(path: &Path) {
     }
 }
 
-fn start_counting() {
-    if let Ok(mut log) = WRITE_LOG.lock() {
-        log.clear();
+fn start_counting(dir: &Path) {
+    if let Ok(mut dirs) = COUNTED_DIRS.lock() {
+        dirs.push(dir.to_path_buf());
     }
-    COUNTING.store(true, Ordering::SeqCst);
 }
 
-/// Only writes under `dir`, so tests running in parallel in the same
-/// process cannot pollute the count.
+/// Stops counting `dir` and returns (and removes) the writes logged under it.
 fn stop_counting(dir: &Path) -> Vec<PathBuf> {
-    COUNTING.store(false, Ordering::SeqCst);
-    WRITE_LOG
-        .lock()
-        .map(|log| {
-            log.iter()
-                .filter(|path| path.starts_with(dir))
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default()
+    if let Ok(mut dirs) = COUNTED_DIRS.lock() {
+        dirs.retain(|counted| counted != dir);
+    }
+    let Ok(mut log) = WRITE_LOG.lock() else {
+        return Vec::new();
+    };
+    let (mine, rest): (Vec<PathBuf>, Vec<PathBuf>) =
+        log.drain(..).partition(|path| path.starts_with(dir));
+    *log = rest;
+    mine
 }
 
 /// The `coverage_version` [`newer_coverage_version_keeps_rendering_from_file`]
@@ -396,7 +440,7 @@ fn stop_counting(dir: &Path) -> Vec<PathBuf> {
 /// version leaves `writer_disabled` at `None` and the fixture stops
 /// exercising the downgrade branch. Naming it here is what makes that
 /// invariant assertable instead of a literal nobody re-checks.
-const NEWER_COVERAGE_VERSION: u32 = 3;
+const NEWER_COVERAGE_VERSION: u32 = 4;
 
 /// The `[messages.<id>]` headers of an appended tail, in file order. Both
 /// append tests assert against [`expected_appended_headers`] rather than a

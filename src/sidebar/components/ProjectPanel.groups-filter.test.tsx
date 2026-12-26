@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProjectPanel from "./ProjectPanel";
+import SidebarRegexFilter, { SidebarRegexFilterError } from "./SidebarRegexFilter";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
   click,
@@ -24,8 +25,10 @@ import {
 const projectPath = "C:\\Project";
 const wg1Path = `${projectPath}\\.ac\\wg-1-dev-team`;
 const wg2Path = `${projectPath}\\.ac\\wg-2-rust-team`;
-const coordRowTestId = "replica.row.quick.wg-1-dev-team.dev-webpage-ui";
-const workgroupRowTestId = "replica.row.workgroups.wg-1-dev-team.dev-webpage-ui";
+const coordRowTestId = "replica.row.quick.C-Project-.ac-wg-1-dev-team-__agent_dev-webpage-ui";
+const workgroupRowTestId =
+  "replica.row.workgroups.C-Project-.ac-wg-1-dev-team-__agent_dev-webpage-ui";
+const G = "replica.C-Project-.ac-wg-1-dev-team.groups";
 let cleanupGroupFilteringRenderer: (() => void) | null = null;
 
 function groupsConfig(groups = [{ id: "frontend", name: "Frontend", regex: "^wg-1-" }]) {
@@ -145,9 +148,9 @@ async function openCoordinatorMenu(root: ParentNode): Promise<void> {
 }
 
 async function openGroupFlyout(): Promise<void> {
-  click(target("replica.wg-1-dev-team.groups.trigger"));
+  click(target(`${G}.trigger`));
   await waitFor(() =>
-    expect(target("replica.wg-1-dev-team.groups.flyout")).not.toBeNull()
+    expect(target(`${G}.flyout`)).not.toBeNull()
   );
 }
 
@@ -255,7 +258,14 @@ describe("ProjectPanel workgroup groups", () => {
     const fake = new FakeTransport();
     setupProjectTransport(fake);
 
-    const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
+    const view = () => (
+      <>
+        <SidebarRegexFilter />
+        <SidebarRegexFilterError />
+        <ProjectPanel />
+      </>
+    );
+    const rendered = renderWithFakeTransport(view, fake);
     try {
       await workgroupGroupsStore.save(projectPath, groupsConfig());
       workgroupGroupsStore.select(projectPath, { kind: "group", id: "frontend" });
@@ -266,9 +276,9 @@ describe("ProjectPanel workgroup groups", () => {
         expect(rendered.root.textContent).not.toContain("wg-2-rust-team");
       });
 
-      const toggle = panelTarget<HTMLButtonElement>(rendered.root, "project.regexFilter.toggle");
+      const toggle = panelTarget<HTMLButtonElement>(rendered.root, "sidebar.regexFilter.toggle");
       click(toggle);
-      const filterInput = panelTarget<HTMLInputElement>(rendered.root, "project.regexFilter.input");
+      const filterInput = panelTarget<HTMLInputElement>(rendered.root, "sidebar.regexFilter.input");
 
       input(filterInput, "rust-team");
       await waitFor(() => {
@@ -311,10 +321,12 @@ describe("ProjectPanel workgroup groups", () => {
       await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
 
       await openCoordinatorMenu(rendered.root);
-      expect(document.querySelector(".session-context-menu")?.textContent).toContain("Add to Group");
-      expect(document.querySelector(".session-context-menu")?.textContent).not.toContain("Create new group");
+      expect(document.querySelector(".session-context-menu")?.textContent)
+        .toContain("Add to Group");
+      expect(document.querySelector(".session-context-menu")?.textContent)
+        .not.toContain("Create new group");
       await openGroupFlyout();
-      click(target(`replica.wg-1-dev-team.groups.frontend`));
+      click(target(`${G}.frontend`));
 
       await waitFor(() =>
         expect(fake.lastCall("update_project_groups")?.args.config).toMatchObject({
@@ -344,68 +356,73 @@ describe("ProjectPanel workgroup groups", () => {
       await openCoordinatorMenu(rendered.root);
       await openGroupFlyout();
 
-      const nonStopOption = target<HTMLButtonElement>("replica.wg-1-dev-team.groups.nonstop");
-      const userGroupOption = target<HTMLButtonElement>("replica.wg-1-dev-team.groups.frontend");
+      const nonStopOption = target<HTMLButtonElement>(`${G}.nonstop`);
+      const userGroupOption = target<HTMLButtonElement>(`${G}.frontend`);
 
       expect(nonStopOption.textContent).toContain("Alert me!");
       expect(nonStopOption.classList.contains("session-context-group-option-nonstop")).toBe(true);
-      expect(userGroupOption.classList.contains("session-context-group-option-nonstop")).toBe(false);
+      expect(
+        userGroupOption.classList.contains("session-context-group-option-nonstop")
+      ).toBe(false);
     } finally {
       rendered.cleanup();
     }
   });
 
-  it("removes a coordinator workgroup from an exact generated group from the context menu", async () => {
-    const fake = new FakeTransport();
-    setupProjectTransport(fake);
-    sessionsStore.setSessions([
-      session({
-        id: "coord-session",
-        name: "wg-1-dev-team/dev-webpage-ui",
-        workingDirectory: `${wg1Path}\\__agent_dev-webpage-ui`,
-        status: "running",
-        isCoordinator: true,
-      }),
-    ]);
+  it(
+    "removes a coordinator workgroup from an exact generated group from the context menu",
+    async () => {
+      const fake = new FakeTransport();
+      setupProjectTransport(fake);
+      sessionsStore.setSessions([
+        session({
+          id: "coord-session",
+          name: "wg-1-dev-team/dev-webpage-ui",
+          workingDirectory: `${wg1Path}\\__agent_dev-webpage-ui`,
+          status: "running",
+          isCoordinator: true,
+        }),
+      ]);
 
-    const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
-    try {
-      await workgroupGroupsStore.save(
-        projectPath,
-        groupsConfig([
-          {
-            id: "frontend",
-            name: "Frontend",
-            regex: "^(wg-1-dev-team|wg-2-rust-team)$",
-          },
-        ])
-      );
-      fake.clearCalls();
-      await projectStore.createAndLoad(projectPath);
-      await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
-
-      await openCoordinatorMenu(rendered.root);
-      await openGroupFlyout();
-      expect(target("replica.wg-1-dev-team.groups.frontend").textContent).toContain("\u2713");
-      click(target("replica.wg-1-dev-team.groups.frontend"));
-
-      await waitFor(() =>
-        expect(fake.lastCall("update_project_groups")?.args.config).toMatchObject({
-          groups: [
+      const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
+      try {
+        await workgroupGroupsStore.save(
+          projectPath,
+          groupsConfig([
             {
               id: "frontend",
-              regex: exactGroupRegexForWorkgroup("wg-2-rust-team"),
+              name: "Frontend",
+              regex: "^(wg-1-dev-team|wg-2-rust-team)$",
             },
-          ],
-        })
-      );
-      await waitFor(() =>
-        expect(target("replica.wg-1-dev-team.groups.frontend").textContent).not.toContain("\u2713")
-      );
-    } finally {
-      rendered.cleanup();
+          ])
+        );
+        fake.clearCalls();
+        await projectStore.createAndLoad(projectPath);
+        await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
+
+        await openCoordinatorMenu(rendered.root);
+        await openGroupFlyout();
+        expect(target(`${G}.frontend`).textContent).toContain("\u2713");
+        click(target(`${G}.frontend`));
+
+        await waitFor(() =>
+          expect(fake.lastCall("update_project_groups")?.args.config).toMatchObject({
+            groups: [
+              {
+                id: "frontend",
+                regex: exactGroupRegexForWorkgroup("wg-2-rust-team"),
+              },
+            ],
+          })
+        );
+        await waitFor(() =>
+          expect(target(`${G}.frontend`).textContent).not.toContain("\u2713")
+        );
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("keeps custom regex membership checked but non-toggleable in the group flyout", async () => {
     const fake = new FakeTransport();
@@ -432,7 +449,7 @@ describe("ProjectPanel workgroup groups", () => {
 
       await openCoordinatorMenu(rendered.root);
       await openGroupFlyout();
-      const option = target<HTMLButtonElement>("replica.wg-1-dev-team.groups.custom");
+      const option = target<HTMLButtonElement>(`${G}.custom`);
       expect(option.textContent).toContain("\u2713");
       expect(option.disabled).toBe(true);
       expect(option.title).toContain("custom regex");
@@ -474,20 +491,20 @@ describe("ProjectPanel workgroup groups", () => {
 
       await openCoordinatorMenu(rendered.root);
       await openGroupFlyout();
-      click(target("replica.wg-1-dev-team.groups.frontend"));
+      click(target(`${G}.frontend`));
 
       await waitFor(() => {
         expect(document.querySelector(".session-context-menu")).not.toBeNull();
-        expect(target("replica.wg-1-dev-team.groups.flyout")).not.toBeNull();
-        expect(target("replica.groups.error").textContent).toContain("groups.toml changed on disk");
+        expect(target(`${G}.flyout`)).not.toBeNull();
+        expect(target(`${G}.error`).textContent).toContain("groups.toml changed on disk");
       });
 
       vi.useFakeTimers();
       try {
-        mouse(target("replica.wg-1-dev-team.groups.flyout"), "mouseleave");
+        mouse(target(`${G}.flyout`), "mouseleave");
         vi.advanceTimersByTime(240);
         await Promise.resolve();
-        expect(target("replica.wg-1-dev-team.groups.flyout")).not.toBeNull();
+        expect(target(`${G}.flyout`)).not.toBeNull();
       } finally {
         vi.useRealTimers();
       }
@@ -496,42 +513,45 @@ describe("ProjectPanel workgroup groups", () => {
     }
   });
 
-  it("auto-hides the Add to Group flyout after the pointer leaves the trigger and flyout", async () => {
-    const fake = new FakeTransport();
-    setupProjectTransport(fake);
+  it(
+    "auto-hides the Add to Group flyout after the pointer leaves the trigger and flyout",
+    async () => {
+      const fake = new FakeTransport();
+      setupProjectTransport(fake);
 
-    const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
-    try {
-      await workgroupGroupsStore.save(projectPath, groupsConfig([]));
-      await projectStore.createAndLoad(projectPath);
-      await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
-
-      await openCoordinatorMenu(rendered.root);
-      await openGroupFlyout();
-      const trigger = target("replica.wg-1-dev-team.groups.trigger");
-      const flyout = target("replica.wg-1-dev-team.groups.flyout");
-
-      vi.useFakeTimers();
+      const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
       try {
-        mouse(trigger, "mouseleave");
-        vi.advanceTimersByTime(120);
-        expect(document.querySelector('[data-ac-testid="replica.wg-1-dev-team.groups.flyout"]')).not.toBeNull();
+        await workgroupGroupsStore.save(projectPath, groupsConfig([]));
+        await projectStore.createAndLoad(projectPath);
+        await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
 
-        mouse(flyout, "mouseenter");
-        vi.advanceTimersByTime(240);
-        expect(document.querySelector('[data-ac-testid="replica.wg-1-dev-team.groups.flyout"]')).not.toBeNull();
+        await openCoordinatorMenu(rendered.root);
+        await openGroupFlyout();
+        const trigger = target(`${G}.trigger`);
+        const flyout = target(`${G}.flyout`);
 
-        mouse(flyout, "mouseleave");
-        vi.advanceTimersByTime(180);
-        await Promise.resolve();
-        expect(document.querySelector('[data-ac-testid="replica.wg-1-dev-team.groups.flyout"]')).toBeNull();
+        vi.useFakeTimers();
+        try {
+          mouse(trigger, "mouseleave");
+          vi.advanceTimersByTime(120);
+          expect(document.querySelector(`[data-ac-testid="${G}.flyout"]`)).not.toBeNull();
+
+          mouse(flyout, "mouseenter");
+          vi.advanceTimersByTime(240);
+          expect(document.querySelector(`[data-ac-testid="${G}.flyout"]`)).not.toBeNull();
+
+          mouse(flyout, "mouseleave");
+          vi.advanceTimersByTime(180);
+          await Promise.resolve();
+          expect(document.querySelector(`[data-ac-testid="${G}.flyout"]`)).toBeNull();
+        } finally {
+          vi.useRealTimers();
+        }
       } finally {
-        vi.useRealTimers();
+        rendered.cleanup();
       }
-    } finally {
-      rendered.cleanup();
     }
-  });
+  );
 
   it("keeps the Add to Group flyout open when pointer click follows hover open", async () => {
     const fake = new FakeTransport();
@@ -544,16 +564,16 @@ describe("ProjectPanel workgroup groups", () => {
       await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
 
       await openCoordinatorMenu(rendered.root);
-      const trigger = target("replica.wg-1-dev-team.groups.trigger");
+      const trigger = target(`${G}.trigger`);
       mouse(trigger, "mouseenter");
       await waitFor(() =>
-        expect(document.querySelector('[data-ac-testid="replica.wg-1-dev-team.groups.flyout"]')).not.toBeNull()
+        expect(document.querySelector(`[data-ac-testid="${G}.flyout"]`)).not.toBeNull()
       );
 
       click(trigger);
 
       await waitFor(() =>
-        expect(document.querySelector('[data-ac-testid="replica.wg-1-dev-team.groups.flyout"]')).not.toBeNull()
+        expect(document.querySelector(`[data-ac-testid="${G}.flyout"]`)).not.toBeNull()
       );
     } finally {
       rendered.cleanup();
@@ -571,24 +591,24 @@ describe("ProjectPanel workgroup groups", () => {
       await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
 
       await openCoordinatorMenu(rendered.root);
-      const trigger = target("replica.wg-1-dev-team.groups.trigger");
+      const trigger = target(`${G}.trigger`);
       focus(trigger);
       await waitFor(() =>
-        expect(document.querySelector('[data-ac-testid="replica.wg-1-dev-team.groups.flyout"]')).not.toBeNull()
+        expect(document.querySelector(`[data-ac-testid="${G}.flyout"]`)).not.toBeNull()
       );
 
       keydown(trigger, "Enter");
       click(trigger);
 
       await waitFor(() =>
-        expect(document.querySelector('[data-ac-testid="replica.wg-1-dev-team.groups.flyout"]')).not.toBeNull()
+        expect(document.querySelector(`[data-ac-testid="${G}.flyout"]`)).not.toBeNull()
       );
     } finally {
       rendered.cleanup();
     }
   });
 
-  it("focuses the inline create-group input when it appears (#746)", async () => {
+  it("focuses the inline create-group input when it appears", async () => {
     const fake = new FakeTransport();
     setupProjectTransport(fake);
     fake.resolve("get_project_groups", groupsConfig([]));
@@ -601,107 +621,113 @@ describe("ProjectPanel workgroup groups", () => {
 
       await openCoordinatorMenu(rendered.root);
       await openGroupFlyout();
-      click(target("replica.wg-1-dev-team.groups.create"));
+      click(target(`${G}.create`));
 
       // Resolve the input inside waitFor: a discovery-driven row re-render can
       // re-create the flyout subtree once after the click, and the fresh
       // input's ref re-focuses it — assert the live element ends up focused.
       await waitFor(() =>
-        expect(document.activeElement).toBe(target<HTMLInputElement>("replica.groups.create.input"))
+        expect(document.activeElement).toBe(target<HTMLInputElement>(`${G}.create.input`))
       );
       // The flyout stays open and expanded around the focused input.
-      expect(target("replica.wg-1-dev-team.groups.flyout")).not.toBeNull();
+      expect(target(`${G}.flyout`)).not.toBeNull();
     } finally {
       rendered.cleanup();
     }
   });
 
-  it("keeps the context menu open and shows an error when inline group creation fails", async () => {
-    const fake = new FakeTransport();
-    setupProjectTransport(fake);
-    fake.resolve("get_project_groups", groupsConfig([]));
+  it(
+    "keeps the context menu open and shows an error when inline group creation fails",
+    async () => {
+      const fake = new FakeTransport();
+      setupProjectTransport(fake);
+      fake.resolve("get_project_groups", groupsConfig([]));
 
-    const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
-    try {
-      await workgroupGroupsStore.ensureLoaded(projectPath);
-      fake.reject("update_project_groups", "groups.toml changed on disk");
-      await projectStore.createAndLoad(projectPath);
-      await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
+      const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
+      try {
+        await workgroupGroupsStore.ensureLoaded(projectPath);
+        fake.reject("update_project_groups", "groups.toml changed on disk");
+        await projectStore.createAndLoad(projectPath);
+        await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
 
-      await openCoordinatorMenu(rendered.root);
-      await openGroupFlyout();
-      expect(target("replica.wg-1-dev-team.groups.flyout").textContent).toContain("No groups yet");
-      expect(target("replica.wg-1-dev-team.groups.flyout").textContent).toContain("Create new group");
-      click(target("replica.wg-1-dev-team.groups.create"));
-      input(target<HTMLInputElement>("replica.groups.create.input"), "Frontend");
-      click(target("replica.groups.create.save"));
+        await openCoordinatorMenu(rendered.root);
+        await openGroupFlyout();
+        expect(target(`${G}.flyout`).textContent).toContain("No groups yet");
+        expect(target(`${G}.flyout`).textContent).toContain("Create new group");
+        click(target(`${G}.create`));
+        input(target<HTMLInputElement>(`${G}.create.input`), "Frontend");
+        click(target(`${G}.create.save`));
 
-      await waitFor(() => {
-        expect(document.querySelector(".session-context-menu")).not.toBeNull();
-        expect(target("replica.groups.error").textContent).toContain("groups.toml changed on disk");
-      });
-    } finally {
-      rendered.cleanup();
+        await waitFor(() => {
+          expect(document.querySelector(".session-context-menu")).not.toBeNull();
+          expect(target(`${G}.error`).textContent).toContain("groups.toml changed on disk");
+        });
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
-  it("clamps the Add to Group flyout inside the viewport near the right and bottom edges", async () => {
-    const fake = new FakeTransport();
-    setupProjectTransport(fake);
+  it(
+    "clamps the Add to Group flyout inside the viewport near the right and bottom edges",
+    async () => {
+      const fake = new FakeTransport();
+      setupProjectTransport(fake);
 
-    const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
-    const originalWidth = window.innerWidth;
-    const originalHeight = window.innerHeight;
-    try {
-      await workgroupGroupsStore.save(projectPath, groupsConfig([]));
-      await projectStore.createAndLoad(projectPath);
-      await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
+      const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
+      const originalWidth = window.innerWidth;
+      const originalHeight = window.innerHeight;
+      try {
+        await workgroupGroupsStore.save(projectPath, groupsConfig([]));
+        await projectStore.createAndLoad(projectPath);
+        await waitFor(() => expect(rendered.root.textContent).toContain("dev-webpage-ui"));
 
-      await openCoordinatorMenu(rendered.root);
-      Object.defineProperty(window, "innerWidth", { configurable: true, value: 320 });
-      Object.defineProperty(window, "innerHeight", { configurable: true, value: 220 });
-      const trigger = target<HTMLButtonElement>("replica.wg-1-dev-team.groups.trigger");
-      trigger.getBoundingClientRect = () =>
-        ({
-          left: 295,
-          right: 315,
-          top: 185,
-          bottom: 205,
-          width: 20,
-          height: 20,
-          x: 295,
-          y: 185,
-          toJSON: () => ({}),
-        }) as DOMRect;
+        await openCoordinatorMenu(rendered.root);
+        Object.defineProperty(window, "innerWidth", { configurable: true, value: 320 });
+        Object.defineProperty(window, "innerHeight", { configurable: true, value: 220 });
+        const trigger = target<HTMLButtonElement>(`${G}.trigger`);
+        trigger.getBoundingClientRect = () =>
+          ({
+            left: 295,
+            right: 315,
+            top: 185,
+            bottom: 205,
+            width: 20,
+            height: 20,
+            x: 295,
+            y: 185,
+            toJSON: () => ({}),
+          }) as DOMRect;
 
-      click(trigger);
-      const flyout = target<HTMLDivElement>("replica.wg-1-dev-team.groups.flyout");
-      flyout.getBoundingClientRect = () =>
-        ({
-          left: 0,
-          right: 220,
-          top: 0,
-          bottom: 180,
-          width: 220,
-          height: 180,
-          x: 0,
-          y: 0,
-          toJSON: () => ({}),
-        }) as DOMRect;
-      mouse(trigger, "mouseenter");
+        click(trigger);
+        const flyout = target<HTMLDivElement>(`${G}.flyout`);
+        flyout.getBoundingClientRect = () =>
+          ({
+            left: 0,
+            right: 220,
+            top: 0,
+            bottom: 180,
+            width: 220,
+            height: 180,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+          }) as DOMRect;
+        mouse(trigger, "mouseenter");
 
-      await waitFor(() => {
-        const left = Number.parseFloat(flyout.style.left);
-        const top = Number.parseFloat(flyout.style.top);
-        expect(left).toBeGreaterThanOrEqual(8);
-        expect(left + 220).toBeLessThanOrEqual(312);
-        expect(top).toBeGreaterThanOrEqual(8);
-        expect(top + 180).toBeLessThanOrEqual(212);
-      });
-    } finally {
-      Object.defineProperty(window, "innerWidth", { configurable: true, value: originalWidth });
-      Object.defineProperty(window, "innerHeight", { configurable: true, value: originalHeight });
-      rendered.cleanup();
+        await waitFor(() => {
+          const left = Number.parseFloat(flyout.style.left);
+          const top = Number.parseFloat(flyout.style.top);
+          expect(left).toBeGreaterThanOrEqual(8);
+          expect(left + 220).toBeLessThanOrEqual(312);
+          expect(top).toBeGreaterThanOrEqual(8);
+          expect(top + 180).toBeLessThanOrEqual(212);
+        });
+      } finally {
+        Object.defineProperty(window, "innerWidth", { configurable: true, value: originalWidth });
+        Object.defineProperty(window, "innerHeight", { configurable: true, value: originalHeight });
+        rendered.cleanup();
+      }
     }
-  });
+  );
 });

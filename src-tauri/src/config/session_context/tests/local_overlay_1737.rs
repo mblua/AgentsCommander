@@ -1,5 +1,5 @@
 // ─────────────────────────────────────────────────────────────────────────
-// #1737 - the Markdown half of the `.local` override layer. Plan section 11,
+// The Markdown half of the `.local` override layer. Plan section 11,
 // C1 to C11.
 // ─────────────────────────────────────────────────────────────────────────
 
@@ -42,6 +42,7 @@ fn resolve_global(fixture: &Fixture) -> Result<String, String> {
         None,
         None,
         None,
+        WorkspaceRestrictions::Enforced,
     )
 }
 
@@ -387,6 +388,7 @@ fn resolve_global_activated(
         None,
         None,
         activation,
+        WorkspaceRestrictions::Enforced,
     )
 }
 

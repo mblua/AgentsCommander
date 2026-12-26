@@ -25,7 +25,7 @@ export const CONTEXT_BADGE_TOOLTIP =
   "Best-effort: it can be unavailable, stale or absent. A high reading does not " +
   "mean this session must be restarted.";
 
-/** #3532 P11 - the live row this badge belongs to; Root rows never pass one. */
+/** The live row this badge belongs to; Root rows never pass one. */
 export interface ContextHistoryScope {
   projectPath: string;
   runtimeSessionId: string | null | undefined;
@@ -40,12 +40,18 @@ export function rampColor(mean: number, theme: "dark" | "light"): string {
   const [low, mid, high] = theme === "dark" ? DARK_RAMP : LIGHT_RAMP;
   const m = Math.min(100, Math.max(0, mean));
   const [from, to, t] = m <= 50 ? [low, mid, m / 50] : [mid, high, (m - 50) / 50];
-  const hex = from.map((c, i) => Math.round(c + (to[i] - c) * t).toString(16).padStart(2, "0"));
+  const hex = from.map((c, i) =>
+    Math.round(c + ((to[i] ?? c) - c) * t)
+      .toString(16)
+      .padStart(2, "0")
+  );
   return `#${hex.join("")}`;
 }
 
 /** Grace period to move the pointer from the badge to the card. */
 export const CLOSE_DELAY_MS = 150;
+/** Mouse hover must stay on the badge this long before the card opens. */
+export const OPEN_DELAY_MS = 2000;
 
 const UNAVAILABLE: SidebarHistoryState = { status: "unavailable" };
 
@@ -53,7 +59,7 @@ const ContextBadge: Component<{
   percent: number | null | undefined;
   testId?: string;
   historyScope?: ContextHistoryScope;
-  /** #4091 Saved colour session count; the returned buckets decide the fallback. */
+  /** Saved colour session count; the returned buckets decide the fallback. */
   colorSessions?: number;
 }> = (props) => {
   const reading = (): { value: number } | undefined => {
@@ -102,7 +108,15 @@ const ContextBadge: Component<{
     if (closeTimer !== undefined) clearTimeout(closeTimer);
     closeTimer = undefined;
   };
+  let openTimer: ReturnType<typeof setTimeout> | undefined;
+  // Set by a touch press so the compat mouseenter that follows cannot reopen the card.
+  let touchPress = false;
+  const cancelOpen = () => {
+    if (openTimer !== undefined) clearTimeout(openTimer);
+    openTimer = undefined;
+  };
   const close = () => {
+    cancelOpen();
     cancelClose();
     cardHovered = false;
     setOpen(false);
@@ -112,12 +126,25 @@ const ContextBadge: Component<{
     closeTimer = setTimeout(close, CLOSE_DELAY_MS);
   };
   onCleanup(cancelClose);
+  onCleanup(cancelOpen);
 
   const show = () => {
+    cancelOpen();
     cancelClose();
     setOpen(true);
     const s = props.historyScope;
     if (s) refreshContextHistoryOnHover(s);
+  };
+  const scheduleOpen = () => {
+    if (touchPress) return;
+    // A close pending from the last leave would cancel this open, so drop it first.
+    cancelClose();
+    if (open()) return;
+    cancelOpen();
+    openTimer = setTimeout(() => {
+      openTimer = undefined;
+      show();
+    }, OPEN_DELAY_MS);
   };
   const inside = (node: EventTarget | null) =>
     node instanceof Node && (trigger?.contains(node) || card?.contains(node));
@@ -145,8 +172,10 @@ const ContextBadge: Component<{
   const historyHandlers = (): Record<string, unknown> => ({
     tabIndex: 0,
     "aria-describedby": cardId,
-    onMouseEnter: show,
+    onMouseEnter: scheduleOpen,
     onMouseLeave: (e: MouseEvent) => {
+      touchPress = false;
+      cancelOpen();
       if (!inside(e.relatedTarget)) scheduleClose();
     },
     onFocus: show,
@@ -163,10 +192,14 @@ const ContextBadge: Component<{
     },
     "on:pointerdown": (e: PointerEvent) => {
       e.stopPropagation();
-      if (e.pointerType === "touch") {
-        if (open()) setOpen(false);
-        else show();
+      if (e.pointerType !== "touch") {
+        touchPress = false;
+        return;
       }
+      cancelOpen();
+      touchPress = true;
+      if (open()) setOpen(false);
+      else show();
     },
     "on:click": (e: MouseEvent) => e.stopPropagation(),
   });

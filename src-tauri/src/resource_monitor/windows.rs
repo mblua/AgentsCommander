@@ -1,3 +1,6 @@
+//! Picks the platform process-tree backend: the Windows one on Windows and a
+//! stub elsewhere. It owns no data and adds no monitoring logic.
+
 use std::sync::Arc;
 
 use super::registry::ResourceMonitorState;
@@ -25,7 +28,7 @@ impl ResourceMonitorState {
     }
 
     // P03 wires this additive constructor; old composition remains disabled in P02.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "P03 wires this additive constructor")]
     pub(crate) fn with_spawn_registry_and_diagnostics(
         spawn: Arc<crate::pty::spawn_diagnostics::SpawnRegistry>,
         diagnostics: Arc<crate::cleanup_diagnostics::store::Diagnostics>,

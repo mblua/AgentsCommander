@@ -1,6 +1,3 @@
-use super::super::validate_non_project_settings;
-use crate::filesystem::settings_file;
-use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
 /// Fresh-read the whole disk object for a project-preserving/reconciling write.
@@ -492,80 +489,4 @@ pub(crate) fn report_settings_save_error(
     capture_settings_save_diagnostic(&payload);
     log::error!("{payload}");
     surface.into_outward_string(error)
-}
-
-pub(crate) fn read_disk_object_for_write_typed(
-    path: &Path,
-    stage: SettingsSaveStage,
-) -> Result<Option<Map<String, Value>>, SettingsSaveError> {
-    read_disk_object_and_contents_for_write_typed(path, stage).map(|disk| disk.map(|(map, _)| map))
-}
-
-/// Same read and gates as `read_disk_object_for_write_typed`, plus the raw file
-/// contents, so a Preserve save can back up a legacy-shaped file verbatim.
-#[allow(clippy::type_complexity)]
-pub(crate) fn read_disk_object_and_contents_for_write_typed(
-    path: &Path,
-    stage: SettingsSaveStage,
-) -> Result<Option<(Map<String, Value>, String)>, SettingsSaveError> {
-    match settings_file::read_settings_text(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(source) => {
-            let outward = format!(
-                "Failed to read {} for a project-preserving save (aborting to avoid dropping a \
-                    project): {source}",
-                path.display()
-            );
-            Err(SettingsSaveError::io(
-                stage,
-                path,
-                None,
-                source,
-                SettingsSaveLegacyOutward::DiskRead(outward),
-            ))
-        }
-        Ok(contents) => {
-            let value: Value = serde_json::from_str(&contents).map_err(|source| {
-                let outward = format!(
-                    "Refusing to overwrite {}: the existing settings file is not valid JSON \
-                        ({source})",
-                    path.display()
-                );
-                SettingsSaveError::json(
-                    stage,
-                    path,
-                    None,
-                    source,
-                    SettingsSaveLegacyOutward::DiskJson(outward),
-                )
-            })?;
-            match value {
-                Value::Object(map) => {
-                    if let Err(outward) = validate_non_project_settings(&map) {
-                        return Err(SettingsSaveError::semantic(
-                            stage,
-                            path,
-                            None,
-                            SettingsSaveReason::DiskSettingsValidationRejected,
-                            SettingsSaveLegacyOutward::DiskValidation(outward),
-                        ));
-                    }
-                    Ok(Some((map, contents)))
-                }
-                _ => {
-                    let outward = format!(
-                        "Refusing to overwrite {}: the existing settings root is not a JSON object",
-                        path.display()
-                    );
-                    Err(SettingsSaveError::semantic(
-                        stage,
-                        path,
-                        None,
-                        SettingsSaveReason::DiskJsonNotObject,
-                        SettingsSaveLegacyOutward::DiskJsonNotObject(outward),
-                    ))
-                }
-            }
-        }
-    }
 }

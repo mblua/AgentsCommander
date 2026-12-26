@@ -1,7 +1,9 @@
 use super::*;
 use crate::pty::manager::response_close::StaleOrInvalidSettlement;
 use std::time::{Duration, Instant};
+mod finish;
 mod ordinary_ack;
+mod routes;
 
 #[test]
 fn response_close_readiness_requires_all_publishers_and_work_bootstrap() {
@@ -275,7 +277,7 @@ fn assert_offloaded_enqueue_consistency(
                  messages WHERE sender_fqn=?1 AND op_id=?2",
             )
             .unwrap();
-        let rows = statement
+        statement
             .query_map(
                 rusqlite::params![request.sender_fqn, request.op_id],
                 |row| {
@@ -294,8 +296,7 @@ fn assert_offloaded_enqueue_consistency(
             )
             .unwrap()
             .collect::<Result<Vec<_>, _>>()
-            .unwrap();
-        rows
+            .unwrap()
     };
     assert!(rows.len() <= 1, "duplicate sender/op row");
     let inner = tracker.inner.lock().unwrap();

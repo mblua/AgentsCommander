@@ -1,3 +1,6 @@
+//! Watches a session close attempt for a bounded time and reports whether
+//! the teardown was confirmed. It owns no state; it does not kill processes.
+
 use crate::pty::manager::PtyManager;
 use crate::session::manager::SessionManager;
 use crate::session::purge_guard::PurgeGuard;
@@ -87,7 +90,7 @@ pub(crate) async fn force_close(
 ) -> TeardownOutcome {
     // Once admission is in flight, accepted or already-pending work cannot be excluded.
     accepted.store(true, Ordering::Release);
-    match coordinator.background_destroy(sid).await {
+    match coordinator.explicit_discard_destroy(sid).await {
         Ok(CriticalAdmissionOutcome::Completed(result)) => match result.into_single_result(sid) {
             Ok(()) => TeardownOutcome::Closed,
             Err(reason) => {
@@ -136,7 +139,10 @@ pub(crate) async fn force_close(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "close needs managers, PTY, timeout and injected exit/busy hooks"
+)]
 pub(crate) async fn graceful_close<E, B, F>(
     manager: SessionManager,
     coordinator: SelectionCoordinator,

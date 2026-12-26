@@ -1,5 +1,17 @@
-use super::carrier::{acquire_carrier_mutation_permit, CarrierMutationPermit};
-use super::{CodingAgentBinding, PendingCreateBinding, SessionManager, SessionManagerState};
+//! Coding-agent binding helpers for `SessionManager`.
+//!
+//! Installs a birth binding on pending create rows, validating id, seed and seed conflicts;
+//! reads a session's `CodingAgentBinding`; refreshes failed binding recipes; and retires
+//! bindings with their seeds and origins. Mutations run under a carrier mutation permit.
+//! It owns no state; the maps live in `SessionManagerState`, and the commit path that calls
+//! the free helpers lives in `commit.rs`.
+
+#[cfg(test)]
+use super::carrier::acquire_carrier_mutation_permit;
+use super::carrier::CarrierMutationPermit;
+use crate::session::manager::state::{
+    CodingAgentBinding, PendingCreateBinding, SessionManager, SessionManagerState,
+};
 use uuid::Uuid;
 
 pub(super) fn clear_failed_recipe_for_runtime_binding(
@@ -31,13 +43,7 @@ pub(super) fn binding_matches(state: &SessionManagerState, binding: PendingCreat
 
 impl SessionManager {
     /// Only pending rows accept a birth binding; capture its seed before insertion.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "P05 callers use guarded prepared paths; preserve this compatibility facade"
-        )
-    )]
+    #[cfg(test)]
     pub(crate) async fn install_pending_coding_agent_binding(
         &self,
         pending: PendingCreateBinding,
@@ -101,13 +107,7 @@ impl SessionManager {
     }
 
     /// D09 enrolls receipt-affected failures; ordinary retention stays unchanged.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "P05 callers use guarded prepared paths; preserve this compatibility facade"
-        )
-    )]
+    #[cfg(test)]
     pub(crate) async fn refresh_failed_binding_recipes(
         &self,
         recipes: Vec<(CodingAgentBinding, serde_json::Value)>,

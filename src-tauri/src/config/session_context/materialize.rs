@@ -1,13 +1,26 @@
-use super::default_context::SELF_CLEAR_MANUAL_SECTION;
-use super::{
-    build_direct_matrix_context, build_replica_context_with_activation,
-    build_root_agent_context_with_auto, ensure_session_context_with_config,
-    get_default_coordinator_template, is_canonical_agent_matrix_dir, is_replica_agent_dir,
-    read_context_local_override, read_or_create_context_recorded, root_context_candidate,
-    strip_legacy_self_maintenance, ManagedContextTarget, COORDINATOR_CONTEXT_TEMPLATE_FILENAME,
-    MANAGED_CONTEXT_FILENAMES, PTY_INPUT_COORDINATOR_CONTEXT, SELF_MAINTENANCE_AUTO_SECTION,
+//! Resolves the final session context for an agent and writes it to the
+//! file name the launched coding agent needs, removing stale copies.
+//! It does not build the context text itself.
+
+use super::agent_template::{
+    SessionParts, PTY_INPUT_COORDINATOR_CONTEXT, TEMP_ROOM_COORDINATOR_CONTEXT,
 };
+use super::builders::{
+    build_direct_matrix_context, build_replica_context_with_activation,
+    build_root_agent_context_with_auto, ensure_captured_context,
+};
+use super::default_context::SELF_CLEAR_MANUAL_SECTION;
+use super::default_context::{strip_legacy_self_maintenance, SELF_MAINTENANCE_AUTO_SECTION};
+use super::repos::{is_canonical_agent_matrix_dir, is_replica_agent_dir, root_context_candidate};
+use super::templates::defaults::{
+    get_default_coordinator_template, COORDINATOR_CONTEXT_TEMPLATE_FILENAME,
+};
+use super::templates::publication::read_context_local_override;
+use super::templates::read_or_create_context_recorded;
+use crate::config::instructions_filename::ManagedContextTarget;
+
 use crate::config::instance_artifacts::CONTEXT_CACHE_DIR_NAME;
+use crate::config::instructions_filename::{AGENTS_MD_FILE_NAME, CLAUDE_MD_FILE_NAME};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -37,21 +50,33 @@ pub(crate) fn resolve_session_context_content_with_activation(
     activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
 ) -> Result<Option<String>, String> {
     let is_root = root_context_candidate(cwd);
+    let mut parts = SessionParts::default();
+    let mut ordered = false;
     let context_path = if is_root {
         // Identity validation precedes config/template reads, including aliases
         // whose raw name would otherwise select the replica branch.
         build_root_agent_context_with_auto(cwd, repo_mounts, auto_self_clear)?
     } else if is_replica_agent_dir(cwd) {
-        match build_replica_context_with_activation(cwd, repo_mounts, activation) {
+        ordered = true;
+        match build_replica_context_with_activation(cwd, repo_mounts, activation, Some(&mut parts))
+        {
             Ok(Some(combined_path)) => {
                 log::info!("Using replica combined context for agent session: {combined_path}");
                 combined_path
             }
-            Ok(None) => ensure_session_context_with_config(cwd, None, repo_mounts, activation)?,
+            Ok(None) => {
+                ensure_captured_context(cwd, None, repo_mounts, activation, Some(&mut parts))?
+            }
             Err(e) => return Err(e),
         }
     } else if is_canonical_agent_matrix_dir(cwd) {
-        build_direct_matrix_context(cwd, repo_mounts, activation)?
+        ordered = true;
+        build_direct_matrix_context(cwd, repo_mounts, activation, Some(&mut parts))?
+    } else if crate::config::temp_rooms::is_temp_room_path(cwd) {
+        crate::config::temp_rooms::context::build_temp_room_context(
+            cwd,
+            super::default_context::host_platform_rules_default(),
+        )?
     } else {
         return Ok(None);
     };
@@ -59,13 +84,18 @@ pub(crate) fn resolve_session_context_content_with_activation(
     let mut content = crate::filesystem::session_context::read_context_source(&context_path)
         .map_err(|e| format!("Failed to read resolved session context {context_path}: {e}"))?;
 
-    // #979: never append coordinator prose to Root, and never let a Root cwd reach
+    // Never append coordinator prose to Root, and never let a Root cwd reach
     // `read_or_create_context_template`. That call resolves its directory through
     // `resolve_ac_root_context_dir`, so with a `.ac`-ancestor config dir (the dev
     // and workgroup layouts) a Root would CREATE and SYNC the *project's*
     // `Context.coordinator.md`. `is_coordinator` is false for Root today
     // (`is_coordinator_for_cwd` derives an FQN from the cwd and checks team
     // membership, teams.rs:802-805); this guard makes a wrong caller flag harmless.
+    let mut pty = false;
+    let mut temp = false;
+    if ordered {
+        content.clear();
+    }
     if is_coordinator && !is_root {
         let coordinator_body = read_or_create_context_recorded(
             cwd,
@@ -74,30 +104,57 @@ pub(crate) fn resolve_session_context_content_with_activation(
             activation,
         )?
         .unwrap_or_else(|| get_default_coordinator_template().to_string());
-        // #1737 (D1): consumer-side substitution. The base pipeline above has already
+        // D1: consumer-side substitution. The base pipeline above has already
         // synced, migrated and created the base file exactly as it does today; only
         // the bytes handed to the session change.
         let coordinator_body =
             read_context_local_override(cwd, COORDINATOR_CONTEXT_TEMPLATE_FILENAME)
                 .unwrap_or(coordinator_body);
+        let coordinator_body = if ordered {
+            strip_legacy_self_maintenance(&coordinator_body)
+        } else {
+            coordinator_body
+        };
         if !coordinator_body.trim().is_empty() {
             content.push_str("\n\n---\n\n# Orchestrator Context\n\n");
             content.push_str(&coordinator_body);
         }
-        if crate::config::teams::verify_pty_input_coordinator_root(Path::new(cwd)).is_ok() {
+        pty = crate::config::teams::verify_pty_input_coordinator_root(Path::new(cwd)).is_ok();
+        temp = is_replica_agent_dir(cwd);
+        if pty && !ordered {
             content.push_str("\n\n");
             content.push_str(PTY_INPUT_COORDINATOR_CONTEXT);
         }
+        if temp && !ordered {
+            content.push_str("\n\n");
+            content.push_str(TEMP_ROOM_COORDINATOR_CONTEXT);
+        }
     }
 
-    // #640 Single-source the self-maintenance directive. Strip any legacy block
+    if ordered {
+        let auto = if auto_self_clear && !crate::config::temp_rooms::is_temp_room_path(cwd) {
+            SELF_MAINTENANCE_AUTO_SECTION
+        } else {
+            ""
+        };
+        return Ok(Some(parts.join(
+            temp,
+            pty,
+            SELF_CLEAR_MANUAL_SECTION,
+            auto,
+            &content,
+        )));
+    }
+
+    // Single-source the self-maintenance directive. Strip any legacy block
     // (an existing workgroup may have one frozen in its persisted coordinator
     // template on disk), then append the canonical gated directive when ON.
     // Strip ALWAYS so an OFF setting truly removes the old always-on block.
     if !is_root {
         content = strip_legacy_self_maintenance(&content);
         content.push_str(SELF_CLEAR_MANUAL_SECTION);
-        if auto_self_clear {
+        // Temp rooms have no skills, so no `self-handoff` directive.
+        if auto_self_clear && !crate::config::temp_rooms::is_temp_room_path(cwd) {
             content.push_str(SELF_MAINTENANCE_AUTO_SECTION);
         }
     }
@@ -114,7 +171,7 @@ pub(crate) fn resolve_session_context_content_with_activation(
 ///
 /// G1 (symlink/junction-safe): cleanup uses `symlink_metadata` (not `exists`)
 /// so a link/reparse point is detected and the link ENTRY removed, never its
-/// target; and the writer refuses to write THROUGH a surviving link. #529
+/// target; and the writer refuses to write THROUGH a surviving link. It
 /// broadens the cleanup/write set from 3 fixed names to N configured + custom
 /// names, which is why this writer is hardened against a stray link at one of
 /// those names (an arbitrary-overwrite primitive, and a junction would brick
@@ -138,7 +195,7 @@ pub fn materialize_agent_context_file_with_filename(
     )
 }
 
-/// #1065 Stage F: same as [`materialize_agent_context_file_with_filename`] but
+/// Stage F: same as [`materialize_agent_context_file_with_filename`] but
 /// threads a production activation token so the session-spawn context read/sync
 /// and self-heal record their publications under the project gate. The session
 /// create chokepoint passes `Some(..)` from inside its blocking worker; every
@@ -292,7 +349,7 @@ pub fn materialize_agent_context_file(
     target: ManagedContextTarget,
     is_coordinator: bool,
 ) -> Result<Option<String>, String> {
-    // #640 test-only wrapper: the sole production caller is
+    // Test-only wrapper: the sole production caller is
     // materialize_agent_context_file_with_filename in session.rs, which resolves
     // and passes the real auto_self_clear flag. Pass false here so no production
     // path loses the gated directive.
@@ -306,9 +363,9 @@ pub fn materialize_agent_context_file(
     )
 }
 
-// ── Context-cache GC (#621) ───────────────────────────────────────────────
+// ── Context-cache GC ───────────────────────────────────────────────
 
-/// (#621) Retention window for generated context-cache files. A live agent
+/// Retention window for generated context-cache files. A live agent
 /// re-writes its cache on every launch (fresh mtime), so anything untouched this
 /// long is an orphan (removed workgroup / renamed replica dir). 30 days is
 /// generous enough never to drop the cache of an agent the user simply has not
@@ -316,7 +373,7 @@ pub fn materialize_agent_context_file(
 /// intentionally a const (not a user setting); promote to settings later if needed.
 pub(crate) const CONTEXT_CACHE_RETENTION: Duration = Duration::from_hours(720);
 
-/// (#621) Startup entry point: GC the context-cache dir with the default
+/// Startup entry point: GC the context-cache dir with the default
 /// retention. No-op (logs) when no config dir resolves. Never returns an error;
 /// housekeeping must not break startup. This pass is BOTH the orphan cleanup for
 /// removed workgroups (their cache ages out) AND the cap for the unbounded-growth
@@ -333,7 +390,7 @@ pub fn sweep_context_cache_at_startup() {
     }
 }
 
-/// (#621) Testable core: unlink every generated context file in `context_dir`
+/// Testable core: unlink every generated context file in `context_dir`
 /// whose mtime is older than `retention` relative to `now`. Returns the count
 /// removed. Only touches the three known generated prefixes ending in `.md`, so an
 /// unrelated file dropped in the dir is never deleted. A file whose mtime cannot be
@@ -377,7 +434,7 @@ pub fn sweep_context_cache_dir(context_dir: &Path, now: SystemTime, retention: D
     removed
 }
 
-/// (#621) True for the three generated context-cache filename shapes
+/// True for the three generated context-cache filename shapes
 /// (`ac-context-*.md`, `replica-context-*.md`, `matrix-context-*.md`).
 pub(crate) fn is_generated_context_filename(name: &str) -> bool {
     name.ends_with(".md")
@@ -386,11 +443,8 @@ pub(crate) fn is_generated_context_filename(name: &str) -> bool {
             || name.starts_with("matrix-context-"))
 }
 
-/// Simple deterministic hash for a string (for temp file naming).
-pub(crate) fn simple_hash(s: &str) -> u64 {
-    let mut hash: u64 = 5381;
-    for byte in s.bytes() {
-        hash = hash.wrapping_mul(33).wrapping_add(u64::from(byte));
-    }
-    hash
-}
+pub(crate) const MANAGED_CONTEXT_FILENAMES: &[&str] = &[
+    crate::config::instructions_filename::AC_CONTEXT_FILE_NAME,
+    CLAUDE_MD_FILE_NAME,
+    AGENTS_MD_FILE_NAME,
+];

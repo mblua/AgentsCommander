@@ -1,6 +1,13 @@
+//! Job bodies the selection worker runs inside a `SelectionTransaction`: user switch and
+//! restore transitions, create finalization (generic and owned replacement), dormant restore,
+//! pending-create rollback, and route-loss reconcile, plus their inline wrappers.
+//!
+//! Holds no state; it commits through the session manager and publishes events. Queueing and
+//! admission live in the `coordinator_*` modules; shutdown cleanup in `shutdown_cleanup`.
+
 use crate::session::warnings::SessionWarning;
 
-use super::replacement::OwnedReplacementContinuation;
+use super::envelope::OwnedReplacementContinuation;
 
 use std::sync::{Arc, Mutex};
 
@@ -326,7 +333,7 @@ fn restored_dormant_session(
         was_detached: persisted.was_detached,
         detached_geometry: persisted.detached_geometry,
         start_fresh_on_restore: persisted.start_fresh_on_restore,
-        // #1088 ignored on restore: the scraper re-reads and re-commits on its
+        // Ignored on restore: the scraper re-reads and re-commits on its
         // first post-restart tick (mirrors id/waiting_for_input/created_at above).
         context_percent: None,
     }
@@ -410,7 +417,7 @@ pub(super) async fn execute_entry_rollback_create<C: SelectionContext>(
     if let Err(error) = kill {
         effect.complete(Err(error));
         if let Ok(mut state) = owner.state.lock() {
-            state.stage = ReplacementStage::Ambiguous;
+            owner.transition(&mut state, ReplacementStage::Ambiguous);
             state.retained_reason = Some("entry pending backend rollback failed".into());
         }
         return;
@@ -442,7 +449,7 @@ pub(super) async fn execute_entry_rollback_create<C: SelectionContext>(
             }
         }
         if result.is_err() {
-            state.stage = ReplacementStage::Ambiguous;
+            owner.transition(&mut state, ReplacementStage::Ambiguous);
             state.retained_reason = Some("entry pending manager rollback failed".into());
         }
     }
@@ -643,19 +650,20 @@ impl<C: SelectionContext> SelectionTransaction<C> {
             auto_select_precondition: None,
             warnings,
         };
-        if let Some(owned) = request.owned_replacement.clone() {
-            let result = execute_owned_finalize_create(self, request).await;
-            if let Some(result) = result.as_ref() {
-                if let Ok(mut state) = owned.owner.state.lock() {
-                    state.completion = Some(result.clone());
-                    state.publication_observed = true;
-                    state.envelope_released = true;
+        match request.owned_replacement.clone() {
+            Some(owned) => {
+                let result = execute_owned_finalize_create(self, request).await;
+                if let Some(result) = result.as_ref() {
+                    if let Ok(mut state) = owned.owner.state.lock() {
+                        state.completion = Some(result.clone());
+                        state.publication_observed = true;
+                        state.envelope_released = true;
+                    }
+                    owned.owner.changed.notify_waiters();
                 }
-                owned.owner.changed.notify_waiters();
+                result
             }
-            result
-        } else {
-            Some(execute_finalize_create(self, request).await)
+            _ => Some(execute_finalize_create(self, request).await),
         }
     }
 

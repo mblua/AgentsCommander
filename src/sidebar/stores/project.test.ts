@@ -20,6 +20,8 @@ const m = vi.hoisted(() => ({
   getSnapshot: vi.fn(),
   open: vi.fn(),
   newProject: vi.fn(),
+  checkPath: vi.fn(),
+  pickFolder: vi.fn(),
   discover: vi.fn(),
   removeProject: vi.fn(),
   getSettings: vi.fn(),
@@ -33,6 +35,7 @@ vi.mock("../../shared/ipc", async (importOriginal) => ({
   ProjectAPI: {
     open: m.open,
     new: m.newProject,
+    checkPath: m.checkPath,
     discover: m.discover,
     remove: m.removeProject,
     archive: vi.fn(),
@@ -42,14 +45,15 @@ vi.mock("../../shared/ipc", async (importOriginal) => ({
     update: m.updateSettings,
   },
   AgentCreatorAPI: {
-    pickFolder: vi.fn(),
+    pickFolder: m.pickFolder,
   },
 }));
 
 import { projectStore } from "./project";
+import { normalizeProjectPathForCompare } from "./project-refresh";
 import { effectiveAutoClosedAt, replicaVolatileStore } from "./replica-volatile";
 
-const PROJECT_PATH = "C:\\Users\\Maria\\Project";
+const PROJECT_PATH = "C:\\Users\\Tester\\Project";
 
 function makeReplica(
   path: string,
@@ -87,7 +91,8 @@ function findReplica(path: string): AcAgentReplica | undefined {
 }
 
 function taskSnapshot(path: string, overrides: Partial<TaskSnapshot> = {}): TaskSnapshot {
-  return { workgroupRoot: path, task: "human description", taskTitle: "USER title", description: "human description",
+  return { workgroupRoot: path, task: "human description", taskTitle: "USER title",
+    description: "human description",
     status: null, revision: "legacy:0", statusRecord: null, tailIncomplete: false, ...overrides };
 }
 
@@ -104,7 +109,7 @@ describe("projectStore", () => {
     projectStore.clear();
     m.connection = { state: "connected", generation: 0 };
     m.getConnection.mockImplementation(() => m.connection);
-    m.open.mockResolvedValue({ path: "C:\\Users\\Maria\\Project" });
+    m.open.mockResolvedValue({ path: "C:\\Users\\Tester\\Project" });
     m.discover.mockResolvedValue({ workgroups: [], agents: [], teams: [], loops: [] });
   });
 
@@ -130,7 +135,8 @@ describe("projectStore", () => {
           if (action === "clear") projectStore.clear();
           else if (action === "invalidate") {
             projectStore.invalidateTaskSnapshots();
-            m.getSnapshot.mockResolvedValueOnce(taskSnapshot(wg.path, { status: "new generation" }));
+            m.getSnapshot.mockResolvedValueOnce(
+              taskSnapshot(wg.path, { status: "new generation" }));
             await projectStore.refreshTaskSnapshot(wg.path);
           }
           else if (action === "remove") await projectStore.removeProject(PROJECT_PATH);
@@ -159,7 +165,8 @@ describe("projectStore", () => {
     },
   );
 
-  it.each(["connected", "disconnected", "generation"] as const)("checks transport for a current request after %s", async (change) => {
+  it.each(["connected", "disconnected", "generation"] as const)(
+    "checks transport for a current request after %s", async (change) => {
     const wg = makeWorkgroup("room-1", []);
     const initial = taskSnapshot(wg.path);
     m.getSnapshot.mockResolvedValue(initial);
@@ -185,14 +192,16 @@ describe("projectStore", () => {
     await Promise.resolve();
     expect(projectStore.taskSnapshot(wg.path)?.status).toBe("line one\nline two");
     expect(projectStore.projects[0].workgroups[0].task).toBeNull();
-    expect(projectStore.taskSnapshot(wg.path.split(String.fromCharCode(92)).join("/").toLowerCase())?.taskTitle).toBe("USER title");
+    expect(projectStore.taskSnapshot(wg.path.split(String.fromCharCode(92)).join("/").toLowerCase())
+      ?.taskTitle).toBe("USER title");
   });
 
   it("rejects reordered invalidation responses and refreshes a status-only update", async () => {
     const wg = makeWorkgroup("room-1", []);
     await loadProjectWith([wg]);
     const old = deferred<TaskSnapshot>();
-    m.getSnapshot.mockReturnValueOnce(old.promise).mockResolvedValueOnce(taskSnapshot(wg.path, { status: "newest" }));
+    m.getSnapshot.mockReturnValueOnce(old.promise)
+      .mockResolvedValueOnce(taskSnapshot(wg.path, { status: "newest" }));
     const pending = projectStore.refreshTaskSnapshot(wg.path);
     projectStore.updateWorkgroupTask(wg.path, null, "USER title");
     await projectStore.refreshTaskSnapshot(wg.path);
@@ -201,7 +210,8 @@ describe("projectStore", () => {
     expect(projectStore.taskSnapshot(wg.path)?.status).toBe("newest");
   });
 
-  it.each(["remove", "archive", "clear", "reconnect"])("rejects a late snapshot after %s", async (action) => {
+  it.each(["remove", "archive", "clear", "reconnect"])("rejects a late snapshot after %s",
+    async (action) => {
     const wg = makeWorkgroup("room-1", []);
     await loadProjectWith([wg]);
     const old = deferred<TaskSnapshot>();
@@ -220,7 +230,8 @@ describe("projectStore", () => {
     }
     old.resolve(taskSnapshot(wg.path, { status: "old connection" }));
     await pending;
-    expect(projectStore.taskSnapshot(wg.path)?.status).toBe(action === "reconnect" ? "new connection" : undefined);
+    expect(projectStore.taskSnapshot(wg.path)?.status)
+      .toBe(action === "reconnect" ? "new connection" : undefined);
   });
 
   it("rejects pre-Clean responses and applies paired Clean null", async () => {
@@ -229,7 +240,8 @@ describe("projectStore", () => {
     const old = deferred<TaskSnapshot>();
     m.getSnapshot.mockReturnValueOnce(old.promise);
     const pending = projectStore.refreshTaskSnapshot(wg.path);
-    m.getSnapshot.mockResolvedValueOnce(taskSnapshot(wg.path, { taskTitle: "Clean", description: "", status: null }));
+    m.getSnapshot.mockResolvedValueOnce(
+      taskSnapshot(wg.path, { taskTitle: "Clean", description: "", status: null }));
     await projectStore.refreshTaskSnapshot(wg.path);
     old.resolve(taskSnapshot(wg.path, { status: "before Clean" }));
     await pending;
@@ -243,7 +255,8 @@ describe("projectStore", () => {
     const snapshot = taskSnapshot(wg.path, { status: "latest" });
     m.getSnapshot.mockResolvedValue(snapshot);
     await loadProjectWith([wg]);
-    m.discover.mockResolvedValueOnce({ workgroups: [{ ...wg, task: "first line only" }], agents: [], teams: [], loops: [] });
+    m.discover.mockResolvedValueOnce(
+      { workgroups: [{ ...wg, task: "first line only" }], agents: [], teams: [], loops: [] });
     await projectStore.reloadProject(PROJECT_PATH);
     expect(projectStore.taskSnapshot(wg.path)?.status).toBe("latest");
     m.discover.mockResolvedValueOnce({ workgroups: [], agents: [], teams: [], loops: [] });
@@ -251,7 +264,8 @@ describe("projectStore", () => {
     expect(projectStore.taskSnapshot(wg.path)).toBeUndefined();
   });
 
-  it("clears unverified status on errors, reports once, and rejects a different original root", async () => {
+  it("clears unverified status on errors, reports once, and rejects a different original root",
+    async () => {
     const wg = makeWorkgroup("room-1", []);
     await loadProjectWith([wg]);
     const error = vi.spyOn(toastStore, "error");
@@ -274,15 +288,15 @@ describe("projectStore", () => {
 
   it("shares concurrent loadProject calls for equivalent paths", async () => {
     await Promise.all([
-      projectStore.loadProject("C:\\Users\\Maria\\Project\\"),
-      projectStore.loadProject("c:/users/maria/project"),
-      projectStore.loadProject("\\\\?\\C:\\Users\\Maria\\Project"),
+      projectStore.loadProject("C:\\Users\\Tester\\Project\\"),
+      projectStore.loadProject("c:/users/tester/project"),
+      projectStore.loadProject("\\\\?\\C:\\Users\\Tester\\Project"),
     ]);
 
     expect(m.open).toHaveBeenCalledTimes(1);
     expect(m.discover).toHaveBeenCalledTimes(1);
     expect(projectStore.projects).toHaveLength(1);
-    expect(projectStore.projects[0].path).toBe("C:\\Users\\Maria\\Project");
+    expect(projectStore.projects[0].path).toBe("C:\\Users\\Tester\\Project");
     expect(projectStore.projects[0].loops).toEqual([]);
   });
 
@@ -297,10 +311,10 @@ describe("projectStore", () => {
 
   it("clears lastLoadError after a subsequent successful load", async () => {
     m.open.mockRejectedValueOnce("boom");
-    await projectStore.loadProject("C:\\Users\\Maria\\Project");
+    await projectStore.loadProject("C:\\Users\\Tester\\Project");
     expect(projectStore.lastLoadError).toBe("boom");
 
-    await projectStore.loadProject("C:\\Users\\Maria\\Project");
+    await projectStore.loadProject("C:\\Users\\Tester\\Project");
     expect(projectStore.projects).toHaveLength(1);
     expect(projectStore.lastLoadError).toBeNull();
   });
@@ -308,7 +322,7 @@ describe("projectStore", () => {
   it("records initState so an empty tree can be triaged", async () => {
     expect(projectStore.initState).toEqual({ attempted: false, pathCount: 0 });
 
-    await projectStore.initFromSettings(["C:\\Users\\Maria\\Project"], null);
+    await projectStore.initFromSettings(["C:\\Users\\Tester\\Project"], null);
 
     expect(projectStore.initState).toEqual({ attempted: true, pathCount: 1 });
   });
@@ -325,9 +339,9 @@ describe("projectStore", () => {
     expect(projectStore.initState).toEqual({ attempted: false, pathCount: 0 });
   });
 
-  // #1077 — the get_settings resolution report drives conflict toasts, fail-
+  // The get_settings resolution report drives conflict toasts, fail-
   // closed handling of a malformed report, and actionable active-load status.
-  describe("initFromSettings resolution report (#1077)", () => {
+  describe("initFromSettings resolution report", () => {
     const CONFLICT_ID_A = "a".repeat(64);
     const CONFLICT_ID_B = "b".repeat(64);
 
@@ -365,7 +379,8 @@ describe("projectStore", () => {
       toastStore.clear();
     });
 
-    it("surfaces one sticky error toast for a conflict-only startup and makes zero project calls", async () => {
+    it("surfaces one sticky error toast for a conflict-only startup and makes zero project calls",
+      async () => {
       const errorSpy = vi.spyOn(toastStore, "error");
 
       await projectStore.initFromSettings([], null, [], report({
@@ -427,7 +442,8 @@ describe("projectStore", () => {
       expect(errorSpy).toHaveBeenCalledTimes(2);
     });
 
-    it("escapes control and bidi characters in the toast without truncating printable path text", async () => {
+    it("escapes control and bidi characters in the toast without truncating printable path text",
+      async () => {
       const errorSpy = vi.spyOn(toastStore, "error");
       const longTail = "verylongsegmentthatmustnotbetruncated";
       const rlo = String.fromCodePoint(0x202e);
@@ -498,14 +514,28 @@ describe("projectStore", () => {
       const badReports: unknown[] = [
         null,
         42,
-        { activeRegistrationCount: -1, archivedRegistrationCount: 0, issues: [], reconciliationError: null },
-        { activeRegistrationCount: 1.5, archivedRegistrationCount: 0, issues: [], reconciliationError: null },
-        { activeRegistrationCount: 0, archivedRegistrationCount: 0, issues: [{ kind: "unknown", id: CONFLICT_ID_A, source: "projectPaths" }], reconciliationError: null },
-        { activeRegistrationCount: 0, archivedRegistrationCount: 0, issues: [{ ...conflict(), id: "SHORT" }], reconciliationError: null },
-        { activeRegistrationCount: 0, archivedRegistrationCount: 0, issues: [{ ...conflict(), id: "A".repeat(64) }], reconciliationError: null },
-        { activeRegistrationCount: 0, archivedRegistrationCount: 0, issues: [{ kind: "missing", id: CONFLICT_ID_A, source: "projectPaths", absoluteCandidate: { present: false, value: "not-null" }, instanceRelativeCandidate: { present: false, value: null }, absoluteResolvedPath: null, instanceRelativeResolvedPath: null, message: "m" }], reconciliationError: null },
-        { activeRegistrationCount: 0, archivedRegistrationCount: 0, issues: [{ kind: "invalid", id: CONFLICT_ID_A, source: "projectPaths", absoluteCandidate: { present: true, value: Number.NaN }, instanceRelativeCandidate: { present: false, value: null }, absoluteResolvedPath: null, instanceRelativeResolvedPath: null, reason: "r" }], reconciliationError: null },
-        { activeRegistrationCount: 0, archivedRegistrationCount: 0, issues: [], reconciliationError: { stage: "read", message: "m", retryable: false } },
+        { activeRegistrationCount: -1, archivedRegistrationCount: 0,
+          issues: [], reconciliationError: null },
+        { activeRegistrationCount: 1.5, archivedRegistrationCount: 0,
+          issues: [], reconciliationError: null },
+        { activeRegistrationCount: 0, archivedRegistrationCount: 0, issues: [{ kind: "unknown",
+          id: CONFLICT_ID_A, source: "projectPaths" }], reconciliationError: null },
+        { activeRegistrationCount: 0, archivedRegistrationCount: 0,
+          issues: [{ ...conflict(), id: "SHORT" }], reconciliationError: null },
+        { activeRegistrationCount: 0, archivedRegistrationCount: 0,
+          issues: [{ ...conflict(), id: "A".repeat(64) }], reconciliationError: null },
+        { activeRegistrationCount: 0, archivedRegistrationCount: 0, issues: [{
+          kind: "missing", id: CONFLICT_ID_A, source: "projectPaths",
+          absoluteCandidate: { present: false, value: "not-null" },
+          instanceRelativeCandidate: { present: false, value: null }, absoluteResolvedPath: null,
+          instanceRelativeResolvedPath: null, message: "m" }], reconciliationError: null },
+        { activeRegistrationCount: 0, archivedRegistrationCount: 0, issues: [{
+          kind: "invalid", id: CONFLICT_ID_A, source: "projectPaths",
+          absoluteCandidate: { present: true, value: Number.NaN },
+          instanceRelativeCandidate: { present: false, value: null }, absoluteResolvedPath: null,
+          instanceRelativeResolvedPath: null, reason: "r" }], reconciliationError: null },
+        { activeRegistrationCount: 0, archivedRegistrationCount: 0,
+          issues: [], reconciliationError: { stage: "read", message: "m", retryable: false } },
       ];
 
       try {
@@ -525,18 +555,18 @@ describe("projectStore", () => {
     });
   });
 
-  // #748 — identity preservation. Object references drive ProjectPanel's
+  // Identity preservation. Object references drive ProjectPanel's
   // reference-keyed <For>s: every reference these methods preserve is a DOM row
-  // NOT disposed/re-created (and a click over it NOT lost). The #552 event
+  // NOT disposed/re-created (and a click over it NOT lost). The badge event
   // patch semantics (normalized-path match, set/clear) moved to
   // replicaVolatileStore — see replica-volatile.test.ts.
-  describe("identity preservation (#748)", () => {
+  describe("identity preservation", () => {
     const WG_1 = `${PROJECT_PATH}\\.ac\\wg-1-team`;
     const COORD_A = `${WG_1}\\__agent_coord-a`;
     const COORD_B = `${PROJECT_PATH}\\.ac\\wg-2-team\\__agent_coord-b`;
     // Event/task paths arrive with the session working_directory shape, which
     // can differ in slash/case from the discovery path on Windows.
-    const WG_1_EVENT = "c:/users/maria/project/.ac/wg-1-team";
+    const WG_1_EVENT = "c:/users/tester/project/.ac/wg-1-team";
 
     function twoWorkgroups(coordAOverrides: Partial<AcAgentReplica> = {}): AcWorkgroup[] {
       return [
@@ -584,7 +614,8 @@ describe("projectStore", () => {
       expect(after.workgroups[1]).toBe(before.workgroups[1]);
     });
 
-    it("a dedup-discarded duplicate load does NOT wipe live volatile overrides (#748 review fix)", async () => {
+    it("a dedup-discarded duplicate load does NOT wipe live volatile overrides (review fix)",
+      async () => {
       await loadProjectWith(twoWorkgroups());
       const before = projectStore.projects;
       // A live event lands after the initial load.
@@ -651,7 +682,8 @@ describe("projectStore", () => {
       expect(effectiveAutoClosedAt(findReplica(COORD_A)!)).toBe("2026-06-19T19:00:00Z");
     });
 
-    it("updateWorkgroupTask clones only the matched workgroup's chain, by normalized path", async () => {
+    it("updateWorkgroupTask clones only the matched workgroup's chain, by normalized path",
+      async () => {
       await loadProjectWith(twoWorkgroups());
       const before = projectStore.projects;
 
@@ -720,10 +752,68 @@ describe("projectStore", () => {
     });
   });
 
-  // #778 — project removal routes through the dedicated disk-authoritative
+  // Project removal routes through the dedicated disk-authoritative
   // remove_project command, NOT a whole-object settings save (which under
   // Design S preserves the on-disk list and would no longer remove anything).
-  describe("removeProject (#778)", () => {
+  describe("New Project outcome (#5228)", () => {
+    it("pickAndCheck asks the picker for the New Project title", async () => {
+      const before = projectStore.newProjectOutcome.seq;
+      m.pickFolder.mockResolvedValueOnce(null);
+
+      const result = await projectStore.pickAndCheck();
+
+      expect(m.pickFolder).toHaveBeenCalledTimes(1);
+      expect(m.pickFolder).toHaveBeenCalledWith(undefined, "Select a folder for your project");
+      expect(result).toEqual({ picked: null, hasWorkspace: false, loadError: null });
+      expect(projectStore.newProjectOutcome)
+        .toEqual({ seq: before + 1, path: null, created: false });
+    });
+
+    it("pickAndCheck on a folder with a workspace records a loaded, not created, project",
+      async () => {
+      const before = projectStore.newProjectOutcome.seq;
+      m.pickFolder.mockResolvedValueOnce(PROJECT_PATH);
+      m.checkPath.mockResolvedValueOnce(true);
+
+      await projectStore.pickAndCheck();
+
+      expect(projectStore.newProjectOutcome).toEqual({
+        seq: before + 1, path: normalizeProjectPathForCompare(PROJECT_PATH), created: false,
+      });
+    });
+
+    it("pickAndCheck reports the load error of an existing workspace (#5339)", async () => {
+      m.pickFolder.mockResolvedValueOnce(PROJECT_PATH);
+      m.checkPath.mockResolvedValueOnce(true);
+      m.open.mockRejectedValueOnce("dup error");
+
+      const result = await projectStore.pickAndCheck();
+
+      expect(result).toEqual({ picked: PROJECT_PATH, hasWorkspace: true, loadError: "dup error" });
+    });
+
+    it("createAndLoad success records a created project", async () => {
+      const before = projectStore.newProjectOutcome.seq;
+      m.newProject.mockResolvedValueOnce({ path: PROJECT_PATH });
+
+      await projectStore.createAndLoad(PROJECT_PATH);
+
+      expect(projectStore.newProjectOutcome).toEqual({
+        seq: before + 1, path: normalizeProjectPathForCompare(PROJECT_PATH), created: true,
+      });
+    });
+
+    it("createAndLoad failure records nothing", async () => {
+      const before = projectStore.newProjectOutcome.seq;
+      m.newProject.mockRejectedValueOnce(new Error("boom"));
+
+      await expect(projectStore.createAndLoad(PROJECT_PATH)).rejects.toThrow("boom");
+
+      expect(projectStore.newProjectOutcome.seq).toBe(before);
+    });
+  });
+
+  describe("removeProject", () => {
     it("routes removal through remove_project and never whole-object saves", async () => {
       await loadProjectWith([]);
       expect(projectStore.projects).toHaveLength(1);
@@ -754,7 +844,8 @@ describe("projectStore", () => {
 describe("project diagnostic operation controls with real gate/FakeTransport", () => {
   let fake: FakeTransport;
   let restore: () => void;
-  const records = () => fake.callsFor("append_rail_diagnostic").map(call => call.args.record as RailDiagnosticRecord);
+  const records = () => fake.callsFor("append_rail_diagnostic")
+    .map(call => call.args.record as RailDiagnosticRecord);
   beforeEach(() => {
     projectStore.clear(); vi.clearAllMocks();
     m.connection = { state: "connected", generation: 0 };
@@ -775,7 +866,8 @@ describe("project diagnostic operation controls with real gate/FakeTransport", (
     expect(records()).toHaveLength(1);
     await vi.waitFor(() => expect(records()).toHaveLength(2));
     expect(records().map(record => record.event)).toEqual(["snapshots-start", "snapshots-end"]);
-    expect(records()[1]).toMatchObject({ count: 5, changedCount: 5, outcome: "applied", operationId: records()[0].operationId });
+    expect(records()[1]).toMatchObject(
+      { count: 5, changedCount: 5, outcome: "applied", operationId: records()[0].operationId });
     fake.clearCalls();
     await projectStore.refreshTaskSnapshot("UNLOADED PRIVATE ROOM");
     expect(records().map(record => record.event)).toEqual(["snapshot-start", "snapshot-end"]);
@@ -783,14 +875,15 @@ describe("project diagnostic operation controls with real gate/FakeTransport", (
     fake.clearCalls(); m.connection.state = "disconnected";
     await projectStore.refreshTaskSnapshot(rooms[0].path);
     expect(records()[1].outcome).toBe("disconnected");
-    expect(JSON.stringify(records())).not.toMatch(/Maria|PRIVATE|room-/);
+    expect(JSON.stringify(records())).not.toMatch(/Tester|PRIVATE|room-/);
   });
 
   it("correlates coalesced reload/discover attempts, discarded result, applied/no-op, task/loop and purges only removed projects", async () => {
     await loadProjectWith([]); await Promise.resolve(); await Promise.resolve();
     const original = railEntity(PROJECT_PATH).projectId;
     fake.clearCalls();
-    const pending = deferred<{ workgroups: AcWorkgroup[]; agents: never[]; teams: never[]; loops: never[] }>();
+    const pending = deferred<
+      { workgroups: AcWorkgroup[]; agents: never[]; teams: never[]; loops: never[] }>();
     m.discover.mockReturnValueOnce(pending.promise);
     const first = projectStore.reloadProject(PROJECT_PATH);
     const queued = projectStore.reloadProject(PROJECT_PATH);
@@ -806,9 +899,11 @@ describe("project diagnostic operation controls with real gate/FakeTransport", (
     fake.clearCalls();
     projectStore.updateWorkgroupTask("missing-secret", "PRIVATE TASK", "PRIVATE TITLE");
     projectStore.removeLoop(PROJECT_PATH, "PRIVATE LOOP");
-    expect(records().map(record => record.event)).toEqual(["task-start", "task-end", "loop-start", "loop-end"]);
-    expect(records().filter(record => record.event.endsWith("-end")).every(record => record.outcome === "unchanged")).toBe(true);
-    expect(JSON.stringify(records())).not.toMatch(/PRIVATE|Maria|missing-secret/);
+    expect(records().map(record => record.event))
+      .toEqual(["task-start", "task-end", "loop-start", "loop-end"]);
+    expect(records().filter(record => record.event.endsWith("-end"))
+      .every(record => record.outcome === "unchanged")).toBe(true);
+    expect(JSON.stringify(records())).not.toMatch(/PRIVATE|Tester|missing-secret/);
     await projectStore.removeProject(PROJECT_PATH);
     expect(railEntity(PROJECT_PATH).projectId).toBeUndefined();
   });
@@ -854,18 +949,22 @@ describe("project diagnostic operation controls with real gate/FakeTransport", (
     projectStore.upsertLoop(PROJECT_PATH, loop);
     projectStore.upsertLoop(PROJECT_PATH, { ...loop });
     projectStore.removeLoop(PROJECT_PATH, loop.id);
-    expect(records().filter(record => record.event === "loop-end").map(record => record.outcome)).toEqual(["applied", "unchanged", "applied"]);
+    expect(records().filter(record => record.event === "loop-end").map(record => record.outcome))
+      .toEqual(["applied", "unchanged", "applied"]);
     expect(records()).toHaveLength(6);
     fake.clearCalls();
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
     m.discover.mockRejectedValueOnce(Error("PRIVATE failure"));
     await projectStore.reloadProject(PROJECT_PATH);
-    expect(records().map(record => record.event)).toEqual(["reload-start", "discover-start", "discover-end", "reload-end"]);
-    expect(records().filter(record => record.event.endsWith("-end")).every(record => record.outcome === "error")).toBe(true);
+    expect(records().map(record => record.event))
+      .toEqual(["reload-start", "discover-start", "discover-end", "reload-end"]);
+    expect(records().filter(record => record.event.endsWith("-end"))
+      .every(record => record.outcome === "error")).toBe(true);
     log.mockRestore();
     fake.clearCalls();
     await projectStore.reloadProject("PRIVATE unloaded");
-    expect(records().filter(record => record.event.endsWith("-end")).map(record => record.outcome)).toEqual(["unloaded", "unloaded"]);
+    expect(records().filter(record => record.event.endsWith("-end")).map(record => record.outcome))
+      .toEqual(["unloaded", "unloaded"]);
     const survivor = "C:/PRIVATE/survivor";
     m.open.mockResolvedValueOnce({ path: survivor });
     await projectStore.loadProject(survivor); await Promise.resolve(); await Promise.resolve();
@@ -876,12 +975,13 @@ describe("project diagnostic operation controls with real gate/FakeTransport", (
     expect(railEntity(survivor).projectId).toBe(survivorId);
     await projectStore.removeProject(PROJECT_PATH);
     expect(railEntity(survivor).projectId).toBe(survivorId);
-    expect(JSON.stringify(records())).not.toMatch(/PRIVATE|Maria|room-/);
+    expect(JSON.stringify(records())).not.toMatch(/PRIVATE|Tester|room-/);
     projectStore.clear();
     expect(railEntity(survivor).projectId).toBeUndefined();
   });
 
-  it("reports stale and error snapshot settlement without changing recovery; Info emits nothing", async () => {
+  it("reports stale and error snapshot settlement without changing recovery; Info emits nothing",
+    async () => {
     const room = makeWorkgroup("room-1", []);
     m.getSnapshot.mockResolvedValue(taskSnapshot(room.path));
     await loadProjectWith([room]); await Promise.resolve(); await Promise.resolve();

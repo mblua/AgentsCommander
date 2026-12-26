@@ -1,7 +1,9 @@
 use super::super::session::{Session, SessionCommunication, SessionStatus};
-use super::{PendingCreateBinding, RetainedPrompt, SessionManager, SessionManagerState};
 use crate::errors::AppError;
 use crate::pty::backend::SessionBackendKind;
+use crate::session::manager::state::{
+    PendingCreateBinding, RetainedPrompt, SessionManager, SessionManagerState,
+};
 use crate::session::selection::payload::SessionSelection;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -446,6 +448,9 @@ impl SessionManager {
             remover ni rediseñar binding por un lint."
     )]
     pub(crate) fn reserve_carrier_create_binding(&self) -> PendingCreateBinding {
-        PendingCreateBinding::new(Uuid::new_v4(), Uuid::new_v4())
+        PendingCreateBinding {
+            session_id: Uuid::new_v4(),
+            nonce: Uuid::new_v4(),
+        }
     }
 }

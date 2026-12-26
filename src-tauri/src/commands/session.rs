@@ -18,8 +18,10 @@ use crate::session::profile::CodingAgentKind;
 #[cfg(test)]
 use crate::session::selection::SelectionCause;
 #[cfg(test)]
+use crate::session::selection::SelectionTransaction;
+#[cfg(test)]
 use crate::session::selection::TrustedRestartIntent;
-use crate::session::selection::{SelectionCoordinator, SelectionRequest, SelectionTransaction};
+use crate::session::selection::{SelectionCoordinator, SelectionRequest};
 use crate::session::session::{SessionInfo, SessionRepo};
 use crate::telegram::manager::TelegramBridgeState;
 pub(crate) use resume_args::trusted_muse_auto_resume_spawn;
@@ -39,6 +41,7 @@ use resume_probe::{
     claude_resume_probe_target_for_kind, container_path_context_for_cwd,
     injected_claude_config_dir_for_copy, should_inject_continue, should_inject_fresh_session_id,
 };
+#[cfg(test)]
 pub(crate) use resume_probe::{resolve_claude_projects_dir, transcript_id_from_args};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
@@ -52,7 +55,7 @@ mod preflight;
 mod restart;
 mod restart_resume;
 mod resume_args;
-mod resume_probe;
+pub(crate) mod resume_probe;
 mod root_agent;
 pub(crate) mod selection_executor;
 mod telegram;
@@ -69,7 +72,6 @@ pub(crate) use crate::session::create_contracts::OwnedReplacementCreateStep;
 pub(crate) use crate::session::create_contracts::PtyTargetCreateStep;
 #[cfg(test)]
 use agent_command::coding_agent_descriptor;
-pub(crate) use agent_command::executable_basename;
 #[cfg(test)]
 use agent_command::prepare_last_coding_agent_write;
 #[cfg(test)]
@@ -81,9 +83,7 @@ use agent_command::resolve_agent_from_shell;
 pub(crate) use agent_command::resolve_root_agent_command;
 #[cfg(test)]
 use agent_command::save_last_coding_agent;
-pub(crate) use co_managed::co_managed_capturable_for_session;
 pub(crate) use co_managed::co_managed_effective_state_for_session;
-pub(crate) use co_managed::raise_room_reader_demand;
 pub(crate) use co_managed::raise_room_reader_demand_in;
 pub(crate) use co_managed::release_room_reader_demand;
 #[cfg(test)]
@@ -96,14 +96,16 @@ use create::create_owned_response_replacement_in_context;
 pub(crate) use create::create_persisted_root_for_restore;
 pub use create::create_session_inner;
 pub(crate) use create::create_session_inner_for_restore;
+pub(crate) use create::create_session_inner_for_wake;
+#[cfg(test)]
 use create::create_session_inner_impl;
 pub(crate) use create::create_session_inner_with_pty_target_ownership;
 #[cfg(test)]
 pub(crate) use create::note_coordinator_create_on_app;
+#[cfg(test)]
 pub(crate) use create::purge_session_side_state;
 #[cfg(test)]
 pub(crate) use create::register_session_samplers;
-use create::reset_substantive_input;
 #[cfg(test)]
 pub(crate) use create::resolve_configured_agent_spawn_for_cwd;
 pub(crate) use create::resolve_create_session_cwd;
@@ -132,20 +134,20 @@ pub(crate) use destroy::destroy_sessions_with_source;
 #[cfg(test)]
 use destroy::detach_response_close_telegram;
 pub(crate) use destroy::execute_destroy_transaction;
+#[cfg(test)]
 use destroy::execute_destroy_transaction_common;
 use destroy::execute_manual_coordinator_destroy;
 #[cfg(test)]
 pub(crate) use destroy::teardown_legacy_destroy_runtime;
 pub use destroy::CoordinatorCloseOutcome;
+#[cfg(test)]
 pub(crate) use destroy::DestroyOutcome;
 pub(crate) use destroy::DestroyRequest;
 pub use destroy::DestructionSource;
 #[cfg(test)]
 pub(crate) use lifecycle::prepare_lifecycle_entry_authority;
-use lifecycle::prepare_restore_lifecycle_authority;
 #[cfg(test)]
 pub(crate) use lifecycle::LifecycleAuthorityAdmission;
-pub(crate) use lifecycle::LifecycleEntryAuthority;
 pub(crate) use preflight::test_run::{
     cancel_preflight_test_inner, describe_preflight_target_inner, get_preflight_test_inner,
     list_preflight_test_targets_inner, start_preflight_test_inner, PreflightTargetDescription,
@@ -170,9 +172,9 @@ pub(crate) use restart::restart_session_inner_with_intent;
 use restart::restart_skip_auto_resume_with_intent;
 #[cfg(test)]
 pub(crate) use restart::teardown_old_for_restart;
-pub(crate) use restart::LifecycleEntryOutcome;
 #[cfg(test)]
 pub(crate) use restart::MatchedSelection;
+#[cfg(test)]
 pub(crate) use restart::RestartJobRequest;
 #[cfg(test)]
 pub(crate) use restart_resume::partition_restart_resume_ready;
@@ -306,7 +308,10 @@ pub(crate) mod restore_emit_seam;
 /// Create a new session. Optionally override shell/args/cwd/name (for action buttons).
 /// Falls back to settings defaults when not provided.
 // Tauri command: State<> injections push us over clippy's 7-arg threshold.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Tauri command: each optional argument is a frontend IPC field"
+)]
 #[tauri::command]
 pub async fn create_session(
     app: AppHandle,
@@ -406,65 +411,6 @@ pub async fn create_session(
     attach_local_config_telegram_if_any(&app, id, &cwd).await;
 
     Ok(info)
-}
-
-async fn publish_legacy_destroy_outcome<R: tauri::Runtime>(
-    transaction: &SelectionTransaction<R>,
-    source: &DestructionSource,
-    outcome: &DestroyOutcome,
-    committed: &crate::session::manager::CommitResult,
-    retained_marked: &std::collections::HashSet<uuid::Uuid>,
-) {
-    for session_id in outcome
-        .destroyed_ids
-        .iter()
-        .chain(outcome.retained_exited_ids.iter())
-        .copied()
-    {
-        transaction.publish_destroyed(session_id);
-        let label = format!("terminal-{}", session_id.to_string().replace('-', ""));
-        if let Some(window) = transaction.app().get_webview_window(&label) {
-            if let Err(error) = window.destroy() {
-                log::warn!(
-                    "[session] detached window destroy failed session={} source={:?}: {}",
-                    session_id,
-                    source,
-                    error
-                );
-            }
-        }
-        reset_substantive_input(transaction.app(), session_id);
-    }
-
-    // #1171 - a SEPARATE loop over `destroyed_ids` only, rather than a membership test inside
-    // the loop above. That loop iterates `destroyed_ids.chain(retained_exited_ids)`, so a
-    // `contains` check would be O(n squared) and, worse, would express a business rule as a
-    // condition inside a loop that does something else. A separate loop makes "destroyed only"
-    // structural.
-    //
-    // Root-agent sessions retained as `Exited` are deliberately NOT purged: they stay in the
-    // manager and their row is still in the list, so their post-mortem view still has a place
-    // to be shown.
-    for session_id in outcome.destroyed_ids.iter().copied() {
-        purge_session_side_state(transaction.app(), session_id);
-        // #2232 phase 4 section 5: destroy releases **both** demands, which
-        // cancels the reader and closes the session's `CaptureRegistry` entry.
-        crate::commands::telegram::release_all_reader_demands(transaction.app(), session_id).await;
-    }
-
-    for row in committed
-        .changed_rows
-        .iter()
-        .filter(|row| Uuid::parse_str(&row.id).is_ok_and(|id| retained_marked.contains(&id)))
-    {
-        transaction.publish_created(row);
-    }
-    for session_id in &committed.cleared_raise_hand_ids {
-        transaction.publish_communication_cleared(*session_id);
-    }
-    if let Some(selection) = committed.selection.as_ref() {
-        transaction.publish_selection(selection);
-    }
 }
 
 #[tauri::command]
@@ -617,7 +563,10 @@ pub async fn close_coordinator(
 }
 
 // Tauri command: State<> injections push us over clippy's 7-arg threshold.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Tauri command: managed State plus id, agent and profile IPC fields"
+)]
 #[tauri::command]
 pub async fn restart_session(
     app: AppHandle,
@@ -655,7 +604,9 @@ pub async fn switch_session(
 
     // If this session is detached, focus its window instead of switching the main terminal
     let is_detached = {
-        let detached_set = detached.lock().unwrap();
+        let detached_set = detached
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         detached_set.contains(&uuid)
     };
     if is_detached {

@@ -1,3 +1,11 @@
+//! Pure preparation of a source candidate before it may be written.
+//! `prepare_source_candidate_with_original_links` checks revision, unknown fields, duplicate
+//! identities and legacy origin units, assigns unique names, and serializes the result as a
+//! `PreparedSourceCandidate`.
+//! Writes nothing; publication and coordination live in other `source` modules.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 #[cfg(test)]
 use super::super::agents_instance_groups;
 #[cfg(test)]
@@ -7,6 +15,7 @@ use super::super::decode_physical_catalog;
 #[cfg(test)]
 use super::super::production_instance_base;
 use super::super::retain_configuration_commands;
+#[cfg(test)]
 use super::super::AppSettings;
 #[cfg(test)]
 use super::super::CONFIGURATION_COMMAND_PAIRS;
@@ -20,6 +29,7 @@ use super::identity::configuration_identity;
 use super::identity::profile_identity;
 use super::identity::IdentityValidationCode;
 use super::identity::IdentityValidationError;
+use super::raw_entries;
 use super::read::decode_registered_raw;
 use super::read::origin_paths_overlap;
 use super::read::LegacyCompatibilityOrigin;
@@ -29,6 +39,8 @@ use super::read::OriginBinding;
 use super::read::OriginInputs;
 use super::read::RawSourceSnapshot;
 use super::read::SourceReadContext;
+#[cfg(test)]
+use super::source_general_field_names;
 use super::OriginPhysicalInput;
 use super::SourceKind;
 use super::SourcePreparationError;
@@ -84,21 +96,6 @@ impl PreparedSourceCandidate {
         }
         Ok(())
     }
-}
-
-pub(crate) fn raw_entries(value: &Value, key_name: &str) -> BTreeMap<String, Value> {
-    value
-        .get("agents")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            entry
-                .get(key_name)
-                .and_then(Value::as_str)
-                .map(|key| (key.into(), entry.clone()))
-        })
-        .collect()
 }
 
 pub(crate) fn changed_origin_units(
@@ -276,6 +273,11 @@ pub(crate) fn preserve_unknown_fields(before: &Value, after: &Value, model: &Val
     }
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the duplicate group key comes from the same map"
+)]
 pub(crate) fn validate_source_identity_groups(
     before: &Value,
     after: &Value,
@@ -507,6 +509,11 @@ pub(crate) fn prepare_source_candidate(
     prepare_source_candidate_with_original_links(snapshot, expected, candidate, origin, None)
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the catalog value was validated as a JSON object"
+)]
 fn validate_candidate_unknown_fields(
     before: &Value,
     candidate: &Value,
@@ -581,10 +588,10 @@ fn assign_candidate_names(
                 .get(key_name)
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            if incumbents.get(key).and_then(|a| a.get(label_name)) == agent.get(label_name) {
-                if let Some(label) = agent.get(label_name).and_then(Value::as_str) {
-                    used.insert(label.trim().to_lowercase());
-                }
+            if incumbents.get(key).and_then(|a| a.get(label_name)) == agent.get(label_name)
+                && let Some(label) = agent.get(label_name).and_then(Value::as_str)
+            {
+                used.insert(label.trim().to_lowercase());
             }
         }
         for agent in agents {
@@ -730,36 +737,6 @@ pub(crate) const SOURCE_GENERAL_PROTECTED: &[&str] = &[
 pub(crate) struct PreparedSettingsWithoutSourceWrite {
     pub(crate) serialized_after: Vec<u8>,
     pub(crate) redecoded_settings: AppSettings,
-}
-
-pub(crate) fn source_general_field_names() -> Vec<&'static str> {
-    struct Fields<'a>(&'a mut Vec<&'static str>);
-    impl<'de> serde::Deserializer<'de> for Fields<'_> {
-        type Error = serde::de::value::Error;
-        fn deserialize_any<V: serde::de::Visitor<'de>>(
-            self,
-            _: V,
-        ) -> Result<V::Value, Self::Error> {
-            Err(serde::de::Error::custom("field table only"))
-        }
-        fn deserialize_struct<V: serde::de::Visitor<'de>>(
-            self,
-            _: &'static str,
-            fields: &'static [&'static str],
-            _: V,
-        ) -> Result<V::Value, Self::Error> {
-            self.0.extend_from_slice(fields);
-            Err(serde::de::Error::custom("field table captured"))
-        }
-        serde::forward_to_deserialize_any! {
-            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-            bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct
-            map enum identifier ignored_any
-        }
-    }
-    let mut names = Vec::new();
-    let _ = AppSettings::deserialize(Fields(&mut names));
-    names
 }
 
 #[cfg(test)]

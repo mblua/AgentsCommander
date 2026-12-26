@@ -4,11 +4,13 @@ import { toastStore, type ToastKind } from "../stores/toasts";
 
 const ROLE_BY_KIND: Record<ToastKind, "alert" | "status"> = {
   error: "alert",
+  warning: "alert",
   success: "status",
   info: "status",
 };
 const ARIA_LIVE_BY_KIND: Record<ToastKind, "assertive" | "polite"> = {
   error: "assertive",
+  warning: "assertive",
   success: "polite",
   info: "polite",
 };
@@ -41,7 +43,7 @@ const ToastHost: Component = () => {
               aria-live={ARIA_LIVE_BY_KIND[toast.kind]}
               on:mousedown={(e) => e.stopPropagation()}
             >
-              <span class="toast-item__message">{toast.message}</span>
+              <span class="toast-item__message" lang={toast.lang}>{toast.message}</span>
               <Show when={toast.secondaryAction}>
                 {(action) => (
                   <button
@@ -50,8 +52,8 @@ const ToastHost: Component = () => {
                     data-ac-testid="toast.item.action.secondary"
                     onClick={() => {
                       action().onClick();
-                      // #1669: `dismissOnClick === false` keeps the toast up (the blocked
-                      // menu is still unanswered). Omitted/true preserves #574 behavior.
+                      // `dismissOnClick === false` keeps the toast up (the blocked
+                      // menu is still unanswered). Omitted/true dismisses on click.
                       if (action().dismissOnClick !== false) toastStore.dismiss(toast.id);
                     }}
                   >

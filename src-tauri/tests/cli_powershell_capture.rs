@@ -1,5 +1,5 @@
 #![cfg(target_os = "windows")]
-//! Integration test for issue #129. Reproduces the PS-NonInteractive `&` direct-
+//! Integration test. Reproduces the PS-NonInteractive `&` direct-
 //! call failure mode and asserts that the fix (conditional `AttachConsole`) lets
 //! stdout flow through the inherited pipe.
 //!
@@ -111,7 +111,7 @@ fn run_ps_script_with_exit_propagation(
     Some((code, stdout, stderr))
 }
 
-#[allow(clippy::assertions_on_constants)] // Plan R2.6 step 3: intentional runtime guard.
+#[allow(clippy::assertions_on_constants, reason = "cfg! runtime guard")]
 fn debug_guard() {
     assert!(
         !cfg!(debug_assertions),
@@ -246,7 +246,7 @@ fn list_peers_outputs_valid_json_under_powershell_noninteractive_via_git_bash() 
     debug_guard();
     let guard = TempConfigRoot::new();
 
-    // #1596: Git Bash is the required carrier on Windows — bash.exe is
+    // Git Bash is the required carrier on Windows — bash.exe is
     // console-subsystem, so PowerShell captures its stdout AND propagates the
     // AC binary's exit code through it (`; exit $LASTEXITCODE`). Skip (not a
     // failure) when bash.exe is not on PATH, e.g. a non-Git-Bash dev machine.
@@ -330,6 +330,63 @@ fn issue_1867_powershell_builders_bind_distinct_owned_roots() {
     assert!(second.path().is_dir());
 }
 
+fn block_comment_end(bytes: &[u8], mut i: usize) -> usize {
+    i += 2;
+    let mut depth = 1;
+    while depth > 0 {
+        assert!(i < bytes.len(), "unterminated block comment");
+        if bytes[i..].starts_with(b"/*") {
+            depth += 1;
+            i += 2;
+        } else if bytes[i..].starts_with(b"*/") {
+            depth -= 1;
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    i
+}
+
+fn raw_string_end(source: &str, bytes: &[u8], i: usize) -> Option<usize> {
+    let mut quote = i + 1;
+    while quote < bytes.len() && bytes[quote] == b'#' {
+        quote += 1;
+    }
+    if quote < bytes.len() && bytes[quote] == b'"' {
+        let end = format!("\"{}", "#".repeat(quote - i - 1));
+        return Some(
+            quote + 1 + source[quote + 1..].find(&end).expect("raw string end") + end.len(),
+        );
+    }
+    None
+}
+
+fn quoted_end(bytes: &[u8], mut i: usize) -> usize {
+    let quote = bytes[i];
+    i += 1;
+    loop {
+        assert!(i < bytes.len(), "unterminated literal");
+        if bytes[i] == b'\\' {
+            i += 2;
+        } else if bytes[i] == quote {
+            i += 1;
+            break;
+        } else {
+            i += 1;
+        }
+    }
+    i
+}
+
+fn word_end(bytes: &[u8], mut i: usize) -> usize {
+    i += 1;
+    while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+        i += 1;
+    }
+    i
+}
+
 // Small lexical scanner: literals and comments cannot contribute braces or calls.
 // Keep literal tokens intact so environment keys and command arguments are checked.
 fn isolation_tokens(source: &str) -> Vec<String> {
@@ -348,31 +405,13 @@ fn isolation_tokens(source: &str) -> Vec<String> {
             continue;
         }
         if bytes[i..].starts_with(b"/*") {
-            i += 2;
-            let mut depth = 1;
-            while depth > 0 {
-                assert!(i < bytes.len(), "unterminated block comment");
-                if bytes[i..].starts_with(b"/*") {
-                    depth += 1;
-                    i += 2;
-                } else if bytes[i..].starts_with(b"*/") {
-                    depth -= 1;
-                    i += 2;
-                } else {
-                    i += 1;
-                }
-            }
+            i = block_comment_end(bytes, i);
             continue;
         }
         let start = i;
         if bytes[i] == b'r' {
-            let mut quote = i + 1;
-            while quote < bytes.len() && bytes[quote] == b'#' {
-                quote += 1;
-            }
-            if quote < bytes.len() && bytes[quote] == b'"' {
-                let end = format!("\"{}", "#".repeat(quote - i - 1));
-                i = quote + 1 + source[quote + 1..].find(&end).expect("raw string end") + end.len();
+            if let Some(end) = raw_string_end(source, bytes, i) {
+                i = end;
                 tokens.push(source[start..i].to_owned());
                 continue;
             }
@@ -381,30 +420,45 @@ fn isolation_tokens(source: &str) -> Vec<String> {
             || (bytes[i] == b'\''
                 && (bytes.get(i + 1) == Some(&b'\\') || bytes.get(i + 2) == Some(&b'\'')))
         {
-            let quote = bytes[i];
-            i += 1;
-            loop {
-                assert!(i < bytes.len(), "unterminated literal");
-                if bytes[i] == b'\\' {
-                    i += 2;
-                } else if bytes[i] == quote {
-                    i += 1;
-                    break;
-                } else {
-                    i += 1;
-                }
-            }
+            i = quoted_end(bytes, i);
         } else if bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_' {
-            i += 1;
-            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
-                i += 1;
-            }
+            i = word_end(bytes, i);
         } else {
             i += source[i..].chars().next().unwrap().len_utf8();
         }
         tokens.push(source[start..i].to_owned());
     }
     tokens
+}
+
+#[test]
+fn isolation_tokens_preserve_literals_and_skip_nested_comments() {
+    let source = r##"/* outer /* inner */ end */ r#"a"# "x\"y" '\n' 'a' 'a ident_2 é"##;
+    assert_eq!(
+        isolation_tokens(source),
+        [
+            r##"r#"a"#"##,
+            r#""x\"y""#,
+            r"'\n'",
+            "'a'",
+            "'",
+            "a",
+            "ident_2",
+            "é"
+        ]
+    );
+}
+
+#[test]
+#[should_panic(expected = "unterminated block comment")]
+fn isolation_tokens_reject_unterminated_block_comment() {
+    isolation_tokens("/* outer /* inner */");
+}
+
+#[test]
+#[should_panic(expected = "unterminated literal")]
+fn isolation_tokens_reject_unterminated_literal() {
+    isolation_tokens("\"unfinished");
 }
 
 fn isolation_function<'a>(tokens: &'a [String], name: &str) -> &'a [String] {
@@ -441,6 +495,11 @@ fn isolation_occurrences(tokens: &[String], pattern: &str) -> usize {
         .count()
 }
 
+#[rustfmt::skip]
+const CLI_BEHAVIOR_BINDINGS: Counts = &[
+    ("run", 1), ("run_task_title", 1), ("invoke", 1), ("run_list_sessions_p01", 1),
+];
+
 // Frozen per-file and per-function routes. A bypass cannot hide in another helper.
 type Counts = &'static [(&'static str, usize)];
 type Entry = (&'static str, &'static str, usize, Counts, Counts);
@@ -468,8 +527,8 @@ static ISOLATION_INVENTORY: &[Entry] = &[
             include_str!("cli_behavior_contract/main.rs"),
             include_str!("cli_behavior_contract/public_commands.rs"),
         ),
-        3,
-        &[("run", 1), ("run_task_title", 1), ("invoke", 1)],
+        4,
+        CLI_BEHAVIOR_BINDINGS,
         &[],
     ),
     (
@@ -485,7 +544,7 @@ static ISOLATION_INVENTORY: &[Entry] = &[
             include_str!("cli_create_agent_matrix/main.rs"),
             include_str!("cli_create_agent_matrix/launch.rs"),
         ),
-        18,
+        14,
         &[
             (
                 "create_agent_matrix_success_prints_json_and_writes_layout",
@@ -527,23 +586,7 @@ static ISOLATION_INVENTORY: &[Entry] = &[
                 "create_agent_matrix_from_cached_agency_template_seeds_role_without_skills",
                 1,
             ),
-            (
-                "create_agent_matrix_launch_reports_launched_when_app_confirms",
-                1,
-            ),
-            ("create_agent_matrix_launch_rejection_is_reported", 1),
-            (
-                "create_agent_matrix_whitespace_launch_command_warns_without_request",
-                1,
-            ),
-            (
-                "create_agent_matrix_empty_launch_request_warns_without_request",
-                1,
-            ),
-            (
-                "create_agent_project_mode_blank_launch_command_warns_without_request",
-                1,
-            ),
+            ("run_create_with_launch", 1),
         ],
         &[],
     ),

@@ -25,7 +25,8 @@ if (-not $IsWindows -and $env:OS -ne "Windows_NT") {
         reason = "not-windows"
         logDir = $LogDir
         invocations = @()
-    } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $LogDir "summary.json") -Encoding UTF8
+    } | ConvertTo-Json -Depth 5 |
+        Set-Content -LiteralPath (Join-Path $LogDir "summary.json") -Encoding UTF8
     exit 0
 }
 
@@ -77,8 +78,10 @@ function Get-Issue1577TreeSnapshot {
             foreach ($entryPath in [System.IO.Directory]::EnumerateFileSystemEntries($directory)) {
                 $item = Get-Item -Force -LiteralPath $entryPath -ErrorAction Stop
                 $fullPath = [System.IO.Path]::GetFullPath($item.FullName)
-                $relative = $fullPath.Substring($rootPath.Length).TrimStart([char[]]"\/") -replace '\\', '/'
-                $isReparse = (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0)
+                $relative = $fullPath.Substring($rootPath.Length).TrimStart([char[]]"\/") -replace
+                    '\\', '/'
+                $isReparse = (($item.Attributes -band
+                    [System.IO.FileAttributes]::ReparsePoint) -ne 0)
                 if ($isReparse) {
                     $target = @($item.Target) -join '|'
                     $records.Add([pscustomobject]@{
@@ -128,6 +131,126 @@ function Set-Issue1577LogText {
     )
 }
 
+# Checks the adjacent-refusal child's exit code, stdout and exact stderr.
+function Add-Issue1577OutputErrors {
+    param(
+        $Errors,
+        [bool]$TimedOut,
+        $ExitCode,
+        [string]$Stdout,
+        [string]$Stderr,
+        [string]$Candidate
+    )
+
+    if ($timedOut) {
+        $errors.Add("copied release CLI timed out after 15 seconds") | Out-Null
+    }
+    if ($exitCode -ne 1) {
+        $errors.Add("expected exit code 1, got $exitCode") | Out-Null
+    }
+    $stdoutBytes = [System.Text.Encoding]::UTF8.GetByteCount($stdout)
+    if ($stdoutBytes -ne 0) {
+        $errors.Add("expected byte-empty stdout, got $stdoutBytes UTF-8 byte(s)") | Out-Null
+    }
+
+    $nativeReason = ([System.ComponentModel.Win32Exception]::new(183)).Message.Trim()
+    if (-not $nativeReason.EndsWith(".")) {
+        $nativeReason += "."
+    }
+    $osReason = "$nativeReason (os error 183)"
+    $expectedStderr = "AgentsCommander cannot start because configuration directory `"$candidate`" could not be safely selected: write probe could not create configuration directory `"$candidate`" after 1 attempt(s): $osReason. Set AGENTSCOMMANDER_CONFIG_DIR to a writable directory and restart.`n"
+    if ($stderr -cne $expectedStderr) {
+        $errors.Add("stderr did not match the exact adjacent-refusal startup message") | Out-Null
+    }
+    foreach ($forbidden in @("[log] file logging to", "[instance-gitignore]",
+        "panicked at", "stack backtrace:", '"ok":', '"peers":')) {
+        if ($stderr.Contains($forbidden)) {
+            $errors.Add("stderr contained forbidden startup residue: $forbidden") | Out-Null
+        }
+    }
+}
+
+# Checks that no startup artifact or write-probe residue appeared under bin/cli-root.
+function Add-Issue1577ResidueErrors {
+    param(
+        $Errors,
+        [string]$BinDir,
+        [string]$CliRoot
+    )
+
+    $criticalNames = @("app.log", ".gitignore", "master-token.txt",
+        "web-token.txt", "daemon.pid", "settings.json", "app-outbox-path.txt")
+    foreach ($criticalName in $criticalNames) {
+        if (@(Get-ChildItem -Force -Recurse -LiteralPath $binDir, $cliRoot -ErrorAction SilentlyContinue | Where-Object { $_.Name -ceq $criticalName }).Count -gt 0) {
+            $errors.Add("critical startup artifact appeared: $criticalName") | Out-Null
+        }
+    }
+    if (@(Get-ChildItem -Force -Recurse -LiteralPath $binDir, $cliRoot -ErrorAction SilentlyContinue | Where-Object { $_.Name -like ".agentscommander-write-probe-*.tmp" }).Count -gt 0) {
+        $errors.Add("write-probe residue appeared") | Out-Null
+    }
+}
+
+# Runs the copied CLI once and records exit code, output and timeout in $State.
+function Invoke-Issue1577Child {
+    param(
+        $Errors,
+        [hashtable]$State,
+        [string]$CopiedBinary,
+        [string]$Token,
+        [string]$CliRoot,
+        [string]$CommandPath,
+        [string]$StdoutPath,
+        [string]$StderrPath
+    )
+
+    $psi = [System.Diagnostics.ProcessStartInfo]::new()
+    $psi.FileName = $CopiedBinary
+    $psi.Arguments = "list-peers-lean --token `"$Token`" --root `"$CliRoot`""
+    $psi.WorkingDirectory = $CliRoot
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.EnvironmentVariables.Remove("AGENTSCOMMANDER_CONFIG_DIR")
+    $psi.EnvironmentVariables.Remove("AGENTSCOMMANDER_TEST_CONFIG_DIR")
+    Set-Issue1577LogText -Path $CommandPath -Text "$CopiedBinary $($psi.Arguments)"
+
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $psi
+    if (-not $process.Start()) {
+        throw "Process.Start returned false for $CopiedBinary"
+    }
+    $State.process = $process
+    $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+    $stderrTask = $process.StandardError.ReadToEndAsync()
+
+    if (-not $process.WaitForExit(15000)) {
+        $State.timedOut = $true
+        try { $process.Kill() } catch {
+            $Errors.Add("timeout kill failed: $($_.Exception.Message)") | Out-Null }
+        if (-not $process.WaitForExit(5000)) {
+            $Errors.Add("timed-out child did not reap within 5 seconds: pid=$($process.Id)") |
+                Out-Null
+        }
+    }
+
+    if ($process.HasExited) {
+        $State.exitCode = $process.ExitCode
+    }
+    if (-not $stdoutTask.Wait(5000)) {
+        $Errors.Add("stdout capture did not finish within 5 seconds") | Out-Null
+    } else {
+        $State.stdout = $stdoutTask.Result
+    }
+    if (-not $stderrTask.Wait(5000)) {
+        $Errors.Add("stderr capture did not finish within 5 seconds") | Out-Null
+    } else {
+        $State.stderr = $stderrTask.Result
+    }
+    Set-Issue1577LogText -Path $StdoutPath -Text $State.stdout
+    Set-Issue1577LogText -Path $StderrPath -Text $State.stderr
+}
+
 function Invoke-Issue1577AdjacentRefusalGate {
     param(
         [Parameter(Mandatory=$true)] [string]$BinaryPath,
@@ -141,7 +264,8 @@ function Invoke-Issue1577AdjacentRefusalGate {
     New-Item -ItemType Directory -Force -Path $caseLogDir | Out-Null
     $fixtureRoot = Join-Path $Root "issue-1577-adjacent-$([guid]::NewGuid().ToString('N'))"
     $fixtureFull = [System.IO.Path]::GetFullPath($fixtureRoot)
-    $allowedRoot = [System.IO.Path]::GetFullPath($Root).TrimEnd([char[]]"\/") + [System.IO.Path]::DirectorySeparatorChar
+    $allowedRoot = [System.IO.Path]::GetFullPath($Root).TrimEnd([char[]]"\/") +
+        [System.IO.Path]::DirectorySeparatorChar
     if (-not $fixtureFull.StartsWith($allowedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
         throw "refusing fixture outside smoke root: fixture=$fixtureFull root=$allowedRoot"
     }
@@ -176,76 +300,19 @@ function Invoke-Issue1577AdjacentRefusalGate {
         $before = Get-Issue1577TreeSnapshot -Roots $snapshotRoots
         Set-Issue1577LogText -Path $baselinePath -Text $before
 
-        $psi = [System.Diagnostics.ProcessStartInfo]::new()
-        $psi.FileName = $copiedBinary
-        $psi.Arguments = "list-peers-lean --token `"$Token`" --root `"$cliRoot`""
-        $psi.WorkingDirectory = $cliRoot
-        $psi.UseShellExecute = $false
-        $psi.CreateNoWindow = $true
-        $psi.RedirectStandardOutput = $true
-        $psi.RedirectStandardError = $true
-        $psi.EnvironmentVariables.Remove("AGENTSCOMMANDER_CONFIG_DIR")
-        $psi.EnvironmentVariables.Remove("AGENTSCOMMANDER_TEST_CONFIG_DIR")
-        Set-Issue1577LogText -Path $commandPath -Text "$copiedBinary $($psi.Arguments)"
-
-        $process = [System.Diagnostics.Process]::new()
-        $process.StartInfo = $psi
-        if (-not $process.Start()) {
-            throw "Process.Start returned false for $copiedBinary"
-        }
-        $processStarted = $true
-        $stdoutTask = $process.StandardOutput.ReadToEndAsync()
-        $stderrTask = $process.StandardError.ReadToEndAsync()
-
-        if (-not $process.WaitForExit(15000)) {
-            $timedOut = $true
-            try { $process.Kill() } catch { $errors.Add("timeout kill failed: $($_.Exception.Message)") | Out-Null }
-            if (-not $process.WaitForExit(5000)) {
-                $errors.Add("timed-out child did not reap within 5 seconds: pid=$($process.Id)") | Out-Null
-            }
+        $run = @{ exitCode = $null; stdout = ""; stderr = ""; timedOut = $false; process = $null }
+        try {
+            Invoke-Issue1577Child -Errors $errors -State $run -CopiedBinary $copiedBinary -Token $Token -CliRoot $cliRoot -CommandPath $commandPath -StdoutPath $stdoutPath -StderrPath $stderrPath
+        } finally {
+            $exitCode = $run.exitCode
+            $stdout = $run.stdout
+            $stderr = $run.stderr
+            $timedOut = $run.timedOut
+            $process = $run.process
+            $processStarted = $null -ne $run.process
         }
 
-        if ($process.HasExited) {
-            $exitCode = $process.ExitCode
-        }
-        if (-not $stdoutTask.Wait(5000)) {
-            $errors.Add("stdout capture did not finish within 5 seconds") | Out-Null
-        } else {
-            $stdout = $stdoutTask.Result
-        }
-        if (-not $stderrTask.Wait(5000)) {
-            $errors.Add("stderr capture did not finish within 5 seconds") | Out-Null
-        } else {
-            $stderr = $stderrTask.Result
-        }
-        Set-Issue1577LogText -Path $stdoutPath -Text $stdout
-        Set-Issue1577LogText -Path $stderrPath -Text $stderr
-
-        if ($timedOut) {
-            $errors.Add("copied release CLI timed out after 15 seconds") | Out-Null
-        }
-        if ($exitCode -ne 1) {
-            $errors.Add("expected exit code 1, got $exitCode") | Out-Null
-        }
-        $stdoutBytes = [System.Text.Encoding]::UTF8.GetByteCount($stdout)
-        if ($stdoutBytes -ne 0) {
-            $errors.Add("expected byte-empty stdout, got $stdoutBytes UTF-8 byte(s)") | Out-Null
-        }
-
-        $nativeReason = ([System.ComponentModel.Win32Exception]::new(183)).Message.Trim()
-        if (-not $nativeReason.EndsWith(".")) {
-            $nativeReason += "."
-        }
-        $osReason = "$nativeReason (os error 183)"
-        $expectedStderr = "AgentsCommander cannot start because configuration directory `"$candidate`" could not be safely selected: write probe could not create configuration directory `"$candidate`" after 1 attempt(s): $osReason. Set AGENTSCOMMANDER_CONFIG_DIR to a writable directory and restart.`n"
-        if ($stderr -cne $expectedStderr) {
-            $errors.Add("stderr did not match the exact adjacent-refusal startup message") | Out-Null
-        }
-        foreach ($forbidden in @("[log] file logging to", "[instance-gitignore]", "panicked at", "stack backtrace:", '"ok":', '"peers":')) {
-            if ($stderr.Contains($forbidden)) {
-                $errors.Add("stderr contained forbidden startup residue: $forbidden") | Out-Null
-            }
-        }
+        Add-Issue1577OutputErrors -Errors $errors -TimedOut $timedOut -ExitCode $exitCode -Stdout $stdout -Stderr $stderr -Candidate $candidate
 
         $after = Get-Issue1577TreeSnapshot -Roots $snapshotRoots
         Set-Issue1577LogText -Path $afterPath -Text $after
@@ -255,15 +322,7 @@ function Invoke-Issue1577AdjacentRefusalGate {
         if (-not (Test-Path -LiteralPath $candidate -PathType Leaf)) {
             $errors.Add("candidate file changed type or disappeared: $candidate") | Out-Null
         }
-        $criticalNames = @("app.log", ".gitignore", "master-token.txt", "web-token.txt", "daemon.pid", "settings.json", "app-outbox-path.txt")
-        foreach ($criticalName in $criticalNames) {
-            if (@(Get-ChildItem -Force -Recurse -LiteralPath $binDir, $cliRoot -ErrorAction SilentlyContinue | Where-Object { $_.Name -ceq $criticalName }).Count -gt 0) {
-                $errors.Add("critical startup artifact appeared: $criticalName") | Out-Null
-            }
-        }
-        if (@(Get-ChildItem -Force -Recurse -LiteralPath $binDir, $cliRoot -ErrorAction SilentlyContinue | Where-Object { $_.Name -like ".agentscommander-write-probe-*.tmp" }).Count -gt 0) {
-            $errors.Add("write-probe residue appeared") | Out-Null
-        }
+        Add-Issue1577ResidueErrors -Errors $errors -BinDir $binDir -CliRoot $cliRoot
     } catch {
         $errors.Add($_.Exception.ToString()) | Out-Null
     } finally {
@@ -274,7 +333,8 @@ function Invoke-Issue1577AdjacentRefusalGate {
             try {
                 Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction Stop
             } catch {
-                $errors.Add("fixture cleanup failed for ${fixtureRoot}: $($_.Exception.Message)") | Out-Null
+                $errors.Add("fixture cleanup failed for ${fixtureRoot}: $($_.Exception.Message)") |
+                    Out-Null
             }
         }
     }
@@ -328,7 +388,8 @@ if ($missingBinaries.Count -gt 0) {
         failed = $missingBinaries.Count
         logDir = $LogDir
         invocations = @($results.ToArray())
-    } | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $LogDir "summary.json") -Encoding UTF8
+    } | ConvertTo-Json -Depth 6 |
+        Set-Content -LiteralPath (Join-Path $LogDir "summary.json") -Encoding UTF8
     exit 1
 }
 
@@ -336,7 +397,8 @@ foreach ($binary in $binaries) {
     $binaryStem = Convert-ToSafeName -Name ([System.IO.Path]::GetFileNameWithoutExtension($binary))
     foreach ($shell in $shells) {
         $shellCmd = Get-Command $shell -ErrorAction SilentlyContinue
-        $shellStem = Convert-ToSafeName -Name ([System.IO.Path]::GetFileNameWithoutExtension($shell))
+        $shellStem = Convert-ToSafeName -Name (
+            [System.IO.Path]::GetFileNameWithoutExtension($shell))
         $caseLogDir = Join-Path $LogDir (Join-Path $binaryStem $shellStem)
         $caseRoot = Join-Path $Root (Join-Path $binaryStem $shellStem)
         New-Item -ItemType Directory -Force -Path $caseLogDir | Out-Null
@@ -374,7 +436,8 @@ foreach ($binary in $binaries) {
 
         $publicConfig = Join-Path $caseRoot "public-config"
         $debugCanary = Join-Path $caseRoot "debug-canary"
-        $adjacentCandidate = Join-Path (Split-Path -Parent $binary) ".$([System.IO.Path]::GetFileNameWithoutExtension($binary))"
+        $adjacentCandidate = Join-Path (
+            Split-Path -Parent $binary) ".$([System.IO.Path]::GetFileNameWithoutExtension($binary))"
         $assertionFailures = New-Object System.Collections.Generic.List[string]
         foreach ($freshPath in @($publicConfig, $debugCanary, $adjacentCandidate)) {
             if (Test-Path -LiteralPath $freshPath) {
@@ -383,14 +446,18 @@ foreach ($binary in $binaries) {
         }
 
         $publicWasPresent = Test-Path Env:AGENTSCOMMANDER_CONFIG_DIR
-        $publicPrevious = [System.Environment]::GetEnvironmentVariable("AGENTSCOMMANDER_CONFIG_DIR", "Process")
+        $publicPrevious = [System.Environment]::GetEnvironmentVariable(
+            "AGENTSCOMMANDER_CONFIG_DIR", "Process")
         $debugWasPresent = Test-Path Env:AGENTSCOMMANDER_TEST_CONFIG_DIR
-        $debugPrevious = [System.Environment]::GetEnvironmentVariable("AGENTSCOMMANDER_TEST_CONFIG_DIR", "Process")
+        $debugPrevious = [System.Environment]::GetEnvironmentVariable(
+            "AGENTSCOMMANDER_TEST_CONFIG_DIR", "Process")
         $exitCode = $null
         if ($assertionFailures.Count -eq 0) {
             try {
-                [System.Environment]::SetEnvironmentVariable("AGENTSCOMMANDER_CONFIG_DIR", $publicConfig, "Process")
-                [System.Environment]::SetEnvironmentVariable("AGENTSCOMMANDER_TEST_CONFIG_DIR", $debugCanary, "Process")
+                [System.Environment]::SetEnvironmentVariable(
+                    "AGENTSCOMMANDER_CONFIG_DIR", $publicConfig, "Process")
+                [System.Environment]::SetEnvironmentVariable(
+                    "AGENTSCOMMANDER_TEST_CONFIG_DIR", $debugCanary, "Process")
                 & (Join-Path $scriptDir "smoke-cli-powershell.ps1") `
                     -BinaryPath $binary `
                     -Shell $shell `
@@ -400,34 +467,43 @@ foreach ($binary in $binaries) {
                 $exitCode = $LASTEXITCODE
             } finally {
                 if ($publicWasPresent) {
-                    [System.Environment]::SetEnvironmentVariable("AGENTSCOMMANDER_CONFIG_DIR", $publicPrevious, "Process")
+                    [System.Environment]::SetEnvironmentVariable(
+                        "AGENTSCOMMANDER_CONFIG_DIR", $publicPrevious, "Process")
                 } else {
-                    [System.Environment]::SetEnvironmentVariable("AGENTSCOMMANDER_CONFIG_DIR", $null, "Process")
+                    [System.Environment]::SetEnvironmentVariable(
+                        "AGENTSCOMMANDER_CONFIG_DIR", $null, "Process")
                 }
                 if ($debugWasPresent) {
-                    [System.Environment]::SetEnvironmentVariable("AGENTSCOMMANDER_TEST_CONFIG_DIR", $debugPrevious, "Process")
+                    [System.Environment]::SetEnvironmentVariable(
+                        "AGENTSCOMMANDER_TEST_CONFIG_DIR", $debugPrevious, "Process")
                 } else {
-                    [System.Environment]::SetEnvironmentVariable("AGENTSCOMMANDER_TEST_CONFIG_DIR", $null, "Process")
+                    [System.Environment]::SetEnvironmentVariable(
+                        "AGENTSCOMMANDER_TEST_CONFIG_DIR", $null, "Process")
                 }
             }
         }
 
         $publicRestored = Test-Path Env:AGENTSCOMMANDER_CONFIG_DIR
         $debugRestored = Test-Path Env:AGENTSCOMMANDER_TEST_CONFIG_DIR
-        if ($publicRestored -ne $publicWasPresent -or ($publicWasPresent -and $env:AGENTSCOMMANDER_CONFIG_DIR -cne $publicPrevious)) {
+        if ($publicRestored -ne $publicWasPresent -or
+            ($publicWasPresent -and $env:AGENTSCOMMANDER_CONFIG_DIR -cne $publicPrevious)) {
             $assertionFailures.Add("AGENTSCOMMANDER_CONFIG_DIR was not restored exactly") | Out-Null
         }
-        if ($debugRestored -ne $debugWasPresent -or ($debugWasPresent -and $env:AGENTSCOMMANDER_TEST_CONFIG_DIR -cne $debugPrevious)) {
-            $assertionFailures.Add("AGENTSCOMMANDER_TEST_CONFIG_DIR was not restored exactly") | Out-Null
+        if ($debugRestored -ne $debugWasPresent -or
+            ($debugWasPresent -and $env:AGENTSCOMMANDER_TEST_CONFIG_DIR -cne $debugPrevious)) {
+            $assertionFailures.Add("AGENTSCOMMANDER_TEST_CONFIG_DIR was not restored exactly") |
+                Out-Null
         }
         if (-not (Test-Path -LiteralPath (Join-Path $publicConfig "app.log") -PathType Leaf)) {
-            $assertionFailures.Add("public override app.log was not created: $publicConfig") | Out-Null
+            $assertionFailures.Add("public override app.log was not created: $publicConfig") |
+                Out-Null
         }
         if (Test-Path -LiteralPath $debugCanary) {
             $assertionFailures.Add("debug override canary was created: $debugCanary") | Out-Null
         }
         if (Test-Path -LiteralPath $adjacentCandidate) {
-            $assertionFailures.Add("executable-adjacent canary was created: $adjacentCandidate") | Out-Null
+            $assertionFailures.Add("executable-adjacent canary was created: $adjacentCandidate") |
+                Out-Null
         }
         if ($exitCode -ne 0) {
             $assertionFailures.Add("existing CLI smoke exited $exitCode") | Out-Null
@@ -437,7 +513,8 @@ foreach ($binary in $binaries) {
             publicAppLog = Join-Path $publicConfig "app.log"
             debugCanary = $debugCanary
             adjacentCandidate = $adjacentCandidate
-            environmentRestored = ($publicRestored -eq $publicWasPresent -and $debugRestored -eq $debugWasPresent)
+            environmentRestored = ($publicRestored -eq $publicWasPresent -and
+                $debugRestored -eq $debugWasPresent)
             failures = @($assertionFailures.ToArray())
         }
         $assertionRecord | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $caseLogDir "issue-1577-public-override.json") -Encoding UTF8
@@ -460,7 +537,8 @@ foreach ($binary in $binaries) {
             exitCode = $exitCode
             root = $caseRoot
             logDir = $caseLogDir
-            reason = $(if ($assertionFailures.Count -eq 0) { $null } else { $assertionFailures -join " | " })
+            reason = $(if ($assertionFailures.Count -eq 0) { $null } else {
+                $assertionFailures -join " | " })
             publicConfig = $publicConfig
             debugCanary = $debugCanary
             adjacentCandidate = $adjacentCandidate

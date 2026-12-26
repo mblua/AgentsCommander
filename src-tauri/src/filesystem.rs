@@ -20,6 +20,7 @@ pub(crate) mod co_managed_config;
 pub(crate) mod co_managed_queue;
 pub(crate) mod coding_agent_profiles;
 pub(crate) mod coding_agent_requests;
+pub(crate) mod coding_agents_transfer;
 pub(crate) mod config_locations;
 pub(crate) mod config_seed;
 pub(crate) mod config_write_probe;
@@ -56,12 +57,23 @@ pub(crate) mod session_context;
 pub(crate) mod sessions_persistence_files;
 pub(crate) mod settings_file;
 pub(crate) mod settings_sources;
+#[cfg(target_os = "linux")]
+pub(crate) mod single_instance_lock;
 pub(crate) mod spec_board;
 pub(crate) mod tasks;
 pub(crate) mod telegram_logs;
+pub(crate) mod temp_rooms;
 pub(crate) mod terminal_snapshots;
 pub(crate) mod transcripts;
+pub(crate) mod unleashed_replicas;
 pub(crate) mod update_cache;
+
+static TEMP_NAME_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Next process-wide number for a unique staged temp file name.
+pub(crate) fn next_temp_name_sequence() -> u64 {
+    TEMP_NAME_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Read the capture catalog without changing the platform's file semantics.
 pub(crate) fn read_capture_catalog(path: &Path) -> std::io::Result<String> {
@@ -362,8 +374,7 @@ pub(crate) fn remove_terminal_snapshot_cancellation(cancellation: &Path) -> bool
 #[cfg(unix)]
 pub(crate) fn terminal_snapshot_response_is_private(path: &Path) -> bool {
     std::fs::symlink_metadata(path)
-        .map(|metadata| metadata.permissions().mode() & 0o777 == 0o600)
-        .unwrap_or(false)
+        .is_ok_and(|metadata| metadata.permissions().mode() & 0o777 == 0o600)
 }
 
 pub(crate) fn append_terminal_snapshot_stage(path: &str, code: &str, stage: &str) {

@@ -1,3 +1,10 @@
+//! Container runtime port: the `ContainerRuntime` trait (start, stop, diagnostics, orphan and
+//! retained cleanup) plus its request, handle, state and diagnostics types such as
+//! `ContainerStartRequest`, `ContainerRuntimeHandle` and `ContainerDiagnostics`.
+//! Owns `ContainerRuntimeControl` for shutdown gating and redaction of secrets in diagnostic text.
+//! The Docker implementation lives in `docker_runtime`.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::collections::HashSet;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -134,7 +141,7 @@ pub struct ContainerStartRequest {
     pub env_unset: Vec<String>,
     pub cols: u16,
     pub rows: u16,
-    /// #935 - read-write repo bind mounts, each rendered as its own --mount.
+    /// Read-write repo bind mounts, each rendered as its own --mount.
     pub repo_mounts: Vec<crate::pty::container_repos::ContainerRepoMount>,
 }
 
@@ -550,6 +557,11 @@ fn secret_value_range(input: &str, cursor: usize) -> (usize, usize) {
             if is_unquoted_secret_delimiter(bytes[value_end]) {
                 break;
             }
+            #[allow(
+                clippy::expect_used,
+                reason = "the loop condition above keeps this index on a char boundary below \
+                          `len()`, so the slice is non-empty"
+            )]
             let ch = input[value_end..]
                 .chars()
                 .next()
@@ -630,6 +642,11 @@ fn redact_token_prefix(input: &str, prefix: &str) -> String {
             }
         }
 
+        #[allow(
+            clippy::expect_used,
+            reason = "the loop condition above keeps this index on a char boundary below `len()`, \
+                      so the slice is non-empty"
+        )]
         let ch = input[cursor..].chars().next().expect("valid char boundary");
         out.push(ch);
         cursor += ch.len_utf8();

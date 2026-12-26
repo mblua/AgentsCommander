@@ -1,3 +1,7 @@
+//! Voice input: `transcribe_audio` calls the Gemini API (also used by the Telegram bridge).
+//! Tauri commands `voice_transcribe`, `voice_mark_recording` and `voice_had_typing`.
+//! Recording/typing state lives in `crate::voice::tracker::VoiceTrackingState`.
+
 use base64::Engine;
 use tauri::State;
 
@@ -57,7 +61,7 @@ pub async fn transcribe_audio(
         }]
     });
 
-    // #280 G-HIGH-2 — pass the API key as a header, not a URL query
+    // G-HIGH-2 — pass the API key as a header, not a URL query
     // parameter. `reqwest::Error::Display` prints the request URL on
     // transport failure, so `?key=<API_KEY>` would leak into error strings
     // that flow to logs, the Telegram chat (bridge.rs:862), and the
@@ -180,7 +184,9 @@ pub fn voice_mark_recording(
     recording: bool,
 ) -> Result<(), String> {
     let uuid = uuid::Uuid::parse_str(&session_id).map_err(|e| e.to_string())?;
-    let mut t = tracker.lock().unwrap();
+    let mut t = tracker
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     t.set_recording(uuid, recording);
     Ok(())
 }
@@ -191,7 +197,9 @@ pub fn voice_had_typing(
     session_id: String,
 ) -> Result<bool, String> {
     let uuid = uuid::Uuid::parse_str(&session_id).map_err(|e| e.to_string())?;
-    let mut t = tracker.lock().unwrap();
+    let mut t = tracker
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     Ok(t.drain_typed(uuid))
 }
 

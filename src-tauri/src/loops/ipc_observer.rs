@@ -1,4 +1,4 @@
-//! #1652 Backend IPC observer: the process-side view of the frontend -> backend
+//! Backend IPC observer: the process-side view of the frontend -> backend
 //! IPC stream, plus the intake for the renderer black boxes phase 2 writes.
 //!
 //! Every `invoke()` that reaches the app handler is stamped by `note_invoke`,
@@ -39,13 +39,14 @@ mod report;
 
 use crate::shutdown::ShutdownSignal;
 // Preserve the existing type path even though production callers use BlackBoxRecord.
-#[allow(unused_imports)]
+#[allow(unused_imports, reason = "keeps existing PendingEntry type path")]
 pub use observation::PendingEntry;
 pub use observation::{BlackBoxRecord, FreezeMarker, Verdict};
 use observation::{TickSnapshot, LOOP_OUTLIVED_MS};
 use report::{marker_only_block, record_block, silence_block, summary_line};
 
 pub trait IpcProbeEvents: Send + Sync {
+    fn main_silence(&self, now: u64);
     fn probe(&self, seq: u32, backend_now_ms: u64);
 }
 
@@ -474,6 +475,9 @@ impl IpcObserver {
             });
             let verdict = classify(&record, carried);
             out.lines.extend(record_block(&record, carried, verdict));
+            if record.label == "main" {
+                out.lines.extend(report::page_event_lines(&stored.json));
+            }
             if carried.is_some() {
                 out.marker_reported = true;
             }
@@ -619,6 +623,7 @@ fn tick(app: &impl IpcProbeEvents, observer: &IpcObserver, marker_warned: &mut b
             for line in silence_block(silent_for, last_invoke_at_ms, &snapshot, total_invokes) {
                 log::warn!("{line}");
             }
+            app.main_silence(now);
             write_marker(&marker, marker_warned);
             emit_probe(app, 1, now);
             observer.apply_tick(TickChange::Open {
@@ -683,3 +688,6 @@ fn on_shutdown(observer: &IpcObserver, marker_warned: &mut bool) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use tests::drive_silence_openings;

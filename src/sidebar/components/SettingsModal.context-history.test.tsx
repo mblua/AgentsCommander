@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// #3532/#4049 - both platforms are explicit: the seam flips `isTauri` per test.
+// Both platforms are explicit: the seam flips `isTauri` per test.
 const platform = vi.hoisted(() => ({ tauri: true }));
 vi.mock("../../shared/platform", () => ({
   get isTauri() { return platform.tauri; },
@@ -39,10 +39,10 @@ const CTX_KEYS = [
   "contextHistorySessionWindows",
   "contextHistoryColorSessions",
 ] as const;
-// #4091 The backend always serves a list; tests seed it like the Rust default.
+// The backend always serves a list; tests seed it like the Rust default.
 const SERVED = { contextHistorySessionWindows: [25, 100, 300], contextHistoryColorSessions: 300 };
 
-describe("SettingsModal Context Heat Map section (#4049)", () => {
+describe("SettingsModal Context Heat Map section", () => {
   beforeEach(() => {
     platform.tauri = true;
     const cleanupDom = installBrowserDomStubs();
@@ -128,7 +128,7 @@ describe("SettingsModal Context Heat Map section (#4049)", () => {
         expect(m.$<HTMLInputElement>(WINDOWS)!.value).toBe("25, 100, 300");
         const select = m.$<HTMLSelectElement>(COLOR)!;
         expect([...select.options].map((o) => o.textContent)).toEqual([
-          "Últimas 25 sesiones", "Últimas 100 sesiones", "Últimas 300 sesiones",
+          "Last 25 sessions", "Last 100 sessions", "Last 300 sessions",
         ]);
         expect(select.value).toBe(String(sessions));
       } finally { m.rendered.cleanup(); }
@@ -143,7 +143,7 @@ describe("SettingsModal Context Heat Map section (#4049)", () => {
     try {
       await waitFor(() => expect(m.$(COLOR)).toBeTruthy());
       expect(m.$<HTMLSelectElement>(COLOR)!.value).toBe("10");
-      expect(m.$<HTMLSelectElement>(COLOR)!.options[0].textContent).toBe("Última sesión");
+      expect(m.$<HTMLSelectElement>(COLOR)!.options[0].textContent).toBe("Last session");
     } finally { m.rendered.cleanup(); }
   });
 

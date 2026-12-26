@@ -1,4 +1,5 @@
 import './sanitizing_global_state_tests.mjs';
+import './sanitizing_lock_poison_tests.mjs';
 import './sanitizing_rust_scan_tests.mjs';
 import './sanitizing_containers_tests.mjs';
 import './sanitizing_disk_access_tests.mjs';
@@ -21,7 +22,7 @@ import { scanRust, lexRust, decodeRustString,
     compatibilitySites } from './sanitizing_rust_scan.mjs';
 
 // Fixtures are isolated repositories, never a user's worktree. No network/symlinks/profiles.
-function fixture(t) {
+export function fixture(t) {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'sanitizing-'));
   const env = { ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: path.join(cwd,
       'no-global-config'),
@@ -48,8 +49,8 @@ function fixture(t) {
   return { cwd, git, write, commit, base, runner, snapshot: (baseRef = base, run = runner) =>
       createSnapshot({ cwd, baseRef, runner: run }) };
 }
-const text = (n, width = 1) => ('a'.repeat(width) + '\n').repeat(n);
-function sequence(f, gate, name, before, mutation, expected = 1) {
+export const text = (n, width = 1) => ('a'.repeat(width) + '\n').repeat(n);
+export function sequence(f, gate, name, before, mutation, expected = 1) {
   f.write(name, before); const base = f.commit();
   assert.equal(gate(f.snapshot(base)).exit, 0);
   f.write(name, mutation); f.commit(); const result = gate(f.snapshot(base));
@@ -495,6 +496,22 @@ test('05 every independent counter: PASS → FAIL with diagnostic → restored P
     } else control(layoutGate,rule,p,clean,bad);
   }
 });
+test('05 path: test-local #[path] between src-tauri/tests/ crates is not debt', () => {
+  const shared = {'src-tauri/tests/support/shared.rs': 'fn helper() {}'};
+  const head = (p, text) => trees(shared, {...shared, [p]: text});
+  const mainRs = 'src-tauri/tests/a/main.rs';
+  assert.equal(layoutGate(head(mainRs, '#[path = "../support/shared.rs"] mod s;')).exit, 0);
+  assert.equal(layoutGate(head('src-tauri/tests/b.rs', '#[path = "support/shared.rs"] mod s;'))
+    .exit, 0);
+  for (const [p, text] of [[mainRs, '#[path = "../../src/h.rs"] mod h;'],
+    [mainRs, '#[path = "../support/missing.rs"] mod m;'],
+    [mainRs, '#[cfg_attr(unix, path = "../support/shared.rs")] mod m;'],
+    [rustRoot + 'x.rs', '#[path = "../tests/support/shared.rs"] mod s;']]) {
+    const r = layoutGate(head(p, text));
+    assert.equal(r.exit, 1, text);
+    assert.ok(r.diagnostics.some(d => d.rule === 'path' && d.path === p), text);
+  }
+});
 test('05 grouped globs, test/path cfg_attr, async aliases, integration and visibility boundaries', (
   ) => {
   for(const attr of ['#[tokio::test]','#[async_std::test]','use tokio::test as check; #[check]',
@@ -827,7 +844,7 @@ test('P02 explicit aliases obey local shadowing and grouped imports', () => {
       'x.rs']:'// mod a {} #[test]\nfn f(){ let x="use a::*;"; }'})).exit,0);
 });
 
-// #3182: sanitizing.allowlist.json turns listed FAILs into ACCEPTED; an unused entry only warns.
+// Sanitizing.allowlist.json turns listed FAILs into ACCEPTED; an unused entry only warns.
 const allow = (gate, rule, file) => ({ gate, rule, path: file, reason: 'moved code', issue: 3182,
     since: '2026-10-23' });
 test('allowlist: accepted, stale entry and unlisted finding', () => {

@@ -2,12 +2,9 @@
 
 use uuid::Uuid;
 
-use crate::screenshot::{
-    MonitorGeometry, OverlayPlacement, OverlayWindowSpec, PlacementFrame, ScreenshotHost,
-};
-
-use super::{
-    CapturedMonitor, ScreenshotCaptureLifecycle, ScreenshotCaptureState, ScreenshotOverlayState,
+use crate::screenshot::contract::{
+    CapturedMonitor, MonitorGeometry, OverlayPlacement, OverlayWindowSpec, PlacementFrame,
+    ScreenshotCaptureLifecycle, ScreenshotCaptureState, ScreenshotHost, ScreenshotOverlayState,
 };
 
 // ── Overlay windows ────────────────────────────────────────────────────────
@@ -388,7 +385,7 @@ pub async fn overlay_state<H: ScreenshotHost>(
                         session_name: c.target_session_name.clone(),
                         // Strip the Windows `\\?\` verbatim prefix that `canonicalize`
                         // leaves on the resolved root, so the overlay shows a clean save
-                        // location (shared #730 helper; internal PathBuf checks keep the
+                        // location (shared helper; internal PathBuf checks keep the
                         // raw canonical value).
                         target_directory:
                             crate::path_utils::path_to_string_without_windows_verbatim_prefix(

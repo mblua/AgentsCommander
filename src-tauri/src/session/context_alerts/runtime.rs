@@ -1,11 +1,21 @@
-use super::AttemptPreparation;
-use super::AttemptSnapshot;
-use super::ContextAlertRuntime;
-use super::ContextAlertServices;
-use super::MemberIdentityFingerprint;
-use super::MemberPolicyResolution;
-use super::ReadyAttempt;
-use super::ResolvedPolicy;
+//! Production `ContextAlertRuntime` backed by `ContextAlertServices`.
+//!
+//! `ProductionContextAlertRuntime` checks session liveness, resolves member policy from the
+//! canonical replica layout and team config (`resolve_member_policy_blocking`), builds the
+//! orchestrator route (`prepare_internal_route_blocking`) and a delivery guard that re-checks
+//! identity before send (`validate_attempt_guard`). It holds only the services handle: latches,
+//! batches and retry timing live in the actor (`actor.rs`); delivery itself is the services'.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
+use super::model::AttemptPreparation;
+use super::model::AttemptSnapshot;
+use super::model::ContextAlertRuntime;
+use super::model::ContextAlertServices;
+use super::model::MemberIdentityFingerprint;
+use super::model::MemberPolicyResolution;
+use super::model::ReadyAttempt;
+use super::model::ResolvedPolicy;
 use crate::commands::entity_creation::metadata_is_link_or_reparse;
 use crate::commands::entity_creation::parse_team_from_workgroup_name;
 use crate::commands::entity_creation::read_team_config_classified;
@@ -131,6 +141,10 @@ impl ProductionContextAlertRuntime {
         resolution
     }
 
+    #[allow(
+        clippy::expect_used,
+        reason = "context-alert notices always carry thresholds"
+    )]
     async fn prepare_attempt_inner(
         &self,
         snapshot: AttemptSnapshot,

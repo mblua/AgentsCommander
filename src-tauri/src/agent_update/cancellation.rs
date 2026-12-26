@@ -1,10 +1,15 @@
+//! Agent update cancellation: `cancel_update` for one target and `cancel_all_updates` for
+//! every active target, plus `cancellation_snapshot` built from the gate's `GateState`.
+//! Reserves targets and waits on their `AsyncFence`s; it does not run updates itself.
+
 use super::gate::{AgentUpdateGate, GateState};
-use super::target::{AsyncFence, ResponseReleaseGuard, TargetClaim, TargetPhase};
-use super::ManagedBroadcastEvents;
-use super::{
-    emit_all, AgentUpdateCancelAllResponse, AgentUpdateCancelDisposition,
-    AgentUpdateCancelResponse, AgentUpdateCancellationChanged, AgentUpdateCommandRef,
+use super::plan::emit_all;
+use super::target::{
+    AgentUpdateCancelAllResponse, AgentUpdateCancelDisposition, AgentUpdateCancelResponse,
+    AgentUpdateCancellationChanged, AgentUpdateCommandRef,
 };
+use super::target::{AsyncFence, ResponseReleaseGuard, TargetClaim, TargetPhase};
+use crate::web::event_broadcast::ManagedBroadcastEvents;
 use serde_json::json;
 use std::sync::{Arc, PoisonError};
 

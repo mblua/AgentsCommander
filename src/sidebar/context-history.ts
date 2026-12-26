@@ -1,4 +1,4 @@
-// #3532 P10 - the single sidebar owner of context-history means. Rows acquire a
+// The single sidebar owner of context-history means. Rows acquire a
 // {projectPath, runtimeSessionId} scope and read an accessor; this module keeps
 // the in-memory subscribers and results, batches requests per project and
 // never computes a mean itself. Nothing here is written to disk.
@@ -36,7 +36,7 @@ export type SidebarHistoryState =
   | {
       status: "ready";
       scope: SidebarScope;
-      /** #4091 Backend buckets in configured order; never regrouped here. */
+      /** Backend buckets in configured order; never regrouped here. */
       sessionWindows: SessionWindowBucket[];
       generatedAtUtcMs: number;
     };
@@ -49,8 +49,8 @@ export interface ContextHistoryHandle {
 
 const UNAVAILABLE: SidebarHistoryState = { status: "unavailable" };
 const NEUTRAL_TEXT: Record<"ambiguous" | "unknown", string> = {
-  ambiguous: "Sin media: el agente pertenece a más de un team.",
-  unknown: "Sin media: no se pudo identificar el agente o su team.",
+  ambiguous: "No average: the agent belongs to more than one team.",
+  unknown: "No average: the agent or its team could not be identified.",
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -133,7 +133,7 @@ export function refreshContextHistoryOnHover(scope: SidebarHistoryScope): void {
 }
 
 /**
- * #4091 The bucket the saved colour count selects among the returned buckets:
+ * The bucket the saved colour count selects among the returned buckets:
  * the exact member, otherwise the last one; null for an empty list.
  */
 export function bucketForSessions(

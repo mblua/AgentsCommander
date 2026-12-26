@@ -1,3 +1,10 @@
+//! Docker command execution: `DockerProcessState::execute` runs a `DockerCommandSpec`
+//! with a timeout, capped output and secret redaction.
+//! Commands that do not finish in time are retained via `DockerCommandOwnership`.
+//! Ownership and redaction types live in `ownership`; tests can record or script commands.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 #[cfg(test)]
@@ -86,6 +93,20 @@ impl DockerProcessState {
         self.command_ownership.retry_until(deadline);
     }
 
+    #[cfg(test)]
+    pub(crate) fn retry_until_with_clock(
+        &self,
+        deadline: Instant,
+        now: &dyn Fn() -> Instant,
+        wait: &dyn Fn(std::time::Duration),
+    ) {
+        self.command_ownership
+            .retry_until_with_clock(deadline, now, wait);
+    }
+
+    #[cfg(test)]
+    pub(crate) const COMMAND_POLL_FOR_TEST: std::time::Duration = DOCKER_COMMAND_POLL;
+
     pub(crate) fn retained_contexts(&self) -> Vec<RetainedDockerCommandContext> {
         self.command_ownership.retained_contexts()
     }
@@ -146,6 +167,16 @@ impl DockerProcessState {
         self.command_ownership
             .retain(owner, Some(last_error.into()));
         DockerCommandReaderReleaseForTest { gate }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn retained_reader_handles_for_test(&self) -> Vec<(Option<bool>, Option<bool>)> {
+        self.command_ownership.retained_reader_handles_for_test()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn gate_handles_for_test(&self) -> Option<(Option<bool>, Option<bool>)> {
+        self.command_ownership.gate_handles_for_test()
     }
 
     #[cfg(test)]
@@ -230,7 +261,7 @@ impl DockerProcessState {
             });
         }
 
-        // #992 - AC is a GUI-subsystem process and owns no console. A console-
+        // AC is a GUI-subsystem process and owns no console. A console-
         // subsystem child spawned without CREATE_NO_WINDOW makes Windows allocate
         // a NEW console for it, which Win11 delegates to Windows Terminal: a
         // visible tab titled with docker.exe's resolved path, black because both

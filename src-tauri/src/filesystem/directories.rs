@@ -15,6 +15,32 @@ pub(crate) fn agent_program_is_file(path: &Path) -> bool {
     path.is_file()
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn agent_executable(path: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: name stays alive and NUL-terminated during this synchronous access check.
+    unsafe { libc::faccessat(libc::AT_FDCWD, name.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0 }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn matches_dispatcher(path: &Path, expected: &[u8]) -> io::Result<bool> {
+    use std::io::Read;
+    if !path.symlink_metadata()?.is_file() {
+        return Ok(false);
+    }
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(expected.len() as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes == expected)
+}
+
 pub(crate) fn registered_project_is_dir(path: &Path) -> bool {
     path.is_dir()
 }
@@ -344,6 +370,25 @@ pub(crate) fn cleanup_stale_instance_directories(instances_dir: &Path) -> io::Re
 
 pub(crate) fn api_bound_root_exists(path: &Path) -> bool {
     path.exists()
+}
+
+/// Paths of the entries of `dir`; empty on any error. Names only, no metadata.
+pub(crate) fn dir_entry_paths(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries.flatten().map(|e| e.path()).collect()
+}
+
+/// True when `dir` has an entry of ANY type (file, dir, symlink, broken
+/// symlink) whose name has file stem `stem`. Never reads entry metadata.
+pub(crate) fn dir_has_entry_with_stem(dir: &Path, stem: &std::ffi::OsStr) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries
+        .flatten()
+        .any(|e| Path::new(&e.file_name()).file_stem() == Some(stem))
 }
 
 #[cfg(test)]

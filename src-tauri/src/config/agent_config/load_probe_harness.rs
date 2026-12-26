@@ -1,3 +1,11 @@
+//! Test harness that re-runs this test binary for one ignored inner test in a child process.
+//! `run_inner` spawns the child with the load probe armed, supervises it with a timeout,
+//! and returns its log; a guard kills and reaps the child on every exit path.
+//! Also holds injected faults (`Fault`), pid checks (`pid_state`) and snapshot fixtures.
+//! Test support only; the load probe itself lives in the sibling `load_probe` module.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::io::Read;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -549,11 +557,11 @@ pub(crate) fn expect_child_pass(name: &str) -> String {
 /// so it can only resolve through its descriptor.
 pub(crate) const SNAPSHOT_ID: &str = "foreign-claude";
 
-/// #2786 C1 E14/E15: the one fixture both callers' rows build. `config.json`
+/// C1 E14/E15: the one fixture both callers' rows build. `config.json`
 /// holds the id under `id_key` plus a descriptor with `command: "old"`; the
 /// state file holds the descriptor for that id with `state_command` and no
 /// marker. Rewriting it on the same directory changes only the state side.
-/// Written through `write_file_atomic`, the shared writer the #1938 scan
+/// Written through `write_file_atomic`, the shared writer the scan
 /// requires outside a `mod tests` block.
 pub(crate) fn write_snapshot_fixture(dir: &std::path::Path, id_key: &str, state_command: &str) {
     let tracked = serde_json::json!({"tooling": {

@@ -1,19 +1,31 @@
+//! App-wide settings: the `AppSettings` struct and the facade over its submodules.
+//! Declares `AppSettings` (serialized to `settings.json`) and `CodingAgentProfilesConfig`, and
+//! re-exports load, save, agents layer, project paths, owner and source submodules.
+//! Load, validation, migration and atomic save live in those submodules, not here.
+
 mod agent;
+pub(crate) mod agent_file_edit;
 mod app_defaults;
 pub(crate) mod context_history;
+mod debug;
 mod field;
-mod instance;
+pub(crate) mod instance;
 mod load;
 mod naming;
 mod overlay;
 mod owner;
 mod project_path;
+pub(crate) mod project_skill_seeding;
+pub(crate) mod publication;
 mod save;
 mod source;
+mod temp_room_agent;
 
-#[cfg(test)]
-pub(crate) use naming::INSTANCE_FAMILIES_RENAMES;
+#[cfg(not(test))]
+use naming::settings_path;
 pub(crate) use naming::{migrate_instance_settings_families, SettingsNamingError};
+#[cfg(test)]
+pub(crate) use naming::{settings_path, INSTANCE_FAMILIES_RENAMES};
 
 use self::context_history::{
     deserialize_context_history_color_sessions, deserialize_context_history_enabled,
@@ -21,8 +33,41 @@ use self::context_history::{
     effective_color_sessions,
 };
 pub use self::context_history::{ContextHistoryRetentionDays, ContextHistorySessionWindows};
+use self::field::{
+    default_agent_group_kill_private_bytes, default_agent_group_warn_private_bytes,
+    default_agent_process_kill_private_bytes, default_api_bind, default_api_port,
+    default_branch_staleness_enabled, default_branch_staleness_interval_secs,
+    default_branch_staleness_notify_orchestrator, default_ci_activity_enabled,
+    default_ci_activity_notify_orchestrator, default_ci_sweep_min_interval_secs,
+    default_coord_auto_close_minutes, default_coord_badge_red_minutes,
+    default_coord_badge_yellow_minutes, default_gemini_model, default_git_sweep_concurrency,
+    default_git_sweep_min_interval_secs, default_jev_endpoint, default_jev_margin,
+    default_jev_model, default_jev_threshold, default_jev_timeout_secs, default_main_sidebar_width,
+    default_max_concurrent_agent_processes, default_profiles_schema_version,
+    default_resource_backoff_polling, default_resource_keep_last_snapshot,
+    default_resource_monitor_enabled, default_resource_watchdog_action,
+    default_response_close_idle_seconds, default_restart_resume_agent_prompt,
+    default_restart_resume_orchestrator_prompt, default_room_idle_confirmation_seconds,
+    default_screenshot_capture_hotkey, default_selected_row_rail_color,
+    default_selected_row_rail_width, default_sidebar_compact_hotkey, default_sidebar_style,
+    default_terminal_snapshots_enabled, default_true, default_typing_hold_seconds,
+    default_voice_delay, default_web_bind, default_web_port, default_zoom,
+    RESPONSE_CLOSE_IDLE_SECONDS_MAX, RESPONSE_CLOSE_IDLE_SECONDS_MIN,
+    ROOM_IDLE_CONFIRMATION_SECONDS_MAX, ROOM_IDLE_CONFIRMATION_SECONDS_MIN,
+};
+pub(crate) use self::field::{
+    default_room_number_mask, REMOTE_AGENT_HELP_URL, REMOTE_BLOCKING_MENUS_URL,
+};
+pub use self::field::{
+    ConfigSeedConfig, MainSidebarSide, MainWindowDisplayState, QuotaSourceConfig, QuotaSourceEntry,
+    ResourceWatchdogAction, TelegramNetworkPollErrorLogging, TelegramPollFailureLogLevel,
+    TelegramPollRecoveryLogLevel, WatcherConfig, WatcherDedupe, WatcherEntry, WatcherMode,
+    WindowGeometry, DEFAULT_TYPING_HOLD_SECONDS, TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
+};
+#[cfg(all(test, windows))]
+use self::owner::SettingsOwnerLeaseVerifyFaultGuard;
 #[cfg(test)]
-use super::projects;
+use super::{command_text::command_token_basename, projects};
 #[cfg(test)]
 use crate::config::instance_artifacts::{
     AGENTS_INSTANCE_FILE_NAME, BLOCKING_MENUS_REMOTE_FILE_NAME, SETTINGS_FILE_NAME,
@@ -45,12 +90,13 @@ pub(crate) use agent::{
     accept_remote_agent_help_response, accept_remote_blocking_menus_response,
     adopt_orphaned_profiles, agent_file_projection, agents_layer_unreadable_for_dir,
     agents_unreadable_cli_error, agents_unreadable_session_error, bootstrap_binding_revision,
-    canonical_profile_source, command_token_basename, deserialize_present_command,
-    export_agents_to_instance_file, persist_agent_file_edits, physical_profile_sets,
-    project_physical_profiles, remember_agent_file_locked, retain_configuration_commands,
-    select_configuration_command, try_with_agents_layer_publication_state,
-    validate_agent_command_text, validate_env_rows, AgentFileReadReply, AgentFileReadRequest,
-    AgentsLayerState, CatalogSourceOperationGuard, REMOTE_AGENT_HELP_MAX_BYTES,
+    canonical_profile_source, command_executable_basename, deserialize_present_command,
+    export_agents_to_instance_file, parse_catalog_schema2, physical_profile_sets,
+    project_physical_profiles, retain_configuration_commands, select_configuration_command,
+    try_with_agents_layer_publication_state, validate_agent_command_text, validate_definition,
+    validate_env_rows, validate_idle_burst_config, validate_install_commands, AgentFileReadReply,
+    AgentFileReadRequest, AgentsLayerState, CodingAgentCatalogSchema2, CodingAgentDefinition,
+    IdentityCatalogError, IdleBurstConfig, InstallCommands, REMOTE_AGENT_HELP_MAX_BYTES,
     REMOTE_BLOCKING_MENUS_MAX_BYTES,
 };
 #[cfg(test)]
@@ -63,12 +109,12 @@ pub(crate) use agent::{
     load_remote_blocking_menus_file, parse_agent_help_file, parse_blocking_menus_file,
     prepare_agent_file_edits, pretty_json_bytes, read_agent_file_snapshot,
     read_remote_agent_help_check_stamp, read_remote_blocking_menus_check_stamp,
-    refresh_shipped_agent_help_file, refresh_shipped_blocking_menus_file, save_agent_file_locked,
-    validate_remote_agent_help_file, validate_remote_blocking_menus_file,
-    write_remote_agent_help_cache, write_remote_agent_help_check_stamp,
-    write_remote_blocking_menus_cache, write_remote_blocking_menus_check_stamp,
-    AgentsPublicationLockError, CODEX_HOOKS_REVIEW_PATTERN, REMOTE_AGENT_HELP_SOURCE_REF,
-    REMOTE_BLOCKING_MENUS_SOURCE_REF,
+    refresh_shipped_agent_help_file, refresh_shipped_blocking_menus_file,
+    remember_agent_file_locked, save_agent_file_locked, validate_remote_agent_help_file,
+    validate_remote_blocking_menus_file, write_remote_agent_help_cache,
+    write_remote_agent_help_check_stamp, write_remote_blocking_menus_cache,
+    write_remote_blocking_menus_check_stamp, AgentsPublicationLockError,
+    CODEX_HOOKS_REVIEW_PATTERN, REMOTE_AGENT_HELP_SOURCE_REF, REMOTE_BLOCKING_MENUS_SOURCE_REF,
 };
 pub use agent::{
     agent_profile_identity, apply_issue_1757_migration, default_blocking_menus_for_command,
@@ -107,57 +153,21 @@ use agent::{
     write_identity_rows, RegisteredProfileDocument, RegisteredProfileProblemKind, StartupAgentRows,
     AGENTS_INSTANCE_KEYS, CONFIGURATION_COMMAND_PAIRS,
 };
-pub(crate) use field::default_room_number_mask;
-use field::{
-    default_agent_group_kill_private_bytes, default_agent_group_warn_private_bytes,
-    default_agent_process_kill_private_bytes, default_api_bind, default_api_port,
-    default_branch_staleness_enabled, default_branch_staleness_interval_secs,
-    default_branch_staleness_notify_orchestrator, default_ci_activity_enabled,
-    default_ci_activity_notify_orchestrator, default_ci_sweep_min_interval_secs,
-    default_coord_auto_close_minutes, default_coord_badge_red_minutes,
-    default_coord_badge_yellow_minutes, default_gemini_model, default_git_sweep_concurrency,
-    default_git_sweep_min_interval_secs, default_main_sidebar_width,
-    default_max_concurrent_agent_processes, default_profile_slots, default_profiles_schema_version,
-    default_resource_backoff_polling, default_resource_keep_last_snapshot,
-    default_resource_monitor_enabled, default_resource_watchdog_action,
-    default_response_close_idle_seconds, default_restart_resume_agent_prompt,
-    default_restart_resume_orchestrator_prompt, default_room_idle_confirmation_seconds,
-    default_screenshot_capture_hotkey, default_selected_row_rail_width,
-    default_sidebar_compact_hotkey, default_sidebar_style, default_terminal_snapshots_enabled,
-    default_true, default_typing_hold_seconds, default_voice_delay, default_web_bind,
-    default_web_port, default_zoom, repair_loaded_response_close_settings,
-    repair_loaded_room_idle_confirmation_settings, RESPONSE_CLOSE_IDLE_SECONDS_MAX,
-    RESPONSE_CLOSE_IDLE_SECONDS_MIN, ROOM_IDLE_CONFIRMATION_SECONDS_MAX,
-    ROOM_IDLE_CONFIRMATION_SECONDS_MIN,
-};
-pub use field::{
-    resolve_auto_self_clear, ConfigSeedConfig, MainSidebarSide, MainWindowDisplayState,
-    QuotaSourceConfig, QuotaSourceEntry, ResourceWatchdogAction, TelegramNetworkPollErrorLogging,
-    TelegramPollFailureLogLevel, TelegramPollRecoveryLogLevel, WatcherConfig, WatcherDedupe,
-    WatcherEntry, WatcherMode, WindowGeometry, DEFAULT_TYPING_HOLD_SECONDS,
-    TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
-};
 #[cfg(test)]
-pub(crate) use instance::settings_fixture_path;
-#[cfg(not(test))]
-use instance::settings_path;
-#[cfg(test)]
-pub(crate) use instance::settings_path;
 pub(crate) use instance::{
     instance_settings_display_path, instance_settings_target, persisted_instance_token_matches,
-    SettingsFileTarget, SettingsProjectCheckpoint, SettingsProjectTransaction,
+    settings_fixture_path, SettingsFileTarget, SettingsProjectCheckpoint,
+    SettingsProjectTransaction,
 };
-#[cfg(test)]
-pub(crate) use load::load_settings_from_path;
 pub(crate) use load::parse_api_server_socket_addr;
 #[cfg(test)]
 use load::{
     actionable_profile_legacy_work, apply_issue_248_migration, capture_project_settings,
     capture_project_settings_with_startup, default_settings_with_overlay,
-    default_settings_with_overlay_captured, load_settings_for_cli_from_path,
-    load_settings_for_cli_strict_from_path, load_settings_from_path_with_blocking_menus_publish,
-    parse_settings_json, parse_settings_json_with_projection_labeled,
-    read_activity_log_enabled_from_path, read_log_level_from_path, read_settings_for_startup,
+    default_settings_with_overlay_captured, load_settings_for_cli_strict_from_path,
+    load_settings_from_path_with_blocking_menus_publish, parse_settings_json,
+    parse_settings_json_with_projection_labeled, read_activity_log_enabled_from_path,
+    read_ipc_blackbox_enabled_from_path, read_log_level_from_path, read_settings_for_startup,
     settings_backup_path, startup_profile_legacy_work, PROJECT_SOURCE_CAPTURE_HOOK,
     SETTINGS_BACKUP_KEEP, SETTINGS_PRESERVE_LOCK_HOOK,
 };
@@ -169,11 +179,14 @@ use load::{
 pub use load::{
     config_seed_dest_os_token_stem, load_settings, load_settings_for_cli,
     load_settings_for_cli_strict, merge_protected_coding_agent_settings,
-    read_activity_log_enabled_only, read_log_level_only, validate_and_repair_settings,
-    validate_api_server_settings, validate_config_seed_dest, validate_resource_settings,
-    validate_room_number_mask, validate_screenshot_hotkey, validate_sidebar_compact_hotkey,
-    validate_typing_hold_settings, CONFIG_SEED_OS_TOKENS, ROOM_NUMBER_MASK_MAX_WIDTH,
+    read_activity_log_enabled_only, read_ipc_blackbox_enabled_only, read_log_level_only,
+    validate_and_repair_settings, validate_api_server_settings, validate_config_seed_dest,
+    validate_resource_settings, validate_room_number_mask, validate_screenshot_hotkey,
+    validate_sidebar_compact_hotkey, validate_typing_hold_settings, CONFIG_SEED_OS_TOKENS,
+    ROOM_NUMBER_MASK_MAX_WIDTH,
 };
+#[cfg(test)]
+pub(crate) use load::{load_settings_for_cli_from_path, load_settings_from_path};
 pub(crate) use owner::CapturedSource;
 #[cfg(test)]
 use owner::OWNER_CAPTURE_PANIC;
@@ -184,13 +197,12 @@ pub use owner::{
     SettingsOwnerIdentity, SettingsPublisher, SettingsReadGuard, SettingsReadPermit,
     SettingsRetention, SettingsState,
 };
-#[cfg(all(test, windows))]
-use owner::{SettingsOwnerLeaseVerifyFaultGuard, SETTINGS_OWNER_LEASE_VERIFY_FAULT};
 #[cfg(test)]
 use project_path::{
-    absent_side, ensure_project_paths_migrated_locked, ensure_project_paths_migrated_with,
-    project_migration_error, raw_project_projection, read_raw_project_source,
-    select_project_source_at_path, OVERLAY_PREMIGRATION_UNSAFE_KEYS,
+    absent_side, begin_project_paths_transaction_at_path, ensure_project_paths_migrated_locked,
+    ensure_project_paths_migrated_with, project_migration_error, raw_project_projection,
+    read_raw_project_source, repair_fresh_project_paths_at_path, select_project_source_at_path,
+    OVERLAY_PREMIGRATION_UNSAFE_KEYS,
 };
 pub(crate) use project_path::{
     apply_project_decode_to_value, decode_project_state, resync_project_state_from_runtime,
@@ -208,13 +220,10 @@ use project_path::{
     select_project_source_at_labeled_path_with_limit, select_project_source_at_locked_path,
     select_project_source_at_locked_path_with_limit, select_project_source_from_raw,
     select_project_source_locked, validate_non_project_settings, MainWindowPlacementWriteMode,
-    TerminalSnapshotGateWriteMode, FIELD_ARCHIVED, FIELD_ARCHIVED_REL, FIELD_MAIN_DISPLAY_STATE,
-    FIELD_MAIN_GEOMETRY, FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL,
-    FIELD_PROJECT_PATH_REL, FIELD_TERMINAL_SNAPSHOTS_ENABLED,
-};
-use project_path::{
-    begin_project_paths_transaction_at_path, repair_fresh_project_paths_at_path,
-    ProjectPathsWriteTransaction,
+    ProjectPathsWriteTransaction, TerminalSnapshotGateWriteMode, FIELD_ARCHIVED,
+    FIELD_ARCHIVED_REL, FIELD_MAIN_DISPLAY_STATE, FIELD_MAIN_GEOMETRY, FIELD_PROJECT_PATH,
+    FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,
+    FIELD_TERMINAL_SNAPSHOTS_ENABLED,
 };
 #[cfg(test)]
 pub(crate) use project_path::{
@@ -229,21 +238,31 @@ pub(crate) use project_path::{
 pub(crate) use project_path::{
     reconcile_project_state_to_path, OVERLAY_MIGRATION_DESTINATION_KEYS,
 };
+pub use project_skill_seeding::ProjectSkillSeeding;
+pub(crate) use save::project_state_has_structural;
 use save::replace_settings_file_atomic;
 #[cfg(all(test, windows))]
 use save::replace_settings_file_atomic_with_retry;
 #[cfg(test)]
 pub use save::save_settings_with_project_paths;
+#[cfg(test)]
 pub(crate) use save::{
-    compare_and_set_terminal_snapshots_enabled, project_state_has_structural,
-    read_pty_input_project_paths_strict, read_pty_input_project_paths_strict_offloaded,
-    read_terminal_snapshot_project_paths_strict, read_terminal_snapshot_security_settings_strict,
-    read_terminal_snapshot_security_settings_strict_offloaded, set_main_window_placement,
+    compare_and_set_terminal_snapshots_enabled_at_path,
+    read_terminal_snapshot_security_settings_strict_offloaded,
+    refresh_and_decode_project_paths_from_path, refresh_project_paths_from_path,
+    save_settings_to_path_preserving_project_paths, save_settings_with_project_paths_to_path,
+    set_main_window_placement_at_path, TerminalSnapshotSecuritySettings,
+};
+use save::{
+    io_error_kind_as_str, json_error_category_as_str, next_settings_save_op_id,
+    project_lists_from_projection, read_disk_object_for_write_typed, report_settings_save_error,
+    save_settings_value_with_startup, serialize_settings_component, write_value_atomic,
+    write_value_atomic_labeled, SettingsFileLock, SettingsSaveCause, SettingsSaveError,
+    SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveReportSurface, SettingsSaveStage,
 };
 #[cfg(test)]
 use save::{
-    compare_and_set_terminal_snapshots_enabled_at_path, preserve_main_window_placement_keys,
-    project_atomic_checkpoint, read_project_paths_from_disk,
+    preserve_main_window_placement_keys, project_atomic_checkpoint, read_project_paths_from_disk,
     read_pty_input_project_paths_strict_from_path,
     read_terminal_snapshot_security_settings_strict_from_path, render_diagnostic_path,
     render_settings_save_diagnostic, save_settings_to_path,
@@ -256,24 +275,13 @@ use save::{
     SETTINGS_LOCK_DEBUG_TEST_UNLOCK_ERROR, SETTINGS_LOCK_UNAVAILABLE_CODE,
     SETTINGS_SAVE_DIAGNOSTIC_CAPTURE,
 };
-use save::{
-    io_error_kind_as_str, json_error_category_as_str, next_settings_save_op_id,
-    project_lists_from_projection, read_disk_object_for_write_typed, report_settings_save_error,
-    save_settings_value_with_startup, serialize_settings_component, write_value_atomic,
-    write_value_atomic_labeled, SettingsFileLock, SettingsSaveCause, SettingsSaveError,
-    SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveReportSurface, SettingsSaveStage,
-};
-#[cfg(test)]
-pub(crate) use save::{
-    refresh_and_decode_project_paths_from_path, refresh_project_paths_from_path,
-    save_settings_to_path_preserving_project_paths, save_settings_with_project_paths_to_path,
-    set_main_window_placement_at_path, TerminalSnapshotSecuritySettings,
-};
 pub use save::{refresh_project_paths_from_disk, save_settings};
 use serde::{Deserialize, Serialize};
 #[cfg(test)]
 use serde_json::Map;
 use serde_json::Value;
+#[cfg(test)]
+pub(crate) use source::independent_catalog_path;
 pub use source::{
     configuration_identity, identity_persisted_name, profile_identity, refresh_agent_id_hashes,
     validate_identity_snapshot, ConfigurationRef, IdentitySnapshotEntry, IdentityValidationCode,
@@ -290,27 +298,23 @@ use source::{
 #[cfg(test)]
 pub(crate) use source::{
     configure_source_factory_guard_cut, prepare_settings_without_source_write,
-    prepare_source_candidate, read_own_source_intent, source_factory_guard_calls,
-    source_factory_guard_cut_armed, source_transition_effect_counts,
-    source_transition_publication_counts, source_transition_test_locator,
-    source_transition_test_root, LegacyOriginUnit, OriginPhysicalInput, PreparedSourceCandidate,
-    SourceLocalInventory, SourceOriginalProofAggregate,
+    prepare_source_candidate, prepare_source_candidate_with_original_links, read_own_source_intent,
+    read_own_source_journal, source_factory_guard_calls, source_factory_guard_cut_armed,
+    source_transition_effect_counts, source_transition_publication_counts,
+    source_transition_test_locator, source_transition_test_root, IdentityWriteLease,
+    LegacyOriginUnit, OriginPhysicalInput, PreparedSourceCandidate, SourceInventoryCapture,
+    SourceInventoryInputs, SourceInventoryProof, SourceLocalInventory, SourceLocalProgress,
+    SourceOriginalProofAggregate, SourceReceipt, SourceWriteContext,
 };
 pub(crate) use source::{
-    execute_identity_reference_pair_guarded, identity_reference_pair_paths, list_active_sources,
-    pair_identity, pair_identity_debug, prepare_source_candidate_with_original_links,
-    publish_source_intent_with_validation, read_identity_reference_physical,
-    read_own_source_journal, read_source_snapshot, read_source_transition,
-    recover_source_target_packet, release_identity_reference_pair_guarded, source_complete_proof,
-    source_inventory_target, source_original_mappings, source_protocol_active,
-    source_transition_digest, source_transition_digest_bytes,
-    update_own_source_journal_with_validation, verify_completed_source_target,
-    verify_identity_reference_pair_guarded, IdentityWriteLease, LegacyCompatibilityOrigin,
-    OriginInputs, RawSourceSnapshot, SourceCoordinationError, SourceDiscoveredTargetEvidence,
-    SourceDiscoveryWitness, SourceIdentityMapping, SourceInventoryCapture, SourceInventoryInputs,
-    SourceInventoryProof, SourceInventoryTarget, SourceLocalProgress, SourceOriginalSlot,
-    SourcePacketRecord, SourcePreparationError, SourceReadContext, SourceReceipt,
-    SourceTransitionPhase, SourceTransitionStatus, SourceWriteContext,
+    execute_identity_reference_pair_guarded, identity_reference_pair_paths,
+    identity_violation_message, list_active_sources, pair_identity, pair_identity_debug,
+    primary_project_root, read_identity_reference_physical, read_source_snapshot,
+    release_identity_reference_pair_guarded, source_protocol_active, source_transition_digest,
+    source_transition_digest_bytes, verify_identity_reference_pair_guarded,
+    LegacyCompatibilityOrigin, OriginInputs, RawSourceSnapshot, SourceCoordinationError,
+    SourceDiscoveredTargetEvidence, SourceDiscoveryWitness, SourceIdentityMapping,
+    SourceInventoryTarget, SourceOriginalSlot, SourcePreparationError, SourceReadContext,
 };
 #[cfg(test)]
 use source::{
@@ -326,6 +330,7 @@ use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+pub use temp_room_agent::TempRoomAgentChoice;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -377,7 +382,7 @@ pub(crate) use crate::config::local_config_io::{
     ProtectedRevision as IdentityReferenceProtectedRevision,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub default_shell: String,
@@ -452,6 +457,9 @@ pub struct AppSettings {
     /// Raise terminal window when sidebar is clicked
     #[serde(default = "default_true")]
     pub raise_terminal_on_click: bool,
+    /// #5914 Per-skill switch for seeding default project skills; missing means all on.
+    #[serde(default)]
+    pub project_skill_seeding: ProjectSkillSeeding,
     /// #714 Native global hotkey for screenshot capture, e.g. "Ctrl+Q".
     #[serde(default = "default_screenshot_capture_hotkey")]
     pub screenshot_capture_hotkey: String,
@@ -459,12 +467,15 @@ pub struct AppSettings {
     /// `~/.config/hypr/bindings.lua`. Off by default; turning it off removes the block.
     #[serde(default)]
     pub screenshot_hyprland_bind: bool,
+    /// #5178 When true, a confirmed screenshot copies its PNG path as text, not the image.
+    #[serde(default)]
+    pub screenshot_copy_path: bool,
     /// #2281 Sidebar compact toggle hotkey, e.g. "Ctrl+Shift+E". Stored
     /// byte-identical to what the user typed; an invalid value blocks the save.
     #[serde(default = "default_sidebar_compact_hotkey")]
     pub sidebar_compact_hotkey: String,
     /// #2507 One `#` per zero-padded digit of a NEWLY created room's number. Default
-    /// `"#"` reproduces today's names (`room-1-<team>`); `"##"` gives `room-01-<team>`.
+    /// `"##"` (#5338) gives `room-01-<team>`; `"#"` gives the older `room-1-<team>`.
     /// A wider number is never truncated (`"##"` + 100 -> `room-100-<team>`). Existing
     /// rooms are never renamed. An invalid value blocks the save; it is not repaired.
     #[serde(default = "default_room_number_mask")]
@@ -656,6 +667,11 @@ pub struct AppSettings {
     /// Whether the user has dismissed the first-run onboarding wizard
     #[serde(default)]
     pub onboarding_dismissed: bool,
+    /// #5228 - Home tutorials: hint closed with x, and team tutorial completed.
+    #[serde(default)]
+    pub tutorial_hint_dismissed: bool,
+    #[serde(default)]
+    pub team_tutorial_completed: bool,
     /// When true, sort the Coordinator Quick-Access list by most-recent-activity descending.
     /// Activity = busy→idle transition (`IdleDetector` emits `session_idle`).
     /// Per-session timestamps live in the frontend store and are NOT persisted.
@@ -672,6 +688,8 @@ pub struct AppSettings {
     pub log_level: Option<String>,
     #[serde(default)]
     pub activity_log_enabled: bool,
+    #[serde(default, rename = "ipcBlackBoxEnabled")]
+    pub ipc_blackbox_enabled: bool,
     /// When true, on Coordinator session spawn AC injects a prompt asking the
     /// agent to add a YAML frontmatter `title:` line to its workgroup
     /// `TASK.md` (only if the brief is non-empty and has no `title:` yet).
@@ -708,6 +726,11 @@ pub struct AppSettings {
     /// board is an opt-in feature enabled manually from settings.json.
     #[serde(default)]
     pub spec_board_enabled: bool,
+    /// #4751 - when true, show the sidebar WWW (embedded web browser) button.
+    /// Defaults off; manual opt-in from settings.json, same shape as
+    /// `spec_board_enabled`. Gates the button only, not the CLI open path.
+    #[serde(default)]
+    pub web_browser_enabled: bool,
     /// #1298 - how many repositories the global git sweeper detects at once.
     /// Default 1, i.e. strictly sequential, which is the property the sweeper
     /// exists for. Read once per round and clamped to 1..=4 at the read site, which
@@ -832,6 +855,10 @@ pub struct AppSettings {
     /// written by the #1327 startup update flow only.
     #[serde(default)]
     pub agent_auto_update_by_command: std::collections::BTreeMap<String, bool>,
+    #[serde(skip)]
+    pub(crate) pacman_disabled: std::collections::BTreeSet<String>,
+    #[serde(default, skip_serializing)]
+    pub(crate) agent_auto_update_edits: Vec<String>,
     /// #930 - when true (default), container coding-agent sessions copy the host
     /// user's credential file for that agent into the replica config dir at spawn
     /// and delete it on teardown. When false, the user supplies credentials
@@ -903,6 +930,9 @@ pub struct AppSettings {
         deserialize_with = "deserialize_context_history_color_sessions"
     )]
     pub context_history_color_sessions: Option<u32>,
+    /// #4779: agent remembered for temp rooms; `None` writes no key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temp_room_agent: Option<TempRoomAgentChoice>,
 }
 
 impl AppSettings {
@@ -916,45 +946,31 @@ impl AppSettings {
     }
 }
 
-fn default_jev_model() -> String {
-    "jev-1.13.0".to_string()
+/// Apply the master veto, then the explicit per-agent override, then the caller's class default.
+pub fn resolve_auto_self_clear(settings: &AppSettings, agent_name: &str, default_on: bool) -> bool {
+    if !settings.auto_self_clear_enabled {
+        return false; // global master kill switch wins
+    }
+    if let Some(explicit) = settings.auto_self_clear_by_agent.get(agent_name) {
+        return *explicit; // explicit per-agent override wins while enabled
+    }
+    default_on // class-aware default
 }
 
-fn default_jev_endpoint() -> String {
-    "https://api.typesafe.ai/v1/systemone".to_string()
+fn default_profile_slots() -> BTreeMap<String, ProfileSlotConfig> {
+    let slot = ProfileSlotConfig {
+        label: String::new(),
+    };
+    BTreeMap::from([("A".to_string(), slot)])
 }
 
-fn default_jev_timeout_secs() -> u64 {
-    20
+fn repair_loaded_response_close_settings(settings: &mut AppSettings, source: &str) {
+    self::field::repair_response_close(&mut settings.response_close_idle_seconds, source);
 }
 
-fn default_jev_threshold() -> f32 {
-    0.70
+fn repair_loaded_room_idle_confirmation_settings(settings: &mut AppSettings, source: &str) {
+    self::field::repair_room_idle(&mut settings.room_idle_confirmation_seconds, source);
 }
-
-fn default_jev_margin() -> f32 {
-    0.15
-}
-
-fn default_selected_row_rail_color() -> String {
-    "#FFFFFF".to_string()
-}
-
-/// #1925 (D2) - the published file: one pinned value built with concat! of literals,
-/// source ref `main` and a
-/// `v1` segment that must equal `BLOCKING_MENUS_SCHEMA_VERSION`; a test pins both.
-pub(crate) const REMOTE_BLOCKING_MENUS_URL: &str = concat!(
-    "https://raw.githubusercontent.com/mblua/AgentsCommander/main/",
-    "remote-resources/blocking-menus/v1/settings-blocking-menus.json",
-);
-
-/// #2133 - the published file: one pinned value built with concat! of literals whose ref must equal
-/// `REMOTE_AGENT_HELP_SOURCE_REF` (P6's) and whose `v1` segment must equal
-/// `AGENT_HELP_SCHEMA_VERSION`; T1 pins both.
-pub(crate) const REMOTE_AGENT_HELP_URL: &str = concat!(
-    "https://raw.githubusercontent.com/mblua/AgentsCommander/main/",
-    "remote-resources/agent-help/v1/agent-help.json",
-);
 
 impl From<&AppSettings> for ResourceLimits {
     fn from(value: &AppSettings) -> Self {

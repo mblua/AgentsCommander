@@ -39,6 +39,32 @@ import {
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const NPM_DIR = path.join(REPO_ROOT, 'npm');
 
+function isLineTerminator(char) {
+  return char === '\n' || char === '\r' || char === '\u2028' || char === '\u2029';
+}
+
+function stripLineComments(source) {
+  const kept = [];
+  let retainedFrom = 0;
+  let index = 0;
+  while (index < source.length) {
+    const anchor = index;
+    // A multiline anchor can consume CR, LS and PS in its leading whitespace.
+    while (index < source.length && source[index] !== '\n' && /\s/.test(source[index])) {
+      index += 1;
+    }
+    const hasComment = source.startsWith('//', index);
+    while (index < source.length && !isLineTerminator(source[index])) index += 1;
+    if (hasComment) {
+      kept.push(source.slice(retainedFrom, anchor));
+      retainedFrom = index;
+    }
+    index += 1;
+  }
+  kept.push(source.slice(retainedFrom));
+  return kept.join('');
+}
+
 // ---------- arguments ----------
 
 const argv = process.argv.slice(2);
@@ -185,8 +211,16 @@ function expectExit(r, code, label) {
   );
 }
 function assertHint(stderr, label) {
-  assertIncludes(stderr, '--ignore-scripts', label);
-  assertIncludes(stderr, 'npm rebuild -g @mblua/agentscommander', label);
+  const needles = [
+    '  npm rebuild -g --allow-scripts=@mblua/agentscommander @mblua/agentscommander\n',
+    '  npm install-scripts approve @mblua/agentscommander\n',
+    '  npm rebuild @mblua/agentscommander\n',
+    '  npm cache npx rm --force\n',
+    '  npx --allow-scripts=@mblua/agentscommander @mblua/agentscommander\n',
+    'it overrides allow-scripts',
+    'On older npm, run: npm rebuild @mblua/agentscommander (add -g',
+  ];
+  for (const needle of needles) assertIncludes(stderr, needle, label);
 }
 
 // ---------- work dir ----------
@@ -465,9 +499,14 @@ function runPackageChecks() {
       encoding: 'utf8',
     });
     expectExit(r, 0, 'P1 npm pack');
-    const start = r.stdout.indexOf('[');
-    assert(start !== -1, `P1: no JSON in npm pack output: ${JSON.stringify(r.stdout)}`);
-    const packed = JSON.parse(r.stdout.slice(start))[0];
+    const starts = ['[', '{'].map((c) => r.stdout.indexOf(c)).filter((i) => i !== -1);
+    assert(starts.length > 0, `P1: no JSON in npm pack output: ${JSON.stringify(r.stdout)}`);
+    const j = JSON.parse(r.stdout.slice(Math.min(...starts)));
+    const packed = Array.isArray(j) ? j[0] : Object.values(j)[0];
+    assert(
+      packed && typeof packed === 'object' && Array.isArray(packed.files),
+      `P1: npm pack JSON has no files list: ${JSON.stringify(j)}`,
+    );
     const files = packed.files.map((f) => f.path).sort();
     const expected = ['README.md', 'icon.png', 'install.js', 'linux-desktop-entry.js',
       'macos-alias.js', 'package.json', 'resolve-bin.js', 'run.js', 'windows-shortcut.js'];
@@ -491,10 +530,31 @@ function runPackageChecks() {
   });
 
   test('P5', () => {
+    const cases = [
+      ['  // ordinary\nconst x = 1;\n', '\nconst x = 1;\n'],
+      ['//\n//\n', '\n\n'],
+      ['const x = 1; // inline\n', 'const x = 1; // inline\n'],
+      [' \t\r\u2028\u2029value\n \t', ' \t\r\u2028\u2029value\n \t'],
+      ['a\r\n \t// crlf\r\n// lf\nb', 'a\r\n\r\n\nb'],
+      ['a\r // bare cr\rb', 'a\r\rb'],
+      ['a\u2028 // ls\u2028b\u2029 // ps\u2029c', 'a\u2028\u2028b\u2029\u2029c'],
+      ['a\n \t\r\u2028\u2029 // spanning\nb', 'a\n\nb'],
+      ['a\n // final\n', 'a\n\n'],
+      ['a\n // final', 'a\n'],
+    ];
+    for (const [input, expected] of cases) {
+      const actual = stripLineComments(input);
+      assert(
+        actual === expected,
+        'P5: stripping ' + JSON.stringify(input) + ' expected ' +
+          JSON.stringify(expected) + ', got ' + JSON.stringify(actual),
+      );
+    }
+
     // Issue #2065: nothing in the published package may touch Gatekeeper.
     for (const name of ['install.js', 'macos-alias.js', 'run.js']) {
       const source = fs.readFileSync(path.join(NPM_DIR, name), 'utf8');
-      const code = source.replace(/^[^\S\n]*\/\/.*$/gm, '');
+      const code = stripLineComments(source);
       assert(!/\bxattr\b/.test(code), `P5: ${name} must not call xattr`);
       assert(!/\bspctl\b/.test(code), `P5: ${name} must not call spctl`);
       assert(!/com\.apple\.quarantine/.test(code),
@@ -625,7 +685,8 @@ function runLauncherScenarios() {
 
   test('H3', () => {
     freshBin();
-    makeBundle(binDir, { exeBytes: NODE_BYTES });
+    const { exePath } = makeBundle(binDir, { exeBytes: NODE_BYTES });
+    if (process.platform !== 'win32') fs.chmodSync(exePath, 0o700);
     const r = runLauncher(['-e', CHILD_SCRIPT, 'hello-arg'], { forceDarwin: true });
     expectExit(r, 0, 'H3');
     assertIncludes(r.stdout, 'AC_MARKER:hello-arg', 'H3 stdout');
@@ -633,7 +694,8 @@ function runLauncherScenarios() {
 
   test('H4', () => {
     freshBin();
-    makeBundle(binDir, { exeBytes: NODE_BYTES });
+    const { exePath } = makeBundle(binDir, { exeBytes: NODE_BYTES });
+    if (process.platform !== 'win32') fs.chmodSync(exePath, 0o700);
     const r = runLauncher(['-e', 'process.exit(7)'], { forceDarwin: true });
     expectExit(r, 7, 'H4');
   });

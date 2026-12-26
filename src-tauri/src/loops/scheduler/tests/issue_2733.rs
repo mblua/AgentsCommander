@@ -297,3 +297,62 @@ async fn issue_2733_recovers_when_room_appears() {
     assert_eq!(rows[2].kind, LoopAuditKind::TargetUnresolved);
     assert_eq!(issue_2733_count(&kinds, "unresolved"), 2);
 }
+
+#[test]
+fn unresolved_targets_in_project_reports_an_invalid_cron_expression() {
+    let mut config = sample_config();
+    let tmp = project_with_loop(&config);
+    let ac_root = tmp.path().join(".ac");
+    issue_2733_create_room(tmp.path());
+    assert!(unresolved_targets_in_project(tmp.path()).is_empty());
+
+    config.trigger.expr = "0, 9 * * *".to_string();
+    write_loop_config(&ac_root, &config).expect("write invalid config");
+    let alerts = unresolved_targets_in_project(tmp.path());
+    assert_eq!(alerts.len(), 1);
+    assert!(alerts[0].error.starts_with("Invalid cron expression: "));
+
+    config.loop_def.enabled = false;
+    write_loop_config(&ac_root, &config).expect("write disabled config");
+    assert!(unresolved_targets_in_project(tmp.path()).is_empty());
+}
+
+#[tokio::test]
+async fn invalid_cron_expression_never_delivers() {
+    let app = audit_writer_app();
+    for (expr, delivers) in [("0 9 * * *", true), ("0, 9 * * *", false)] {
+        let (tmp, dir) = pending_loop_fixture();
+        let mut config = read_loop_config(&dir).expect("config");
+        config.trigger.expr = expr.to_string();
+        write_loop_config(&tmp.path().join(".ac"), &config).expect("write config");
+        let before = std::fs::read(dir.join(LOOP_STATE_FILE)).expect("state");
+        let scheduler = LoopScheduler::new();
+
+        install_report_gate(&scheduler, delivered_report());
+        let scan = scheduler
+            .scan_loop(
+                &SchedulerContext::Native(Arc::new(app.handle().clone())),
+                tmp.path(),
+                &dir,
+                false,
+                false,
+            )
+            .await;
+        assert_eq!(scan.is_ok(), delivers, "{expr}: scan");
+        assert_eq!(!gate_is_untaken(&scheduler), delivers, "{expr}: scan gate");
+
+        install_report_gate(&scheduler, delivered_report());
+        let run = scheduler
+            .run_loop_now(
+                app.handle().clone(),
+                tmp.path().to_path_buf(),
+                config.loop_def.id.clone(),
+            )
+            .await;
+        assert_eq!(run.is_ok(), delivers, "{expr}: run now");
+        assert_eq!(!gate_is_untaken(&scheduler), delivers, "{expr}: run gate");
+
+        let after = std::fs::read(dir.join(LOOP_STATE_FILE)).expect("state");
+        assert_eq!(after != before, delivers, "{expr}: state bytes");
+    }
+}

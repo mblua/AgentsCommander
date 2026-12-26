@@ -1,4 +1,4 @@
-//! #1737 - the `.local` alter-ego override layer.
+//! The `.local` alter-ego override layer.
 //!
 //! Two read-time overrides, one policy module:
 //!
@@ -16,6 +16,8 @@
 //! is a two-module cycle. Diagnostics are returned as typed values and rendered
 //! by the caller (plan D22), which is also what makes them assertable without a
 //! global logger.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use std::path::{Path, PathBuf};
 
@@ -73,7 +75,7 @@ pub(crate) enum OverlayDiagnostic {
         source: String,
         owned: Vec<String>,
     },
-    /// #1737 (D9) - a present `*.local.md` that could not be used. Lives on the
+    /// A present `*.local.md` that could not be used. Lives on the
     /// same enum as the JSON records so both sides have one `level()`, one
     /// `render()`, and one three-line rendering match per source file.
     MarkdownRejected {
@@ -118,7 +120,7 @@ pub(crate) enum MarkdownOverride {
 }
 
 impl MarkdownOverride {
-    /// #1737 (D9) - the typed diagnostic for a rejected override, `None` for
+    /// The typed diagnostic for a rejected override, `None` for
     /// `Absent` and `Present`. The caller renders it through the same
     /// `level()` / `render()` pair the JSON records use.
     pub(crate) fn diagnostic(&self) -> Option<OverlayDiagnostic> {
@@ -188,7 +190,7 @@ pub(crate) fn read_markdown_override(base: &Path) -> MarkdownOverride {
     }
 }
 
-/// #1737 (D13) - a repair that creates one object per element id of a source
+/// D13: a repair that creates one object per element id of a source
 /// array. Structural, so `local_overlay` needs no crate knowledge: the caller
 /// names the array key, the element field that identifies an element, and the
 /// path prefix under which the repair creates one object per id.
@@ -272,13 +274,34 @@ pub(crate) const RULE_LEGACY_MIGRATION_SOURCE: &str = "legacy migration source (
 /// `paths` and `base_values` are parallel and always the same length: entry `i`
 /// says "the overlay owns `paths[i]`, and the base file held `base_values[i]`
 /// there". `dropped` and `dropped_rules` are parallel in the same way.
-#[derive(Debug, Default, Clone)]
+#[derive(Default, Clone)]
 pub(crate) struct LocalSettingsOverlay {
     paths: Vec<Vec<String>>,
     base_values: Vec<Option<Value>>,
     dropped: Vec<String>,
     dropped_rules: Vec<&'static str>,
     rejection: Option<OverlayRejection>,
+}
+
+/// `base_values` holds raw `settings.json` values, which can be API keys,
+/// so Debug never prints them.
+impl std::fmt::Debug for LocalSettingsOverlay {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self {
+            paths,
+            base_values: _,
+            dropped,
+            dropped_rules,
+            rejection,
+        } = self;
+        f.debug_struct("LocalSettingsOverlay")
+            .field("paths", paths)
+            .field("base_values", &"[REDACTED]")
+            .field("dropped", dropped)
+            .field("dropped_rules", dropped_rules)
+            .field("rejection", rejection)
+            .finish()
+    }
 }
 
 impl LocalSettingsOverlay {
@@ -293,7 +316,7 @@ impl LocalSettingsOverlay {
         &self.paths
     }
 
-    /// #1737 (D7c) - true when the restore plan contains any path whose first
+    /// D7c: true when the restore plan contains any path whose first
     /// segment is `key`, i.e. THE RESTORE PLAN OWNS that top-level key. That is
     /// wider than "the overlay literally supplied a value at or below `key`",
     /// because the D13 derived-id closure also appends paths the overlay did not
@@ -457,6 +480,11 @@ impl LocalSettingsOverlay {
         )
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        reason = "the overlay value and the pushed path segment are set just above their use"
+    )]
     pub(crate) fn from_overlay_object_paired(
         base: &mut Value,
         mut overlay: Map<String, Value>,
@@ -742,6 +770,11 @@ fn walk_existing_object_mut<'a>(
 /// replacing a non-object one, so a present effective value can always be
 /// written (D19). Only `reapply_from`'s present-value arm uses this;
 /// `restore_base` and the removal arm create nothing.
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the slot was just replaced with a JSON object"
+)]
 fn walk_creating_object_mut<'a>(
     root: &'a mut Map<String, Value>,
     path: &[String],

@@ -300,6 +300,20 @@ test('3330 external Rust declarators retain production throughout the snapshot',
   externalProof({'src-tauri/build.rs': 'mod src;', [prefix + 'mod.rs']: 'mod h;'});
   externalProof({'elsewhere/macros.rs': 'macro_rules! m { () => { mod src { mod h; } } }'});
 });
+test('5164 test-local #[path] between integration-test crates keeps the test-only set', () => {
+  const shared = {'src-tauri/tests/support/shared.rs': 'fn helper() {}'};
+  const nested = '#[path = "../support/shared.rs"] mod shared;';
+  const flat = '#[path = "support/shared.rs"] mod shared;';
+  for (const path of ['src-tauri/tests/a/main.rs', 'src-tauri/tests/b.rs'])
+    externalProof({...shared, [path]: path.endsWith('main.rs') ? nested : flat}, false);
+  for (const text of ['#[path = "../../src/h.rs"] mod h;',
+    '#[path = "../support/missing.rs"] mod m;',
+    '#[cfg_attr(unix, path = "../support/shared.rs")] mod m;',
+    'include!("../support/shared.rs");'])
+    externalProof({...shared, 'src-tauri/tests/a/main.rs': text});
+  const escape = '#[path = "../tests/support/shared.rs"] mod s;';
+  externalProof({...shared, [prefix + 'other.rs']: escape});
+});
 test('3330 all Cargo manifests receive the complete conservative policy', () => {
   externalProof({'src-tauri/src/Cargo.toml': '[[bin]]\nname="prod"\npath="h.rs"\n'});
   const implicit = {[prefix + 'lib.rs']: '#[cfg(test)] mod src;',
@@ -448,4 +462,33 @@ test('3447 thread local cfg matrix preserves boundaries and conservative cases',
     '#[cfg(test)] static BEFORE: u8 = 0; thread_local! { static INNER: u8 = 0; }',
   ]) assert.equal(rust.scanRust(rustRoot + 'probe.rs', text)
     .isTestOffset(text.indexOf('INNER')), false, text);
+});
+
+test('inline mods outside src-tauri/src keep the scanner supported', () => {
+  const factory = scan({'crates/x/src/lib.rs': 'mod a { }',
+    [prefix + 'lib.rs']: '#[cfg(test)] mod h;', [prefix + 'h.rs']: body});
+  assert.equal(factory(prefix + 'h.rs').productionTokens.length, 0);
+  const inner = scan({[prefix + 'lib.rs']: '#[cfg(test)] mod h; mod a { }',
+    [prefix + 'h.rs']: body});
+  assert.ok(inner(prefix + 'h.rs').productionTokens.length > 0);
+});
+
+test('4639 root release profile keeps inheritance; other profile forms stay conservative', () => {
+  const root = '[workspace]\nmembers=["src-tauri"]\n';
+  const profile = '[profile.release]\n# comment\nlto = false\ncodegen-units = 16\n'
+    + 'strip = "debuginfo"\npanic = "unwind"\n';
+  const files = cargo => ({'Cargo.toml': cargo, 'src-tauri/Cargo.toml': packageHeader});
+  for (const text of [profile, profile.replaceAll('\n', '\r\n'), '[ profile.release ]\n',
+    '[profile.release]\nlto="thin"\ncodegen-units=1\nstrip="symbols"\npanic="abort"\n'])
+    externalProof(files(root + text), false);
+  for (const text of ['[profile.dev]\nlto=false\n', '[profile.bench]\nlto=false\n',
+    '[profile.release.package.x]\nlto=false\n', '[profile.release.build-override]\n',
+    '[profile."release"]\n', '[profile.release]\nopt-level=3\n',
+    '[profile.release]\ndebug=true\n', '[profile.release]\nrustflags=["--cfg","test"]\n',
+    '[profile.release]\nlto="other"\n', "[profile.release]\npanic='unwind'\n",
+    '[profile.release]\ncodegen-units=0\n', '[profile.release]\n"lto"=false\n',
+    '[profile.release]\nlto={a=1}\n', '[profile.release]\nlto=\n'])
+    externalProof(files(root + text));
+  for (const path of ['src-tauri/Cargo.toml', 'crates/x/Cargo.toml', 'other/Cargo.toml'])
+    externalProof({...files(root), [path]: packageHeader + profile});
 });

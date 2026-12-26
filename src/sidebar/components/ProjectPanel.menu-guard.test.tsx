@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import ProjectPanel from "./ProjectPanel";
+import SidebarRegexFilter from "./SidebarRegexFilter";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
   baseSettings,
@@ -17,6 +18,7 @@ import {
 import { projectStore } from "../stores/project";
 import { sessionsStore } from "../stores/sessions";
 import { settingsStore } from "../../shared/stores/settings";
+import { automationIdPart as AP } from "./replica-repo-badges";
 import type { AcAgentReplica, AcWorkgroup, Session } from "../../shared/types";
 
 const projectPath = "C:\\Project";
@@ -36,7 +38,7 @@ function rowSlotTestId(
   replicaName: string,
   rowContext = "quick"
 ): string {
-  return `replica.row.${rowContext}.${wgName}.${replicaName}.communicationSlot`;
+  return `replica.row.${rowContext}.${AP(replicaPath(wgName, replicaName))}.communicationSlot`;
 }
 
 function replica(wgName: string, replicaName: string, isCoordinator: boolean): AcAgentReplica {
@@ -84,7 +86,7 @@ function blockedMenuSession(
   });
 }
 
-// #1858 — one blocked-menu row and one raise-hand row in the same mount. The
+// One blocked-menu row and one raise-hand row in the same mount. The
 // raise-hand slot only renders for a coordinator that has a task title (it
 // lives inside .coord-task-line), so the two rows differ in row context too.
 const blockedWg = "room-blocked";
@@ -92,7 +94,8 @@ const blockedReplica = "dev-rust";
 const handWg = "room-hand";
 const handReplica = "orchestrator";
 const handTaskTitle = "Coordinate";
-const blockedSlotSelector = `[data-ac-testid="${rowSlotTestId(blockedWg, blockedReplica, "workgroups")}"]`;
+const blockedSlotSelector =
+  `[data-ac-testid="${rowSlotTestId(blockedWg, blockedReplica, "workgroups")}"]`;
 const handSlotSelector = `[data-ac-testid="${rowSlotTestId(handWg, handReplica)}"]`;
 
 function raiseHandSession(wgName: string, replicaName: string): Session {
@@ -120,14 +123,20 @@ async function mountProject(workgroups: AcWorkgroup[], sessions: Session[]) {
   fake.resolve("get_settings", baseSettings());
   fake.resolve("discover_project", discovery({ workgroups }));
   sessionsStore.setSessions(sessions);
-  const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
+  const view = () => (
+    <>
+      <SidebarRegexFilter />
+      <ProjectPanel />
+    </>
+  );
+  const rendered = renderWithFakeTransport(view, fake);
   await settingsStore.load();
   await projectStore.createAndLoad(projectPath);
   await waitFor(() => expect(rendered.root.querySelector(".replica-item")).not.toBeNull());
   return rendered;
 }
 
-describe("ProjectPanel blocked-menu communication slot (#1649)", () => {
+describe("ProjectPanel blocked-menu communication slot", () => {
   let cleanupDom: (() => void) | null = null;
   let rendered: Awaited<ReturnType<typeof mountProject>> | null = null;
 
@@ -199,7 +208,7 @@ describe("ProjectPanel blocked-menu communication slot (#1649)", () => {
     expect(slot?.getAttribute("aria-label")).toBe("Interactive menu requires user input");
   });
 
-  // #1858 — a blocked menu and a raised hand are two different states, and until
+  // A blocked menu and a raised hand are two different states, and until
   // this phase both rendered RaiseHandIcon inside the same amber chip. These
   // three assert on what a sighted user actually sees (the rendered `d`, the
   // modifier class) plus the automation contract that must NOT move with it.
@@ -225,7 +234,9 @@ describe("ProjectPanel blocked-menu communication slot (#1649)", () => {
     expect(blockedPath).not.toBe(handPath);
   });
 
-  it("gives the blocked-menu chip its own modifier class and leaves the raise-hand chip alone", async () => {
+  it(
+    "gives the blocked-menu chip its own modifier class and leaves the raise-hand chip alone",
+    async () => {
     rendered = await mountProject(
       [
         workgroup(blockedWg, blockedReplica, null, false),
@@ -267,12 +278,12 @@ describe("ProjectPanel blocked-menu communication slot (#1649)", () => {
 });
 
 
-// #1859 - the collapse-proof rollup. Three collapses and one regex filter can
-// each hide the row that carries the #1858 chip, so every level that can hide a
+// The collapse-proof rollup. Three collapses and one regex filter can
+// each hide the row that carries the chip, so every level that can hide a
 // row now summarises what it hides. These drive the real UI (clicking the real
 // headers, typing in the real filter input) rather than poking the collapse
 // stores, so they fail if a badge is placed under something a collapse removes.
-describe("ProjectPanel blocked-menu rollup badges (#1859)", () => {
+describe("ProjectPanel blocked-menu rollup badges", () => {
   let cleanupDom: (() => void) | null = null;
   let rendered: Awaited<ReturnType<typeof mountProject>> | null = null;
 
@@ -281,9 +292,10 @@ describe("ProjectPanel blocked-menu rollup badges (#1859)", () => {
   const workerName = "dev-rust";
   const coordSessionId = `${rollupWg}-${coordName}`;
 
-  const subgroupBadge = `[data-ac-testid="workgroup.header.blockedMenu.${rollupWg}"]`;
-  const coordinatorsBadge = '[data-ac-testid="coordinators.header.blockedMenu"]';
-  const projectBadge = '[data-ac-testid="project.header.blockedMenu"]';
+  const subgroupBadge =
+    `[data-ac-testid="workgroup.header.blockedMenu.workgroups.${AP(wgPath(rollupWg))}"]`;
+  const coordinatorsBadge = `[data-ac-testid="coordinators.header.${AP(projectPath)}.blockedMenu"]`;
+  const projectBadge = `[data-ac-testid="project.header.${AP(projectPath)}.blockedMenu"]`;
   const allBadges = [subgroupBadge, coordinatorsBadge, projectBadge];
 
   // A blocked coordinator draws a row in BOTH sections: the orchestrators quick
@@ -389,7 +401,7 @@ describe("ProjectPanel blocked-menu rollup badges (#1859)", () => {
 
     input(
       rendered.root.querySelector<HTMLInputElement>(
-        '[data-ac-testid="project.regexFilter.input"]'
+        '[data-ac-testid="sidebar.regexFilter.input"]'
       )!,
       workerName
     );
@@ -398,7 +410,9 @@ describe("ProjectPanel blocked-menu rollup badges (#1859)", () => {
     expect(badgePresence()).toEqual([true, true, true]);
   });
 
-  it("shows no badge anywhere with nothing blocked, then lights all three when one blocks", async () => {
+  it(
+    "shows no badge anywhere with nothing blocked, then lights all three when one blocks",
+    async () => {
     rendered = await mountProject(
       [rollupWorkgroup()],
       [
@@ -452,11 +466,11 @@ describe("ProjectPanel blocked-menu rollup badges (#1859)", () => {
   });
 });
 
-// #1858 — these two assert on the stylesheet source, not on the DOM, and they
+// These two assert on the stylesheet source, not on the DOM, and they
 // have to: the test renderer never attaches sidebar.css, variables.css or
 // toast.css, so getComputedStyle in jsdom cannot see any of these rules and a
 // DOM test would pass against a stylesheet that does not define them at all.
-describe("ProjectPanel blocked-menu chip and toast action stylesheets (#1858)", () => {
+describe("ProjectPanel blocked-menu chip and toast action stylesheets", () => {
   // The sibling stylesheet guards in src/sidebar/styles read their file with
   // `new URL(relative, import.meta.url)`, which does NOT work here: this file
   // runs under `@vitest-environment jsdom`, and jsdom's URL resolves the
@@ -478,7 +492,9 @@ describe("ProjectPanel blocked-menu chip and toast action stylesheets (#1858)", 
   const variablesCss = readSource("src/sidebar/styles/variables.css");
   const toastCss = readSource("src/shared/styles/toast.css");
 
-  it("defines the blocked-menu chip rule and a --status-blocked that is not the raise-hand amber", () => {
+  it(
+    "defines the blocked-menu chip rule and a --status-blocked that is not the raise-hand amber",
+    () => {
     expect(sidebarCss).toContain(".coord-communication-slot--blocked-menu {");
 
     const lightIndex = variablesCss.indexOf("html.light-theme {");

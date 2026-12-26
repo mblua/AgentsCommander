@@ -17,17 +17,7 @@ mod ci_jobs_2768_rounds;
 mod positive_control;
 mod run_ids_2473;
 mod snapshot_producer_2374;
-
-/// Round-driving tests share the process-global snapshot and the discovery
-/// maps, so they MUST NOT run concurrently with each other or with the
-/// `ac_discovery` test that pushes the room map: a peer test's GC or discovery
-/// write would clear another test's entries. The lock lives beside the maps.
-///
-/// Async-aware on purpose: a std guard held across the round's awaits is the
-/// exact shape `clippy::await_holding_lock` exists to reject.
-async fn round_test_lock() -> tokio::sync::MutexGuard<'static, ()> {
-    crate::pty::git_watcher::DISCOVERY_TEST_LOCK.lock().await
-}
+mod ts_bindings_4389;
 
 fn sha_of(c: char) -> String {
     std::iter::repeat_n(c, 40).collect()
@@ -42,7 +32,7 @@ fn ok_output(body: &str) -> GhCallOutput {
 }
 
 /// Republishes a repo's branch: `Harness::repo` publishes `main`, and every
-/// #2141 staleness test needs a branch that is NOT the default one.
+/// Staleness test needs a branch that is NOT the default one.
 fn publish_branch(path: &str, branch: &str, git_state: &crate::pty::git_watcher::GitState) {
     crate::pty::git_watcher::publish_git_status(
         path,
@@ -457,7 +447,7 @@ fn tick(now: &mut Instant, wall: &mut DateTime<Local>, secs: u64) {
 
 // --- 1: the positive control the verification-difficulty veto rests on ---
 
-// --- the #2126 incident: runs on a different branch must not count ---
+// --- the incident: runs on a different branch must not count ---
 
 fn drain(harness: &Harness) {
     let _ = harness.drain_transitions();
@@ -485,7 +475,7 @@ fn compare_count(harness: &Harness, nwo: &str) -> usize {
         .count()
 }
 
-// --- #2152: the global call budget, the priority order and the gate ---
+// --- The global call budget, the priority order and the gate ---
 
 fn secondary_limit_output() -> GhCallOutput {
     GhCallOutput {
@@ -595,12 +585,12 @@ fn fixture_nwo(index: usize) -> String {
     format!("repo-{index:02}")
 }
 
-// --- #2374: the neutral snapshot producer. Tests are prefixed
+// --- The neutral snapshot producer. Tests are prefixed
 // `remote_activity_cache_producer_` on purpose: the cache-unit guard runs
 // `cargo test --lib config::remote_activity_cache::` and must be satisfied
 // only by `config/remote_activity_cache.rs`'s own unit tests. ---
 
-// --- #2473: run ids, PR numbers and the failure reason ---
+// --- Run ids, PR numbers and the failure reason ---
 
 fn run_row(id: u64, sha40: &str, branch: &str, status: &str, prs: &[u64]) -> serde_json::Value {
     let prs: Vec<serde_json::Value> = prs
@@ -806,7 +796,6 @@ fn i2768_details(h: &Harness) -> Vec<String> {
 
 #[tokio::test]
 async fn remote_owner_shared_snapshot_and_poison() {
-    let _guard = round_test_lock().await;
     let owner = Arc::new(RemoteActivityState::new());
     let first = Harness::with_remote_owner(
         AppSettings::default(),

@@ -1,3 +1,10 @@
+//! Reserved-capacity tickets for jobs submitted to the selection coordinator.
+//!
+//! Owns `CreateFinalizationTicket` (binds a pending create, then sends `FinalizeCreate`
+//! or, if dropped bound, `RollbackCreate`), `AutoCloseBatchTicket` and the
+//! `WeakContainerLifecycle` route-loss adapter. Tickets only hold queue slots and
+//! permits; the jobs run in `worker` and `execute`.
+
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -14,9 +21,11 @@ use crate::session::warnings::SessionWarning;
 
 use super::admission::CriticalAdmissionOutcome;
 use super::envelope::CoordinatorEnvelope;
+use super::envelope::{
+    CoordinatorInner, CoordinatorJob, DestroyOutcome, DestroyRequest, DestructionSource,
+    FinalizeCreateRequest, OwnedReplacementContinuation, SelectionCoordinator,
+};
 use super::payload::{SelectionCause, SelectionCoordinatorError};
-use super::replacement::OwnedReplacementContinuation;
-use super::{CoordinatorInner, CoordinatorJob, FinalizeCreateRequest, SelectionCoordinator};
 
 #[cfg(test)]
 use super::replacement_fixture::ReplacementFixtureCut;
@@ -27,10 +36,7 @@ pub(crate) struct AutoCloseBatchTicket {
 }
 
 impl AutoCloseBatchTicket {
-    pub async fn finalize(
-        mut self,
-        ids: Vec<Uuid>,
-    ) -> Result<crate::session::selection::DestroyOutcome, String> {
+    pub async fn finalize(mut self, ids: Vec<Uuid>) -> Result<DestroyOutcome, String> {
         let slot = self
             .slot
             .take()
@@ -42,9 +48,9 @@ impl AutoCloseBatchTicket {
         let (response, receiver) = oneshot::channel();
         drop(slot.send(CoordinatorEnvelope {
             job: CoordinatorJob::Destroy {
-                request: crate::session::selection::DestroyRequest {
+                request: DestroyRequest {
                     ids,
-                    source: crate::session::selection::DestructionSource::AutoClose,
+                    source: DestructionSource::AutoClose,
                     force_destroy_root: false,
                 },
                 response,
@@ -169,13 +175,7 @@ impl CreateFinalizationTicket {
         Ok(binding)
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "P05 callers use guarded prepared paths; preserve this compatibility facade"
-        )
-    )]
+    #[cfg(test)]
     pub(crate) fn binding(&self) -> Option<PendingCreateBinding> {
         self.binding
     }

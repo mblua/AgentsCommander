@@ -1,18 +1,25 @@
+//! Read-only catalog report: the persisted catalog definitions plus visible diagnostics.
+//! Owns CatalogReport and CatalogUnavailable and selects the catalog from settings.
+//! It never seeds, refreshes, locks or writes; layer resolution lives in `snapshot`.
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::config::seed_manifest::{has_catalog_publication, SEED_MANIFEST_FILENAME};
-use crate::config::settings::AppSettings;
-use crate::filesystem::config_seed;
 
-use super::{
-    manifest_path, primary_project_root, read_catalog_snapshot, resolve_catalog_snapshot,
-    CatalogReadScope, CodingAgentDefinition, REPORT_CODE_PUBLICATION_UNTRACKED,
+use crate::config::coding_agents_catalog::definition::manifest_path;
+use crate::config::coding_agents_catalog::layer_managed::{
+    catalog_diagnostic, CatalogDiagnostic, CatalogReadScope, CatalogSourceContext,
+    REPORT_CODE_BASE_UNAVAILABLE, REPORT_CODE_PUBLICATION_UNTRACKED,
 };
+use crate::config::coding_agents_catalog::snapshot::{
+    read_catalog_snapshot, resolve_catalog_snapshot,
+};
+use crate::config::settings::{primary_project_root, AppSettings, CodingAgentDefinition};
 
 // ---------------------------------------------------------------------------
-// #1963 P1 - persisted-only catalog report (read-only diagnostic view).
+// Persisted-only catalog report (read-only diagnostic view).
 //
 // `get_coding_agent_catalog_report` serves this report so the frontend can show
 // persisted catalog availability and warnings BEFORE the managed-catalog
@@ -22,69 +29,11 @@ use super::{
 // definitions after the same per-entry validation, duplicate-key and built-in
 // support filters the array endpoint applies, plus visible diagnostics.
 //
-// P5 (#1968) extends this same resolver to compose the local layer; the wire
-// shape below stays fixed. Since P4 (#1967) the array endpoints and the updater
+// P5 extends this same resolver to compose the local layer; the wire
+// shape below stays fixed. Since P4 the array endpoints and the updater
 // resolve through the SAME resolver via `CatalogReport::into_result`, so they
 // can never disagree with the report about availability.
 // ---------------------------------------------------------------------------
-
-/// Diagnostic codes of the persisted-catalog report. The `code` field is a
-/// plain string so P5 can add its own codes without a wire change
-/// (`localInvalid`, `refreshFailed`, `migrationConflict`, `managedBaseEdited`,
-/// `publicationUntracked`).
-pub(crate) const REPORT_CODE_BASE_UNAVAILABLE: &str = "baseUnavailable";
-pub(crate) const REPORT_CODE_BASE_INVALID: &str = "baseInvalid";
-pub(crate) const REPORT_CODE_INVALID_DEFINITION: &str = "invalidDefinition";
-pub(crate) const REPORT_CODE_DUPLICATE_KEY: &str = "duplicateKey";
-pub(crate) const REPORT_CODE_MIGRATION_PENDING: &str = "migrationPending";
-
-/// The authored definition fields the current schema recognizes. A legacy row
-/// carrying anything else stays READABLE (serde ignores unknown fields) but its
-/// unknown data emits migrationPending: P5 must not take ownership over data it
-/// cannot safely migrate.
-pub(crate) const KNOWN_DEFINITION_FIELDS: &[&str] = &[
-    "key",
-    "label",
-    "description",
-    "color",
-    "command",
-    "baseCommand",
-    "instructionsFilename",
-    "envs",
-    "isolatedHome",
-    "configSeed",
-    "removable",
-    "updateCommands",
-    "autoUpdate",
-    "idleBurst",
-    "installCommands",
-];
-pub(crate) const KNOWN_CONFIG_SEED_FIELDS: &[&str] = &["enabled", "dest"];
-pub(crate) const KNOWN_INSTALL_COMMANDS_FIELDS: &[&str] = &["default", "windows", "macos", "linux"];
-pub(crate) const KNOWN_ENV_FIELDS: &[&str] = &["key", "value", "source", "enabled"];
-pub(crate) const KNOWN_ROOT_FIELDS: &[&str] = &[
-    "schemaVersion",
-    "agents",
-    "managed",
-    "profileBindingVersion",
-    "profilesByBaseHash",
-    "profileLabelsByBaseHash",
-    "profileSlots",
-    "legacyProfileOrphans",
-    "codingAgentProfiles",
-    "profileLabels",
-];
-
-/// One visible report warning or unavailability record: a stable code plus the
-/// affected path and an actionable reason. Reasons never echo command text or
-/// environment values.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct CatalogDiagnostic {
-    pub code: String,
-    pub path: String,
-    pub reason: String,
-}
 
 /// The persisted-only catalog report wire shape (additive IPC; P5 extends the
 /// resolver behind it, not the shape). `primaryProjectRoot` is the exact
@@ -103,7 +52,7 @@ pub struct CatalogReport {
 }
 
 impl CatalogReport {
-    /// #1967 P4 - the array-shaped view of this report, shared by every array
+    /// The array-shaped view of this report, shared by every array
     /// consumer (CLI, Tauri command, WebSocket, updater). Every warning is
     /// logged (the report IPC carries the same records structurally), a readable
     /// catalog - including a valid empty one - becomes `Ok`, and `unavailable`
@@ -124,7 +73,7 @@ impl CatalogReport {
     }
 }
 
-/// #1967 P4 - the typed unavailability of an array-shaped catalog read: the
+/// The typed unavailability of an array-shaped catalog read: the
 /// report's diagnostic (stable code, affected path, sanitized reason) as an
 /// error. `Display` renders `catalog unavailable (code) at path: reason`; the
 /// CLI and IPC boundaries stringify it, so code/path/reason survive intact.
@@ -161,18 +110,6 @@ impl From<CatalogDiagnostic> for CatalogUnavailable {
     }
 }
 
-pub(crate) fn catalog_diagnostic(
-    code: &str,
-    path: &Path,
-    reason: impl Into<String>,
-) -> CatalogDiagnostic {
-    CatalogDiagnostic {
-        code: code.to_string(),
-        path: path.display().to_string(),
-        reason: reason.into(),
-    }
-}
-
 /// The report when no catalog location can be resolved at all (the config dir
 /// itself is unavailable): `sourcePath` is null and there is no path to
 /// report, so the diagnostic carries an empty path.
@@ -192,108 +129,47 @@ pub(crate) fn report_without_source() -> CatalogReport {
     }
 }
 
-/// Read one optional catalog artifact. `Ok(None)` means the path does not
-/// exist; a link, a reparse point, a nonregular entry, an unreadable path or an
-/// inspect failure is an error, never a silent absence. Read-only by
-/// construction.
-pub(crate) fn read_optional_regular_file(
-    path: &Path,
-    what: &str,
-) -> Result<Option<Vec<u8>>, String> {
-    match config_seed::inspect_seed_destination(path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink() || is_reparse_point(&meta) {
-                return Err(format!(
-                    "the {what} at {} is a symbolic link or reparse point; a regular file is \
-                        required",
-                    path.display()
-                ));
-            }
-            if !meta.file_type().is_file() {
-                return Err(format!(
-                    "the {what} at {} is not a regular file; a regular file is required",
-                    path.display()
-                ));
-            }
-            config_seed::read_seed_file(path)
-                .map(Some)
-                .map_err(|e| format!("the {what} at {} could not be read ({e})", path.display()))
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!(
-            "the {what} at {} could not be inspected ({e})",
-            path.display()
-        )),
-    }
+/// The array-returning read adapter over the persisted-only report.
+/// `Ok` carries the validated persisted definitions exactly as the report
+/// selected them (a valid empty list is honored verbatim: the user removed all
+/// built-ins); `Err` carries the report's unavailability diagnostic (code +
+/// path + reason). The embedded default is NEVER substituted on this path and
+/// nothing is written, seeded or created. Every report warning is logged so
+/// array consumers get the same diagnostics the report IPC carries
+/// structurally. `ac_dir` is the project's `.ac` directory (or, in
+/// no-project mode, the legacy config dir, which yields
+/// `<config_dir>/coding-agents/agents.json` through the same relative layout).
+#[cfg(test)]
+pub fn load_catalog(ac_dir: &Path) -> Result<Vec<CodingAgentDefinition>, CatalogUnavailable> {
+    load_catalog_report(ac_dir).into_result()
 }
 
-/// The instance legacy source is a REGULAR file or nothing at all: a directory,
-/// a link or a missing path means "no instance catalog" and the fresh managed
-/// default applies, exactly like the pre-#1968 seed rule. A regular file that
-/// cannot be read is an error, never a silent reset.
-pub(crate) fn read_instance_legacy_source(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    match config_seed::inspect_seed_destination(path) {
-        Ok(meta) => {
-            if meta.file_type().is_symlink()
-                || is_reparse_point(&meta)
-                || !meta.file_type().is_file()
-            {
-                return Ok(None);
-            }
-            config_seed::read_seed_file(path).map(Some).map_err(|e| {
-                format!(
-                    "the instance catalog at {} could not be read ({e})",
-                    path.display()
-                )
-            })
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!(
-            "the instance catalog at {} could not be inspected ({error})",
-            path.display()
-        )),
-    }
+/// The catalog read root for the UI/CLI read commands. With a primary project
+/// root the primary project's `.ac/coding-agents` catalog is served and the
+/// legacy location is NEVER consulted (a user who deletes the primary file gets
+/// `baseUnavailable`, never the legacy copy or the embedded default). With NO
+/// registered project the LEGACY `<config_dir>/coding-agents` catalog is served
+/// when one exists (read-only, never written; pre-migration installs with zero
+/// projects keep today's read behavior); an absent instance catalog is
+/// `baseUnavailable`, never the embedded default.
+///
+/// Result adapter over `load_catalog_report_for_settings`: one
+/// settings snapshot selects the root and the untouched report drives both the
+/// selection and the diagnostics. P5 extends the resolver behind this
+/// same adapter.
+pub fn load_catalog_for_settings(
+    settings: &AppSettings,
+) -> Result<Vec<CodingAgentDefinition>, CatalogUnavailable> {
+    load_catalog_for_settings_with_config_dir(settings, crate::config::config_dir())
 }
 
-pub(crate) fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
-    config_seed::seed_metadata_is_reparse(metadata)
-}
-
-/// Which surface asked for a catalog report. The wire shape never changes;
-/// only the restart guidance attached to a stale managed revision differs:
-/// project catalogs refresh during every startup/registration, the instance
-/// catalog is initialized or refreshed at startup only when no project is
-/// registered (every read stays read-only), and direct callers receive the
-/// neutral wording.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum CatalogSourceContext {
-    Project,
-    Instance,
-    #[cfg(test)]
-    Direct,
-}
-
-impl CatalogSourceContext {
-    /// Exact `refreshFailed` reason for this surface (reviewed wording; the
-    /// tests assert all three strings verbatim).
-    pub(crate) fn stale_revision_reason(self) -> &'static str {
-        match self {
-            Self::Project => {
-                "The persisted managed catalog revision differs from this build. Current persisted \
-                    entries remain usable. Restart retries project catalog refresh."
-            }
-            Self::Instance => {
-                "The persisted instance catalog revision differs from this build. Current \
-                    persisted entries remain usable. Restart retries instance catalog refresh when \
-                    no project is registered."
-            }
-            #[cfg(test)]
-            Self::Direct => {
-                "The persisted managed catalog revision differs from this build. Current persisted \
-                    entries remain usable. Catalog refresh runs during initialization."
-            }
-        }
-    }
+/// Testable twin of [`load_catalog_for_settings`] with the resolved config dir
+/// injected, mirroring `load_catalog_report_for_settings_with_config_dir`.
+pub(crate) fn load_catalog_for_settings_with_config_dir(
+    settings: &AppSettings,
+    config_dir: Option<PathBuf>,
+) -> Result<Vec<CodingAgentDefinition>, CatalogUnavailable> {
+    load_catalog_report_for_settings_with_config_dir(settings, config_dir).into_result()
 }
 
 /// Load the persisted-only catalog report for one catalog root directory (a
@@ -358,7 +234,7 @@ pub(crate) fn load_catalog_report_with_context(
 /// `<config_dir>/coding-agents/agents.json` is read (reads never write; the
 /// no-project boot path initializes or refreshes that file).
 /// A failure in the primary project is never retried against another project.
-/// P5 (#1968) extends this resolver to compose the local layer.
+/// P5 extends this resolver to compose the local layer.
 pub fn load_catalog_report_for_settings(settings: &AppSettings) -> CatalogReport {
     load_catalog_report_for_settings_with_config_dir(settings, crate::config::config_dir())
 }

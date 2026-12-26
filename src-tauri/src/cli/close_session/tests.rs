@@ -109,3 +109,23 @@ fn no_response_error_labels_both_ids_in_both_flavors() {
     assert!(m.contains("request rid-1"));
     assert!(m.contains("message mid-1"));
 }
+
+// ── #5335 P02: close-session sender ──
+
+#[test]
+fn close_session_sender_preserves_master_and_uses_root_alias() {
+    let root = crate::config::root_agent::root_agent_dir().expect("resolve root agent dir");
+    std::fs::create_dir_all(&root).expect("Root fixture creation succeeds");
+    let session = close_session_sender(&root, false);
+    let master = close_session_sender(&root, true);
+    assert_eq!(session, crate::config::root_agent::ROOT_AGENT_SENDER);
+    assert_eq!(master, agent_name_from_root(&root));
+    assert_ne!(
+        session, master,
+        "master keeps the path-derived sender for responses"
+    );
+
+    let room = "C:/proj/.ac/wg-1-team/__agent_dev-rust";
+    assert_eq!(close_session_sender(room, false), "proj:wg-1-team/dev-rust");
+    assert_eq!(close_session_sender(room, true), agent_name_from_root(room));
+}

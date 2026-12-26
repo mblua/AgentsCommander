@@ -1,3 +1,6 @@
+//! Path normalization and project-scope checks used to filter saved
+//! sessions by project. It does not read or write the sessions file.
+
 use super::record::PersistedSession;
 use std::path::Path;
 
@@ -68,7 +71,7 @@ pub(crate) fn working_directory_under_any_project_path(
     working_directory_under_any_normalized_root(&cwd, &roots)
 }
 
-/// #881: canonicalize a project-root list once. Blocking
+/// Canonicalize a project-root list once. Blocking
 /// (`std::fs::canonicalize` per root). Hoist the call out of per-session or
 /// per-dir loops, and off the async runtime when the caller is on a poll
 /// interval. Empty input yields empty output with zero syscalls.
@@ -87,7 +90,7 @@ pub(super) fn working_directory_under_any_normalized_root(cwd: &str, roots: &[St
         .any(|project| path_is_under_or_equal(cwd, project))
 }
 
-/// #881: paths that may retain persisted sessions. Active projects plus archived
+/// Paths that may retain persisted sessions. Active projects plus archived
 /// projects are both registered from the session store's point of view; only
 /// active projects should be used for discovery and background project work.
 pub(crate) fn session_retention_project_paths(
@@ -101,7 +104,7 @@ pub(crate) fn session_retention_project_paths(
     Ok(paths)
 }
 
-/// #881: true when `path` lives under one of `normalized_archived_roots`,
+/// True when `path` lives under one of `normalized_archived_roots`,
 /// which the caller produced with `normalize_project_roots` once per poll tick,
 /// restore loop, or resolution.
 ///
@@ -123,7 +126,23 @@ pub(crate) fn is_under_normalized_archived_roots(
     )
 }
 
-/// #881: return the stored raw root containing `path`, while matching on the
+/// Session working dirs minus those under an archived project.
+///
+/// Subtractive on purpose: root-agent and ad-hoc CWD sessions outside every
+/// project path must still be scanned.
+pub(crate) fn retain_unarchived_session_dirs(
+    dirs: Vec<(uuid::Uuid, String)>,
+    normalized_archived_roots: &[String],
+) -> Vec<(uuid::Uuid, String)> {
+    if normalized_archived_roots.is_empty() {
+        return dirs;
+    }
+    dirs.into_iter()
+        .filter(|(_, dir)| !is_under_normalized_archived_roots(dir, normalized_archived_roots))
+        .collect()
+}
+
+/// Return the stored raw root containing `path`, while matching on the
 /// same normalized form used by `normalize_project_roots`.
 pub(crate) fn raw_project_path_containing(path: &str, project_paths: &[String]) -> Option<String> {
     if project_paths.is_empty() {
@@ -180,7 +199,9 @@ pub(crate) fn partition_orphaned_sessions(
     let mut kept = Vec::with_capacity(total);
     let mut drops = Vec::new();
     for session in sessions {
-        if is_root_persisted_session(&session) {
+        if is_root_persisted_session(&session)
+            || crate::config::temp_rooms::is_temp_room_path(&session.working_directory)
+        {
             kept.push(session);
             continue;
         }
@@ -304,6 +325,15 @@ pub(crate) fn validate_session_creation_cwd(
     if crate::config::root_agent::is_root_agent_path(cwd) {
         return Ok(());
     }
+    // 1b. Temp room: exempt from project membership, but it must exist.
+    if crate::config::temp_rooms::is_temp_room_path(cwd) {
+        if crate::filesystem::directories::persisted_session_cwd_exists(Path::new(cwd)) {
+            return Ok(());
+        }
+        return Err(format!(
+            "sessionCreateBlocked: cwd '{cwd}' does not exist on disk"
+        ));
+    }
     // 2. Archived root (structural membership; existence deliberately waived for
     //    unmount/drive-down, so a missing cwd under an archived root is Ok).
     if archived_root_containing_raw(cwd, archived_project_paths).is_some() {
@@ -333,7 +363,13 @@ pub(crate) fn validate_session_creation_cwd(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CreationGateEnforcement {
     Enforce,
-    #[allow(dead_code)] // constructed only by test code (§5.5); production sees only Enforce
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "constructed only by test code (§5.5); production sees only Enforce"
+        )
+    )]
     Skip,
 }
 

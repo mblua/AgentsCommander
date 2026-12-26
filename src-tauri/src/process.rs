@@ -1,3 +1,6 @@
+//! External process helpers (agent, Docker, Git, GitHub, harness, host) and
+//! the platform-specific `is_running` PID check.
+
 pub(crate) mod agent;
 pub(crate) mod docker;
 pub(crate) mod git;
@@ -13,7 +16,7 @@ pub(crate) fn is_running(pid: u32) -> bool {
         return true;
     }
     let filter = format!("PID eq {pid}");
-    // #992 - reachable from the GUI process (Tauri get_agency_templates_status /
+    // Reachable from the GUI process (Tauri get_agency_templates_status /
     // update_agency_templates -> CacheLock::acquire -> recover_stale_lock_if_possible),
     // which owns no console: without the flag Windows pops a Windows Terminal tab for
     // tasklist.exe. Both pipes are captured, so nothing would ever be shown in it.
@@ -43,8 +46,7 @@ pub(crate) fn is_running(pid: u32) -> bool {
     Command::new("kill")
         .args(["-0", &pid.to_string()])
         .status()
-        .map(|status| status.success())
-        .unwrap_or(true)
+        .map_or(true, |status| status.success())
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -52,7 +54,7 @@ pub(crate) fn is_running(pid: u32) -> bool {
     pid == process::id()
 }
 
-/// #2774 Run `hyprctl <args>`; stdout on success. 5 s timeout, no stdin, killed on drop.
+/// Run `hyprctl <args>`; stdout on success. 5 s timeout, no stdin, killed on drop.
 #[cfg(target_os = "linux")]
 pub(crate) async fn hyprctl(args: &[&str]) -> Result<String, String> {
     let mut cmd = tokio::process::Command::new("hyprctl");
@@ -74,6 +76,59 @@ pub(crate) async fn hyprctl(args: &[&str]) -> Result<String, String> {
         Err(format!("hyprctl exited with {}", output.status))
     } else {
         Err(stderr)
+    }
+}
+
+/// What GStreamer says about `autoaudiosink`, the sink WebKitGTK plays sound through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum AudioSinkStatus {
+    Ok,
+    Missing,
+    Unknown,
+}
+
+/// The GStreamer inspector used to look up `autoaudiosink`.
+const GST_INSPECT: &str = "gst-inspect-1.0";
+
+/// `gst-inspect-1.0 --exists` exit code: 0 present, 1 missing, anything else unknown.
+fn status_from_exit(code: Option<i32>) -> AudioSinkStatus {
+    match code {
+        Some(0) => AudioSinkStatus::Ok,
+        Some(1) => AudioSinkStatus::Missing,
+        _ => AudioSinkStatus::Unknown,
+    }
+}
+
+/// `Ok` off Linux; `Unknown` inside an AppImage (its bundled GStreamer may differ).
+pub(crate) async fn audio_sink_status(in_appimage: bool) -> AudioSinkStatus {
+    audio_sink_status_with(in_appimage, std::ffi::OsStr::new(GST_INSPECT)).await
+}
+
+/// `audio_sink_status` with the inspector as a parameter (tests pass a stub).
+async fn audio_sink_status_with(in_appimage: bool, program: &std::ffi::OsStr) -> AudioSinkStatus {
+    if cfg!(not(target_os = "linux")) {
+        return AudioSinkStatus::Ok;
+    }
+    if in_appimage {
+        return AudioSinkStatus::Unknown;
+    }
+    probe_audio_sink(program).await
+}
+
+/// Run `<program> --exists autoaudiosink` with the app's own environment (no
+/// login-shell PATH). 5 s timeout, no stdin, output discarded, killed on drop.
+async fn probe_audio_sink(program: &std::ffi::OsStr) -> AudioSinkStatus {
+    let mut cmd = tokio::process::Command::new(program);
+    cmd.args(["--exists", "autoaudiosink"])
+        .stdin(process::Stdio::null())
+        .stdout(process::Stdio::null())
+        .stderr(process::Stdio::null())
+        .kill_on_drop(true);
+    let timeout = std::time::Duration::from_secs(5);
+    match tokio::time::timeout(timeout, cmd.status()).await {
+        Ok(Ok(status)) => status_from_exit(status.code()),
+        _ => AudioSinkStatus::Unknown,
     }
 }
 

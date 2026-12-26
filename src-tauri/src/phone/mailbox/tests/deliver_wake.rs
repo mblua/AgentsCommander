@@ -2,16 +2,10 @@ use super::*;
 
 /// M1: a successful create answers the request with a `created` result
 /// sidecar carrying the session id, and deletes the request.
-// clippy (1.98) `await_holding_lock`: the guard is the test-only
-// cross-test serialization lock (a std `Mutex` on purpose — the sync
-// C1-C5 tests in `cli::create_agent` share the same static) and must be
-// held across the poll await; the tests run single-threaded per process.
-#[allow(clippy::await_holding_lock)]
+#[allow(clippy::await_holding_lock, reason = "test-only serial lock")]
 #[tokio::test]
 async fn session_request_result_sidecar_written_on_success() {
-    // #1163: `config_dir()` is process-wide — one shared session-requests
-    // dir for every C/M artifact test. Serialize so a poll never consumes
-    // another test's request file mid-test.
+    // Participating tests hold this guard while using the shared request directory.
     let _guard = crate::cli::create_agent::SESSION_REQUESTS_TEST_LOCK
         .get_or_init(|| std::sync::Mutex::new(()))
         .lock()
@@ -48,7 +42,7 @@ async fn session_request_result_sidecar_written_on_success() {
 
 /// M2: a failed create (PTY spawn error) answers with a `rejected` result
 /// carrying the error text, and deletes the request.
-#[allow(clippy::await_holding_lock)]
+#[allow(clippy::await_holding_lock, reason = "test-only serial lock")]
 #[tokio::test]
 async fn session_request_result_sidecar_written_on_rejection() {
     let _guard = crate::cli::create_agent::SESSION_REQUESTS_TEST_LOCK
@@ -77,7 +71,7 @@ async fn session_request_result_sidecar_written_on_rejection() {
 
 /// M3: a malformed request file gets a `rejected` result keyed by its
 /// filename stem, and the request file is deleted.
-#[allow(clippy::await_holding_lock)]
+#[allow(clippy::await_holding_lock, reason = "test-only serial lock")]
 #[tokio::test]
 async fn malformed_request_writes_rejected_result() {
     let _guard = crate::cli::create_agent::SESSION_REQUESTS_TEST_LOCK
@@ -107,7 +101,7 @@ async fn malformed_request_writes_rejected_result() {
 
 /// M4: a lone result sidecar is never consumed as a request (no delete,
 /// no spurious rejected result for it).
-#[allow(clippy::await_holding_lock)]
+#[allow(clippy::await_holding_lock, reason = "test-only serial lock")]
 #[tokio::test]
 async fn result_sidecars_are_not_consumed_as_requests() {
     let _guard = crate::cli::create_agent::SESSION_REQUESTS_TEST_LOCK
@@ -139,7 +133,7 @@ async fn result_sidecars_are_not_consumed_as_requests() {
 
 /// M5: result sidecars older than 5 minutes are swept; fresh ones are
 /// kept.
-#[allow(clippy::await_holding_lock)]
+#[allow(clippy::await_holding_lock, reason = "test-only serial lock")]
 #[tokio::test]
 async fn stale_result_sidecars_are_swept() {
     let _guard = crate::cli::create_agent::SESSION_REQUESTS_TEST_LOCK
@@ -356,7 +350,7 @@ async fn deliver_wake_respawns_exited_deferred_session_preserving_telegram_inten
     assert_inject_results_consumed(&hooks);
 }
 
-/// (#747) A dormant coordinator restored with a raised hand (Exited(0) +
+/// A dormant coordinator restored with a raised hand (Exited(0) +
 /// visible communication, exactly what the startup defer arm produces)
 /// receives a peer wake: the `RespawnExited` destroy+spawn must carry the
 /// hand onto the NEW session (the wake injection is not user input) and
@@ -707,7 +701,7 @@ fn gate_rejects_when_mirror_disagrees() {
     assert!(!decision.passed, "mirror disagreement must reject");
 }
 
-/// (#885 F-1) The acceptance test: a peer inside resize settlement must
+/// The acceptance test: a peer inside resize settlement must
 /// be rejected even if `activity_age`, `watcher_idle`, and `mirror_idle` all
 /// agree "idle".
 #[test]

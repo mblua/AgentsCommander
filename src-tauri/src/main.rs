@@ -1,3 +1,12 @@
+//! Binary entry point: parses the command line and picks CLI or GUI mode.
+//!
+//! With a subcommand it attaches the parent console, preflights the config,
+//! starts the logger and exits with `cli::handle_cli`'s status. Without one it
+//! resolves the test window placement and UI automation opt-in, takes the
+//! single-instance guard (a Windows named mutex or a Linux lock file) and
+//! calls `agentscommander_lib::run`. It holds no state of its own beyond the
+//! process-lifetime mutex handle and does not implement any command.
+
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use agentscommander_lib::cli::Commands;
@@ -19,81 +28,20 @@ fn main() {
     let cmd = agentscommander_lib::cli::Cli::command().name(binary_name);
 
     match cmd.try_get_matches() {
-        Ok(matches) => {
-            match agentscommander_lib::cli::Cli::from_arg_matches(&matches) {
-                Ok(cli) => match cli.command {
-                    Some(cmd) => {
-                        run_cli(cmd, &owners);
-                    }
-                    None => {
-                        // GUI mode (with or without --app)
-                        let placement = match window_placement::resolve_from_cli_or_env(
-                            cli.window_x,
-                            cli.window_y,
-                            cli.window_width,
-                            cli.window_height,
-                            cli.window_maximized,
-                        ) {
-                            Ok(placement) => placement,
-                            Err(e) => {
-                                agentscommander_lib::cli::attach_parent_console();
-                                eprintln!("Error: {e}");
-                                agentscommander_lib::cli::flush_outputs();
-                                std::process::exit(1);
-                            }
-                        };
-
-                        let ui_automation_enabled =
-                            match ui_automation::resolve_enabled_from_cli_or_env(cli.ui_automation)
-                            {
-                                Ok(enabled) => enabled,
-                                Err(e) => {
-                                    agentscommander_lib::cli::attach_parent_console();
-                                    eprintln!("{e}");
-                                    agentscommander_lib::cli::flush_outputs();
-                                    std::process::exit(1);
-                                }
-                            };
-
-                        if !try_acquire_single_instance() {
-                            if ui_automation_enabled {
-                                if ui_automation::existing_enabled_session_for_current_config() {
-                                    std::process::exit(0);
-                                }
-                                agentscommander_lib::cli::attach_parent_console();
-                                eprintln!("{}", ui_automation::automation_not_enabled_json());
-                                agentscommander_lib::cli::flush_outputs();
-                                std::process::exit(1);
-                            }
-                            agentscommander_lib::cli::present_fatal_startup_message(
-                                "An AgentsCommander instance with this executable identity is \
-                                already running.\n\n\
-                                Rename this executable to agentscommander_<name>.exe to start an \
-                                independent instance with its own configuration directory \
-                                and ports.",
-                            );
-                            std::process::exit(0);
-                        }
-                        if let Err(error) = agentscommander_lib::run(
-                            placement,
-                            ui_automation_enabled,
-                            owners.clone(),
-                        ) {
-                            agentscommander_lib::cli::present_fatal_startup_message(
-                                &error.to_string(),
-                            );
-                            std::process::exit(1);
-                        }
-                    }
-                },
-                Err(e) => {
-                    agentscommander_lib::cli::attach_parent_console();
-                    let _ = e.print();
-                    agentscommander_lib::cli::flush_outputs();
-                    std::process::exit(1);
+        Ok(matches) => match agentscommander_lib::cli::Cli::from_arg_matches(&matches) {
+            Ok(cli) => match cli.command {
+                Some(cmd) => {
+                    run_cli(cmd, &owners);
                 }
+                None => run_gui(&cli, &owners),
+            },
+            Err(e) => {
+                agentscommander_lib::cli::attach_parent_console();
+                let _ = e.print();
+                agentscommander_lib::cli::flush_outputs();
+                std::process::exit(1);
             }
-        }
+        },
         Err(e) => {
             // --help, --version, or invalid args: print and exit
             agentscommander_lib::cli::attach_parent_console();
@@ -102,6 +50,74 @@ fn main() {
             std::process::exit(i32::from(e.use_stderr()));
         }
     }
+}
+
+/// GUI mode (with or without --app): resolves placement and UI automation,
+/// takes the single-instance guard and runs the app.
+#[expect(
+    clippy::exit,
+    reason = "GUI startup failures exit with the status main used before the extraction"
+)]
+fn run_gui(cli: &agentscommander_lib::cli::Cli, owners: &agentscommander_lib::AppOwners) {
+    let placement = match window_placement::resolve_from_cli_or_env(
+        cli.window_x,
+        cli.window_y,
+        cli.window_width,
+        cli.window_height,
+        cli.window_maximized,
+    ) {
+        Ok(placement) => placement,
+        Err(e) => {
+            agentscommander_lib::cli::attach_parent_console();
+            eprintln!("Error: {e}");
+            agentscommander_lib::cli::flush_outputs();
+            std::process::exit(1);
+        }
+    };
+
+    let ui_automation_enabled =
+        match ui_automation::resolve_enabled_from_cli_or_env(cli.ui_automation) {
+            Ok(enabled) => enabled,
+            Err(e) => {
+                agentscommander_lib::cli::attach_parent_console();
+                eprintln!("{e}");
+                agentscommander_lib::cli::flush_outputs();
+                std::process::exit(1);
+            }
+        };
+
+    if !try_acquire_single_instance() {
+        exit_for_running_instance(ui_automation_enabled);
+    }
+    if let Err(error) = agentscommander_lib::run(placement, ui_automation_enabled, owners.clone()) {
+        agentscommander_lib::cli::present_fatal_startup_message(&error.to_string());
+        std::process::exit(1);
+    }
+}
+
+/// Another GUI instance holds the single-instance guard: report it and exit.
+#[expect(
+    clippy::exit,
+    reason = "A running instance ends this process with the status main used before the extraction"
+)]
+fn exit_for_running_instance(ui_automation_enabled: bool) -> ! {
+    if ui_automation_enabled {
+        if ui_automation::existing_enabled_session_for_current_config() {
+            std::process::exit(0);
+        }
+        agentscommander_lib::cli::attach_parent_console();
+        eprintln!("{}", ui_automation::automation_not_enabled_json());
+        agentscommander_lib::cli::flush_outputs();
+        std::process::exit(1);
+    }
+    agentscommander_lib::cli::present_fatal_startup_message(
+        "An AgentsCommander instance with this executable identity is \
+        already running.\n\n\
+        Rename this executable to agentscommander_<name>.exe to start an \
+        independent instance with its own configuration directory \
+        and ports.",
+    );
+    std::process::exit(0);
 }
 
 fn run_cli(cmd: Commands, owners: &agentscommander_lib::AppOwners) -> ! {
@@ -136,7 +152,10 @@ fn run_cli(cmd: Commands, owners: &agentscommander_lib::AppOwners) -> ! {
             | agentscommander_lib::cli::Commands::CodingAgent(_)
             | agentscommander_lib::cli::Commands::TerminalSnapshot(_)
     ) {
-        std::env::set_var("AC_MACHINE_OUTPUT", "1");
+        // SAFETY: runs before any thread starts
+        unsafe {
+            std::env::set_var("AC_MACHINE_OUTPUT", "1");
+        }
     }
     if !matches!(&cmd, Commands::TestReset(_)) {
         if let Err(error) =
@@ -149,14 +168,14 @@ fn run_cli(cmd: Commands, owners: &agentscommander_lib::AppOwners) -> ! {
         // Install the same logger backend the GUI uses so
 
         // every `log::*` call from CLI verbs (the `[task]`
-        // audit lines in particular — plan #137 §3a HIGH-1
+        // audit lines in particular — the HIGH-1
         // mitigation) reaches stderr + <config_dir>/app.log.
         // GATED on `cli.command.is_some()` so the GUI branch
         // below initializes via `lib::run()` exactly once.
         agentscommander_lib::logging::init_logger();
         agentscommander_lib::log_naming_migration_summary(owners.startup_summary.as_ref());
 
-        // Issue #609 Phase 2 - one-line "update available" notice for
+        // One-line "update available" notice for
         // terminal runs. Cache-only (no network, no blocking). M1: gate
         // on an INTERACTIVE stderr, not the AC_MACHINE_OUTPUT allowlist -
         // that allowlist (above) covers only ListPeers/ListPeersLean/
@@ -199,6 +218,9 @@ fn try_acquire_single_instance() -> bool {
     let mutex_name = agentscommander_lib::config::profile::mutex_name();
     let name: Vec<u16> = mutex_name.encode_utf16().collect();
 
+    // SAFETY: config::profile::mutex_name returns a NUL-terminated string on every
+    // branch; `name` retains its UTF-16 encoding through CreateMutexW. Null security
+    // attributes request defaults; GetLastError has no pointer preconditions.
     unsafe {
         let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
         if handle.is_null() {
@@ -212,7 +234,13 @@ fn try_acquire_single_instance() -> bool {
     // for the lifetime of the process to hold the mutex.
 }
 
-#[cfg(not(target_os = "windows"))]
+/// Linux holds a per-identity lock file instead of the mutex.
+#[cfg(target_os = "linux")]
 fn try_acquire_single_instance() -> bool {
-    true // No single-instance enforcement on non-Windows
+    agentscommander_lib::config::profile::try_acquire_single_instance_lock()
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+fn try_acquire_single_instance() -> bool {
+    true // No single-instance enforcement on other platforms
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * #1283 - pinned resolved-TypeScript-dependency gate (plan Section 14.6).
+ * Pinned resolved-TypeScript-dependency gate (plan Section 14.6).
  *
- * Proves the pinned dependency-cruiser@18.0.0 resolver and its negative
+ * Proves the pinned dependency-cruiser@18.9.1 resolver and its negative
  * fixture matrix are live, then requires the complete `src` root to pass.
  *
  * - The tool is resolved from this repository's `node_modules` only; no global
@@ -27,11 +27,11 @@ const CRUISE_BIN = path.join(
   "node_modules",
   "dependency-cruiser",
   "bin",
-  "dependency-cruise.mjs",
+  "dependency-cruiser.mjs",
 );
 const CONFIG = path.join(REPO_ROOT, "dependency-cruiser.config.mjs");
 const FIXTURE_ROOT = "scripts/fixtures/frontend-dependency-cycle";
-const PINNED_VERSION = "18.0.0";
+const PINNED_VERSION = "18.9.1";
 
 const CYCLE_PAIRS = [
   "direct-value",

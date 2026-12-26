@@ -1,3 +1,10 @@
+//! Tauri commands that edit and resolve coding-agent profiles, envs and profile selections.
+//!
+//! Validates and saves profile and per-agent env changes into settings, sets an origin
+//! default profile or a replica instance override, and resolves the effective profile.
+//! Each write emits its matching `coding_agent_*` event; the instance override runs as one
+//! owned selection operation. Selection rules live in `config::coding_agent_profiles`.
+
 use tauri::{AppHandle, Emitter, State};
 
 use crate::commands::session::selection_executor::run_owned_selection_operation;
@@ -6,7 +13,19 @@ use crate::config::settings::{
     CodingAgentProfilesConfig, SettingsState,
 };
 
-use super::CodingAgentProfileResolutionResult;
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodingAgentProfileResolutionResult {
+    pub requested_profile: String,
+    pub effective_profile: String,
+    pub fallback_chain: Vec<String>,
+    pub fallback_applied: bool,
+    pub requested_profile_input: Option<String>,
+    pub instance_profile_override: Option<String>,
+    pub origin_default_profile: Option<String>,
+    pub agent_default_profile: Option<String>,
+    pub warnings: Vec<String>,
+}
 
 #[tauri::command]
 pub async fn update_coding_agent_profiles(
@@ -124,7 +143,7 @@ pub async fn set_instance_profile_override(
     agent_path: String,
     profile: Option<String>,
 ) -> Result<(), String> {
-    // #1940 - settings snapshot, guarded profile write and event publication are
+    // Settings snapshot, guarded profile write and event publication are
     // one owned selection operation, so this override cannot interleave with a
     // broad apply or a self-switch persist/restart.
     let app_handle = app.clone();

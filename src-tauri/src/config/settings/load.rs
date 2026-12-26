@@ -1,7 +1,14 @@
+//! Settings loading: parse, compose layers and run startup migrations.
+//! Owns `compose_settings_parts` (project projection, agents file, overlay, decode with base
+//! fallback), `load_settings` and when it runs the root-token and migration save, the wake-rule and
+//! window migrations, and read-only probes such as `read_log_level_only`.
+//! Validates and repairs `AppSettings`. Submodules handle capture, CLI, backups and value checks.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use super::project_path as projects;
 use super::project_path::ProjectPathPersistenceState;
-#[cfg(test)]
-use super::select_project_source_locked;
+use super::save::persist_loaded_settings_migrations;
 use super::{
     adopt_orphaned_profiles, agents_instance_path, agents_layer_state_at,
     agents_layer_state_at_labeled, apply_project_decode_to_value, canonical_profile_source,
@@ -9,9 +16,9 @@ use super::{
     duplicate_profile_document, empty_project_transaction,
     ensure_project_paths_migrated_at_labeled_path, export_agents_to_instance_file,
     export_blocking_menus_with_startup, finalize_agent_order, merge_agents_instance_groups,
-    normalize_agent_backend_configs, normalize_agent_order, physical_profile_rows,
-    production_instance_base, project_migration_error_labeled, project_physical_profiles,
-    read_agents_instance_file, read_agents_instance_file_labeled, read_merged_top_level_key,
+    normalize_agent_backend_configs, physical_profile_rows, production_instance_base,
+    project_migration_error_labeled, project_physical_profiles, read_agents_instance_file,
+    read_agents_instance_file_labeled, read_merged_top_level_key,
     read_raw_project_source_labeled_with_limit, recheck_registered_profile_gate,
     refresh_agent_id_hashes, refresh_pair_id_hashes, registered_profile_raw_gate,
     registered_profiles_for_read, repair_coding_agent_profiles_config,
@@ -32,74 +39,116 @@ use super::{
 };
 use crate::config::local_overlay::LocalSettingsOverlay;
 use serde_json::{Map, Value};
-use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::Arc;
 
 mod backup;
 mod capture;
-mod cli;
 mod validate;
+pub use self::capture::{load_settings_for_cli, load_settings_for_cli_strict};
+#[cfg(test)]
+pub(crate) use self::capture::{
+    load_settings_for_cli_from_path, load_settings_for_cli_strict_from_path,
+};
+#[cfg(test)]
+pub(crate) use self::capture::{parse_settings_json, parse_settings_json_with_projection};
+pub(crate) use self::validate::parse_api_server_socket_addr;
+pub use self::validate::{
+    config_seed_dest_os_token_stem, validate_config_seed_dest, validate_room_number_mask,
+    validate_screenshot_hotkey, validate_sidebar_compact_hotkey, CONFIG_SEED_OS_TOKENS,
+    ROOM_NUMBER_MASK_MAX_WIDTH,
+};
 pub(crate) use backup::{
     rotate_settings_backups, rotate_settings_backups_labeled, write_pre_384_v1_backup,
 };
 #[cfg(test)]
 pub(crate) use backup::{settings_backup_path, SETTINGS_BACKUP_KEEP};
 pub(crate) use capture::{capture_project_settings, capture_project_settings_with_startup};
-pub use cli::{load_settings_for_cli, load_settings_for_cli_strict};
-#[cfg(test)]
-pub(crate) use cli::{load_settings_for_cli_from_path, load_settings_for_cli_strict_from_path};
-pub(crate) use validate::parse_api_server_socket_addr;
-pub use validate::{
-    config_seed_dest_os_token_stem, merge_protected_coding_agent_settings,
-    validate_and_repair_settings, validate_api_server_settings, validate_config_seed_dest,
-    validate_resource_settings, validate_room_number_mask, validate_screenshot_hotkey,
-    validate_sidebar_compact_hotkey, validate_typing_hold_settings, CONFIG_SEED_OS_TOKENS,
-    ROOM_NUMBER_MASK_MAX_WIDTH,
-};
 
-/// #1737 (D5): `settings_path` is `Some` on every production loader and `None` on
-/// the in-module test call sites. `None` means "no overlay lookup".
-#[cfg(test)]
-pub(crate) fn parse_settings_json(
-    contents: &str,
-    source: &str,
-    settings_path: Option<&Path>,
-) -> Result<(AppSettings, bool), String> {
-    match settings_path {
-        None => parse_settings_json_with_projection(contents, source, None, None),
-        Some(path) => {
-            let transaction =
-                empty_project_transaction(path, "parse_settings_json").map_err(|error| {
-                    report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings)
-                })?;
-            let selected = select_project_source_locked(&transaction).map_err(|error| {
-                report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings)
-            })?;
-            parse_settings_json_with_projection(
-                contents,
-                source,
-                Some(path),
-                Some(&selected.projection),
-            )
-        }
+pub fn validate_and_repair_settings(settings: &mut AppSettings) -> Result<(), String> {
+    settings.normalize_context_history_sessions();
+    if !(RESPONSE_CLOSE_IDLE_SECONDS_MIN..=RESPONSE_CLOSE_IDLE_SECONDS_MAX)
+        .contains(&settings.response_close_idle_seconds)
+    {
+        return Err("responseCloseIdleSeconds must be between 60 and 3600 seconds".to_string());
     }
+    if !(ROOM_IDLE_CONFIRMATION_SECONDS_MIN..=ROOM_IDLE_CONFIRMATION_SECONDS_MAX)
+        .contains(&settings.room_idle_confirmation_seconds)
+    {
+        return Err("roomIdleConfirmationSeconds must be between 1 and 3600 seconds".to_string());
+    }
+    validate_preflight_timeouts(settings)?;
+    adopt_orphaned_profiles(settings);
+    normalize_agent_backend_configs(settings)?;
+    repair_coding_agent_profiles_config(&mut settings.coding_agent_profiles, &settings.agents);
+    validate_agent_commands(settings)?;
+    refresh_agent_id_hashes(&mut settings.agents);
+    refresh_pair_id_hashes(&settings.agents, &mut settings.coding_agent_profiles);
+    validate_screenshot_hotkey(&settings.screenshot_capture_hotkey)?;
+    validate_sidebar_compact_hotkey(&settings.sidebar_compact_hotkey)?;
+    validate_room_number_mask(&settings.room_number_mask)?;
+    validate_api_server_settings(settings)?;
+    validate_typing_hold_settings(settings)?;
+    validate_resource_settings(settings)
 }
 
-#[cfg(test)]
-pub(crate) fn parse_settings_json_with_projection(
-    contents: &str,
-    source: &str,
-    settings_path: Option<&Path>,
-    projection: Option<&Map<String, Value>>,
-) -> Result<(AppSettings, bool), String> {
-    parse_settings_json_with_projection_labeled(
-        contents,
-        source,
-        settings_path,
-        settings_path,
-        projection,
-    )
+/// Reject a settings update whose typing-hold window is outside the
+/// accepted range. Called on every save path, so the invalid candidate is
+/// discarded before `save_settings` and the persisted (and live) value stays
+/// untouched.
+pub fn validate_typing_hold_settings(settings: &AppSettings) -> Result<(), String> {
+    let seconds = settings.typing_hold_seconds;
+    if !(TYPING_HOLD_SECONDS_MIN..=TYPING_HOLD_SECONDS_MAX).contains(&seconds) {
+        return Err(format!(
+            "typingHoldSeconds must be between {TYPING_HOLD_SECONDS_MIN} and \
+            {TYPING_HOLD_SECONDS_MAX} (got {seconds})"
+        ));
+    }
+    Ok(())
+}
+
+pub fn validate_api_server_settings(settings: &mut AppSettings) -> Result<(), String> {
+    let bind = settings.api_server_bind.trim().to_string();
+    parse_api_server_socket_addr(&bind, settings.api_server_port)?;
+    settings.api_server_bind = bind;
+    Ok(())
+}
+
+pub fn merge_protected_coding_agent_settings(
+    current: &AppSettings,
+    mut incoming: AppSettings,
+) -> AppSettings {
+    incoming.coding_agent_profiles = current.coding_agent_profiles.clone();
+
+    for incoming_agent in &mut incoming.agents {
+        if let Some(current_agent) = current.agents.iter().find(|a| a.id == incoming_agent.id) {
+            incoming_agent.envs = current_agent.envs.clone();
+            incoming_agent.isolated_home = current_agent.isolated_home;
+        }
+    }
+
+    incoming
+}
+
+pub fn validate_resource_settings(settings: &AppSettings) -> Result<(), String> {
+    // Floor at 1 (a value of 0 would block every agent launch); no upper ceiling.
+    // The user sets this deliberately and is responsible for sizing it to their machine.
+    if settings.max_concurrent_agent_processes == 0 {
+        return Err("maxConcurrentAgentProcesses must be at least 1".to_string());
+    }
+    if settings.agent_group_warn_private_bytes > settings.agent_group_kill_private_bytes {
+        return Err(
+            "agentGroupWarnPrivateBytes must be less than or equal to agentGroupKillPrivateBytes"
+                .to_string(),
+        );
+    }
+    if settings.agent_group_kill_private_bytes == 0 {
+        return Err("agentGroupKillPrivateBytes must be greater than 0".to_string());
+    }
+    if settings.agent_process_kill_private_bytes == 0 {
+        return Err("agentProcessKillPrivateBytes must be greater than 0".to_string());
+    }
+    Ok(())
 }
 
 pub(crate) fn parse_settings_json_with_projection_labeled(
@@ -177,6 +226,11 @@ pub(crate) type ComposedSettings = (AppSettings, bool, Option<AgentsLayerState>)
 /// `merge_label` is the settings path that enables the agents merge and the
 /// undecodable-overlay fallback. The agents layer state is returned, not
 /// registered, so the caller decides whether a process-wide registry changes.
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "serialized settings are always a JSON object"
+)]
 pub(crate) fn compose_settings_parts(
     mut value: Value,
     source: &str,
@@ -193,7 +247,7 @@ pub(crate) fn compose_settings_parts(
     let legacy_profiles = value.as_object().is_some_and(legacy_profiles_shape_present);
     let main_profile_owner = value.as_object().expect("settings object").clone();
     let (physical_sidecar, physical_groups) = physical_agents_view(agents.as_ref());
-    // #2716 (B3): the agents file is layer 30, under the layer-50 overlay, so it is
+    // (B3): the agents file is layer 30, under the layer-50 overlay, so it is
     // merged into the raw base object here: after the detection above, so
     // `legacy_profiles` stays a property of the settings file, and before the
     // `pre_merge` clone, so the undecodable fallback carries its groups.
@@ -205,12 +259,12 @@ pub(crate) fn compose_settings_parts(
             startup.as_deref_mut(),
         )
     });
-    // #1737 (D21): the clone must be taken BEFORE the merge, because the merge is
+    // (D21): the clone must be taken BEFORE the merge, because the merge is
     // in place and the overlay's presence is not known until it returns. Gated on
     // `settings_path.is_some()`, which is true on all three production loaders and
     // false on the in-module test call sites. Cost: one Value clone per load.
     let pre_merge = settings_path.map(|_| value.clone());
-    // #1737 (D5): the merge point, after the legacy-shape detection and before the
+    // (D5): the merge point, after the legacy-shape detection and before the
     // project decode. Merging after the detection keeps the `legacy_profiles` flag
     // a property of the base file alone and makes the B7 cross-key edge impossible.
     let physical_base = value.clone();
@@ -227,12 +281,12 @@ pub(crate) fn compose_settings_parts(
     let mut identity_physical =
         coding_agent_identity_physical_from_raw(&value, &physical_groups, &overlay);
     let unmerged = if overlay.is_empty() { None } else { pre_merge };
-    // #1077: decode the six project fields and replace the three runtime fields
+    // Decode the six project fields and replace the three runtime fields
     // with the SELECTED canonical paths BEFORE deserializing the rest of
     // AppSettings, so a wrong-typed project field cannot fail unrelated settings
     // deserialization and unresolved/conflicting pairs survive in hidden state.
     let base = production_instance_base();
-    // #2716 (B3, option C): with the agents file unreadable, the decode error also
+    // (B3, option C): with the agents file unreadable, the decode error also
     // names it, so the dialog does not name only the intact settings file.
     let unreadable_agents_file = agents_layer
         .as_ref()
@@ -253,7 +307,7 @@ pub(crate) fn compose_settings_parts(
     let state =
         apply_project_decode_to_value(&mut value, base.as_deref(), &projects::FsCandidateResolver);
     let decoded: Result<AppSettings, String> = serde_json::from_value(value).map_err(decode_error);
-    // #1737 (D21): a merged value that fails to decode falls back to the BASE
+    // (D21): a merged value that fails to decode falls back to the BASE
     // value, never to defaults. One wrong-typed leaf in settings.local.json must
     // not replace a valid base configuration.
     let (mut settings, state) = match (decoded, unmerged) {
@@ -316,7 +370,7 @@ fn finalize_composed_settings(
     overlay: LocalSettingsOverlay,
     startup: Option<&mut Option<StartupAgentRows>>,
 ) {
-    // #2306 P1 - in-memory finalize over the merged view. It is deliberately not
+    // P1 - in-memory finalize over the merged view. It is deliberately not
     // part of `needs_save`: a legacy file with no ordinals must load without a
     // disk write or a backup rotation.
     finalize_agent_order(&mut settings.agents);
@@ -325,14 +379,14 @@ fn finalize_composed_settings(
     settings.normalize_context_history_sessions();
     report_overlay_diagnostics(source, &overlay);
     settings.local_overlay_state = Arc::new(overlay);
-    if settings.local_overlay_state.owns_top_level("agents") {
-        if let Some(startup) = startup {
-            *startup = None;
-        }
+    if settings.local_overlay_state.owns_top_level("agents")
+        && let Some(startup) = startup
+    {
+        *startup = None;
     }
 }
 
-/// #2015: legacy pre-v2 codingAgentProfiles are no longer migrated. Detection only;
+/// Legacy pre-v2 codingAgentProfiles are no longer migrated. Detection only;
 /// never mutates the value.
 pub(crate) fn legacy_profiles_shape_present(root: &Map<String, Value>) -> bool {
     let Some(p) = root.get("codingAgentProfiles").and_then(Value::as_object) else {
@@ -470,7 +524,7 @@ pub(crate) fn startup_profile_legacy_work(
     actionable_profile_legacy_work(&owner, !sidecar_profiles).map(Some)
 }
 
-/// #1737 (D15) - the settings value when the base `settings.json` is absent,
+/// (D15) - the settings value when the base `settings.json` is absent,
 /// unreadable or unparseable. A valid `settings.local.json` still applies, over the
 /// serialized defaults, so the file the following `needs_save` write creates holds
 /// exactly what a no-overlay fresh instance would have written and deleting the
@@ -483,6 +537,11 @@ pub(crate) fn default_settings_with_overlay(settings_path: &Path, _source: &str)
     }
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "serialized settings are always a JSON object"
+)]
 pub(crate) fn default_settings_with_overlay_captured(
     settings_path: &Path,
     source: &str,
@@ -493,7 +552,7 @@ pub(crate) fn default_settings_with_overlay_captured(
     let Ok(mut value @ Value::Object(_)) = serde_json::to_value(AppSettings::default()) else {
         return AppSettings::default();
     };
-    // #4091: drop only the synthetic default colour, so an absent overlay key
+    // Drop only the synthetic default colour, so an absent overlay key
     // decodes as `None` and normalizes to the effective last window.
     if let Some(defaults) = value.as_object_mut() {
         defaults.remove("contextHistoryColorSessions");
@@ -528,7 +587,7 @@ pub(crate) fn default_settings_with_overlay_captured(
     match serde_json::from_value::<AppSettings>(value) {
         Ok(mut settings) => {
             settings.project_path_state = Arc::new(state);
-            // #2306 P1 - same in-memory finalize as the normal parse, applied to
+            // P1 - same in-memory finalize as the normal parse, applied to
             // the defaults-plus-overlay view; still no write.
             finalize_agent_order(&mut settings.agents);
             refresh_agent_id_hashes(&mut settings.agents);
@@ -581,6 +640,15 @@ pub(crate) fn unavailable_project_settings(
     settings.archived_project_paths.clear();
     settings.project_path_state = Arc::new(ProjectPathPersistenceState::default());
     settings.project_paths_persistence_error = Some(error);
+    settings.project_skill_seeding.mark_unreadable();
+    settings
+}
+
+/// #5914 Defaults for a loader that cannot determine the settings path. Same values as
+/// `AppSettings::default()`; only the saved skill switch is marked unknown.
+pub(crate) fn unknown_path_defaults() -> AppSettings {
+    let mut settings = AppSettings::default();
+    settings.project_skill_seeding.mark_unreadable();
     settings
 }
 
@@ -602,14 +670,14 @@ pub fn load_settings() -> AppSettings {
         Some(p) => p,
         None => {
             log::warn!("Could not determine home directory, using defaults");
-            return AppSettings::default();
+            return unknown_path_defaults();
         }
     };
 
     load_settings_from_path(&path)
 }
 
-/// `pub(crate)` only so `commands::config`'s #1737 tests can seed a
+/// `pub(crate)` only so `commands::config`'s tests can seed a
 /// `settings.json` plus `settings.local.json` pair in a tempdir and load it
 /// through the real loader instead of reproducing the loader in a test. No
 /// production caller outside this module.
@@ -636,7 +704,7 @@ pub(crate) fn load_settings_from_path_with_blocking_menus_publish(
         legacy_profiles_detected,
     );
 
-    // #248 migration — translates legacy startOnlyCoordinators (if present).
+    // Migration — translates legacy startOnlyCoordinators (if present).
     // Track whether the legacy field was on disk so we can fire a single save
     // at the end of the function (Grinch Z3 — without this, upgrade users
     // with an existing root_token never persist the migration and the legacy
@@ -787,7 +855,7 @@ pub(crate) fn apply_loaded_window_migrations(settings: &mut AppSettings) {
     // after upgrade. Runs BEFORE root_token auto-gen so the migrated values persist
     // via the same save. The deprecated `sidebar_geometry`/`terminal_geometry` fields
     // are automatically dropped from disk by `skip_serializing_if` on the next save.
-    // #1737 (D7c): each of these three migrations writes its destination key from a
+    // (D7c): each of these three migrations writes its destination key from a
     // legacy source on the typed struct AFTER the merge, so an overlay that owns the
     // destination would have its override silently overwritten from the base file.
     // Owning the destination suppresses the migration; with no overlay in force
@@ -796,11 +864,10 @@ pub(crate) fn apply_loaded_window_migrations(settings: &mut AppSettings) {
         .local_overlay_state
         .owns_top_level(OVERLAY_KEY_MAIN_GEOMETRY)
         && settings.main_geometry.is_none()
+        && let Some(ref g) = settings.terminal_geometry
     {
-        if let Some(ref g) = settings.terminal_geometry {
-            settings.main_geometry = Some(g.clone());
-            log::info!("[settings-migration] seeded main_geometry from legacy terminal_geometry");
-        }
+        settings.main_geometry = Some(g.clone());
+        log::info!("[settings-migration] seeded main_geometry from legacy terminal_geometry");
     }
     // Seed main_zoom from sidebar_zoom on first boot. EPSILON guard: avoid clobbering
     // a user-set main_zoom=1.0 (which would equal default_zoom) with an effectively-unity
@@ -828,52 +895,7 @@ pub(crate) fn apply_loaded_window_migrations(settings: &mut AppSettings) {
     }
 }
 
-pub(crate) fn persist_loaded_settings_migrations(
-    settings: &mut AppSettings,
-    path: &Path,
-    legacy_profiles_detected: bool,
-    legacy_profiles_contents: &Option<String>,
-    startup: Option<&StartupAgentRows>,
-) {
-    let backup_ok = if legacy_profiles_detected {
-        match legacy_profiles_contents.as_deref() {
-            Some(contents) => match write_pre_384_v1_backup(path, contents) {
-                Ok(()) => true,
-                Err(e) => {
-                    log::error!(
-                        "Failed to persist settings v2 migration backup; leaving settings.json \
-                            untouched: {e}"
-                    );
-                    false
-                }
-            },
-            None => true,
-        }
-    } else {
-        true
-    };
-    if backup_ok {
-        // #2306 P1 - the migration write is authorized, so persist explicit
-        // contiguous ordinals. Finalize already ran at load; this renumber is
-        // the write-side guarantee and cannot re-sort or revive stale values.
-        normalize_agent_order(&mut settings.agents);
-        // #1077: route the startup root-token/migration write through PRESERVE
-        // mode so it cannot erase project companions/conflicts before the
-        // first snapshot, and so a present-but-invalid file is never
-        // overwritten (the preserve writer's disk gate returns Err). On
-        // success adopt the fresh-decoded settings so runtime/hidden agree.
-        match save_settings_value_with_startup(settings, path, ProjectWriteMode::Preserve, startup)
-        {
-            Ok(written) => *settings = written,
-            Err(error) => {
-                let _ =
-                    report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings);
-            }
-        }
-    }
-}
-
-/// One-shot migration for issue #248: translate the legacy
+/// One-shot migration: translate the legacy
 /// `startOnlyCoordinators` field into the new state-sensitive
 /// `restore_coordinator_wake_state`. Idempotent — once the legacy carrier is
 /// cleared (`.take()`), subsequent calls see `None` and do nothing.
@@ -888,7 +910,7 @@ pub(crate) fn persist_loaded_settings_migrations(
 /// `warn!` and keep the new field's existing value — never silently overwrite
 /// a deliberate `restoreCoordinatorWakeState` with a stale legacy value.
 pub(crate) fn apply_issue_248_migration(settings: &mut AppSettings) {
-    // #1737 (D7c): the overlay owns `restoreCoordinatorWakeState`, so this migration
+    // (D7c): the overlay owns `restoreCoordinatorWakeState`, so this migration
     // would overwrite the operator's value from the base file's legacy key. Return
     // WITHOUT taking the legacy carrier: dropping it here would delete
     // `startOnlyCoordinators` from the base file while `restore_base` simultaneously
@@ -930,7 +952,7 @@ pub(crate) fn apply_issue_248_migration(settings: &mut AppSettings) {
 ///
 /// Returns `None` on missing file, missing field, malformed JSON, unreadable filesystem,
 /// or any other read error — fully read-only and side-effect-free.
-/// #1737 (D16): routed through the merged (base plus `settings.local.json`) view.
+/// (D16): routed through the merged (base plus `settings.local.json`) view.
 pub(crate) fn read_log_level_from_path(path: &std::path::Path) -> Option<String> {
     read_merged_top_level_key(path, "logLevel")?
         .as_str()
@@ -942,7 +964,7 @@ pub fn read_log_level_only() -> Option<String> {
     read_log_level_from_path(&settings_path()?)
 }
 
-/// #1737 (D16): routed through the merged (base plus `settings.local.json`) view.
+/// (D16): routed through the merged (base plus `settings.local.json`) view.
 pub(crate) fn read_activity_log_enabled_from_path(path: &std::path::Path) -> bool {
     read_merged_top_level_key(path, "activityLogEnabled")
         .as_ref()
@@ -953,6 +975,23 @@ pub(crate) fn read_activity_log_enabled_from_path(path: &std::path::Path) -> boo
 pub fn read_activity_log_enabled_only() -> bool {
     match settings_path() {
         Some(path) => read_activity_log_enabled_from_path(&path),
+        None => false,
+    }
+}
+
+/// (D16): routed through the merged (base plus `settings.local.json`) view.
+pub(crate) fn read_ipc_blackbox_enabled_from_path(path: &std::path::Path) -> bool {
+    read_merged_top_level_key(path, "ipcBlackBoxEnabled")
+        .as_ref()
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// Read once at boot (#1707): the renderer black box follows the value the
+/// process started with, never a later save.
+pub fn read_ipc_blackbox_enabled_only() -> bool {
+    match settings_path() {
+        Some(path) => read_ipc_blackbox_enabled_from_path(&path),
         None => false,
     }
 }

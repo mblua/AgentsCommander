@@ -22,10 +22,16 @@ function activitySession(
 
 describe("sessionActivity", () => {
   it("uses the same precedence as the visual dot classifier", () => {
-    expect(sessionActivity(activitySession({ exited: 0 }, { waitingForInput: true }))).toBe("exited");
+    expect(
+      sessionActivity(activitySession({ exited: 0 }, { waitingForInput: true }))
+    ).toBe("exited");
     expect(sessionActivity(activitySession({ exited: 0 }, { pendingReview: true }))).toBe("exited");
-    expect(sessionActivity(activitySession("running", { waitingForInput: true }))).toBe("waitingForInput");
-    expect(sessionActivity(activitySession("running", { pendingReview: true }))).toBe("pendingReview");
+    expect(
+      sessionActivity(activitySession("running", { waitingForInput: true }))
+    ).toBe("waitingForInput");
+    expect(
+      sessionActivity(activitySession("running", { pendingReview: true }))
+    ).toBe("pendingReview");
     expect(sessionActivity(activitySession("running"))).toBe("running");
     expect(sessionActivity(activitySession("active"))).toBe("active");
     expect(sessionActivity(activitySession("idle"))).toBe("idle");
@@ -34,7 +40,7 @@ describe("sessionActivity", () => {
   });
 
   it("pins pendingReview above waitingForInput when both flags are true", () => {
-    // #882/#886: sessions.ts currently lowers these flags in separate writes.
+    // sessions.ts currently lowers these flags in separate writes.
     // Reading pendingReview first keeps pending consumers from subscribing to
     // waitingForInput, so this order is behavioral, not visual.
     const both = activitySession("running", {
@@ -46,7 +52,7 @@ describe("sessionActivity", () => {
     expect(sessionDotClass(both)).toBe("pending");
   });
 
-  // #2271 - Co-managed precedence, one test per decision the epic fixes.
+  // Co-managed precedence, one test per decision the epic fixes.
   it("comanaged beats waitingForInput (test 2)", () => {
     const waiting = activitySession("running", { waitingForInput: true });
     expect(sessionActivity(waiting, { comanaged: true })).toBe("comanaged");
@@ -73,19 +79,32 @@ describe("sessionActivity", () => {
 
   it("offline beats comanaged (test 6)", () => {
     expect(sessionActivity(null, { comanaged: true })).toBe("offline");
-    expect(sessionActivity(activitySession("running"), { inactive: true, comanaged: true })).toBe("offline");
+    expect(
+      sessionActivity(activitySession("running"), { inactive: true, comanaged: true })
+    ).toBe("offline");
     expect(sessionDotClass(null, { comanaged: true })).toBe("offline");
-    expect(sessionDotClass(activitySession("running"), { inactive: true, comanaged: true })).toBe("offline");
+    expect(
+      sessionDotClass(activitySession("running"), { inactive: true, comanaged: true })
+    ).toBe("offline");
   });
 
   it("pins every domain activity to its visual dot projection", () => {
-    const cases: Record<SessionActivity, { session: ActivitySession | null; inactive?: boolean; comanaged?: boolean; dot: string }> = {
+    const cases: Record<
+      SessionActivity,
+      { session: ActivitySession | null; inactive?: boolean; comanaged?: boolean; dot: string }
+    > = {
       offline: { session: null, dot: "offline" },
       exited: { session: activitySession({ exited: 0 }), dot: "exited" },
-      // #2271 - totality: the new variant maps 1:1 like every other one.
+      // Totality: the new variant maps 1:1 like every other one.
       comanaged: { session: activitySession("running"), comanaged: true, dot: "comanaged" },
-      pendingReview: { session: activitySession("running", { pendingReview: true }), dot: "pending" },
-      waitingForInput: { session: activitySession("running", { waitingForInput: true }), dot: "waiting" },
+      pendingReview: {
+        session: activitySession("running", { pendingReview: true }),
+        dot: "pending"
+      },
+      waitingForInput: {
+        session: activitySession("running", { waitingForInput: true }),
+        dot: "waiting"
+      },
       active: { session: activitySession("active"), dot: "active" },
       running: { session: activitySession("running"), dot: "running" },
       idle: { session: activitySession("idle"), dot: "idle" },
@@ -95,8 +114,12 @@ describe("sessionActivity", () => {
       SessionActivity,
       { session: ActivitySession | null; inactive?: boolean; comanaged?: boolean; dot: string },
     ]>) {
-      expect(sessionActivity(spec.session, { inactive: spec.inactive, comanaged: spec.comanaged })).toBe(activity);
-      expect(sessionDotClass(spec.session, { inactive: spec.inactive, comanaged: spec.comanaged })).toBe(spec.dot);
+      expect(
+        sessionActivity(spec.session, { inactive: spec.inactive, comanaged: spec.comanaged })
+      ).toBe(activity);
+      expect(
+        sessionDotClass(spec.session, { inactive: spec.inactive, comanaged: spec.comanaged })
+      ).toBe(spec.dot);
     }
 
     expect(sessionDotClass(activitySession("running"), { inactive: true })).toBe("offline");
@@ -114,7 +137,10 @@ describe("sessionActivity", () => {
       idle: false,
     };
 
-    for (const [activity, working] of Object.entries(expected) as Array<[SessionActivity, boolean]>) {
+    for (const [activity, working] of Object.entries(expected) as Array<[
+      SessionActivity,
+      boolean
+    ]>) {
       expect(isWorkingActivity(activity)).toBe(working);
     }
   });

@@ -1,3 +1,8 @@
+//! Session-create contracts: the `CreateSelectionIntent` a caller passes, its mapping to
+//! `TrustedCreateIntent`, and the request and step types for owned replacement creates
+//! (`OwnedReplacementCreateRequest`, `OwnedReplacementCreateStep`) and PTY targets
+//! (`PtyTargetCreateStep`). Data types only; the create flow runs elsewhere.
+
 #[cfg(test)]
 pub(crate) mod fixture;
 
@@ -5,6 +10,9 @@ use crate::config::agent_command::AgentSpawnCommand;
 use crate::pty::backend::ResolvedAgentHostShell;
 use crate::session::selection::TrustedCreateIntent;
 use crate::session::session::{SessionInfo, SessionRepo};
+
+/// A fallback wake create that retained without input; counted and retried.
+pub(crate) const ERR_WAKE_CREATE_RETAINED: &str = "wake create retained without input";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CreateSelectionIntent {
@@ -27,7 +35,7 @@ impl CreateSelectionIntent {
 /// Creates a session record, spawns a PTY, and emits the `session_created` event.
 /// Auto-detects agent from shell command if not provided, and auto-injects provider-specific
 /// resume flags (Claude/Pi/Antigravity `--continue`, Codex `resume --last`, and for a
-/// trusted empty-argv local macOS/Linux Muse recipe `resume --last`, #1873)
+/// trusted empty-argv local macOS/Linux Muse recipe `resume --last`)
 /// when appropriate.
 /// If `skip_tooling_save` is true, skips writing to the repo's config.json (for temp sessions).
 ///

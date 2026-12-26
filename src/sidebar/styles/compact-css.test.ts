@@ -2,12 +2,14 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { declarations, declValue, scanRules, type ScannedRule } from "./css-test-helpers";
 
-// #2236 phase 3 (#2283) - compact sidebar CSS, pinned as bytes on disk. jsdom applies no
+// Compact sidebar CSS, pinned as bytes on disk. jsdom applies no
 // stylesheet and performs no layout: flushness and row height are D20 runtime gates. The sheet
 // is CRLF, so comments are blanked with line breaks kept. Pins 2-4 merge every exact block
 // carrying a selector, because base and phase blocks are separate and a first-match parser passes.
 const CSS = readFileSync(new URL("./sidebar.css", import.meta.url), "utf8");
-const RULES = scanRules(CSS.replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\r\n]/g, " ")));
+const RULES = scanRules(
+  CSS.replace(/\/\*[\s\S]*?\*\//g, (match) => match.replace(/[^\r\n]/g, " "))
+);
 
 const BANNER = ".root-agent-banner";
 const TOGGLE = ".root-agent-banner-toggle";
@@ -25,10 +27,17 @@ const INSET_LEFT = "--ac-banner-inset-left";
 const INSET_RIGHT = "--ac-banner-inset-right";
 const BANNER_STYLES = ["noir-minimal", "command-center", "card-sections"];
 const PLAIN_STYLES = ["deep-space", "arctic-ops", "obsidian-mesh", "neon-circuit"];
-const PLAIN_INLINE = ["border", "border-left", "border-right", "margin", "margin-left", "margin-right"];
+const PLAIN_INLINE = [
+  "border",
+  "border-left",
+  "border-right",
+  "margin",
+  "margin-left",
+  "margin-right"
+];
 const bannerFor = (style: string): string => `[data-sidebar-style="${style}"] .root-agent-banner`;
 
-// The lift rule names exactly these six, the #2271 dot included; the component
+// The lift rule names exactly these six, the status dot included; the component
 // census that catches a seventh control is phase 9's test 4d.
 const LIFTED = [
   ".root-agent-banner > .session-item-mic-cancel",
@@ -55,7 +64,8 @@ function merged(selector: string): Map<string, string> {
   const rules = rulesFor(selector);
   if (rules.length === 0) throw new Error(`no rule carries ${selector}`);
   const out = new Map<string, string>();
-  for (const rule of rules) for (const [prop, value] of declarations(rule.body)) out.set(prop, value);
+  for (const rule of rules)
+    for (const [prop, value] of declarations(rule.body)) out.set(prop, value);
   return out;
 }
 
@@ -89,7 +99,7 @@ const specificityOf = (selector: string): number[] => [
 const compareSpecificity = (a: number[], b: number[]): number =>
   a.reduce((diff, value, index) => diff || value - b[index], 0);
 
-describe("#2236 phase 3 compact sidebar CSS bytes", () => {
+describe("phase 3 compact sidebar CSS bytes", () => {
   it("1+5. compact removes the scrollable and the banner rule touches no padding", () => {
     const removable = one(COMPACT_SCROLLABLE);
     expect(declValue(removable.body, "display")).toBe("none");
@@ -139,7 +149,9 @@ describe("#2236 phase 3 compact sidebar CSS bytes", () => {
     expect(decls.get("inline-size")).toBe("var(--ac-rail-width)");
     expect(decls.get("inline-size")).not.toContain("68");
     // Exactly one inline inset is set; the other stays auto, never over-constrained.
-    expect([decls.get("left"), decls.get("right")].filter((side) => side === "auto")).toHaveLength(1);
+    expect(
+      [decls.get("left"), decls.get("right")].filter((side) => side === "auto")
+    ).toHaveLength(1);
     expect(decls.get("left")).toBe("auto");
     expect(decls.get("right")).toBe("var(--ac-banner-inset-right)");
   });
@@ -224,7 +236,9 @@ describe("#2236 phase 3 compact sidebar CSS bytes", () => {
     expect(declValue(compact.body, "right")).toBe("0");
     expect(declValue(compact.body, "inline-size")).toBe("auto");
     // The first selector ties (0,3,0); the second wins (0,4,0), never file order.
-    expect(compareSpecificity(specificityOf(COMPACT_TOGGLE), specificityOf(LEFT_RAIL_TOGGLE))).toBe(0);
+    expect(
+      compareSpecificity(specificityOf(COMPACT_TOGGLE), specificityOf(LEFT_RAIL_TOGGLE))
+    ).toBe(0);
     expect(
       compareSpecificity(specificityOf(COMPACT_TOGGLE_LEFT), specificityOf(LEFT_RAIL_TOGGLE)),
     ).toBeGreaterThan(0);

@@ -1,7 +1,16 @@
+//! Base-command and profile-argument rules for coding-agent configuration.
+//! Owns canonical vs legacy `command` selection (`select_configuration_command`), leaf
+//! retention on save, duplicate-row correspondence via `StartupAgentRows`, and
+//! `validate_agent_commands`, which rejects manual resume flags for Claude, Codex and Antigravity.
+//! Command composition lives in `crate::config::command_text`.
+
 use super::super::{config_seed_dest_os_token_stem, validate_config_seed_dest, AppSettings};
 use super::{
     agent_order_permutation, finalize_agent_order, is_valid_profile_letter, validate_env_map,
     validate_env_rows, AgentConfig,
+};
+use crate::config::command_text::{
+    command_token_basename, compose_effective_command, normalize_legacy_agent_command,
 };
 use crate::config::local_overlay::PairedLeaf;
 use crate::session::profile::CodingAgentKind;
@@ -445,20 +454,18 @@ fn retain_candidate_row(
     Ok(())
 }
 
-/// The tree's only executable-stem rule, and the byte-for-byte twin of
-/// `executableTokenBasename` in `src/shared/profile-utils.ts`. It deliberately does
-/// not use `std::path::Path`, which ignores `\` off Windows (#2430).
-pub(crate) fn command_token_basename(token: &str) -> String {
-    let normalized = token.replace('\\', "/");
-    let leaf = match normalized.rsplit('/').next() {
-        Some(segment) if !segment.is_empty() => segment,
-        _ => normalized.as_str(),
-    };
-    let stem = match leaf.rsplit_once('.') {
-        Some((stem, ext)) if !ext.is_empty() => stem,
-        _ => leaf,
-    };
-    stem.to_lowercase()
+/// Reduce a coding-agent command to its executable basename (lowercase), mirroring
+/// the settings save path. `None` if the command does not tokenize.
+///
+/// Promoted this from private to `pub(crate)`. It is now the ONLY stem rule in the
+/// tree and a second one must not be written, in Rust or in TypeScript: the `starts_with`
+/// rule in the frontend's `suggestedContextRegex` must not be ported here or reused, for the
+/// reason `reseed_master_for_command` states - `pi` and `agent` false-match under a
+/// prefix rule. The watcher Settings UI gets its reach from `preview_watcher_reach` rather
+/// than reimplementing this.
+pub(crate) fn command_executable_basename(command: &str) -> Option<String> {
+    let normalized = normalize_legacy_agent_command(command).ok()?;
+    Some(command_token_basename(&normalized.shell))
 }
 
 pub(crate) fn token_has_unclosed_quote(token: &str, quote: char) -> bool {
@@ -546,12 +553,13 @@ fn validate_agent_row(agent: &AgentConfig) -> Result<(), String> {
         &format!("Agent \"{}\" env settings", agent.label),
     )?;
 
-    // #529 (G8): reject a bad instructions filename here so the user gets a
+    // Reject a bad instructions filename here so the user gets a
     // clear IPC error at save, not a silent fallback at launch. Empty/absent
     // is allowed (means "use the command-derived default").
     if let Some(f) = agent.instructions_filename.as_deref() {
         let f = f.trim();
-        if !f.is_empty() && !crate::config::agent_command::is_safe_instructions_filename(f) {
+        if !f.is_empty() && !crate::config::instructions_filename::is_safe_instructions_filename(f)
+        {
             return Err(format!(
                 "Agent \"{}\" instructions filename is invalid: must be a bare .md filename \
                     with no path separators",
@@ -564,31 +572,31 @@ fn validate_agent_row(agent: &AgentConfig) -> Result<(), String> {
 }
 
 fn validate_agent_config_seed(agent: &AgentConfig) -> Result<(), String> {
-    // #598: reject a bad config-seed dest at save so the user gets a clear
+    // Reject a bad config-seed dest at save so the user gets a clear
     // IPC error here, not a silent fail-soft skip at launch. Inactive
     // (disabled or empty dest) is allowed (means "no seeding").
-    if let Some(seed) = agent.config_seed.as_ref() {
-        if seed.is_active() {
-            validate_config_seed_dest(&seed.dest)
-                .map_err(|e| format!("Agent \"{}\" config seed is invalid: {}", agent.label, e))?;
-            // #2162: a dest ending in an OS token names the same folder as
-            // the OS variant of the shorter dest. Warn, never reject.
-            if let Some(stem) = config_seed_dest_os_token_stem(&seed.dest) {
-                if stem.is_empty() {
-                    log::warn!(
-                        "[config-seed] agent \"{}\" dest '{}' is only an OS token suffix",
-                        agent.label,
-                        seed.dest.trim()
-                    );
-                } else {
-                    log::warn!(
-                        "[config-seed] agent \"{}\" dest '{}' ends with an OS token; it names \
+    if let Some(seed) = agent.config_seed.as_ref()
+        && seed.is_active()
+    {
+        validate_config_seed_dest(&seed.dest)
+            .map_err(|e| format!("Agent \"{}\" config seed is invalid: {}", agent.label, e))?;
+        // A dest ending in an OS token names the same folder as
+        // the OS variant of the shorter dest. Warn, never reject.
+        if let Some(stem) = config_seed_dest_os_token_stem(&seed.dest) {
+            if stem.is_empty() {
+                log::warn!(
+                    "[config-seed] agent \"{}\" dest '{}' is only an OS token suffix",
+                    agent.label,
+                    seed.dest.trim()
+                );
+            } else {
+                log::warn!(
+                    "[config-seed] agent \"{}\" dest '{}' ends with an OS token; it names \
                             the same template folder as the OS variant of dest '{}'",
-                        agent.label,
-                        seed.dest.trim(),
-                        stem
-                    );
-                }
+                    agent.label,
+                    seed.dest.trim(),
+                    stem
+                );
             }
         }
     }
@@ -608,7 +616,7 @@ fn validate_profile_cells(settings: &AppSettings) -> Result<(), String> {
                 &format!("Coding agent profile '{agent_id}:{letter}' env settings"),
             )?;
             if cell.enabled && !cell.command.trim().is_empty() {
-                // #597 - the cell holds params appended to the agent base command,
+                // The cell holds params appended to the agent base command,
                 // so validate the COMPOSED effective command. Otherwise a banned
                 // provider flag (Claude --continue/-c or Codex manual resume /
                 // Antigravity --continue/-c) placed in the cell params escapes the
@@ -621,8 +629,7 @@ fn validate_profile_cells(settings: &AppSettings) -> Result<(), String> {
                     .iter()
                     .find(|a| a.id == *agent_id)
                     .map_or("", |a| a.command.as_str());
-                let effective =
-                    crate::config::agent_command::compose_effective_command(base, &cell.command);
+                let effective = compose_effective_command(base, &cell.command);
                 validate_agent_command_text(
                     &format!("Coding agent profile '{agent_id}:{letter}'"),
                     &effective,
@@ -635,13 +642,13 @@ fn validate_profile_cells(settings: &AppSettings) -> Result<(), String> {
 }
 
 pub(crate) fn validate_agent_command_text(context: &str, command: &str) -> Result<(), String> {
-    let normalized = crate::config::agent_command::normalize_legacy_agent_command(command)
+    let normalized = normalize_legacy_agent_command(command)
         .map_err(|e| format!("{context}: invalid command: {e}. command={command:?}"))?;
 
     // Pi selectors are user-authored configuration and intentionally outrank AC
     // automation. Canonical Pi identity must win before the independent legacy
     // provider-token scans below inspect model or provider option values.
-    // #1873 - the same holds for a directly configured Muse: any configured
+    // The same holds for a directly configured Muse: any configured
     // argument (resume, --last, UUID, prompt, --workspace ...) is user-authored,
     // suppresses AC injection, and is neither validated nor rewritten here. A
     // wrapper (`env muse ...`) is not Muse and keeps the legacy scans below.
@@ -657,34 +664,33 @@ pub(crate) fn validate_agent_command_text(context: &str, command: &str) -> Resul
     token_strings.extend(normalized.shell_args);
     let tokens: Vec<&str> = token_strings.iter().map(String::as_str).collect();
 
-    if let Some(claude_idx) = find_provider_token(&tokens, "claude") {
-        if tokens[claude_idx + 1..].iter().any(|token| {
+    if let Some(claude_idx) = find_provider_token(&tokens, "claude")
+        && tokens[claude_idx + 1..].iter().any(|token| {
             token.eq_ignore_ascii_case("--continue") || token.eq_ignore_ascii_case("-c")
-        }) {
-            return Err(format!(
-                "{context}: Claude commands must not include --continue or -c"
-            ));
-        }
+        })
+    {
+        return Err(format!(
+            "{context}: Claude commands must not include --continue or -c"
+        ));
     }
 
-    if let Some(codex_idx) = find_provider_token(&tokens, "codex") {
-        if codex_has_manual_resume(&tokens, codex_idx) {
-            return Err(format!(
-                "{context}: Codex commands must not include resume or --last; AgentsCommander \
+    if let Some(codex_idx) = find_provider_token(&tokens, "codex")
+        && codex_has_manual_resume(&tokens, codex_idx)
+    {
+        return Err(format!(
+            "{context}: Codex commands must not include resume or --last; AgentsCommander \
                     injects codex resume --last automatically"
-            ));
-        }
+        ));
     }
 
     if let Some(antigravity_idx) =
         find_provider_token(&tokens, "agy").or_else(|| find_provider_token(&tokens, "antigravity"))
+        && antigravity_has_manual_resume(&tokens, antigravity_idx)
     {
-        if antigravity_has_manual_resume(&tokens, antigravity_idx) {
-            return Err(format!(
-                "{context}: Antigravity commands must not include --continue or -c; \
+        return Err(format!(
+            "{context}: Antigravity commands must not include --continue or -c; \
                     AgentsCommander injects agy --continue automatically"
-            ));
-        }
+        ));
     }
 
     Ok(())

@@ -1,44 +1,45 @@
 use super::{
-    IdentityReferenceCompleteProof, IdentityReferenceError, IdentityReferencePhysicalState,
-    IdentityReferenceProtectedRevision, ProfileCellConfig,
+    AppSettings, IdentityReferenceCompleteProof, IdentityReferenceError,
+    IdentityReferencePhysicalState, IdentityReferenceProtectedRevision, ProfileCellConfig,
 };
+use crate::config::coding_agents_catalog::publication as catalog_publication;
+use crate::config::instance_artifacts::CODING_AGENTS_BASE_FILENAME;
 use crate::filesystem::settings_sources;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-mod coordination;
+pub(crate) mod coordination;
 mod identity;
-mod inventory;
-mod prepare;
+pub(crate) mod inventory;
+pub(crate) mod prepare;
 mod proof;
-mod publication;
+pub(crate) mod publication;
 mod read;
 
+#[cfg(test)]
 pub(crate) use coordination::read_own_source_journal;
-pub(crate) use coordination::read_source_transition;
 #[cfg(test)]
 pub(crate) use coordination::source_transition_effect_counts;
 #[cfg(test)]
 pub(crate) use coordination::source_transition_publication_counts;
+#[cfg(test)]
 pub(crate) use coordination::IdentityWriteLease;
-pub(crate) use coordination::SourceDiscoveryWitness;
-pub(crate) use coordination::SourceIdentityMapping;
-pub(crate) use coordination::SourceInventoryTarget;
 #[cfg(test)]
 pub(crate) use coordination::SourceLocalInventory;
+#[cfg(test)]
 pub(crate) use coordination::SourceLocalProgress;
-pub(crate) use coordination::SourcePacketRecord;
+#[cfg(test)]
 pub(crate) use coordination::SourceReceipt;
-pub(crate) use coordination::SourceTransitionPhase;
-pub(crate) use coordination::SourceTransitionStatus;
+#[cfg(test)]
 pub(crate) use coordination::SourceWriteContext;
 pub use identity::configuration_identity;
 pub(crate) use identity::configuration_identity_debug;
 #[cfg(test)]
 pub(crate) use identity::identity_digest;
 pub use identity::identity_persisted_name;
+pub(crate) use identity::identity_violation_message;
 pub(crate) use identity::pair_identity;
 pub(crate) use identity::pair_identity_debug;
 pub(crate) use identity::physical_identity_violations;
@@ -47,6 +48,7 @@ pub use identity::refresh_agent_id_hashes;
 pub(crate) use identity::refresh_pair_id_hashes;
 pub(crate) use identity::refresh_physical_pair_id_hashes;
 pub(crate) use identity::source_transition_digest;
+pub(crate) use identity::validate_configuration_identity_delta;
 pub use identity::validate_identity_snapshot;
 #[cfg(test)]
 pub(crate) use identity::validate_identity_snapshot_with_digest;
@@ -54,44 +56,36 @@ pub(crate) use identity::validate_physical_identity_delta;
 pub use identity::IdentitySnapshotEntry;
 pub use identity::IdentityValidationCode;
 pub use identity::IdentityValidationError;
-pub(crate) use inventory::recover_source_target_packet;
 #[cfg(test)]
 pub(crate) use inventory::source_inventory_digest;
 #[cfg(test)]
 pub(crate) use inventory::source_inventory_projection;
-pub(crate) use inventory::source_inventory_target;
-pub(crate) use inventory::source_original_mappings;
-pub(crate) use inventory::verify_completed_source_target;
-pub(crate) use inventory::SourceDiscoveredTargetEvidence;
+#[cfg(test)]
 pub(crate) use inventory::SourceInventoryCapture;
+#[cfg(test)]
 pub(crate) use inventory::SourceInventoryInputs;
+#[cfg(test)]
 pub(crate) use inventory::SourceInventoryProof;
-pub(crate) use inventory::SourceMembershipTopology;
 #[cfg(test)]
 pub(crate) use prepare::prepare_settings_without_source_write;
 #[cfg(test)]
 pub(crate) use prepare::prepare_source_candidate;
+#[cfg(test)]
 pub(crate) use prepare::prepare_source_candidate_with_original_links;
-pub(crate) use prepare::raw_entries;
 #[cfg(test)]
 pub(crate) use prepare::require_source_original_units;
-pub(crate) use prepare::source_general_field_names;
 #[cfg(test)]
 pub(crate) use prepare::PreparedSourceCandidate;
 #[cfg(test)]
 pub(crate) use prepare::SourceOriginalProofAggregate;
 #[cfg(test)]
 pub(crate) use prepare::SOURCE_GENERAL_PROTECTED;
-pub(crate) use publication::publish_source_intent_with_validation;
 #[cfg(test)]
 pub(crate) use publication::read_own_source_intent;
-pub(crate) use publication::source_complete_proof;
-pub(crate) use publication::update_own_source_journal_with_validation;
 pub(crate) use read::decode_registered_raw;
 pub(crate) use read::list_active_sources;
 pub(crate) use read::read_source_snapshot;
 pub(crate) use read::source_diagnostic;
-pub(crate) use read::source_snapshot_from_original;
 pub(crate) use read::LegacyCompatibilityOrigin;
 #[cfg(test)]
 pub(crate) use read::LegacyOriginUnit;
@@ -99,7 +93,7 @@ pub(crate) use read::OriginInputs;
 pub(crate) use read::RawSourceSnapshot;
 pub(crate) use read::SourceReadContext;
 
-// #2892 P01: additive source-aware contracts. These are data and pure helpers;
+// P01: additive source-aware contracts. These are data and pure helpers;
 // none of them changes the legacy selection, settings or persistence paths.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -128,6 +122,38 @@ pub enum SourceKind {
     CatalogProject,
     CatalogPersonal,
     RegisteredInstance,
+}
+
+/// The first non-empty trimmed entry of `project_paths`, else the legacy
+/// `project_path` (non-empty trimmed), else `None`. Single deterministic head
+/// rule, mirroring the canonical `selected_head: project_paths.first()`
+/// semantics (`settings.rs`). No canonicalization: a stale raw path is reported
+/// as `baseUnavailable` at read time (absent file -> unavailable, absent dir ->
+/// fail-soft seed skip). Archived projects are never the primary.
+pub(crate) fn primary_project_root(settings: &super::AppSettings) -> Option<PathBuf> {
+    for entry in &settings.project_paths {
+        let trimmed = entry.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    settings
+        .project_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(PathBuf::from)
+}
+
+pub(crate) fn independent_catalog_path(ac_dir: &Path, kind: SourceKind) -> Option<PathBuf> {
+    match kind {
+        SourceKind::CatalogBase => {
+            Some(catalog_publication::catalog_dir(ac_dir).join(CODING_AGENTS_BASE_FILENAME))
+        }
+        SourceKind::CatalogProject => Some(catalog_publication::project_catalog_path(ac_dir)),
+        SourceKind::CatalogPersonal => Some(catalog_publication::local_catalog_path(ac_dir)),
+        SourceKind::RegisteredInstance => None,
+    }
 }
 
 /// Logical source only. A backend resolver must derive and authorize its locator
@@ -270,7 +296,7 @@ pub struct SourceSnapshot<Agent> {
     pub context_revision: String,
 }
 
-// #2897 P03: compiled gate; no caller-controlled activation bypass.
+// P03: compiled gate; no caller-controlled activation bypass.
 pub(crate) const fn source_protocol_active() -> bool {
     false
 }
@@ -368,7 +394,7 @@ pub(crate) enum SourceCoordinationError {
     #[error("sourceCoordinationIo: {0}")]
     Io(String),
 }
-// #2893 P02: internal readers and pure preparations. No caller publishes these
+// P02: internal readers and pure preparations. No caller publishes these
 // plans yet; the existing whole-settings save remains the production boundary.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum SourcePreparationError {
@@ -385,13 +411,22 @@ pub(crate) enum SourcePreparationError {
     #[error("sourceReadOnly")]
     ReadOnly,
     // Removing this variant also requires changing source/read.rs.
-    #[allow(dead_code)]
+    #[allow(
+        dead_code,
+        reason = "kept for source/read.rs; constructed after source activation"
+    )]
     #[error("independentFormatRequired")]
     IndependentFormatRequired,
     #[error("invalidSourceCandidate")]
     InvalidCandidate,
     // Constructed by the general-only preparation, which is currently test-only.
-    #[allow(dead_code)]
+    #[cfg_attr(
+        not(test),
+        allow(
+            dead_code,
+            reason = "constructed by the general-only preparation, which is test-only"
+        )
+    )]
     #[error("protectedSettingsField")]
     ProtectedSettingsField,
     #[error("{0}")]
@@ -407,6 +442,51 @@ pub(crate) fn source_bytes_revision(bytes: &[u8]) -> SourceRevision {
     SourceRevision::Bytes {
         sha256: format!("{:x}", Sha256::digest(bytes)),
     }
+}
+
+pub(crate) fn raw_entries(value: &Value, key_name: &str) -> BTreeMap<String, Value> {
+    value
+        .get("agents")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            entry
+                .get(key_name)
+                .and_then(Value::as_str)
+                .map(|key| (key.into(), entry.clone()))
+        })
+        .collect()
+}
+
+pub(crate) fn source_general_field_names() -> Vec<&'static str> {
+    struct Fields<'a>(&'a mut Vec<&'static str>);
+    impl<'de> serde::Deserializer<'de> for Fields<'_> {
+        type Error = serde::de::value::Error;
+        fn deserialize_any<V: serde::de::Visitor<'de>>(
+            self,
+            _: V,
+        ) -> Result<V::Value, Self::Error> {
+            Err(serde::de::Error::custom("field table only"))
+        }
+        fn deserialize_struct<V: serde::de::Visitor<'de>>(
+            self,
+            _: &'static str,
+            fields: &'static [&'static str],
+            _: V,
+        ) -> Result<V::Value, Self::Error> {
+            self.0.extend_from_slice(fields);
+            Err(serde::de::Error::custom("field table captured"))
+        }
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+            bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct
+            map enum identifier ignored_any
+        }
+    }
+    let mut names = Vec::new();
+    let _ = AppSettings::deserialize(Fields(&mut names));
+    names
 }
 
 /// Unknown evidence is not physical absence and is never a CAS precondition.
@@ -441,6 +521,42 @@ impl OriginPhysicalInput {
         }
     }
 }
+
+// This is metadata only; original candidate bytes stay in the private Intent.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SourceIdentityMapping {
+    pub(crate) entry_hint: String,
+    pub(crate) old_calculated_id: Option<String>,
+    pub(crate) new_calculated_id: Option<String>,
+    pub(crate) profiles: BTreeMap<String, (Option<String>, Option<String>)>,
+    pub(crate) unavailable: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SourceDiscoveryWitness {
+    pub(crate) registry: Vec<String>,
+    pub(crate) parents: Vec<PathBuf>,
+    pub(crate) slots: Vec<(PathBuf, bool)>,
+    pub(crate) membership: Vec<(PathBuf, Vec<PathBuf>)>,
+}
+
+/// Private locators are frozen by the backend's complete authorized inventory.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SourceInventoryTarget {
+    pub(crate) root: PathBuf,
+    pub(crate) root_object: (u64, u64),
+    pub(crate) decisions: PathBuf,
+    pub(crate) state: PathBuf,
+    pub(crate) reservation: PathBuf,
+    pub(crate) before_protected: [IdentityReferenceProtectedRevision; 2],
+    pub(crate) original_selections: Vec<ConfigurationRef>,
+    #[serde(default)]
+    pub(crate) original_physical: Option<[IdentityReferencePhysicalState; 2]>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct SourceOriginalInventoryEvidence {
@@ -453,6 +569,30 @@ pub(crate) struct SourceOriginalInventoryEvidence {
     pub(crate) topology: SourceMembershipTopology,
     pub(crate) inventory_digest: String,
 }
+
+pub(crate) type SourceMembershipTarget = (PathBuf, (u64, u64), PathBuf, PathBuf, PathBuf);
+
+/// Private, backend-validated topology; never a deserialized authority token.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SourceMembershipTopology {
+    pub(crate) registry: Vec<String>,
+    pub(crate) directories: Vec<(PathBuf, (u64, u64))>,
+    pub(crate) slots: Vec<(PathBuf, bool)>,
+    pub(crate) membership: Vec<(PathBuf, Vec<PathBuf>)>,
+    pub(crate) targets: Vec<SourceMembershipTarget>,
+    // Slot coordinate is structural: mutable selection values are excluded.
+    pub(crate) links: Vec<(PathBuf, String, SourceRef, String)>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct SourceDiscoveredTargetEvidence {
+    pub(crate) target: SourceInventoryTarget,
+    pub(crate) slots: Vec<(SourceOriginalSlot, ConfigurationRef)>,
+    pub(crate) affected: bool,
+}
+
 /// Backend semantic coordinate; history cannot manufacture matrix-default authority.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -528,84 +668,6 @@ pub(crate) fn source_factory_guard_cut() -> Result<(), IdentityReferenceError> {
         state.set((count, fail_at));
         Ok(())
     })
-}
-
-impl SourceInventoryProof {
-    /// Rebuild original proof groups from the SAME saved before source and target
-    /// images, after current source/packet authority has been independently checked.
-    pub(crate) fn restore_original_links(
-        &self,
-        context: &SourceReadContext,
-    ) -> Result<(), SourceCoordinationError> {
-        let original = self
-            .inventory
-            .original_evidence
-            .as_ref()
-            .ok_or(SourceCoordinationError::Invalid)?;
-        let raw = match &original.source_before {
-            IdentityReferencePhysicalState::Absent => OriginPhysicalInput::Absent,
-            IdentityReferencePhysicalState::Bytes { bytes, .. } => {
-                if IdentityReferencePhysicalState::from_bytes(bytes.clone())
-                    != original.source_before
-                {
-                    return Err(SourceCoordinationError::Invalid);
-                }
-                OriginPhysicalInput::Bytes(bytes.clone())
-            }
-        };
-        if raw.revision().as_ref() != Some(&original.expected_source) {
-            return Err(SourceCoordinationError::Invalid);
-        }
-        let binding = self
-            .inventory
-            .origin_binding
-            .as_ref()
-            .ok_or(SourceCoordinationError::Invalid)?;
-        let mut inputs = OriginInputs::read(context);
-        if inputs.binding.settings != binding.settings
-            || inputs.binding.overlay != binding.overlay
-            || inputs.binding.context != binding.context
-        {
-            return Err(SourceCoordinationError::Stale);
-        }
-        if self.inventory.source.kind == SourceKind::RegisteredInstance {
-            if binding.registered.as_ref() != Some(&original.expected_source) {
-                return Err(SourceCoordinationError::Invalid);
-            }
-            inputs.registered = raw.clone();
-        } else if inputs.binding.registered != binding.registered {
-            return Err(SourceCoordinationError::Stale);
-        }
-        inputs.binding = binding.clone();
-        let origin = LegacyCompatibilityOrigin::classify(&inputs);
-        let snapshot = source_snapshot_from_original(context, &self.inventory.source, raw)
-            .map_err(|_| SourceCoordinationError::Invalid)?;
-        let captured = SourceInventoryCapture::capture(
-            original.discovery.clone(),
-            original.discovered.clone(),
-            &snapshot,
-            &origin,
-            &self.inventory.physical_source_key,
-        )
-        .map_err(|_| SourceCoordinationError::Invalid)?;
-        if captured.objects != original.objects || captured.topology != original.topology {
-            return Err(SourceCoordinationError::Stale);
-        }
-        let selected: Vec<_> = original
-            .discovered
-            .iter()
-            .filter(|target| target.affected)
-            .map(|record| {
-                let mut target = record.target.clone();
-                target.original_physical = None;
-                target
-            })
-            .collect();
-        if selected != self.inventory.targets {
-            return Err(SourceCoordinationError::Invalid);
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]

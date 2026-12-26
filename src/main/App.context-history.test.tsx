@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// #3532 P07 - the context history is hosted in the central pane next to the
+// The context history is hosted in the central pane next to the
 // always-mounted terminal and sidebar, desktop only, for the sidebar's
 // selected project and without any fallback project.
 import { render } from "solid-js/web";
@@ -79,7 +79,11 @@ vi.mock("../sidebar/stores/workgroup-groups", async (original) => {
   const activeProjectPath = () => () => h.activeKey;
   return {
     ...real,
-    workgroupGroupsStore: override(real.workgroupGroupsStore, "activeProjectPath", activeProjectPath),
+    workgroupGroupsStore: override(
+      real.workgroupGroupsStore,
+      "activeProjectPath",
+      activeProjectPath
+    ),
   };
 });
 vi.mock("../context-history/App", async () => {
@@ -129,7 +133,7 @@ async function mountMain(): Promise<HTMLDivElement> {
 const pane = () => document.querySelector('[data-ac-testid="main.contextHistoryPane"]');
 const historyCalls = () => fake.calls.filter((call) => call.cmd.startsWith("get_context_history"));
 
-describe("MainApp context history host (#3532 P07)", () => {
+describe("MainApp context history host", () => {
   beforeEach(() => {
     h.isTauri = true;
     h.activeKey = null;
@@ -191,7 +195,7 @@ describe("MainApp context history host (#3532 P07)", () => {
     await mountMain();
     centralViewStore.showContextHistory();
     await flush();
-    expect(pane()?.textContent).toBe("Elegí un proyecto para consultar su historial.");
+    expect(pane()?.textContent).toBe("Choose a project to view its history.");
     expect(h.mounts).toEqual([]);
   });
 

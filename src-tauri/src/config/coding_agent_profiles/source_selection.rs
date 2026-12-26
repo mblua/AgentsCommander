@@ -1,3 +1,6 @@
+//! Finds the source config a replica selection comes from and lists the
+//! available sources. It reads only; it does not publish a selection.
+
 use super::paths::{
     canonical_existing_dir, same_canonical_path, validate_profile_selection_agent_path,
 };
@@ -453,7 +456,6 @@ pub(crate) fn prepare_identity_reference_patch(
 
 /// Resume executes the original packet; it never prepares new caller images.
 /// The pure validation callback borrows existing C/source/target authority.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_identity_reference_patch(
     decisions: &Path,
     state: &Path,

@@ -1,3 +1,10 @@
+//! Probe process ownership: `ProbeProcessOwner` spawns a probe, caps its output at
+//! `PROBE_OUTPUT_CAP` and settles child, readers and native tree before returning.
+//! `RetainedProbeOwner` keeps settling after a panic or cancellation.
+//! Outcome types live in `outcome`; native tree proof in `native_proof`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::time::Duration;
 
 use futures::future::{BoxFuture, Shared};
@@ -347,6 +354,10 @@ impl ProbeProcessOwner {
         timeout: Duration,
         cancel: &mut tokio::sync::watch::Receiver<bool>,
     ) -> ProbeWait {
+        #[allow(
+            clippy::expect_used,
+            reason = "wait runs only while the probe child is owned"
+        )]
         let child = self.child.as_mut().expect("probe child owner");
         tokio::select! {
             result = child.wait() => ProbeWait::Exited(result),
@@ -383,7 +394,8 @@ impl ProbeProcessOwner {
                         }
                         #[cfg(unix)]
                         if self.pgid > 0 {
-                            // SAFETY: this remains the retained group identity.
+                            // SAFETY: self.pgid > 0 makes its negation a representable group
+                            // selector. kill accepts SIGKILL and has no caller-memory arguments.
                             unsafe {
                                 libc::kill(-self.pgid, libc::SIGKILL);
                             }
@@ -407,8 +419,9 @@ impl ProbeProcessOwner {
         }
         #[cfg(unix)]
         if self.pgid > 0 {
-            // SAFETY: this is the positive process-group id created by
-            // `Command::process_group(0)` for this probe owner.
+            // SAFETY: spawn records pgid using i32::try_from(child.id()); the > 0 guard
+            // makes its negation representable. kill accepts this group selector and SIGKILL
+            // without accessing caller memory.
             let killed = unsafe { libc::kill(-self.pgid, libc::SIGKILL) };
             if killed != 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH) {
                 defects.push(format!(
@@ -453,7 +466,8 @@ impl ProbeProcessOwner {
         }
         #[cfg(unix)]
         if !cleanup_required && self.pgid > 0 {
-            // SAFETY: same owned positive group identity as above.
+            // SAFETY: self.pgid > 0 above makes its negation a representable group
+            // selector. kill accepts SIGKILL and takes no pointers into Rust memory.
             unsafe {
                 libc::kill(-self.pgid, libc::SIGKILL);
             }

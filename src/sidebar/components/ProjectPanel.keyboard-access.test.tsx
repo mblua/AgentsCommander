@@ -16,7 +16,7 @@ import { sessionsStore } from "../stores/sessions";
 import { ROW_KEY_PROXY_CLASS } from "./RowKeyProxy";
 import { loopSummaryFixture as loop } from "./loop-summary-fixture";
 
-// #2657 - the 5 collapsible ProjectPanel headers toggle by keyboard through their row key proxy.
+// The 5 collapsible ProjectPanel headers toggle by keyboard through their row key proxy.
 const root = "C:\\Project";
 const room = `${root}\\.ac\\wg-2-dev-team`;
 const agent = "AgentsCommander_ac/__agent_dev-webpage-ui";
@@ -56,7 +56,12 @@ describe("ProjectPanel header keyboard access", () => {
       teams: [{ name: "frontend-team", agents: [agent], coordinator: agent }],
       workgroups: [{
         name: "wg-2-dev-team", path: room, task: null, taskTitle: "Task",
-        agents: [{ name: "dev-webpage-ui", path: `${room}\\__agent_dev-webpage-ui`, repoPaths: [], isCoordinator: true }],
+        agents: [{
+          name: "dev-webpage-ui",
+          path: `${room}\\__agent_dev-webpage-ui`,
+          repoPaths: [],
+          isCoordinator: true
+        }],
       }],
       loops: [loop()],
     }));

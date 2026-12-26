@@ -1,10 +1,59 @@
+//! Test seams for the remote watcher: the `gh` spawner, local git runner, `gh` probe, jitter
+//! source, publication clock and emitter, bundled as `RemoteSweeperSeams`. Also classifies a
+//! `gh` call's output into a `FailureKind` from its text.
+//! It does NOT wire the production seams; `RemoteSweeper::production_seams` in `sweeper` does.
+
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use serde::Serialize;
 
-use super::{GhCommandSpec, RemoteActivityPayload};
+use super::gh_command::GhCommandSpec;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum CiState {
+    Unknown,
+    Idle,
+    Running,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum StalenessState {
+    Unknown,
+    Current,
+    Stale,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS), ts(rename = "RemoteActivityUpdate"))]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct RemoteActivityPayload {
+    pub(super) repo_paths: Vec<String>,
+    pub(super) ci_states: Vec<CiState>,
+    pub(super) staleness_states: Vec<StalenessState>,
+    pub(super) behind_by: Vec<Option<u32>>,
+}
+
+pub(crate) async fn run_query<T, P>(
+    spawner: &GhSpawner,
+    spec: GhCommandSpec,
+    parse: P,
+) -> Result<T, FailureKind>
+where
+    P: FnOnce(&str) -> Result<T, FailureKind>,
+{
+    match (spawner)(spec).await {
+        Ok(output) if output.success => parse(&output.stdout),
+        Ok(output) => Err(failure_kind(&output)),
+        Err(kind) => Err(kind),
+    }
+}
 
 /// The emitter seam's boxed shape, named so the struct field is not a
 /// `clippy::type_complexity` trigger.

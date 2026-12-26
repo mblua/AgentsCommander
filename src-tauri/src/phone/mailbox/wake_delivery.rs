@@ -1,21 +1,33 @@
+//! Wake delivery on `MailboxPoller`: outbox action/mode validation, `deliver_outbox_tail`,
+//! and the wake engine (`deliver_wake`, `deliver_validated_wake`, `deliver_wake_engine`).
+//! Covers peer wakes, cold peer text admission and owned peer replacement, with
+//! snapshot and source-currency checks for replacements.
+
 use super::handoff::resolve_remote_pty_command;
 use super::notice::{
     internal_system_envelope, parse_remote_pty_command, sender_name_for_session_cwd_with_root_flag,
     OutboxOrigin, WakeDeliveryOrigin, ERR_INVALID_DISPATCH_PROFILE,
 };
 use super::poller::{
-    owned_replacement_launch_recipe, MailboxPoller, OutboxAuthenticationFacts, OutboxStage,
-    OwnedPeerTarget, OwnedPeerWakeExecution, OwnedPeerWakeStep, ValidatedWake,
+    log_wake_ended_without_input, owned_replacement_launch_recipe, MailboxPoller,
+    OutboxAuthenticationFacts, OutboxStage, OwnedPeerTarget, OwnedPeerWakeExecution,
+    OwnedPeerWakeStep, ReplacementWait, RetainedExit, ValidatedWake, WakeDeadline,
+    ERR_WAKE_RETAINED,
 };
 #[cfg(test)]
 use super::pty_claim::MailboxTestHooks;
 use super::pty_claim::{ResponseWakeWork, WakeDelivery};
 use crate::config::teams;
+use crate::path_identity::VerifiedPathIdentity;
 use crate::phone::mailbox::host::MailboxHost;
 use crate::phone::types::OutboxMessage;
 use crate::pty::backend::SessionBackendKind;
 use crate::pty::manager::PtyManager;
+use crate::session::create_contracts::OwnedReplacementCreateRequest;
 use crate::session::manager::SessionManager;
+use crate::session::selection::{
+    PreparedOwnedReplacement, ReplacementAdmissionStep, ResolvedReplacement, SelectionCoordinator,
+};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -36,14 +48,8 @@ fn owned_replacement_work(
 }
 
 fn owned_replacement_directories(
-    request: &crate::session::create_contracts::OwnedReplacementCreateRequest,
-) -> Result<
-    (
-        crate::path_identity::VerifiedPathIdentity,
-        crate::path_identity::VerifiedPathIdentity,
-    ),
-    String,
-> {
+    request: &OwnedReplacementCreateRequest,
+) -> Result<(VerifiedPathIdentity, VerifiedPathIdentity), String> {
     let physical = crate::path_identity::verify_directory(Path::new(&request.cwd))
         .map_err(|_| "targetCreateGateUnavailable".to_string())?;
     let replica = teams::strict_wg_replica_anchor_from_cwd(Path::new(&request.cwd))
@@ -58,10 +64,10 @@ fn owned_replacement_request(
     plan: super::notice::ResolvedWakeSpawnPlan,
     skip_tooling_save: bool,
 ) -> (
-    crate::session::create_contracts::OwnedReplacementCreateRequest,
+    OwnedReplacementCreateRequest,
     super::notice::ResolvedWakeAgentCommand,
 ) {
-    let request = crate::session::create_contracts::OwnedReplacementCreateRequest {
+    let request = OwnedReplacementCreateRequest {
         shell: plan.spawn_shell,
         shell_args: plan.spawn_args,
         cwd: crate::path_utils::normalize_windows_verbatim_path(&plan.cwd),
@@ -80,7 +86,7 @@ async fn owned_snapshot(
     manager: &SessionManager,
     directory: &Path,
     msg: &OutboxMessage,
-    physical: &crate::path_identity::VerifiedPathIdentity,
+    physical: &VerifiedPathIdentity,
     previous_id: Uuid,
 ) -> (
     bool,
@@ -128,9 +134,9 @@ async fn owned_peer_completion(
     pty: &Arc<Mutex<PtyManager>>,
 ) -> Result<OwnedPeerWakeStep, String> {
     #[cfg(test)]
-    if matches!(&result, Ok(OwnedPeerWakeStep::Retained)) {
+    if matches!(&result, Ok(OwnedPeerWakeStep::Retained(_))) {
         // The accepted core has actually returned; its public wake caller
-        // intentionally remains pending below. This is observation only.
+        // now ends with an error (#3263). This is observation only.
         let _ = completion
             .fixture_reached(crate::session::selection::ReplacementFixtureCut::SourceRetainedReturn)
             .await;
@@ -148,6 +154,25 @@ async fn owned_peer_completion(
         }
     }
     result
+}
+
+fn log_core_end(result: &Result<OwnedPeerWakeStep, String>, id: &str, to: &str, previous: Uuid) {
+    if let Err(error) = result {
+        if error.starts_with(ERR_WAKE_RETAINED) {
+            log_wake_ended_without_input(id, to, Some(previous), error);
+        }
+    }
+}
+
+fn retained_wake_error(msg: &OutboxMessage, previous: Uuid, exit: &RetainedExit) -> String {
+    let error = format!("{ERR_WAKE_RETAINED}: stage={} rollback=none", exit.stage);
+    log_wake_ended_without_input(
+        &msg.id,
+        &msg.to,
+        Some(exit.session.unwrap_or(previous)),
+        &error,
+    );
+    error
 }
 
 impl MailboxPoller {
@@ -252,7 +277,7 @@ impl MailboxPoller {
         let mut delivery = self.delivery_poller();
         delivery.codex_clear_source = Some(path.to_path_buf());
         match delivery
-            .deliver_validated_wake(app, &validated, comanaged)
+            .deliver_validated_wake(app, &validated, comanaged, None)
             .await
         {
             Ok(annotated) => self.move_to_delivered(app, path, &annotated).await,
@@ -307,49 +332,25 @@ impl MailboxPoller {
         .await
     }
 
-    /// #2232 phase 7: deliver a wake whose origin is the Co-managed provenance
-    /// queue. `comanaged` is display-only and never part of routing; the
-    /// existing entry points stay attribution-free.
-    async fn deliver_wake_with_attribution<S: MailboxHost>(
-        &self,
-        app: &S,
-        msg: &OutboxMessage,
-        origin: WakeDeliveryOrigin,
-        comanaged: bool,
-        response: Option<&ResponseWakeWork>,
-    ) -> Result<OutboxMessage, String> {
-        self.deliver_wake_engine(
-            app,
-            WakeDelivery::Peer {
-                message: msg,
-                origin,
-                comanaged,
-                response,
-            },
-        )
-        .await
-    }
-
-    /// Single private entry for every wake delivery kind. The variant is selected only by
-    /// code: serialized peer messages can enter only `Peer`, while the validated target,
-    /// notice, cancellation, and guard capability are required for `InternalSystem`.
-    /// Returns the annotated `OutboxMessage` for the `Delivered:` receipt; the
-    /// internal-system arm builds its own envelope (it holds no serialized message).
     pub(crate) async fn deliver_validated_wake<S: MailboxHost>(
         &self,
         app: &S,
         validated: &ValidatedWake,
         comanaged: bool,
+        deadline: Option<WakeDeadline>,
     ) -> Result<OutboxMessage, String> {
-        if !comanaged && validated.response.is_none() {
+        if deadline.is_none() && !comanaged && validated.response.is_none() {
             return self.deliver_wake(app, &validated.message).await;
         }
-        self.deliver_wake_with_attribution(
+        self.deliver_wake_engine_at(
             app,
-            &validated.message,
-            WakeDeliveryOrigin::FilesystemPoller,
-            comanaged,
-            validated.response.as_ref(),
+            WakeDelivery::Peer {
+                message: &validated.message,
+                origin: WakeDeliveryOrigin::FilesystemPoller,
+                comanaged,
+                response: validated.response.as_ref(),
+            },
+            deadline,
         )
         .await
     }
@@ -358,6 +359,15 @@ impl MailboxPoller {
         &self,
         app: &S,
         delivery: WakeDelivery<'_>,
+    ) -> Result<OutboxMessage, String> {
+        self.deliver_wake_engine_at(app, delivery, None).await
+    }
+
+    async fn deliver_wake_engine_at<S: MailboxHost>(
+        &self,
+        app: &S,
+        delivery: WakeDelivery<'_>,
+        deadline: Option<WakeDeadline>,
     ) -> Result<OutboxMessage, String> {
         let target_fqn = match &delivery {
             WakeDelivery::Peer { message, .. } => message.to.as_str(),
@@ -381,7 +391,9 @@ impl MailboxPoller {
                     Box<
                         dyn std::future::Future<Output = Result<OutboxMessage, String>> + Send + '_,
                     >,
-                > = Box::pin(self.deliver_peer_wake(app, message, origin, comanaged, response));
+                > = Box::pin(
+                    self.deliver_peer_wake(app, message, origin, comanaged, response, deadline),
+                );
                 delivery.await
             }
             WakeDelivery::InternalSystem {
@@ -410,7 +422,15 @@ impl MailboxPoller {
         origin: WakeDeliveryOrigin,
         comanaged: bool,
         response: Option<&ResponseWakeWork>,
+        deadline: Option<WakeDeadline>,
     ) -> Result<OutboxMessage, String> {
+        let mut wait = ReplacementWait {
+            msg,
+            deadline: deadline.unwrap_or_else(|| self.wake_deadline()),
+            shutdown: app.shutdown_opt().map(|s| s.token().clone()),
+            delay: std::time::Duration::from_millis(500),
+            source: None,
+        };
         // Parse a hand-authored logical action after process_message's
         // authorization/routing gates but before any recipient actuation.
         let parsed_remote_command = msg
@@ -471,22 +491,28 @@ impl MailboxPoller {
                     (origin, comanaged),
                     response,
                     (parsed_remote_command.is_some(), flags_present),
+                    wait.source.as_ref().map(|_| &wait),
                 )
                 .await?
             {
                 std::ops::ControlFlow::Break(delivered) => return Ok(delivered),
-                std::ops::ControlFlow::Continue(fallback) => fallback,
+                std::ops::ControlFlow::Continue(fallback) => {
+                    if wait.source.is_some() {
+                        wait.check()?;
+                    }
+                    fallback
+                }
             };
             // #4309 - no live candidate took the wake. Judge the text the spawn below would
             // write, before any destroy, spawn or replacement.
             if super::wake_injection::body_depends_on_backend(msg, origin) {
-                self.admit_cold_peer_text(app, msg, (origin, comanaged))
-                    .await?;
+                wait.run(self.admit_cold_peer_text(app, msg, (origin, comanaged)))
+                    .await??;
             }
             if let Some(previous) = fallback.1 {
-                if self
-                    .peer_wake_needs_owned_replacement(app, msg, previous)
-                    .await
+                if wait
+                    .run(self.peer_wake_needs_owned_replacement(app, msg, previous))
+                    .await?
                 {
                     match self
                         .deliver_owned_peer_replacement(
@@ -494,20 +520,25 @@ impl MailboxPoller {
                             msg,
                             (origin, comanaged),
                             response,
-                            (parsed_remote_command.is_some(), flags_present),
-                            previous,
+                            ((parsed_remote_command.is_some(), flags_present), previous),
+                            &mut wait,
                         )
                         .await?
                     {
                         OwnedPeerWakeStep::Delivered(delivered) => return Ok(delivered),
                         OwnedPeerWakeStep::Relist => {
-                            tokio::task::yield_now().await;
+                            #[cfg(test)]
+                            self.observe_wait(&wait, "relist");
+                            wait.pause("relist").await?;
                             continue;
                         }
-                        OwnedPeerWakeStep::Retained => return std::future::pending().await,
+                        OwnedPeerWakeStep::Retained(exit) => {
+                            return Err(retained_wake_error(msg, previous, &exit))
+                        }
                     }
                 }
             }
+            self.check_relisted_source(app, &wait).await?;
             return self
                 .deliver_peer_wake_fallback(
                     app,
@@ -571,12 +602,29 @@ impl MailboxPoller {
         )
     }
 
+    pub(super) async fn check_relisted_source<S: MailboxHost>(
+        &self,
+        app: &S,
+        wait: &ReplacementWait<'_>,
+    ) -> Result<(), String> {
+        if let Some((request, physical)) = &wait.source {
+            if !wait
+                .run(self.owned_peer_source_is_current(app, wait.msg, request, physical))
+                .await?
+            {
+                return Err("Wake source authority changed before replacement".into());
+            }
+            wait.check()?;
+        }
+        Ok(())
+    }
+
     async fn owned_peer_source_is_current<S: MailboxHost>(
         &self,
         app: &S,
         msg: &OutboxMessage,
-        request: &crate::session::create_contracts::OwnedReplacementCreateRequest,
-        physical: &crate::path_identity::VerifiedPathIdentity,
+        request: &OwnedReplacementCreateRequest,
+        physical: &VerifiedPathIdentity,
     ) -> bool {
         if app
             .pty_purge()
@@ -665,12 +713,67 @@ impl MailboxPoller {
         }
     }
 
+    async fn admit_prepared_peer(
+        &self,
+        coordinator: &SelectionCoordinator,
+        manager: &SessionManager,
+        pty: &Arc<Mutex<PtyManager>>,
+        candidate: PreparedOwnedReplacement,
+        wait: &ReplacementWait<'_>,
+    ) -> Result<ReplacementAdmissionStep, String> {
+        let tracker = pty
+            .lock()
+            .map_err(|_| "targetCreateGateUnavailable".to_string())?
+            .response_close_state();
+        let permit = wait
+            .run(crate::session::manager::acquire_carrier_mutation_permit())
+            .await?;
+        let admission = wait
+            .run(manager.with_current_carrier_snapshot(&permit, |current| {
+                #[cfg(test)]
+                let waiting = self.observe_wait(wait, "callback") == "waiting";
+                wait.check()?;
+                #[cfg(test)]
+                if waiting {
+                    return Ok(ReplacementAdmissionStep::Waiting(candidate));
+                }
+                coordinator.admit_owned_replacement(&permit, current, &tracker, pty, candidate)
+            }))
+            .await?;
+        drop(permit);
+        admission
+    }
+
+    async fn check_replacement_source<S: MailboxHost>(
+        &self,
+        app: &S,
+        coordinator: &SelectionCoordinator,
+        msg: &OutboxMessage,
+        request: &OwnedReplacementCreateRequest,
+        physical: &VerifiedPathIdentity,
+        wait: &ReplacementWait<'_>,
+    ) -> Result<(), String> {
+        wait.check()?;
+        wait.run(coordinator.wait_for_restore_release()).await??;
+        wait.check()?;
+        #[cfg(test)]
+        self.observe_wait(wait, "authority");
+        if !wait
+            .run(self.owned_peer_source_is_current(app, msg, request, physical))
+            .await?
+        {
+            return Err("Wake source authority changed before replacement".into());
+        }
+        wait.check()
+    }
+
     async fn admit_owned_peer_replacement<S: MailboxHost>(
         &self,
         app: &S,
         msg: &OutboxMessage,
-        request: &crate::session::create_contracts::OwnedReplacementCreateRequest,
+        request: &OwnedReplacementCreateRequest,
         previous_id: Uuid,
+        wait: &mut ReplacementWait<'_>,
     ) -> Result<Option<OwnedPeerTarget>, String> {
         #[cfg(test)]
         if let Some(control) = self
@@ -678,13 +781,13 @@ impl MailboxPoller {
             .as_ref()
             .and_then(MailboxTestHooks::replacement_fixture_control)
         {
-            if !control.before_source_accept(&msg.id).await {
+            if !wait.run(control.before_source_accept(&msg.id)).await? {
                 return Ok(None);
             }
         }
-        use crate::session::selection::{ReplacementAdmissionStep, ResolvedReplacement};
+
         let coordinator = app.selection();
-        let manager = app.pty_sessions().read().await.clone();
+        let manager = wait.run(app.pty_sessions().read()).await?.clone();
         let pty = app.pty_routes().clone();
         let gate = app
             .message_store()
@@ -696,24 +799,34 @@ impl MailboxPoller {
         let work = owned_replacement_work(msg)?;
         let mut prepared = None;
         loop {
-            coordinator.wait_for_restore_release().await?;
-            if !self
-                .owned_peer_source_is_current(app, msg, request, &physical)
-                .await
-            {
-                return Err("Wake source authority changed before replacement".into());
-            }
-            let stripe = gate
-                .acquire_target_lock(&msg.to)
-                .await
+            self.check_replacement_source(app, coordinator, msg, request, &physical, wait)
+                .await?;
+            let lock = gate.acquire_target_lock(&msg.to);
+            let stripe = wait
+                .run(lock)
+                .await?
                 .map_err(|_| "targetCreateGateUnavailable".to_string())?;
-            let exact = gate.acquire_exact(&msg.to).await;
-            let captured = owned_snapshot(&manager, &directory, msg, &physical, previous_id).await;
+            #[cfg(test)]
+            self.observe_wait(wait, "exact");
+            let exact = wait.run(gate.acquire_exact(&msg.to)).await?;
+            #[cfg(test)]
+            self.observe_wait(wait, "permit");
+            let snapshot = owned_snapshot(&manager, &directory, msg, &physical, previous_id);
+            let captured = wait.run(snapshot).await?;
+            #[cfg(test)]
+            let captured = match self.observe_wait(wait, "snapshot") {
+                "no_carrier" => (false, None),
+                "relist" => (true, None),
+                _ => captured,
+            };
             if captured.0 {
+                wait.source = Some((request.clone(), physical));
                 return Ok(None);
             }
             if prepared.is_none() {
                 if let Some((carrier, previous)) = captured.1 {
+                    #[cfg(test)]
+                    self.observe_wait(wait, "prepared");
                     prepared = Some(coordinator.prepare_owned_replacement(
                         ResolvedReplacement {
                             target: msg.to.clone(),
@@ -736,34 +849,30 @@ impl MailboxPoller {
                 }
             }
             if let Some(candidate) = prepared.take() {
-                let tracker = pty
-                    .lock()
-                    .map_err(|_| "targetCreateGateUnavailable".to_string())?
-                    .response_close_state();
-                let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
-                let admission = manager
-                    .with_current_carrier_snapshot(&permit, |current| {
-                        coordinator
-                            .admit_owned_replacement(&permit, current, &tracker, &pty, candidate)
-                    })
+                let admission = self
+                    .admit_prepared_peer(coordinator, &manager, &pty, candidate, wait)
                     .await;
-                drop(permit);
                 match admission? {
                     ReplacementAdmissionStep::Accepted(continuation) => {
+                        #[cfg(test)]
+                        self.observe_wait(wait, "accepted");
                         return Ok(Some(OwnedPeerTarget {
                             continuation,
                             gate,
                             exact,
                             stripe,
                             physical,
-                        }))
+                        }));
                     }
                     ReplacementAdmissionStep::Waiting(candidate) => prepared = Some(candidate),
                 }
             }
             drop(exact);
             drop(stripe);
-            tokio::task::yield_now().await;
+            let reason = prepared.as_ref().map_or("no_carrier", |_| "waiting");
+            #[cfg(test)]
+            self.observe_wait(wait, reason);
+            wait.pause(reason).await?;
         }
     }
 
@@ -773,52 +882,36 @@ impl MailboxPoller {
         msg: &OutboxMessage,
         delivery: (WakeDeliveryOrigin, bool),
         response: Option<&ResponseWakeWork>,
-        dispatch: (bool, bool),
-        previous: Uuid,
+        (dispatch, previous): ((bool, bool), Uuid),
+        wait: &mut ReplacementWait<'_>,
     ) -> Result<OwnedPeerWakeStep, String> {
-        let plan = self.resolve_wake_spawn_plan(app, msg).await?;
+        let plan = wait.run(self.resolve_wake_spawn_plan(app, msg)).await??;
         if let Some(command) = msg.command.as_deref() {
             resolve_remote_pty_command(&plan.spawn_shell, command)?;
         }
         if plan.configured_spawn.as_ref().is_some_and(|spawn| {
             SessionBackendKind::from(&spawn.backend) != SessionBackendKind::LocalProcess
         }) {
-            return Ok(OwnedPeerWakeStep::Retained);
+            return Ok(RetainedExit::step("backend_not_local", None));
         }
         // #4309 - a replacement is LocalProcess-only, so it writes `msg.body` (no inline
         // override). Judge that exact text, from this plan, before any transfer.
         super::wake_injection::admit_peer_text(msg, &msg.body, delivery.0, delivery.1)?;
         let (request, resolved_command) = owned_replacement_request(plan, dispatch.1);
+        let manager = wait.run(app.pty_sessions().read()).await?.clone();
         let Some(target) = self
-            .admit_owned_peer_replacement(app, msg, &request, previous)
+            .admit_owned_peer_replacement(app, msg, &request, previous, wait)
             .await?
         else {
             return Ok(OwnedPeerWakeStep::Relist);
         };
-        let validation_messages = Arc::clone(&self.messages);
-        let validation_app = app.clone();
-        let validation_message = msg.clone();
-        let validation_request = request.clone();
-        let physical = target.physical;
-        let continuation = target
-            .continuation
-            .with_source_validation(Arc::new(move || {
-                let messages = Arc::clone(&validation_messages);
-                let app = validation_app.clone();
-                let msg = validation_message.clone();
-                let request = validation_request.clone();
-                let physical = physical.clone();
-                Box::pin(async move {
-                    if MailboxPoller::delivery_only(messages)
-                        .owned_peer_source_is_current(&app, &msg, &request, &physical)
-                        .await
-                    {
-                        Ok(())
-                    } else {
-                        Err(crate::session::selection::OwnedSourceStop::AuthorityChanged)
-                    }
-                })
-            }));
+        let continuation = self.with_owned_source_validation(
+            app,
+            msg,
+            &request,
+            target.continuation,
+            target.physical,
+        );
         #[cfg(test)]
         let continuation = match self
             .test_hooks
@@ -843,7 +936,6 @@ impl MailboxPoller {
             stripe: Some(target.stripe),
         };
         let completion = execution.continuation.clone();
-        let manager = app.pty_sessions().read().await.clone();
         let pty = app.pty_routes().clone();
         let app = app.clone();
         let delivery = self.delivery_poller();
@@ -853,19 +945,55 @@ impl MailboxPoller {
         }
         // Relocates the one existing create core around its owned work tail.
         // Common create borrows this lexical proof and never spawns another core.
-        let (result, pty) =
-            crate::config::sessions_persistence::run_owned_persist_core(async move {
-                let mut source = crate::session::selection::SourceExecutorGuard::unbound();
-                if !source.bind(&execution.continuation) {
-                    return (Ok(OwnedPeerWakeStep::Retained), pty);
-                }
+        let (id, to) = (msg.id.clone(), msg.to.clone());
+        let result = crate::config::sessions_persistence::run_owned_persist_core(async move {
+            let mut source = crate::session::selection::SourceExecutorGuard::unbound();
+            let result = if source.bind(&execution.continuation) {
                 let result = delivery
                     .execute_owned_peer_replacement(&app, &pty, &mut execution)
                     .await;
                 source.returned(result.is_err());
-                (result, pty)
+                result
+            } else {
+                Ok(RetainedExit::step("source_unbound", None))
+            };
+            drop((source, execution));
+            let result = owned_peer_completion(result, &completion, &manager, &pty).await;
+            log_core_end(&result, &id, &to, previous);
+            result
+        })
+        .await;
+        result
+    }
+
+    fn with_owned_source_validation<S: MailboxHost>(
+        &self,
+        app: &S,
+        msg: &OutboxMessage,
+        request: &OwnedReplacementCreateRequest,
+        continuation: crate::session::selection::OwnedReplacementContinuation,
+        physical: VerifiedPathIdentity,
+    ) -> crate::session::selection::OwnedReplacementContinuation {
+        let validation_messages = Arc::clone(&self.messages);
+        let validation_app = app.clone();
+        let validation_message = msg.clone();
+        let validation_request = request.clone();
+        continuation.with_source_validation(Arc::new(move || {
+            let messages = Arc::clone(&validation_messages);
+            let app = validation_app.clone();
+            let msg = validation_message.clone();
+            let request = validation_request.clone();
+            let physical = physical.clone();
+            Box::pin(async move {
+                if MailboxPoller::delivery_only(messages)
+                    .owned_peer_source_is_current(&app, &msg, &request, &physical)
+                    .await
+                {
+                    Ok(())
+                } else {
+                    Err(crate::session::selection::OwnedSourceStop::AuthorityChanged)
+                }
             })
-            .await;
-        owned_peer_completion(result, &completion, &manager, &pty).await
+        }))
     }
 }

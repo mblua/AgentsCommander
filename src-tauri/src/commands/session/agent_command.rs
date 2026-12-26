@@ -1,3 +1,11 @@
+//! Coding-agent command and selection resolution for session create and restart.
+//! Pure lookups over `AppSettings`: map agent ids to normalized shell commands, labels, profile
+//! cells and descriptors, detect the agent behind a launched shell, and pick what a restart
+//! launches (`matched_selection`, `resolve_restart_selected_agent_id`).
+//! Also holds the small named fresh/resume rules (`mirror_forces_fresh`, `restart_skip_*`).
+//! Owns no state; the only write is `save_last_coding_agent` via `config::agent_config`.
+//! Spawning and argument injection live in `create` and `resume_args`.
+
 use crate::config::agent_config;
 use crate::config::settings::AppSettings;
 use crate::session::session::SessionCommunication;
@@ -124,7 +132,7 @@ pub(crate) fn resolve_agent_label(agent_id: &str, settings: &AppSettings) -> Opt
 pub(crate) fn enabled_profile_cells<'a>(
     settings: &'a AppSettings,
     agent_id: &str,
-) -> impl Iterator<Item = (&'a String, &'a crate::config::settings::ProfileCellConfig)> + 'a {
+) -> impl Iterator<Item = (&'a String, &'a crate::config::settings::ProfileCellConfig)> + use<'a> {
     settings
         .coding_agent_profiles
         .profiles_by_agent

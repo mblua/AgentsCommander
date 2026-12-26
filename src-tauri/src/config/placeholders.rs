@@ -1,3 +1,9 @@
+//! AC path placeholders such as `%AC_REPLICA_ROOT%` and `%USER_HOME%`.
+//! `placeholder_context_for_launch_root` classifies a launch root (replica or root agent, temp
+//! room, or plain cwd) into a `PlaceholderContext`; `expand_placeholders` expands strictly and
+//! rejects unknown markers, while `expand_placeholders_in_content` is lenient for seeded files.
+//! `AC_PLACEHOLDER_TOKENS` is the single list of AC tokens. No state; it writes no files.
+
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -5,7 +11,7 @@ pub const AC_REPLICA_ROOT_PLACEHOLDER: &str = "%AC_REPLICA_ROOT%";
 pub const AC_WORKSPACE_ROOT_PLACEHOLDER: &str = "%AC_WORKSPACE_ROOT%";
 pub const AC_MATRIX_ROOT_PLACEHOLDER: &str = "%AC_MATRIX_ROOT%";
 
-/// The current user's home directory (#924). Deliberately NOT a member of
+/// The current user's home directory. Deliberately NOT a member of
 /// [`AC_PLACEHOLDER_TOKENS`]: that array is the launch-root GATE, and this token
 /// needs no AC context (it resolves from `dirs::home_dir()`, which is
 /// process-global). It is expanded in seeded file CONTENT only, never in the
@@ -14,7 +20,7 @@ pub const USER_HOME_PLACEHOLDER: &str = "%USER_HOME%";
 
 /// Single source of truth for the AC path-placeholder token set. Every site that
 /// gates on, validates, or scans these tokens MUST iterate this list, so adding a
-/// token wires the gate AND the `CODEX_HOME` validators at once (the #576 hard rule).
+/// token wires the gate AND the `CODEX_HOME` validators at once (the hard rule).
 /// Expansion in `expand_placeholders` stays as explicit per-token `if` blocks: each
 /// token has its own root field + error and fails closed if forgotten, so a loop
 /// there would obscure more than it saves.
@@ -29,12 +35,21 @@ const AC_REPLICA_ROOT_ERROR: &str =
 const AC_WORKSPACE_ROOT_ERROR: &str =
     "%AC_WORKSPACE_ROOT% requires a launch root inside an AC (.ac) workspace";
 const AC_MATRIX_ROOT_ERROR: &str = "%AC_MATRIX_ROOT% requires an AC room replica launch root";
+const AC_WORKSPACE_ROOT_TEMP_ROOM_ERROR: &str = concat!(
+    "%AC_WORKSPACE_ROOT% does not apply to Temporary Rooms: ",
+    "they are not inside an AC (.ac) workspace"
+);
+const AC_MATRIX_ROOT_TEMP_ROOM_ERROR: &str =
+    "%AC_MATRIX_ROOT% does not apply to Temporary Rooms: they have no Agent Matrix";
 const AC_PLACEHOLDER_LAUNCH_ROOT_ERROR: &str = "AC path placeholders require an AC launch root";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaceholderRootKind {
     AcReplicaOrRootAgent,
     NormalLaunchCwd,
+    /// A `<config_dir>/temp-room-trNN` launch root: has a replica root,
+    /// no workspace, no matrix.
+    TempRoom,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,14 +78,23 @@ pub fn placeholder_context_for_launch_root(path: &Path) -> Result<PlaceholderCon
                 e
             )
         })?;
+    let temp_room = is_temp_room_launch(path, &canonical);
     let root_kind = if is_ac_replica_dir(&canonical) || is_root_agent_dir(&canonical) {
         PlaceholderRootKind::AcReplicaOrRootAgent
+    } else if temp_room {
+        PlaceholderRootKind::TempRoom
     } else {
         PlaceholderRootKind::NormalLaunchCwd
     };
 
-    let ac_root = crate::config::ac_root::find_ac_root_ancestor(&canonical);
-    let matrix_root = derive_matrix_root(&canonical, ac_root.as_deref());
+    let (ac_root, matrix_root) = if root_kind == PlaceholderRootKind::TempRoom {
+        // A temp room belongs to no project, even if an unrelated `.ac` is above it.
+        (None, None)
+    } else {
+        let ac_root = crate::config::ac_root::find_ac_root_ancestor(&canonical);
+        let matrix_root = derive_matrix_root(&canonical, ac_root.as_deref());
+        (ac_root, matrix_root)
+    };
 
     Ok(PlaceholderContext {
         replica_root: canonical,
@@ -80,13 +104,26 @@ pub fn placeholder_context_for_launch_root(path: &Path) -> Result<PlaceholderCon
     })
 }
 
+/// The RAW path is checked first, like every other temp-room caller, because
+/// `config_dir()` is raw/uncanonicalized; the canonical path is an accepted alternative.
+fn is_temp_room_launch(raw: &Path, canonical: &Path) -> bool {
+    crate::config::config_dir().is_some_and(|base| is_temp_room_launch_in(raw, canonical, &base))
+}
+
+/// Pure seam of [`is_temp_room_launch`]: name + parent equivalence, no filesystem access.
+fn is_temp_room_launch_in(raw: &Path, canonical: &Path, base: &Path) -> bool {
+    use crate::config::temp_rooms::is_temp_room_path_in;
+    is_temp_room_path_in(&raw.to_string_lossy(), base)
+        || is_temp_room_path_in(&canonical.to_string_lossy(), base)
+}
+
 /// Matrix dir for a WG replica launch: `<workspace>/_agent_<name>`.
 /// Derives the agent name the SAME way as the canonical
 /// `crate::config::replica_identity::expected_wg_replica_identity`: strip the
 /// `__agent_` prefix and require a non-empty `[A-Za-z0-9-]` name (the exact rule in
 /// that module's `validate_agent_name`). It INTENTIONALLY omits the canonical
 /// formula's on-disk `validate_local_matrix` (existence + containment) check, because
-/// the placeholder path must stay pure: no filesystem read, no config repair (#576 §8).
+/// the placeholder path must stay pure: no filesystem read, no config repair.
 /// Returns None for the root-agent, for normal (non-replica) launch roots, and for a
 /// degenerate/invalid replica leaf (e.g. `__agent_` empty name, or `__agent_bad.name`).
 fn derive_matrix_root(canonical: &Path, ac_root: Option<&Path>) -> Option<PathBuf> {
@@ -107,7 +144,10 @@ pub fn expand_placeholders(value: &str, context: &PlaceholderContext) -> Result<
     let mut expanded = value.to_string();
 
     if expanded.contains(AC_REPLICA_ROOT_PLACEHOLDER) {
-        if context.root_kind != PlaceholderRootKind::AcReplicaOrRootAgent {
+        if !matches!(
+            context.root_kind,
+            PlaceholderRootKind::AcReplicaOrRootAgent | PlaceholderRootKind::TempRoom
+        ) {
             return Err(AC_REPLICA_ROOT_ERROR.to_string());
         }
         expanded = expanded.replace(
@@ -117,23 +157,38 @@ pub fn expand_placeholders(value: &str, context: &PlaceholderContext) -> Result<
     }
 
     if expanded.contains(AC_WORKSPACE_ROOT_PLACEHOLDER) {
-        let ac_root = context
-            .ac_root
-            .as_ref()
-            .ok_or_else(|| AC_WORKSPACE_ROOT_ERROR.to_string())?;
+        let ac_root = context.ac_root.as_ref().ok_or_else(|| {
+            missing_root_error(
+                context,
+                AC_WORKSPACE_ROOT_TEMP_ROOM_ERROR,
+                AC_WORKSPACE_ROOT_ERROR,
+            )
+        })?;
         expanded = expanded.replace(AC_WORKSPACE_ROOT_PLACEHOLDER, &ac_root.to_string_lossy());
     }
 
     if expanded.contains(AC_MATRIX_ROOT_PLACEHOLDER) {
-        let matrix = context
-            .matrix_root
-            .as_ref()
-            .ok_or_else(|| AC_MATRIX_ROOT_ERROR.to_string())?;
+        let matrix = context.matrix_root.as_ref().ok_or_else(|| {
+            missing_root_error(
+                context,
+                AC_MATRIX_ROOT_TEMP_ROOM_ERROR,
+                AC_MATRIX_ROOT_ERROR,
+            )
+        })?;
         expanded = expanded.replace(AC_MATRIX_ROOT_PLACEHOLDER, &matrix.to_string_lossy());
     }
 
     reject_unexpanded_markers(&expanded, "placeholder value", false)?;
     Ok(expanded)
+}
+
+/// A temp room gets its own clear error; every other kind keeps the old text.
+fn missing_root_error(context: &PlaceholderContext, temp_room: &str, other: &str) -> String {
+    if context.root_kind == PlaceholderRootKind::TempRoom {
+        temp_room.to_string()
+    } else {
+        other.to_string()
+    }
 }
 
 pub fn expand_placeholders_in_args(
@@ -165,7 +220,7 @@ fn user_home() -> Option<&'static Path> {
 }
 
 /// Expand the 3 known AC tokens plus `%USER_HOME%` inside file CONTENT
-/// (#598 config-folder seed, #924 user home).
+/// (config-folder seed, user home).
 /// Unlike [`expand_placeholders`] this does NOT fail-closed on unknown `%...%`:
 /// a seeded template may legitimately contain other `%VAR%` text the tool reads
 /// at runtime, so unknown markers are left literal. Substituted paths are
@@ -182,7 +237,7 @@ pub fn expand_placeholders_in_content(value: &str, context: &PlaceholderContext)
     if let Some(mx) = &context.matrix_root {
         out = out.replace(AC_MATRIX_ROOT_PLACEHOLDER, &fwd(mx));
     }
-    // #924: best-effort, exactly like the AC tokens above. An undeterminable home
+    // Best-effort, exactly like the AC tokens above. An undeterminable home
     // leaves the token literal (already warned once by `user_home`) and NEVER
     // aborts the spawn.
     if out.contains(USER_HOME_PLACEHOLDER) {

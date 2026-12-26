@@ -1,4 +1,13 @@
-use std::sync::Arc;
+//! Tauri commands for windows: detach/attach terminals, detached and watchers geometry,
+//! main window placement, focus, Spec Board, resource monitor and watchers windows,
+//! and opening paths or URLs externally. Computes resource monitor placement per monitor and
+//! owns `WatchersScopeState` (the watchers window scope). Detach/attach run through the
+//! `SelectionCoordinator`; settings persistence goes to `crate::config::settings`.
+
+pub(crate) mod main_window_diagnostics;
+pub(crate) mod webview_data;
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
@@ -9,7 +18,12 @@ use crate::session::selection::{
     SelectionWindowEffects,
 };
 use crate::session::session::SessionStatus;
+use crate::window::{
+    resource_monitor_placement_for_main, MonitorWorkArea, PhysicalWindowRect, MAIN_WINDOW_LABEL,
+    RESOURCE_MONITOR_MIN_HEIGHT, RESOURCE_MONITOR_WINDOW_LABEL,
+};
 use crate::DetachedSessionsState;
+use webview_data::InstanceDataDir;
 #[cfg(test)]
 #[derive(Default)]
 struct WindowDestroyAudit(std::sync::Mutex<Vec<String>>);
@@ -30,124 +44,13 @@ impl WindowDestroyAudit {
     }
 }
 
-const MAIN_WINDOW_LABEL: &str = "main";
-const RESOURCE_MONITOR_WINDOW_LABEL: &str = "resource-monitor";
-/// #1171 - the singleton watcher activity window.
+/// The singleton watcher activity window.
 ///
 /// `pub(crate)` because the watcher sink checks for this window before emitting: when it does
 /// not exist, no `watcher_matches` event is produced at all, which is the case that holds
 /// most of the time.
 pub(crate) const WATCHERS_WINDOW_LABEL: &str = "watchers";
-const RESOURCE_MONITOR_FLOATING_WIDTH: u32 = 760;
-const RESOURCE_MONITOR_FLOATING_HEIGHT: u32 = 560;
 const RESOURCE_MONITOR_DOCK_WIDTH: u32 = 420;
-const RESOURCE_MONITOR_MIN_WIDTH: u32 = 520;
-const RESOURCE_MONITOR_MIN_HEIGHT: u32 = 420;
-/// #1171 - the size the activity window opens at when no geometry was ever saved. Wider
-/// than tall because the table is four columns (time, watcher, session, captures) and the
-/// captures cell is the one that must not be cramped.
-const WATCHERS_DEFAULT_WIDTH: f64 = 980.0;
-const WATCHERS_DEFAULT_HEIGHT: f64 = 640.0;
-const WATCHERS_MIN_WIDTH: f64 = 640.0;
-const WATCHERS_MIN_HEIGHT: f64 = 420.0;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PhysicalWindowRect {
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-}
-
-impl PhysicalWindowRect {
-    const fn new(x: i32, y: i32, width: u32, height: u32) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
-    }
-
-    fn right(self) -> i32 {
-        self.x.saturating_add(u32_to_i32(self.width))
-    }
-
-    fn bottom(self) -> i32 {
-        self.y.saturating_add(u32_to_i32(self.height))
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ResourceMonitorPlacement {
-    x: i32,
-    y: i32,
-    width: u32,
-    height: u32,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct MonitorWorkArea {
-    rect: PhysicalWindowRect,
-    scale_factor: f64,
-}
-
-fn u32_to_i32(value: u32) -> i32 {
-    value.min(i32::MAX as u32) as i32
-}
-
-fn effective_scale_factor(scale_factor: f64) -> f64 {
-    if scale_factor.is_finite() && scale_factor > 0.0 {
-        scale_factor
-    } else {
-        1.0
-    }
-}
-
-fn clamp_position(value: i32, min: i32, max: i32) -> i32 {
-    if min > max {
-        min
-    } else {
-        value.clamp(min, max)
-    }
-}
-
-fn fits_horizontally(x: i32, width: u32, bounds: PhysicalWindowRect) -> bool {
-    x >= bounds.x && x.saturating_add(u32_to_i32(width)) <= bounds.right()
-}
-
-fn resource_monitor_placement_for_main(
-    main_rect: PhysicalWindowRect,
-    monitor_bounds: PhysicalWindowRect,
-    requested_width: u32,
-    requested_height: u32,
-) -> ResourceMonitorPlacement {
-    let width = requested_width.min(monitor_bounds.width).max(1);
-    let height = requested_height.min(monitor_bounds.height).max(1);
-    let max_x = monitor_bounds.right().saturating_sub(u32_to_i32(width));
-    let max_y = monitor_bounds.bottom().saturating_sub(u32_to_i32(height));
-
-    let right_x = main_rect.right();
-    let left_x = main_rect.x.saturating_sub(u32_to_i32(width));
-    let x = if fits_horizontally(right_x, width, monitor_bounds) {
-        right_x
-    } else if fits_horizontally(left_x, width, monitor_bounds) {
-        left_x
-    } else {
-        clamp_position(
-            main_rect.right().saturating_sub(u32_to_i32(width)),
-            monitor_bounds.x,
-            max_x,
-        )
-    };
-
-    ResourceMonitorPlacement {
-        x,
-        y: clamp_position(main_rect.y, monitor_bounds.y, max_y),
-        width,
-        height,
-    }
-}
 
 fn window_outer_rect<R: tauri::Runtime>(
     window: &tauri::WebviewWindow<R>,
@@ -266,6 +169,7 @@ pub(crate) async fn execute_detach_transaction<R: tauri::Runtime>(
     let window = {
         let mut builder =
             WebviewWindowBuilder::new(transaction.app(), &label, WebviewUrl::App(url.into()))
+                .instance_data_dir(crate::config::webview_data_dir())
                 .title("Terminal [detached]")
                 .icon(icon)
                 .map_err(|error| error.to_string())?
@@ -281,12 +185,7 @@ pub(crate) async fn execute_detach_transaction<R: tauri::Runtime>(
         }
         builder.build().map_err(|error| error.to_string())?
     };
-    transaction
-        .app()
-        .state::<DetachedSessionsState>()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(session_id);
+    lock(&transaction.app().state::<DetachedSessionsState>()).insert(session_id);
     let window_still_present = transaction.app().get_webview_window(&label).is_some();
     let session_still_present = transaction
         .manager()
@@ -307,12 +206,7 @@ pub(crate) async fn execute_detach_transaction<R: tauri::Runtime>(
                 audit.record(&label);
             }
         }
-        transaction
-            .app()
-            .state::<DetachedSessionsState>()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&session_id);
+        lock(&transaction.app().state::<DetachedSessionsState>()).remove(&session_id);
         if session_still_present && !runtime_still_live {
             transaction
                 .reconcile_route_loss_inline(session_id, 1)
@@ -448,12 +342,7 @@ pub(crate) async fn execute_attach_transaction<R: tauri::Runtime>(
 ) -> Result<(), String> {
     let manager = transaction.manager().await;
     let Some(record) = manager.get_session(session_id).await else {
-        transaction
-            .app()
-            .state::<DetachedSessionsState>()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(&session_id);
+        lock(&transaction.app().state::<DetachedSessionsState>()).remove(&session_id);
         let label = format!("terminal-{}", session_id.to_string().replace('-', ""));
         if let Some(window) = transaction.app().get_webview_window(&label) {
             if let Err(error) = window.destroy() {
@@ -475,12 +364,7 @@ pub(crate) async fn execute_attach_transaction<R: tauri::Runtime>(
             audit.record(&label);
         }
     }
-    transaction
-        .app()
-        .state::<DetachedSessionsState>()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .remove(&session_id);
+    lock(&transaction.app().state::<DetachedSessionsState>()).remove(&session_id);
 
     let runtime = transaction.runtime_snapshot(session_id);
     let liveness_lost = !runtime.has_pty && !matches!(record.status, SessionStatus::Exited(_));
@@ -550,7 +434,7 @@ fn publish_terminal_attached<R: tauri::Runtime>(
 /// the sidebar frontend to hydrate its `detachedIds` store on mount (plan §A2.3.G8).
 #[tauri::command]
 pub fn list_detached_sessions(detached: State<'_, DetachedSessionsState>) -> Vec<String> {
-    let set = detached.lock().unwrap();
+    let set = lock(&detached);
     set.iter().map(std::string::ToString::to_string).collect()
 }
 
@@ -570,7 +454,7 @@ pub async fn set_detached_geometry(
     Ok(())
 }
 
-/// #1171 - record the geometry of the watcher activity window.
+/// Record the geometry of the watcher activity window.
 ///
 /// A DEDICATED single-field command, following `set_detached_geometry` above, and
 /// deliberately not `initWindowGeometry` (`src/shared/window-geometry.ts:26-47`), which
@@ -590,7 +474,7 @@ pub async fn set_watchers_geometry(
     .await
 }
 
-/// #2348 - the narrow owner of the main window's saved placement pair
+/// The narrow owner of the main window's saved placement pair
 /// (`mainGeometry` + `mainWindowDisplayState`).
 ///
 /// Holds the managed settings write guard across the persistence call, so the
@@ -617,7 +501,11 @@ pub(crate) async fn set_main_window_placement_inner(
         geometry,
         display_state,
         |current, geometry, display_state| {
-            crate::config::settings::set_main_window_placement(current, geometry, display_state)
+            crate::config::settings::instance::set_main_window_placement(
+                current,
+                geometry,
+                display_state,
+            )
         },
     )
     .await
@@ -676,6 +564,7 @@ pub async fn focus_main_window(app: AppHandle) -> Result<(), String> {
 
     // Already exists — show (may be hidden) and focus.
     if let Some(win) = app.get_webview_window("main") {
+        main_window_diagnostics::show_request(&app);
         win.show().map_err(|e| e.to_string())?;
         win.set_focus().map_err(|e| e.to_string())?;
         return Ok(());
@@ -693,6 +582,7 @@ pub async fn focus_main_window(app: AppHandle) -> Result<(), String> {
         "main",
         WebviewUrl::App("index.html?window=main".into()),
     )
+    .instance_data_dir(crate::config::webview_data_dir())
     .title(crate::config::profile::app_title())
     .icon(icon)
     .map_err(|e| e.to_string())?
@@ -709,12 +599,13 @@ pub async fn focus_main_window(app: AppHandle) -> Result<(), String> {
     }
 
     let win = builder.build().map_err(|e| e.to_string())?;
+    main_window_diagnostics::attach(&win);
     win.set_focus().map_err(|e| e.to_string())?;
 
     Ok(())
 }
 
-/// Open the floating spec/Mermaid board window.
+/// Open the floating Spec Board window.
 /// If already open, just focus it.
 #[tauri::command]
 pub async fn open_spec_board_window(app: AppHandle) -> Result<(), String> {
@@ -733,6 +624,7 @@ pub async fn open_spec_board_window(app: AppHandle) -> Result<(), String> {
         "spec-board",
         WebviewUrl::App("index.html?window=spec-board".into()),
     )
+    .instance_data_dir(crate::config::webview_data_dir())
     .title(format!(
         "Spec Board - {}",
         crate::config::profile::app_title_suffix()
@@ -753,78 +645,81 @@ pub async fn open_spec_board_window(app: AppHandle) -> Result<(), String> {
 /// If already open, just focus it.
 #[tauri::command]
 pub async fn open_resource_monitor_window(app: AppHandle) -> Result<(), String> {
-    use tauri::{WebviewUrl, WebviewWindowBuilder};
+    crate::window::open_resource_monitor(&ResourceMonitorWindow(&app))
+}
 
-    if let Some(existing) = app.get_webview_window(RESOURCE_MONITOR_WINDOW_LABEL) {
-        existing.set_focus().map_err(|e| e.to_string())?;
-        return Ok(());
+/// Tauri edge for the Resource Monitor lifecycle in `crate::window`.
+struct ResourceMonitorWindow<'a>(&'a AppHandle);
+
+impl crate::window::ResourceMonitorWindows for ResourceMonitorWindow<'_> {
+    type Window = tauri::WebviewWindow;
+
+    fn lookup(&self, label: &str) -> Option<Self::Window> {
+        self.0.get_webview_window(label)
     }
 
-    let main = app
-        .get_webview_window(MAIN_WINDOW_LABEL)
-        .ok_or_else(|| "Main window is not available".to_string())?;
-    let main_rect = window_outer_rect(&main)?;
-    let monitor_work_area = monitor_work_area_for_window(&main)?;
-    let placement = resource_monitor_placement_for_main(
-        main_rect,
-        monitor_work_area.rect,
-        RESOURCE_MONITOR_FLOATING_WIDTH,
-        RESOURCE_MONITOR_FLOATING_HEIGHT,
-    );
-    let scale_factor = effective_scale_factor(monitor_work_area.scale_factor);
+    fn focus(&self, window: &Self::Window) -> Result<(), String> {
+        window.set_focus().map_err(|e| e.to_string())
+    }
 
-    let icon = tauri::image::Image::from_bytes(include_bytes!("../../icons/icon.png"))
-        .expect("Failed to load app icon");
+    fn outer_rect(&self, window: &Self::Window) -> Result<PhysicalWindowRect, String> {
+        window_outer_rect(window)
+    }
 
-    let window = WebviewWindowBuilder::new(
-        &app,
-        RESOURCE_MONITOR_WINDOW_LABEL,
-        WebviewUrl::App("index.html?window=resource-monitor".into()),
-    )
-    .title(format!(
-        "Resource Monitor - {}",
-        crate::config::profile::app_title_suffix()
-    ))
-    .icon(icon)
-    .map_err(|e| e.to_string())?
-    .inner_size(
-        f64::from(placement.width) / scale_factor,
-        f64::from(placement.height) / scale_factor,
-    )
-    .position(
-        f64::from(placement.x) / scale_factor,
-        f64::from(placement.y) / scale_factor,
-    )
-    .min_inner_size(
-        f64::from(RESOURCE_MONITOR_MIN_WIDTH),
-        f64::from(RESOURCE_MONITOR_MIN_HEIGHT),
-    )
-    .decorations(false)
-    .zoom_hotkeys_enabled(false)
-    .build()
-    .map_err(|e| e.to_string())?;
+    fn work_area(&self, window: &Self::Window) -> Result<MonitorWorkArea, String> {
+        monitor_work_area_for_window(window)
+    }
 
-    window
-        .set_size(tauri::Size::Physical(tauri::PhysicalSize {
-            width: placement.width,
-            height: placement.height,
-        }))
-        .map_err(|e| e.to_string())?;
-    let actual_size = window.outer_size().map_err(|e| e.to_string())?;
-    let placement = resource_monitor_placement_for_main(
-        main_rect,
-        monitor_work_area.rect,
-        actual_size.width,
-        actual_size.height,
-    );
-    window
-        .set_position(tauri::Position::Physical(tauri::PhysicalPosition {
-            x: placement.x,
-            y: placement.y,
-        }))
-        .map_err(|e| e.to_string())?;
+    fn build(
+        &self,
+        position: (f64, f64),
+        size: (f64, f64),
+        minimum: (f64, f64),
+    ) -> Result<Self::Window, String> {
+        use tauri::{WebviewUrl, WebviewWindowBuilder};
 
-    Ok(())
+        let icon = tauri::image::Image::from_bytes(include_bytes!("../../icons/icon.png"))
+            .expect("Failed to load app icon");
+
+        WebviewWindowBuilder::new(
+            self.0,
+            RESOURCE_MONITOR_WINDOW_LABEL,
+            WebviewUrl::App("index.html?window=resource-monitor".into()),
+        )
+        .instance_data_dir(crate::config::webview_data_dir())
+        .title(format!("Resource Monitor - {}", window_title_suffix()))
+        .icon(icon)
+        .map_err(|e| e.to_string())?
+        .inner_size(size.0, size.1)
+        .position(position.0, position.1)
+        .min_inner_size(minimum.0, minimum.1)
+        .decorations(false)
+        .zoom_hotkeys_enabled(false)
+        .build()
+        .map_err(|e| e.to_string())
+    }
+
+    fn set_size(&self, window: &Self::Window, width: u32, height: u32) -> Result<(), String> {
+        window
+            .set_size(tauri::Size::Physical(tauri::PhysicalSize { width, height }))
+            .map_err(|e| e.to_string())
+    }
+
+    fn outer_size(&self, window: &Self::Window) -> Result<(u32, u32), String> {
+        let size = window.outer_size().map_err(|e| e.to_string())?;
+        Ok((size.width, size.height))
+    }
+
+    fn set_position(&self, window: &Self::Window, x: i32, y: i32) -> Result<(), String> {
+        window
+            .set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y }))
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// The profile suffix shown in window titles.
+fn window_title_suffix() -> &'static str {
+    crate::config::profile::app_title_suffix()
 }
 
 /// Move the Resource Monitor beside the main window.
@@ -869,7 +764,7 @@ pub async fn dock_resource_monitor_window(app: AppHandle) -> Result<(), String> 
     Ok(())
 }
 
-/// #1171 - the most recently requested scope of the watcher activity window, and the one
+/// The most recently requested scope of the watcher activity window, and the one
 /// critical section that keeps it and the last emitted `watchers_scope_request` in agreement.
 ///
 /// An event alone cannot carry a re-scope. The window label exists the moment
@@ -891,7 +786,7 @@ pub struct WatchersScopeState {
     scope: tokio::sync::Mutex<Option<Uuid>>,
 }
 
-/// #1171 - the durable half of the scope handover: what `open_watchers_window` last asked for.
+/// The durable half of the scope handover: what `open_watchers_window` last asked for.
 ///
 /// The window calls this in `onMount`, AFTER registering its `watchers_scope_request`
 /// listener, and adopts the answer unless an event has been handled since the call was issued.
@@ -905,7 +800,7 @@ pub async fn get_watchers_scope(
     Ok(scope.as_ref().map(std::string::ToString::to_string))
 }
 
-/// #1171 - open the singleton watcher activity window, or focus it and re-scope it to
+/// Open the singleton watcher activity window, or focus it and re-scope it to
 /// `session_id`.
 ///
 /// Mould: `open_resource_monitor_window` above, minus the main-window-relative placement,
@@ -917,7 +812,7 @@ pub async fn get_watchers_scope(
 /// singleton and its URL never changes afterwards, and it is the window's INITIAL scope only -
 /// `get_watchers_scope` is the authoritative one.
 ///
-/// Generic over the runtime like its #1171 sibling `get_watcher_activity`
+/// Generic over the runtime like its sibling `get_watcher_activity`
 /// (`commands/pty.rs:545`) and `kill_resource_group` (`commands/resource_monitor.rs:45`), so
 /// the singleton and re-scope halves are reachable from a `MockRuntime` test.
 #[tauri::command]
@@ -926,74 +821,66 @@ pub async fn open_watchers_window<R: tauri::Runtime>(
     scope: State<'_, WatchersScopeState>,
     session_id: String,
 ) -> Result<(), String> {
+    crate::window::open_watchers(
+        &scope.scope,
+        &session_id,
+        &app,
+        || focus_watchers_window(&app),
+        |session_id, size, minimum, position| {
+            build_watchers_window(&app, session_id, size, minimum, position)
+        },
+    )
+    .await
+}
+
+/// Look up the watcher activity window and, when it exists, focus it.
+fn focus_watchers_window<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+) -> Option<(tauri::WebviewWindow<R>, Result<(), String>)> {
+    let existing = app.get_webview_window(WATCHERS_WINDOW_LABEL)?;
+    let focused = existing.set_focus().map_err(|error| error.to_string());
+    Some((existing, focused))
+}
+
+/// Build the watcher activity window scoped to `session_id`.
+fn build_watchers_window<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    session_id: Uuid,
+    size: (f64, f64),
+    minimum: (f64, f64),
+    position: Option<(f64, f64)>,
+) -> Result<(), String> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
-
-    // Parsed and re-rendered rather than interpolated as received: the value lands in a URL
-    // query string, and the canonical hyphenated form cannot carry an `&` or a `#`. Rejecting
-    // a non-UUID also matches `get_watcher_activity` (`commands/pty.rs:550`). It happens
-    // before the guard is taken, so a rejected id contends with nothing and leaves the
-    // authoritative scope alone.
-    let session_id = Uuid::parse_str(&session_id).map_err(|e| e.to_string())?;
-
-    // ONE critical section, from the state write through the existence check and whichever
-    // branch runs, including the emit. Not two regions: splitting it leaves this interleaving.
-    // A writes scope A and pauses; B writes scope B, creates the window with B in its URL; A
-    // resumes, finds a window, and emits A. The authoritative state then says B while the last
-    // event says A, so a window that is already listening lands on A and disagrees with
-    // `get_watchers_scope`. Holding one guard across the whole body makes the last write and
-    // the last emit the same call by construction.
-    let mut scope = scope.scope.lock().await;
-    *scope = Some(session_id);
-
-    if let Some(existing) = app.get_webview_window(WATCHERS_WINDOW_LABEL) {
-        // A focus that fails must not swallow the re-scope, which is the substantive half of
-        // this call and the only one the user can see go wrong.
-        if let Err(error) = existing.set_focus() {
-            log::warn!("[watchers] focusing the activity window failed: {error}");
-        }
-        app.emit_to(
-            WATCHERS_WINDOW_LABEL,
-            "watchers_scope_request",
-            serde_json::json!({ "sessionId": session_id.to_string() }),
-        )
-        .map_err(|e| e.to_string())?;
-        return Ok(());
-    }
-
-    // Geometry is restored here rather than by `initWindowGeometry`, which this window stays
-    // away from (plan 4.12); `focus_main_window` (`:635-641`) is the precedent for reading a
-    // persisted rect straight into the builder.
-    let saved = crate::config::settings::load_settings();
 
     let icon = tauri::image::Image::from_bytes(include_bytes!("../../icons/icon.png"))
         .expect("Failed to load app icon");
 
     let mut builder = WebviewWindowBuilder::new(
-        &app,
+        app,
         WATCHERS_WINDOW_LABEL,
         WebviewUrl::App(format!("index.html?window=watchers&sessionId={session_id}").into()),
     )
-    .title(format!(
-        "Watcher Activity - {}",
-        crate::config::profile::app_title_suffix()
-    ))
+    .instance_data_dir(crate::config::webview_data_dir())
+    .title(format!("Watcher Activity - {}", window_title_suffix()))
     .icon(icon)
     .map_err(|e| e.to_string())?
-    .min_inner_size(WATCHERS_MIN_WIDTH, WATCHERS_MIN_HEIGHT)
+    .min_inner_size(minimum.0, minimum.1)
     .decorations(false)
     .zoom_hotkeys_enabled(false);
 
-    if let Some(geo) = &saved.watchers_geometry {
-        builder = builder
-            .inner_size(geo.width, geo.height)
-            .position(geo.x, geo.y);
+    if let Some((x, y)) = position {
+        builder = builder.inner_size(size.0, size.1).position(x, y);
     } else {
-        builder = builder.inner_size(WATCHERS_DEFAULT_WIDTH, WATCHERS_DEFAULT_HEIGHT);
+        builder = builder.inner_size(size.0, size.1);
     }
 
     builder.build().map_err(|e| e.to_string())?;
 
     Ok(())
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

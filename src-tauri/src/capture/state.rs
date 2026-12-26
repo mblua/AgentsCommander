@@ -1,5 +1,5 @@
 //! Per-room capture state: epochs, watermark, recent set, cut and budget, plus
-//! the single synchronous effect commit (#2232 phase 3).
+//! the single synchronous effect commit.
 //!
 //! Leaf module. It names `capture::key`, `capture::record`, `config::co_managed`
 //! (for the room's `.co-managed` directory and its advisory lock path), serde
@@ -381,7 +381,6 @@ pub struct CaptureState {
     pub(crate) secret_rules: super::secrets::SecretRules,
     rooms: OnceLock<Mutex<Rooms>>,
 }
-#[allow(clippy::new_without_default)]
 impl CaptureState {
     pub fn new() -> Self {
         Self {
@@ -983,7 +982,7 @@ pub(crate) fn spend_budget_for_tests(room_root: &Path, units: u32, capture: &Cap
 /// Hold the room's advisory lock until the returned guard is dropped. Tests
 /// only: it is how a test proves a path is not waiting on the file lock.
 #[cfg(test)]
-pub(crate) fn hold_room_lock_for_tests(room_root: &Path) -> impl Send {
+pub(crate) fn hold_room_lock_for_tests(room_root: &Path) -> impl Send + use<> {
     match acquire_lock(room_root, Duration::from_secs(5)) {
         LockAttempt::Held(lock) => lock,
         _ => panic!("the test holder must get the room lock"),

@@ -28,7 +28,7 @@ function replicaPath(wgName: string, replicaName: string): string {
 }
 
 function rowSlotTestId(wgName: string, replicaName: string): string {
-  return `replica.row.quick.${wgName}.${replicaName}.communicationSlot`;
+  return `replica.row.quick.C-Project-.ac-${wgName}-__agent_${replicaName}.communicationSlot`;
 }
 
 function replica(wgName: string, replicaName: string, isCoordinator = true): AcAgentReplica {
@@ -88,7 +88,7 @@ async function mountProject(workgroups: AcWorkgroup[], sessions: Session[]) {
   return rendered;
 }
 
-describe("ProjectPanel raise-hand communication slot (#676)", () => {
+describe("ProjectPanel raise-hand communication slot", () => {
   let cleanupDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -118,19 +118,23 @@ describe("ProjectPanel raise-hand communication slot (#676)", () => {
     try {
       await waitFor(() => {
         expect(
-          rendered.root.querySelector(`[data-ac-testid="${rowSlotTestId("wg-2-dev-team", "dev-webpage-ui")}"]`)
+          rendered.root.querySelector(
+            `[data-ac-testid="${rowSlotTestId("wg-2-dev-team", "dev-webpage-ui")}"]`
+          )
         ).not.toBeNull();
       });
 
       expect(rendered.root.querySelectorAll(".coord-communication-slot")).toHaveLength(1);
       expect(
-        rendered.root.querySelector(`[data-ac-testid="${rowSlotTestId("wg-1-dev-team", "architect")}"]`)
+        rendered.root.querySelector(
+          `[data-ac-testid="${rowSlotTestId("wg-1-dev-team", "architect")}"]`
+        )
       ).toBeNull();
 
       const slot = rendered.root.querySelector(
         `[data-ac-testid="${rowSlotTestId("wg-2-dev-team", "dev-webpage-ui")}"]`
       );
-      // #775: the raise-hand slot now renders the shared SVG hand, not "!".
+      // The raise-hand slot now renders the shared SVG hand, not "!".
       expect(slot?.querySelector("svg")).not.toBeNull();
       expect(slot?.textContent ?? "").not.toContain("!");
       const line = slot?.closest(".coord-task-line");
@@ -199,25 +203,28 @@ describe("ProjectPanel raise-hand communication slot (#676)", () => {
     }
   });
 
-  it("renders for a dormant (exited) coordinator session with restored raise-hand communication (#747)", async () => {
-    const exited = await mountProject(
-      [workgroup("wg-4-dev-team", "dev-webpage-ui", "Exited task")],
-      [
-        coordSession("wg-4-dev-team", "dev-webpage-ui", {
-          status: { exited: 0 },
-        }),
-      ]
-    );
-    try {
-      await waitFor(() => {
-        const slot = exited.root.querySelector(
-          `[data-ac-testid="${rowSlotTestId("wg-4-dev-team", "dev-webpage-ui")}"]`
-        );
-        expect(slot).not.toBeNull();
-        expect(slot?.getAttribute("data-kind")).toBe("raiseHand");
-      });
-    } finally {
-      exited.cleanup();
+  it(
+    "renders for a dormant (exited) coordinator session with restored raise-hand communication",
+    async () => {
+      const exited = await mountProject(
+        [workgroup("wg-4-dev-team", "dev-webpage-ui", "Exited task")],
+        [
+          coordSession("wg-4-dev-team", "dev-webpage-ui", {
+            status: { exited: 0 },
+          }),
+        ]
+      );
+      try {
+        await waitFor(() => {
+          const slot = exited.root.querySelector(
+            `[data-ac-testid="${rowSlotTestId("wg-4-dev-team", "dev-webpage-ui")}"]`
+          );
+          expect(slot).not.toBeNull();
+          expect(slot?.getAttribute("data-kind")).toBe("raiseHand");
+        });
+      } finally {
+        exited.cleanup();
+      }
     }
-  });
+  );
 });

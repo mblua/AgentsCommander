@@ -426,6 +426,8 @@ impl P03SettingsLock {
         {
             use std::os::fd::AsRawFd;
             assert_eq!(
+                // SAFETY: file is the open File local above, alive through flock; LOCK_EX and
+                // LOCK_NB are scalar flags, and flock borrows rather than closes the fd.
                 unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
                 0
             );
@@ -437,8 +439,13 @@ impl P03SettingsLock {
                 LockFileEx, LOCKFILE_EXCLUSIVE_LOCK, LOCKFILE_FAIL_IMMEDIATELY,
             };
             let mut overlapped: windows_sys::Win32::System::IO::OVERLAPPED =
+                // SAFETY: OVERLAPPED is a Windows C record of integers/pointers admitting all
+                // zeros. This sets offset zero and a null hEvent for the synchronous lock.
                 unsafe { std::mem::zeroed() };
             assert_ne!(
+                // SAFETY: file is still open without overlapped mode. overlapped is live writable
+                // zero-offset storage for synchronous LockFileEx; range/flags are scalar.
+                // Self(file) retains the handle for the matching unlock in Drop.
                 unsafe {
                     LockFileEx(
                         file.as_raw_handle(),
@@ -461,6 +468,8 @@ impl Drop for P03SettingsLock {
         #[cfg(unix)]
         {
             use std::os::fd::AsRawFd;
+            // SAFETY: self.0 retains the File from acquire and stays open until this Drop returns,
+            // so flock can synchronously release its lock with LOCK_UN.
             assert_eq!(unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) }, 0);
         }
         #[cfg(windows)]
@@ -468,8 +477,13 @@ impl Drop for P03SettingsLock {
             use std::os::windows::io::AsRawHandle;
             use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
             let mut overlapped: windows_sys::Win32::System::IO::OVERLAPPED =
+                // SAFETY: OVERLAPPED is a Windows C record of integers/pointers admitting all
+                // zeros. This selects offset zero and a null event for the matching synchronous
+                // unlock.
                 unsafe { std::mem::zeroed() };
             assert_ne!(
+                // SAFETY: self.0 remains open during Drop; overlapped is live writable zero-offset
+                // storage. UnlockFileEx uses the same offset and length as acquire, synchronously.
                 unsafe {
                     UnlockFileEx(
                         self.0.as_raw_handle(),
@@ -487,85 +501,129 @@ impl Drop for P03SettingsLock {
 
 #[test]
 fn p03_real_readers_hold_shared_lock_and_retry_sidecar_without_managed_writes() {
-    for mode in 0..3 {
-        let fixture = ReadonlyFixture::new();
-        stage_p03_source(&fixture, mode);
-        let remote_root = fixture.config.join("ac-root-agent");
-        std::fs::create_dir_all(remote_root.join("messaging")).unwrap();
-        std::fs::write(
-            remote_root.join("messaging").join(P05_ROOT_MESSAGE),
-            "P03 message",
-        )
-        .unwrap();
-        for verb in ["list-peers", "list-peers-lean"] {
-            let peers = fixture.assert_reader(&[
-                verb,
-                "--token",
-                P05_TOKEN,
-                "--root",
-                remote_root.to_str().unwrap(),
-            ]);
-            assert!(peers
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|peer| peer["name"] == "RegisteredRemote:room-01-devs/coord"));
-        }
-        let held = P03SettingsLock::acquire(&fixture.config);
-        let before = fixture.managed_bytes();
-        let commands = p03_reader_commands(remote_root.to_str().unwrap(), &fixture.peer);
-        for args in &commands {
-            let start = std::time::Instant::now();
-            let output = run_failure(&fixture.bin, args);
-            assert_eq!(output.status.code(), Some(1));
-            assert!(start.elapsed() >= std::time::Duration::from_secs(2));
-            assert!(!String::from_utf8_lossy(&output.stdout).contains("Queued:"));
-            assert!(serde_json::from_slice::<serde_json::Value>(&output.stdout).is_err());
-            assert_eq!(fixture.managed_bytes(), before);
-            fixture.assert_no_outbox();
-            assert!(!fixture.project.join(".ac/_agent_p03matrix").exists());
-        }
-        // Explicit fixture staging models post-publication/pre-cleanup, not engine execution.
-        if mode == 0 {
-            stage_p03_source(&fixture, 2);
-        }
-        let path = fixture.config.join("settings.30.instance.no-git.json");
-        let mut settings: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        for key in PROJECT_KEYS {
-            settings.as_object_mut().unwrap().remove(key);
-        }
-        std::fs::write(path, serde_json::to_vec(&settings).unwrap()).unwrap();
-        drop(held);
-        let before = fixture.managed_bytes();
-        for args in &commands[..2] {
-            let peers = fixture.assert_reader(args);
-            assert!(peers
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|peer| peer["name"] == "RegisteredRemote:room-01-devs/coord"));
-        }
-        let output = run_failure(&fixture.bin, &commands[2]);
-        assert!(String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .any(|line| line.starts_with("Queued: ")));
-        assert!(String::from_utf8_lossy(&output.stderr)
-            .contains("delivery confirmation timeout after 0s"));
-        let outbox = fixture.outbox_for_root(remote_root.to_str().unwrap());
-        let queued: Vec<_> = std::fs::read_dir(&outbox)
+    // The 3 modes share no state (each fixture owns its temp dirs, binary copy,
+    // config and lock file), so they run in parallel: each mode must wait >= 2 s
+    // per reader command, and in series that cost ~60 s of CI wall time (#5180).
+    let workers: Vec<_> = (0..3)
+        .map(|mode| {
+            std::thread::Builder::new()
+                .name(format!("p03-mode-{mode}"))
+                .spawn(move || p03_real_readers_mode(mode))
+                .expect("spawn p03 mode thread")
+        })
+        .collect();
+    let failed: Vec<_> = workers
+        .into_iter()
+        .enumerate()
+        .filter_map(|(mode, worker)| worker.join().err().map(|_| mode))
+        .collect();
+    assert!(failed.is_empty(), "p03 modes failed: {failed:?}");
+}
+
+fn p03_real_readers_mode(mode: usize) {
+    let fixture = ReadonlyFixture::new();
+    stage_p03_source(&fixture, mode);
+    let remote_root = fixture.config.join("ac-root-agent");
+    std::fs::create_dir_all(remote_root.join("messaging")).unwrap();
+    std::fs::write(
+        remote_root.join("messaging").join(P05_ROOT_MESSAGE),
+        "P03 message",
+    )
+    .unwrap();
+    for verb in ["list-peers", "list-peers-lean"] {
+        let peers = fixture.assert_reader(&[
+            verb,
+            "--token",
+            P05_TOKEN,
+            "--root",
+            remote_root.to_str().unwrap(),
+        ]);
+        assert!(peers
+            .as_array()
             .unwrap()
-            .map(|entry| entry.unwrap().path())
-            .collect();
-        assert_eq!(queued.len(), 1);
-        let message: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&queued[0]).unwrap()).unwrap();
-        assert_eq!(message["to"], "RegisteredRemote:room-01-devs/coord");
-        std::fs::remove_file(&queued[0]).unwrap();
-        fixture.assert_denied(&commands[3], "authorization denied");
-        run_success(&fixture.bin, &commands[4]);
-        assert!(fixture.project.join(".ac/_agent_p03matrix").is_dir());
+            .iter()
+            .any(|peer| peer["name"] == "RegisteredRemote:room-01-devs/coord"));
+    }
+    let held = P03SettingsLock::acquire(&fixture.config);
+    let before = fixture.managed_bytes();
+    let commands = p03_reader_commands(remote_root.to_str().unwrap(), &fixture.peer);
+    for args in &commands {
+        let start = std::time::Instant::now();
+        let output = run_failure(&fixture.bin, args);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(start.elapsed() >= std::time::Duration::from_secs(2));
+        assert!(!String::from_utf8_lossy(&output.stdout).contains("Queued:"));
+        assert!(serde_json::from_slice::<serde_json::Value>(&output.stdout).is_err());
         assert_eq!(fixture.managed_bytes(), before);
+        fixture.assert_no_outbox();
+        assert!(!fixture.project.join(".ac/_agent_p03matrix").exists());
+    }
+    // Explicit fixture staging models post-publication/pre-cleanup, not engine execution.
+    if mode == 0 {
+        stage_p03_source(&fixture, 2);
+    }
+    let path = fixture.config.join("settings.30.instance.no-git.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    for key in PROJECT_KEYS {
+        settings.as_object_mut().unwrap().remove(key);
+    }
+    std::fs::write(path, serde_json::to_vec(&settings).unwrap()).unwrap();
+    drop(held);
+    let before = fixture.managed_bytes();
+    for args in &commands[..2] {
+        let peers = fixture.assert_reader(args);
+        assert!(peers
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|peer| peer["name"] == "RegisteredRemote:room-01-devs/coord"));
+    }
+    let output = run_failure(&fixture.bin, &commands[2]);
+    assert!(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line.starts_with("Queued: ")));
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("delivery confirmation timeout after 0s")
+    );
+    let outbox = fixture.outbox_for_root(remote_root.to_str().unwrap());
+    let queued: Vec<_> = std::fs::read_dir(&outbox)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(queued.len(), 1);
+    let message: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&queued[0]).unwrap()).unwrap();
+    assert_eq!(message["to"], "RegisteredRemote:room-01-devs/coord");
+    std::fs::remove_file(&queued[0]).unwrap();
+    fixture.assert_denied(&commands[3], "authorization denied");
+    run_success(&fixture.bin, &commands[4]);
+    assert!(fixture.project.join(".ac/_agent_p03matrix").is_dir());
+    assert_eq!(fixture.managed_bytes(), before);
+}
+
+/// The CLI waits 2 s for the settings lock. Under CI load the concurrent
+/// sibling can hold it longer, and the CLI then refuses with
+/// `lock_timed_out` (#5204), the same refusal this test expects while the lock
+/// is held. Retry only that refusal, a bounded number of times; any other
+/// failure, and a lost registration, still fail the test.
+fn run_new_project_retrying_lock_timeout(bin: &Path, project: &Path) {
+    const ATTEMPTS: usize = 3;
+    for attempt in 1..=ATTEMPTS {
+        let result = std::panic::catch_unwind(|| {
+            run_success(bin, &["new-project", project.to_str().unwrap()]);
+        });
+        let Err(payload) = result else {
+            return;
+        };
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or_default();
+        if attempt == ATTEMPTS || !message.contains("reason=lock_timed_out") {
+            std::panic::resume_unwind(payload);
+        }
     }
 }
 
@@ -598,7 +656,7 @@ fn p03_real_new_project_initial_lock_refusal_and_concurrent_registration_retry()
         let project = project.clone();
         children.push(std::thread::spawn(move || {
             start.wait();
-            run_success(&binary, &["new-project", project.to_str().unwrap()]);
+            run_new_project_retrying_lock_timeout(&binary, &project);
         }));
     }
     start.wait();

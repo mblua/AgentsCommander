@@ -1,6 +1,6 @@
 {
   "name": "agentscommander",
-  "version": "0.47.0",
+  "version": "0.52.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -15,12 +15,13 @@
     "validate-branch-name": "node scripts/validate-branch-name.mjs",
     "validate-no-plans-path": "sh scripts/validate-no-plans-path.sh",
     "version:bump": "node scripts/bump-version.mjs",
-    "version:check": "node scripts/check-version-sync.mjs",
+    "version:check": "node scripts/check-version-sync.mjs && node scripts/check-tauri-alignment.mjs",
+    "check:tauri-alignment": "node scripts/check-tauri-alignment.mjs",
     "reclaim:artifacts": "node scripts/reclaim-build-artifacts.mjs",
     "reclaim:artifacts:apply": "node scripts/reclaim-build-artifacts.mjs --apply",
     "prepare": "husky",
     "tauri": "tauri",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.app.json",
     "lint": "eslint --max-warnings 0 src",
     "check:frontend-dependencies": "node scripts/check-frontend-dependencies.mjs",
     "test": "vitest run",
@@ -59,10 +60,15 @@
     "sanitizing:global_state": "node scripts/sanitizing_global_state.mjs",
     "sanitizing:disk_access": "node scripts/sanitizing_disk_access.mjs",
     "sanitizing:process_env": "node scripts/sanitizing_process_env.mjs",
+    "sanitizing:lock_poison": "node scripts/sanitizing_lock_poison.mjs",
     "sanitizing:self": "node --test scripts/sanitizing_self_tests.mjs",
     "sanitizing:containers": "node scripts/sanitizing_containers.mjs",
     "seven:self": "node scripts/check-clippy-seven.mjs --self-test",
-    "seven:baseline": "node scripts/check-clippy-seven.mjs --baseline-diff"
+    "actions-pinned": "node scripts/check-actions-pinned.mjs",
+    "actions-pinned:self": "node scripts/check-actions-pinned.mjs --self-test",
+    "seven:baseline": "node scripts/check-clippy-seven.mjs --baseline-diff",
+    "format": "prettier --write \"src/**/*.{ts,tsx}\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx}\""
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
@@ -70,29 +76,36 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-webgl": "^0.19.0",
     "@xterm/xterm": "^6.0.0",
-    "dompurify": "^3.2.4",
-    "markdown-it": "^15.0.3",
-    "mermaid": "^11.15.0",
+    "dompurify": "^3.5.2",
+    "markdown-it": "^14.1.0",
     "solid-js": "^1.9.12"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
     "@types/markdown-it": "^14.1.2",
-    "@vitest/coverage-v8": "4.1.5",
+    "@vitest/coverage-v8": "4.1.12",
     "cross-env": "^10.1.0",
-    "dependency-cruiser": "18.0.0",
-    "eslint": "10.13.0",
-    "eslint-plugin-solid": "0.18.1",
+    "dependency-cruiser": "18.9.1",
+    "eslint": "10.17.0",
+    "eslint-plugin-solid": "0.20.1",
     "husky": "^9.1.7",
-    "jscpd": "5.2.1",
+    "jscpd": "5.4.4",
     "jsdom": "^25.0.1",
+    "prettier": "3.10.3",
     "typescript": "^5",
-    "typescript-eslint": "8.72.1",
-    "vite": "^8.0.2",
-    "vite-plugin-solid": "^2.11.11",
+    "typescript-eslint": "8.77.0",
+    "vite": "^8.4.5",
+    "vite-plugin-solid": "^2.11.17",
     "vitest": "^4.1.5"
   },
   "engines": {
+    "node": ">=26.0.0",
     "npm": ">=11.0.0"
+  },
+  "overrides": {
+    "dependency-cruiser@18.0.0": {
+      "semver": "7.8.6"
+    },
+    "parse5": "^8.1.1"
   }
 }

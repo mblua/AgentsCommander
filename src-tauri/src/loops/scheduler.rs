@@ -1,3 +1,9 @@
+//! Loop scheduler: scans configured loops, decides which are due and delivers
+//! their prompts to the target sessions, keeping per-loop runtime records.
+//! It does not edit loop configuration files.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -13,8 +19,8 @@ use crate::config::ac_root::existing_ac_root;
 use crate::config::loops::{
     acquire_loop_lock_for_dir, baseline_loop_state, details_from_parts, latest_due_between,
     loop_delivery_config_matches, loop_dir, read_loop_config, read_loop_config_if_present,
-    resolve_loop_target, LoopAuditEntry, LoopAuditKind, LoopConfigDetails, LoopConfigToml,
-    LoopState, LOOP_LOCK_TIMEOUT,
+    resolve_loop_target, validate_cron_expr, LoopAuditEntry, LoopAuditKind, LoopConfigDetails,
+    LoopConfigToml, LoopState, LOOP_LOCK_TIMEOUT,
 };
 use crate::config::projects::ProjectResolution;
 use crate::config::settings::SettingsState;
@@ -63,7 +69,7 @@ pub(crate) struct LoopReplayGate {
     pub(crate) at_lock: tokio::sync::oneshot::Sender<()>,
 }
 
-/// #2698: a run whose prompt was delivered but whose commit failed. A later
+/// A run whose prompt was delivered but whose commit failed. A later
 /// scan retries the commit instead of delivering the run again.
 #[derive(Clone)]
 struct UnrecordedDelivery {
@@ -97,7 +103,10 @@ enum SchedulerContext {
     Headless {
         owner: SettingsState,
         // P43 preserves the six event arguments inline in this test-only recorder.
-        #[allow(clippy::type_complexity)]
+        #[allow(
+            clippy::type_complexity,
+            reason = "test-only transition log tuple; alias would hide recorded fields"
+        )]
         transitions: Arc<
             std::sync::Mutex<
                 Vec<(
@@ -139,7 +148,7 @@ pub struct LoopScheduler {
     /// Per-Loop generation, bumped by every Loop command under `io_lock`, so
     /// a scan can tell that the Loop it read was replaced underneath it.
     loop_generations: std::sync::Mutex<HashMap<String, u64>>,
-    /// #2698: Delivered runs whose state write failed, keyed like
+    /// Delivered runs whose state write failed, keyed like
     /// `loop_generations`. A scan retries the write instead of delivering again.
     unrecorded_deliveries: std::sync::Mutex<HashMap<String, UnrecordedDelivery>>,
     #[cfg(test)]
@@ -177,7 +186,10 @@ impl LoopScheduler {
 
     pub(crate) fn loop_generation(&self, dir: &Path) -> u64 {
         let key = generation_key(dir);
-        let generations = self.loop_generations.lock().expect("loop generations");
+        let generations = self
+            .loop_generations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         generations.get(&key).copied().unwrap_or(0)
     }
 
@@ -186,7 +198,7 @@ impl LoopScheduler {
         *self
             .loop_generations
             .lock()
-            .expect("loop generations")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(key)
             .or_insert(0) += 1;
     }
@@ -253,6 +265,7 @@ impl LoopScheduler {
         if !config.loop_def.enabled {
             return Err(format!("Loop '{loop_id}' is disabled"));
         }
+        validate_cron_expr(&config.trigger.expr)?;
         let run_id = Uuid::new_v4();
         let due_at = Utc::now();
         let started_at = Utc::now();
@@ -446,7 +459,7 @@ impl LoopScheduler {
         s0_raw: Option<&[u8]>,
     ) -> Result<(), String> {
         let _io = self.io_lock.lock().await;
-        // #2682: no Loop lock here. `commit_scan_section` takes it at entry
+        // No Loop lock here. `commit_scan_section` takes it at entry
         // and re-checks freshness and config presence under it; holding it
         // here too would self-deadlock, since a second handle in this
         // process blocks on the same sidecar (T0).
@@ -483,6 +496,9 @@ impl LoopScheduler {
         if !snapshot.config.loop_def.enabled {
             return Ok(true);
         }
+        // Before any delivery: a run whose next due time cannot be computed
+        // cannot be recorded, so every scan would deliver it again.
+        validate_cron_expr(&snapshot.config.trigger.expr)?;
         if snapshot.state.last_checked_at.is_none() {
             self.commit_scan_baseline(dir, &snapshot.config, snapshot.generation, raw)
                 .await?;
@@ -670,7 +686,9 @@ fn unresolved_targets_in_project(project_dir: &Path) -> Vec<UnresolvedLoopTarget
         if !config.loop_def.enabled {
             continue;
         }
-        if let Err(e) = resolve_loop_target(project_dir, &config) {
+        let runnable = validate_cron_expr(&config.trigger.expr)
+            .and_then(|()| resolve_loop_target(project_dir, &config).map(|_| ()));
+        if let Err(e) = runnable {
             alerts.push(UnresolvedLoopTarget {
                 project_path: project_dir.to_string_lossy().into(),
                 loop_id: config.loop_def.id.clone(),

@@ -714,6 +714,7 @@ Subcommands:
 | `add` | writes | `{ "ok": true, "op": "add", "agent": { ... } }` |
 | `update --id <id>` | writes | `{ "ok": true, "op": "update", "agent": { ... } }` |
 | `remove --id <id>` | writes | `{ "ok": true, "op": "remove", "id": "<id>" }` |
+| `profile <list\|add\|update\|clear\|remove>` | reads / writes | see [`coding-agent profile`](#coding-agent-profile) |
 
 `catalog` reads the persisted project catalog, or the instance catalog in no-project mode (initialized at app startup when no project is registered); it never seeds, migrates or writes. Stdout is a single JSON array; report warnings print to stderr; when no readable catalog exists the verb exits 1 with the unavailability code, path and reason and prints no array. See [Coding agents § Managed catalog](../integrations/coding-agents.md#managed-catalog-base-local-overrides-and-migration).
 
@@ -723,7 +724,7 @@ Subcommands:
 |---|---|
 | `--from-catalog <key>` | (add) Seed label/command/color/envs/isolatedHome (and optional instructions/seed) from a catalog entry; explicit flags below override. Without it, `--label` and `--command` are required. The final label must still be non-empty: a catalog entry with an empty label requires `--label`. An unavailable catalog aborts the add before any settings change; an unknown key keeps the not-found error. |
 | `--id <id>` | (add) Custom id, `^[a-z0-9][a-z0-9_-]{0,63}$`. Default: a minted `agent_<ms>_<hex>` id. Ids are unique case-insensitively. |
-| `--label <s>` | Display label (non-empty, trimmed). |
+| `--label <s>` | Display label (non-empty, trimmed). May start with `-` (`--label "-x"`). Always takes the next token as its value, so `--label --clear-envs` stores `"--clear-envs"`. |
 | `--command <s>` | Launch command. Banned for AC-managed providers: Claude `--continue`/`-c`, Codex `resume`/`--last`, and Antigravity `--continue`/`-c`. Pi is the intentional exception: canonical Pi commands may contain `-c`, `-r`, `--continue`, `--resume`, `--session`, `--session-id`, `--fork`, or `--no-session`, including long `--name=value` forms. These user-authored controls remain configured and veto AC injection. See [Pi resume behavior](../integrations/coding-agents.md#pi-resume-behavior). |
 | `--color <#rrggbb>` | Strict 6-digit hex (only enforced for the explicit flag; catalog-seeded colors are accepted as-is). Default `#6366f1` for custom agents. |
 | `--env KEY=VALUE` | Repeatable. Split on the first `=` (`FOO=a=b` -> value `a=b`). All CLI envs are `source=user`, `enabled=true`. On `update`, any `--env` REPLACES the whole env list (including `source=system` rows). |
@@ -746,6 +747,56 @@ Subcommands:
 **Known limitation (documented for scripts).** The CLI does not clobber the GUI, but the reverse remains possible: a Settings dialog that is already open with an unsaved draft can, on its next Save, revert a concurrent CLI mutation (it writes a full snapshot). Run `--launch` (or re-`show`) right after `add` so consumption happens before a Settings Save can revert.
 
 **Exit codes.** 0 on success, 1 on error. Both terminal (validation) and retryable (GUI busy) failures exit 1; the stderr message carries the distinction. Only a `cancelled (safe to retry)` message is blind-retry-safe. A `may or may not have applied` message is NOT: run `coding-agent show --id <id>` before retrying.
+
+### `coding-agent profile`
+
+Read and edit [coding agent profiles](../features/coding-agent-profiles.md) (letters `A`-`Z`) without the GUI. Use it instead of editing `agents.30.instance.no-git.json` by hand. A **cell** is one agent's profile for one letter; a **slot** is the letter itself, shared by all agents.
+
+```bash
+agentscommander coding-agent profile list --id claude
+agentscommander coding-agent profile add --id <agent> --letter B --args "--model claude-fable-5-2 --effort high"
+agentscommander coding-agent profile update --id <agent> --letter B --enabled false
+agentscommander coding-agent profile clear --id <agent> --letter B
+agentscommander coding-agent profile remove --letter B
+```
+
+| Subcommand | What it does |
+|---|---|
+| `list --id <id>` | Reads disk (like `coding-agent show`, so GUI-made profiles appear). Prints `{ "agentId", "defaultProfile", "profiles": [ { "letter", "label", "inUse", "cell" } ] }`. Letters: every slot letter, `A`, and this agent's cells, sorted. `cell` is the stored cell (`enabled`, `additionalArguments`, `env`, `notes`, optional preflight fields) or `null` when the agent has no cell for that letter. `id_hash` / `id_hash_debug` in a cell are internal identity fields. |
+| `add --id <id> --letter <L>` | Creates the cell `<id>:<L>`, and the slot if `L` is new. Fails if the cell exists (`use 'coding-agent profile update'`). `A` always exists. |
+| `update --id <id> --letter <L>` | Changes only the given fields of an existing cell. |
+| `clear --id <id> --letter <L>` | Same as the GUI "Clear in this agent": removes this agent's cell and label for `L`. Other agents and the slot stay. Clearing `A` leaves an empty `A` cell. |
+| `remove --letter <L>` | Same as the GUI "Delete Profile": deletes the slot and `L` from every agent. `A` cannot be removed. Refused while `L` is in use (below). `defaultProfileByAgent` is not changed. |
+
+`add` / `update` flags:
+
+| Flag | Description |
+|---|---|
+| `--id <id>` | Exact agent id. |
+| `--letter <L>` | Profile letter `A`-`Z` (lowercase is accepted). |
+| `--args <TEXT>` | Additional arguments appended to the agent's base command (the GUI "Additional arguments"). The same banned-flag checks as the GUI apply to the composed command. |
+| `--env <KEY=VALUE>` | Repeatable. Any `--env` replaces the whole env map. |
+| `--clear-env` | (update) Empty the env map. Conflicts with `--env`. `add --help` lists it, but `add` rejects it. |
+| `--notes <TEXT>` | Free-text notes. |
+| `--label <TEXT>` | This agent's label for the letter. `--label ""` removes it. |
+| `--enabled <true\|false>` | Enable or disable the cell. A disabled cell makes launch fall back (see [Step 2](../features/coding-agent-profiles.md#step-2-walk-down-to-the-nearest-enabled-cell)). |
+| `--confirm-timeout <secs>` | Seconds to wait for the GUI to process the request (daemon path only). Default 30. Also on `clear` and `remove`. |
+
+`--args`, `--notes` and `--label` accept values that start with `-`. Each always takes the next token as its value: `--notes --clear-env` stores the text `"--clear-env"` and does not clear the env map.
+
+**In use.** `L` is in use when at least one configured coding agent still holds it: its cell is enabled, or has arguments, env or notes, or the agent has a non-empty label for `L` (the GUI #2057/#2061 guard). Then `remove` changes nothing and fails with:
+
+```text
+Error: profile 'L' is in use by coding agent(s): <ids>; run 'coding-agent profile clear --id <id> --letter L' for each, then retry
+```
+
+**Output.** Mutations print `{ "ok": true, "op": "profileAdd|profileUpdate|profileClear|profileRemove", "profile": { "letter", "agentId"?, "cell"?, "label"? } }`. Errors print `Error: ...` on stderr and exit 1.
+
+**Routing and platforms.** Same as the other `coding-agent` mutations: GUI-running routing, `--confirm-timeout`, exit codes, and the `cancelled (safe to retry)` vs `may or may not have applied` messages (check with `profile list` before retrying). GUI detection is Windows-only. Off Windows the direct write path is always used, so a running GUI does not see the change until its settings reload, and an open Settings draft can overwrite it on Save. This gap is tracked in [#5795](https://github.com/mblua/AgentsCommander/issues/5795). On Windows with the GUI running, an open Settings window shows the change only when its draft has no unsaved edits, and the sidebar "outdated" badge can take up to 5 s.
+
+**Shared cells.** Agents created before #5288 with the same base command and env share their stored profile cells, so editing one changes the other too. New duplicates are refused.
+
+**Not covered:** profile resolution at launch, `send --profile`, and replica/session profile assignment.
 
 ---
 
@@ -798,13 +849,13 @@ Manually minted privileged scopes (`pty-input`, `terminal-snapshot`) never gain 
 
 ## `close-session`
 
-Close all sessions for a target agent. Orchestrator-only.
+Close all sessions for a target agent. Available to the Root Agent and room orchestrators.
 
 ```bash
 agentscommander close-session \
-  --token "$AGENTSCOMMANDER_TOKEN" \
-  --root  "$AGENTSCOMMANDER_ROOT" \
-  --to    "<target-agent-name>"
+  --token  "$AGENTSCOMMANDER_TOKEN" \
+  --root   "$AGENTSCOMMANDER_ROOT" \
+  --target "<project>:<room>/<agent>"
 ```
 
 Default behaviour: graceful shutdown — AC injects the coding agent's exit command (`/exit` for Claude Code, etc.) and waits up to `--timeout` seconds for clean exit, then force-kills.
@@ -812,8 +863,8 @@ Default behaviour: graceful shutdown — AC injects the coding agent's exit comm
 | Flag | Required | Description |
 |---|---|---|
 | `--token` | Yes | Session token. |
-| `--root` | Yes | Orchestrator's root directory. |
-| `--to` | Yes | Target agent name. |
+| `--root` | Yes | Caller's agent root directory. |
+| `--target` | Yes | Target room agent, as `<project>:<room>/<agent>`. See "Finding the target name" below. |
 | `--timeout` | No | Seconds to wait for graceful exit before force-kill, per session (default 30). The CLI waits this plus 60 seconds for the daemon's response; the timeout does not cancel the operation. |
 
 Exit codes:
@@ -822,7 +873,17 @@ Exit codes:
 - `1` — auth, IO, or rejection failure.
 - `2` — outcome unknown (no response within `--timeout` + 60 seconds; the close keeps running server-side).
 
-Only orchestrators of the target's team can close. The master/root token bypasses the check.
+**Who can close sessions:**
+
+- The Root Agent can close any subagent or orchestrator in a room of a registered project, but not itself. It must use its own live session token.
+- An orchestrator can close only subagents of its own team in its own room. It cannot close itself, another orchestrator, or an agent in another room, team or project.
+- Other agents cannot close sessions.
+- If more than one known project has the target's project name, the request is rejected as ambiguous and no session is closed. Known projects are the registered projects the app has loaded, the projects directly inside them, and the projects of room agents in sessions the app lists, including exited sessions. Archived projects and registrations the app could not load count only through such a session. If the project folder of such a session can no longer be found, the request is also rejected. These rules apply to the Root Agent and orchestrators, even for closes that would otherwise be allowed.
+- The master/root token bypasses these checks.
+
+Temporary Rooms and agents outside a room are not valid targets. The daemon checks these rules even if a request does not come from the CLI. Requests without a token are rejected. If only a listed session shows the duplicate name, the CLI sends the request and prints the daemon's rejection.
+
+**Finding the target name:** `--target` takes `<project>:<room>/<agent>`: the project folder name, the room folder under the project's `.ac` folder, and the agent name without `__agent_`. `list-peers-lean --snapshot-targets` lists every room orchestrator and member of registered projects for the Root Agent, and the subagents of its own room for an orchestrator; use each entry's `name`. That list grants no authority, skips agents that fail identity checks, and fails if two projects it scans (registered projects and the projects directly inside them) share a name, or one folder is found twice; then write the name yourself. For the Root Agent, the default `list-peers-lean` shows orchestrators and Temporary Rooms, not subagents. Temporary Rooms are not valid targets.
 
 ---
 

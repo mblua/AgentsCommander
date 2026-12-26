@@ -2,7 +2,7 @@
 //! directory, and the disposition of each one.
 //!
 //! This module is the single source for the generated instance `.gitignore`
-//! (#1446): `instance_gitignore::required_rules` derives every static rule from
+//! `instance_gitignore::required_rules` derives every static rule from
 //! the table below, so a rule can no longer be a retyped literal that drifts
 //! away from the writer that produces the file. Writer modules define their
 //! artifact-name constants as aliases of the constants declared here, so a
@@ -17,7 +17,7 @@
 //!    third-party import. A module with zero outgoing arcs is a trivial SCC no
 //!    matter how many modules point at it, so every arc into this registry is
 //!    safe regardless of whether its source sits inside the crate's cyclic
-//!    component. That is the same argument #1273 established for the parent
+//!    component. That is the same argument that holds for the parent
 //!    module, and `tests/instance_gitignore_layering.rs` asserts it by equality
 //!    against empty tables. The one exception the guard allows is the glob
 //!    import of the single test module (`instance_artifacts/tests.rs`), which the arc
@@ -28,7 +28,7 @@
 //!    rule is written down: "not in the registry" must never again mean "nobody
 //!    looked".
 //!
-//!    That claim rests entirely on the enumeration recipe of the #1446 plan
+//!    That claim rests entirely on the enumeration recipe of the plan
 //!    (`.ac/plans/1446-instance-gitignore-artifact-registry.md`, Section 7), which
 //!    is the procedure that produced this inventory and the only way to keep it
 //!    true. Its four legs exist because narrower sweeps missed real writers: leg
@@ -76,7 +76,8 @@ pub(crate) use names::{
     LOCAL_MARKDOWN_OVERRIDE_GLOB, LOGS_DIR_NAME, LOOP_STATE_TARGET_NAME,
     LOOP_STATE_TMP_TARGET_GLOB, MESSAGE_BUS_DB_FILENAME, MESSAGE_BUS_DB_GLOB,
     NAMING_MIGRATION_LOCK_NAME, NAMING_MIGRATION_STATE_NAME, NAMING_MIGRATION_STATE_TMP_GLOB,
-    ORPHAN_ARCHIVE_FILENAME, ORPHAN_ARCHIVE_ROTATION_GLOB, PROJECT_PATHS_BACKUP_FILE_NAME,
+    ORPHAN_ARCHIVE_FILENAME, ORPHAN_ARCHIVE_ROTATION_GLOB, PROJECT_COLORS_FILE,
+    PROJECT_COLORS_LOCK, PROJECT_COLORS_TRANSACTION, PROJECT_PATHS_BACKUP_FILE_NAME,
     PROJECT_PATHS_BACKUP_TMP_GLOB, PROJECT_PATHS_FILE_NAME, PROJECT_PATHS_RECOVERED_GLOB,
     PROJECT_PATHS_TMP_GLOB, PROJECT_REFRESH_REQUESTS_DIR_NAME, PROJECT_SETTINGS_TARGET_NAME,
     PTY_INPUT_LOCKS_DIR_NAME, REMOTE_ACTIVITY_SNAPSHOT_FILE_NAME,
@@ -88,9 +89,11 @@ pub(crate) use names::{
     SETTINGS_TMP_GLOB, SET_ASIDE_GLOB, SOURCE_CATALOG_BASE_LEDGER_NAME,
     SOURCE_CATALOG_LEDGER_ARTIFACT, SOURCE_CATALOG_LOCK_ARTIFACT,
     SOURCE_CATALOG_PERSONAL_LEDGER_NAME, SOURCE_CATALOG_PROJECT_LEDGER_NAME,
-    SOURCE_REGISTERED_INSTANCE_LEDGER_NAME, SOURCE_REGISTERED_INSTANCE_LOCK,
-    TELEGRAM_BRIDGE_LOG_FILE_NAME, TELEGRAM_DIAG_RAW_LOG_FILE_NAME,
-    TELEGRAM_DIAG_SENT_LOG_FILE_NAME, UI_AUTOMATION_DIR_NAME,
+    SOURCE_REGISTERED_INSTANCE_LEDGER_NAME, SOURCE_REGISTERED_INSTANCE_LOCK, STDERR_LOG_FILE_NAME,
+    STDERR_PREV_LOG_FILE_NAME, TELEGRAM_BRIDGE_LOG_FILE_NAME, TELEGRAM_DIAG_RAW_LOG_FILE_NAME,
+    TELEGRAM_DIAG_SENT_LOG_FILE_NAME, TEMP_ROOM_GROUPS_FILE_NAME, TEMP_ROOM_GROUPS_LOCK_NAME,
+    UI_AUTOMATION_DIR_NAME, UNLEASHED_REPLICAS_FILE_NAME, UNLEASHED_REPLICAS_LOCK_NAME,
+    WEBVIEW_DATA_DIR_NAME,
 };
 #[cfg(test)]
 pub(crate) use names::{
@@ -129,7 +132,7 @@ pub(crate) enum ArtifactKind {
     /// the instance directory. Exceptional by design; a registry test pins the
     /// number of such rows.
     GlobAnyDepth,
-    /// #1968 - renders as `/{name}` where `name` is a full path RELATIVE to the
+    /// Renders as `/{name}` where `name` is a full path RELATIVE to the
     /// instance root (`coding-agents/agents.local.json`). The only kind whose
     /// name carries a forward slash: the pattern is still anchored by the one
     /// leading slash the renderer adds, and a registry test pins the exact
@@ -238,11 +241,42 @@ pub(crate) const INSTANCE_ARTIFACTS: &[InstanceArtifact] = &[
         comment: "# AgentsCommander: stable PAIR reservation locks; never deleted",
     },
     InstanceArtifact {
+        name: ".deleting-temp-room-tr*",
+        kind: ArtifactKind::Glob,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: orphan of a temp room whose delete failed half-way; never \
+        committed",
+    },
+    InstanceArtifact {
         name: NAMING_MIGRATION_LOCK_NAME,
         kind: ArtifactKind::File,
         disposition: Disposition::Ignore,
         comment: "# AgentsCommander: naming-migration journal writer lock; created once and never \
         deleted",
+    },
+    InstanceArtifact {
+        name: PROJECT_COLORS_LOCK,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: instance project color palette and locks",
+    },
+    InstanceArtifact {
+        name: PROJECT_COLORS_TRANSACTION,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: instance project color palette and locks",
+    },
+    InstanceArtifact {
+        name: TEMP_ROOM_GROUPS_LOCK_NAME,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: Temporary Rooms group set write lock (#4805)",
+    },
+    InstanceArtifact {
+        name: UNLEASHED_REPLICAS_LOCK_NAME,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: Unleash flag write lock (#4752)",
     },
     InstanceArtifact {
         name: ACTIVITY_LOG_FILE_NAME,
@@ -626,6 +660,12 @@ pub(crate) const INSTANCE_ARTIFACTS: &[InstanceArtifact] = &[
         the same runtime artifact under a numeric suffix",
     },
     InstanceArtifact {
+        name: PROJECT_COLORS_FILE,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: instance project color palette and locks",
+    },
+    InstanceArtifact {
         name: PROJECT_PATHS_FILE_NAME,
         kind: ArtifactKind::File,
         disposition: Disposition::Ignore,
@@ -747,16 +787,47 @@ pub(crate) const INSTANCE_ARTIFACTS: &[InstanceArtifact] = &[
         comment: "# AgentsCommander: settings owner lifecycle lock; stable sidecar, never unlinked",
     },
     InstanceArtifact {
+        name: STDERR_LOG_FILE_NAME,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: GUI stderr of the current run (Linux), #5279",
+    },
+    InstanceArtifact {
+        name: STDERR_PREV_LOG_FILE_NAME,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: GUI stderr of the previous run (Linux), #5279",
+    },
+    InstanceArtifact {
         name: TELEGRAM_BRIDGE_LOG_FILE_NAME,
         kind: ArtifactKind::File,
         disposition: Disposition::Ignore,
         comment: "# AgentsCommander: Telegram bridge log",
     },
     InstanceArtifact {
+        name: TEMP_ROOM_GROUPS_FILE_NAME,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: Temporary Rooms group set (#4805)",
+    },
+    InstanceArtifact {
+        name: "temp-room-tr*",
+        kind: ArtifactKind::Glob,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: temporary rooms of bare agents (#4779); disposable, never \
+        committed",
+    },
+    InstanceArtifact {
         name: UI_AUTOMATION_DIR_NAME,
         kind: ArtifactKind::Dir,
         disposition: Disposition::Ignore,
         comment: "# AgentsCommander: UI-automation session handshake state",
+    },
+    InstanceArtifact {
+        name: UNLEASHED_REPLICAS_FILE_NAME,
+        kind: ArtifactKind::File,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: per-replica Unleash flags (#4752)",
     },
     InstanceArtifact {
         name: "update-check.json",
@@ -775,6 +846,12 @@ pub(crate) const INSTANCE_ARTIFACTS: &[InstanceArtifact] = &[
         kind: ArtifactKind::File,
         disposition: Disposition::Ignore,
         comment: "# AgentsCommander: local web token",
+    },
+    InstanceArtifact {
+        name: WEBVIEW_DATA_DIR_NAME,
+        kind: ArtifactKind::Dir,
+        disposition: Disposition::Ignore,
+        comment: "# AgentsCommander: this instance's own WebView data (localStorage, cache), #5279",
     },
     InstanceArtifact {
         name: GLOBAL_CONTEXT_TEMPLATE_FILENAME,
@@ -824,7 +901,7 @@ pub(crate) const INSTANCE_ARTIFACTS: &[InstanceArtifact] = &[
     },
 ];
 
-/// #1968 - the exact `coding-agents/` child allowlist `RootRelativeGlob` rows
+/// The exact `coding-agents/` child allowlist `RootRelativeGlob` rows
 /// may carry. A registry test pins the table to this set, so widening the kind
 /// to another directory is a policy change rather than a table tweak.
 #[cfg(test)]

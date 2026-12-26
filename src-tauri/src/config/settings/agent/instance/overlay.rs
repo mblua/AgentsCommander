@@ -1,3 +1,11 @@
+//! Save-side rules where the agents file meets `settings.local.json` and profile owners.
+//! Owns restoring the `codexHomeKeyByAgent` carrier, rejecting edits to overlay-owned groups,
+//! keeping unknown raw row fields and untouched legacy aliases, limiting split-owner profile
+//! edits, and preparing the registered profile packet with refreshed row `id_hash` metadata.
+//! It does not read or write files; the overlay itself lives in `crate::config::local_overlay`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use super::super::super::{
     configuration_identity, configuration_identity_debug, raw_entries, refresh_agent_id_hashes,
     refresh_pair_id_hashes, AppSettings, CodingAgentProfilesConfig, OVERLAY_DERIVED_ID_CLOSURES,
@@ -17,7 +25,7 @@ use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
-/// #2716 (B3) - puts the agents file's groups back into the just-written object
+/// Puts the agents file's groups back into the just-written object
 /// for the save's re-decode. Like the load merge, `[]` stands in when neither file
 /// holds `agents`.
 pub(crate) fn restore_agents_groups_for_redecode(written: &mut Value, groups: Map<String, Value>) {
@@ -253,6 +261,11 @@ fn normalize_overlay_comparison(
     Ok(serde_json::json!({"agents":agents,"codingAgentProfiles":profiles}))
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the known-fields value is a JSON object built from typed settings"
+)]
 pub(crate) fn retain_unknown_registered_agent_fields(
     profile_before: &Value,
     profile_incoming: &mut Value,
@@ -392,6 +405,8 @@ pub(crate) fn restrict_split_profile_mutation_rows(
     let sets = physical_profile_sets(before, true)?;
     let previous = project_physical_profiles(before, true)?;
     let rows = physical_profile_rows(incoming, true)?;
+    // #5910: a set no saved row is on is a leftover; a new row never adopts it.
+    let held: HashSet<String> = sets.rows.values().cloned().collect();
     let empty = serde_json::json!({});
     let mut admitted = HashSet::new();
     for (id, hash) in rows {
@@ -427,15 +442,17 @@ pub(crate) fn restrict_split_profile_mutation_rows(
         }
         if stored || base_edit || profile_edit {
             admitted.insert(id.clone());
-            if old_hash.is_none() && !profile_edit {
-                if let Some(cells) = sets.cells.get(&hash) {
-                    incoming["codingAgentProfiles"]["profilesByAgent"][&id] = cells.clone();
-                    incoming["codingAgentProfiles"]["profileLabelsByAgent"][&id] = sets
-                        .labels
-                        .get(&hash)
-                        .cloned()
-                        .unwrap_or_else(|| empty.clone());
-                }
+            if old_hash.is_none()
+                && !profile_edit
+                && held.contains(&hash)
+                && let Some(cells) = sets.cells.get(&hash)
+            {
+                incoming["codingAgentProfiles"]["profilesByAgent"][&id] = cells.clone();
+                incoming["codingAgentProfiles"]["profileLabelsByAgent"][&id] = sets
+                    .labels
+                    .get(&hash)
+                    .cloned()
+                    .unwrap_or_else(|| empty.clone());
             }
         }
     }
@@ -483,6 +500,11 @@ pub(crate) fn prepare_registered_profile_owner(
     Ok(prepared_profiles)
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the retained row is a JSON object built in this function"
+)]
 fn retain_ambiguous_profile_rows(
     settings: &AppSettings,
     profile_before: &Value,

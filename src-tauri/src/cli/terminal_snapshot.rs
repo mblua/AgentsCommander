@@ -1,3 +1,7 @@
+//! `terminal-snapshot` CLI command: builds the host request, polls for the
+//! response and writes text or PNG output. Owns the command arguments and updates
+//! the stage history held by AppOwners. Does not render snapshots itself.
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -10,6 +14,7 @@ use terminal_snapshot_renderer::{
 };
 use uuid::Uuid;
 
+pub use crate::app_state::SnapshotStageHistory;
 use crate::phone::terminal_snapshot::{confirmation_tag, HostTerminalSnapshotRequest};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
@@ -81,7 +86,7 @@ enum TerminalSnapshotField {
     /// to it: every format mistake is a mistake about `--output` given the
     /// chosen format, so those sites name `output`. Kept so the vocabulary a
     /// consumer parses is the declared one.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "declared vocabulary; no site emits `format` yet")]
     Format,
     Output,
     Timeout,
@@ -385,7 +390,7 @@ fn execute_inner(
     }
 }
 
-/// #1245: fixed, path-free diagnostic for a local requester-identity failure.
+/// Fixed, path-free diagnostic for a local requester-identity failure.
 /// The stable CLI error stays `requester_unavailable`; this text only reaches
 /// `app.log`, never stdout or stderr. Every reason in this chain is a fixed
 /// literal except the five `config::ac_root::ensure_authoritative_ac_root`
@@ -465,7 +470,7 @@ fn is_persisted_static_token(token: &str) -> bool {
     let Some(directory) = crate::config::config_dir() else {
         return false;
     };
-    if crate::config::settings::persisted_instance_token_matches(&directory, token) {
+    if crate::config::settings::instance::persisted_instance_token_matches(&directory, token) {
         return true;
     }
     crate::filesystem::master_token::matches_bounded_regular(&directory, token, 8 * 1024)
@@ -632,7 +637,10 @@ fn remove_response(path: &Path, expected: &crate::path_identity::VerifiedPathIde
     crate::path_identity::remove_regular_file_if_same(path, expected)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "final check needs response, identity, peers, deadline and history"
+)]
 fn finish_response(
     path: &Path,
     identity: &crate::path_identity::VerifiedPathIdentity,
@@ -765,25 +773,8 @@ fn ensure_client_deadline(deadline: Instant) -> Result<(), String> {
 // This is the only instrument that has located a wrong failure code on this
 // path. Without it a `response_unavailable` that should have been
 // `output_failed` is indistinguishable from a genuine server-response problem.
-#[derive(Default)]
-pub struct SnapshotStageHistory {
-    current: std::sync::Mutex<Option<&'static str>>,
-}
-
-impl SnapshotStageHistory {
-    fn current_stage(&self) -> &'static str {
-        self.current
-            .lock()
-            .ok()
-            .and_then(|current| *current)
-            .unwrap_or("none")
-    }
-}
-
 fn enter_stage(stage: &'static str, history: &SnapshotStageHistory) {
-    if let Ok(mut current) = history.current.lock() {
-        *current = Some(stage);
-    }
+    history.enter(stage);
 }
 
 fn record_stage_side_channel(code: &str, history: &SnapshotStageHistory) {

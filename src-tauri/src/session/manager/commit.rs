@@ -1,7 +1,15 @@
+//! Commit-time validation and application of session lifecycle mutations.
+//!
+//! Validates removals, exits, finalizations and prompt transfers
+//! (`validate_lifecycle_mutations`), resolves and checks the selection commit target,
+//! applies mutations to `SessionManagerState` (`apply_lifecycle_mutations`) and records busy
+//! activity for finalized live sessions. It holds no state and takes no locks; callers pass
+//! the state, and binding helpers live in `binding.rs`.
+
 use super::super::session::{SessionCommunicationKind, SessionInfo, SessionStatus};
 use super::binding::binding_matches;
 use super::binding::{clear_failed_recipe_for_runtime_binding, retire_coding_agent_binding};
-use super::{
+use crate::session::manager::state::{
     CommitDecision, CommitResult, FinalizeMutation, LifecycleMutations, SessionManagerState,
 };
 use crate::session::selection::payload::{SelectionMode, SessionSelection};
@@ -333,7 +341,7 @@ pub(super) fn apply_lifecycle_mutations(
     result: &mut CommitResult,
     changed_ids: &mut HashSet<Uuid>,
 ) -> Vec<Uuid> {
-    // #1149 - ids only. The record itself is built after every fallible exit
+    // Ids only. The record itself is built after every fallible exit
     // below, so a later `?` can never strand a record for a session this
     // commit did not actually finalize.
     let mut finalized_live_ids: Vec<Uuid> = Vec::new();

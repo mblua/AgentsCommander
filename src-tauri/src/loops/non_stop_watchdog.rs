@@ -1,4 +1,4 @@
-//! #777 "Non-stop" watchdog: backend timing + actuation half of the hybrid design.
+//! "Non-stop" watchdog: backend timing + actuation half of the hybrid design.
 //!
 //! The frontend owns the ONLY thing it can compute correctly, the visible
 //! `working/total` counter parity, and pushes a full snapshot (one entry per
@@ -14,7 +14,7 @@
 //!   frontend cannot keep firing. The ceiling sits ABOVE the ~60s worst-case
 //!   throttled keepalive, so a legitimately-minimized episode is never
 //!   false-disarmed.
-//! - Single-fire (Maria, locked): the `fired` latch fires at most once per
+//! - Single-fire: the `fired` latch fires at most once per
 //!   episode; it re-arms only when the disparity clears and reappears.
 //! - Alarm lifecycle (G3): serialization, cancellation and audibility now live
 //!   in `src/shared/sound.ts`; the backend only decides WHEN to alarm and emits

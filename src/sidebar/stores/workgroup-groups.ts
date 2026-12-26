@@ -1,7 +1,13 @@
 import { createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
-import type { AcWorkgroup, NonStopGroupConfig, WorkgroupGroup, WorkgroupGroupsConfig } from "../../shared/types";
-import { ProjectAPI } from "../../shared/ipc";
+import type {
+  AcWorkgroup,
+  NonStopGroupConfig,
+  WorkgroupGroup,
+  WorkgroupGroupsConfig
+} from "../../shared/types";
+import { ProjectAPI, TempRoomAPI } from "../../shared/ipc";
+import { TEMP_ROOMS_GROUPS_KEY } from "../../shared/temp-rooms";
 import { normalizeProjectPathForCompare } from "./project-refresh";
 
 export const MAX_WORKGROUP_GROUPS = 80;
@@ -104,7 +110,7 @@ export function normalizeNonStop(
   }
   return {
     show: !!nonStop.show,
-    // (#1257) DO NOT DROP THIS LINE. This function rebuilds the object field by
+    // DO NOT DROP THIS LINE. This function rebuilds the object field by
     // field and `setConfig` (:391) runs it on EVERY load and EVERY save, so a field
     // omitted here is dropped silently on the first unrelated save and the favorite
     // appears to revert on its own.
@@ -123,7 +129,12 @@ export function normalizeNonStop(
     },
     sound: {
       enabled: !!nonStop.sound?.enabled,
-      seconds: clampInt(nonStop.sound?.seconds, MIN_BEEP_SECONDS, MAX_BEEP_SECONDS, DEFAULT_BEEP_SECONDS),
+      seconds: clampInt(
+        nonStop.sound?.seconds,
+        MIN_BEEP_SECONDS,
+        MAX_BEEP_SECONDS,
+        DEFAULT_BEEP_SECONDS
+      ),
     },
   };
 }
@@ -134,7 +145,11 @@ function cloneConfig(config: WorkgroupGroupsConfig): WorkgroupGroupsConfig {
     showAll: config.showAll,
     showUngrouped: config.showUngrouped,
     nonStop: config.nonStop
-      ? { ...config.nonStop, telegram: { ...config.nonStop.telegram }, sound: { ...config.nonStop.sound } }
+      ? {
+          ...config.nonStop,
+          telegram: { ...config.nonStop.telegram },
+          sound: { ...config.nonStop.sound }
+        }
       : (config.nonStop ?? undefined),
   };
 }
@@ -149,6 +164,7 @@ export function reorderGroups(
 
   const next = groups.slice();
   const [moved] = next.splice(sourceIndex, 1);
+  if (moved === undefined) return groups; // unreachable: sourceIndex >= 0 above
   const safeTarget = Number.isFinite(targetIndex) ? Math.round(targetIndex) : sourceIndex;
   const clampedTarget = Math.max(0, Math.min(safeTarget, next.length));
   next.splice(clampedTarget, 0, moved);
@@ -287,7 +303,7 @@ function removeExactGroupTokenUnchecked(regex: string, wgName: string): string |
   const token = escapeRegexLiteral(wgName);
   const generated = /^\^\((.*)\)\$$/.exec(pattern);
   if (generated) {
-    const alternatives = splitEscapedAlternatives(generated[1]);
+    const alternatives = splitEscapedAlternatives(generated[1] ?? ""); // (.*) always captures
     if (!alternatives.includes(token)) return null;
     const remaining = alternatives.filter((alternative) => alternative !== token);
     return remaining.length > 0 ? `^(${remaining.join("|")})$` : "(?!)";
@@ -356,7 +372,7 @@ export function groupMatchesWorkgroup(
 }
 
 /**
- * #2036 — THE Ungrouped membership rule. A room is ungrouped when its id is over
+ * THE Ungrouped membership rule. A room is ungrouped when its id is over
  * MAX_GROUP_MATCH_ID_LENGTH, or when no compiled group regex and no Alert me!
  * (NonStop) regex matches it (regardless of `nonStop.show`). The rail counter and
  * the panel list MUST both call this; never re-derive either side locally.
@@ -458,6 +474,20 @@ function setConfig(
   });
 }
 
+// The Temporary Rooms group set lives in the config dir, not in a project.
+function groupsIpc(projectPath: string) {
+  if (keyFor(projectPath) === keyFor(TEMP_ROOMS_GROUPS_KEY)) {
+    return {
+      get: () => TempRoomAPI.getGroups(),
+      update: (c: WorkgroupGroupsConfig) => TempRoomAPI.updateGroups(c),
+    };
+  }
+  return {
+    get: () => ProjectAPI.getGroups(projectPath),
+    update: (c: WorkgroupGroupsConfig) => ProjectAPI.updateGroups(projectPath, c),
+  };
+}
+
 export const workgroupGroupsStore = {
   async ensureLoaded(projectPath: string): Promise<void> {
     const key = keyFor(projectPath);
@@ -470,7 +500,7 @@ export const workgroupGroupsStore = {
     const promise = (async () => {
       setEntries(key, { ...entryFor(projectPath), loading: true, error: null });
       try {
-        const loaded = await ProjectAPI.getGroups(projectPath);
+        const loaded = await groupsIpc(projectPath).get();
         if ((saveVersions.get(key) ?? 0) !== saveVersionAtStart) return;
         const structuralErrors = validateGroupsConfig(loaded, { validateRegexSyntax: false });
         if (structuralErrors.length > 0) {
@@ -527,7 +557,7 @@ export const workgroupGroupsStore = {
 
     const current = activeProjectKey();
     if (current !== null && projectKeys.includes(current)) return;
-    setActiveProjectKey(projectKeys[0]);
+    setActiveProjectKey(projectKeys[0] ?? null); // length > 0 above
   },
 
   select(projectPath: string, selection: WorkgroupGroupSelection): void {
@@ -587,7 +617,7 @@ export const workgroupGroupsStore = {
 
     setEntries(key, { ...current, saving: true, error: null });
     try {
-      const saved = await ProjectAPI.updateGroups(projectPath, cloneConfig(config));
+      const saved = await groupsIpc(projectPath).update(cloneConfig(config));
       const structuralErrors = validateGroupsConfig(saved, { validateRegexSyntax: false });
       if (structuralErrors.length > 0) {
         throw new Error(structuralErrors.join(" "));
@@ -662,7 +692,11 @@ export const workgroupGroupsStore = {
     });
   },
 
-  async removeWorkgroupFromGroup(projectPath: string, groupId: string, wgName: string): Promise<void> {
+  async removeWorkgroupFromGroup(
+    projectPath: string,
+    groupId: string,
+    wgName: string
+  ): Promise<void> {
     if (charLength(wgName) > MAX_GROUP_MATCH_ID_LENGTH) {
       const message = `Room id cannot exceed ${MAX_GROUP_MATCH_ID_LENGTH} characters.`;
       const key = keyFor(projectPath);
@@ -753,6 +787,26 @@ export const workgroupGroupsStore = {
       throw new Error(message);
     }
     await this.save(projectPath, { ...config, nonStop: { ...current, regex: nextRegex } });
+  },
+
+  /** Drop `wgName`'s exact tokens from every group and Alert me! in ONE save.
+   *  Reads the stored set fresh, never the cached entry or its old `error`, so a stale
+   *  store error cannot skip the cleanup. A read or save failure REJECTS (the caller
+   *  shows a toast) and writes nothing. A custom regex is left as is. */
+  async forgetWorkgroup(projectPath: string, wgName: string): Promise<void> {
+    const config = await groupsIpc(projectPath).get();
+    let changed = false;
+    const strip = (regex: string): string => {
+      const next = removeExactGroupToken(regex, wgName);
+      if (next === null) return regex;
+      changed = true;
+      return next;
+    };
+    const groups = config.groups.map((g) => ({ ...g, regex: strip(g.regex) }));
+    const nonStop = config.nonStop
+      ? { ...config.nonStop, regex: strip(config.nonStop.regex) }
+      : config.nonStop;
+    if (changed) await this.save(projectPath, { ...config, groups, nonStop });
   },
 
   resetForTests(): void {

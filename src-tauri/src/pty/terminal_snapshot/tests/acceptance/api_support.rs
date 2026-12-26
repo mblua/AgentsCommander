@@ -180,7 +180,10 @@ fn assert_common_blocking_overlap_denial(state: &TerminalSnapshotState) {
     assert_api_lifecycle_active(api_lifecycle_counts(state), true);
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shared timeout scenario takes each stage, control and expectation"
+)]
 pub(super) async fn timeout_api_at_common_blocking_stage(
     fixture: &AcceptanceFixture,
     config: &Path,
@@ -363,7 +366,7 @@ impl Drop for BodyStreamDropProbe {
     }
 }
 
-/// A loopback listener the caller keeps until the API server adopts it (#1768). Returning the
+/// A loopback listener the caller keeps until the API server adopts it. Returning the
 /// socket rather than a bare port number is the whole point: nothing else can take the port
 /// between reservation and service.
 pub(super) fn reserved_loopback_listener() -> std::net::TcpListener {

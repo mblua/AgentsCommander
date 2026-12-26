@@ -1,4 +1,4 @@
-//! #1171 - generic, user-configured regex watchers over the plain de-ANSI'd rows of the
+//! Generic, user-configured regex watchers over the plain de-ANSI'd rows of the
 //! `vt100` screen mirror AC already keeps for every session.
 //!
 //! A sibling of `context_scrape`, not an extension of it. The two engines share only the
@@ -44,21 +44,27 @@ pub(crate) mod history;
 pub(crate) mod pattern;
 mod resolution;
 
+pub(crate) use self::activity::{ActivityConsumer, ActivityFactory, ActivityObservation};
+use self::activity::{ActivityDelivery, CODEX_WORKING_PATTERN};
+use self::dedupe::DedupeKeys;
+pub(crate) use self::evaluation::truncate_row;
+#[cfg(test)]
+pub use self::evaluation::MAX_ROW_BYTES;
+use self::evaluation::{evaluate_occurrence, evaluate_state, StateGate};
+pub use self::history::WatcherMatchPayload;
+use self::history::{SessionStatus, WatcherActivityCounter, WatcherHistoryState};
+pub use self::resolution::{
+    resolve_watchers, AgentResolution, ResolutionLog, ResolvedWatcher, WatcherAgent,
+};
+#[cfg(test)]
+pub use self::resolution::{ResolutionNotice, MAX_DEDUPE_WINDOW_MS, WATCHERS_PER_AGENT_BUDGET};
 #[cfg(test)]
 pub(crate) use crate::pty::backend::screen_frame::frame_from_screen_rows_read;
 pub use crate::pty::backend::screen_frame::{FrameStamp, ScreenFrame, ScreenRowsSince};
-pub(crate) use activity::{ActivityConsumer, ActivityFactory, ActivityObservation};
-use activity::{ActivityDelivery, CODEX_WORKING_PATTERN};
-use evaluation::{evaluate_occurrence, evaluate_state, status_of};
-#[cfg(test)]
-pub use resolution::ResolutionNotice;
-pub use resolution::{
-    resolve_watchers, AgentResolution, ResolutionLog, ResolvedWatcher, WatcherAgent,
-};
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use futures::future::BoxFuture;
@@ -84,9 +90,6 @@ pub const TICK_INTERVAL: Duration = Duration::from_millis(200);
 /// the tick rate would make this engine 25x more expensive than the one it sits beside.
 pub const LIVENESS_PROBE_EVERY_TICKS: u64 = 25;
 
-/// The `row` field of a payload is capped at this many bytes, on a char boundary.
-pub const MAX_ROW_BYTES: usize = 256;
-
 /// At most this many matches per `(watcher, session)` per tick.
 pub const MATCHES_PER_WATCHER_PER_TICK: usize = 8;
 
@@ -102,19 +105,6 @@ pub const DEGRADED_TICKS_BEFORE_SUSPENSION: u32 = 25;
 /// How long a saturated `(watcher, session)` pair stays suspended before being retried.
 /// `degraded` stays true throughout, so the UI never claims it recovered.
 pub const SUSPENSION: Duration = Duration::from_secs(5);
-
-/// How many watchers may run on one agent. Resolution takes the first 8 in `BTreeMap` key
-/// order, which is alphabetical over user-chosen ids, so adding a watcher named `aaa-test`
-/// really can displace the eighth. That is why the dropped ones are both logged and reported
-/// per row by `preview_watcher_reach`, instead of leaving the user with a log line.
-pub const WATCHERS_PER_AGENT_BUDGET: usize = 8;
-
-/// `dedupeWindowMs` is clamped to this on read.
-///
-/// Without it, a large window plus a `row` key would grow the key set to every distinct row
-/// seen in that window; the 256-key bound per `(watcher, session)` is the other half of the
-/// same defence.
-pub const MAX_DEDUPE_WINDOW_MS: u64 = 60_000;
 
 // ---- the engine ------------------------------------------------------------------------
 
@@ -177,51 +167,6 @@ pub struct WatcherMatchBatch {
     pub matches: Vec<WatcherMatchPayload>,
 }
 
-/// The IPC contract. Mould: `ContextUsagePayload` (`context_scrape/mod.rs:104-115`).
-///
-/// **No `skip_serializing_if` on any field**, for the reason that payload documents in
-/// writing: an absent key must never become a third state beside null and the value. A
-/// frontend row is self-contained once inserted, which is why `session_id` is repeated on
-/// every match rather than read from the batch.
-#[derive(Clone, Debug, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WatcherMatchPayload {
-    pub session_id: String,
-    /// Monotonic per session, assigned by the engine as the match passes the caps. The SAME
-    /// value the ring stores, so the window merges snapshot and stream on `(sessionId, seq)`
-    /// instead of guessing. Without it two matches from one tick are indistinguishable, and
-    /// identical rows at two positions are required to count twice.
-    pub seq: u64,
-    /// The key of the root `watchers` map. The same grouping key everywhere.
-    pub watcher_id: String,
-    pub mode: WatcherMode,
-    /// The TICK's instant, not the match's: a match has no instant of its own.
-    pub at: chrono::DateTime<chrono::Utc>,
-    /// Groups 1..n IN ORDER, without group 0. `Option` per element because an optional group
-    /// may not participate, and `""` is not "did not capture".
-    pub captures: Vec<Option<String>>,
-    /// The logical row, truncated to `MAX_ROW_BYTES` on a char boundary.
-    pub row: String,
-    /// Whether `row` lost bytes to the cap. `row.length >= 256` cannot answer this in
-    /// TypeScript, because the cap is on bytes and the row is multibyte.
-    pub row_truncated: bool,
-}
-
-/// Cap a row at `MAX_ROW_BYTES`, never splitting a character.
-///
-/// `pub(crate)` so `preview_watcher_pattern` shows the user exactly the string a real payload
-/// would carry, rather than a second truncation rule that happens to agree today.
-pub(crate) fn truncate_row(text: &str) -> (String, bool) {
-    if text.len() <= MAX_ROW_BYTES {
-        return (text.to_string(), false);
-    }
-    let mut end = MAX_ROW_BYTES;
-    while end > 0 && !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    (text[..end].to_string(), true)
-}
-
 /// A compiled pattern kept against the source it came from, so a recompile is decided by a
 /// changed string and a failure is STICKY: logged once per change, never once per tick.
 /// Mould: `Cached` (`context_scrape/mod.rs:127-156`).
@@ -248,23 +193,13 @@ impl Cached {
 
 /// One `(session, watcher)` pair's whole state: the `state` gate, the `occurrence` dedupe
 /// keys, and the saturation bookkeeping.
-///
-/// **The `state` gate is NOT `(captures, row)` alone.** With only that pair, a second instance
-/// of a condition appearing while the first is still visible never emits: the lowest match
-/// still reads the same text, so the tuple never changes. That is the failure mode of the
-/// permission-prompt watcher, which is the strongest argument for this engine existing.
 #[derive(Default)]
 struct WatcherSessionState {
     /// What the watcher looked like when this state was built. A watcher whose pattern or mode
     /// was edited starts again, because the old state describes a question no longer asked.
     signature: Option<(String, WatcherMode)>,
-    last: Option<(Vec<Option<String>>, String, u64)>,
-    /// Incremented whenever the number of matching logical rows RISES. Incrementing only on a
-    /// rise is what makes the gate scroll-stable: the count of a persistent condition does not
-    /// change as the screen moves under it.
-    generation: u64,
-    last_match_count: usize,
-    keys: dedupe::DedupeKeys,
+    gate: StateGate,
+    keys: DedupeKeys,
     /// True while this pair is hitting a per-tick cap or is suspended.
     degraded: bool,
     degraded_ticks: u32,
@@ -313,11 +248,11 @@ impl WatcherSessionState {
 
 /// One session the engine is sampling.
 struct RegisteredSession {
-    /// `None` for a session sampled only by an internal activity consumer (#2879).
+    /// `None` for a session sampled only by an internal activity consumer.
     agent_id: Option<String>,
-    /// #2879 - the internal consumer attached at registration, if any.
+    /// The internal consumer attached at registration, if any.
     activity: Option<ActivityConsumer>,
-    /// #2879 - the consumer's own view: the last frame it judged, and whether it must see a
+    /// The consumer's own view: the last frame it judged, and whether it must see a
     /// complete frame again (after `Missing`) before it may trust an `Unchanged`. Separate
     /// from `stamp`, which belongs to the user watchers.
     activity_stamp: Option<FrameStamp>,
@@ -336,6 +271,30 @@ struct RegisteredSession {
     // expressed by the existence of the session's `WatcherHistory` entry, which is the value
     // the snapshot actually answers with; a second copy nobody reads is a fact that can only
     // ever drift out of step with the one that counts.
+}
+
+/// The status of one session at the end of a tick.
+///
+/// Built from the RESOLVED watcher set rather than from the state map, so a watcher that
+/// reaches this agent but has never matched is still listed with a count of 0 - which is what
+/// lets the window say "configured and waiting" instead of "nothing reaches this session".
+fn status_of(session: &RegisteredSession, agent: &AgentResolution) -> SessionStatus {
+    SessionStatus {
+        possibly_missed_frames: session.diff.possibly_missed_frames(),
+        active_watchers: agent
+            .running
+            .iter()
+            .map(|watcher| {
+                let state = session.watchers.get(&watcher.id);
+                WatcherActivityCounter {
+                    watcher_id: watcher.id.clone(),
+                    mode: watcher.mode,
+                    count: state.map_or(0, |state| state.count),
+                    degraded: state.is_some_and(|state| state.degraded),
+                }
+            })
+            .collect(),
+    }
 }
 
 impl RegisteredSession {
@@ -386,7 +345,7 @@ impl RegisteredSession {
                 .min(MATCHES_PER_SESSION_PER_TICK.saturating_sub(used_by_session));
 
             let (found, capped) = match watcher.mode {
-                WatcherMode::State => match evaluate_state(state, compiled, logical) {
+                WatcherMode::State => match evaluate_state(&mut state.gate, compiled, logical) {
                     // Dropped by the cap: the gate is NOT committed, so the same activation is
                     // offered again next tick. Committing it here would turn the plan's "emits
                     // nothing further for that key THIS TICK" into "never again", silently -
@@ -394,14 +353,20 @@ impl RegisteredSession {
                     // activation was lost.
                     Some(_) if budget == 0 => (Vec::new(), true),
                     Some((found, commit)) => {
-                        state.commit_gate(commit);
+                        state.gate.commit_gate(commit);
                         (vec![found], false)
                     }
                     None => (Vec::new(), false),
                 },
                 WatcherMode::Occurrence => {
-                    let outcome =
-                        evaluate_occurrence(state, watcher, compiled, selected, now, budget);
+                    let outcome = evaluate_occurrence(
+                        &mut state.keys,
+                        watcher,
+                        compiled,
+                        selected,
+                        now,
+                        budget,
+                    );
                     state
                         .keys
                         .prune(now, Duration::from_millis(watcher.dedupe_window_ms));
@@ -446,7 +411,7 @@ pub struct WatcherEngine {
     /// `get_watcher_activity` can be synchronous and take one per-session mutex instead of
     /// resolving settings and the session manager itself. The MATCHES are written by the sink,
     /// which is where the ring belongs.
-    history: history::WatcherHistoryState,
+    history: WatcherHistoryState,
     /// Linearizes registration and retirement against evaluation and emission. Lock order is
     /// always sequence, then registered.
     sequence: Mutex<()>,
@@ -456,9 +421,9 @@ pub struct WatcherEngine {
     /// Test-visible: the number of `pattern::compile` calls. The compile site is also the log
     /// site, so this is what "logged once per change, not once per tick" is measured by.
     compiles: AtomicUsize,
-    /// #2879 - fixed at construction. `None` keeps the engine exactly user-watchers-only.
+    /// Fixed at construction. `None` keeps the engine exactly user-watchers-only.
     activity_factory: Option<ActivityFactory>,
-    /// #2879 - `CODEX_WORKING_PATTERN`, compiled once. `None` with a factory means it did not
+    /// `CODEX_WORKING_PATTERN`, compiled once. `None` with a factory means it did not
     /// compile, and every verdict is `Unavailable`.
     codex_working: Option<pattern::WatcherPattern>,
 }
@@ -470,17 +435,17 @@ impl WatcherEngine {
         backends: Arc<dyn WatcherBackendSource>,
         patterns: Arc<dyn WatcherPatternSource>,
         sink: Arc<dyn WatcherEventSink>,
-        history: history::WatcherHistoryState,
+        history: WatcherHistoryState,
     ) -> Arc<Self> {
         Self::new_with_activity_factory(backends, patterns, sink, history, None)
     }
 
-    /// #2879 - `new`, plus an internal activity factory consulted once per registration.
+    /// `new`, plus an internal activity factory consulted once per registration.
     pub(crate) fn new_with_activity_factory(
         backends: Arc<dyn WatcherBackendSource>,
         patterns: Arc<dyn WatcherPatternSource>,
         sink: Arc<dyn WatcherEventSink>,
-        history: history::WatcherHistoryState,
+        history: WatcherHistoryState,
         activity_factory: Option<ActivityFactory>,
     ) -> Arc<Self> {
         let codex_working = activity_factory.as_ref().and_then(|_| {
@@ -489,7 +454,7 @@ impl WatcherEngine {
                     log::error!(
                         "[watchers] the internal Codex Working pattern does not compile; Codex \
                          activity will be reported unavailable: {err}"
-                    )
+                    );
                 })
                 .ok()
         });
@@ -553,7 +518,7 @@ impl WatcherEngine {
     /// with no agent and no internal activity consumer is never registered, so a plain shell
     /// costs nothing - the same rule `ContextScraper` follows (`commands/session.rs:2268-2274`).
     ///
-    /// #2879 - the factory attaches outside every engine guard, and the attach is validated
+    /// The factory attaches outside every engine guard, and the attach is validated
     /// before the entry exists: one invalidated in between never samples, so it can neither
     /// publish nor reinstate detector state. A replaced entry's consumer is retired outside
     /// the guards; its identity is its own attach, so that can never release the new one.
@@ -576,27 +541,31 @@ impl WatcherEngine {
         }
         let replaced = {
             let _sequence = self.sequence.lock().unwrap_or_else(PoisonError::into_inner);
-            self.registered
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(
-                    id,
-                    RegisteredSession {
-                        agent_id,
-                        activity,
-                        activity_stamp: None,
-                        activity_full_read: false,
-                        reader,
-                        stamp: None,
-                        seq: 0,
-                        diff: frame::FrameDiffState::default(),
-                        watchers: HashMap::new(),
-                    },
-                )
+            self.registered().insert(
+                id,
+                RegisteredSession {
+                    agent_id,
+                    activity,
+                    activity_stamp: None,
+                    activity_full_read: false,
+                    reader,
+                    stamp: None,
+                    seq: 0,
+                    diff: frame::FrameDiffState::default(),
+                    watchers: HashMap::new(),
+                },
+            )
         };
         if let Some(consumer) = replaced.and_then(|session| session.activity) {
             consumer(ActivityObservation::Retired);
         }
+    }
+
+    /// Locks the registration map, recovering the data if the lock was poisoned.
+    fn registered(&self) -> MutexGuard<'_, HashMap<Uuid, RegisteredSession>> {
+        self.registered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Stop sampling a session. Idempotent, so every caller can just call it. #2879 - its
@@ -604,21 +573,16 @@ impl WatcherEngine {
     pub fn retire_session(&self, id: Uuid) {
         let retired = {
             let _sequence = self.sequence.lock().unwrap_or_else(PoisonError::into_inner);
-            self.registered
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&id)
+            self.registered().remove(&id)
         };
         if let Some(consumer) = retired.and_then(|session| session.activity) {
             consumer(ActivityObservation::Retired);
         }
     }
 
-    /// #2879 - whether any registered session has an internal consumer to sample for.
+    /// Whether any registered session has an internal consumer to sample for.
     fn samples_activity(&self) -> bool {
-        self.registered
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.registered()
             .values()
             .any(|session| session.activity.is_some())
     }
@@ -626,10 +590,7 @@ impl WatcherEngine {
     // Retained for unit-test assertions; production does not query registration.
     #[cfg(test)]
     pub fn is_session_registered(&self, id: Uuid) -> bool {
-        self.registered
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains_key(&id)
+        self.registered().contains_key(&id)
     }
 
     /// Compile every watcher this tick resolved, once each, and drop the cache entries of
@@ -693,12 +654,9 @@ impl WatcherEngine {
     /// registration" rule that stops a purged session from being resurrected still holds.
     fn publish_unwatched(&self, resolved: &HashMap<String, AgentResolution>) {
         let _sequence = self.sequence.lock().unwrap_or_else(PoisonError::into_inner);
-        let registered = self
-            .registered
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let registered = self.registered();
         for (id, session) in registered.iter() {
-            // #2879 - a session registered only for internal observation has no user view.
+            // A session registered only for internal observation has no user view.
             let Some(agent_id) = &session.agent_id else {
                 continue;
             };
@@ -707,7 +665,7 @@ impl WatcherEngine {
             }
             self.history.publish(
                 *id,
-                history::SessionStatus {
+                SessionStatus {
                     possibly_missed_frames: session.diff.possibly_missed_frames(),
                     active_watchers: Vec::new(),
                 },
@@ -725,7 +683,7 @@ impl WatcherEngine {
         // no backend resolved, no liveness probed.
         let Some(resolved) = self.patterns.resolve().await else {
             let mut ids: Vec<(Uuid, bool)> = {
-                let registered = self.registered.lock().unwrap_or_else(|e| e.into_inner());
+                let registered = self.registered();
                 registered
                     .iter()
                     .map(|(id, session)| (*id, session.activity.is_some()))
@@ -756,7 +714,7 @@ impl WatcherEngine {
             }
             return;
         };
-        // #2879 - an internal consumer is sampled whatever the user configured.
+        // An internal consumer is sampled whatever the user configured.
         if resolved.is_empty() && !self.samples_activity() {
             self.publish_unwatched(&resolved);
             return;
@@ -772,7 +730,7 @@ impl WatcherEngine {
         // Snapshot first: the loop must not mutate `registered` while iterating it. The ids
         // are the union of sessions a user watcher reaches and those with internal consumers.
         let mut ids: Vec<(Uuid, Option<String>)> = {
-            let registered = self.registered.lock().unwrap_or_else(|e| e.into_inner());
+            let registered = self.registered();
             registered
                 .iter()
                 .filter(|(_, session)| {
@@ -829,12 +787,12 @@ impl WatcherEngine {
         at: chrono::DateTime<chrono::Utc>,
     ) -> (Option<WatcherMatchBatch>, bool, ActivityDelivery) {
         let _sequence = self.sequence.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut registered = self.registered.lock().unwrap_or_else(|e| e.into_inner());
+        let mut registered = self.registered();
         let Some(session) = registered.get_mut(&id) else {
             return (None, false, None);
         };
 
-        // #2879 - one read serves both views. When they disagree on what they last saw (the
+        // One read serves both views. When they disagree on what they last saw (the
         // consumer owes itself a complete frame after `Missing`, or one view is newer), read
         // the complete frame and let each view decide below whether it is new to it.
         let consumer = session.activity.clone();
@@ -858,7 +816,7 @@ impl WatcherEngine {
         };
         let logical = frame.as_ref().map(frame::logical_rows);
 
-        // #3059 - the internal verdict: ANY complete physical or logical indicator is `Present`.
+        // The internal verdict: ANY complete physical or logical indicator is `Present`.
         // Independent of every user watcher, cap, suspension and budget.
         let delivery = consumer.and_then(|consumer| {
             let observation = match &frame {
@@ -976,7 +934,7 @@ impl WatcherEngine {
     /// `(degraded, suspended, count)` for one `(session, watcher)` pair.
     #[cfg(test)]
     fn watcher_state(&self, id: Uuid, watcher_id: &str) -> Option<(bool, bool, u64)> {
-        let registered = self.registered.lock().unwrap_or_else(|e| e.into_inner());
+        let registered = self.registered();
         let state = registered.get(&id)?.watchers.get(watcher_id)?;
         Some((state.degraded, state.suspended_until.is_some(), state.count))
     }
@@ -985,7 +943,7 @@ impl WatcherEngine {
     /// sleeps for the suspension window.
     #[cfg(test)]
     fn expire_suspension_for_test(&self, id: Uuid, watcher_id: &str) {
-        let mut registered = self.registered.lock().unwrap_or_else(|e| e.into_inner());
+        let mut registered = self.registered();
         if let Some(state) = registered
             .get_mut(&id)
             .and_then(|session| session.watchers.get_mut(watcher_id))

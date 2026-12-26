@@ -1,10 +1,16 @@
+//! Snapshot artifact files on disk: reserve, track, relocate and clean up artifacts, and run
+//! the periodic background sweep that removes expired ones (forced on shutdown).
+//! Registry records live in `state`. Path identity checks come from
+//! `crate::path_identity`; building the snapshot payload is not done here.
+
+use super::limiter::decrement_counter;
+use super::state::{
+    ArtifactRegistry, TerminalSnapshotArtifactCleanupTaskScope, TerminalSnapshotState,
+    TrackedArtifactDirectory, TrackedArtifactFile, SNAPSHOT_ARTIFACT_DIRECTORY_CAP,
+    SNAPSHOT_ARTIFACT_FILE_CAP, SNAPSHOT_ARTIFACT_TTL,
+};
 #[cfg(all(test, unix))]
 use super::TerminalSnapshotUnixCleanupControl;
-use super::{
-    decrement_counter, TerminalSnapshotArtifactCleanupTaskScope, TerminalSnapshotState,
-    SNAPSHOT_ARTIFACT_DIRECTORY_CAP, SNAPSHOT_ARTIFACT_FILE_CAP, SNAPSHOT_ARTIFACT_TTL,
-};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -116,6 +122,7 @@ impl TerminalSnapshotState {
     pub(super) fn begin_unix_artifact_operation(
         &self,
         expected: &crate::path_identity::VerifiedPathIdentity,
+        required_path: Option<&Path>,
     ) -> Result<UnixArtifactOperation, TerminalSnapshotArtifactCleanupOutcome> {
         let mut registry = self
             .artifacts
@@ -126,6 +133,14 @@ impl TerminalSnapshotState {
             .get(&expected.object_id)
             .ok_or(TerminalSnapshotArtifactCleanupOutcome::Conflict)?;
         if tracked.identity.object_id != expected.object_id {
+            return Err(TerminalSnapshotArtifactCleanupOutcome::Conflict);
+        }
+        // A reused inode may map a stale identity to another live file. An unlinked
+        // witness never touches the disk during cleanup, so it may still be reclaimed.
+        if required_path.is_some_and(|path| tracked.path != path)
+            && tracked.witness.state(&tracked.identity)
+                != crate::path_identity::UnixFileWitnessState::Unlinked
+        {
             return Err(TerminalSnapshotArtifactCleanupOutcome::Conflict);
         }
         if tracked.operation_owner.is_some() {
@@ -259,9 +274,10 @@ impl TerminalSnapshotState {
     #[cfg(unix)]
     pub(super) fn cleanup_artifact_unix(
         &self,
+        path: &Path,
         expected: &crate::path_identity::VerifiedPathIdentity,
     ) -> TerminalSnapshotArtifactCleanupOutcome {
-        let operation = match self.begin_unix_artifact_operation(expected) {
+        let operation = match self.begin_unix_artifact_operation(expected, Some(path)) {
             Ok(operation) => operation,
             Err(outcome) => return outcome,
         };
@@ -304,8 +320,7 @@ impl TerminalSnapshotState {
     ) -> TerminalSnapshotArtifactCleanupOutcome {
         #[cfg(unix)]
         {
-            let _ = path;
-            self.cleanup_artifact_unix(expected)
+            self.cleanup_artifact_unix(path, expected)
         }
         #[cfg(not(unix))]
         {
@@ -343,8 +358,9 @@ impl TerminalSnapshotState {
         path: &Path,
     ) -> Result<Option<crate::path_identity::VerifiedPathIdentity>, TerminalSnapshotReasonCode>
     {
+        // The caller holds an open handle to this inode, and relocation changes the path.
         let operation = self
-            .begin_unix_artifact_operation(expected)
+            .begin_unix_artifact_operation(expected, None)
             .map_err(|_| TerminalSnapshotReasonCode::ResponseUnavailable)?;
         if operation.witness.state(&operation.identity)
             == crate::path_identity::UnixFileWitnessState::Unlinked
@@ -557,26 +573,6 @@ impl TerminalSnapshotState {
     }
 }
 
-#[derive(Clone)]
-pub(crate) struct TrackedArtifactDirectory {
-    pub(crate) identity: crate::path_identity::VerifiedPathIdentity,
-    pub(crate) retained: crate::path_identity::RetainedDirectory,
-}
-
-#[derive(Clone)]
-pub(crate) struct TrackedArtifactFile {
-    pub(crate) directory: crate::path_identity::FileObjectId,
-    pub(crate) path: PathBuf,
-    pub(crate) identity: crate::path_identity::VerifiedPathIdentity,
-    pub(crate) expires_at: Instant,
-    #[cfg(unix)]
-    pub(crate) witness: crate::path_identity::RetainedUnixFileWitness,
-    #[cfg(unix)]
-    pub(crate) operation_generation: u64,
-    #[cfg(unix)]
-    pub(crate) operation_owner: Option<u64>,
-}
-
 #[cfg(unix)]
 pub(crate) struct UnixArtifactOperation {
     pub(crate) object: crate::path_identity::FileObjectId,
@@ -606,14 +602,6 @@ impl TerminalSnapshotArtifactCleanupOutcome {
     pub(crate) fn confirmed_absent(self) -> bool {
         matches!(self, Self::Removed | Self::AlreadyAbsent)
     }
-}
-
-#[derive(Default)]
-pub(crate) struct ArtifactRegistry {
-    pub(crate) directories: HashMap<crate::path_identity::FileObjectId, TrackedArtifactDirectory>,
-    pub(crate) files: HashMap<crate::path_identity::FileObjectId, TrackedArtifactFile>,
-    pub(crate) reservations: usize,
-    pub(crate) directory_reservations: HashMap<crate::path_identity::FileObjectId, usize>,
 }
 
 pub(crate) struct TerminalSnapshotArtifactReservation {

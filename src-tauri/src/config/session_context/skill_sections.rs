@@ -1,7 +1,13 @@
-use super::{
-    collect_skill_index, display_path, is_canonical_agent_matrix_dir, root_context_candidate,
-    sanitize_skill_metadata_for_context, truncate_chars, SkillIndex, SkillMetadata,
-    GENERATED_SKILLS_SECTION_INTRO, GENERATED_SKILLS_SECTION_REPLICA_LINE,
+//! Finds project and team skill roots for a session and decides which
+//! skills it may see. It does not render the skills section text.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
+use super::default_context::WorkspaceRestrictions;
+use super::repos::{display_path, is_canonical_agent_matrix_dir, root_context_candidate};
+use super::skill_index::{
+    collect_skill_index, sanitize_skill_metadata_for_context, truncate_chars, SkillIndex,
+    SkillMetadata, GENERATED_SKILLS_SECTION_INTRO, GENERATED_SKILLS_SECTION_REPLICA_LINE,
     SKILL_INDEX_TOTAL_MAX_BYTES, SKILL_TRIGGER_TEXT_MAX_CHARS,
 };
 use std::path::{Path, PathBuf};
@@ -24,10 +30,22 @@ pub(crate) fn resolve_project_skill_root(
     Some(ac_root.to_path_buf())
 }
 
+#[cfg(test)]
 pub(crate) fn project_skills_for_session(
     agent_root: &str,
     matrix_root: Option<&str>,
     agent_index: &SkillIndex,
+    restrictions: WorkspaceRestrictions,
+) -> String {
+    capture_project_skills(agent_root, matrix_root, agent_index, restrictions, None)
+}
+
+pub(crate) fn capture_project_skills(
+    agent_root: &str,
+    matrix_root: Option<&str>,
+    agent_index: &SkillIndex,
+    restrictions: WorkspaceRestrictions,
+    grants: Option<&mut Vec<std::ops::Range<usize>>>,
 ) -> String {
     let Some(ac_root) = resolve_project_skill_root(agent_root, matrix_root) else {
         return String::new();
@@ -51,7 +69,7 @@ pub(crate) fn project_skills_for_session(
             }
         }
     };
-    render_project_skills_section(&root, &index, agent_index)
+    render_project_skills_section(&root, &index, agent_index, restrictions, grants)
 }
 
 /// Rejection is exclusive to the skill consumer; global discovery stays unchanged.
@@ -106,7 +124,25 @@ pub(crate) fn canonical_skill_member(path: &Path, matrix: &Path) -> bool {
     }
 }
 
-pub(crate) fn team_skills_for_session(agent_root: &str, matrix_root: Option<&str>) -> String {
+#[cfg(test)]
+pub(crate) fn team_skills_for_session(
+    agent_root: &str,
+    matrix_root: Option<&str>,
+    restrictions: WorkspaceRestrictions,
+) -> String {
+    capture_team_skills(agent_root, matrix_root, restrictions, None)
+}
+
+#[allow(
+    clippy::expect_used,
+    reason = "the project root was validated to have a parent"
+)]
+pub(crate) fn capture_team_skills(
+    agent_root: &str,
+    matrix_root: Option<&str>,
+    restrictions: WorkspaceRestrictions,
+    grants: Option<&mut Vec<std::ops::Range<usize>>>,
+) -> String {
     let Some(ac_root) = resolve_project_skill_root(agent_root, matrix_root) else {
         return String::new();
     };
@@ -172,10 +208,62 @@ pub(crate) fn team_skills_for_session(agent_root: &str, matrix_root: Option<&str
             collect_skill_index(Some(&display_path(&root)), "team-skills"),
         ));
     }
-    render_team_skills_section(&sources)
+    format_teams(&sources, restrictions, grants)
 }
 
-pub(crate) fn render_team_skills_section(sources: &[(String, SkillIndex)]) -> String {
+const AMENDMENT_START: &str = "Filesystem authorization amendment: You MAY READ";
+const AMENDMENT_END: &str =
+    "This read authorization also applies when no preceding filesystem rule exists.\n\n";
+
+// Inspect only the formatter-owned header, before any metadata is appended.
+fn record_grant(
+    header: &str,
+    offset: usize,
+    grants: Option<&mut Vec<std::ops::Range<usize>>>,
+    restrictions: WorkspaceRestrictions,
+) {
+    if let (Some(grants), WorkspaceRestrictions::Enforced) = (grants, restrictions) {
+        if let Some(start) = header.find(AMENDMENT_START) {
+            if let Some(end) = header[start..].find(AMENDMENT_END) {
+                grants.push(offset + start..offset + start + end + AMENDMENT_END.len());
+            }
+        }
+    }
+}
+
+// With Lifted, drop the amendment sentence group and keep the text around it.
+fn apply_amendment_policy(text: String, restrictions: WorkspaceRestrictions) -> String {
+    if restrictions == WorkspaceRestrictions::Enforced {
+        return text;
+    }
+    let Some(start) = text.find(AMENDMENT_START) else {
+        return text;
+    };
+    let Some(len) = text[start..].find(AMENDMENT_END) else {
+        return text;
+    };
+    let end = start + len + AMENDMENT_END.len();
+    format!("{}{}", &text[..start], &text[end..])
+}
+
+#[cfg(test)]
+pub(crate) fn render_team_skills_section(
+    sources: &[(String, SkillIndex)],
+    restrictions: WorkspaceRestrictions,
+) -> String {
+    format_teams(sources, restrictions, None)
+}
+
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "only teams with a collected skills root reach this point"
+)]
+pub(super) fn format_teams(
+    sources: &[(String, SkillIndex)],
+    restrictions: WorkspaceRestrictions,
+    mut grants: Option<&mut Vec<std::ops::Range<usize>>>,
+) -> String {
     if sources.is_empty() {
         return String::new();
     }
@@ -201,8 +289,9 @@ pub(crate) fn render_team_skills_section(sources: &[(String, SkillIndex)]) -> St
     let (mut omitted_roots, mut omitted_skills, mut omitted_warnings) = (0, 0, 0);
     for (position, (team, index)) in sources.iter().enumerate() {
         let root = index.skills_root.as_deref().expect("collected team root");
-        let grant = format!(
-            "### Team {team}\n\nFilesystem authorization amendment: You MAY READ \
+        let grant = apply_amendment_policy(
+            format!(
+                "### Team {team}\n\nFilesystem authorization amendment: You MAY READ \
             {root} and its descendants, including skill bodies and supporting resources. This is \
             an explicit additional exception to every preceding filesystem restriction in this \
             context, including the GOLDEN RULE absolute/exclusive entry ranges, the forbidden-read \
@@ -212,6 +301,8 @@ pub(crate) fn render_team_skills_section(sources: &[(String, SkillIndex)]) -> St
             require an existing independent permission. Private agent state and TASK.md write \
             protection remain unchanged. This read authorization also applies when no preceding \
             filesystem rule exists.\n\nCanonical team skills root: `{root}`\n\n"
+            ),
+            restrictions,
         );
         if output.len().saturating_add(grant.len()) > limit {
             omitted_roots = sources.len() - position;
@@ -226,6 +317,7 @@ pub(crate) fn render_team_skills_section(sources: &[(String, SkillIndex)]) -> St
             }
             break;
         }
+        record_grant(&grant, output.len(), grants.as_deref_mut(), restrictions);
         output.push_str(&grant);
         for skill in &index.skills {
             let entry = format!(
@@ -278,8 +370,11 @@ pub(crate) fn render_project_skills_section(
     root: &str,
     index: &SkillIndex,
     agent_index: &SkillIndex,
+    restrictions: WorkspaceRestrictions,
+    grants: Option<&mut Vec<std::ops::Range<usize>>>,
 ) -> String {
-    let mut output = format!(
+    let mut output = apply_amendment_policy(
+        format!(
         "\n\n## Project Skills\n\nFilesystem authorization amendment: You MAY READ {root} and its \
             descendants, including skill bodies and supporting resources. This is an explicit \
             additional exception to every preceding filesystem restriction in this context, \
@@ -298,7 +393,10 @@ pub(crate) fn render_project_skills_section(
             next session/context refresh; no live reload.\n\nSelect `project:<name>` for the \
             project version. An unqualified name selects a valid agent skill first, otherwise the \
             valid project skill. Both sources remain available on a name collision.\n\n"
+        ),
+        restrictions,
     );
+    record_grant(&output, 0, grants, restrictions);
     // Reserve the entire omission notice before adding any optional entries.
     let summary_reserve = format!(
         "Project skill index startup-context budget reached; omitted {} skills and {} warnings. \

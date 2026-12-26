@@ -134,3 +134,29 @@ fn auto_unarchive_registration_coalesces_when_project_is_no_longer_archived() {
         auto_unarchive_registration(&mut settings, &first.path).expect("second registration");
     assert!(second.is_none(), "second caller must coalesce");
 }
+
+#[test]
+fn auto_unarchive_registration_rejects_duplicate_name() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let active = temp.path().join("a").join("foo");
+    let archived = temp.path().join("b").join("Foo");
+    std::fs::create_dir_all(active.join(".ac")).expect("create active workspace");
+    std::fs::create_dir_all(archived.join(".ac")).expect("create archived workspace");
+    let active = active.to_string_lossy().to_string();
+    let archived = archived.to_string_lossy().to_string();
+    let mut settings = AppSettings {
+        project_paths: vec![active.clone()],
+        archived_project_paths: vec![archived.clone()],
+        ..AppSettings::default()
+    };
+
+    let err = auto_unarchive_registration(&mut settings, &archived)
+        .expect_err("duplicate folder name must fail");
+
+    assert!(matches!(
+        err,
+        crate::config::projects::ProjectError::DuplicateProjectName { .. }
+    ));
+    assert_eq!(settings.project_paths, vec![active]);
+    assert_eq!(settings.archived_project_paths, vec![archived]);
+}

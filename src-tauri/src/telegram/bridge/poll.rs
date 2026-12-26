@@ -1,23 +1,177 @@
-use super::PollNetworkErrorState;
-use super::PollNetworkLogAction;
-use super::TelegramRuntime;
-use super::{BridgeLogger, TelegramErrKind};
+//! Telegram poll loop: fetches bot updates, skips old ones, delivers new
+//! ones and tracks network errors for logging and retry. It defines the runtime port.
+
 use crate::config::settings::TelegramNetworkPollErrorLogging;
 use crate::network::NetworkBackoff;
 use crate::network::OutboundNetwork;
 use crate::pty::manager::PtyManager;
 use crate::telegram::api;
-use crate::telegram::output::TelegramEvents;
+use crate::telegram::output::{BridgeLogger, TelegramErrKind, TelegramEvents};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
-use tokio::time::Duration;
+use tokio::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+pub(crate) trait TelegramRuntime: Send + Sync {
+    fn poll_error_policy<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = TelegramNetworkPollErrorLogging> + Send + 'a>>;
+    fn voice_settings<'a>(&'a self) -> Pin<Box<dyn Future<Output = (String, String)> + Send + 'a>>;
+    fn inject_text<'a>(
+        &'a self,
+        id: Uuid,
+        text: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
+    fn note_user_message<'a>(&'a self, id: Uuid) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+    fn set_last_prompt<'a>(
+        &'a self,
+        session_id_str: &'a str,
+        prompt: &'a str,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+    fn transcribe_audio<'a>(
+        &'a self,
+        network: &'a OutboundNetwork,
+        audio: &'a [u8],
+        key: &'a str,
+        model: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PollNetworkLogAction {
+    Failure {
+        level: log::Level,
+        suppressed_since_last_emit: u32,
+        sustained: bool,
+    },
+    Suppressed {
+        level: log::Level,
+    },
+    Recovery {
+        level: log::Level,
+        outage_seconds: u64,
+        suppressed_total: u32,
+        sustained: bool,
+    },
+    None,
+}
+
+pub(crate) struct PollNetworkErrorState {
+    first_failure_at: Option<Instant>,
+    last_emit_at: Option<Instant>,
+    suppressed_since_last_emit: u32,
+    suppressed_total: u32,
+    emitted_any_failure: bool,
+    emitted_sustained: bool,
+}
+
+impl PollNetworkErrorState {
+    pub(crate) fn new() -> Self {
+        Self {
+            first_failure_at: None,
+            last_emit_at: None,
+            suppressed_since_last_emit: 0,
+            suppressed_total: 0,
+            emitted_any_failure: false,
+            emitted_sustained: false,
+        }
+    }
+
+    pub(crate) fn record_network_failure(
+        &mut self,
+        policy: &TelegramNetworkPollErrorLogging,
+    ) -> PollNetworkLogAction {
+        let now = Instant::now();
+
+        let Some(first) = self.first_failure_at else {
+            self.first_failure_at = Some(now);
+            self.last_emit_at = Some(now);
+            self.emitted_any_failure = true;
+
+            let sustained = policy.sustained_after_seconds == 0;
+            if sustained {
+                self.emitted_sustained = true;
+            }
+
+            return PollNetworkLogAction::Failure {
+                level: if sustained {
+                    policy.sustained_level.as_log_level()
+                } else {
+                    policy.first_failure_level.as_log_level()
+                },
+                suppressed_since_last_emit: 0,
+                sustained,
+            };
+        };
+
+        let sustained = now.saturating_duration_since(first)
+            >= Duration::from_secs(policy.sustained_after_seconds);
+        let repeat_ready = self.last_emit_at.is_none_or(|last| {
+            now.saturating_duration_since(last)
+                >= Duration::from_secs(policy.sustained_repeat_seconds)
+        });
+
+        if sustained && repeat_ready {
+            let suppressed = self.suppressed_since_last_emit;
+            self.suppressed_since_last_emit = 0;
+            self.last_emit_at = Some(now);
+            self.emitted_any_failure = true;
+            self.emitted_sustained = true;
+            PollNetworkLogAction::Failure {
+                level: policy.sustained_level.as_log_level(),
+                suppressed_since_last_emit: suppressed,
+                sustained: true,
+            }
+        } else {
+            self.suppressed_since_last_emit = self.suppressed_since_last_emit.saturating_add(1);
+            self.suppressed_total = self.suppressed_total.saturating_add(1);
+            PollNetworkLogAction::Suppressed {
+                level: policy.transient_repeat_level.as_log_level(),
+            }
+        }
+    }
+
+    pub(crate) fn record_success(
+        &mut self,
+        policy: &TelegramNetworkPollErrorLogging,
+    ) -> PollNetworkLogAction {
+        let Some(first) = self.first_failure_at else {
+            return PollNetworkLogAction::None;
+        };
+
+        let outage_seconds = Instant::now().saturating_duration_since(first).as_secs();
+        let should_log_recovery = self.emitted_any_failure;
+        let suppressed_total = self.suppressed_total;
+        let sustained = self.emitted_sustained;
+        *self = Self::new();
+
+        if should_log_recovery {
+            PollNetworkLogAction::Recovery {
+                level: policy.recovery_level.as_log_level(),
+                outage_seconds,
+                suppressed_total,
+                sustained,
+            }
+        } else {
+            PollNetworkLogAction::None
+        }
+    }
+
+    pub(crate) fn reset_without_recovery(&mut self) {
+        *self = Self::new();
+    }
+}
+
 // ── Poll task (Telegram -> PTY) ──────────────────────────────
 
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn poll_task(
+#[allow(
+    clippy::too_many_arguments,
+    reason = "poll task owns token, chat, session ids, network and both ports"
+)]
+pub(crate) async fn poll_task(
     token: String,
     chat_id: i64,
     session_id: Uuid,
@@ -395,7 +549,7 @@ async fn sleep_backoff_or_cancel(
     }
 }
 
-pub(super) fn new_poll_backoff(session_id: &str) -> NetworkBackoff {
+pub(crate) fn new_poll_backoff(session_id: &str) -> NetworkBackoff {
     NetworkBackoff::new(
         Duration::from_secs(3),
         Duration::from_secs(60),
@@ -403,7 +557,6 @@ pub(super) fn new_poll_backoff(session_id: &str) -> NetworkBackoff {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn deliver_text(
     runtime: &dyn TelegramRuntime,
     event_port: &dyn TelegramEvents,
@@ -424,7 +577,7 @@ async fn deliver_text(
         log::error!("Failed to write Telegram input to PTY: {e}");
     }
 
-    // Text and transcribed voice both reset the real-user badge clock (#552).
+    // Text and transcribed voice both reset the real-user badge clock.
     runtime.note_user_message(session_id).await;
     event_port.incoming(session_id_str, text, from);
     let tg_prompt = format!("[TG] {text}");
@@ -434,7 +587,10 @@ async fn deliver_text(
 
 /// Transcribes one inbound Telegram voice message. Returns `None` when the
 /// update must be skipped (no API key, download or transcription failure).
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "voice transcription needs runtime, network, chat, logger and file id"
+)]
 async fn transcribe_voice_update(
     runtime: &dyn TelegramRuntime,
     network: &OutboundNetwork,

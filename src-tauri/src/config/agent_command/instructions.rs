@@ -1,5 +1,11 @@
-use super::normalize_legacy_agent_command;
-use crate::config::session_context::ManagedContextTarget;
+//! Picks the instructions filename (for example `CLAUDE.md` or `AGENTS.md`) for a coding agent.
+//! Uses an explicit, safe `instructions_filename` when set, else a default derived from the
+//! command via `CodingAgentKind::detect`; `resolve_target_filename` handles launch-time choice.
+//! Pure functions: it owns no state and writes no files.
+//! Writing the instructions file lives in `crate::config::session_context`.
+
+use crate::config::command_text::normalize_legacy_agent_command;
+use crate::config::instructions_filename::ManagedContextTarget;
 use crate::config::settings::{AgentConfig, AppSettings};
 use crate::session::profile::CodingAgentKind;
 
@@ -11,7 +17,9 @@ pub fn default_instructions_filename_for_command(command: &str) -> &'static str 
     let agents_md_filename = ManagedContextTarget::Codex.filename();
     match normalize_legacy_agent_command(command) {
         Ok(n) => match CodingAgentKind::detect(&n.shell, &n.shell_args) {
-            Some(CodingAgentKind::Claude) => "CLAUDE.md",
+            Some(CodingAgentKind::Claude) => {
+                crate::config::instructions_filename::CLAUDE_MD_FILE_NAME
+            }
             Some(
                 CodingAgentKind::Codex
                 | CodingAgentKind::Pi

@@ -1,3 +1,10 @@
+//! `room` CLI verb (`workgroup`): `list`, `activity`, `add` and `remove` for rooms in a
+//! project. Owns `WorkgroupArgs` and `WorkgroupListItem`, plus helpers shared with `team`
+//! and `loop`: `write_refresh`, `build_new_team_config`, `push_unique` and project
+//! resolution. Removal checks live sessions and dirty repos and holds only the project gate.
+//! Room creation and deletion on disk are delegated to `commands::entity_creation`.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -124,6 +131,10 @@ pub(crate) fn write_refresh(project_path: &Path, changed_path: &Path, name: &str
     write_refresh_traced(project_path, changed_path, name, reason, None);
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "`request.id` is the UUID string generated a few lines above, so it always parses"
+)]
 fn write_refresh_traced(
     project_path: &Path,
     changed_path: &Path,
@@ -308,12 +319,12 @@ fn add(args: WorkgroupAddArgs) -> Result<(), String> {
 }
 
 fn remove(args: WorkgroupRemoveArgs) -> Result<(), String> {
-    // #1065 Stage F: activated with the sole production token; no lock-order test barrier.
+    // Activated with the sole production token; no lock-order test barrier.
     let activation = crate::config::seed_manifest::ManifestActivationToken::production();
     remove_hooked(args, Some(&activation), |_| {})
 }
 
-/// CLI workgroup removal with the #1063 project-only lock order.
+/// CLI workgroup removal with the project-only lock order.
 ///
 /// Workgroup deletion is a project-only mutation: it acquires the project
 /// seed-manifest gate before the atomic rename and NEVER acquires the
@@ -323,7 +334,7 @@ fn remove(args: WorkgroupRemoveArgs) -> Result<(), String> {
 /// error. `remove` is synchronous, so no guard ever crosses `.await`.
 ///
 /// `activation` is `Some(ManifestActivationToken::production())` in production
-/// (#1065 Stage F); tests may pass `Some(for_test())` or `None`.
+/// and tests may pass `Some(for_test())` or `None`.
 /// `after_project_acquired` is a `#[cfg(test)]` inversion barrier that fires after
 /// the project gate is held; production passes a no-op.
 fn remove_hooked(
@@ -365,7 +376,7 @@ fn remove_hooked(
     match cli_remove_refresh_decision(outcome)? {
         RemoveRefreshDecision::EmitWorkgroupRemoved => {}
     }
-    // (#621) Drop the workgroup's coordinator_clocks keys. CLI is its own process,
+    // Drop the workgroup's coordinator_clocks keys. CLI is its own process,
     // so load+save the on-disk map directly (the startup prune backstops the
     // GUI-running-concurrently race).
     if let Some(project_name) = project_path.file_name().and_then(|n| n.to_str()) {

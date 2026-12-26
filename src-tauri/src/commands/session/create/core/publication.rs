@@ -1,3 +1,10 @@
+//! Publication stage of a session create, after the PTY has spawned.
+//! `complete` registers samplers, saves `lastCodingAgent` and the profile hash, initializes the
+//! pending prompt, then finalizes through the create ticket or inline transaction (or defers).
+//! After a finalized non-restart create it raises the Room reader demand.
+//! Also `await_startup` (startup gates) and `mirror_fresh_intent` (fresh mirror).
+//! Owns no state; spawn and rollback live in `backend` and `create::publication`.
+
 use crate::commands::session::agent_command::mirror_forces_fresh;
 use crate::commands::session::agent_command::prepare_last_coding_agent_write;
 use crate::commands::session::agent_command::save_last_coding_agent;
@@ -71,6 +78,8 @@ pub(crate) async fn complete<'a: 'b, 'b, R: tauri::Runtime>(
         {
             return Ok(CreateCompletion::Retained);
         }
+        #[cfg(test)]
+        continuation.arm_late("prompt");
     }
     register_session_samplers(app, id, agent_id.clone());
 
@@ -228,7 +237,7 @@ async fn finalize<R: tauri::Runtime>(
             .take();
     }
     let completion = finalized.map(CreateCompletion::Finalized);
-    // #2232 phase 4 section 5.1: the Room demand may be raised only once
+    // Phase 4 section 5.1: the Room demand may be raised only once
     // the row is **finalized and visible** to `get_session` — a
     // pending-create row is hidden, so a raise spawned earlier answers
     // "session not found" and is never retried. Detached, as before: the
@@ -371,47 +380,45 @@ async fn publish_tooling<R: tauri::Runtime>(
     } = ctx;
     let id = session.id;
     // Save lastCodingAgent + codingAgents (skip for temp sessions)
-    if !skip_tooling_save {
-        if let Some(ref aid) = agent_id {
-            // Resolve label: use provided agent_label, or look up from settings by agent_id.
-            // Without this fallback, callers that pass agent_id but no label (session-requests,
-            // web remote) would write app: "Unknown" into the per-instance config.json.
-            // #2433 - computed under the settings read lock, written after it drops.
-            let write = {
-                let settings = app.state::<SettingsState>();
-                let write = match settings.current_read().await {
-                    Ok(cfg) => Some(prepare_last_coding_agent_write(
-                        aid,
-                        agent_label.as_deref(),
-                        &cfg,
-                    )),
-                    Err(error) => {
-                        log::debug!("[session] skipping lastCodingAgent publication: {error}");
-                        None
-                    }
-                };
-                write
-            };
-            if let Some(write) = write {
-                if let Err(e) = save_last_coding_agent(cwd, &id.to_string(), &write) {
-                    log::warn!("Failed to save lastCodingAgent: {e}");
+    if skip_tooling_save || crate::config::temp_rooms::is_temp_room_path(cwd) {
+        return;
+    }
+    if let Some(aid) = agent_id {
+        // Resolve label: use provided agent_label, or look up from settings by agent_id.
+        // Without this fallback, callers that pass agent_id but no label (session-requests,
+        // web remote) would write app: "Unknown" into the per-instance config.json.
+        // Computed under the settings read lock, written after it drops.
+        let write = {
+            let settings = app.state::<SettingsState>();
+            match settings.current_read().await {
+                Ok(cfg) => Some(prepare_last_coding_agent_write(
+                    aid,
+                    agent_label.as_deref(),
+                    &cfg,
+                )),
+                Err(error) => {
+                    log::debug!("[session] skipping lastCodingAgent publication: {error}");
+                    None
                 }
             }
-            // #592 - persist the loaded profile content-hash so drift survives an
-            // AC restart. Best-effort; never aborts the spawn. No-op off-replica.
-            if let Some(hash) = session.profile_content_hash.as_deref() {
-                log::debug!(
-                    "[profile-hash] spawn-persist: session={id} agent={aid} hash={hash} \
-                     cwd={cwd:?}",
-                );
-                if let Err(e) =
-                    crate::config::coding_agent_profiles::set_replica_profile_content_hash(
-                        std::path::Path::new(&cwd),
-                        hash,
-                    )
-                {
-                    log::warn!("Failed to persist profileContentHash: {e}");
-                }
+        };
+        if let Some(write) = write {
+            if let Err(e) = save_last_coding_agent(cwd, &id.to_string(), &write) {
+                log::warn!("Failed to save lastCodingAgent: {e}");
+            }
+        }
+        // Persist the loaded profile content-hash so drift survives an
+        // AC restart. Best-effort; never aborts the spawn. No-op off-replica.
+        if let Some(hash) = session.profile_content_hash.as_deref() {
+            log::debug!(
+                "[profile-hash] spawn-persist: session={id} agent={aid} hash={hash} \
+                 cwd={cwd:?}",
+            );
+            if let Err(e) = crate::config::coding_agent_profiles::set_replica_profile_content_hash(
+                std::path::Path::new(&cwd),
+                hash,
+            ) {
+                log::warn!("Failed to persist profileContentHash: {e}");
             }
         }
     }
@@ -427,7 +434,7 @@ pub(crate) async fn await_startup<R: tauri::Runtime>(
         let manager = session_mgr.read().await;
         crate::config::sessions_persistence::initialize_prompt_retention(&manager).await;
     }
-    // #1327 - startup coding-agent updates gate: no session may open (GUI,
+    // Startup coding-agent updates gate: no session may open (GUI,
     // restore, restart, root agent, web, phone) before the startup update run
     // finishes or times out. Absent in tests (mock app, nothing managed) and in
     // non-GUI contexts -> no-op.
@@ -460,8 +467,8 @@ pub(crate) fn mirror_fresh_intent<R: tauri::Runtime>(
     is_coordinator: bool,
     mut skip_auto_resume: bool,
 ) -> (bool, bool) {
-    // (#756) Durable fresh-intent mirror, consumed at the create path: the
-    // caller requested resume (#599 reopen passes skipAutoResume=false), but
+    // Durable fresh-intent mirror, consumed at the create path: the
+    // caller requested resume (reopen passes skipAutoResume=false), but
     // this cwd's coordinator carries a pending fresh boundary (restart or
     // successful logical clear (/clear or Pi /new) whose record died with
     // an auto/manual close). Force a fresh spawn BEFORE any provider resume

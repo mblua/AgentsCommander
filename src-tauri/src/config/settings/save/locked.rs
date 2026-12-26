@@ -1,20 +1,23 @@
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
+use super::super::source::validate_configuration_identity_delta;
 use super::super::{
     agents_instance_path, apply_project_decode_to_value, capture_registered_profile_gate,
     captured_registered_profile_object, coding_agent_identity_with_physical_overlay,
-    ensure_project_paths_migrated_at_locked_path, legacy_profiles_shape_present,
-    physical_identity_violations, physical_profile_rows, prepare_registered_profile_owner,
-    production_instance_base, project_physical_profiles, read_agents_instance_file,
-    recheck_registered_profile_gate, refresh_agent_id_hashes, refresh_pair_id_hashes,
-    registered_profiles_for_read, repair_loaded_response_close_settings,
-    repair_loaded_room_idle_confirmation_settings, replace_project_projection,
-    restore_agents_groups_for_redecode, restore_codex_home_carrier,
+    ensure_project_paths_migrated_at_locked_path, identity_violation_message,
+    legacy_profiles_shape_present, physical_identity_violations, physical_profile_rows,
+    physical_profile_sets, prepare_registered_profile_owner, production_instance_base,
+    project_physical_profiles, read_agents_instance_file, recheck_registered_profile_gate,
+    refresh_agent_id_hashes, refresh_pair_id_hashes, registered_profiles_for_read,
+    repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
+    replace_project_projection, restore_agents_groups_for_redecode, restore_codex_home_carrier,
     restrict_split_profile_mutation_rows, retain_selected_legacy_profile_aliases,
     retain_unknown_registered_agent_fields, rotate_settings_backups, save_agents_instance_file,
     select_project_source_at_locked_path, selected_registered_profile_owner,
     validate_physical_identity_delta, validate_registered_overlay_profile_edits,
     validate_split_canonical_profile_edits, write_identity_rows, write_pre_384_v1_backup,
-    AppSettings, MainWindowPlacementWriteMode, ProjectWriteMode, RegisteredProfileDocument,
-    StartupAgentRows, TerminalSnapshotGateWriteMode,
+    AgentConfig, AppSettings, MainWindowPlacementWriteMode, ProjectWriteMode,
+    RegisteredProfileDocument, StartupAgentRows, TerminalSnapshotGateWriteMode,
 };
 use super::{
     apply_registered_main_disk_fields, preflight_duplicate_agents,
@@ -24,10 +27,15 @@ use super::{
 };
 use crate::config::settings::project_path as projects;
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "serialized settings are always a JSON object"
+)]
 pub(crate) fn save_settings_value_locked_with_startup(
     settings: &AppSettings,
     path: &Path,
@@ -65,7 +73,7 @@ pub(crate) fn save_settings_value_locked_with_startup(
         disk_read.as_ref().map(|(map, _)| map),
         disk_read.as_ref().map(|(_, contents)| contents.as_str()),
     )?;
-    // #2058: the exact bytes this save is about to replace, captured before the
+    // The exact bytes this save is about to replace, captured before the
     // tuple is reduced to its object half.
     let previous_contents: Option<String> = disk_read.as_ref().map(|(_, c)| c.clone());
     let disk = disk_read.map(|(map, _)| map);
@@ -98,8 +106,14 @@ pub(crate) fn save_settings_value_locked_with_startup(
         terminal_snapshot_gate_mode,
         main_window_placement_mode,
     )?;
+    // #5914 D7a: keep base-file skill flags except those named in accepted `saveChanges`.
+    let skill_seeding = settings.project_skill_seeding.value_for_save(
+        disk.as_ref()
+            .and_then(|disk| disk.get("projectSkillSeeding")),
+    );
+    out.insert("projectSkillSeeding".into(), skill_seeding);
 
-    // #1737: the effective view the caller must adopt for overlay-owned paths. `out`
+    // The effective view the caller must adopt for overlay-owned paths. `out`
     // is not a usable source: in Reconcile mode it was seeded from the disk object,
     // which already holds base values. Skipped entirely when no overlay is in force,
     // which is what keeps the no-overlay write path byte-identical.
@@ -108,10 +122,10 @@ pub(crate) fn save_settings_value_locked_with_startup(
     } else {
         Some(serialize_settings_object(settings, path)?)
     };
-    // #1737: last writer over `out`, so no earlier stage can leak an overlay value
+    // Last writer over `out`, so no earlier stage can leak an overlay value
     // into the base file. Runs in both project write modes: Reconcile seeds `out`
     // from the live settings when the file is absent. The overlay-ineligible sets
-    // (D7a, D7b) already exclude every key the #1077 and #1173 stages touch.
+    // (D7a, D7b) already exclude every key the and #1173 stages touch.
     if matches!(mode, ProjectWriteMode::Preserve) {
         write_identity_rows(&mut out, &settings.local_overlay_state);
     }
@@ -235,29 +249,33 @@ pub(crate) fn backup_legacy_profiles_before_write(
     map: Option<&Map<String, Value>>,
     contents: Option<&str>,
 ) -> Result<(), SettingsSaveError> {
-    // #2015: Preserve builds from the struct, which ignores legacy pre-v2
+    // Preserve builds from the struct, which ignores legacy pre-v2
     // profile fields; keep the original once before any save drops them.
-    if matches!(mode, ProjectWriteMode::Preserve) {
-        if let (Some(map), Some(contents)) = (map, contents) {
-            if legacy_profiles_shape_present(map) {
-                write_pre_384_v1_backup(path, contents).map_err(|e| {
-                    SettingsSaveError::io(
-                        disk_gate_stage,
-                        path,
-                        None,
-                        std::io::Error::other(e.clone()),
-                        SettingsSaveLegacyOutward::DiskRead(format!(
-                            "Refusing to overwrite {}: legacy settings backup failed ({e})",
-                            path.display()
-                        )),
-                    )
-                })?;
-            }
-        }
+    if matches!(mode, ProjectWriteMode::Preserve)
+        && let (Some(map), Some(contents)) = (map, contents)
+        && legacy_profiles_shape_present(map)
+    {
+        write_pre_384_v1_backup(path, contents).map_err(|e| {
+            SettingsSaveError::io(
+                disk_gate_stage,
+                path,
+                None,
+                std::io::Error::other(e.clone()),
+                SettingsSaveLegacyOutward::DiskRead(format!(
+                    "Refusing to overwrite {}: legacy settings backup failed ({e})",
+                    path.display()
+                )),
+            )
+        })?;
     }
     Ok(())
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the incoming profile value is always a JSON object"
+)]
 pub(crate) fn prepare_registered_profile_incoming(
     owner: (&AppSettings, &Path),
     profile_before: &Value,
@@ -353,6 +371,11 @@ pub(crate) fn prepare_registered_profile_incoming(
     Ok((profile_incoming, owner_has_active_agents, duplicate_rows))
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "both identity values are JSON objects from serialized settings"
+)]
 pub(crate) fn validate_directional_prepared_identity(
     profile_before: &Value,
     prepared: &Value,
@@ -377,9 +400,9 @@ pub(crate) fn validate_directional_prepared_identity(
     let proposed = project_physical_profiles(prepared, true)?;
     let old = physical_identity_violations(previous.as_object().unwrap(), false, true)?;
     let new = physical_identity_violations(proposed.as_object().unwrap(), false, true)?;
-    for (signature, (count, error)) in new {
-        if count > old.get(&signature).map_or(0, |(count, _)| *count) {
-            return Err(error.to_string());
+    for (signature, (count, error)) in &new {
+        if *count > old.get(signature).map_or(0, |(count, _)| *count) {
+            return Err(identity_violation_message(signature, error, &new));
         }
     }
     Ok(())
@@ -416,6 +439,22 @@ fn prepare_save(
     };
     let (initial_disk, physical_sidecar, profile_gate) =
         capture_save_sources(path, disk_gate_stage)?;
+    if matches!(mode, ProjectWriteMode::Preserve)
+        && !settings.local_overlay_state.owns_top_level("agents")
+    {
+        let rows = physical_sidecar
+            .as_ref()
+            .and_then(|sidecar| sidecar.get("agents"))
+            .or_else(|| initial_disk.as_ref().and_then(|main| main.get("agents")));
+        let before: Vec<AgentConfig> = rows
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|raw| serde_json::from_value(raw.clone()).ok())
+            .collect();
+        validate_configuration_identity_delta(&before, &settings.agents)
+            .map_err(&reject_profiles)?;
+    }
     let (
         profile_before,
         (directional_split, profiles_unprotected, profiles_in_sidecar, consolidate_legacy),
@@ -476,7 +515,15 @@ fn prepare_save(
     })
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "profile prep needs settings, disk snapshots, gate, flags, startup"
+)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "both profile values are JSON objects from serialized settings"
+)]
 fn prepare_save_profiles(
     settings: &AppSettings,
     path: &Path,
@@ -519,15 +566,13 @@ fn prepare_save_profiles(
         .as_ref()
         .is_some_and(|map| map.contains_key("codingAgentProfiles"))
         && owner_has_active_agents
-    {
-        if let Some(profiles) = prepared_profiles
+        && let Some(profiles) = prepared_profiles
             .as_mut()
             .and_then(|prepared| prepared.get_mut("codingAgentProfiles"))
             .and_then(Value::as_object_mut)
-        {
-            for key in ["letters", "matrix", "agentDefaults"] {
-                profiles.remove(key);
-            }
+    {
+        for key in ["letters", "matrix", "agentDefaults"] {
+            profiles.remove(key);
         }
     }
     if let Some(prepared) = &prepared_profiles {
@@ -541,12 +586,48 @@ fn prepare_save_profiles(
             validate_directional_prepared_identity(profile_before, prepared)?;
         }
     }
-    if directional_split || settings.local_overlay_state.owns_top_level("agents") {
-        if let Some(prepared) = prepared_profiles.as_mut().and_then(Value::as_object_mut) {
-            prepared.remove("agents");
-        }
+    if directional_split && let Some(prepared) = prepared_profiles.as_mut() {
+        keep_directional_row_sets(profile_before, prepared)?;
+    }
+    if (directional_split || settings.local_overlay_state.owns_top_level("agents"))
+        && let Some(prepared) = prepared_profiles.as_mut().and_then(Value::as_object_mut)
+    {
+        prepared.remove("agents");
     }
     Ok(prepared_profiles)
+}
+
+/// #5910: in the directional split the sidecar (sets) is written before
+/// settings.json (rows). A set a saved row is on stays until that row is
+/// gone from disk, so a failed settings.json write loses no profiles.
+fn keep_directional_row_sets(before: &Value, prepared: &mut Value) -> Result<(), String> {
+    let old = physical_profile_sets(before, true)?;
+    let next = physical_profile_sets(prepared, true)?;
+    for hash in old.rows.values().collect::<BTreeSet<_>>() {
+        let Some(cells) = old.cells.get(hash) else {
+            continue;
+        };
+        if old
+            .rows
+            .iter()
+            .any(|(id, on)| on == hash && next.rows.get(id) == Some(hash))
+        {
+            continue;
+        }
+        let labels = old.labels.get(hash);
+        match next.cells.get(hash) {
+            None => {
+                let profiles = &mut prepared["codingAgentProfiles"];
+                profiles["profilesByBaseHash"][hash] = cells.clone();
+                if let Some(labels) = labels {
+                    profiles["profileLabelsByBaseHash"][hash] = labels.clone();
+                }
+            }
+            Some(now) if now == cells && next.labels.get(hash) == labels => {}
+            Some(_) => return Err(format!("sourceProfileConflict: {hash}")),
+        }
+    }
+    Ok(())
 }
 
 fn serialize_settings_object(
@@ -576,6 +657,11 @@ fn serialize_settings_object(
     }
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the written settings value was checked to be a JSON object"
+)]
 fn decode_written_settings(
     settings: &AppSettings,
     path: &Path,
@@ -585,7 +671,7 @@ fn decode_written_settings(
     base: Option<&Path>,
 ) -> Result<AppSettings, SettingsSaveError> {
     let mut written_value = value;
-    // #2716 (B3): the re-decode sees what a load would, the agents file's groups
+    // (B3): the re-decode sees what a load would, the agents file's groups
     // in the base object, under the overlay reapplied below.
     let physical_groups = agents_groups.keys().cloned().collect::<Vec<_>>();
     let profile_owner = selected_registered_profile_owner(
@@ -603,7 +689,7 @@ fn decode_written_settings(
     if let Some(profiles) = profile_owner_view.get("codingAgentProfiles") {
         written_value["codingAgentProfiles"] = profiles.clone();
     }
-    // #1737: disk holds the base, memory holds the effective value. Without this the
+    // Disk holds the base, memory holds the effective value. Without this the
     // caller would adopt base values for every overlay-owned key on the first save.
     if let (Some(effective), Value::Object(object)) = (&effective, &mut written_value) {
         settings.local_overlay_state.reapply_from(effective, object);
@@ -629,6 +715,10 @@ fn decode_written_settings(
     written.project_path_state = Arc::new(fresh_state);
     written.coding_agent_identity_physical = Some(Arc::new(identity_physical));
     written.local_overlay_state = settings.local_overlay_state.clone();
+    written
+        .pacman_disabled
+        .clone_from(&settings.pacman_disabled);
+    written.agent_auto_update_edits.clear();
     repair_loaded_response_close_settings(&mut written, &path.display().to_string());
     repair_loaded_room_idle_confirmation_settings(&mut written, &path.display().to_string());
     Ok(written)
@@ -650,7 +740,7 @@ fn publish_settings(
         physical_sidecar,
         profiles_in_sidecar,
     ) = prepared;
-    // #2716 (B3): the agents file is written first; only the keys it now holds
+    // (B3): the agents file is written first; only the keys it now holds
     // leave `out`, in both modes. A failure returns before the settings write.
     let agents_groups = save_agents_instance_file(
         settings,
@@ -691,10 +781,10 @@ fn publish_settings(
     })?;
     let value = Value::Object(out);
     let written_bytes = write_value_atomic(&value, path)?;
-    if let Some(previous) = previous_contents {
-        if previous.as_bytes() != written_bytes.as_slice() {
-            rotate_settings_backups(path, previous.as_bytes());
-        }
+    if let Some(previous) = previous_contents
+        && previous.as_bytes() != written_bytes.as_slice()
+    {
+        rotate_settings_backups(path, previous.as_bytes());
     }
 
     Ok((value, agents_groups))

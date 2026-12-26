@@ -27,7 +27,7 @@ fn cwd() -> PathBuf {
 }
 
 // ---------------------------------------------------------------------
-// #1551 - shared helpers for the new groups below.
+// Shared helpers for the new groups below.
 // ---------------------------------------------------------------------
 
 use crate::agent_version::{CacheLookup, InstallStatus};
@@ -347,7 +347,7 @@ fn counting_probe(calls: Arc<AtomicUsize>, park: Option<Arc<tokio::sync::Notify>
     })
 }
 
-/// #1967 - a probe that must never run: it records the invocation and then
+/// A probe that must never run: it records the invocation and then
 /// panics, so a scheduling regression is both visible (the counter) and loud.
 fn forbidden_probe(calls: Arc<AtomicUsize>) -> ProbeFn {
     Arc::new(move |command: String| {
@@ -397,6 +397,49 @@ fn bob_settings(root: &Path) -> SettingsState {
         project_paths: vec![root.to_string_lossy().to_string()],
         ..AppSettings::default()
     })
+}
+
+/// Executable `#!/bin/sh` scripts at `root/<codex_rel>` and `root/<claude_rel>`
+/// (mode 0755, no symlinks) plus a persisted catalog `agents.10.default.json` naming both
+/// by absolute path with `updateCommands: ["true"]`; returns (codex, claude). Asserts
+/// first that `root` has no `mise` path component.
+#[cfg(unix)]
+fn mise_fixture(root: &Path, codex_rel: &str, claude_rel: &str) -> (String, String) {
+    assert!(
+        !root.components().any(|c| c.as_os_str() == "mise"),
+        "temp dir {root:?} has a `mise` component; the fixture needs one without"
+    );
+    use std::os::unix::fs::PermissionsExt;
+    let script = |rel: &str| {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("script dir");
+        std::fs::write(&path, "#!/bin/sh\nexit 0\n").expect("script");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        path.to_string_lossy().to_string()
+    };
+    let (codex, claude) = (script(codex_rel), script(claude_rel));
+    let catalog_dir = root.join(".ac").join("coding-agents");
+    std::fs::create_dir_all(&catalog_dir).expect("catalog dir");
+    let agent = |key: &str, label: &str, command: &str| {
+        json!({
+            "key": key,
+            "label": label,
+            "description": "",
+            "color": "#000000",
+            "command": command,
+            "updateCommands": ["true"]
+        })
+    };
+    let manifest = json!({
+        "schemaVersion": 1,
+        "agents": [agent("codex", "Codex", &codex), agent("claude", "Claude", &claude)]
+    });
+    std::fs::write(
+        catalog_dir.join("agents.10.default.json"),
+        serde_json::to_vec_pretty(&manifest).expect("manifest json"),
+    )
+    .expect("write catalog");
+    (codex, claude)
 }
 
 fn installed(version: &str) -> InstallState {

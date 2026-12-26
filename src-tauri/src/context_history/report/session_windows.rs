@@ -1,4 +1,4 @@
-//! Whole retained sessions and their count windows (#4091 P02).
+//! Whole retained sessions and their count windows.
 //!
 //! A session view holds one logical session's retained records in stable
 //! order. Count selection keeps the newest `N` known starts of every scope
@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::context_history::{BoundaryReason, HistoryRecord, RecordKind, TeamAttribution};
 
 /// Label of a session whose retained data is known to be incomplete.
-pub(crate) const INCOMPLETE_SESSION_LABEL: &str = "Datos conservados de sesión incompleta";
+pub(crate) const INCOMPLETE_SESSION_LABEL: &str = "Data kept from an incomplete session";
 
 /// The positive value of a `change` record; zero, null and boundaries never count.
 pub(crate) fn positive(record: &HistoryRecord) -> Option<u8> {
@@ -58,7 +58,10 @@ impl SessionStats {
     }
 }
 
-#[allow(clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    reason = "report mean of token counts; f64 rounding past 2^53 is acceptable"
+)]
 pub(crate) fn mean_of(sum: u64, count: u64) -> Option<f64> {
     (count > 0).then(|| sum as f64 / count as f64)
 }

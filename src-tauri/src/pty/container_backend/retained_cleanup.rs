@@ -1,4 +1,9 @@
-use super::{lock_mutex_until, RemovedSessionResources, RouteRemovalError, RouteRemover};
+//! Registry of retained container cleanups. Each entry keeps a removed session's runtime
+//! handle, route removal, credential file, API client id and resource slot until a cleanup
+//! attempt succeeds; attempts are deduped per epoch and record their last error. It does not
+//! schedule attempts; `cleanup` and `sweep` decide when they run.
+
+use super::shutdown_work::{lock_mutex_until_with_clock, ContainerSweepClock};
 use crate::errors::AppError;
 use crate::pty::container_runtime::{
     ContainerRuntime, ContainerRuntimeControl, ContainerRuntimeHandle,
@@ -13,6 +18,36 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::Instant;
 use uuid::Uuid;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RouteRemovalError {
+    Deadline(&'static str),
+    LockPoisoned(&'static str),
+}
+
+impl std::fmt::Display for RouteRemovalError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Deadline(owner) => {
+                write!(formatter, "route removal deadline reached owner={owner}")
+            }
+            Self::LockPoisoned(owner) => {
+                write!(formatter, "route removal lock poisoned owner={owner}")
+            }
+        }
+    }
+}
+
+pub(crate) type RouteRemover =
+    Arc<dyn Fn(Uuid, Instant) -> Result<(), RouteRemovalError> + Send + Sync>;
+
+pub(crate) struct RemovedSessionResources {
+    pub(crate) session_id: Uuid,
+    pub(crate) runtime_handle: Option<ContainerRuntimeHandle>,
+    pub(crate) api_client_id: Option<String>,
+    pub(crate) logical_resource_slot: Option<ResourceLogicalAgentSlot>,
+    pub(crate) container_credential_path: Option<PathBuf>,
+}
 
 #[derive(Default)]
 pub(super) struct RetainedContainerCleanupRegistry {
@@ -171,22 +206,28 @@ impl RetainedContainerCleanupRegistry {
             .collect()
     }
 
-    pub(super) fn is_empty_until(&self, deadline: Instant) -> Option<bool> {
-        lock_mutex_until(&self.entries, deadline).map(|entries| entries.is_empty())
+    pub(super) fn is_empty_until(
+        &self,
+        deadline: Instant,
+        clock: &ContainerSweepClock,
+    ) -> Option<bool> {
+        lock_mutex_until_with_clock(&self.entries, deadline, clock)
+            .map(|entries| entries.is_empty())
     }
 
     pub(super) fn entries_for_sweep(
         &self,
         deadline: Instant,
         limit: usize,
+        clock: &ContainerSweepClock,
     ) -> Vec<Arc<RetainedContainerCleanup>> {
-        let Some(entries) = lock_mutex_until(&self.entries, deadline) else {
+        let Some(entries) = lock_mutex_until_with_clock(&self.entries, deadline, clock) else {
             return Vec::new();
         };
         let mut fresh = Vec::with_capacity(limit);
         let mut retries = Vec::with_capacity(limit);
         for entry in entries.values() {
-            if Instant::now() >= deadline {
+            if clock.now() >= deadline {
                 break;
             }
             let attempt = match entry.attempt.try_lock() {

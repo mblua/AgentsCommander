@@ -1,4 +1,5 @@
 import { Component, createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import type { JSX } from "solid-js";
 import type {
   AgentConfig,
   AppSettings,
@@ -11,8 +12,14 @@ import { CodingAgentsAPI, onCodingAgentInstallFinished, SettingsAPI } from "../.
 import type { UnlistenFn } from "../../shared/transport";
 import { settingsStore } from "../../shared/stores/settings";
 import { toastStore } from "../../shared/stores/toasts";
-import { newAgentId, definitionToSeed, sortWelcomeAgents, welcomeVendorForKey } from "../../shared/agent-presets";
+import {
+  newAgentId,
+  definitionToSeed,
+  sortWelcomeAgents,
+  welcomeVendorForKey
+} from "../../shared/agent-presets";
 import { codingAgentsStore } from "../stores/coding-agents";
+import { language, message } from "../../shared/language";
 
 const CUSTOM_PRESET: CodingAgentDefinition = {
   key: "custom",
@@ -34,11 +41,13 @@ export interface CodingAgentQuickConfigurationProps {
   onCancel?: () => void;
   onBeforeSave?: (settings: AppSettings) => AppSettings;
   ariaLabel?: string;
-  /** #2736 - Welcome screen only: status and tested chips plus Welcome order. */
+  /** Welcome screen only: status and tested chips plus Welcome order. */
   showInstallStatus?: boolean;
+  /** Shown first while choosing an agent, and part of the focus trap. */
+  languageSetting?: JSX.Element;
 }
 
-/** #1965 — private detail renderer shared by the catalog error and warning
+/** Private detail renderer shared by the catalog error and warning
  *  blocks: the path renders only when present, the reason always. It keeps the
  *  exact elements, order and test ids of the inline markup it replaces and adds
  *  no wrapper element. Props are read reactively, never destructured. */
@@ -49,17 +58,18 @@ const DiagnosticDetails: Component<{
 }> = (props) => (
   <>
     <Show when={props.path}>
-      <div data-ac-testid={`${props.testIdPrefix}.path`}>{props.path}</div>
+      <div lang="" data-ac-testid={`${props.testIdPrefix}.path`}>{props.path}</div>
     </Show>
-    <div data-ac-testid={`${props.testIdPrefix}.reason`}>{props.reason}</div>
+    <div lang="en" data-ac-testid={`${props.testIdPrefix}.reason`}>{props.reason}</div>
   </>
 );
 
-/** The modal trap's focusable set (#2736 focus rescue reuses it). */
+/** The modal trap's focusable set. */
 const FOCUSABLE_SELECTOR =
-  'button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])';
+  'button:not(:disabled), input:not(:disabled), select:not(:disabled), ' +
+  '[tabindex]:not([tabindex="-1"])';
 
-/** #2736 - the ONLY composer of the install output box text. One trailing line
+/** The ONLY composer of the install output box text. One trailing line
  *  break per stream is dropped, so real output leaves no blank line before the
  *  exit-code line; everything else, the P3 truncation marker included, is kept. */
 export function formatInstallOutput(e: CodingAgentInstallFinished): string {
@@ -84,7 +94,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
       ? [...sortWelcomeAgents(codingAgentsStore.catalog(), welcomeStatus()), CUSTOM_PRESET]
       : [...codingAgentsStore.catalog(), CUSTOM_PRESET];
 
-  // #2736 - the status rows belong to the catalog generation they were asked
+  // The status rows belong to the catalog generation they were asked
   // in; a response for a superseded generation is discarded. A failure is not
   // fatal: no chips beyond "Not installed" and catalog order. Two reads can be
   // in flight at once, so only the latest request may publish.
@@ -125,8 +135,8 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
 
   const statusRowOf = (key: string) => welcomeStatus().find((row) => row.key === key);
   const statusLabel = (key: string): string => {
-    if (key === CUSTOM_PRESET.key) return "Not needed";
-    return statusRowOf(key)?.installed ? "Installed" : "Not installed";
+    if (key === CUSTOM_PRESET.key) return message("welcome.notNeeded");
+    return message(statusRowOf(key)?.installed ? "welcome.installed" : "welcome.notInstalled");
   };
   const statusState = (key: string): string => {
     if (key === CUSTOM_PRESET.key) return "not-needed";
@@ -136,36 +146,42 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
     if (key === CUSTOM_PRESET.key) return null;
     return statusRowOf(key)?.testedLevel ?? null;
   };
-  /** #2784 R10 - the chip scopes the level to AgentsCommander BEFORE the level
+  /** The chip scopes the level to AgentsCommander BEFORE the level
    *  word, so no level word can read as a judgement of the coding agent itself. */
-  const SUPPORT_CHIP_PREFIX = "AC Support";
-  const SUPPORT_LABEL: Record<CodingAgentTestedLevel, string> = {
-    low: "Experimental",
-    medium: "Beta",
-    high: "Stable",
-  };
+  const SUPPORT_CHIP = {
+    low: "welcome.supportLow",
+    medium: "welcome.supportMedium",
+    high: "welcome.supportHigh",
+  } as const satisfies Record<CodingAgentTestedLevel, string>;
   const supportChipText = (level: CodingAgentTestedLevel): string =>
-    SUPPORT_CHIP_PREFIX + ": " + SUPPORT_LABEL[level];
-  /** #2784 - per-level Tested tooltip, verbatim from issue #2784. */
-  const TESTED_TOOLTIP: Record<CodingAgentTestedLevel, string> = {
-    low: "Support for this Coding Agent in AgentsCommander is still experimental. If something does not work well here (blocking menus, etc.), please report it to the AgentsCommander project. Thank you!",
-    medium: "Support for this Coding Agent in AgentsCommander is in beta. Most things should work; please report any issue you find to the AgentsCommander project. Thank you!",
-    high: "This Coding Agent is well supported in AgentsCommander. If you still run into an issue, please report it to the AgentsCommander project. Thank you!",
-  };
-  /** #2784 - Welcome identity line: "by <Vendor>", else the raw description.
+    message(SUPPORT_CHIP[level]);
+  /** Per-level Tested tooltip, verbatim from the issue. */
+  const TESTED_TOOLTIP = {
+    low: "welcome.supportHelpLow",
+    medium: "welcome.supportHelpMedium",
+    high: "welcome.supportHelpHigh",
+  } as const satisfies Record<CodingAgentTestedLevel, string>;
+  const isCustomKey = (key: string) => key === CUSTOM_PRESET.key;
+  /** Catalog labels are names and stay as they are; only Custom Agent is translated. */
+  const presetLabel = (preset: CodingAgentDefinition): string =>
+    isCustomKey(preset.key) ? message("welcome.customAgent") : preset.label;
+  /** Welcome identity line: "by <Vendor>", else the raw description (null).
    *  R3: the key-aware lookup, so Grok reads "by SpaceXAI" on an already-seeded install. */
-  const vendorLine = (preset: CodingAgentDefinition): string => {
+  const vendorLine = (preset: CodingAgentDefinition): string | null => {
+    if (isCustomKey(preset.key)) return message("welcome.customDescription");
     const vendor = welcomeVendorForKey(preset.key, preset.description);
-    return vendor === null ? preset.description : `by ${vendor}`;
+    return vendor === null ? null : message("welcome.vendor", { vendor });
   };
   const presetAriaLabel = (preset: CodingAgentDefinition): string => {
     if (!props.showInstallStatus) return `Select ${preset.label}`;
     const level = testedLevelOf(preset.key);
-    const tested = level ? ", " + supportChipText(level) : "";
-    return `Select ${preset.label}, ${statusLabel(preset.key)}${tested}`;
+    const names = { agent: presetLabel(preset), status: statusLabel(preset.key) };
+    return level
+      ? message("welcome.selectAgentSupport", { ...names, support: supportChipText(level) })
+      : message("welcome.selectAgent", names);
   };
 
-  // #2736 - silent install. Each update publishes a NEW Set so Solid reacts.
+  // Silent install. Each update publishes a NEW Set so Solid reacts.
   // Install is gated on the install-finished listener being registered, so a
   // fast completion event can never be lost and strand a row in Installing.
   const [installing, setInstalling] = createSignal<Set<string>>(new Set());
@@ -206,9 +222,12 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
     const command = installCommandOf(key);
     if (command === null) return;
     try {
-      // The accessor itself throws in a non-secure context (#2135).
+      // The accessor itself throws in a non-secure context.
       await navigator.clipboard.writeText(command);
-      toastStore.success("Command copied", { tag: "coding-agent-install-copy" });
+      toastStore.success(message("welcome.commandCopied"), {
+        tag: "coding-agent-install-copy",
+        lang: language(),
+      });
     } catch (e) {
       console.error("Coding Agent install command copy failed:", e);
     }
@@ -259,7 +278,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
   const [customLabel, setCustomLabel] = createSignal("");
   const [customCommand, setCustomCommand] = createSignal("");
 
-  // #1965 — a preset selection belongs to the catalog generation it was made
+  // A preset selection belongs to the catalog generation it was made
   // in. A project switch or reload invalidates it: drop the catalog selection
   // and keep the manually typed custom fields.
   let observedGeneration = codingAgentsStore.generation();
@@ -331,7 +350,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
     const preset = allPresets().find((p) => p.key === key);
     if (!preset) return;
 
-    // #1965 — validate the definition and its generation immediately before
+    // Validate the definition and its generation immediately before
     // starting, then again after the asynchronous settings read below: a preset
     // selected from an old generation must not register after switch/reload.
     const presetGeneration = selectionGeneration();
@@ -402,7 +421,12 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
       if (focusable.length === 0) return;
       const first = focusable[0];
       const last = focusable[focusable.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      if (!first || !last) return; // unreachable: length > 0 above
+      if (document.activeElement === overlayRef) {
+        // Focus starts on the overlay, outside the list: enter the dialog at either end.
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
@@ -420,7 +444,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
     if (props.showInstallStatus) void loadWelcomeStatus();
   });
 
-  // #2736 - the listen promise may resolve after unmount; the disposed flag
+  // The listen promise may resolve after unmount; the disposed flag
   // makes sure that late unlisten still runs.
   let disposed = false;
   let unlisten: UnlistenFn | null = null;
@@ -460,6 +484,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
         role="dialog"
         aria-modal="true"
         aria-label={props.ariaLabel ?? props.title}
+        lang={language()}
         data-ac-testid="onboarding.modal"
         data-ac-role="dialog"
         data-ac-state={done() ? "done" : "selecting"}
@@ -477,16 +502,16 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
             >
               <div class="onboarding-done-icon">&#x2713;</div>
               <div class="onboarding-done-text">
-                <strong>{addedLabel()}</strong> configured!
+                <strong lang="">{addedLabel()}</strong>
+                {message("welcome.configured")}
               </div>
-              <div class="onboarding-done-hint">
-                You can add more Coding Agents later in Settings.
-              </div>
+              <div class="onboarding-done-hint">{message("welcome.moreLater")}</div>
             </div>
           }>
+            {props.languageSetting}
             <p class="onboarding-welcome">{props.message}</p>
 
-            {/* #1965 — catalog status: never a silent fallback to embedded
+            {/* Catalog status: never a silent fallback to embedded
                 presets. Paths and reasons render as text. */}
             <Show when={codingAgentsStore.loading()}>
               <div
@@ -494,7 +519,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                 data-ac-testid="onboarding.catalog.loading"
                 data-ac-role="status"
               >
-                Loading catalog…
+                {message("welcome.loadingCatalog")}
               </div>
             </Show>
             <Show when={codingAgentsStore.error()}>
@@ -511,8 +536,8 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                 >
                   <div>
                     {diagnostic().code === "primary-project-changed"
-                      ? "Catalog source changed"
-                      : "Catalog unavailable"}
+                      ? message("welcome.sourceChanged")
+                      : message("welcome.catalogUnavailable")}
                   </div>
                   <DiagnosticDetails
                     path={diagnostic().path}
@@ -550,7 +575,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                 data-ac-testid="onboarding.catalog.reload"
                 data-ac-role="button"
               >
-                Reload catalog
+                {message("welcome.reloadCatalog")}
               </button>
             </Show>
             <Show
@@ -565,7 +590,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                 data-ac-testid="onboarding.catalog.empty"
                 data-ac-role="status"
               >
-                No catalog agents available
+                {message("welcome.catalogEmpty")}
               </div>
             </Show>
 
@@ -588,19 +613,25 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                         class="onboarding-card-icon"
                         style={{ background: preset.color }}
                       >
-                        {preset.label[0]}
+                        {presetLabel(preset)[0]}
                       </div>
                       <div class="onboarding-card-info">
-                        <div class="onboarding-card-name">{preset.label}</div>
+                        <div
+                          class="onboarding-card-name"
+                          lang={isCustomKey(preset.key) ? undefined : ""}
+                        >
+                          {presetLabel(preset)}
+                        </div>
                         <Show
                           when={props.showInstallStatus}
                           fallback={<div class="onboarding-card-desc">{preset.description}</div>}
                         >
                           <div
                             class="onboarding-card-vendor"
+                            lang={vendorLine(preset) === null ? "" : undefined}
                             data-ac-testid={`onboarding.agentVendor.${preset.key}`}
                           >
-                            {vendorLine(preset)}
+                            {vendorLine(preset) ?? preset.description}
                           </div>
                         </Show>
                       </div>
@@ -621,7 +652,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                                 data-ac-testid={`onboarding.agentPreset.${preset.key}.tested`}
                                 data-ac-role="status"
                                 data-ac-state={level()}
-                                title={TESTED_TOOLTIP[level()]}
+                                title={message(TESTED_TOOLTIP[level()])}
                               >
                                 {supportChipText(level())}
                               </span>
@@ -633,6 +664,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                     <Show when={showInstallRow(preset.key)}>
                       <div class="onboarding-card-install">
                         <code
+                          lang=""
                           class="onboarding-install-command"
                           data-ac-testid={`onboarding.agentPreset.${preset.key}.installCommand`}
                         >
@@ -641,8 +673,8 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                         <button
                           class="onboarding-install-copy"
                           type="button"
-                          title="Copy"
-                          aria-label={`Copy the install command for ${preset.label}`}
+                          title={message("welcome.copy")}
+                          aria-label={message("welcome.copyCommand", { agent: preset.label })}
                           data-ac-testid={`onboarding.agentPreset.${preset.key}.copy`}
                           data-ac-role="button"
                           onClick={() => void copyInstallCommand(preset.key)}
@@ -662,14 +694,16 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                         <button
                           class="onboarding-install-run"
                           type="button"
-                          aria-label={`Install ${preset.label}`}
+                          aria-label={message("welcome.installAgent", { agent: preset.label })}
                           aria-disabled={installing().has(preset.key) || !installReady()}
                           data-ac-testid={`onboarding.agentPreset.${preset.key}.install`}
                           data-ac-role="button"
                           data-ac-state={installState(preset.key)}
                           onClick={() => void runInstall(preset.key)}
                         >
-                          {installing().has(preset.key) ? "Installing..." : "Install"}
+                          {message(
+                            installing().has(preset.key) ? "welcome.installing" : "welcome.install",
+                          )}
                         </button>
                         <Show when={installBlocked()}>
                           <span
@@ -677,7 +711,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                             data-ac-testid={`onboarding.agentPreset.${preset.key}.installFailed`}
                             data-ac-role="status"
                           >
-                            Install is unavailable; see the app log.
+                            {message("welcome.installUnavailable")}
                           </span>
                         </Show>
                         {/* An event-driven failure has output to disclose; a refused
@@ -689,21 +723,32 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                               data-ac-testid={`onboarding.agentPreset.${preset.key}.installFailed`}
                               data-ac-role="status"
                             >
-                              {installOutput().has(preset.key)
-                                ? "Install failed."
-                                : "Install failed; see the app log."}
+                              {message(
+                                installOutput().has(preset.key)
+                                  ? "welcome.installFailed"
+                                  : "welcome.installFailedLog",
+                              )}
                             </span>
                             <Show when={installOutput().has(preset.key)}>
                               <button
                                 class="onboarding-install-output-toggle"
                                 type="button"
                                 aria-expanded={expandedOutput().has(preset.key)}
-                                aria-label={`${expandedOutput().has(preset.key) ? "Hide" : "Show"} the install output for ${preset.label}`}
+                                aria-label={message(
+                                  expandedOutput().has(preset.key)
+                                    ? "welcome.hideAgentOutput"
+                                    : "welcome.showAgentOutput",
+                                  { agent: preset.label },
+                                )}
                                 data-ac-testid={`onboarding.agentPreset.${preset.key}.outputToggle`}
                                 data-ac-role="button"
                                 onClick={() => toggleOutput(preset.key)}
                               >
-                                {expandedOutput().has(preset.key) ? "Hide output" : "Show output"}
+                                {message(
+                                  expandedOutput().has(preset.key)
+                                    ? "welcome.hideOutput"
+                                    : "welcome.showOutput",
+                                )}
                               </button>
                               <Show when={expandedOutput().has(preset.key)}>
                                 {/* Untrusted process output: a text child, never markup. */}
@@ -711,10 +756,12 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                                   class="onboarding-install-output"
                                   tabIndex={0}
                                   role="group"
-                                  aria-label={`Install output for ${preset.label}`}
+                                  aria-label={message("welcome.agentOutput", {
+                                    agent: preset.label,
+                                  })}
                                   data-ac-testid={`onboarding.agentPreset.${preset.key}.output`}
                                 >
-                                  {installOutput().get(preset.key)}
+                                  <span lang="">{installOutput().get(preset.key)}</span>
                                 </pre>
                               </Show>
                             </Show>
@@ -730,11 +777,12 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
             <Show when={isCustom()}>
               <div class="onboarding-custom-fields">
                 <label class="onboarding-field-label">
-                  {"Agent name"}
+                  {message("welcome.agentName")}
                   <input
                     class="onboarding-field-input"
                     type="text"
-                    placeholder="My Agent"
+                    lang={customLabel() ? "" : language()}
+                    placeholder={message("welcome.agentPlaceholder")}
                     value={customLabel()}
                     onInput={(e) => setCustomLabel(e.currentTarget.value)}
                     data-ac-testid="onboarding.custom.label"
@@ -742,10 +790,11 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                   />
                 </label>
                 <label class="onboarding-field-label">
-                  {"Command"}
+                  {message("welcome.command")}
                   <input
                     class="onboarding-field-input"
                     type="text"
+                    lang=""
                     placeholder="my-agent --flag"
                     value={customCommand()}
                     onInput={(e) => setCustomCommand(e.currentTarget.value)}
@@ -768,7 +817,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                   data-ac-testid="onboarding.cancel"
                   data-ac-role="button"
                 >
-                  Cancel
+                  {message("welcome.cancel")}
                 </button>
               </Show>
               <button
@@ -779,7 +828,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
                 data-ac-role="button"
                 data-ac-state={confirmState()}
               >
-                {saving() ? "Setting up..." : "Set up Coding Agent"}
+                {message(saving() ? "welcome.settingUp" : "welcome.setUp")}
               </button>
             </>
           }>
@@ -789,7 +838,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
               data-ac-testid="onboarding.done.close"
               data-ac-role="button"
             >
-              Get started
+              {message("welcome.getStarted")}
             </button>
           </Show>
         </div>

@@ -1,3 +1,8 @@
+//! Pure log-block builders for the IPC observer's silence and black-box reports.
+//! Builds `record_block`, `marker_only_block`, `silence_block` and `summary_line` text from
+//! `BlackBoxRecord`, `FreezeMarker`, `TickSnapshot` and `Verdict` values.
+//! Wraps lines at `MAX_LOG_LINE` and repeats `COVERAGE_LINE`; it writes no logs itself.
+
 use chrono::{Local, TimeZone};
 
 use super::observation::{BlackBoxRecord, FreezeMarker, TickSnapshot, Verdict, LOOP_OUTLIVED_MS};
@@ -203,4 +208,43 @@ pub(super) fn silence_block(
             .to_string(),
     );
     out
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Visibility {
+    last_visibility_at_ms: u64,
+    last_visibility_visible: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Pagehide {
+    pagehide_at_ms: u64,
+    pagehide_visible: bool,
+}
+
+// Parse independently so a malformed or duplicate field loses only its own event.
+pub(super) fn page_event_lines(json: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut append = |action: &str, at: u64, visible: bool| {
+        if (1..=9_007_199_254_740_991).contains(&at) {
+            let state = if visible { "visible" } else { "hidden" };
+            lines.push(format!(
+                "[main-page] source=previous-run label=main caller=MainPage \
+                 action={action} atMs={at} state={state}"
+            ));
+        }
+    };
+    if let Ok(v) = serde_json::from_str::<Visibility>(json) {
+        append(
+            "visibilitychange",
+            v.last_visibility_at_ms,
+            v.last_visibility_visible,
+        );
+    }
+    if let Ok(p) = serde_json::from_str::<Pagehide>(json) {
+        append("pagehide", p.pagehide_at_ms, p.pagehide_visible);
+    }
+    lines
 }

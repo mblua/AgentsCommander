@@ -1,3 +1,11 @@
+//! Locates the Pi executable inside a session shell command line.
+//!
+//! `locate_pi_command` handles a direct Pi shell or a `cmd /C|/K` wrapper (tokenized args or
+//! one embedded text arg), returning a `PiCommandLocation` with option tokens and a
+//! `PiInsertionPoint`, `Ok(None)` when Pi is absent, or `PiCommandParseError` for malformed or
+//! unsupported shapes. Also hosts `is_exact_muse_executable`. Pure parsing, no state; argument
+//! insertion lives in `commands::session::resume_args` and `resume_probe`.
+
 use std::ops::{ControlFlow, Range};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -51,7 +59,7 @@ fn is_exact_pi_executable(value: &str) -> bool {
     )
 }
 
-/// #1873 - true only for a direct shell whose exact, case-sensitive file stem is
+/// True only for a direct shell whose exact, case-sensitive file stem is
 /// `muse` (`muse`, `/opt/muse/bin/muse`, `muse.exe`). Prefix names (`muse-agent`,
 /// `musee`) and mixed case (`Muse`) are rejected; arguments are never inspected.
 pub(super) fn is_exact_muse_executable(shell: &str) -> bool {

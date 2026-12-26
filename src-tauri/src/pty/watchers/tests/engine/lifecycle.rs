@@ -3,7 +3,7 @@ use super::*;
 /// 9.3.24 - **a session with no agent is never registered**, so a plain shell costs this
 /// engine nothing, ever: no entry, no read, no allocation.
 ///
-/// Asserted against the real registration site, which is one helper shared with the #1032
+/// Asserted against the real registration site, which is one helper shared with the
 /// scraper, rather than against a re-implementation of its condition.
 #[test]
 fn a_session_with_no_agent_is_never_registered() {
@@ -147,7 +147,7 @@ async fn purging_a_destroyed_session_retires_it_first_and_the_entry_never_return
 /// than leaking silently.
 #[test]
 fn both_post_commit_cleanups_purge_the_per_session_side_state() {
-    const SOURCE: &str = include_str!("../../../../commands/session.rs");
+    const SOURCE: &str = include_str!("../../../../commands/session/destroy.rs");
     const RESTART: &str = include_str!("../../../../commands/session/restart/settlement.rs");
     let predicates = |source: &str, restart: &str| {
         let definitions = restart.matches("fn publish_restart_destroyed").count();

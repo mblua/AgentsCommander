@@ -26,12 +26,15 @@ use uuid::Uuid;
 /// eight fields because the text and its validation need all eight, and boxing
 /// them would add an allocation per notice to buy nothing measurable. The peer
 /// arm is a borrow, so it is small either way.
-#[allow(clippy::large_enum_variant)]
+#[allow(
+    clippy::large_enum_variant,
+    reason = "notice variant is large by design; boxing adds a per-notice alloc"
+)]
 pub(crate) enum WakeDelivery<'a> {
     Peer {
         message: &'a OutboxMessage,
         origin: WakeDeliveryOrigin,
-        /// #2232 phase 7: display-only attribution for a Co-managed-origin
+        /// Phase 7: display-only attribution for a Co-managed-origin
         /// message. False for every pre-existing caller.
         comanaged: bool,
         response: Option<&'a ResponseWakeWork>,
@@ -496,12 +499,13 @@ pub(crate) type MailboxAttachCalls = Arc<Mutex<Vec<(Uuid, Option<String>)>>>;
 #[cfg(test)]
 #[derive(Clone, Default)]
 pub(crate) struct MailboxTestHooks {
+    pub(crate) replacement: Arc<Mutex<ReplacementScript>>,
     /// Consumed only by an actual accepted replacement; None keeps ticket mode.
     pub(crate) replacement_fixture:
         Arc<Mutex<Option<Arc<crate::session::selection::ReplacementFixtureControl>>>>,
     pub(crate) pty_presence: Arc<Mutex<HashMap<Uuid, bool>>>,
     pub(crate) inject_results: Arc<Mutex<VecDeque<Result<(), String>>>>,
-    /// (#1001 PR1 / G6) Scripted consumption verdicts, mirroring
+    /// (PR1 / G6) Scripted consumption verdicts, mirroring
     /// `inject_results`. When non-empty, the `inject_wake_into_pty` hook arm
     /// pops one after a successful inject and runs the SHARED `verdict_to_result`
     /// - so the AC3 hooked test exercises the real conversion, not a copy.
@@ -511,7 +515,7 @@ pub(crate) struct MailboxTestHooks {
     /// Sessions whose hooked live-settle step removes the `SessionManager`
     /// record, deterministically exercising the post-preflight race path.
     pub(crate) remove_session_on_settle: Arc<Mutex<std::collections::HashSet<Uuid>>>,
-    /// (#1399 T9) Sessions whose hooked inject panics instead of returning,
+    /// (T9) Sessions whose hooked inject panics instead of returning,
     /// reproducing the poisoned-PtyManager-lock unwind on the real delivery
     /// path so the `WakeOutcomeReport` guard is testable.
     pub(crate) panic_on_inject: Arc<Mutex<std::collections::HashSet<Uuid>>>,
@@ -529,15 +533,17 @@ pub(crate) struct MailboxTestHooks {
     pub(crate) spawn_calls: Arc<Mutex<Vec<MailboxSpawnCall>>>,
     pub(crate) attach_calls: MailboxAttachCalls,
     pub(crate) events: Arc<Mutex<Vec<MailboxTestEvent>>>,
-    /// (#747) `is_coordinator` for sessions created by the test spawn hook
+    /// `is_coordinator` for sessions created by the test spawn hook
     /// (default false, matching the historical harness). Production
     /// `create_session_inner` recomputes the flag from teams discovery, so a
     /// wake that respawns a coordinator target yields a coordinator record;
     /// tests exercising the raised-hand carry set this to mirror that.
     pub(crate) spawn_is_coordinator: Arc<Mutex<bool>>,
-    /// (#2411) One-shot error for the test spawn arm, returned after the real
+    /// One-shot error for the test spawn arm, returned after the real
     /// coordinator-create clear runs, mirroring a create that fails after it.
     pub(crate) internal_spawn_error: Arc<Mutex<Option<String>>>,
+    /// P03 - overrides `WAKE_DELIVERY_DEADLINE` for claimed wake delivery.
+    pub(crate) wake_delivery_deadline: Arc<Mutex<Option<std::time::Duration>>>,
 }
 
 #[cfg(test)]
@@ -574,7 +580,7 @@ pub(crate) struct MailboxSpawnCall {
     pub(crate) shell: String,
     pub(crate) shell_args: Vec<String>,
     pub(crate) skip_auto_resume: bool,
-    /// #1635-2 D5: true when the wake carried dispatch flags and the spawn
+    /// True when the wake carried dispatch flags and the spawn
     /// suppressed the config.json tooling writes. The test-hook boundary is
     /// the observable decision surface (the hook short-circuits to the
     /// in-memory `mgr.create_session` and never writes config.json).
@@ -920,6 +926,61 @@ pub(crate) struct ResponseWakeWork {
         crate::pty::manager::ResponseRouteIdentity,
     )>,
     // P05 creates the nonce-bound context at the actual pre-write boundary.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "dormant until P05; read only by tests")]
     pub(crate) delivery_context: Option<crate::pty::manager::ResponseDeliveryContext>,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct ReplacementScript {
+    pub slow_worker: bool,
+    pub signal: Option<crate::shutdown::ShutdownSignal>,
+    pub mode: &'static str,
+    pub cancel: &'static str,
+    pub events: Vec<WaitEvent>,
+    pub barrier: Option<tokio::sync::oneshot::Receiver<()>>,
+}
+
+#[cfg(test)]
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct WaitEvent {
+    pub id: String,
+    pub at: tokio::time::Instant,
+    pub deadline: tokio::time::Instant,
+    pub delay: std::time::Duration,
+    pub point: &'static str,
+}
+
+#[cfg(test)]
+impl super::poller::MailboxPoller {
+    pub(super) fn observe_wait(
+        &self,
+        w: &super::poller::ReplacementWait<'_>,
+        point: &'static str,
+    ) -> &'static str {
+        let Some(h) = self.test_hooks.as_ref() else {
+            return "";
+        };
+        let mut script = h.replacement.lock().unwrap();
+        script.events.push(WaitEvent {
+            id: w.msg.id.clone(),
+            at: tokio::time::Instant::now(),
+            deadline: w.deadline.0,
+            delay: w.delay,
+            point,
+        });
+        if point == "callback" && script.cancel == "expired" {
+            // Poll once to move the paused clock before the synchronous admission check.
+            let left = w.deadline.0 - tokio::time::Instant::now();
+            let _ = futures::FutureExt::now_or_never(tokio::time::advance(left));
+            script.events.last_mut().unwrap().point = "expired";
+        }
+        if script.cancel == point && matches!(point, "inject" | "injected" | "callback") {
+            script.signal.as_ref().unwrap().trigger();
+        }
+        if point == script.cancel && matches!(point, "exact" | "permit") {
+            script.events.last_mut().unwrap().point = "blocked";
+        }
+        script.mode
+    }
 }

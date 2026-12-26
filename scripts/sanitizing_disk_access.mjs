@@ -9,7 +9,7 @@ const receiverMethod =
 const owner = p => /^src-tauri\/src\/(?:filesystem|path_identity|path_utils)(?:\.rs$|\/)/.test(p);
 const inUniverse = p => /^src-tauri\/src\/.*\.rs$/.test(p);
 
-// #4014: a finite subset of receivers whose standard Path/PathBuf type is lexically proven.
+// A finite subset of receivers whose standard Path/PathBuf type is lexically proven.
 // Unsupported or ambiguous provenance yields no site (it stays in the WARN approximation).
 const stdPaths = new Set(['std::path::Path', 'std::path::PathBuf']);
 const bodyItems = new Set(['fn', 'static', 'const', 'struct', 'enum', 'union', 'trait', 'impl',
@@ -32,7 +32,7 @@ function lifetimeOnly(T, open) {
   for (let k = open; k < T.length; k++) {
     const t = T[k];
     if (t.mate !== undefined && t.mate > k) { k = t.mate; entry = false; continue; }
-    if (t.text === '<') { depth++; if (depth === 1) { entry = true; continue; } }
+    if (t.text === '<' && ++depth === 1) { entry = true; continue; }
     else if (t.text === '>' && --depth === 0) return true;
     else if (depth === 1 && t.text === ',') { entry = true; continue; }
     if (entry && depth === 1 && t.kind !== 'lifetime') return false;
@@ -97,7 +97,8 @@ function parameterType(scan, fn, T, name) {
   const open = parameterListOpen(T, fn);
   if (T[open]?.text !== '(') return null;
   let part = [];
-  for (let k = open + 1; k <= T[open].mate; k++) {
+  let k = open;
+  while (++k <= T[open].mate) {
     if (k === T[open].mate || T[k].text === ',') {
       const type = parameterPartType(scan, part, name);
       if (type !== undefined) return type;
@@ -141,7 +142,7 @@ function parameterLetSafe(T, k, name) {
   return T[n].name !== name;
 }
 
-// #4025: one immutable local, seeded directly by a standard constructor or parameter.
+// One immutable local, seeded directly by a standard constructor or parameter.
 // This finite proof accepts PathBuf trait overrides as the documented lexical limit.
 function oneArgument(T, open) {
   const close = T[open]?.mate;

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// #1871 section 10.2 - the catalogue, black-box, driven by synthetic
+// The catalogue, black-box, driven by synthetic
 // SessionRowMenuCaps records. EXPECTED below is written out as literals and is
 // never imported from the component: a test that mapped over the component's
 // own catalogue constant would pass for any order, any label and any icon.
@@ -261,7 +261,7 @@ function mount(
   return handle;
 }
 
-describe("#1871 SessionRowMenu catalogue", () => {
+describe("SessionRowMenu catalogue", () => {
   beforeEach(() => {
     cleanupDom = installBrowserDomStubs();
   });
@@ -311,7 +311,8 @@ describe("#1871 SessionRowMenu catalogue", () => {
       });
       const trigger = q("rootAgent.menu.repo.0")!;
       expect(trigger).not.toBeNull();
-      expect(trigger.getAttribute("class")).toBe("session-context-option session-context-repo-option");
+      expect(trigger.getAttribute("class"))
+        .toBe("session-context-option session-context-repo-option");
       expect(labelOf(trigger)).toBe("AgentsCommander");
       assertIcon(trigger, { kind: "svg", selector: "svg.session-context-repo-icon" });
       expect(trigger.getAttribute("data-ac-role")).toBe("menuitem");
@@ -355,8 +356,10 @@ describe("#1871 SessionRowMenu catalogue", () => {
       expect(editor).not.toBeNull();
       const input = editor.querySelector<HTMLInputElement>("input.session-context-title-input")!;
       expect(input.value).toBe("Hello");
-      expect(editor.querySelector("button.session-context-title-btn.save")?.textContent).toBe("Save");
-      expect(editor.querySelector("button.session-context-title-btn.cancel")?.textContent).toBe("Cancel");
+      expect(editor.querySelector("button.session-context-title-btn.save")?.textContent)
+        .toBe("Save");
+      expect(editor.querySelector("button.session-context-title-btn.cancel")?.textContent)
+        .toBe("Cancel");
       const error = container().querySelector(".session-context-title-error")!;
       expect(error.textContent).toBe("boom");
       expect(editor.contains(error)).toBe(false);
@@ -502,7 +505,8 @@ describe("#1871 SessionRowMenu catalogue", () => {
     mount({ ...specFor("restart"), ...specFor("detach") }, { prefix: "session.abc" });
     expect(document.querySelector('[data-ac-testid="session.abc.menu"]')).not.toBeNull();
     expect(document.querySelector('[data-ac-testid="session.abc.restart"]')).not.toBeNull();
-    expect(document.querySelector('[data-ac-testid="session.abc.menu.detachToggle"]')).not.toBeNull();
+    expect(document.querySelector('[data-ac-testid="session.abc.menu.detachToggle"]'))
+      .not.toBeNull();
   });
 
   it("derives the repo entry and the browse arrow testids", () => {
@@ -512,7 +516,8 @@ describe("#1871 SessionRowMenu catalogue", () => {
       }),
     });
     expect(document.querySelector('[data-ac-testid="rootAgent.menu.repo.0"]')).not.toBeNull();
-    expect(document.querySelector('[data-ac-testid="rootAgent.menu.repo.0.browse.arrow"]')).not.toBeNull();
+    expect(document.querySelector('[data-ac-testid="rootAgent.menu.repo.0.browse.arrow"]'))
+      .not.toBeNull();
   });
 
   // 7. No duplicate testid.

@@ -85,25 +85,29 @@ function quotedStringStop(source, index, quote) {
 }
 
 function rustCharEscapeStop(source, index) {
-  let i = index;
+  const i = index;
   if (i >= source.length || source[i] === '\n' || source[i] === '\r') return -1;
-  if (source[i] === 'x') {
+  if (source[i] === 'x') return rustHexEscapeStop(source, i + 1);
+  if (source[i] === 'u' && source[i + 1] === '{') return rustUnicodeEscapeStop(source, i + 2);
+  return i + 1;
+}
+
+function rustHexEscapeStop(source, index) {
+  let i = index;
+  for (let count = 0; count < 2; count += 1) {
+    if (!/[0-9A-Fa-f]/.test(source[i] ?? '')) return -1;
     i += 1;
-    for (let count = 0; count < 2; count += 1) {
-      if (!/[0-9A-Fa-f]/.test(source[i] ?? '')) return -1;
-      i += 1;
-    }
-    return i;
   }
-  if (source[i] === 'u' && source[i + 1] === '{') {
-    i += 2;
-    while (i < source.length && source[i] !== '}') {
-      if (source[i] === '\n' || source[i] === '\r') return -1;
-      i += 1;
-    }
-    if (source[i] !== '}') return -1;
-    return i + 1;
+  return i;
+}
+
+function rustUnicodeEscapeStop(source, index) {
+  let i = index;
+  while (i < source.length && source[i] !== '}') {
+    if (source[i] === '\n' || source[i] === '\r') return -1;
+    i += 1;
   }
+  if (source[i] !== '}') return -1;
   return i + 1;
 }
 
@@ -452,7 +456,7 @@ function scanRustFile(root, filePath) {
   const warnings = [];
   for (const match of rustAttributedFnMatches(masked)) {
     const attrs = match.attrs;
-    if (!/#\s*\[\s*test\b/.test(attrs)) continue;
+    if (!/#\s*\[\s*(?:tokio\s*::\s*)?test\b/.test(attrs)) continue;
     const fnName = match.name;
     const fnStart = match.index + masked.slice(match.index, match.end).lastIndexOf('fn ');
     const bodyOpen = masked.indexOf('{', match.end);
@@ -614,35 +618,40 @@ function addFrontendSkippedFindings(source, rel, ranges, findings) {
 function callbackBody(source, masked, fromIndex, callEnd) {
   // Parameter defaults may contain braces or arrows; skip the complete parameter list.
   let cursor = skipWhitespace(masked, fromIndex);
-  while (cursor < callEnd) {
-    const ch = masked[cursor];
-    if (ch === '{') {
-      const close = findMatchingBrace(masked, cursor);
-      if (close === -1 || close >= callEnd) return null;
-      return { body: source.slice(cursor + 1, close) };
-    }
+  while (cursor !== -1 && cursor < callEnd) {
+    if (masked[cursor] === '{') return braceBody(source, masked, cursor, callEnd);
     if (masked.startsWith('=>', cursor)) {
       cursor = skipWhitespace(masked, cursor + 2);
       if (masked[cursor] === '{') continue;
-      const start = cursor;
-      const stack = [];
-      for (; cursor < callEnd; cursor += 1) {
-        const token = masked[cursor];
-        if (token === ',' && stack.length === 0) break;
-        if ('([{'.includes(token)) stack.push(token);
-        else if (')]}'.includes(token)) stack.pop();
-      }
-      return { body: source.slice(start, cursor) };
+      return { body: source.slice(cursor, expressionBodyEnd(masked, cursor, callEnd)) };
     }
-    if (ch === '(') {
-      const close = findMatchingParen(masked, cursor);
-      if (close === -1 || close >= callEnd) return null;
-      cursor = close + 1;
-    } else {
-      cursor += 1;
-    }
+    cursor = nextParamCursor(masked, cursor, callEnd);
   }
   return null;
+}
+
+function braceBody(source, masked, open, callEnd) {
+  const close = findMatchingBrace(masked, open);
+  return close === -1 || close >= callEnd ? null : { body: source.slice(open + 1, close) };
+}
+// Cursor after one parameter-list character or whole `(..)` group; -1 when unbalanced.
+function nextParamCursor(masked, cursor, callEnd) {
+  if (masked[cursor] !== '(') return cursor + 1;
+  const close = findMatchingParen(masked, cursor);
+  return close === -1 || close >= callEnd ? -1 : close + 1;
+}
+
+// End of an arrow expression body: the first top-level comma, or callEnd.
+function expressionBodyEnd(masked, start, callEnd) {
+  const stack = [];
+  let cursor = start;
+  for (; cursor < callEnd; cursor += 1) {
+    const token = masked[cursor];
+    if (token === ',' && stack.length === 0) break;
+    if ('([{'.includes(token)) stack.push(token);
+    else if (')]}'.includes(token)) stack.pop();
+  }
+  return cursor;
 }
 
 function isFrontendPlaceholder(body) {
@@ -892,7 +901,7 @@ describe("clean suite", () => {
 });
 `);
     writeFile(path.join(root, 'src/expressions.test.ts'), `
-describe("formatDuration (#3516)", () => {
+describe("formatDuration", () => {
   it.each([[0, "0 ms"], [1250, "1.3 s"]])(
     "formats %d", (ms, text) => expect(formatDuration(ms)).toBe(text));
 });
@@ -946,6 +955,18 @@ fn assignment_only_placeholder() {
 #[test]
 #[ignore = "manual placeholder"]
 fn ignored_empty_case() {}
+
+#[tokio::test]
+#[ignore = "manual async"]
+async fn ignored_tokio_case() {
+    assert!(true);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "manual async flavor"]
+async fn ignored_tokio_flavor_case() {
+    assert!(true);
+}
 `);
     writeFile(path.join(root, 'src/frontend/example.test.ts'), `
 import { describe, expect, it, test } from "vitest";
@@ -975,6 +996,10 @@ fn real_test() {
     assertSelf(result.code === 1, 'debt fixture without allowlist should fail');
     assertSelf(result.findings.some((f) => f.category === 'ignored-rust-test' && f.id.endsWith(
       'ignored.rs::ignored_case')), 'ignored Rust finding missing');
+    assertSelf(result.findings.some((f) => f.category === 'ignored-rust-test' && f.id.endsWith(
+      'ignored.rs::ignored_tokio_case')), 'ignored tokio Rust finding missing');
+    assertSelf(result.findings.some((f) => f.category === 'ignored-rust-test' && f.id.endsWith(
+      'ignored.rs::ignored_tokio_flavor_case')), 'ignored tokio flavor Rust finding missing');
     assertSelf(result.findings.some((f) => f.category === 'placeholder-rust-test' && f.id.endsWith(
       'ignored.rs::empty_case')), 'empty Rust finding missing');
     assertSelf(result.findings.some((f) => f.category === 'placeholder-rust-test' && f.id.endsWith(

@@ -1,28 +1,44 @@
-use super::{owner_save_error_text, SettingsOwnerError};
-use crate::config::instance_artifacts::SETTINGS_OWNER_LOCK_FILE_NAME;
-use crate::config::settings::{SettingsFileLock, SettingsSaveCause, SettingsSaveReason};
+//! Prepare the retained physical path before the owner locks its sidecar.
+//! Windows tests can inject a single verification failure for that path.
+
 use crate::filesystem::settings_file;
 use std::path::{Path, PathBuf};
 
-/// The lifecycle lease: an exclusive lock on the stable owner sidecar inside a
-/// retained physical directory. Dropping it unlocks; the sidecar is never
-/// unlinked.
-pub(crate) struct SettingsOwnerLease {
-    pub(crate) _lock: SettingsFileLock,
-    pub(crate) retained: crate::path_identity::RetainedDirectory,
-    pub(crate) settings_path: PathBuf,
+pub(crate) fn prepare_path(
+    settings_path: &Path,
+) -> Result<(crate::path_identity::RetainedDirectory, PathBuf), &'static str> {
+    let parent = settings_path.parent().ok_or("missing_parent_directory")?;
+    let leaf = settings_path.file_name().ok_or("missing_file_name")?;
+    // The chain check stops at the first link, so a `..` after a tolerated
+    // link (macOS `/var`) would otherwise be resolved by canonicalize.
+    if parent
+        .components()
+        .any(|component| component == std::path::Component::ParentDir)
+    {
+        return Err("lock_identity_rejected");
+    }
+    match crate::path_identity::verify_component_chain_reason(parent) {
+        Ok(()) | Err(crate::path_identity::PathRule::ComponentIsLink) => {}
+        Err(_) => return Err("lock_identity_rejected"),
+    }
+    let physical_parent =
+        settings_file::canonical_settings_parent(parent).map_err(|_| "lock_identity_rejected")?;
+    let retained = crate::path_identity::retain_directory(&physical_parent)
+        .map_err(|_| "lock_identity_rejected")?;
+    let physical = retained.identity().canonical_path.join(leaf);
+    Ok((retained, physical))
 }
 
 #[cfg(all(test, windows))]
-pub(crate) struct SettingsOwnerLeaseVerifyFault {
-    pub(crate) path: PathBuf,
-    pub(crate) armed: bool,
-    pub(crate) hits: std::rc::Rc<std::cell::Cell<usize>>,
+struct SettingsOwnerLeaseVerifyFault {
+    path: PathBuf,
+    armed: bool,
+    hits: std::rc::Rc<std::cell::Cell<usize>>,
 }
 
 #[cfg(all(test, windows))]
 thread_local! {
-    pub(crate) static SETTINGS_OWNER_LEASE_VERIFY_FAULT: std::cell::RefCell<
+    static SETTINGS_OWNER_LEASE_VERIFY_FAULT: std::cell::RefCell<
         Option<SettingsOwnerLeaseVerifyFault>,
     > = const { std::cell::RefCell::new(None) };
 }
@@ -48,6 +64,10 @@ impl SettingsOwnerLeaseVerifyFaultGuard {
         });
         Self { path, hits }
     }
+
+    pub(crate) fn is_clear() -> bool {
+        SETTINGS_OWNER_LEASE_VERIFY_FAULT.with(|slot| slot.borrow().is_none())
+    }
 }
 
 #[cfg(all(test, windows))]
@@ -64,78 +84,19 @@ impl Drop for SettingsOwnerLeaseVerifyFaultGuard {
     }
 }
 
-impl SettingsOwnerLease {
-    pub(crate) fn acquire(
-        settings_path: &Path,
-        wait: std::time::Duration,
-    ) -> Result<Self, SettingsOwnerError> {
-        let identity = |reason: &str| SettingsOwnerError::Lifecycle(reason.to_string());
-        let parent = settings_path
-            .parent()
-            .ok_or_else(|| identity("missing_parent_directory"))?;
-        let leaf = settings_path
-            .file_name()
-            .ok_or_else(|| identity("missing_file_name"))?;
-        // The chain check stops at the first link, so a `..` after a tolerated
-        // link (macOS `/var`) would otherwise be resolved by canonicalize.
-        if parent
-            .components()
-            .any(|component| component == std::path::Component::ParentDir)
-        {
-            return Err(identity("lock_identity_rejected"));
+#[cfg(all(test, windows))]
+pub(crate) fn take_verify_fault(path: &Path) -> bool {
+    SETTINGS_OWNER_LEASE_VERIFY_FAULT.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some(fault) = slot.as_mut() else {
+            return false;
+        };
+        if fault.armed && fault.path == path {
+            fault.armed = false;
+            fault.hits.set(fault.hits.get() + 1);
+            true
+        } else {
+            false
         }
-        match crate::path_identity::verify_component_chain_reason(parent) {
-            Ok(()) | Err(crate::path_identity::PathRule::ComponentIsLink) => {}
-            Err(_) => return Err(identity("lock_identity_rejected")),
-        }
-        let physical_parent = settings_file::canonical_settings_parent(parent)
-            .map_err(|_| identity("lock_identity_rejected"))?;
-        let retained = crate::path_identity::retain_directory(&physical_parent)
-            .map_err(|_| identity("lock_identity_rejected"))?;
-        let physical = retained.identity().canonical_path.join(leaf);
-        let lock = SettingsFileLock::acquire_named(
-            &physical,
-            SETTINGS_OWNER_LOCK_FILE_NAME,
-            wait,
-            "settings_owner_lifecycle",
-        )
-        .map_err(|error| match error.cause {
-            SettingsSaveCause::Semantic(SettingsSaveReason::LockTimedOut) => {
-                SettingsOwnerError::LifecycleTimedOut
-            }
-            _ => SettingsOwnerError::Lifecycle(owner_save_error_text(&error)),
-        })?;
-        retained
-            .verify_current()
-            .map_err(|_| identity("lock_identity_rejected"))?;
-        Ok(Self {
-            _lock: lock,
-            retained,
-            settings_path: physical,
-        })
-    }
-
-    pub(crate) fn verify(&self) -> Result<(), SettingsOwnerError> {
-        #[cfg(all(test, windows))]
-        if SETTINGS_OWNER_LEASE_VERIFY_FAULT.with(|slot| {
-            let mut slot = slot.borrow_mut();
-            let Some(fault) = slot.as_mut() else {
-                return false;
-            };
-            if fault.armed && fault.path == self.settings_path {
-                fault.armed = false;
-                fault.hits.set(fault.hits.get() + 1);
-                true
-            } else {
-                false
-            }
-        }) {
-            return Err(SettingsOwnerError::Lifecycle(
-                "lock_identity_rejected".to_string(),
-            ));
-        }
-        self.retained
-            .verify_current()
-            .map_err(|_| SettingsOwnerError::Lifecycle("lock_identity_rejected".to_string()))
-    }
+    })
 }

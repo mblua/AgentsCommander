@@ -1,3 +1,12 @@
+//! Test-only fixture for owned replacement continuations (compiled under `cfg(test)`).
+//!
+//! Owns `ReplacementFixtureControl`, the named `ReplacementFixtureCut` points, the
+//! pause/panic `ReplacementFixtureAction`s, the receipts tests read back and helpers
+//! that observe or poison the retained owner.
+//! It only records and gates; it grants no product authority and changes no finalizer
+//! accounting. The real replacement state lives in `replacement`.
+
+mod retained_create;
 use std::sync::atomic::Ordering;
 
 use std::sync::{Arc, Mutex, Weak};
@@ -8,12 +17,9 @@ use uuid::Uuid;
 use crate::pty::manager::PtyManager;
 use crate::session::manager::{PendingCreateBinding, SessionManager};
 
-use super::envelope::EnvelopeHold;
+use super::envelope::{EnvelopeHold, OwnedReplacementContinuation};
 use super::replacement::{LifecycleEffectSlot, OwnedEffectState, ReplacementOwner};
-use super::replacement::{
-    OwnedReplacementContinuation, OwnedSourceStop, ReplacementCleanupAuthority,
-    SourceExecutorObservation,
-};
+use super::replacement::{OwnedSourceStop, ReplacementCleanupAuthority, SourceExecutorObservation};
 use super::{SelectionCoordinator, COORDINATOR_ADMISSION_CAPACITY};
 
 #[cfg(test)]
@@ -26,6 +32,8 @@ pub(crate) enum ReplacementFixtureCut {
     Inserted,
     BeforeSourceValidation,
     BeforeBackendSpawn,
+    BeforeMetadata,
+    BeforeRollback,
     ContextNativeEnter,
     ContextNativeReturned,
     SeedNativeEnter,
@@ -124,6 +132,8 @@ impl ReplacementFixtureOwnerWeak {
 #[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct ReplacementFixtureOwnerObservation {
+    pub(crate) preparing_released: bool,
+    pub(crate) reservations: (bool, bool),
     pub(crate) source_stop: Option<OwnedSourceStop>,
     pub(crate) source_unwound: bool,
     pub(crate) source_stopped: bool,
@@ -157,6 +167,7 @@ pub(crate) struct ReplacementFixtureReceipt {
 #[cfg(test)]
 #[derive(Debug, Default)]
 pub(crate) struct ReplacementFixtureControl {
+    probe: Mutex<retained_create::Probe>,
     pub(crate) native_await_panic: Mutex<Option<NativeAwaitPanicOnce>>,
     pub(crate) context_notification: Mutex<FixtureContextNotification>,
     pub(crate) restoration_failed: std::sync::atomic::AtomicBool,
@@ -170,6 +181,13 @@ pub(crate) struct ReplacementFixtureControl {
     pub(crate) source_panic: Mutex<Option<oneshot::Receiver<()>>>,
     pub(crate) live_receiver_drop: Mutex<Option<oneshot::Receiver<()>>>,
     pub(crate) actions: Mutex<Vec<ReplacementFixtureAction>>,
+    pub(crate) collision_visits: Mutex<Option<Vec<&'static str>>>,
+    pub(crate) collision: Mutex<Option<&'static str>>,
+    /// Post-launch point (`prompt` or `commit`) that arms the collision instead of the
+    /// pre-launch one.
+    pub(crate) late: Mutex<Option<&'static str>>,
+    pub(crate) armed: std::sync::atomic::AtomicBool,
+    pub(crate) consumed: std::sync::atomic::AtomicBool,
     pub(crate) mock_backend: std::sync::atomic::AtomicBool,
     pub(super) identity: Mutex<Option<(Uuid, Uuid, PendingCreateBinding)>>,
     pub(crate) receipts: Mutex<Vec<ReplacementFixtureReceipt>>,
@@ -347,6 +365,11 @@ impl ReplacementFixtureControl {
         let state = owner.state.lock().ok()?;
         let progress = state.replacement.as_ref()?;
         Some(ReplacementFixtureOwnerObservation {
+            preparing_released: progress.preparing_released,
+            reservations: (
+                progress.create_reservation.is_some(),
+                progress.work_reservation.is_some(),
+            ),
             source_stop: progress.source_stop,
             source_unwound: progress.source_executor == SourceExecutorObservation::Stopped,
             source_stopped: matches!(
@@ -440,6 +463,7 @@ impl ReplacementFixtureControl {
             }
             .cleanup_stopped_source(manager, pty)
             .await
+            .is_ok()
         }
     }
     pub(super) async fn receive<T>(
@@ -521,6 +545,7 @@ impl ReplacementFixtureControl {
             ReplacementFixtureAction::Pause { cut: selected, .. } |
             ReplacementFixtureAction::PanicOnce { cut: selected } if *selected == cut)
         });
+        self.capture_at(cut, owned);
         self.record(owned, cut);
         match action {
             Some(ReplacementFixtureAction::Pause { resume, .. }) => resume.await.is_ok(),
@@ -556,6 +581,12 @@ impl ReplacementFixtureControl {
         ))
     }
 
+    fn visit_collision(&self, site: &'static str) {
+        if let Some(visits) = self.collision_visits.lock().unwrap().as_mut() {
+            visits.push(site);
+        }
+    }
+
     pub(super) fn record(&self, owned: &OwnedReplacementContinuation, cut: ReplacementFixtureCut) {
         self.record_outcome(owned, cut, None);
     }
@@ -567,6 +598,9 @@ impl ReplacementFixtureControl {
         outcome: Option<ReplacementFixtureOutcome>,
     ) {
         self.validate_identity(owned);
+        if cut == ReplacementFixtureCut::BeforeBackendSpawn {
+            self.visit_collision("spawn");
+        }
         let receipt = ReplacementFixtureReceipt {
             operation: owned.owner.operation,
             binding: owned.binding(),
@@ -593,5 +627,257 @@ impl ReplacementFixtureControl {
             Some(receiver) => receiver.await.is_ok(),
             None => true,
         }
+    }
+}
+
+pub(super) fn shutdown_work(message_id: String) -> super::OwnedReplacementWork {
+    super::OwnedReplacementWork::OrdinaryOwned {
+        message_id,
+        body: "private-body".into(),
+        payload: serde_json::json!("private-payload"),
+        recipient: "private-recipient".into(),
+        request: serde_json::json!("private-request"),
+    }
+}
+
+pub(super) fn shutdown_pty_work(injection: Uuid) -> super::OwnedReplacementWork {
+    super::OwnedReplacementWork::PtyDurableReference {
+        version: 1,
+        injection_id: injection.to_string(),
+        op_id: "private-op".into(),
+        sender: "private-sender".into(),
+        target: "private-target".into(),
+        source_plane: String::new(),
+        payload_sha256: String::new(),
+        payload_bytes: 0,
+        issued_at: String::new(),
+        expires_at: String::new(),
+        queued_at: String::new(),
+        lease_owner: String::new(),
+        attempt: 0,
+        authority_session_id: String::new(),
+        authority_client_id: None,
+        authority_client_generation: None,
+        sender_identity_fingerprint: String::new(),
+        target_identity_fingerprint: String::new(),
+        requested_agent_id: None,
+    }
+}
+
+pub(super) fn shutdown_owner(
+    coordinator: &SelectionCoordinator,
+    binding: PendingCreateBinding,
+    mut previous: crate::session::session::Session,
+    work: super::OwnedReplacementWork,
+    finalized: bool,
+) -> Arc<ReplacementOwner> {
+    use super::replacement::ReplacementStage::{FinalizedPublish, FinalizedRetire, PendingCreate};
+    use crate::config::sessions_persistence::PublishedCarrier;
+    previous.id = Uuid::new_v4();
+    let cwd = previous.working_directory.clone();
+    let descriptor = super::ResolvedReplacement {
+        target: "shutdown-target".into(),
+        directory: cwd.clone().into(),
+        carrier: PublishedCarrier::isolated_for_shutdown(previous.id, cwd.clone().into()),
+        shell: previous.shell.clone(),
+        shell_args: previous.shell_args.clone(),
+        requested_agent_id: None,
+        requested_profile: None,
+        launch_recipe: serde_json::Value::Null,
+        cwd_identity: crate::path_identity::verify_directory(std::path::Path::new(&cwd))
+            .unwrap()
+            .into(),
+        replica_identity: None,
+        cwd,
+        backend: previous.backend_kind,
+        previous,
+        work,
+    };
+    let mut owner = coordinator
+        .prepare_owned_replacement(descriptor, binding)
+        .owner;
+    Arc::get_mut(&mut owner).unwrap().started_at = std::time::Instant::now()
+        .checked_sub(std::time::Duration::from_secs(2))
+        .unwrap();
+    coordinator.insert_lifecycle_entry(&owner).unwrap();
+    {
+        let mut state = owner.state.lock().unwrap();
+        state.retained_reason = Some("private-reason".into());
+        state.completion = Some(Err("private-error".into()));
+        let progress = state.replacement.as_mut().unwrap();
+        if finalized {
+            progress.preparing_released = true;
+            state.publication_observed = true;
+            state.envelope_released = true;
+            owner.transition(&mut state, FinalizedRetire);
+            owner.transition(&mut state, FinalizedPublish);
+        } else {
+            progress.source_executor = SourceExecutorObservation::Active;
+            owner.transition(&mut state, PendingCreate);
+            owner.transition(&mut state, PendingCreate);
+        }
+    }
+    owner
+}
+
+// Compare complete entries, allowing only elapsed time and vector order to vary.
+pub(super) struct ExpectedRetention {
+    pub(super) line: String,
+    pub(super) started: std::time::Instant,
+}
+
+impl ExpectedRetention {
+    pub(super) fn replacement(
+        owner: &ReplacementOwner,
+        session: Uuid,
+        wake: Uuid,
+        cleanup: bool,
+        finalized: bool,
+    ) -> Self {
+        let operation = owner.operation;
+        let (reason, state, detail) = if cleanup {
+            ("owned-entry-cleanup-authority", "retained", "source-active")
+        } else if finalized {
+            ("retained-lifecycle-entry", "unsafe", "terminal-unverified")
+        } else {
+            (
+                "retained-lifecycle-entry",
+                "unsafe",
+                "publication-unobserved",
+            )
+        };
+        let transition = if finalized {
+            "from=FinalizedRetire stage=FinalizedPublish"
+        } else {
+            "from=Admitted stage=PendingCreate"
+        };
+        let mut line = format!(
+            "reason={reason} operation={operation} state={state} session={session} wake={wake} \
+             age_ms=AGE {transition} detail={detail}"
+        );
+        if !cleanup {
+            line.push_str(&format!(
+                " publication={finalized} envelope={finalized} claim=false retained_reason=true \
+                 work_transferred=false terminal_verified=false reservations_released=false \
+                 preparing_released={finalized}"
+            ));
+        }
+        Self {
+            line,
+            started: owner.started_at,
+        }
+    }
+}
+
+pub(super) fn matches_retention(
+    actual: &[String],
+    expected: &[ExpectedRetention],
+    combined: bool,
+) -> bool {
+    if actual.len() != expected.len() {
+        return false;
+    }
+    let mut remaining: Vec<_> = expected.iter().collect();
+    let mut rendered = Vec::new();
+    for line in actual {
+        let Some(age) = line
+            .split_whitespace()
+            .find_map(|word| word.strip_prefix("age_ms="))
+            .and_then(|age| age.parse::<u128>().ok())
+        else {
+            return false;
+        };
+        let prefix = if combined { "owner=selection " } else { "" };
+        let Some(index) = remaining.iter().position(|entry| {
+            (2000..=entry.started.elapsed().as_millis()).contains(&age)
+                && format!("{prefix}{}", entry.line.replace("AGE", &age.to_string())) == *line
+        }) else {
+            return false;
+        };
+        let entry = remaining.remove(index);
+        rendered.push(format!(
+            "{prefix}{}",
+            entry.line.replace("AGE", &age.to_string())
+        ));
+    }
+    rendered.join(", ") == actual.join(", ")
+}
+
+pub(super) fn reject_altered_retention(
+    actual: &[String],
+    expected: &[ExpectedRetention],
+    pending: Uuid,
+    wake: Uuid,
+    other: Uuid,
+    other_wake: Uuid,
+) {
+    let rejects = |lines: &[String]| assert!(!matches_retention(lines, expected, false));
+    for (index, line) in actual.iter().enumerate() {
+        let mut missing = actual.to_vec();
+        missing.remove(index);
+        rejects(&missing);
+        let mut duplicate = actual.to_vec();
+        duplicate.push(line.clone());
+        rejects(&duplicate);
+        for field in ["detail", "age_ms", "stage"] {
+            let mut changed = actual.to_vec();
+            let word = line
+                .split_whitespace()
+                .find(|w| w.starts_with(field))
+                .unwrap();
+            changed[index] = line.replace(word, &format!("{field}=0"));
+            rejects(&changed);
+        }
+        for suffix in [" private-body", " stage=PendingCreate", "\n"] {
+            let mut changed = actual.to_vec();
+            changed[index].push_str(suffix);
+            rejects(&changed);
+        }
+    }
+    for (a, b) in [(pending, other), (wake, other_wake)] {
+        let crossed: Vec<_> = actual
+            .iter()
+            .map(|line| {
+                line.replace(&a.to_string(), "SWAP")
+                    .replace(&b.to_string(), &a.to_string())
+                    .replace("SWAP", &b.to_string())
+            })
+            .collect();
+        rejects(&crossed);
+    }
+}
+
+impl OwnedReplacementContinuation {
+    pub(crate) fn arm_collision(&self) {
+        if let Some(c) = &self.fixture {
+            c.visit_collision("arm");
+            let early = c.late.lock().unwrap().is_none();
+            c.armed.store(
+                early && c.collision.lock().unwrap().is_some(),
+                Ordering::Release,
+            );
+        }
+    }
+
+    pub(crate) fn arm_late(&self, point: &'static str) {
+        if let Some(c) = &self.fixture {
+            if *c.late.lock().unwrap() == Some(point) {
+                c.armed.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    pub(super) fn collide<'a>(
+        &self,
+        site: &'static str,
+        pty: &'a Mutex<PtyManager>,
+    ) -> Option<std::sync::MutexGuard<'a, PtyManager>> {
+        let c = self.fixture.as_ref()?;
+        c.visit_collision(site);
+        if *c.collision.lock().unwrap() != Some(site) || !c.armed.swap(false, Ordering::AcqRel) {
+            return None;
+        }
+        assert!(!c.consumed.swap(true, Ordering::AcqRel));
+        Some(pty.lock().unwrap())
     }
 }

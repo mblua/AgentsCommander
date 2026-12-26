@@ -1,0 +1,20 @@
+.settings-feature-flags-divider {
+  border: 0;
+  border-top: 1px solid var(--sidebar-border);
+  margin: var(--spacing-xs) 0;
+}
+
+.settings-feature-flags-dev {
+  border: 1px solid currentColor;
+  border-radius: var(--radius-md);
+  padding: var(--spacing-md);
+  background: color-mix(in srgb, currentColor 6%, transparent);
+}
+
+.settings-feature-flags-dev > .settings-section-title {
+  color: inherit;
+}
+
+.settings-hint.settings-feature-flags-note {
+  margin: -2px 0 6px 21px;
+}

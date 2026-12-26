@@ -119,7 +119,9 @@ describe("WsTransport connection generations", () => {
     expect(seen).toHaveLength(2);
   });
 
-  it("keeps event subscriptions across reconnect and ignores superseded socket callbacks", async () => {
+  it(
+    "keeps event subscriptions across reconnect and ignores superseded socket callbacks",
+    async () => {
     const transport = new WsTransport();
     const payloads: unknown[] = [];
     await transport.listen("session_switched", (payload) => payloads.push(payload));
@@ -167,7 +169,7 @@ describe("WsTransport connection generations", () => {
   });
 });
 
-describe("WsTransport backend-owned completion (#1942)", () => {
+describe("WsTransport backend-owned completion", () => {
   const BACKEND_OWNED_COMMANDS = [
     "apply_coding_agent_profile_selection",
     "apply_selection_lock_removal",
@@ -365,7 +367,9 @@ describe("WsTransport listener isolation", () => {
     vi.unstubAllGlobals();
   });
 
-  it("keeps dispatching to later listeners when one throws, and still resolves a response", async () => {
+  it(
+    "keeps dispatching to later listeners when one throws, and still resolves a response",
+    async () => {
     const transport = new WsTransport();
     const socket = MockWebSocket.instances[0];
     socket.open();
@@ -393,7 +397,7 @@ describe("WsTransport listener isolation", () => {
   });
 });
 
-describe("WsTransport URL and reconnect jitter (#2646)", () => {
+describe("WsTransport URL and reconnect jitter", () => {
   const VALID = "123e4567-e89b-42d3-a456-426614174000";
 
   beforeEach(() => {

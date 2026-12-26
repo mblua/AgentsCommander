@@ -1,3 +1,6 @@
+//! Session manager metadata setters: coding agent kind and pending spawn
+//! details. It does not spawn or restart sessions.
+
 use super::super::profile::CodingAgentKind;
 use super::super::session::SessionRepo;
 use super::carrier::{acquire_carrier_mutation_permit, CarrierMutationPermit};
@@ -18,7 +21,6 @@ impl SessionManager {
             .await;
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn set_agent_kind_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -48,7 +50,6 @@ impl SessionManager {
             .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn set_pending_agent_kind_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -79,7 +80,6 @@ impl SessionManager {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn set_pending_trusted_configured_spawn_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -92,7 +92,10 @@ impl SessionManager {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each profile resolution field is stored separately on the session"
+    )]
     pub async fn set_profile_metadata(
         &self,
         id: Uuid,
@@ -121,7 +124,10 @@ impl SessionManager {
         .await;
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "permit plus each separately stored profile resolution field"
+    )]
     pub(crate) async fn set_profile_metadata_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -151,14 +157,11 @@ impl SessionManager {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "P05 callers use guarded prepared paths; preserve this compatibility facade"
-        )
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "pending binding plus each separately stored profile field"
     )]
+    #[cfg(test)]
     pub(crate) async fn set_pending_profile_metadata(
         &self,
         binding: PendingCreateBinding,
@@ -187,7 +190,10 @@ impl SessionManager {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "permit, pending binding and each separately stored profile field"
+    )]
     pub(crate) async fn set_pending_profile_metadata_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -220,7 +226,6 @@ impl SessionManager {
             .await;
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn set_resolved_claude_projects_dir_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -254,7 +259,6 @@ impl SessionManager {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn set_pending_resolved_claude_projects_dir_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -317,7 +321,6 @@ impl SessionManager {
             .await;
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn set_telegram_bot_id_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -354,7 +357,6 @@ impl SessionManager {
             .await;
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn set_was_detached_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -394,7 +396,6 @@ impl SessionManager {
             .await;
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn set_effective_shell_args_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -424,7 +425,6 @@ impl SessionManager {
             .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn set_pending_effective_shell_args_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -445,7 +445,6 @@ impl SessionManager {
             .await;
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn set_git_repos_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -464,7 +463,7 @@ impl SessionManager {
 
     /// Compare-and-swap variant for the watcher. Only writes if `expected_gen` still
     /// matches `git_repos_gen`. On mismatch a concurrent refresh has landed; the watcher
-    /// discards its stale detection to prevent emit reordering (see §2.1.d / Grinch #14).
+    /// discards its stale detection to prevent emit reordering (see §2.1.d).
     /// Returns true on successful write.
     pub async fn set_git_repos_if_gen(
         &self,
@@ -477,7 +476,6 @@ impl SessionManager {
             .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn set_git_repos_if_gen_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -515,7 +513,6 @@ impl SessionManager {
             .await;
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn set_is_coordinator_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -543,7 +540,6 @@ impl SessionManager {
             .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn refresh_coordinator_flags_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,
@@ -568,7 +564,7 @@ impl SessionManager {
 
     /// Replace `git_repos` for sessions whose name matches. Bumps `git_repos_gen` on every
     /// write so an in-flight `GitWatcher::poll` that captured the pre-refresh snapshot
-    /// cannot overwrite us (see §2.1.d / Grinch #14).
+    /// cannot overwrite us (see §2.1.d).
     /// Returns the list of (`session_id`, `new_repos`) pairs where a write actually happened.
     pub async fn refresh_git_repos_for_sessions(
         &self,
@@ -579,7 +575,6 @@ impl SessionManager {
             .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn refresh_git_repos_for_sessions_with_carrier_permit(
         &self,
         carrier_permit: &CarrierMutationPermit,

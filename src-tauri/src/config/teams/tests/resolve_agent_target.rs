@@ -36,7 +36,10 @@ impl FixtureRoot {
 /// `projects` is a slice of `(project_name, &[(wg_name, &[agent_short])])`.
 // The nested-slice shape is the most direct way to express the fixture; a
 // type alias would obscure the structure at the only call sites.
-#[allow(clippy::type_complexity)]
+#[allow(
+    clippy::type_complexity,
+    reason = "nested project/room/agent literal reads best inline in test fixture"
+)]
 pub(super) fn make_project_fixture(
     projects: &[(&str, &[(&str, &[&str])])],
 ) -> (FixtureRoot, Vec<String>) {
@@ -110,7 +113,7 @@ pub(super) fn make_coordinator_fixture(
     (tmp, paths)
 }
 
-/// #1245: the team-config shape the application's writer actually produces,
+/// The team-config shape the application's writer actually produces,
 /// with the coordinator listed inside `agents`. A third member exists so the
 /// surviving member order can be pinned once the coordinator entry is
 /// consumed; `make_coordinator_fixture` has only one ordinary member.
@@ -647,7 +650,7 @@ fn resolve_wg_coordinator_replica_repairs_stale_absolute_refs() {
     assert_eq!(repaired_config["identity"], "../../_agent_test-alpha");
 }
 
-/// #299: even when refs are stale, spoofing must still be rejected — a
+/// Even when refs are stale, spoofing must still be rejected — a
 /// replica that declares a stale identity ref naming a DIFFERENT matrix
 /// (e.g. `_agent_test-beta`) must not be accepted as coordinator.
 #[test]
@@ -705,4 +708,17 @@ fn resolve_wg_coordinator_replica_repairs_stale_relative_identity() {
     let resolved = resolve_wg_coordinator_replica(&ac_root, &wg_dir)
         .expect("same-workspace repair should resolve stale relative identity");
     assert_eq!(resolved.agent_name, "test-alpha");
+}
+
+#[test]
+fn resolve_agent_target_passes_temp_room_address_through() {
+    let (_tmp, paths) = make_project_fixture(&[]);
+    let addr = "agentscommander://temp-room/tr01";
+    assert_eq!(resolve_agent_target(addr, &paths).unwrap(), addr);
+}
+
+#[test]
+fn resolve_agent_target_rejects_non_canonical_temp_room_address() {
+    let (_tmp, paths) = make_project_fixture(&[]);
+    assert!(resolve_agent_target("agentscommander://temp-room/tr1", &paths).is_err());
 }

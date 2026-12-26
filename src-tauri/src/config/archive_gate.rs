@@ -1,3 +1,10 @@
+//! Gate that keeps session spawns out of archived projects.
+//! `probe_spawn_refusal` is a read-only check; `enforce_unarchived_for_spawn` auto-unarchives the
+//! project that holds the cwd by re-registering it in settings, then notifies the host.
+//! The host supplies settings and the notice through the `ArchiveGateHost` trait.
+//! It owns no state of its own; it refuses when the project's `.ac` root is gone or settings
+//! hold malformed project metadata.
+
 use std::path::Path;
 use std::time::Duration;
 
@@ -50,7 +57,7 @@ fn auto_unarchive_registration(
     crate::config::projects::register_existing_project(settings, root).map(Some)
 }
 
-/// #881: read-only preflight used before restart destroys the dormant row.
+/// Read-only preflight used before restart destroys the dormant row.
 pub(crate) async fn probe_spawn_refusal<H: ArchiveGateHost + ?Sized>(
     app: &H,
     cwd: &str,
@@ -78,7 +85,7 @@ pub(crate) async fn probe_spawn_refusal<H: ArchiveGateHost + ?Sized>(
     probe_spawn_refusal_for_archived_root(&root)
 }
 
-/// #881: enforce that a session spawn never leaves a live PTY inside an
+/// Enforce that a session spawn never leaves a live PTY inside an
 /// archived project.
 pub(crate) async fn enforce_unarchived_for_spawn<H, W, WF, A, AF, P, F>(
     app: &H,
@@ -151,7 +158,7 @@ where
                  bug, not a slow disk."
                 )
             })?;
-        let target = crate::config::settings::instance_settings_target()
+        let target = crate::config::settings::instance::instance_settings_target()
             .ok_or("Could not determine settings directory")?;
         if let Some(permission) = admit().await? {
             break (s, permission, target);

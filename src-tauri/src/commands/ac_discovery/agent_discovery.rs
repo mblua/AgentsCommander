@@ -1,5 +1,15 @@
+//! AC agent discovery: the `discover_ac_agents` Tauri command and its project scan.
+//!
+//! Walks each configured project path (and its non-hidden children) for a Project AC Root and
+//! collects `_agent_*` matrices, room/`wg-*` workgroups with their `__agent_*` replicas,
+//! `_team_*` teams, loops and context-template updates into an `AcDiscoveryResult`.
+//! It also feeds `DiscoveryBranchWatcher` per project and refreshes live coordinator flags.
+//! Per-replica fields live in `replica`, team matching in `teams`; it owns no persisted state.
+
 mod replica;
 mod teams;
+#[cfg(test)]
+mod tests;
 
 use super::branch_watcher::DiscoveryBranchWatcher;
 use super::gitignore::ensure_ac_root_gitignore_with_names;
@@ -8,7 +18,6 @@ use super::replica_read::{
     agent_display_name, projected_path_string, read_preferred_agent_id, read_task_fields,
     resolve_agent_ref,
 };
-use super::DISCOVERY_CALL_ID;
 use crate::config::ac_root::existing_ac_root;
 use crate::config::entity_creation::teams::read_discovery_team_config;
 use crate::config::settings::SettingsState;
@@ -19,12 +28,21 @@ use crate::filesystem::projects::entities::roles;
 use crate::session::manager::SessionManager;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tauri::Emitter;
 use tauri::{AppHandle, State};
 
-/// #1065 Stage F: run the project context-template scan under the seed-manifest
+/// Per-call monotonic ID partitioning concurrent `discover_*` invocations in the log
+/// stream. See plan §3 A0 (round-2 G5 + round-3 H1 placement-fix). Consumed only by
+/// `format!`-into-log; `Relaxed` is canonical for an observed-but-not-synchronizing counter.
+static DISCOVERY_CALL_ID: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn next_discovery_call_id() -> u64 {
+    DISCOVERY_CALL_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Run the project context-template scan under the seed-manifest
 /// gate, recording each recognized create/update at its commit-point time.
 ///
 /// A pre-contention gate degradation runs the scan untracked (writes proceed,
@@ -91,7 +109,7 @@ pub async fn discover_ac_agents(
     coordinator_clocks: State<'_, crate::config::coordinator_clocks::CoordinatorClocksState>,
 ) -> Result<AcDiscoveryResult, String> {
     let cfg = settings.read().await.clone();
-    // #552 snapshot the persisted badge/auto-closed store once so the per-replica
+    // Snapshot the persisted badge/auto-closed store once so the per-replica
     // scan below never locks inside the loop.
     let clocks_snapshot: std::collections::HashMap<
         String,
@@ -106,7 +124,7 @@ pub async fn discover_ac_agents(
     // Lock-safe: the settings snapshot is owned and the read guard was dropped
     // before any filesystem scan.
     let teams_snapshot = crate::config::teams::discover_teams();
-    let call_id = DISCOVERY_CALL_ID.fetch_add(1, Ordering::Relaxed);
+    let call_id = next_discovery_call_id();
     let DiscoveryScan {
         agents,
         teams,
@@ -119,7 +137,7 @@ pub async fn discover_ac_agents(
     teams::associate_teams(&mut workgroups, &teams);
 
     // Update the branch watcher per-project. Each Project AC Root-containing dir gets its own
-    // slot so multi-project setups don't overwrite each other (Grinch #1 + #12).
+    // slot so multi-project setups don't overwrite each other.
     let mut by_project: HashMap<String, Vec<AcWorkgroup>> = HashMap::new();
     for wg in &workgroups {
         if let Some(proj) = wg_project_map.get(&wg.name) {
@@ -189,17 +207,12 @@ async fn scan_agents(
     clocks_snapshot: &HashMap<String, crate::config::coordinator_clocks::ClockEntry>,
     call_id: u64,
 ) -> DiscoveryScan {
-    let mut agents: Vec<AcAgentMatrix> = Vec::new();
-    let mut teams: Vec<AcTeam> = Vec::new();
-    let mut workgroups: Vec<AcWorkgroup> = Vec::new();
-    let mut loops: Vec<crate::config::loops::AcLoopSummary> = Vec::new();
-    let mut context_template_updates = Vec::new();
+    let mut scan = DiscoveryScan::default();
     // Track the Project AC Root-containing dir each workgroup originated from. Keys are
     // `wg.name` values (unique within a discovery run; workgroup dir names include
     // the team name which collides only intentionally across projects). Populated as
     // we push to `workgroups` so we can later call `update_replicas_for_project` once
-    // per project rather than once globally (Grinch #1 + #12).
-    let mut wg_project_map: HashMap<String, String> = HashMap::new();
+    // per project rather than once globally.
 
     for base_path in &cfg.project_paths {
         let base = Path::new(base_path);
@@ -208,94 +221,114 @@ async fn scan_agents(
         }
 
         // Also check children of the base path (same pattern as search_repos)
-        let dirs_to_check = discovery_project_directories(base);
-
-        for repo_dir in dirs_to_check {
-            let Some(ac_root) = existing_ac_root(&repo_dir) else {
-                continue;
-            };
-            let repo_dir_str = projected_path_string(&repo_dir);
-
-            // Opportunistic: ensure gitignore exists for existing projects
-            let _ = ensure_ac_root_gitignore_with_names(
-                &ac_root,
-                &crate::config::agent_command::managed_instructions_filenames(cfg),
-            );
-            scan_context_templates(&repo_dir, &ac_root, &mut context_template_updates).await;
-            loops.extend(crate::config::loops::discover_loops_in_project(&repo_dir));
-
-            let project_folder = repo_dir
-                .file_name()
-                .and_then(std::ffi::OsStr::to_str)
-                .unwrap_or("unknown")
-                .to_string();
-
-            let entries = match discovery_directory_entries(&ac_root) {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
-
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if !discovery_path_is_dir(&path) {
-                    continue;
-                }
-
-                let dir_name = match path.file_name().and_then(|n| n.to_str()) {
-                    Some(n) => n.to_string(),
-                    None => continue,
-                };
-
-                // Agent matrices: _agent_* (single underscore prefix)
-                if dir_name.starts_with("_agent_") {
-                    agents.push(discover_agent_matrix(
-                        &path,
-                        &project_folder,
-                        &dir_name,
-                        cfg,
-                    ));
-                }
-
-                // Workgroups: wg-*
-                if crate::config::entity_prefix::has_entity_prefix(&dir_name) {
-                    workgroups.push(
-                        discover_workgroup(
-                            &path,
-                            &dir_name,
-                            &project_folder,
-                            &ac_root,
-                            cfg,
-                            clocks_snapshot,
-                            call_id,
-                        )
-                        .await,
-                    );
-                    wg_project_map.insert(dir_name.clone(), repo_dir_str.clone());
-                }
-
-                // Teams: _team_*
-                if dir_name.starts_with("_team_") {
-                    if let Some(team) = discover_team(&path, &project_folder, &dir_name) {
-                        teams.push(team);
-                    }
-                }
-            }
+        for repo_dir in discovery_project_directories(base) {
+            scan_repo_dir(&repo_dir, cfg, clocks_snapshot, call_id, &mut scan).await;
         }
     }
 
     // Sort alphabetically
-    agents.sort_by_key(|a| a.name.to_lowercase());
-    teams.sort_by_key(|a| a.name.to_lowercase());
-    workgroups.sort_by_key(|a| a.name.to_lowercase());
-    loops.sort_by_key(|a| a.name.to_lowercase());
+    scan.agents.sort_by_key(|a| a.name.to_lowercase());
+    scan.teams.sort_by_key(|a| a.name.to_lowercase());
+    scan.workgroups.sort_by_key(|a| a.name.to_lowercase());
+    scan.loops.sort_by_key(|a| a.name.to_lowercase());
 
-    DiscoveryScan {
-        agents,
-        teams,
-        workgroups,
-        loops,
-        context_template_updates,
-        wg_project_map,
+    scan
+}
+
+/// Scans one project directory's AC root into `scan`.
+async fn scan_repo_dir(
+    repo_dir: &Path,
+    cfg: &crate::config::settings::AppSettings,
+    clocks_snapshot: &HashMap<String, crate::config::coordinator_clocks::ClockEntry>,
+    call_id: u64,
+    scan: &mut DiscoveryScan,
+) {
+    let Some(ac_root) = existing_ac_root(repo_dir) else {
+        return;
+    };
+    let repo_dir_str = projected_path_string(repo_dir);
+
+    // Opportunistic: ensure gitignore exists for existing projects
+    let _ = ensure_ac_root_gitignore_with_names(
+        &ac_root,
+        &crate::config::agent_command::managed_instructions_filenames(cfg),
+    );
+    scan_context_templates(repo_dir, &ac_root, &mut scan.context_template_updates).await;
+    scan.loops
+        .extend(crate::config::loops::discover_loops_in_project(repo_dir));
+
+    let project_folder = repo_dir
+        .file_name()
+        .and_then(std::ffi::OsStr::to_str)
+        .unwrap_or("unknown")
+        .to_string();
+
+    let entries = match discovery_directory_entries(&ac_root) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+
+    let context = replica::DiscoveryContext {
+        project_folder: &project_folder,
+        ac_root: &ac_root,
+        cfg,
+        clocks_snapshot,
+        call_id,
+    };
+    for entry in entries.flatten() {
+        scan_ac_root_entry(&entry.path(), &context, &repo_dir_str, scan).await;
+    }
+}
+
+/// Adds one AC root entry to `scan`: agent matrix, workgroup or team.
+async fn scan_ac_root_entry(
+    path: &Path,
+    context: &replica::DiscoveryContext<'_>,
+    repo_dir_str: &str,
+    scan: &mut DiscoveryScan,
+) {
+    if !discovery_path_is_dir(path) {
+        return;
+    }
+
+    let dir_name = match path.file_name().and_then(std::ffi::OsStr::to_str) {
+        Some(n) => n.to_string(),
+        None => return,
+    };
+
+    // Agent matrices: _agent_* (single underscore prefix)
+    if dir_name.starts_with("_agent_") {
+        scan.agents.push(discover_agent_matrix(
+            path,
+            context.project_folder,
+            &dir_name,
+            context.cfg,
+        ));
+    }
+
+    // Workgroups: wg-*
+    if crate::config::entity_prefix::has_entity_prefix(&dir_name) {
+        scan.workgroups.push(
+            discover_workgroup(
+                path,
+                &dir_name,
+                context.project_folder,
+                context.ac_root,
+                context.cfg,
+                context.clocks_snapshot,
+                context.call_id,
+            )
+            .await,
+        );
+        scan.wg_project_map
+            .insert(dir_name.clone(), repo_dir_str.to_string());
+    }
+
+    // Teams: _team_*
+    if dir_name.starts_with("_team_") {
+        if let Some(team) = discover_team(path, context.project_folder, &dir_name) {
+            scan.teams.push(team);
+        }
     }
 }
 
@@ -361,7 +394,7 @@ async fn scan_context_templates(
         let repo_dir = repo_dir.to_path_buf();
         let ac_root = ac_root.to_path_buf();
         move || {
-            // #1065 Stage F: production records recognized context updates
+            // Production records recognized context updates
             // under the gate; a `#[cfg(test)]` lib build stays non-emitting.
             #[cfg(not(test))]
             let activation =
@@ -457,6 +490,7 @@ async fn discover_workgroup(
     }
 }
 
+#[derive(Default)]
 struct DiscoveryScan {
     agents: Vec<AcAgentMatrix>,
     teams: Vec<AcTeam>,

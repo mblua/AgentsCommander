@@ -3,25 +3,32 @@ import { NonStopAPI, onNonStopAlarm } from "../../shared/ipc";
 import { playNonStopAlarm, stopNonStopAlarm, stopAllNonStopAlarms } from "../../shared/sound";
 import type { UnlistenFn } from "../../shared/transport";
 import type { NonStopReport } from "../../shared/types";
-import { workgroupGroupsStore, nonStopDisplayName, nonStopMatchesWorkgroup } from "../stores/workgroup-groups";
+import {
+  workgroupGroupsStore,
+  nonStopDisplayName,
+  nonStopMatchesWorkgroup
+} from "../stores/workgroup-groups";
 import { splitRoomsByActive } from "../components/room-session";
 import { projectStore } from "../stores/project";
+import { tempRoomsStore } from "../stores/temp-rooms";
 
 
 const KEEPALIVE_MS = 10_000;
 
 export function buildSnapshot(): NonStopReport[] {
+  void tempRoomsStore.ensureLoaded();
   const reports: NonStopReport[] = [];
-  for (const project of projectStore.projects) {
+  for (const project of [...projectStore.projects, ...tempRoomsStore.railProjects()]) {
     void workgroupGroupsStore.ensureLoaded(project.path);
     const ns = workgroupGroupsStore.config(project.path).nonStop;
     if (!ns?.show) continue;
     const measuresOn = ns.telegram.enabled || ns.sound.enabled;
-    if (!measuresOn) continue; // nothing to fire, do not report (show-on-zero-measures is silent by design)
+    if (!measuresOn)
+      continue; // nothing to fire, do not report (show-on-zero-measures is silent by design)
     const members = project.workgroups.filter((wg) => nonStopMatchesWorkgroup(ns, wg));
     const total = members.length;
     if (total === 0) continue; // empty group, no disparity possible
-    // #2202 - a room whose repo is running CI is working: alerting about it would
+    // A room whose repo is running CI is working: alerting about it would
     // be a false alarm. `NonStopReport`'s field names and the Rust consumer are
     // unchanged.
     const { active, notActive } = splitRoomsByActive(project.path, members);

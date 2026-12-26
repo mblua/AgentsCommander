@@ -1,6 +1,6 @@
 // Creates the per-user application menu entry for a global npm install on Linux.
 // install.js calls it after the executable is in place; a failure only warns.
-// Issue #2066.
+// Linux-only helper.
 //
 // The entry is written under $XDG_DATA_HOME/applications (default
 // ~/.local/share/applications). /usr/share/applications needs root and is out of
@@ -43,7 +43,9 @@ function quoteExecArg(arg) {
 }
 
 function assertSingleLine(value, label) {
-  if (/[\r\n]/.test(value)) throw new Error(`${label} contains a line break: ${JSON.stringify(value)}`);
+  if (/[\r\n]/.test(value)) throw new Error(
+    `${label} contains a line break: ${JSON.stringify(value)}`
+  );
 }
 
 function entryText(targetPath, iconPath = ICON_PATH) {
@@ -85,7 +87,9 @@ function createDesktopEntry(targetPath, options = {}) {
   const file = entryPath(env);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text, { mode: 0o644 });
-  if (fs.readFileSync(file, 'utf8') !== text) throw new Error(`desktop entry was not written at ${file}`);
+  if (fs.readFileSync(file, 'utf8') !== text) throw new Error(
+    `desktop entry was not written at ${file}`
+  );
   const refreshed = refreshDesktopDatabase(path.dirname(file), options.updateDbCandidates);
   return { created: true, path: file, refreshed };
 }

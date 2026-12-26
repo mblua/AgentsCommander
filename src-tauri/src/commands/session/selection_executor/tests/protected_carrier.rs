@@ -2,6 +2,7 @@
 
 mod cleanup;
 mod closing;
+mod recovery;
 
 use super::native_fixture::NativeFixture;
 use std::sync::Arc;
@@ -128,7 +129,7 @@ impl ProtectedFixture {
         }
         tracker.mark_work_bootstrapped();
         tracker.try_enable_readiness().unwrap();
-        tracker.apply_settings(true, 30, past);
+        tracker.apply_settings(true, 60, past);
         // Re-publish the real route identities on the fake Instant timeline
         // before admitting this test's first policy. No retirement is forged.
         for (identity, eligible) in [(&member, true), (&leader, false)] {
@@ -351,6 +352,13 @@ struct CarrierChild {
 }
 
 impl CarrierChild {
+    fn fail_deadline(&mut self) -> ! {
+        let kill = self.child.kill();
+        let wait = self.child.wait();
+        self.reaped = wait.is_ok();
+        self.retain_failure(&format!("child deadline; kill={kill:?}; wait={wait:?}"));
+    }
+
     fn retain_failure(&mut self, reason: &str) -> ! {
         let directory = self.directory.take().unwrap().keep();
         let stdout = std::fs::read_to_string(directory.join("stdout.txt")).unwrap_or_default();
@@ -429,12 +437,7 @@ pub(crate) async fn run_isolated(name: &str, body: impl std::future::Future<Outp
             Ok(None) if started.elapsed() < std::time::Duration::from_secs(120) => {
                 tokio::task::yield_now().await;
             }
-            Ok(None) => {
-                let kill = owner.child.kill();
-                let wait = owner.child.wait();
-                owner.reaped = wait.is_ok();
-                owner.retain_failure(&format!("child deadline; kill={kill:?}; wait={wait:?}"));
-            }
+            Ok(None) => owner.fail_deadline(),
             Err(error) => owner.retain_failure(&format!("child poll: {error}")),
         }
     };

@@ -1,3 +1,8 @@
+//! Execution context for a lifecycle-owned restart.
+//! Defines `LifecycleExecutionContext` (external entry or restore entry) and resolves the root
+//! agent directory under the transaction (`ensure_lifecycle_root_directory`).
+//! Owns no state; the restart flow itself is in `restart::execution`.
+
 use super::super::lifecycle::LifecycleEntryAuthority;
 use crate::session::selection::SelectionTransaction;
 
@@ -20,7 +25,7 @@ impl LifecycleExecutionContext<'_> {
 pub(crate) fn ensure_owned_root_directory(
     effect: crate::session::selection::LifecycleEffectGuard,
 ) -> Result<String, String> {
-    let result = crate::config::root_agent::ensure_root_agent_dir();
+    let result = crate::config::root_agent::startup::ensure_root_agent_dir();
     effect.complete(result.clone().map(Some));
     result
 }

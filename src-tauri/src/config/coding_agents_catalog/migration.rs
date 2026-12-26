@@ -1,70 +1,56 @@
+//! Moves a legacy user-owned catalog to a managed base plus an extracted local layer.
+//! `migrate_legacy` writes backup, journal, local layer, then base; recovery functions
+//! resume an interrupted run from the journal or the backup.
+//! Also refreshes a stale managed base and fresh-initializes an absent catalog.
+//! Callers hold the catalog lock; atomic file publication lives in `publication`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-use crate::config::settings::{CodingAgentEnv, ConfigSeedConfig};
 use crate::filesystem::config_seed;
 
-use super::{
-    analyze_base_bytes, build_managed_base_bytes, build_managed_base_bytes_with_original,
-    catalog_diagnostic, compose_local_layer, definition_problem_reason, expect_json_object,
-    inject_catalog_failure, managed_base_is_stale, managed_content_sha256,
-    original_catalog_command, parse_local_layer, parse_strict_json, publish_exclusive,
-    publish_replace, push_unknown_field_warnings, raw_install_commands_problem,
-    raw_update_commands_problem, read_instance_legacy_source, read_optional_regular_file,
-    reject_unknown_json_fields, sha256_hex, supported_shipped_definitions, validate_definition,
-    BaseAnalysis, CatalogDiagnostic, CatalogPaths, CodingAgentDefinition, IdleBurstConfig,
-    InstallCommands, LayerDescription, CATALOG_MANIFEST_FILENAME, CATALOG_SCHEMA_VERSION,
-    KNOWN_DEFINITION_FIELDS, LOCAL_STUB_BYTES, MIGRATION_JOURNAL_VERSION,
+use crate::config::catalog_format::parse_strict_json;
+use crate::config::coding_agents_catalog::definition::{
+    definition_problem_reason, CATALOG_SCHEMA_VERSION,
+};
+#[cfg(test)]
+use crate::config::coding_agents_catalog::inject_catalog_failure;
+use crate::config::coding_agents_catalog::layer_local::{compose_local_layer, parse_local_layer};
+use crate::config::coding_agents_catalog::layer_managed::{
+    build_managed_base_bytes, build_managed_base_bytes_with_original, catalog_diagnostic,
+    expect_json_object, managed_content_sha256, original_catalog_command, parse_migration_journal,
+    reject_unknown_json_fields, sha256_hex, supported_shipped_definitions, CatalogDiagnostic,
+    LayerDescription, MigrationJournalWire, KNOWN_DEFINITION_FIELDS, LOCAL_STUB_BYTES,
+    MIGRATION_JOURNAL_VERSION, MIGRATION_SOURCE_INSTANCE, MIGRATION_SOURCE_PROJECT,
     REPORT_CODE_REFRESH_FAILED,
 };
+use crate::config::coding_agents_catalog::publication::{
+    publish_exclusive, publish_replace, CatalogPaths,
+};
+use crate::config::coding_agents_catalog::snapshot::{
+    analyze_base_bytes, managed_base_is_stale, push_unknown_field_warnings,
+    raw_install_commands_problem, raw_update_commands_problem, read_instance_legacy_source,
+    read_optional_regular_file, BaseAnalysis,
+};
+use crate::config::instance_artifacts::CODING_AGENTS_BASE_FILENAME as CATALOG_MANIFEST_FILENAME;
+use crate::config::settings::{
+    validate_definition, CodingAgentDefinition, CodingAgentEnv, ConfigSeedConfig, IdleBurstConfig,
+    InstallCommands,
+};
+
+#[cfg(not(test))]
+fn inject_catalog_failure(_point: &str) -> Result<(), String> {
+    Ok(())
+}
 
 // ---------------------------------------------------------------------------
 // Legacy extraction, migration, recovery and refresh.
 // ---------------------------------------------------------------------------
-
-pub(crate) const MIGRATION_SOURCE_PROJECT: &str = "project";
-pub(crate) const MIGRATION_SOURCE_INSTANCE: &str = "instance";
-
-/// The immutable migration sidecar. It records the source identity, the local
-/// layer identity and the COMPLETE intended managed base (with its own
-/// revision/content digest), so an interrupted transaction can be recomputed
-/// deterministically without consulting current embedded defaults. It is not a
-/// secret store: diagnostics never print its body.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct MigrationJournalWire {
-    pub(crate) version: u32,
-    pub(crate) source_kind: String,
-    pub(crate) source_path: String,
-    pub(crate) source_sha256: String,
-    pub(crate) local_sha256: String,
-    pub(crate) local_byte_length: u64,
-    pub(crate) managed_revision: String,
-    pub(crate) managed_content_sha256: String,
-    pub(crate) managed_base: serde_json::Value,
-}
-
-pub(crate) fn parse_migration_journal(bytes: &[u8]) -> Result<MigrationJournalWire, String> {
-    let value = parse_strict_json(bytes)
-        .map_err(|reason| format!("the migration journal is not valid JSON ({reason})"))?;
-    let journal: MigrationJournalWire = serde_json::from_value(value)
-        .map_err(|error| format!("the migration journal does not match the v1 shape ({error})"))?;
-    if journal.version != MIGRATION_JOURNAL_VERSION {
-        return Err(format!(
-            "unsupported migration journal version {}; only version 1 is recognized",
-            journal.version
-        ));
-    }
-    if journal.source_kind != MIGRATION_SOURCE_PROJECT
-        && journal.source_kind != MIGRATION_SOURCE_INSTANCE
-    {
-        return Err("the migration journal carries an unrecognized sourceKind".to_string());
-    }
-    Ok(journal)
-}
 
 /// The serialized local layer. Only authored fields are emitted, so an
 /// extracted pin carries exactly the legacy presence it represents.
@@ -380,6 +366,11 @@ pub(crate) fn extract_legacy_local(
     extract_legacy_local_mode(source_bytes, shipped, false)
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "each entry was validated as a JSON object in the first pass"
+)]
 pub(crate) fn extract_legacy_local_mode(
     source_bytes: &[u8],
     shipped: &[CodingAgentDefinition],

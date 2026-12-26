@@ -1,6 +1,9 @@
+//! Loop scheduler records: coalesces pending runs, records missed runs and
+//! applies delivery reports. It does not deliver prompts itself.
+
 use std::path::Path;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Timelike, Utc};
 use uuid::Uuid;
 
 use super::state::{
@@ -16,8 +19,31 @@ use crate::config::loops::{
 };
 use crate::loops::delivery::LoopDeliveryReport;
 
+pub(super) fn coalesced_due(
+    expr: &str,
+    pending: DateTime<Utc>,
+    last: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>, String> {
+    let floor = pending.max(last.unwrap_or(pending));
+    let Some(candidate) = latest_due_between(expr, floor, now)? else {
+        return Ok(None);
+    };
+    // Cron candidates can retain scan fractions within the same scheduled second.
+    if candidate.timestamp() <= floor.timestamp() {
+        return Ok(None);
+    }
+    let due = candidate
+        .with_nanosecond(0)
+        .ok_or_else(|| "Could not normalize the coalesced due time".to_string())?;
+    Ok(Some(due))
+}
+
 impl LoopScheduler {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "coalesce needs context, paths, config, state and S0 snapshot"
+    )]
     pub(super) async fn maybe_coalesce_pending(
         &self,
         context: &SchedulerContext,
@@ -36,12 +62,11 @@ impl LoopScheduler {
             return Ok(());
         };
         let now = Utc::now();
-        let Some(new_due) = latest_due_between(&config.trigger.expr, pending_due, now)? else {
+        let Some(new_due) =
+            coalesced_due(&config.trigger.expr, pending_due, state.last_due_at, now)?
+        else {
             return Ok(());
         };
-        if new_due <= pending_due {
-            return Ok(());
-        }
         let run_id = state.pending_run_id.unwrap_or_else(Uuid::new_v4);
         state.last_checked_at = Some(now);
         state.last_due_at = Some(new_due);
@@ -82,7 +107,10 @@ impl LoopScheduler {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "missed-run record adds run id and due time to S0 snapshot inputs"
+    )]
     pub(super) async fn record_missed_while_closed(
         &self,
         context: &SchedulerContext,
@@ -141,7 +169,10 @@ impl LoopScheduler {
         Ok(state)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "delivery report needs run timing plus state and S0 snapshot"
+    )]
     pub(super) async fn apply_delivery_report(
         &self,
         context: &SchedulerContext,
@@ -160,7 +191,7 @@ impl LoopScheduler {
         if !loop_is_current_for_delivery(dir, config)? {
             return Ok(state);
         }
-        // #2733 - an unresolved target repeating the previous result is not a
+        // An unresolved target repeating the previous result is not a
         // new transition: no audit row, no event.
         let repeat_unresolved = report.kind == LoopAuditKind::TargetUnresolved
             && state.last_result.as_ref().map(|r| r.kind.as_str()) == Some("targetUnresolved");
@@ -250,7 +281,10 @@ impl LoopScheduler {
         Ok(next)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "audit write needs entry, message, delivered state and S0 bytes"
+    )]
     pub(super) fn record_unrecorded_delivery(
         &self,
         dir: &Path,
@@ -280,14 +314,14 @@ impl LoopScheduler {
     pub(super) fn keep_unrecorded_delivery(&self, dir: &Path, record: UnrecordedDelivery) {
         self.unrecorded_deliveries
             .lock()
-            .expect("unrecorded deliveries")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(generation_key(dir), record);
     }
 
     pub(super) fn peek_unrecorded_delivery(&self, dir: &Path) -> Option<UnrecordedDelivery> {
         self.unrecorded_deliveries
             .lock()
-            .expect("unrecorded deliveries")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(&generation_key(dir))
             .cloned()
     }
@@ -295,11 +329,11 @@ impl LoopScheduler {
     pub(super) fn take_unrecorded_delivery(&self, dir: &Path) -> Option<UnrecordedDelivery> {
         self.unrecorded_deliveries
             .lock()
-            .expect("unrecorded deliveries")
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&generation_key(dir))
     }
 
-    /// #2698: commit a delivered run's recorded state and audit row, with no
+    /// Commit a delivered run's recorded state and audit row, with no
     /// new delivery. The caller proved the on-disk state is the one the
     /// failed commit started from or the one it wrote.
     pub(super) async fn retry_unrecorded_delivery(
@@ -360,7 +394,7 @@ impl LoopScheduler {
     }
 
     /// The one commit order for every scan-side write, run under `io_lock`
-    /// and the cross-process Loop lock (#2682): (1) freshness, (2) guarded state
+    /// and the cross-process Loop lock: (1) freshness, (2) guarded state
     /// write, (3) audit append only after a `Written`. So no audit row exists
     /// without its state write.
     pub(super) fn commit_scan_section(
@@ -374,7 +408,7 @@ impl LoopScheduler {
         self.commit_scan_section_checked(dir, s0_generation, s0_raw, audit, state, None)
     }
 
-    /// `commit_scan_section`, plus (#2698) a delivery identity check under the
+    /// `commit_scan_section`, plus a delivery identity check under the
     /// Loop lock when `delivery_config` is set: a config edit that raced the
     /// caller's check makes the commit `Stale`.
     pub(super) fn commit_scan_section_checked(

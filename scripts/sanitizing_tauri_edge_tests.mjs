@@ -1,4 +1,4 @@
-// Gate 06 receiver-precision fixtures (#4017). Registered by sanitizing_tests.mjs, which
+// Gate 06 receiver-precision fixtures. Registered by sanitizing_tests.mjs, which
 // injects its private `trees` and `control` helpers; importing this file registers nothing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -406,7 +406,7 @@ export function registerTauriEdgeTests({ trees, control }) {
     assert.equal(warnings[0].reason, 'emit receiver not proved: unresolved type path: X');
   });
 
-  // #4201: classifier over a fixture crate with fresh scans; optional throw on a file's first scan.
+  // Classifier over a fixture crate with fresh scans; optional throw on a file's first scan.
   const classifyEmit = (files, throwOnce = null) => {
     let calls = 0;
     const tree = new Map(Object.keys(files).map(p => [p, { path: p }]));
@@ -474,5 +474,35 @@ export function registerTauriEdgeTests({ trees, control }) {
     assert.equal(recovered.kind, 'PROVEN_PORT');
     assert.equal(recovered.reason, 'port trait Sink::emit');
     assert.equal(classifyEmit(declared)().reason, 'port trait Sink::emit');
+  });
+
+  test('06 measure characterization: every rule, edge file, test-only Tauri', () => {
+    const head = files({
+      'lib.rs': 'mod ports;\nmod x;\nmod commands;\n',
+      'ports.rs': PORTS,
+      'x.rs': 'use tauri::AppHandle;\nuse tauri::Manager;\n' +
+        'fn a(h: AppHandle) { h.emit("e", 1); let _s = h.state::<u8>(); }\n' +
+        'struct S;\nimpl S { #[tauri::command] fn c(&self) { std::fs::read("a"); } }\n' +
+        '#[tauri::command] fn d() {}\n' +
+        '#[cfg(test)] mod t { fn z(x: tauri::AppHandle) {} }\n',
+      'commands.rs': '#[tauri::command] fn e() { std::fs::read("b"); }\n',
+    });
+    const X = R + 'x.rs', C = R + 'commands.rs';
+    const EXPECTED = {
+      exit: 1,
+      totals: [{}, { tauri_files: 4, emit_files: 1, state_files: 1, command_files: 2,
+        disk_commands: 2 }],
+      diagnostics: [
+        ['FAIL', 'tauri_files', X, 3], ['FAIL', 'emit_files', X, 3],
+        ['FAIL', 'state_files', X, 3], ['FAIL', 'command_files', X, 5],
+        ['FAIL', 'disk_commands', C, 1], ['FAIL', 'new_disk_command', C, 1],
+        ['FAIL', 'tauri_files', X, 3], ['FAIL', 'tauri_files', X, 7],
+        ['FAIL', 'new_disk_command', X, 5],
+      ],
+    };
+    const r = edgeGate(trees({}, head));
+    const shape = { exit: r.exit, totals: r.totals,
+      diagnostics: r.diagnostics.map(d => [d.status, d.rule, d.path, d.line]) };
+    assert.deepEqual(shape, EXPECTED);
   });
 }

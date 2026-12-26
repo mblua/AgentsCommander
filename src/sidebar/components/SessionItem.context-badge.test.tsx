@@ -14,7 +14,7 @@ import { settingsStore } from "../../shared/stores/settings";
 import { sessionsStore } from "../stores/sessions";
 import type { AgentConfig, AppSettings, Session } from "../../shared/types";
 
-// #1033 - the CTX badge on the sidebar's own session rows. The listener, the
+// The CTX badge on the sidebar's own session rows. The listener, the
 // hydration and the projection are covered against the real App in
 // App.context-badge.workflow.test.tsx; this pins THIS surface's gate and wiring,
 // which is the half that cannot be shared and is therefore the half that drifts.
@@ -44,7 +44,9 @@ async function renderRow(settings: AppSettings, sessionProps: Partial<Session> =
   const rendered = renderWithFakeTransport(
     () => (
       <SessionItem
-        session={session({ id: sessionId, agentId: "claude", agentLabel: "Claude Code", ...sessionProps })}
+        session={session({
+          id: sessionId, agentId: "claude", agentLabel: "Claude Code", ...sessionProps
+        })}
         isActive={false}
       />
     ),
@@ -54,7 +56,7 @@ async function renderRow(settings: AppSettings, sessionProps: Partial<Session> =
   return rendered;
 }
 
-describe("SessionItem CTX badge (#1033)", () => {
+describe("SessionItem CTX badge", () => {
   let cleanupDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -138,7 +140,7 @@ describe("SessionItem CTX badge (#1033)", () => {
     }
   });
 
-  // Pins the gate at the only place #1033 could break #1031's key-by-id rule: two
+  // Pins the gate at the only place the badge could break the key-by-id rule: two
   // agents share a command, only one configures a pattern.
   it("keys the gate by agent id and never by command", async () => {
     const rendered = await renderRow(
@@ -170,14 +172,16 @@ describe("SessionItem CTX badge (#1033)", () => {
   });
 });
 
-// #2482 p6 - the weekly-quota fill on the origin agent chip. quotaChipAttrs (p4)
+// The weekly-quota fill on the origin agent chip. quotaChipAttrs (p4)
 // decides fill vs plain; this pins that SessionItem spreads it onto the chip.
-describe("SessionItem agent chip weekly-quota fill (#2482)", () => {
+describe("SessionItem agent chip weekly-quota fill", () => {
   let cleanupDom: (() => void) | null = null;
   const otherSessionId = "s2";
 
   function chip(root: ParentNode, id = sessionId): HTMLElement {
-    const all = root.querySelectorAll<HTMLElement>(`[data-ac-testid="session.${id}"] .ac-discovery-badge.agent`);
+    const all = root.querySelectorAll<HTMLElement>(
+      `[data-ac-testid="session.${id}"] .ac-discovery-badge.agent`
+    );
     expect(all).toHaveLength(1);
     return all[0];
   }
@@ -223,7 +227,9 @@ describe("SessionItem agent chip weekly-quota fill (#2482)", () => {
     sessionsStore.setAgentQuota("claude", 40);
     const rendered = await renderRow(baseSettings({ agents: [agentConfig()] }));
     try {
-      await waitFor(() => expect(chip(rendered.root).style.getPropertyValue("--ac-quota-remaining")).toBe("60%"));
+      await waitFor(() => expect(
+        chip(rendered.root).style.getPropertyValue("--ac-quota-remaining")
+      ).toBe("60%"));
       sessionsStore.setAgentQuota("claude", null);
       await waitFor(() => {
         const el = chip(rendered.root);
@@ -242,15 +248,27 @@ describe("SessionItem agent chip weekly-quota fill (#2482)", () => {
     const rendered = renderWithFakeTransport(
       () => (
         <>
-          <SessionItem session={session({ id: sessionId, agentId: "claude", agentLabel: "Claude Code" })} isActive={false} />
-          <SessionItem session={session({ id: otherSessionId, agentId: "claude", agentLabel: "Claude Code" })} isActive={false} />
+          <SessionItem
+            session={session({
+              id: sessionId, agentId: "claude", agentLabel: "Claude Code"
+            })}
+            isActive={false}
+          />
+          <SessionItem
+            session={session({
+              id: otherSessionId, agentId: "claude", agentLabel: "Claude Code"
+            })}
+            isActive={false}
+          />
         </>
       ),
       fake,
     );
     await settingsStore.load();
     try {
-      await waitFor(() => expect(chip(rendered.root, otherSessionId).className).toContain("quota-fill"));
+      await waitFor(() => expect(
+        chip(rendered.root, otherSessionId).className
+      ).toContain("quota-fill"));
       for (const id of [sessionId, otherSessionId]) {
         const el = chip(rendered.root, id);
         expect(el.className).toContain("quota-fill");
@@ -266,13 +284,26 @@ describe("SessionItem agent chip weekly-quota fill (#2482)", () => {
     const fake = new FakeTransport();
     fake.resolve(
       "get_settings",
-      baseSettings({ agents: [agentConfig(), agentConfig({ id: "codex", label: "Codex", command: "codex" })] }),
+      baseSettings({ agents: [
+        agentConfig(),
+        agentConfig({ id: "codex", label: "Codex", command: "codex" })
+      ] }),
     );
     const rendered = renderWithFakeTransport(
       () => (
         <>
-          <SessionItem session={session({ id: sessionId, agentId: "claude", agentLabel: "Claude Code" })} isActive={false} />
-          <SessionItem session={session({ id: otherSessionId, agentId: "codex", agentLabel: "Codex" })} isActive={false} />
+          <SessionItem
+            session={session({
+              id: sessionId, agentId: "claude", agentLabel: "Claude Code"
+            })}
+            isActive={false}
+          />
+          <SessionItem
+            session={session({
+              id: otherSessionId, agentId: "codex", agentLabel: "Codex"
+            })}
+            isActive={false}
+          />
         </>
       ),
       fake,
@@ -294,7 +325,8 @@ describe("SessionItem agent chip weekly-quota fill (#2482)", () => {
     try {
       await waitFor(() => expect(chip(rendered.root).textContent).toBe("Claude Code"));
       const el = chip(rendered.root);
-      expect(el.getAttribute("class")!.split(/\s+/).sort()).toEqual(["ac-discovery-badge", "agent"]);
+      expect(el.getAttribute("class")!.split(/\s+/).sort())
+        .toEqual(["ac-discovery-badge", "agent"]);
       expect(el.getAttributeNames().sort()).toEqual(["class"]);
     } finally {
       rendered.cleanup();

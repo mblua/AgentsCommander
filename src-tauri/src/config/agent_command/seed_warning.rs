@@ -1,41 +1,18 @@
+//! Log-only heuristic warning for a config-seed destination and the agent's config-dir env.
+//! Warns when that env (`CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `OPENCODE_CONFIG_DIR`) is unset,
+//! names another folder, or names the same folder (the seed then overwrites the active dir).
+//! Compares folder names only; it never inspects the filesystem and never blocks a launch.
+
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::session::profile::CodingAgentKind;
-
-/// Heuristic, log-only warning when the seed dest does not line up with the
-/// coding agent's configured config-dir env (so the tool would read its config
-/// from elsewhere), OR when it EXACTLY matches it (L1: the seed overwrites the
-/// tool's ACTIVE config dir every spawn). Never blocks; may warn spuriously if a
-/// config-dir env is injected by a path this does not inspect.
-///
-/// Receives the real launch `shell`/`shell_args` (the agent command) so the
-/// coding-agent kind is detected from the actual command.
-pub fn compute_config_dir_warning(
+pub(crate) fn warning_for_key(
+    key: &str,
     dest: &Path,
-    shell: &str,
-    shell_args: &[String],
     agent_env: &BTreeMap<String, String>,
     profile_env: &BTreeMap<String, String>,
     effective_codex_home: Option<&Path>,
 ) -> Option<String> {
-    let key = match CodingAgentKind::detect(shell, shell_args) {
-        Some(CodingAgentKind::Claude) => "CLAUDE_CONFIG_DIR",
-        Some(CodingAgentKind::Codex) => "CODEX_HOME",
-        // Antigravity, Pi and Muse (#1873) have no AC-managed config-dir env to
-        // compare against.
-        Some(CodingAgentKind::Antigravity | CodingAgentKind::Pi | CodingAgentKind::Muse) => {
-            return None
-        }
-        None => {
-            if super::command_runs_opencode(shell, shell_args) {
-                "OPENCODE_CONFIG_DIR"
-            } else {
-                return None;
-            }
-        }
-    };
-
     let dest_seg = dest.file_name().and_then(std::ffi::OsStr::to_str)?;
 
     // CODEX_HOME already went through the full resolver (isolation/profile/agent/

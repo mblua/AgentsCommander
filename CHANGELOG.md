@@ -6,6 +6,157 @@ This file follows a lightweight [Keep a Changelog](https://keepachangelog.com/en
 
 ## Unreleased
 
+## 0.51.0
+
+### Added
+
+- **Question board.** Room agents post questions for you with `agentscommander question post` (the question, a short explanation, more detail, 2 to 8 options, one or several choices, optionally blocking) and then `reply`, `close` or `get` them. The **Questions** window lists every question of the instance with project and room filters, search and optional project sections; each card shows its number and project, and each question keeps its whole thread. Your answer is injected into the asking agent's terminal; if the terminal is blocked (typing hold or blocking menu), the notice waits and is delivered when the block ends, also after a restart. Enter sends an answer and Shift+Enter adds a line; all text in the window can be selected and copied. New projects get a `question-board` skill. (#5886, #5895, #5904, #5906, #5915, #5916, #5941, #5945)
+- A question button next to Home in the toolbar shows how many open questions wait for your answer, red when one of them is blocking; it replaces the sidebar **Questions** row. Orchestrator rows show the same count for their room. (#5962, #5964, #5965, #5969)
+- `agentscommander coding-agent profile list|add|update|clear|remove` manages Coding Agent profiles without the GUI. (#5794, #5841)
+- AgentsCommander adds missing default project skills (`question-board`, `self-handoff`) to existing projects at startup and never overwrites a skill you edited. Settings > General > Agents has one checkbox per skill, on by default; turning one off stops adding or repairing it, and copies already there are kept. (#5914, #5926)
+- Settings > General has a **Feature flags** category for 12 switches that before needed a hand-edited settings file: 7 stable ones, on by default, and 5 under **In development, do not use**, off by default. Defaults do not change. (#5923, #5928)
+- An orchestrator's menu has **New loop**, which opens New Loop for that room. Its **Schedule** panel builds the cron expression from presets or a frequency, keeps a custom cron that cannot be shown there, and previews the next runs. (#5957, #5961)
+- The Claude status line template shows `model · effort | ctx N% | 5h N% | 7d N%` with reset times, and `--` for a missing value. Context tracking reads both the old and the new row; a saved Claude pattern equal to the old default is read with the new one, and nothing saved is rewritten. (#5932, #5934)
+- Published blocking-menu patterns defer injections while Claude shows `API Error: The response stopped arriving`. (#5896, #5897)
+
+### Changed
+
+- A project can no longer be registered, created or restored when its folder name matches, ignoring case, the folder name of another active or archived project. The error names that project. Existing duplicates keep working. (#5339, #5356)
+- Toasts use the color of their outcome: success green, warning yellow, error red. The new yellow warning toast stays until closed, like errors. The blocked-menu notice and Unleash notices where nothing failed are now warnings. (#5336, #5392, #5742, #5744)
+- Response close (`responseCloseIdleSeconds`) defaults to 60 s and accepts 60 to 3600 s. A saved lower value, such as the old default 30, is read as 60. (#5925, #5927)
+- The light/dark button sits just left of the screenshot camera and shows the theme it switches to (☀️ in dark mode, 🌙 in light mode). (#5917, #5922, #5924, #5931)
+
+### Fixed
+
+- On Linux, the in-app web browser shows the page inside its panel again, instead of a separate window (0.49.0) or nothing (0.50.0). (#5899, #5909)
+- The title bar's Web Server menu is no longer hidden behind an embedded web page. (#5918, #5920)
+- In browser mode, the theme button works instead of failing with `Unknown command: set_theme_light`. (#5973, #5974)
+- Importing coding agents no longer leaves Settings unsaveable with `sourceProfileConflict`: a profile set is released when no coding agent uses it any more. (#5910, #5913)
+- `coding-agent add|update --label` and `coding-agent profile add|update --label` / `--notes` accept values that start with `-`. (#5907, #5908)
+- While a Loop delivery waits for a busy orchestrator, the "A due run was coalesced into the pending Loop delivery" toast and its audit row appear once per new due run, not every few seconds. (#5954, #5956)
+- The tutorial's last step points at a visible target in every sidebar style. (#5278, #5641)
+
+### Security
+
+- `serde_json` 1.0.157 fixes RUSTSEC-2026-0649 (deserializing `RawValue` from a map skipped JSON validation) and RUSTSEC-2026-0650 (parsing untrusted input could overflow the stack). (#5882, #5883, #5888, #5889)
+
+### Notes
+
+- Documentation: how to make each coding agent show its context usage, quickstart step 3 creates agents and installs templates before the team, warning toasts and the toast eviction rule, and a known testable Root Agent hook error. (#5732, #5735, #5745, #5919)
+- Dependency update: the yanked `serde` 1.0.229 moves to 1.0.230. (#5898, #5911)
+- About 25 behavior-preserving refactor, test and CI PRs: Rust module dependency cycles broken or reduced (the largest from 280 to 160 modules), thin Tauri command adapters, shared token comparison, typed settings setters, `data-ac-testid` targets for the Questions window, CLI tests that no longer copy the debug binary for each test, and a CI gate for the Tauri alignment checker. (#5017, #5236, #5929, #5939, #5943, #5946, #5947, #5952, #5955, #5959, #5966, #5968, #5971, #5975, #5083, #5153, #4932, #5921)
+
+## 0.50.0
+
+### Added
+
+- Home has a **Tutorials** section. **Build a team: personal assistant, accountant and social media expert** walks you through creating a project, three agents, a team and a room with the real controls. **Build the same team with one message to the Root Agent** gives you one message to copy to the Root Agent, which then creates them; the app never writes into a session. (#5228, #5270, #5287, #5289)
+- **Language (Preview)** in Settings > General > Appearance and in the Welcome dialog chooses English or Spanish. The choice applies at once, only to this app or browser, and is kept after a restart. During Preview only the terminal status bar and the Welcome dialog are translated. (#5329, #5337)
+- The project menu ("Project: <name>") has **Open Project Folder**, above Archive Project. (#5333, #5334)
+- An agent without a session offers **Unleash** in its menu: it opens the Coding Agent screen and starts the agent unleashed. An agent that is already unleashed offers **Leash**, which clears the flag without starting anything. (#5328, #5332)
+- On Linux and macOS, SIGTERM, SIGHUP and SIGINT are logged (`[signal] received ...`) and the app shuts down cleanly, so sessions are saved. If shutdown hangs for 60 s, the app exits. (#5275, #5276)
+- On Linux, when stderr would go nowhere (desktop launcher or background start), it is kept in `<config-dir>/stderr.log`, with the previous run in `stderr.prev.log`. Attach both to Linux crash reports. (#5279, #5284)
+- Published blocking-menu patterns pause Claude's "Quick safety check" and Grok's "Do you trust the contents of this directory?" folder-trust prompts. Installed apps download them. (#5283, #5285)
+
+### Changed
+
+- `close-session` is available to the Root Agent, which can close any room subagent or orchestrator, and to orchestrators, which can close only subagents of their own team and room. Nothing is closed when the target's project name is ambiguous. (#5335, #5345)
+- New installs default `roomNumberMask` to `"##"`, so new rooms are named `room-01-<team>`. Saved values and existing rooms are unchanged. (#5338, #5340)
+- Two Coding Agents can no longer have the same command and environment variables. Existing duplicates still load and work, and Settings > Coding Agents shows a warning on both rows. (#5288, #5291)
+- On Linux and Windows, each instance keeps its WebView data (localStorage, cache, cookies) in `<config-dir>/webview-data/`, so a room test build or another build cannot read or delete the installed app's IPC black-box record. macOS is unchanged. (#5279, #5284)
+
+### Fixed
+
+- In **Context by agent**, the Team, Coding agent, Model at launch and Effort at launch filters keep every option while a filter is active. (#5272, #5277)
+- Saving a coding agent whose profiles are identical shows a plain message instead of `DuplicateProfileIdentity`. (#5280, #5290)
+- CLI commands no longer panic when writing to stdout fails: a closed pipe exits 0 silently; other errors print `failed printing to stdout: <error>` and exit 1. AutoClose logs a warning and skips a tick instead of panicking when its state is missing. (#5206, #5238, #5248)
+
+### Security
+
+- `dompurify` 3.5.1 fixes GHSA-hrxw-jjj6-2g2j, a bypass of its `SAFE_FOR_TEMPLATES` option. AgentsCommander does not use that option. (#5351, #5352)
+
+### Notes
+
+- Spanish, Brazilian Portuguese and Simplified Chinese READMEs, and a guide recommending Codex Scrollback mode. (#5294, #5301, #5223, #5226)
+- Dependency updates: the yanked `pin-project-lite` 0.2.17 moves to 0.2.19, and development tooling clears npm audit advisories (`cross-spawn` 7.1.2, `minimatch` 11.0.10). (#5343, #5346, #5341, #5342)
+- About 20 behavior-preserving refactor, test and CI PRs: Sonar findings, cognitive-complexity and long-function splits, sidebar accessibility roles and labels, `data-ac-testid` hooks for New Agent and New Team, logical-clock and child-process tests, and release steps loaded from pinned scripts. (#5172, #5271, #5295, #5296, #3960, #5239, #5174, #5245, #5265, #5266)
+## 0.49.0
+
+### Added
+
+- Settings > Coding Agents has **Export** and **Import** buttons. Export saves every coding agent and its A/B/C profiles to `ac-coding-agents-exports_YYYYMMDD_HHMMSS.json`; when the file contains environment variable values, a red sticky warning says so. Import adds the file's agents with new IDs (a duplicated label gets ` (N)`) to the tab draft, kept only when you press Save; an invalid file changes nothing. (#5071, #5129, #5130, #5131)
+- On Linux, when sound alerts cannot play because the GStreamer element `autoaudiosink` (gst-plugins-good) is missing, the sidebar sound icon shows a warning badge; pressing it shows the install command for Arch, Debian/Ubuntu and Fedora. (#4843, #4853)
+- Settings > General > System > Logging has **Record IPC black box (renderer freeze diagnostics)** (`ipcBlackBoxEnabled`, off by default). A change applies after a restart. (#1707, #5166)
+- Hovering the **Preflight command** box lists `%AC_REPLICA_ROOT%`, `%AC_WORKSPACE_ROOT%` and `%AC_MATRIX_ROOT%`, what each resolves to, and that other `%VAR%` markers block launch and `$VAR` is not expanded. (#5139, #5143)
+
+### Changed
+
+- A confirmed screenshot now copies the PNG image to the clipboard. The new setting **Paste image path instead of image** (`screenshotCopyPath`, off by default) keeps the old behavior of copying the file path. The PNG is always saved, and the toast reads `Screenshot saved: <path>`. (#5178, #5199)
+- Session warning toasts name the agent and offer **See terminal** when its session is live. (#5146, #5150)
+- `engines.node` is `>=22` for development and CI. (#4896, #4897)
+
+### Fixed
+
+- Quitting the app no longer hangs forever on the final session save. (#4929, #4934)
+- The team idle clock ignores PTY resize repaints and the first repaint after a restore, so they no longer count as activity. (#2158, #4957)
+- In the Open Agent dialog, choosing a repository now opens the agent picker. (#5103, #5213)
+- Closing a session can recover a stuck response-close, but only when all close work is proven idle. (#3317, #4854)
+- CLI outbox messages are written atomically, so a reader never sees a half-written message. (#5081, #5082)
+- Select dropdowns are readable on Linux (WebKitGTK), and the Context History select has enough contrast in the light theme. (#5140, #5200)
+- Sidebar, main window and resource monitor controls use native elements and correct roles for screen readers. (#4924, #4962, #5001, #4945, #5183, #5061, #5220)
+
+### Security
+
+- Rust dependency updates for RUSTSEC-2026-0592 (`url` 2.5.9) and RUSTSEC-2026-0594 (`cookie` 0.18.3). (#4863, #4864, #4987, #4988)
+
+### Notes
+
+- About 160 behavior-preserving refactor, test, documentation and CI PRs: issue references removed from code comments and test titles, module docs for every Rust file, reasons for every lint `allow`, `unwrap`/`expect` lints in production code, module-cycle cuts, Sonar findings, less PTY output copying, smaller `tokio` and `reqwest` feature sets, and fewer flaky tests. (#4860, #4868, #4878, #4900, #4949, #4965, #4981, #5181, #5182, #5188, #5198)
+## 0.48.0
+
+### Added
+
+- **Temporary Rooms**: a new sidebar category below the Root Agent creates disposable `temp-room-trNN` folders in the app config directory and runs a coding agent there (**Create new Temp Room**). Temporary Rooms are not restored when the app restarts. (#4779, #4782)
+- A temp-room agent starts limited to its own folder, receives AgentsCommander CLI credentials, and can message verified room orchestrators and the Root Agent in both directions. `%AC_REPLICA_ROOT%` resolves to the temp room's folder; `%AC_WORKSPACE_ROOT%` and `%AC_MATRIX_ROOT%` fail with a clear error, and the panel warns about them before launch. (#4780, #4809, #4786, #4793)
+- Temp-room agents support groups, Non-stop, favorites and **Edit TASK title** / **Clear task title**, like room replicas. Deleting or re-creating a `trNN` folder clears its group membership. (#4805, #4822)
+- **Unleash** / **Leash** in the replica menu (above Close Session) and on Temporary Room rows lifts or restores the workspace restrictions of a local replica after a confirmation, and restarts the session fresh. Unleashed rows show a breathing red halo. The Root Agent never shows the item. The flag is removed when its room or replica is deleted. (#4752, #4761, #4762, #4763, #4764, #4765, #4768, #4772, #4826, #4828)
+- Coding agents installed through mise are detected and skipped by the startup auto-update, which used to fail on every start. Settings > Auto-update shows "Managed by mise - update with `mise upgrade <command>`". (#4804, #4808)
+- Testable Linux builds can save a PNG of the main window with `ui-backend --selector window.snapshot --value <path>`, without moving or focusing the window. (#4248, #4848)
+- Sidebar menu controls have unique `data-ac-testid` values, keyed by path, for `ui-*` GUI tests. (#4825, #4829, #4827, #4836, #4841, #4847)
+
+### Changed
+
+- The sidebar has one regex filter. It sits in the group header stuck at the top of the sidebar ("Temporary Rooms" at scroll top, then the stuck project header) and filters temporary rooms and projects. (#4785, #4792, #4810, #4814)
+- The **WWW** button is hidden unless `webBrowserEnabled` is `true` in settings.json (off by default). The `web-browser` CLI commands are unchanged. (#4751, #4753)
+- The context-history card opens after the mouse stays 2 s on the `CTX %` badge (focus, click and touch still open it at once). All context-history text is now English. (#4796, #4797)
+- A raised hand is lowered only by Enter in that session. Scrolling, typing or arrow keys no longer lower it. (#4778, #4781)
+- npm 12 and newer skip this package's install script unless allowed. Install docs, the in-app upgrade command and the missing-executable hint now use `--allow-scripts=@mblua/agentscommander`. (#4837, #4840, #4842, #4844)
+- Releases bundle `THIRD_PARTY_NOTICES.md` and `LICENSE`, generated from the Rust and npm dependency graphs. (#4491, #4528)
+- Semver-compatible npm and Cargo dependency updates. Rust is pinned to 1.98.1 through `rust-toolchain.toml`. (#4769, #4773, #4473, #4530)
+
+### Fixed
+
+- On Linux only one GUI per executable name runs at a time, the same rule as on Windows. (#4788, #4791)
+- On Linux, Spec Board accepts spec files inside a repo instead of rejecting them as "outside every valid repo root". (#4604, #4631)
+- A render error shows a recovery card with **Try again** and **Reload** instead of a blank window. (#4461, #4479)
+- Saving Settings no longer rolls back keys written elsewhere while the modal was open, such as the temp-room agent, sidebar width or window geometry. (#4783, #4789)
+- A stuck wake no longer blocks message delivery to an agent forever. It ends with a logged, counted error, and each claimed delivery has a 300 s deadline. (#3263, #4816)
+- A poisoned internal lock no longer cascades into panics. (#98, #4730)
+- Container cleanup no longer waits 10 s and logs a false timeout when nothing is shutting down. (#4643, #4688)
+- The sticky project header is opaque in the deep-space, arctic-ops, obsidian-mesh and neon-circuit sidebar styles. Hovering a sidebar TASK title shows the full title. (#4821, #4830, #4838, #4839)
+- Session selection timing is logged off the async worker, and a create ticket is freed before the response, removing two delays and races. (#4813, #4815, #4807, #4812)
+
+### Security
+
+- Each window gets only the Tauri permissions it uses. The screenshot overlay keeps event IPC only. (#4330, #4469)
+- External Telegram text, peer messages, handoff prompts and loop prompts pass the PTY text policy before delivery. CR, ESC and other forbidden controls are rejected, never rewritten. (#4309, #4522)
+- Debug output redacts bot tokens, session tokens, API keys and other settings secrets. (#4475, #4487, #4637, #4660, #4638, #4745)
+- The RTK hooks for Claude Code no longer auto-approve the commands they rewrite; Claude Code's normal permission flow decides. (#4583, #4586)
+
+### Notes
+
+- About 105 behavior-preserving refactor and test PRs. CI adds CodeQL, cargo deny, ESLint, Prettier, an npm audit gate, a PR net-line budget, per-test flaky rates and SHA-pinned actions; TypeScript enables `noImplicitOverride`, `noUnusedLocals` and `noUncheckedIndexedAccess`. (#4315, #4337, #4591, #4633, #4460, #4537, #4596, #4615, #4490, #4738, #4715, #4736, #4527, #4718, #4690, #4700, #4571, #4585, #4587, #4612, #4652, #4671)
+- Security threat model, module map, frontend state map and SAFETY notes for every `unsafe` block. (#4493, #4509, #4526, #4532, #4580, #4594, #4653, #4662, #4743)
 ## 0.47.0
 
 ### Added

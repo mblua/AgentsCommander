@@ -1,7 +1,9 @@
 use super::*;
-// #612 the gate's enabled()/log() are `log::Log` trait methods; bring the
+// The gate's enabled()/log() are `log::Log` trait methods; bring the
 // trait into scope so the tests can call them on a `LevelGateLogger` value.
 use log::Log;
+#[cfg(target_os = "linux")]
+mod stderr_capture;
 
 /// Build an `ErrorLogEntry` carrying `message`; the other fields are fixed.
 fn entry(message: &str) -> ErrorLogEntry {
@@ -14,7 +16,7 @@ fn entry(message: &str) -> ErrorLogEntry {
     }
 }
 
-/// #3036 — an entry of emission-site type `type_id` carrying `message`.
+/// An entry of emission-site type `type_id` carrying `message`.
 fn typed(type_id: &str, message: &str) -> ErrorLogEntry {
     ErrorLogEntry {
         type_id: type_id.to_string(),
@@ -22,7 +24,7 @@ fn typed(type_id: &str, message: &str) -> ErrorLogEntry {
     }
 }
 
-/// #3036 — `typeId` of a synthetic record at `(target, file, line)`.
+/// `typeId` of a synthetic record at `(target, file, line)`.
 fn type_of(target: &str, file: Option<&str>, line: Option<u32>, msg: &str) -> String {
     ErrorLogEntry::from_record(
         String::new(),
@@ -119,7 +121,7 @@ fn from_record_copies_all_fields_and_keeps_newlines() {
     assert_eq!(built.message, "line one\nline two");
 }
 
-/// #280 LOW-3 — companion to `from_record_redacts_telegram_token_in_message`
+/// LOW-3 — companion to `from_record_redacts_telegram_token_in_message`
 /// for the Gemini `?key=` shape. The voice.rs source-side fix moves
 /// the API key out of the URL entirely, but this defense-in-depth
 /// scrub catches any future caller that re-introduces the query
@@ -149,7 +151,7 @@ fn from_record_redacts_gemini_key_in_message() {
     );
 }
 
-/// #280 — the error modal payload reaches the UI; secrets must be
+/// The error modal payload reaches the UI; secrets must be
 /// scrubbed at `from_record` time so even a future caller that bypassed
 /// the source-side redaction in api.rs cannot leak a token into the
 /// frontend.
@@ -194,7 +196,7 @@ fn error_log_entry_serializes_camel_case() {
     assert!(!json.contains("type_id"), "snake_case leaked: {json}");
 }
 
-// ── #3036 error-popup mute tests ────────────────────────────────
+// ── Error-popup mute tests ────────────────────────────────
 
 #[test]
 fn type_id_groups_by_emission_site_only() {
@@ -345,7 +347,11 @@ fn issue_3083_real_file_gate_format_append_and_private_rejection() {
         {
             let mut builder = env_logger::Builder::new();
             builder.parse_filters(GATE_INNER_FILTER);
-            install_format(&mut builder, Arc::new(Some(build_app_log(tmp.path(), 0))));
+            install_format(
+                &mut builder,
+                Arc::new(Some(build_app_log(tmp.path(), 0))),
+                true,
+            );
             let gate = LevelGateLogger {
                 inner: builder.build(),
                 level: Arc::new(AtomicU8::new(level as u8)),
@@ -396,6 +402,7 @@ fn issue_3083_real_file_rotation_and_continuity() {
         install_format(
             &mut builder,
             Arc::new(Some(build_app_log(tmp.path(), APP_LOG_MAX_BYTES - 1))),
+            true,
         );
         let gate = LevelGateLogger {
             inner: builder.build(),
@@ -432,7 +439,11 @@ fn muted_type_is_skipped_by_real_logger_but_still_written_and_redacted() {
     {
         let mut builder = env_logger::Builder::new();
         builder.parse_filters(GATE_INNER_FILTER);
-        install_format(&mut builder, Arc::new(Some(build_app_log(tmp.path(), 0))));
+        install_format(
+            &mut builder,
+            Arc::new(Some(build_app_log(tmp.path(), 0))),
+            true,
+        );
         let gate = LevelGateLogger {
             inner: builder.build(),
             level: Arc::new(AtomicU8::new(log::Level::Error as u8)),
@@ -510,7 +521,7 @@ fn sink_drops_oldest_entries_past_the_cap() {
     );
 }
 
-// ── #280 §2 — app.log rotation tests ──────────────────────────────
+// ── App.log rotation tests ──────────────────────────────
 
 /// Build a synthetic `AppLogFile` rooted at `dir`. `bytes` is preloaded
 /// so the tests can drive `rotate()` directly without needing to write
@@ -657,7 +668,7 @@ fn rotate_is_idempotent_under_concurrent_invocations() {
     );
 }
 
-// ── #612 runtime log-level gate tests ───────────────────────────
+// ── Runtime log-level gate tests ───────────────────────────
 
 /// Build the fixed inner `env_logger::Logger` for the gate WITHOUT reading
 /// `RUST_LOG` (hermetic): `Builder::new()` + the exact production filter, so a
@@ -789,7 +800,7 @@ fn level_gate_atomic_flip_changes_verdict_at_runtime() {
     assert!(!admits(&gate, log::Level::Debug, "agentscommander_lib::x"));
 }
 
-/// R2 (grinch): the #264 error-sink now sits BEHIND the new gate plumbing.
+/// R2 (grinch): the error-sink now sits BEHIND the new gate plumbing.
 /// Prove an ERROR record is NOT dropped by the gate at the STRICTEST
 /// selectable level (Error) and still reaches `error_sink()` through the
 /// reused format closure (`install_format`'s #264 tee). `error_sink()` is a
@@ -799,7 +810,7 @@ fn level_gate_atomic_flip_changes_verdict_at_runtime() {
 /// test, so the entry cannot be stolen between `log()` and `drain()`.
 #[test]
 fn error_record_survives_gate_at_strictest_level_and_reaches_264_sink() {
-    // #1883 — hold the shared sink-drain lock for the whole window: the
+    // Hold the shared sink-drain lock for the whole window: the
     // async mailbox test also read-and-clears this process-wide sink, so
     // drains must serialize. `blocking_lock()` is safe here because this
     // `#[test]` runs outside Tokio.
@@ -807,8 +818,8 @@ fn error_record_survives_gate_at_strictest_level_and_reaches_264_sink() {
     let mut builder = env_logger::Builder::new();
     builder.parse_filters(GATE_INNER_FILTER);
     // No app.log file: an empty log_state makes the closure's file branch a
-    // no-op; the #264 tee path is independent of the file sink.
-    install_format(&mut builder, Arc::new(None::<Arc<AppLogFile>>));
+    // no-op; the tee path is independent of the file sink.
+    install_format(&mut builder, Arc::new(None::<Arc<AppLogFile>>), true);
     let gate = LevelGateLogger {
         inner: builder.build(),
         level: Arc::new(AtomicU8::new(log::Level::Error as u8)),
@@ -867,7 +878,8 @@ fn error_emit_loop_coalesces_orders_drains_and_wakes() {
     let wake = Arc::new(CaptureWake::default());
     let waker = Waker::from(Arc::clone(&wake));
     let mut context = Context::from_waker(&waker);
-    let mut future = std::pin::pin!(error_emit_loop(&sink, &events));
+    let shutdown = tokio_util::sync::CancellationToken::new();
+    let mut future = std::pin::pin!(error_emit_loop(&sink, &events, &shutdown));
     for message in ["first", "second", "third"] {
         sink.capture(entry(message));
     }
@@ -941,4 +953,27 @@ fn fresh_app_log_collision_preserves_bytes_with_append_fallback() {
     let mut file = debug_logs::open_app_log_append(&path).expect("append fallback");
     debug_logs::append_app_log(&mut file, b"_AFTER").expect("append bytes");
     assert_eq!(std::fs::read(&path).unwrap(), b"SEEDED_AFTER");
+}
+
+struct NoopErrorEvents;
+
+impl ErrorLogEvents for NoopErrorEvents {
+    fn error_log_event(&self) {}
+}
+
+#[tokio::test]
+async fn error_emit_task_stops_when_owner_cancels() {
+    let owner = tokio_util::sync::CancellationToken::new();
+    let task = tokio::spawn(spawn_error_emit_task(NoopErrorEvents, owner.child_token()));
+    tokio::task::yield_now().await;
+    assert!(
+        !task.is_finished(),
+        "emit task must run until its owner closes"
+    );
+    owner.cancel();
+    let stopped = tokio::time::timeout(std::time::Duration::from_secs(5), task).await;
+    assert!(
+        matches!(stopped, Ok(Ok(()))),
+        "error emit task kept running after its owner cancelled: {stopped:?}"
+    );
 }

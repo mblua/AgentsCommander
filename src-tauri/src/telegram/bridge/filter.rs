@@ -1,3 +1,11 @@
+//! Telegram bridge output filtering: which terminal rows get sent to Telegram.
+//! `RowTracker` emits a vt100 row only after it stays unchanged for the stabilization time,
+//! and dedupes emitted content. The `AgentFilter` trait drops TUI chrome per agent:
+//! `ClaudeCodeFilter` by default and `AgyFilter` for Antigravity, chosen by `filter_for_agent`.
+//! It does not send messages; the bridge does that with the returned lines.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use crate::session::profile::CodingAgentKind;
 use std::collections::HashSet;
 use tokio::time::Duration;
@@ -284,7 +292,7 @@ fn is_low_alnum_line(trimmed: &str) -> bool {
 
 /// Chrome patterns for the Antigravity (agy) TUI, contains-based on the raw
 /// line. `Google AI Pro` covers the vertical-logo account row
-/// (`mariano.blua@gmail.com (Google AI Pro)`) — stable plan name, low collision.
+/// (`tester@example.com (Google AI Pro)`) — stable plan name, low collision.
 const AGY_CHROME_PATTERNS: &[&str] = &[
     "? for shortcuts",
     "esc to cancel",
@@ -343,6 +351,7 @@ impl AgentFilter for AgyFilter {
         }
 
         // Bare single non-alphanumeric glyph (loose `●` / `○` decoration).
+        #[allow(clippy::unwrap_used, reason = "count() == 1 guarantees a first char")]
         if trimmed.chars().count() == 1 && !trimmed.chars().next().unwrap().is_alphanumeric() {
             return false;
         }

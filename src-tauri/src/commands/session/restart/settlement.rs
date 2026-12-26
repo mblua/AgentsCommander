@@ -1,3 +1,9 @@
+//! Restart settlement: old runtime teardown, replacement finalization and publication.
+//! Tears down the old PTY and resource group, detaches Telegram, releases reader demands,
+//! commits the replacement with the old row removed, and publishes created, destroyed and
+//! selection events. `finalize_failed_restart` removes the old row when the restart fails.
+//! Owns no state; the flow order lives in `restart::execution`.
+
 use super::super::co_managed::raise_room_reader_demand;
 use super::super::create::{purge_session_side_state, CreateCompletion, DeferredCreateOutput};
 use super::super::telegram::{
@@ -230,11 +236,11 @@ pub(crate) async fn publish_restart_after_warnings<R: tauri::Runtime>(
     publication: Option<crate::session::selection::LifecycleEffectGuard>,
 ) -> Result<SessionInfo, String> {
     let app = transaction.app();
-    // (#756) C3: mirror the honored fresh intent into the coordinator clocks so
+    // C3: mirror the honored fresh intent into the coordinator clocks so
     // it survives record destruction (idle auto-close, manual close destroy the
     // record that carries start_fresh_on_restore). Self-gates on coordinators
     // inside the helper; root agents are never coordinators, so this is a no-op
-    // for them. Self-handoff-and-switch (#668) respawns through this function
+    // for them. Self-handoff-and-switch respawns through this function
     // and inherits the mirror automatically.
     if restart_start_fresh {
         crate::commands::pty::write_start_fresh_mirror_for_session(app, new_uuid, true).await;
@@ -358,10 +364,10 @@ pub(crate) async fn teardown_old_for_restart<R: tauri::Runtime>(
                 });
             }
             Ok(Err(CleanupFailure::Ordinary(error))) => {
-                log::warn!("[restart] resource cleanup failed session={session_id}: {error}")
+                log::warn!("[restart] resource cleanup failed session={session_id}: {error}");
             }
             Err(error) => {
-                log::warn!("[restart] resource cleanup task failed session={session_id}: {error}")
+                log::warn!("[restart] resource cleanup task failed session={session_id}: {error}");
             }
         }
     }
@@ -482,7 +488,7 @@ pub(crate) async fn accept_restart_teardown<R: tauri::Runtime>(
     }
 }
 
-/// #1171 - this covers BOTH restart paths: `execute_restart_transaction`'s success path and
+/// This covers BOTH restart paths: `execute_restart_transaction`'s success path and
 /// `finalize_failed_restart`. A restart is a normal flow - it is in the invoke handler, the
 /// mailbox calls it, and a bulk settings save can restart sessions - so without the purge here
 /// every restart would orphan up to 500 ring entries under an id that is already gone from the

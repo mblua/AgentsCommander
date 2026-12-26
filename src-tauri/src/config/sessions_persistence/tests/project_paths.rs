@@ -411,7 +411,7 @@ async fn purge_sessions_outside_project_paths_keeps_archived_session_when_retent
     assert_eq!(saved_names, vec!["active", "archived"]);
 }
 
-/// #698 grinch HIGH regression — the orphan purge must take
+/// Grinch HIGH regression — the orphan purge must take
 /// `sessions_save_lock()` and re-read `sessions.json` INSIDE that lock, so it
 /// can never overwrite a raise-hand that another locked writer persisted
 /// after the purge began. We drive the exact interleaving deterministically:
@@ -529,10 +529,10 @@ fn project_path_comparison_is_boundary_safe() {
 #[cfg(windows)]
 #[test]
 fn project_path_comparison_is_case_insensitive_on_windows() {
-    let project_paths = vec![r"C:\Users\Maria\Project".to_string()];
+    let project_paths = vec![r"C:\Users\Tester\Project".to_string()];
 
     assert!(working_directory_under_any_project_path(
-        r"c:\users\maria\project\.ac\wg-1\__agent_a",
+        r"c:\users\tester\project\.ac\wg-1\__agent_a",
         &project_paths
     ));
 }
@@ -540,10 +540,10 @@ fn project_path_comparison_is_case_insensitive_on_windows() {
 #[cfg(windows)]
 #[test]
 fn project_path_comparison_handles_windows_verbatim_cwd() {
-    let project_paths = vec![r"C:\Users\Maria\Project".to_string()];
+    let project_paths = vec![r"C:\Users\Tester\Project".to_string()];
 
     assert!(working_directory_under_any_project_path(
-        r"\\?\C:\Users\Maria\Project\.ac\wg-1\__agent_a",
+        r"\\?\C:\Users\Tester\Project\.ac\wg-1\__agent_a",
         &project_paths
     ));
 }
@@ -599,4 +599,31 @@ fn load_sessions_from_path_normalizes_windows_verbatim_paths() {
     assert_eq!(loaded.len(), 1);
     assert_eq!(loaded[0].working_directory, r"C:\repo\.ac\wg-1\__agent_a");
     assert_eq!(loaded[0].git_repos[0].source_path, r"\\server\share\repo");
+}
+
+#[test]
+fn partition_orphaned_sessions_keeps_temp_room_rows() {
+    let base = crate::config::config_dir().expect("config dir");
+    let sessions = vec![
+        PersistedSession {
+            name: "temp".into(),
+            working_directory: base.join("temp-room-tr01").to_string_lossy().into_owned(),
+            status: Some(SessionStatus::Exited(0)),
+            ..Default::default()
+        },
+        PersistedSession {
+            name: "unrelated".into(),
+            working_directory: "C:/projects/removed/.ac/wg-1/__agent_dev-rust".into(),
+            status: Some(SessionStatus::Exited(0)),
+            ..Default::default()
+        },
+    ];
+    let (kept, drops) =
+        crate::config::sessions_persistence::project_scope::partition_orphaned_sessions(
+            sessions,
+            &["C:/projects/current".to_string()],
+        );
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].name, "temp");
+    assert_eq!(drops.len(), 1);
 }

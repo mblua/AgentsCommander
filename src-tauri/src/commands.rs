@@ -1,7 +1,11 @@
+//! Tauri command handlers exposed to the frontend, grouped by feature.
+
 pub mod ac_discovery;
 pub(crate) mod agent_creator;
+pub(crate) mod audio_sink;
 pub(crate) mod co_managed;
 pub(crate) mod codex_resolver;
+pub(crate) mod coding_agents_transfer;
 pub(crate) mod config;
 pub(crate) mod context_history;
 pub(crate) mod entity_creation;
@@ -11,6 +15,7 @@ pub(crate) mod non_stop;
 pub(crate) mod phone;
 pub(crate) mod project_settings;
 pub mod pty;
+pub(crate) mod question_board;
 pub(crate) mod quit_gate;
 pub(crate) mod repos;
 pub(crate) mod resource_monitor;
@@ -21,7 +26,9 @@ pub(crate) mod session_warnings;
 pub mod spec_board;
 pub(crate) mod task;
 pub(crate) mod telegram;
+pub(crate) mod temp_rooms;
 pub(crate) mod testability;
+pub(crate) mod unleashed_replicas;
 pub(crate) mod voice;
 pub(crate) mod web;
 pub(crate) mod web_browser;

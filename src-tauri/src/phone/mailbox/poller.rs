@@ -1,3 +1,11 @@
+//! Mailbox poller core: the `MailboxPoller` struct with retry, claim and wake lane state.
+//! Collects project refresh requests and delivers claimed wakes within `WAKE_DELIVERY_DEADLINE`.
+//! Reserves response requests and defines owned peer wake types such as `OwnedPeerWakeStep`.
+//! Evaluates the purge gate (`PurgeGatePeer`, `PurgeDecision`) and reads BOM-tolerant text.
+//! Most delivery logic lives in sibling modules that extend `MailboxPoller`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use super::handoff::release_wake_claim;
 use super::notice::{
     canonical_project_refresh_path, project_refresh_priority, ProjectRefreshEventPayload,
@@ -20,11 +28,12 @@ use crate::pty::backend::SessionBackendKind;
 use crate::pty::manager::PtyManager;
 use crate::session::session::Session;
 use crate::session::session::SessionCommunicationKind;
-use crate::HashMap;
+use std::collections::HashMap;
 use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::time::Duration;
 use uuid::Uuid;
 
 pub(crate) fn collect_project_refresh_requests(requests_dir: &Path) -> ProjectRefreshPollBatch {
@@ -101,6 +110,119 @@ pub(crate) fn collect_project_refresh_requests(requests_dir: &Path) -> ProjectRe
     batch
 }
 
+/// #3263 - a claimed wake that never ends still holds its lane, worker slot and claim.
+pub(crate) const WAKE_DELIVERY_DEADLINE: Duration = Duration::from_secs(300);
+pub(crate) const ERR_WAKE_DELIVERY_TIMEOUT: &str = "wake delivery timed out";
+
+pub(super) type WakeDeadline = (tokio::time::Instant, Duration);
+
+impl MailboxPoller {
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::unused_self,
+            reason = "The timeout override belongs to the test poller"
+        )
+    )]
+    pub(super) fn wake_deadline(&self) -> WakeDeadline {
+        #[cfg(test)]
+        let duration = self
+            .test_hooks
+            .as_ref()
+            .and_then(|hooks| *hooks.wake_delivery_deadline.lock().unwrap())
+            .unwrap_or(WAKE_DELIVERY_DEADLINE);
+        #[cfg(not(test))]
+        let duration = WAKE_DELIVERY_DEADLINE;
+        (tokio::time::Instant::now() + duration, duration)
+    }
+}
+
+fn wake_end(msg: &OutboxMessage, duration: Duration, shutdown: bool) -> String {
+    let error = if shutdown {
+        "wake replacement cancelled: stage=shutdown".into()
+    } else {
+        format!(
+            "{ERR_WAKE_DELIVERY_TIMEOUT}: stage=deadline after {}s",
+            duration.as_secs()
+        )
+    };
+    log_wake_ended_without_input(&msg.id, &msg.to, None, &error);
+    error
+}
+
+pub(super) struct ReplacementWait<'a> {
+    pub msg: &'a OutboxMessage,
+    pub deadline: WakeDeadline,
+    pub shutdown: Option<tokio_util::sync::CancellationToken>,
+    pub delay: Duration,
+    pub source: Option<(
+        crate::session::create_contracts::OwnedReplacementCreateRequest,
+        crate::path_identity::VerifiedPathIdentity,
+    )>,
+}
+
+impl ReplacementWait<'_> {
+    pub fn check(&self) -> Result<(), String> {
+        let shutdown = self.shutdown.as_ref().is_some_and(|s| s.is_cancelled());
+        if shutdown || tokio::time::Instant::now() >= self.deadline.0 {
+            return Err(wake_end(self.msg, self.deadline.1, shutdown));
+        }
+        Ok(())
+    }
+
+    pub async fn run<T>(&self, future: impl std::future::Future<Output = T>) -> Result<T, String> {
+        self.check()?;
+        let cancelled = async {
+            match &self.shutdown {
+                Some(token) => token.cancelled().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = cancelled => Err(wake_end(self.msg, self.deadline.1, true)),
+            _ = tokio::time::sleep_until(self.deadline.0) =>
+                Err(wake_end(self.msg, self.deadline.1, false)),
+            value = future => Ok(value),
+        }
+    }
+
+    pub async fn pause(&mut self, reason: &str) -> Result<(), String> {
+        if self.delay == Duration::from_millis(500) {
+            log::debug!(
+                "[mailbox] replacement pause message={} reason={reason}",
+                self.msg.id
+            );
+        }
+        self.run(tokio::time::sleep(self.delay)).await?;
+        self.check()?;
+        self.delay = (self.delay * 2).min(Duration::from_secs(2));
+        Ok(())
+    }
+}
+
+/// #3263 - bounds the waiter only; a detached owned core keeps running.
+async fn deliver_within_deadline<S: MailboxHost>(
+    delivery: &MailboxPoller,
+    app: &S,
+    validated: &ValidatedWake,
+) -> Result<OutboxMessage, String> {
+    let deadline = delivery.wake_deadline();
+    #[cfg(test)]
+    if delivery
+        .test_hooks
+        .as_ref()
+        .is_some_and(|h| h.replacement.lock().unwrap().slow_worker)
+    {
+        tokio::time::advance(Duration::from_millis(500)).await;
+    }
+    let delivered = delivery.deliver_validated_wake(app, validated, false, Some(deadline));
+    match tokio::time::timeout_at(deadline.0, delivered).await {
+        Ok(result) => result,
+        Err(_elapsed) => Err(wake_end(&validated.message, deadline.1, false)),
+    }
+}
+
 /// (#1399) The detached delivery tail: deliver, archive on success, and on
 /// any failure rename the claim back before the outcome is sent, so by the
 /// time the scanner drains it the origin path is valid again and the
@@ -120,7 +242,7 @@ pub(crate) async fn deliver_claimed_wake<S: MailboxHost>(
         .response
         .as_ref()
         .map(ResponseWakeWork::candidate_disposal);
-    match delivery.deliver_validated_wake(app, validated, false).await {
+    match deliver_within_deadline(delivery, app, validated).await {
         // `claim.parent()` is the outbox dir, so delivered/ is derived exactly
         // as it is today and the destination still comes from `msg.id`. The
         // delivered JSON carries the receipt annotation (#1635-2 D4).
@@ -509,7 +631,37 @@ pub(crate) type SpawnedPeerWake = (
 pub(crate) enum OwnedPeerWakeStep {
     Delivered(OutboxMessage),
     Relist,
-    Retained,
+    Retained(RetainedExit),
+}
+
+/// #3263 - an owned wake that ends without writing input; the error is counted and retried.
+pub(crate) const ERR_WAKE_RETAINED: &str = "wake retained without input";
+
+pub(crate) struct RetainedExit {
+    pub(crate) stage: &'static str,
+    pub(crate) session: Option<Uuid>,
+}
+
+impl RetainedExit {
+    pub(crate) fn step(stage: &'static str, session: Option<Uuid>) -> OwnedPeerWakeStep {
+        OwnedPeerWakeStep::Retained(Self { stage, session })
+    }
+}
+
+pub(crate) fn log_wake_ended_without_input(
+    message_id: &str,
+    target: &str,
+    session: Option<Uuid>,
+    reason: &str,
+) {
+    let session = session.map_or_else(|| "unknown".to_string(), |id| id.to_string());
+    log::warn!(
+        "[mailbox] #3263 wake ended without input message={} target={} session={} reason={}",
+        message_id,
+        target,
+        session,
+        reason
+    );
 }
 
 pub(crate) struct OwnedPeerWakeExecution {
@@ -652,106 +804,119 @@ pub(crate) fn evaluate_gate(peers: &[PurgeGatePeer], quiet: std::time::Duration)
     let mut results = Vec::with_capacity(peers.len());
 
     for peer in peers {
-        if peer.live.is_empty() {
-            results.push(PurgePeerResult {
-                fqn: peer.fqn.clone(),
-                purgeable: true,
-                outcome: "skipped",
-                idle_ms: None,
-                silence_ms: None,
-                watcher_idle: false,
-                mirror_idle: true,
-                resize_settled: true,
-                session_ids: peer.all_session_ids.clone(),
-            });
-            continue;
-        }
-
-        let mut peer_purgeable = true;
-        let mut saw_untracked_failure = false;
-        let mut saw_busy_failure = false;
-        let mut saw_resize_only_failure = false;
-        let mut idle_ms: Option<u128> = None;
-        let mut silence_ms: Option<u128> = None;
-        let mut watcher_idle = true;
-        let mut mirror_idle = true;
-        let mut resize_settled = true;
-
-        for session in &peer.live {
-            let r = &session.readiness;
-            let effective_quiet = quiet.max(r.idle_threshold);
-            let m_idle = session.mirror_idle;
-            let r_settled = match r.last_resize_age {
-                None => true,
-                Some(a) => a >= r.resize_grace + effective_quiet,
-            };
-            let activity_ok = matches!(r.activity_age, Some(a) if a >= effective_quiet);
-            let purgeable = activity_ok && r.watcher_idle && m_idle && r_settled;
-
-            if !purgeable {
-                peer_purgeable = false;
-                if r.activity_age.is_none() {
-                    saw_untracked_failure = true;
-                } else if !r_settled && activity_ok && r.watcher_idle && m_idle {
-                    saw_resize_only_failure = true;
-                } else {
-                    saw_busy_failure = true;
-                }
-            }
-
-            if let Some(a) = r.activity_age {
-                idle_ms = Some(idle_ms.map_or(a.as_millis(), |m: u128| m.min(a.as_millis())));
-            }
-            if let Some(s) = r.silence_age {
-                silence_ms = Some(silence_ms.map_or(s.as_millis(), |m: u128| m.min(s.as_millis())));
-            }
-            if !r.watcher_idle {
-                watcher_idle = false;
-            }
-            if !m_idle {
-                mirror_idle = false;
-            }
-            if !r_settled {
-                resize_settled = false;
-            }
-        }
-
-        if !peer_purgeable {
+        let result = evaluate_peer(peer, quiet);
+        if !result.purgeable {
             passed = false;
         }
-
-        // (#885 E-5) Distinguish resize-unsettled from busy, but aggregate
-        // across all live sessions for the peer. `resize_unsettled` is only
-        // honest when resize is the sole failing leg for every failing live
-        // session. Unknown liveness is more important than either diagnostic.
-        let peer_outcome = if peer_purgeable {
-            "skipped"
-        } else if saw_untracked_failure {
-            "untracked"
-        } else if saw_busy_failure {
-            "busy"
-        } else if saw_resize_only_failure {
-            "resize_unsettled"
-        } else {
-            "busy"
-        };
-
-        results.push(PurgePeerResult {
-            fqn: peer.fqn.clone(),
-            purgeable: peer_purgeable,
-            outcome: peer_outcome,
-            idle_ms,
-            silence_ms,
-            watcher_idle,
-            mirror_idle,
-            resize_settled,
-            session_ids: peer.all_session_ids.clone(),
-        });
+        results.push(result);
     }
 
     PurgeDecision {
         passed,
         peers: results,
+    }
+}
+
+fn evaluate_peer(peer: &PurgeGatePeer, quiet: std::time::Duration) -> PurgePeerResult {
+    if peer.live.is_empty() {
+        return PurgePeerResult {
+            fqn: peer.fqn.clone(),
+            purgeable: true,
+            outcome: "skipped",
+            idle_ms: None,
+            silence_ms: None,
+            watcher_idle: false,
+            mirror_idle: true,
+            resize_settled: true,
+            session_ids: peer.all_session_ids.clone(),
+        };
+    }
+
+    let mut peer_purgeable = true;
+    let mut saw_untracked_failure = false;
+    let mut saw_busy_failure = false;
+    let mut saw_resize_only_failure = false;
+    let mut idle_ms: Option<u128> = None;
+    let mut silence_ms: Option<u128> = None;
+    let mut watcher_idle = true;
+    let mut mirror_idle = true;
+    let mut resize_settled = true;
+
+    for session in &peer.live {
+        let r = &session.readiness;
+        let effective_quiet = quiet.max(r.idle_threshold);
+        let m_idle = session.mirror_idle;
+        let r_settled = match r.last_resize_age {
+            None => true,
+            Some(a) => a >= r.resize_grace + effective_quiet,
+        };
+        let activity_ok = matches!(r.activity_age, Some(a) if a >= effective_quiet);
+        let purgeable = activity_ok && r.watcher_idle && m_idle && r_settled;
+
+        if !purgeable {
+            peer_purgeable = false;
+            if r.activity_age.is_none() {
+                saw_untracked_failure = true;
+            } else if !r_settled && activity_ok && r.watcher_idle && m_idle {
+                saw_resize_only_failure = true;
+            } else {
+                saw_busy_failure = true;
+            }
+        }
+
+        if let Some(a) = r.activity_age {
+            idle_ms = Some(idle_ms.map_or(a.as_millis(), |m: u128| m.min(a.as_millis())));
+        }
+        if let Some(s) = r.silence_age {
+            silence_ms = Some(silence_ms.map_or(s.as_millis(), |m: u128| m.min(s.as_millis())));
+        }
+        if !r.watcher_idle {
+            watcher_idle = false;
+        }
+        if !m_idle {
+            mirror_idle = false;
+        }
+        if !r_settled {
+            resize_settled = false;
+        }
+    }
+
+    let failures = (
+        saw_untracked_failure,
+        saw_busy_failure,
+        saw_resize_only_failure,
+    );
+    let outcome = peer_outcome(peer_purgeable, failures);
+
+    PurgePeerResult {
+        fqn: peer.fqn.clone(),
+        purgeable: peer_purgeable,
+        outcome,
+        idle_ms,
+        silence_ms,
+        watcher_idle,
+        mirror_idle,
+        resize_settled,
+        session_ids: peer.all_session_ids.clone(),
+    }
+}
+
+// (#885 E-5) Distinguish resize-unsettled from busy, but aggregate
+// across all live sessions for the peer. `resize_unsettled` is only
+// honest when resize is the sole failing leg for every failing live
+// session. Unknown liveness is more important than either diagnostic.
+fn peer_outcome(peer_purgeable: bool, failures: (bool, bool, bool)) -> &'static str {
+    let (saw_untracked_failure, saw_busy_failure, saw_resize_only_failure) = failures;
+    if peer_purgeable {
+        "skipped"
+    } else if saw_untracked_failure {
+        "untracked"
+    } else if saw_busy_failure {
+        "busy"
+    } else if saw_resize_only_failure {
+        "resize_unsettled"
+    } else {
+        "busy"
     }
 }
 

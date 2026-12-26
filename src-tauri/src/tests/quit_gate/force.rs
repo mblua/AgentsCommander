@@ -5,15 +5,19 @@ use super::*;
 #[tokio::test]
 async fn force_supersedes_the_original_waiter_with_one_exit() {
     let (gate, host, dyn_host, _clock) = new_gate();
+    assert_eq!(gate.exit_snapshot(), "unclaimed");
     gate.register("spec-board");
     let quit = spawn_quit(&gate, &dyn_host, "attempt-1");
     settle().await;
 
     let forced = force_quit(&gate, &dyn_host, Some(1)).await;
     assert_eq!(forced, QuitOutcome::exiting(1));
+    assert_eq!(gate.exit_snapshot(), "gate(1)");
+    assert!(!gate.claim_signal_exit());
 
     let original = quit.await.unwrap().unwrap();
     assert_eq!(original, QuitOutcome::exiting(1));
+    assert_eq!(gate.exit_snapshot(), "gate(1)");
     assert_eq!(host.exits(), 1, "exit is called exactly once");
 }
 
@@ -38,11 +42,13 @@ async fn force_after_abort_is_stale_and_never_exits() {
     settle().await;
     apply_quit_gate_effects(host.as_ref(), &gate.resolve("spec-board", 1, false));
     quit.await.unwrap().unwrap();
+    assert_eq!(gate.exit_snapshot(), "unclaimed");
 
     assert_eq!(
         force_quit(&gate, &dyn_host, Some(1)).await,
         QuitOutcome::stale(1)
     );
+    assert_eq!(gate.exit_snapshot(), "unclaimed");
     assert_eq!(host.exits(), 0);
 }
 
@@ -106,12 +112,17 @@ async fn force_bumps_the_allocator_so_the_next_round_is_distinct() {
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(gate.exit_snapshot(), "gate(1)");
     assert!(
         next.epoch > 1,
         "epoch {} must be past the forced one",
         next.epoch
     );
-    assert_eq!(host.exits(), 2, "the new round exits on its own account");
+    assert_eq!(
+        host.exits(),
+        1,
+        "the later round reaches Exiting but never calls exit again (one exit per process)"
+    );
 }
 
 // --- cancellation / drop -------------------------------------------------
@@ -437,4 +448,72 @@ fn exactly_one_production_exit_site() {
         1,
         "quit gate must keep exactly one AppHandle::exit site"
     );
+}
+
+#[tokio::test]
+async fn signal_claim_survives_normal_round() {
+    let (gate, host, dyn_host, _clock) = new_gate();
+    assert!(gate.claim_signal_exit());
+    assert_eq!(gate.exit_snapshot(), "signal");
+    let result = spawn_quit(&gate, &dyn_host, "attempt-1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result, QuitOutcome::exiting(1));
+    assert_eq!(gate.exit_snapshot(), "signal");
+    assert_eq!(host.exits(), 0);
+}
+
+#[test]
+fn quit_diagnostic_ipc() {
+    use serde_json::{json, Value};
+    let app = tauri::test::mock_builder()
+        .invoke_handler(tauri::generate_handler![
+            crate::commands::quit_gate::append_quit_diagnostic
+        ])
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let main = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let detached = tauri::WebviewWindowBuilder::new(&app, "terminal-1", Default::default())
+        .build()
+        .unwrap();
+    let invoke = |window: &tauri::WebviewWindow<tauri::test::MockRuntime>, record: Value| {
+        tauri::test::get_ipc_response(
+            window,
+            tauri::webview::InvokeRequest {
+                cmd: "append_quit_diagnostic".into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: crate::test_support::LOCAL_IPC_ORIGIN.parse().unwrap(),
+                body: tauri::ipc::InvokeBody::Json(json!({ "record": record })),
+                headers: Default::default(),
+                invoke_key: tauri::test::INVOKE_KEY.to_string(),
+            },
+        )
+        .map(|body| body.deserialize::<Value>().unwrap())
+    };
+    let valid = json!({"closeId":"quit-a-1","stage":"count-ok","count":0});
+    assert_eq!(invoke(&main, valid.clone()), Ok(Value::Null));
+    assert_eq!(
+        invoke(&detached, valid.clone()),
+        Err(json!("main window required"))
+    );
+    for (key, value) in [
+        ("closeId", json!("quit-a-1\n")),
+        ("closeId", json!(format!("quit-{}-1", "a".repeat(58)))),
+        ("stage", json!("unknown")),
+        ("extra", json!(0)),
+        ("epoch", json!(9_007_199_254_740_992_u64)),
+        ("count", json!(-1)),
+        ("count", json!(4_294_967_296_u64)),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[key] = value;
+        assert_eq!(
+            invoke(&main, invalid),
+            Err(json!("invalid quit diagnostic"))
+        );
+    }
 }

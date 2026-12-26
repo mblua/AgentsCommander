@@ -14,7 +14,7 @@ import {
 import { sessionsStore } from "../stores/sessions";
 import type { AgentConfig, Session } from "../../shared/types";
 
-// #2482 p7 - the weekly-quota fill on the ROOM-REPLICA agent chip. Every case
+// The weekly-quota fill on the ROOM-REPLICA agent chip. Every case
 // resolves the chip through its row and asserts the NodeList length first: a
 // missing chip must fail, never pass a "no quota-fill" check.
 const projectPath = "C:\\Project";
@@ -27,7 +27,10 @@ const coordSessionId = "coord-session";
 const workerSessionId = "worker-session";
 
 const replicaChip = (root: Element, ctx: "quick" | "workgroups", wg: string, replica: string) =>
-  root.querySelectorAll<HTMLElement>(`[data-ac-testid="replica.row.${ctx}.${wg}.${replica}"] .ac-discovery-badge.agent`);
+  root.querySelectorAll<HTMLElement>(
+    `[data-ac-testid="replica.row.${ctx}.C-Project-.ac-${wg}-__agent_${replica}"]`
+      + " .ac-discovery-badge.agent",
+  );
 
 function oneChip(ctx: "quick" | "workgroups", replica: string): HTMLElement {
   const all = replicaChip(document.body, ctx, wgName, replica);
@@ -79,7 +82,12 @@ function setupTransport(fake: FakeTransport, idleAgentId: string): void {
           taskTitle: "Quota chip",
           agents: [
             { name: coordName, path: replicaPath(coordName), repoPaths: [], isCoordinator: true },
-            { name: workerName, path: replicaPath(workerName), repoPaths: [], isCoordinator: false },
+            {
+              name: workerName,
+              path: replicaPath(workerName),
+              repoPaths: [],
+              isCoordinator: false
+            },
             // No session and no currentCodingAgentId: the label resolves from
             // preferredAgentId + settings, so the chip renders WITHOUT a session.
             {
@@ -107,7 +115,7 @@ function setupTransport(fake: FakeTransport, idleAgentId: string): void {
   fake.resolve("get_agent_quota_readings", {});
 }
 
-describe("ProjectPanel replica weekly-quota chip (#2482)", () => {
+describe("ProjectPanel replica weekly-quota chip", () => {
   let cleanupDom: (() => void) | null = null;
   let rendered: ReturnType<typeof renderWithFakeTransport> | null = null;
 
@@ -136,7 +144,9 @@ describe("ProjectPanel replica weekly-quota chip (#2482)", () => {
       expect(replicaChip(document.body, "workgroups", wgName, workerName)).toHaveLength(1);
       expect(replicaChip(document.body, "workgroups", wgName, idleName)).toHaveLength(1);
     });
-    await waitFor(() => expect(fake.callsFor("get_agent_quota_readings").length).toBeGreaterThan(0));
+    await waitFor(() =>
+      expect(fake.callsFor("get_agent_quota_readings").length).toBeGreaterThan(0)
+    );
     return fake;
   }
 
@@ -192,7 +202,9 @@ describe("ProjectPanel replica weekly-quota chip (#2482)", () => {
   it("a_reading_on_one_agent_does_not_fill_a_replica_of_a_DIFFERENT_agent", async () => {
     const fake = await mount("codex");
     reading(fake, "claude", 28);
-    await waitFor(() => expect(oneChip("workgroups", workerName).className).toContain("quota-fill"));
+    await waitFor(() =>
+      expect(oneChip("workgroups", workerName).className).toContain("quota-fill")
+    );
     await settle();
     const el = oneChip("workgroups", idleName);
     expect(el.textContent).toBe("Codex");
@@ -203,7 +215,9 @@ describe("ProjectPanel replica weekly-quota chip (#2482)", () => {
   it("a_replica_whose_agent_has_no_reading_renders_the_plain_chip", async () => {
     const fake = await mount("codex");
     reading(fake, "claude", 28);
-    await waitFor(() => expect(oneChip("workgroups", workerName).className).toContain("quota-fill"));
+    await waitFor(() =>
+      expect(oneChip("workgroups", workerName).className).toContain("quota-fill")
+    );
     await settle();
     const el = oneChip("workgroups", idleName);
     expect(el.getAttribute("class")).toBe("ac-discovery-badge agent");
@@ -227,7 +241,9 @@ describe("ProjectPanel replica weekly-quota chip (#2482)", () => {
   it("the_filled_replica_chip_keeps_the_agent_name_in_its_accessible_name", async () => {
     const fake = await mount();
     reading(fake, "claude", 28);
-    await waitFor(() => expect(oneChip("workgroups", workerName).getAttribute("role")).toBe("meter"));
+    await waitFor(() =>
+      expect(oneChip("workgroups", workerName).getAttribute("role")).toBe("meter")
+    );
     const el = oneChip("workgroups", workerName);
     expect(el.getAttribute("aria-label")).toContain("Claude Code");
     expect(el.textContent).toBe("Claude Code");

@@ -49,7 +49,7 @@ function mount(props: {
   );
 }
 
-describe("LoopTargetMissingModal (#2171)", () => {
+describe("LoopTargetMissingModal", () => {
   let dispose: (() => void) | null = null;
 
   afterEach(() => {
@@ -128,7 +128,7 @@ describe("LoopTargetMissingModal (#2171)", () => {
     expect(onDismiss).toHaveBeenCalledTimes(2);
   });
 
-  // #2733 T-C3/T-C4 share the #2171 open-button cases: same row wiring.
+  // T-C3/T-C4 share the open-button cases: same row wiring.
   it.each([
     ["open", "onOpenConfig"],
     ["disable", "onDisable"],
@@ -150,7 +150,18 @@ describe("LoopTargetMissingModal (#2171)", () => {
     });
 
     await waitFor(() => expect(byTestId("loopTargetMissing.modal")).toBeTruthy());
-    expect(byTestId<HTMLButtonElement>(`loopTargetMissing.${action}.daily-release`).disabled).toBe(true);
+    expect(
+      byTestId<HTMLButtonElement>(`loopTargetMissing.${action}.daily-release`).disabled
+    ).toBe(true);
     expect(byTestId<HTMLButtonElement>(`loopTargetMissing.${action}.other`).disabled).toBe(false);
+  });
+
+  it("shows an invalid cron expression without blaming the room", async () => {
+    dispose = mount({ alerts: [alert({ error: "Invalid cron expression: bad list" })] });
+    await waitFor(() => expect(byTestId("loopTargetMissing.modal")).toBeTruthy());
+    const text = byTestId("loopTargetMissing.modal").textContent ?? "";
+    expect(text).toContain("Loops that cannot run");
+    expect(text).toContain("Invalid cron expression: bad list");
+    expect(text).not.toContain("does not exist");
   });
 });

@@ -13,12 +13,13 @@ import {
 } from "../shared/testing/ui-harness";
 import { sessionsStore } from "./stores/sessions";
 import type { AgentConfig, Session } from "../shared/types";
+import { automationIdPart as AP } from "./components/replica-repo-badges";
 
-// #1033 - the wiring, end to end, through the REAL App listener and the REAL
+// The wiring, end to end, through the REAL App listener and the REAL
 // mount-time hydration: backend event / snapshot -> ipc -> store -> projection -> DOM.
 //
 // This mounts SidebarApp rather than re-declaring the listener inside the test,
-// because the listener and its ordering ARE the thing under test. #1032's engine
+// because the listener and its ordering ARE the thing under test. The scrape engine
 // emits ONLY on change, so a listener alone leaves a reloaded sidebar reading N/A
 // forever against a session that is plainly sitting at 42%.
 
@@ -28,11 +29,13 @@ const replicaName = "dev-webpage-ui";
 const otherReplicaName = "dev-rust";
 const workgroupPath = `${projectPath}\\.ac\\${wgName}`;
 const replicaPath = `${workgroupPath}\\__agent_${replicaName}`;
+const quickRowId = `replica.row.quick.C-Project-.ac-${wgName}-__agent_${replicaName}`;
 const otherReplicaPath = `${workgroupPath}\\__agent_${otherReplicaName}`;
 const sessionId = "coord-session";
 const otherSessionId = "member-session";
 
-const originAgentName = "ac-architect-v4"; // MUST equal originSession().name: findSessionByName matches on it
+const originAgentName =
+  "ac-architect-v4"; // MUST equal originSession().name: findSessionByName matches on it
 const originSessionId = "origin-session";
 const originAgentPath = `${projectPath}\.ac\_agent_${originAgentName}`;
 
@@ -44,7 +47,8 @@ const CLAUDE_PATTERN = String.raw`^ {2}Context [░█]+ (\d{1,3})%`;
  * (every replica). Both render the same badge from the same shared resolver.
  */
 function badgeSelector(replica: string, rowContext: "quick" | "workgroups" = "quick"): string {
-  return `[data-ac-testid="replica.contextBadge.${rowContext}.${wgName}.${replica}"]`;
+  const path = AP(`${workgroupPath}\\__agent_${replica}`);
+  return `[data-ac-testid="replica.contextBadge.${rowContext}.${path}"]`;
 }
 
 function agentConfig(overrides: Partial<AgentConfig> = {}): AgentConfig {
@@ -129,12 +133,12 @@ async function mounted(fake: FakeTransport) {
   const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
   await waitFor(() => {
     expect(sessionsStore.sessions.find((s) => s.id === sessionId)).toBeTruthy();
-    expect(rendered.root.querySelector(`[data-ac-testid="replica.row.quick.${wgName}.${replicaName}"]`)).not.toBeNull();
+    expect(rendered.root.querySelector(`[data-ac-testid="${quickRowId}"]`)).not.toBeNull();
   });
   return rendered;
 }
 
-describe("SidebarApp CTX badge workflow (#1033)", () => {
+describe("SidebarApp CTX badge workflow", () => {
   let cleanupDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -163,7 +167,8 @@ describe("SidebarApp CTX badge workflow (#1033)", () => {
     const rendered = await mounted(fake);
     try {
       await waitFor(() => {
-        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent).toBe("CTX 42%");
+        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent)
+          .toBe("CTX 42%");
       });
       // ...and it really was the snapshot: no session_context event was ever sent.
       expect(fake.callsFor("get_session_context").length).toBeGreaterThan(0);
@@ -172,7 +177,9 @@ describe("SidebarApp CTX badge workflow (#1033)", () => {
     }
   });
 
-  it("paints the badge from a backend event, and accepts a decrease (an_event_paints_the_badge)", async () => {
+  it(
+    "paints the badge from a backend event, and accepts a decrease (an_event_paints_the_badge)",
+    async () => {
     const fake = new FakeTransport();
     setupTransport(fake, {
       agents: [agentConfig({ contextRegex: CLAUDE_PATTERN })],
@@ -182,26 +189,31 @@ describe("SidebarApp CTX badge workflow (#1033)", () => {
     const rendered = await mounted(fake);
     try {
       await waitFor(() => {
-        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent).toBe("CTX N/A");
+        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent)
+          .toBe("CTX N/A");
       });
 
       fake.emitFromBackend("session_context", { sessionId, percent: 42 });
       await waitFor(() => {
-        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent).toBe("CTX 42%");
+        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent)
+          .toBe("CTX 42%");
       });
 
       // Decreases are accepted as-is: no monotonicity, no smoothing, and nothing
       // infers "Compacting" from a fall.
       fake.emitFromBackend("session_context", { sessionId, percent: 12 });
       await waitFor(() => {
-        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent).toBe("CTX 12%");
+        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent)
+          .toBe("CTX 12%");
       });
     } finally {
       rendered.cleanup();
     }
   });
 
-  it("paints a real zero as a reading, never as unknown (an_event_with_percent_zero_paints_zero)", async () => {
+  it(
+    "paints a real zero as a reading, never as unknown (an_event_with_percent_zero_paints_zero)",
+    async () => {
     const fake = new FakeTransport();
     setupTransport(fake, {
       agents: [agentConfig({ contextRegex: CLAUDE_PATTERN })],
@@ -223,7 +235,9 @@ describe("SidebarApp CTX badge workflow (#1033)", () => {
     }
   });
 
-  it("paints an explicit null as N/A and never as 0% (an_event_with_percent_null_paints_N_A)", async () => {
+  it(
+    "paints an explicit null as N/A and never as 0% (an_event_with_percent_null_paints_N_A)",
+    async () => {
     const fake = new FakeTransport();
     setupTransport(fake, {
       agents: [agentConfig({ contextRegex: CLAUDE_PATTERN })],
@@ -234,7 +248,8 @@ describe("SidebarApp CTX badge workflow (#1033)", () => {
     try {
       fake.emitFromBackend("session_context", { sessionId, percent: 42 });
       await waitFor(() => {
-        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent).toBe("CTX 42%");
+        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent)
+          .toBe("CTX 42%");
       });
 
       // The engine lost the reading (cleared pattern, suppressed statusline, ...).
@@ -250,7 +265,9 @@ describe("SidebarApp CTX badge workflow (#1033)", () => {
     }
   });
 
-  it("renders no badge at all for an agent with no pattern (no_regex_configured_renders_no_badge)", async () => {
+  it(
+    "renders no badge at all for an agent with no pattern (no_regex_configured_renders_no_badge)",
+    async () => {
     const fake = new FakeTransport();
     setupTransport(fake, { agents: [agentConfig()], sessions: [agentSession()] });
 
@@ -286,14 +303,17 @@ describe("SidebarApp CTX badge workflow (#1033)", () => {
       await settingsStore.load();
 
       await waitFor(() => {
-        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent).toBe("CTX N/A");
+        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent)
+          .toBe("CTX N/A");
       });
     } finally {
       rendered.cleanup();
     }
   });
 
-  it("keeps two concurrent sessions independent (two_concurrent_sessions_show_independent_values)", async () => {
+  it(
+    "keeps two concurrent sessions independent (two_concurrent_sessions_show_independent_values)",
+    async () => {
     const fake = new FakeTransport();
     setupTransport(fake, {
       agents: [agentConfig({ contextRegex: CLAUDE_PATTERN })],
@@ -362,12 +382,14 @@ describe("SidebarApp CTX badge workflow (#1033)", () => {
     const rendered = await mounted(fake);
     try {
       await waitFor(() => {
-        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent).toBe("CTX N/A");
+        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent)
+          .toBe("CTX N/A");
       });
 
       fake.emitFromBackend("session_context", { sessionId, percent: 42 });
       await waitFor(() => {
-        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent).toBe("CTX 42%");
+        expect(rendered.root.querySelector(badgeSelector(replicaName))?.textContent)
+          .toBe("CTX 42%");
       });
     } finally {
       rendered.cleanup();
@@ -375,14 +397,15 @@ describe("SidebarApp CTX badge workflow (#1033)", () => {
   });
 });
 
-// #2482 p6 - the weekly-quota fill on the ORIGIN agent chip, through the REAL
+// The weekly-quota fill on the ORIGIN agent chip, through the REAL
 // App listener and the REAL mount-time snapshot. Every case asserts the NodeList
 // length first: a missing chip must fail, never pass a "no quota-fill" check.
-describe("SidebarApp weekly-quota workflow (#2482)", () => {
+describe("SidebarApp weekly-quota workflow", () => {
   let cleanupDom: (() => void) | null = null;
 
   const originChip = (root: Element) =>
-    root.querySelectorAll<HTMLElement>(`[data-ac-testid="session.${originSessionId}"] .ac-discovery-badge.agent`);
+    root.querySelectorAll<HTMLElement>(
+      `[data-ac-testid="session.${originSessionId}"] .ac-discovery-badge.agent`);
 
   function oneChip(root: Element): HTMLElement {
     const all = originChip(root);
@@ -434,7 +457,8 @@ describe("SidebarApp weekly-quota workflow (#2482)", () => {
 
     const rendered = await mountedWithOrigin(fake);
     try {
-      await waitFor(() => expect(fake.callsFor("get_agent_quota_readings").length).toBeGreaterThan(0));
+      await waitFor(() =>
+        expect(fake.callsFor("get_agent_quota_readings").length).toBeGreaterThan(0));
       fake.emitFromBackend("agent_quota", { agentId: "claude", weeklyUsedPercent: 28 });
       await waitFor(() => {
         const el = oneChip(rendered.root);
@@ -469,7 +493,8 @@ describe("SidebarApp weekly-quota workflow (#2482)", () => {
     try {
       await waitFor(() => expect(release).not.toBeNull());
       fake.emitFromBackend("agent_quota", { agentId: "claude", weeklyUsedPercent: 12 });
-      await waitFor(() => expect(oneChip(rendered.root).style.getPropertyValue("--ac-quota-remaining")).toBe("88%"));
+      await waitFor(() =>
+        expect(oneChip(rendered.root).style.getPropertyValue("--ac-quota-remaining")).toBe("88%"));
 
       release!({ claude: 90 });
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -503,7 +528,8 @@ describe("SidebarApp weekly-quota workflow (#2482)", () => {
 
     const rendered = await mountedWithOrigin(fake);
     try {
-      await waitFor(() => expect(fake.callsFor("get_agent_quota_readings").length).toBeGreaterThan(0));
+      await waitFor(() =>
+        expect(fake.callsFor("get_agent_quota_readings").length).toBeGreaterThan(0));
       const el = oneChip(rendered.root);
       expect(el.className).not.toContain("quota-fill");
       expect(el.getAttribute("style")).toBeNull();
@@ -511,16 +537,19 @@ describe("SidebarApp weekly-quota workflow (#2482)", () => {
       const repos = [{ label: "repo-x", sourcePath: "C:\repo-x", branch: "main", dirty: false }];
       await waitFor(() => {
         fake.emitFromBackend("session_git_repos", { sessionId: originSessionId, repos });
-        expect(sessionsStore.sessions.find((s) => s.id === originSessionId)?.gitRepos).toEqual(repos);
+        expect(sessionsStore.sessions.find((s) => s.id === originSessionId)?.gitRepos)
+          .toEqual(repos);
       });
     } finally {
       rendered.cleanup();
     }
   });
 
-  // #2482 p7 - the ROOM-REPLICA chip, the one in the user's screenshot.
+  // The ROOM-REPLICA chip, the one in the user's screenshot.
   const replicaChip = (root: Element) =>
-    root.querySelectorAll<HTMLElement>(`[data-ac-testid="replica.row.quick.${wgName}.${replicaName}"] .ac-discovery-badge.agent`);
+    root.querySelectorAll<HTMLElement>(
+      `[data-ac-testid="${quickRowId}"] .ac-discovery-badge.agent`,
+    );
 
   function oneReplicaChip(root: Element): HTMLElement {
     const all = replicaChip(root);
@@ -544,7 +573,8 @@ describe("SidebarApp weekly-quota workflow (#2482)", () => {
     if (snapshot) fake.resolve("get_agent_quota_readings", snapshot);
     const rendered = await mountedWithOrigin(fake);
     try {
-      await waitFor(() => expect(fake.callsFor("get_agent_quota_readings").length).toBeGreaterThan(0));
+      await waitFor(() =>
+        expect(fake.callsFor("get_agent_quota_readings").length).toBeGreaterThan(0));
       await body(fake, rendered.root);
     } finally {
       rendered.cleanup();

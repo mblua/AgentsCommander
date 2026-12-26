@@ -1,4 +1,5 @@
 //! Physical Matrix copy, ownership and resource sessions.
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 use super::deletion::{metadata_is_link_or_reparse, metadata_parts_are_link_or_reparse};
 use super::roles;
 use std::fs::{File, OpenOptions};
@@ -105,11 +106,15 @@ impl OwnedCopyArtifacts {
                 GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
             };
             let mut information = std::mem::MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
+            // SAFETY: borrowed file keeps its handle open; information is aligned writable
+            // BY_HANDLE_FILE_INFORMATION storage for the synchronous API call.
             if unsafe { GetFileInformationByHandle(file.as_raw_handle(), information.as_mut_ptr()) }
                 == 0
             {
                 return Err(std::io::Error::last_os_error().to_string());
             }
+            // SAFETY: the zero-result branch returned; GetFileInformationByHandle
+            // initializes the complete output structure on success.
             let information = unsafe { information.assume_init() };
             Ok(MatrixCopyIdentity(
                 u64::from(information.dwVolumeSerialNumber),
@@ -420,6 +425,10 @@ impl OwnedCopyArtifacts {
         } else {
             let stamp = if let Some(owned) = output {
                 let mut file = owned.create_file(relative)?;
+                #[allow(
+                    clippy::expect_used,
+                    reason = "`create_file` just pushed this entry and returned `Ok`"
+                )]
                 let entry = owned.entries.last_mut().expect("created file entry");
                 Self::read_file(&path, Some((&mut file, entry)), None, hooks)?
             } else {
@@ -610,6 +619,10 @@ impl OwnedCopyArtifacts {
         relative: &Path,
     ) -> Result<OwnedPayloadSession<'_>, String> {
         let file = self.create_file(relative)?;
+        #[allow(
+            clippy::expect_used,
+            reason = "`create_file` just pushed this entry and returned `Ok`"
+        )]
         let entry = self.entries.last_mut().expect("created payload entry");
         Ok(OwnedPayloadSession { file, entry })
     }

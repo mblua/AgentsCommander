@@ -1,6 +1,19 @@
+//! The agents file `agents.30.instance.no-git.json` beside `settings.json`.
+//! Owns reading and decoding it, merging its `agents` and `codingAgentProfiles` groups into the
+//! load base, the atomic write, the one-shot export from `settings.json`, and the agents half of
+//! a save in `save_agents_instance_file`.
+//! This module reads the fallback state. `layer` maintains the readability registry.
+//! Overlay and profile comparison rules live in `overlay`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use crate::filesystem::settings_sources;
 mod layer;
 mod overlay;
+pub(crate) use self::layer::{
+    agents_layer_unreadable_for_dir, agents_unreadable_cli_error, agents_unreadable_session_error,
+    agents_unreadable_startup_notice, try_with_agents_layer_publication_state, AgentsLayerState,
+};
 
 #[cfg(test)]
 use super::super::project_atomic_checkpoint;
@@ -17,11 +30,6 @@ use super::{
 };
 use crate::config::instance_artifacts::{
     AGENTS_INSTANCE_FILE_NAME, SETTINGS_LOCAL_OVERRIDE_FILE_NAME,
-};
-pub(crate) use layer::{
-    agents_layer_state_at, agents_layer_state_at_labeled, agents_layer_unreadable_for_dir,
-    agents_unreadable_cli_error, agents_unreadable_session_error, agents_unreadable_startup_notice,
-    set_agents_layer_state, try_with_agents_layer_publication_state, AgentsLayerState,
 };
 #[cfg(test)]
 pub(crate) use layer::{
@@ -40,16 +48,16 @@ pub(crate) use overlay::{
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
-/// #2716 (B3) - the two top-level groups that live in `agents.30.instance.no-git.json`
+/// The two top-level groups that live in `agents.30.instance.no-git.json`
 /// instead of the settings file. Serde names, so the file reuses the settings shape.
 pub(crate) const AGENTS_INSTANCE_KEYS: [&str; 2] = ["agents", "codingAgentProfiles"];
 
-/// #2716 (B3) - the agents file sits beside the settings file.
+/// The agents file sits beside the settings file.
 pub(crate) fn agents_instance_path(settings_path: &Path) -> PathBuf {
     settings_path.with_file_name(AGENTS_INSTANCE_FILE_NAME)
 }
 
-/// #2716 (B3) - `Ok(None)` when the file is absent. A file that is unreadable, is not
+/// `Ok(None)` when the file is absent. A file that is unreadable, is not
 /// a JSON object, or holds a group that does not decode as its `AppSettings` field is
 /// an `Err`: callers keep what they have and never replace it.
 pub(crate) fn read_agents_instance_file(path: &Path) -> Result<Option<Map<String, Value>>, String> {
@@ -66,6 +74,32 @@ pub(crate) fn read_agents_instance_file_labeled(
         Err(e) => return Err(format!("could not read {}: {e}", label.display())),
     };
     parse_agents_instance_contents(&contents, label).map(Some)
+}
+
+/// Update the settings field and the directory registry through the same setter.
+pub(crate) fn set_agents_layer_state(
+    settings: &mut AppSettings,
+    settings_path: &Path,
+    state: AgentsLayerState,
+) {
+    self::layer::apply_agents_layer_state(&mut settings.agents_layer, settings_path, state);
+}
+
+/// (B3, option C) - the agents layer's state from the file alone, for the
+/// defaults fallback, where no merge result survives.
+pub(crate) fn agents_layer_state_at(settings_path: &Path) -> AgentsLayerState {
+    agents_layer_state_at_labeled(settings_path, settings_path)
+}
+
+pub(crate) fn agents_layer_state_at_labeled(
+    io_path: &Path,
+    settings_path: &Path,
+) -> AgentsLayerState {
+    let path = agents_instance_path(settings_path);
+    match read_agents_instance_file_labeled(&agents_instance_path(io_path), &path) {
+        Ok(_) => AgentsLayerState::Readable,
+        Err(reason) => AgentsLayerState::Unreadable { path, reason },
+    }
 }
 
 /// The decode half of `read_agents_instance_file_labeled`, shared with the owner's
@@ -99,7 +133,7 @@ pub(crate) fn parse_agents_instance_contents(
     Ok(map)
 }
 
-/// #2716 (B3) - the groups `object` actually holds, key by key.
+/// The groups `object` actually holds, key by key.
 pub(crate) fn agents_instance_groups(object: &Map<String, Value>) -> Map<String, Value> {
     AGENTS_INSTANCE_KEYS
         .iter()
@@ -107,7 +141,7 @@ pub(crate) fn agents_instance_groups(object: &Map<String, Value>) -> Map<String,
         .collect()
 }
 
-/// #2716 (B3) - load merge, on the raw base object before the overlay merge: each
+/// Load merge, on the raw base object before the overlay merge: each
 /// group the agents file holds replaces the base object's key. When no source
 /// supplies `agents`, `[]` is inserted, so a deleted or corrupt agents file costs
 /// the agent list and never every other setting. A corrupt file is logged, keeps
@@ -170,18 +204,18 @@ pub(crate) fn merge_agents_instance_groups(
             .entry(AGENTS_INSTANCE_KEYS[0])
             .or_insert_with(|| Value::Array(Vec::new()));
     }
-    if let Some(capture) = capture {
-        if matches!(state, AgentsLayerState::Readable) {
-            *capture = base
-                .get("agents")
-                .cloned()
-                .and_then(|raw| StartupAgentRows::capture(raw, sidecar_owner, sidecar_absent));
-        }
+    if let Some(capture) = capture
+        && matches!(state, AgentsLayerState::Readable)
+    {
+        *capture = base
+            .get("agents")
+            .cloned()
+            .and_then(|raw| StartupAgentRows::capture(raw, sidecar_owner, sidecar_absent));
     }
     state
 }
 
-/// #2716 (B3) - writes the agents file through `<name>.<pid>.<op>.tmp`, synced, then
+/// Writes the agents file through `<name>.<pid>.<op>.tmp`, synced, then
 /// replaced onto the destination. The temporary is removed on any failure.
 pub(crate) fn write_agents_instance_file(
     groups: &Map<String, Value>,
@@ -231,7 +265,7 @@ pub(crate) fn write_agents_instance_file(
     result
 }
 
-/// #2716 (B3) - one-shot export of the legacy `agents` and `codingAgentProfiles`
+/// One-shot export of the legacy `agents` and `codingAgentProfiles`
 /// keys still in the settings file. Writes the agents file before anything is
 /// stripped and moves the disk values verbatim; true means "save", and that save
 /// strips the keys. Never overwrites or merges an existing agents file.
@@ -239,7 +273,7 @@ pub(crate) fn export_agents_to_instance_file(
     settings: &mut AppSettings,
     settings_path: &Path,
 ) -> bool {
-    // #2716 (B3) r12n: the read, the existence check and the write are one
+    // R12n: the read, the existence check and the write are one
     // decision, so they run under the settings lock. It is released on return,
     // before the loader's own save takes it again.
     let _lock = match SettingsFileLock::acquire_contextual(
@@ -321,7 +355,7 @@ pub(crate) fn export_agents_to_instance_file(
     }
 }
 
-/// #2716 (B3) - the agents-file half of a save, run under the settings lock before
+/// The agents-file half of a save, run under the settings lock before
 /// the settings file is written. Returns the groups the agents file now holds, which
 /// are exactly the keys the caller may strip from `out`. `Reconcile` never writes the
 /// caller's groups; `Preserve` writes them except a key the overlay owns.
@@ -412,6 +446,11 @@ pub(crate) fn save_agents_instance_file(
 
 /// Applies the prepared groups and retention rules to the agents-file target,
 /// then validates the physical identity delta.
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the retained settings value is always a JSON object"
+)]
 fn finalize_agents_target(
     target: Map<String, Value>,
     before: &Map<String, Value>,
@@ -422,10 +461,8 @@ fn finalize_agents_target(
     rejected: &impl Fn(String) -> SettingsSaveError,
 ) -> Result<Map<String, Value>, SettingsSaveError> {
     let mut retained = Value::Object(target);
-    if editable_agents {
-        if let Some(prepared) = prepared_duplicate_agents {
-            retained["agents"] = prepared.clone();
-        }
+    if editable_agents && let Some(prepared) = prepared_duplicate_agents {
+        retained["agents"] = prepared.clone();
     }
     retain_configuration_commands(
         &mut retained,
@@ -537,11 +574,9 @@ fn refresh_target_pair_id_hashes(
         .get("agents")
         .or_else(|| before.get("agents"))
         .cloned();
-    if !editable_agents {
-        if let Some(rows) = &agents {
-            let _: Vec<AgentConfig> =
-                serde_json::from_value(rows.clone()).map_err(|error| error.to_string())?;
-        }
+    if !editable_agents && let Some(rows) = &agents {
+        let _: Vec<AgentConfig> =
+            serde_json::from_value(rows.clone()).map_err(|error| error.to_string())?;
     }
     if let Some(profiles) = target.get_mut("codingAgentProfiles") {
         refresh_physical_pair_id_hashes(agents.as_ref(), profiles);
@@ -567,10 +602,11 @@ fn apply_prepared_agents_groups(
             }
         }
     }
-    if editable_agents && target.contains_key("agents") {
-        if let Some(rows) = prepared.get("agents") {
-            target.insert("agents".into(), rows.clone());
-        }
+    if editable_agents
+        && target.contains_key("agents")
+        && let Some(rows) = prepared.get("agents")
+    {
+        target.insert("agents".into(), rows.clone());
     }
 }
 
@@ -608,7 +644,7 @@ pub(crate) fn collect_preserved_agents_groups(
     let (existing_groups, base_profiles) = physical;
     let mut groups = existing_groups.cloned().unwrap_or_default();
     // `out` is read after `write_identity_rows` and `restore_base`, so
-    // the #2450 identity rows and the base values reach the agents file.
+    // the identity rows and the base values reach the agents file.
     for key in AGENTS_INSTANCE_KEYS {
         // Publication eligibility comes from the original physical owner,
         // independently of whether profile conversion was possible. A

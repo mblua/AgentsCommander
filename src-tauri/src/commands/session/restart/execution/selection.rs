@@ -1,3 +1,7 @@
+//! Restart agent selection: which agent and spawn recipe a restart launches.
+//! `resolve_restart_selection` uses `matched_selection` and the configured spawn resolver, and
+//! pairs it with the default host shell. Pure over `AppSettings`; owns no state.
+
 use crate::commands::session::agent_command::{matched_selection, MatchedSelection};
 use crate::commands::session::create::launch::resolve_configured_agent_spawn_for_cwd;
 use crate::config::agent_command::AgentSpawnCommand;
@@ -49,7 +53,7 @@ pub(crate) fn resolve_restart_selection(
             .map(|mut spawn| {
                 // A matched restart records the ORIGINAL request; the matched
                 // letter lives in `effective_profile`, its provenance in the
-                // #2451 carriers.
+                // carriers.
                 if authoritative {
                     if let Some(original) = selected_requested_profile {
                         spawn.profile_resolution.requested_profile = original.to_string();

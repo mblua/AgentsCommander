@@ -1,3 +1,8 @@
+//! Tauri commands to list agents and create teams and rooms (workgroups),
+//! including repo clones. Owns no long-lived state. Does not update existing
+//! teams.
+
+use super::contracts::{AgentInfo, CloneError, CreatedEntityResult, WorkgroupCloneResult};
 use super::creation_trace::{CreationTrace, Origin, Outcome, Reason, Stage};
 use super::matrix_copy::MatrixCopyHooks;
 use super::matrix_layout::{
@@ -9,15 +14,12 @@ use super::room_task::{initialize_new_room, prepare_new_room_task_content};
 use super::team_config::{read_team_config, resolve_context_alert_argument, ContextAlertWriteMode};
 use super::team_update::emit_coordinator_refresh;
 use super::workgroup::initialize_workgroup_replicas_on_disk_traced;
-use super::{
-    AgentInfo, CloneError, CreatedEntityResult, RepoAssignment, TeamAgentSource, TeamConfigResult,
-    WorkgroupCloneResult,
-};
 use crate::config::ac_root::existing_ac_root;
 #[cfg(test)]
 pub(crate) use crate::config::entity_creation::copies::portable_source_ref;
 use crate::config::entity_creation::copies::project_directory_identity;
 use crate::config::entity_creation::directories;
+use crate::config::entity_creation::names::{RepoAssignment, TeamAgentSource, TeamConfigResult};
 use crate::session::manager::SessionManager;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -131,7 +133,10 @@ pub(super) fn create_team_from_sources(
 
 /// Create a team directory inside `{project_path}/.ac/_team_{name}/`
 // Tauri command parameters plus injected state exceed Clippy's argument threshold.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Tauri command: each argument is a separate IPC field from the frontend"
+)]
 #[tauri::command]
 pub async fn create_team(
     app: AppHandle,
@@ -230,7 +235,7 @@ pub async fn create_workgroup(
         }
 
         // Create __agent_*/ replica dirs through the same guarded, lossless
-        // initialization the CLI/on-disk path uses (#1939): a replica's tooling,
+        // initialization the CLI/on-disk path uses: a replica's tooling,
         // custom context and unknown keys survive re-creation.
         initialize_workgroup_replicas_on_disk_traced(
             &base,

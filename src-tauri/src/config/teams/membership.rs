@@ -1,11 +1,19 @@
-use super::agent_fqn_from_path;
-use super::agent_name_from_path;
-use super::agent_segment_is_filesystem_dir;
-use super::enumerate_project_dirs;
-use super::is_valid_wg_local_shape;
-use super::split_project_prefix;
-use super::DiscoveredTeam;
-use super::ResolutionError;
+//! Team membership, coordinator checks and routing rules over `DiscoveredTeam` values.
+//! Resolves agent targets and team-config refs (`resolve_agent_target`, `resolve_agent_ref`).
+//! Decides who may talk to whom with `is_in_team`, `is_coordinator` and `can_communicate`.
+//! Owns no state; it only reads directories to check that a target replica exists.
+//! Team discovery lives in `discovery.rs`; verified PTY-input routes live in `routes.rs`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
+use super::identity::agent_fqn_from_path;
+use super::identity::agent_name_from_path;
+use super::identity::agent_segment_is_filesystem_dir;
+use super::identity::enumerate_project_dirs;
+use super::identity::is_valid_wg_local_shape;
+use super::identity::split_project_prefix;
+use super::identity::DiscoveredTeam;
+use super::identity::ResolutionError;
 use crate::config::ac_root::existing_ac_root;
 use crate::config::ac_root::find_ac_root_segment;
 use crate::filesystem::projects::entities::agent_matrix_directory_present;
@@ -29,11 +37,16 @@ pub fn resolve_agent_target(
     project_paths: &[String],
 ) -> Result<String, ResolutionError> {
     // Canonical Root Agent reply target. Symmetric with `ROOT_AGENT_SENDER`
-    // appearing as `msg.from` on root-originated messages. See #293.
+    // appearing as `msg.from` on root-originated messages.
     // Identity-verified-coordinator gating happens later (CLI:
     // `coordinator_to_root_target_allowed`; mailbox:
     // `validate_coordinator_to_root_route`).
     if crate::config::root_agent::is_root_agent_target(target) {
+        return Ok(target.to_string());
+    }
+    // Temp-room address passthrough. Gating happens in the CLI route
+    // check and the mailbox.
+    if crate::config::temp_rooms::is_temp_room_address(target) {
         return Ok(target.to_string());
     }
 
@@ -42,7 +55,7 @@ pub fn resolve_agent_target(
         return Err(ResolutionError::InvalidShape(target.to_string()));
     }
 
-    // Issue #134: reject filesystem-directory names (`__agent_*`, `_agent_*`)
+    // Reject filesystem-directory names (`__agent_*`, `_agent_*`)
     // anywhere in the agent segment. `agent_name_from_path` strips these
     // prefixes when deriving display names, so a legitimate peer FQN never
     // contains them — accepting them silently routes the message into the void.
@@ -100,6 +113,11 @@ fn resolve_qualified_target(
     Err(ResolutionError::UnknownQualified(target.to_string()))
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the match arm runs only when exactly one candidate exists"
+)]
 fn resolve_unqualified_wg_target(
     target: &str,
     project_paths: &[String],
@@ -295,9 +313,9 @@ pub(super) fn is_coordinator(agent_name: &str, team: &DiscoveredTeam) -> bool {
             return true;
         }
         // WG-aware: if agent is a WG replica of this team's coordinator, match by suffix.
-        // Cross-WG authority within the same team is allowed (wg-2/tech-lead can manage
-        // agents in teams originally defined with wg-1/tech-lead as coordinator). Cross-
-        // project authority is NOT allowed — the project guard below enforces this.
+        // This recognizes the team's orchestrator in any room; callers such as
+        // `authorize_close_session` apply any room limit. Cross-project matches are NOT
+        // allowed — the project guard below enforces this.
         if let Some(wg_team) = extract_wg_team(agent_name) {
             let (agent_project, _) = split_project_prefix(agent_name);
             let Some(agent_project) = agent_project else {
@@ -380,11 +398,44 @@ pub(super) fn is_coordinator(agent_name: &str, team: &DiscoveredTeam) -> bool {
     false
 }
 
-/// Check if sender is a coordinator of any team that contains target as a member.
-pub fn is_coordinator_of(sender: &str, target: &str, teams: &[DiscoveredTeam]) -> bool {
-    teams
-        .iter()
-        .any(|team| is_coordinator(sender, team) && is_in_team(target, team))
+const ROOT_CLOSE_RULE: &str =
+    "authorization denied: the Root Agent can close only room agents in registered projects";
+const ORCHESTRATOR_CLOSE_RULE: &str = concat!(
+    "authorization denied: only an orchestrator can close subagents ",
+    "of its own team in its own room",
+);
+
+/// Role rule for close-session. `teams` must come only from the target's project directory.
+pub(super) fn check_close_session_role(
+    sender: &str,
+    target: &str,
+    teams: &[DiscoveredTeam],
+) -> Result<(), &'static str> {
+    let (target_project, target_local) = split_project_prefix(target);
+    let is_room_target = target_project.is_some() && is_valid_wg_local_shape(target_local);
+    if sender == crate::config::root_agent::ROOT_AGENT_SENDER {
+        return if is_room_target {
+            Ok(())
+        } else {
+            Err(ROOT_CLOSE_RULE)
+        };
+    }
+    let (sender_project, sender_local) = split_project_prefix(sender);
+    let same_room = is_room_target
+        && sender_project == target_project
+        && is_valid_wg_local_shape(sender_local)
+        && sender_local.split('/').next() == target_local.split('/').next();
+    let allowed = same_room
+        && teams.iter().any(|team| {
+            is_coordinator(sender, team)
+                && is_in_team(target, team)
+                && !is_coordinator(target, team)
+        });
+    if allowed {
+        Ok(())
+    } else {
+        Err(ORCHESTRATOR_CLOSE_RULE)
+    }
 }
 
 /// Check if an agent is a coordinator of ANY discovered team.

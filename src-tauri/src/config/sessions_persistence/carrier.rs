@@ -1,3 +1,10 @@
+//! Carrier protection lifecycle on top of the publication registry in `publication`.
+//! Hands out `PublishedCarrier` handles and moves protections between `ProtectionPhase`
+//! states: replacement, closing, dormant retirement and manual discard.
+//! Classifies paths as Foreign, Protected or Waiting via `classify_create_carrier_scope`.
+//! It owns no state of its own and writes no files; slots live in `publication`,
+//! discard veto logs in `discard_diagnostics`, and saves in `persist` and `write`.
+
 mod discard_diagnostics;
 mod publication;
 #[cfg(test)]
@@ -685,6 +692,10 @@ pub(crate) fn retire_carrier_for_discard(_permit: &CarrierMutationPermit, id: Uu
             return false;
         }
     }
+    drop_session_protections(slots, id)
+}
+
+fn drop_session_protections(slots: Vec<PublicationSlot>, id: Uuid) -> bool {
     for slot in slots {
         let Ok(mut state) = slot.lock() else {
             return false;
@@ -694,6 +705,48 @@ pub(crate) fn retire_carrier_for_discard(_permit: &CarrierMutationPermit, id: Uu
             .retain(|protection| protection.session_id != id);
     }
     true
+}
+
+/// Retire the exact Closing protection of `carrier` for an explicit discard
+/// whose owner proved quiescence. False (nothing changed) on unreadable state, any
+/// Preparing that names the id, or anything but exactly one Closing of the id
+/// matching token, target and nonce.
+pub(crate) fn retire_closing_carrier_for_discard(
+    _permit: &CarrierMutationPermit,
+    carrier: &PublishedCarrier,
+) -> bool {
+    let id = carrier.session_id;
+    let Some(slots) = publication_slot_values() else {
+        return false;
+    };
+    let mut closing = 0usize;
+    for slot in &slots {
+        let Ok(state) = slot.lock() else {
+            return false;
+        };
+        for protection in &state.protections {
+            match protection.phase {
+                ProtectionPhase::Preparing {
+                    previous,
+                    replacement,
+                    ..
+                } if protection.session_id == id || previous == id || replacement == id => {
+                    return false;
+                }
+                ProtectionPhase::Closing if protection.session_id == id => {
+                    if protection.token != carrier.token
+                        || protection.target != carrier.target
+                        || protection.nonce != carrier.nonce
+                    {
+                        return false;
+                    }
+                    closing += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    closing == 1 && drop_session_protections(slots, id)
 }
 
 /// Veto only: an unowned delivery cannot use an unconfirmed replacement B.

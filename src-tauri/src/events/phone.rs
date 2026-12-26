@@ -18,6 +18,13 @@ impl<R: Runtime> MailboxDeliveryEvents for AppHandle<R> {
 
 impl<R: Runtime> MailboxRequestEvents for AppHandle<R> {
     fn project_refresh(&self, payload: &ProjectRefreshEventPayload) -> bool {
+        if payload.reason == "projectRegistered" {
+            crate::web::event_broadcast::broadcast_all_r(
+                self,
+                "project_registry_changed",
+                &serde_json::json!({}),
+            );
+        }
         self.emit("ac_project_refresh_requested", payload).is_ok()
     }
 

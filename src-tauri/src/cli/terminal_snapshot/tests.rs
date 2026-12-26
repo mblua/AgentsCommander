@@ -142,7 +142,7 @@ fn rejection_line_names_each_invalid_request_cause() {
         lines.push(line);
     }
 
-    // The defect in #2223 is that these six were one indistinguishable
+    // The defect was that these six were one indistinguishable
     // line. Pairwise distinctness is the property that removes it.
     for left in 0..lines.len() {
         for right in (left + 1)..lines.len() {
@@ -781,7 +781,12 @@ fn stage_history_shares_root_and_retains_prior_request() {
         &owners.snapshot_stage,
         &shared.snapshot_stage,
     ));
-    assert!(isolated.snapshot_stage.current.lock().unwrap().is_none());
+    assert!(isolated
+        .snapshot_stage
+        .current_for_test()
+        .lock()
+        .unwrap()
+        .is_none());
     assert_eq!(isolated.snapshot_stage.current_stage(), "none");
     enter_stage("prior_request", &owners.snapshot_stage);
     let args = snapshot_args(
@@ -837,14 +842,14 @@ fn stage_history_poison_ignores_sets_and_reads_none() {
     enter_stage("before_poison", &history);
     let shared = std::sync::Arc::clone(&history);
     assert!(std::thread::spawn(move || {
-        let _guard = shared.current.lock().unwrap();
+        let _guard = shared.current_for_test().lock().unwrap();
         panic!("poison snapshot stage history");
     })
     .join()
     .is_err());
     enter_stage("after_poison", &history);
     assert_eq!(history.current_stage(), "none");
-    assert!(history.current.is_poisoned());
+    assert!(history.current_for_test().is_poisoned());
 }
 
 #[test]

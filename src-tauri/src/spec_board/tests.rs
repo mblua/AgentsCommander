@@ -1,5 +1,5 @@
 use super::*;
-use crate::spec_board::types::{SpecBoardFileKind, SpecBoardSnapshotSource};
+use crate::spec_board::types::SpecBoardSnapshotSource;
 use tempfile::TempDir;
 
 #[tokio::test]
@@ -15,8 +15,6 @@ async fn snapshot_directory_errors_preserve_non_not_found() {
         sequence: 1,
         source: SpecBoardSnapshotSource::Initial,
         content: "flowchart TD\nA-->B\n".into(),
-        diagram_source: "flowchart TD\nA-->B\n".into(),
-        file_kind: SpecBoardFileKind::Mermaid,
         path: None,
         hash: "known-hash".into(),
     };
@@ -34,7 +32,6 @@ async fn snapshot_directory_errors_preserve_non_not_found() {
     assert_eq!(actual.created_at_ms, 42);
     assert_eq!(actual.source, SpecBoardSnapshotSource::Initial);
     assert_eq!(actual.content, "flowchart TD\nA-->B\n");
-    assert_eq!(actual.diagram_source, "flowchart TD\nA-->B\n");
     assert_eq!(actual.hash, "known-hash");
 
     let invalid = tmp.path().join("invalid\0path");
@@ -65,5 +62,90 @@ async fn snapshot_pruning_preserves_count_and_total_without_mtime_assumptions() 
     );
     for (path, _, _) in files {
         assert_eq!(tokio::fs::read(path).await.unwrap(), contents);
+    }
+}
+
+#[tokio::test]
+async fn read_open_spec_keeps_invalid_utf8_text() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("spec.md");
+    tokio::fs::write(&path, [0xff, 0xfe]).await.unwrap();
+    assert_eq!(
+        read_open_spec(&path).await.unwrap_err(),
+        "Spec file must be valid UTF-8"
+    );
+}
+
+#[tokio::test]
+async fn read_saved_spec_keeps_invalid_utf8_text() {
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("spec.md");
+    tokio::fs::write(&path, [0xff, 0xfe]).await.unwrap();
+    assert_eq!(
+        read_saved_spec(&path).await.unwrap_err(),
+        "Saved spec file is not UTF-8"
+    );
+}
+
+#[test]
+fn spec_text_errors_keep_utf8_source() {
+    let cases = [
+        (
+            SpecTextError::Open(String::from_utf8(vec![0xff]).unwrap_err()),
+            "Spec file must be valid UTF-8",
+        ),
+        (
+            SpecTextError::Saved(String::from_utf8(vec![0xff]).unwrap_err()),
+            "Saved spec file is not UTF-8",
+        ),
+    ];
+    for (err, text) in cases {
+        assert_eq!(err.to_string(), text);
+        let source = std::error::Error::source(&err).expect("source kept");
+        assert!(source.is::<std::string::FromUtf8Error>());
+    }
+}
+
+#[tokio::test]
+async fn new_document_and_save_folders_leave_old_mermaid_folders_alone() {
+    let tmp = TempDir::new().unwrap();
+    let old = [
+        tmp.path()
+            .join(".ac/mermaids/snapshots/old/1-000001-open.json"),
+        tmp.path().join("specs/mermaids/old.mmd"),
+    ];
+    for path in &old {
+        tokio::fs::create_dir_all(path.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(path, "old").await.unwrap();
+    }
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+
+    let (snapshots, drafts) = initialize_document_dirs(&root, "doc").await.unwrap();
+    assert_eq!(snapshots, root.join(".ac/spec-board/snapshots/doc"));
+    assert_eq!(drafts, root.join(".ac/spec-board/drafts/doc"));
+    let save_dir = prepare_default_spec_directory(&root).await.unwrap();
+    assert_eq!(save_dir, root.join("specs"));
+    for path in &old {
+        assert_eq!(tokio::fs::read_to_string(path).await.unwrap(), "old");
+    }
+}
+
+#[tokio::test]
+async fn resolved_file_must_be_markdown() {
+    let tmp = TempDir::new().unwrap();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let requested = root.join("requested.md");
+    let refused = Some("Spec board supports only .md files");
+    for (name, expected) in [
+        ("old.mmd", refused),
+        ("notes.txt", refused),
+        ("real.md", None),
+    ] {
+        let error = paths::accept_resolved_path(&requested, root.join(name), vec![root.clone()])
+            .await
+            .err();
+        assert_eq!(error.as_deref(), expected, "{name}");
     }
 }

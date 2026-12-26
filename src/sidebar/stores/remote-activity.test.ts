@@ -2,18 +2,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { RemoteActivityUpdate } from "../../shared/types";
 import { remoteActivityByPath, remoteActivityStore } from "./remote-activity";
 
-// #2064 — the repo-keyed remote-activity map, fed by `ac_remote_activity_updated`.
+// The repo-keyed remote-activity map, fed by `ac_remote_activity_updated`.
 // Phase A emits the COMPLETE live set every round and garbage-collects departed
 // paths, which is what makes the whole-map replacement below correct rather than
 // lossy. These tests drive the store directly; the wiring is pinned in
 // ProjectPanel.remote-activity.test.tsx, whose listener test is the only one that
 // fails when nothing is registered.
 
-const REPO_A = "C:\\Users\\Maria\\Project\\.ac\\wg-1-team\\repo-AgentsCommander";
+const REPO_A = "C:\\Users\\Tester\\Project\\.ac\\wg-1-team\\repo-AgentsCommander";
 // The same directory as REPO_A would be after normalization: a distinct key by
 // design, because the chip looks up the exact string discovery handed it.
-const REPO_A_FORWARD = "c:/users/maria/project/.ac/wg-1-team/repo-agentscommander";
-const REPO_B = "C:\\Users\\Maria\\Project\\.ac\\wg-1-team\\repo-webpage";
+const REPO_A_FORWARD = "c:/users/tester/project/.ac/wg-1-team/repo-agentscommander";
+const REPO_B = "C:\\Users\\Tester\\Project\\.ac\\wg-1-team\\repo-webpage";
 
 function update(overrides: Partial<RemoteActivityUpdate> = {}): RemoteActivityUpdate {
   return {
@@ -25,7 +25,7 @@ function update(overrides: Partial<RemoteActivityUpdate> = {}): RemoteActivityUp
   };
 }
 
-describe("remoteActivityStore (#2064)", () => {
+describe("remoteActivityStore", () => {
   beforeEach(() => {
     remoteActivityStore.clearAll();
   });

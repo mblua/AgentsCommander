@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn build_replica_context_refuses_a_root_named_directory() {
-    // #979 G.4, guard 2 of 4 (the generic builder). Must hold for BOTH a missing
+    // G.4, guard 2 of 4 (the generic builder). Must hold for BOTH a missing
     // and a present config.json: the guard is the first executable line, ahead of
     // the missing-config `Ok(None)` early return.
     let temp = tempfile::tempdir().expect("tempdir");
@@ -50,7 +50,7 @@ fn ensure_session_context_returns_the_root_prologue_and_never_touches_the_global
 
 #[test]
 fn resolve_agent_context_refuses_a_root_named_path_without_touching_the_global() {
-    // #979 G.4, guard 4 of 4 (the global resolver). The guard is the FIRST
+    // G.4, guard 4 of 4 (the global resolver). The guard is the FIRST
     // executable statement, so nothing is read, created, synced, or rewritten.
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path().join("ac-root-agent");
@@ -94,7 +94,7 @@ fn resolve_agent_context_refuses_a_root_named_path_without_touching_the_global()
 
 #[test]
 fn root_context_builder_preserves_order_and_skips_tokens() {
-    // #979 G.8: prologue first, then the raw entries in their stored order. The
+    // G.8: prologue first, then the raw entries in their stored order. The
     // stale global token, the deprecated repos token, and non-string values are
     // all skipped.
     let temp = tempfile::tempdir().expect("tempdir");
@@ -122,7 +122,7 @@ fn root_context_builder_preserves_order_and_skips_tokens() {
 
 #[test]
 fn root_context_builder_reports_every_missing_file_together() {
-    // #979 G.8: one aggregated `Root Agent` error, not the generic `Replica` one.
+    // G.8: one aggregated `Root Agent` error, not the generic `Replica` one.
     let temp = tempfile::tempdir().expect("tempdir");
     let root = temp.path().join("ac-root-agent");
     std::fs::create_dir_all(&root).expect("create root");
@@ -391,15 +391,25 @@ fn agent_repos_placeholder_via_legacy_token_uses_repaired_replica_config() {
     .expect("materialize context")
     .expect("context path");
     let content = std::fs::read_to_string(materialized).expect("read materialized context");
+    let hash = simple_hash(&path_string(&replica_root));
+    let cache_path = crate::config::config_dir()
+        .expect("config directory")
+        .join(CONTEXT_CACHE_DIR_NAME)
+        .join(format!("ac-context-{hash}.md"));
+    let cache = std::fs::read_to_string(cache_path).expect("read configured replica cache");
 
     assert!(content.contains("## Repos"));
     assert!(content.contains("repo-Example"));
     assert_contains_canonical_path(&content, &repo_dir);
     assert!(!content.contains("No repos configured"));
-    assert!(
-        content.starts_with("# Agent Repos"),
-        "legacy token was appended instead of rendered in place"
-    );
+    assert!(cache.starts_with("# Agent Repos"));
+    assert!(cache.contains("repo-Example"));
+    assert!(content.starts_with("# AgentsCommander Context"));
+    let rules = content.find("## GOLDEN RULE").expect("rules");
+    let repos = content.find("# Agent Repos").expect("repos");
+    assert!(rules < repos);
+    assert_eq!(content.matches("# Agent Repos").count(), 1);
+    assert!(!content.contains("{{WORKSPACE_REPOS}}"));
 }
 
 #[test]
@@ -488,7 +498,7 @@ fn agent_repos_placeholder_uses_empty_context_repaired_to_global() {
     );
 }
 
-/// #1369 (C4) AC-2: render `template` as the whole global template of a
+/// AC-2: render `template` as the whole global template of a
 /// replica that has one repo, end to end through
 /// `materialize_agent_context_file`, and return the materialized bytes. Same
 /// shape as the three legacy-token tests above; kept local to the alias
@@ -535,7 +545,7 @@ fn agent_repos_current_token_renders_exactly_one_block() {
 }
 
 /// AC-2 case 2.2 (the issue's AC#2 verbatim): a template carrying ONLY the
-/// pre-#1369 token renders exactly one block, and the legacy token itself
+/// older token renders exactly one block, and the legacy token itself
 /// does not survive into the prompt.
 #[test]
 fn agent_repos_legacy_token_renders_exactly_one_block() {
@@ -581,4 +591,23 @@ fn root_manual_clear_survives_custom_template_and_auto_setting_once() {
         assert!(content.contains("including Root"));
         assert!(content.contains("self-clear ON or OFF"));
     }
+}
+
+#[test]
+fn root_rendered_context_has_temp_room_exception() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let root = temp.path().join("ac-root-agent");
+    std::fs::create_dir_all(&root).expect("create root");
+    std::fs::write(
+        temp.path().join(ROOT_AGENT_CONTEXT_TEMPLATE_FILENAME),
+        super::super::super::root_agent::default_root_context_template(),
+    )
+    .expect("write template");
+    std::fs::write(root.join("Role.md"), "ROLE").expect("write role");
+    let built = build_root_agent_context_at(&path_string(&root), temp.path(), None, false)
+        .expect("build root context");
+    let content = std::fs::read_to_string(&built).expect("read built context");
+    let folder = format!("{}/temp-room-trNN/messaging/", display_path(temp.path()));
+    assert!(content.contains(&folder), "missing: {folder}");
+    assert!(!content.contains("{{APP_CONFIG_DIR}}/temp-room-trNN"));
 }

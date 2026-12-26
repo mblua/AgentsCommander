@@ -5,7 +5,7 @@
 When installing through npm, use `-g` so the `agentscommander` command is available from any directory:
 
 ```bash
-npm install -g @mblua/agentscommander
+npm install -g --allow-scripts=@mblua/agentscommander @mblua/agentscommander
 ```
 
 This installs the current `latest` release. Before installing, follow [Resolve versions and preserve configuration](#resolve-versions-and-preserve-configuration), then [Install and validate](#install-and-validate). Check the supported platforms and requirements below before installing.
@@ -15,14 +15,14 @@ This installs the current `latest` release. Before installing, follow [Resolve v
 New builds are published first under the `next` tag. To try one before it becomes the default release:
 
 ```bash
-npm install -g @mblua/agentscommander@next
+npm install -g --allow-scripts=@mblua/agentscommander @mblua/agentscommander@next
 ```
 
 `next` builds are not fully tested and can break. Share feedback in the [#testers Discord channel](https://discord.gg/T4R8RvEFX4).
 
 ## npm website install command
 
-The npm website's **Install** sidebar shows the generic local-install command. For the recommended global npm installation, include `-g` as shown above.
+The npm website's **Install** sidebar shows the generic local-install command. For the recommended global npm installation, include `-g` as shown above. On npm 12 and newer see [npm 12 and newer](#npm-12-and-newer).
 
 ## Choosing the npm route
 
@@ -65,21 +65,21 @@ npm view @mblua/agentscommander version
 
 The existing binary's exact resolver determines what must be preserved. The selected package's exact release tag determines post-install behavior. Verify both against the corresponding `v<version>` source tag; do not use `main` as evidence for a published npm package.
 
-### npm `0.47.0`
+### npm `0.51.0`
 
-This version is published under `next`; the default `latest` remains `0.43.0` until promotion. Use `@next` or `@0.47.0` to install this release.
+This version is published under `next`; the default `latest` remains `0.49.0` until promotion. Use `@next` or `@0.51.0` to install this release.
 
-`0.47.0` is the release described by this package. Its installer downloads the `v0.47.0` native release asset and verifies it against `SHASUMS256.txt`. On Windows and Linux it renames the asset to the unsuffixed executable in the package's `bin/` directory. On macOS it downloads the `agentscommander-mac-<arch>.app.tar.gz` bundle, extracts the single `.app` directory into `bin/`, and validates the executable named by the bundle's `CFBundleExecutable`. The launcher spawns that executable and injects no configuration override. A global install also creates the desktop entry points described in [Windows Start Menu shortcut](#windows-start-menu-shortcut), [macOS Launchpad and Spotlight](#macos-launchpad-and-spotlight), and [Linux application menu](#linux-application-menu).
+`0.51.0` is the release described by this package. Its installer downloads the `v0.51.0` native release asset and verifies it against `SHASUMS256.txt`. On Windows and Linux it renames the asset to the unsuffixed executable in the package's `bin/` directory. On macOS it downloads the `agentscommander-mac-<arch>.app.tar.gz` bundle, extracts the single `.app` directory into `bin/`, and validates the executable named by the bundle's `CFBundleExecutable`. The launcher spawns that executable and injects no configuration override. A global install also creates the desktop entry points described in [Windows Start Menu shortcut](#windows-start-menu-shortcut), [macOS Launchpad and Spotlight](#macos-launchpad-and-spotlight), and [Linux application menu](#linux-application-menu).
 
-The `v0.47.0` native resolver selects a non-blank `AGENTSCOMMANDER_CONFIG_DIR` value verbatim when present. Otherwise, the normal unsuffixed npm executable selects the user's home directory plus `.agentscommander`, independently of its install location and build profile. It does not probe an adjacent configuration directory on this route. Suffixed executables use their adjacent `.agentscommander_<suffix>` directory and refuse to start when it is not writable.
+The `v0.51.0` native resolver selects a non-blank `AGENTSCOMMANDER_CONFIG_DIR` value verbatim when present. Otherwise, the normal unsuffixed npm executable selects the user's home directory plus `.agentscommander`, independently of its install location and build profile. It does not probe an adjacent configuration directory on this route. Suffixed executables use their adjacent `.agentscommander_<suffix>` directory and refuse to start when it is not writable.
 
-**Version `0.47.0` keeps the `0.32.0` default location.** Versions `0.31.0` and `0.30.5` normally selected `.agentscommander` beside the native executable under `@mblua/agentscommander/bin/` when that location was writable, with their documented home fallback and refusal rules. None of `0.32.0` through `0.47.0` discovers, copies, moves or migrates any old configuration automatically. Before updating from `0.31.0` or older, identify and back up the old version's active configuration. If you intend to keep using that directory, set `AGENTSCOMMANDER_CONFIG_DIR` to its verified path; otherwise arrange the intended configuration at the new home location separately. Version `0.33.0` dropped the legacy pre-v2 `codingAgentProfiles` settings migration, and later versions keep it removed.
+**Version `0.51.0` keeps the `0.32.0` default location.** Versions `0.31.0` and `0.30.5` normally selected `.agentscommander` beside the native executable under `@mblua/agentscommander/bin/` when that location was writable, with their documented home fallback and refusal rules. None of `0.32.0` through `0.51.0` discovers, copies, moves or migrates any old configuration automatically. Before updating from `0.31.0` or older, identify and back up the old version's active configuration. If you intend to keep using that directory, set `AGENTSCOMMANDER_CONFIG_DIR` to its verified path; otherwise arrange the intended configuration at the new home location separately. Version `0.33.0` dropped the legacy pre-v2 `codingAgentProfiles` settings migration, and later versions keep it removed.
 
-**Version `0.47.0` retains the configuration-file renaming introduced in `0.41.0`; you cannot downgrade below `0.41.0` after that migration.** On the first start it renames the files inside the active configuration directory to the layered names of the file naming convention, for example `settings.json` to `settings.30.instance.no-git.json`, once, without deleting or overwriting any file. An older version started afterwards does not find those names and starts from defaults. Back up the configuration directory before updating.
+**Version `0.51.0` retains the configuration-file renaming introduced in `0.41.0`; you cannot downgrade below `0.41.0` after that migration.** On the first start it renames the files inside the active configuration directory to the layered names of the file naming convention, for example `settings.json` to `settings.30.instance.no-git.json`, once, without deleting or overwriting any file. An older version started afterwards does not find those names and starts from defaults. Back up the configuration directory before updating.
 
-**Version `0.47.0` keeps bounded backups of its settings file.** Every successful save archives the bytes it replaced into `settings.30.instance.no-git.backup.1.json` through `settings.30.instance.no-git.backup.5.json` in the same configuration directory, newest in slot 1. These files live beside `settings.30.instance.no-git.json`, so preserve them with it when you move or back up a configuration directory.
+**Version `0.51.0` keeps bounded backups of its settings file.** Every successful save archives the bytes it replaced into `settings.30.instance.no-git.backup.1.json` through `settings.30.instance.no-git.backup.5.json` in the same configuration directory, newest in slot 1. These files live beside `settings.30.instance.no-git.json`, so preserve them with it when you move or back up a configuration directory.
 
-**Version `0.47.0` moves project paths into `project-paths.json`.** On the first start with legacy project fields it writes the original settings bytes to `project-paths.pre-migration.no-git.json`, then makes `project-paths.json` in the same configuration directory the only project-path source. Older versions do not read that file; back up the configuration directory before updating.
+**Version `0.51.0` moves project paths into `project-paths.json`.** On the first start with legacy project fields it writes the original settings bytes to `project-paths.pre-migration.no-git.json`, then makes `project-paths.json` in the same configuration directory the only project-path source. Older versions do not read that file; back up the configuration directory before updating.
 
 The older npm `0.30.3` resolver immediately selected an executable-adjacent directory when the parent and stem were available and did not support the configuration override or portable-marker/write-probe rules. npm never published `0.30.4`; that number exists only as a GitHub release. For other versions, inspect `src-tauri/src/config/mod.rs`, `src-tauri/src/config/profile.rs`, `npm/run.js`, and `npm/install.js` at the exact `v<version>` tag.
 
@@ -90,10 +90,10 @@ Copy the complete persistent configuration directory to a user-controlled backup
 ## Install and validate
 
 ```bash
-npm install -g @mblua/agentscommander
+npm install -g --allow-scripts=@mblua/agentscommander @mblua/agentscommander
 ```
 
-The command installs the current `latest` release and exits 0 on success. The package's install script downloads that package version's raw asset and `SHASUMS256.txt` from `mblua/AgentsCommander`, computes SHA-256, and fails the install on a missing record or mismatch. This does not protect against compromise of the publisher or repository account because the asset and checksum share that trust boundary.
+The command installs the current `latest` release and exits 0 on success. npm 12 and newer also exit 0 when they skip the install script, so always validate with `agentscommander --version`. The package's install script downloads that package version's raw asset and `SHASUMS256.txt` from `mblua/AgentsCommander`, computes SHA-256, and fails the install on a missing record or mismatch. This does not protect against compromise of the publisher or repository account because the asset and checksum share that trust boundary.
 
 Validate the installed command:
 
@@ -103,6 +103,46 @@ agentscommander --help
 ```
 
 Both commands must exit 0. Confirm that `npm list` and the installed `package.json` report the `latest` version that `npm view @mblua/agentscommander version` returned; re-check the installed scripts, native path, and checksum correlation described above. `--help` must print the AgentsCommander command help, and on `0.31.0` or newer `agentscommander --version` must print the same version `npm list` reports. The npm package is `@mblua/agentscommander`; the installed command is `agentscommander`.
+
+### npm 12 and newer
+
+npm 12 and newer run a package's install script only when you allow it. This package's install script downloads the executable, so without the opt-in npm still exits 0 but `bin/` stays empty and `agentscommander` reports `Cannot find AgentsCommander executable`. A package cannot allow its own scripts; the `--allow-scripts` flag in the commands above is that opt-in.
+
+If a global install already ran without the flag, run:
+
+```bash
+npm rebuild -g --allow-scripts=@mblua/agentscommander @mblua/agentscommander
+```
+
+For a local (project) install, `--allow-scripts` is rejected. Add the package name to the project `package.json` before installing:
+
+```json
+"allowScripts": { "@mblua/agentscommander": true }
+```
+
+Or, after a blocked local install, run these two commands separately. `approve` pins the installed version, so repeat both after an upgrade:
+
+```bash
+npm install-scripts approve @mblua/agentscommander
+npm rebuild @mblua/agentscommander
+```
+
+For `npx`, pass the flag on the first run:
+
+```bash
+npx --allow-scripts=@mblua/agentscommander @mblua/agentscommander@<version>
+```
+
+If `npx` already ran without the flag, it reuses that blocked folder, so the flag alone does not help. Clear the npx cache first, then run the same `npx` command again (two separate commands):
+
+```bash
+npm cache npx rm --force
+npx --allow-scripts=@mblua/agentscommander @mblua/agentscommander@<version>
+```
+
+If the package is also installed globally or in the project, fix that install first: npx runs that install, not its cache.
+
+If `ignore-scripts` is set (flag or `.npmrc`), remove it first; it overrides `allow-scripts`.
 
 ### Windows Start Menu shortcut
 

@@ -59,12 +59,14 @@ import { applyWindowLayout } from "../shared/window-layout";
 import { sessionsStore } from "./stores/sessions";
 import { bridgesStore } from "./stores/bridges";
 import { projectStore } from "./stores/project";
+import { tempRoomsStore } from "./stores/temp-rooms";
 import { startCiActivityStamp } from "./stores/ci-activity-stamp";
 import { codingAgentsStore } from "./stores/coding-agents";
 import { workgroupGroupsStore } from "./stores/workgroup-groups";
 import { normalizeProjectPathForCompare } from "./stores/project-refresh";
 import { startTeamIdleWatcher } from "./stores/team-idle-watcher";
 import { primeAudio } from "../shared/sound";
+import { checkAudioSink } from "./audio-sink-warning";
 import { voiceRecorder } from "../shared/voice-recorder";
 import { settingsStore } from "../shared/stores/settings";
 import { railCollapseStore } from "./stores/rail-collapse";
@@ -77,6 +79,7 @@ import Titlebar from "./components/Titlebar";
 import ActionBar from "./components/ActionBar";
 import RootAgentBanner from "./components/RootAgentBanner";
 import ProjectPanel from "./components/ProjectPanel";
+import TemporaryRoomsPanel from "./components/TemporaryRoomsPanel";
 import RoomGroupRail from "./components/RoomGroupRail";
 import OnboardingModal from "./components/OnboardingModal";
 import ContextTemplateUpdateModal from "./components/ContextTemplateUpdateModal";
@@ -86,22 +89,21 @@ import { toastStore } from "../shared/stores/toasts";
 import { autoUnarchiveStore } from "./stores/auto-unarchive";
 import { handleProjectRefreshRequested } from "./project-refresh-handler";
 import { loopToastFromEvent, type LoopToast } from "./loop-event-toast";
+import { rememberDestroyedSession, showSessionWarningToast } from "./session-warning-toast";
 import { createUpdateToaster } from "./update-toast";
 import { wireScreenshotListeners } from "./listeners-screenshot";
 import { wireAgentUpdateListeners } from "./agent-update";
 import { applySelectedRowRail } from "./selected-row-rail";
 import { requestTaskbarAttention } from "./attention";
 import AgentUpdateOverlay from "./components/AgentUpdateOverlay";
-import "./styles/sidebar.css";
+import "./styles/sidebar-all.css";
 import "../shared/styles/toast.css";
 
 interface SidebarAppProps {
   embedded?: boolean;
   railSide?: MainSidebarSide;
 }
-
 const HYDRATION_RETRY_DELAYS = [50, 100, 250, 500, 1000] as const;
-
 /// #1857: the ONE tag the aggregated blocked-menu toast is pushed under. The
 /// per-session tags keyed by session id are gone: N sticky toasts could bury
 /// one another past MAX_VISIBLE, and only one of them can be acted on at a time.
@@ -112,12 +114,7 @@ function isExitedStatus(status: SessionStatus): boolean {
 }
 
 function sessionWarningIdentity(warning: SessionWarning): string {
-  return JSON.stringify([
-    warning.sessionId,
-    warning.key,
-    warning.kind,
-    warning.message,
-  ]);
+  return JSON.stringify([warning.sessionId, warning.key, warning.kind, warning.message]);
 }
 
 function incrementWarningCount(counts: Map<string, number>, warning: SessionWarning): void {
@@ -204,6 +201,9 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
   const releaseRoomActivityObserver = acquireRoomActivityObserver();
   onCleanup(releaseRoomActivityObserver);
   const [showOnboarding, setShowOnboarding] = createSignal(false);
+  const railProjects = createMemo(() => [
+    ...projectStore.projects, ...tempRoomsStore.railProjects(),
+  ]);
   const [loopToast, setLoopToast] = createSignal<LoopToast | null>(null);
   const [settingsRailSide, setSettingsRailSide] = createSignal<MainSidebarSide>("right");
   const [activeContextTemplateUpdate, setActiveContextTemplateUpdate] =
@@ -312,7 +312,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
     try {
       const result = await ProjectAPI.overwriteContextTemplateWithDefault(update);
       resolveContextTemplateUpdate(update);
-      toastStore.info(
+      toastStore.success(
         `${update.label} overwritten with the new default. Your previous version was saved to ${result.backupPath}`,
         { durationMs: null }
       );
@@ -411,12 +411,12 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
 
       // Build the text from the memo's value objects ONLY. Reaching back into
       // `sessionsStore` here would move the subscription out of the memo.
-      const newest = blocked[0];
+      const newest = blocked[0]; if (newest === undefined) return; // length > 0 above
       const suffix =
         blocked.length > 1 ? ` (and ${blocked.length - 1} more waiting)` : "";
       toastStore.push({
         message: `${newest.name}: ${newest.message}${suffix}`,
-        kind: "info",
+        kind: "warning",
         durationMs: null,
         pinned: true,
         tag: BLOCKED_MENU_TAG,
@@ -655,10 +655,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
 
   const surfaceSessionWarning = (warning: SessionWarning) => {
     if (disposed) return;
-    console.warn(
-      `Session warning for ${warning.sessionId} (${warning.key}/${warning.kind}): ${warning.message}`
-    );
-    toastStore.error(warning.message);
+    void showSessionWarningToast(warning, () => disposed);
   };
 
   const handleLiveSessionWarning = (warning: SessionWarning) => {
@@ -712,6 +709,7 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
     bailIfDisposed();
     await register(
       onSessionDestroyed(({ id }) => {
+        rememberDestroyedSession(id);
         voiceRecorder.revokeSession(id);
         sessionsStore.removeSession(id);
         sessionsStore.setDetached(id, false);
@@ -873,10 +871,9 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
     bailIfDisposed();
     await settingsStore.load();
     bailIfDisposed();
-
     primeAudio();
+    void checkAudioSink();
     stopTeamIdleWatcher = startTeamIdleWatcher();
-
     if (
       (!appSettings.agents || appSettings.agents.length === 0) &&
       !appSettings.onboardingDismissed
@@ -1128,13 +1125,14 @@ const SidebarApp: Component<SidebarAppProps> = (props) => {
         <RootAgentBanner compact={sidebarCompact()} railSide={railSide()} />
         <div class="sidebar-body" data-rail-side={railSide()}>
           <Show when={railSide() === "left"}>
-            <RoomGroupRail projects={projectStore.projects} surface={props.embedded ? "embedded" : "sidebar"} />
+            <RoomGroupRail projects={railProjects()} surface={props.embedded ? "embedded" : "sidebar"} />
           </Show>
           <div class="sidebar-scrollable" ref={sidebarScrollableEl}>
+            <TemporaryRoomsPanel />
             <ProjectPanel />
           </div>
           <Show when={railSide() === "right"}>
-            <RoomGroupRail projects={projectStore.projects} surface={props.embedded ? "embedded" : "sidebar"} />
+            <RoomGroupRail projects={railProjects()} surface={props.embedded ? "embedded" : "sidebar"} />
           </Show>
         </div>
       </div>

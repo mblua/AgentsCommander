@@ -1,4 +1,4 @@
-//! #1157 - operator-editable templates for the messages `AgentsCommander` injects
+//! Operator-editable templates for the messages `AgentsCommander` injects
 //! into a coordinator PTY.
 //!
 //! The registry lives next to the executable, in `config_dir()`, as
@@ -42,11 +42,12 @@ pub(crate) use registry::{
 };
 pub(crate) use registry::{
     BRANCH_STALE_MESSAGE_ID, CI_FINISHED_MESSAGE_ID, CI_STARTED_MESSAGE_ID,
-    CONTEXT_ALERT_MESSAGE_ID, NOTICE_BLIND_GAP_MESSAGE_ID,
+    CONTEXT_ALERT_MESSAGE_ID, NOTICE_BLIND_GAP_MESSAGE_ID, QUESTION_ANSWERED_MESSAGE_ID,
+    QUESTION_CLOSED_BY_USER_MESSAGE_ID,
 };
 pub(crate) use registry::{
     TOKEN_AT, TOKEN_BASE, TOKEN_BEHIND, TOKEN_BRANCH, TOKEN_GAP, TOKEN_MEMBER, TOKEN_OBSERVED,
-    TOKEN_REPO, TOKEN_SHA, TOKEN_SINCE, TOKEN_THRESHOLDS, TOKEN_WORKGROUP,
+    TOKEN_QUESTION, TOKEN_REPO, TOKEN_SHA, TOKEN_SINCE, TOKEN_THRESHOLDS, TOKEN_WORKGROUP,
 };
 pub(crate) use render::render;
 #[cfg(test)]

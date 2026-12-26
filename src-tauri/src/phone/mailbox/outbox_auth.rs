@@ -11,6 +11,7 @@ use super::poller::{MailboxPoller, OutboxAuthenticationFacts, OutboxStage, Valid
 use super::pty_observation::{PtyAuthorityState, PtyReadinessState};
 use super::settle::session_has_current_pty_submission_provenance;
 use crate::config::teams;
+use crate::config::temp_rooms::is_temp_room_address;
 use crate::filesystem::phone_mailbox;
 use crate::phone::mailbox::browser::is_web_browser_action;
 #[cfg(test)]
@@ -83,7 +84,10 @@ impl MailboxPoller {
             && resize_ready)
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "readiness wait needs claim, identity, plane, store and heartbeat"
+    )]
     pub(crate) async fn wait_for_pty_input_ready<S: PtyReadinessState + ?Sized>(
         &self,
         app: &S,
@@ -98,37 +102,7 @@ impl MailboxPoller {
         use crate::phone::types::PtyInputReasonCode as C;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
         loop {
-            let expires = crate::phone::types::parse_canonical_pty_timestamp(&claimed.expires_at)
-                .map_err(|_| C::StoreCorrupt)?;
-            if heartbeat.failed() {
-                return Err(if expires <= chrono::Utc::now() {
-                    C::Expired
-                } else {
-                    C::LeaseLost
-                });
-            }
-            if expires <= chrono::Utc::now() {
-                return Err(C::Expired);
-            }
-            if app
-                .pty_restore()
-                .is_some_and(|flag| flag.0.load(std::sync::atomic::Ordering::SeqCst))
-            {
-                return Err(C::RestoreInProgress);
-            }
-            if app
-                .pty_purge()
-                .is_some_and(|guard| guard.blocks_agent(&claimed.target_fqn))
-            {
-                return Err(C::PurgeInProgress);
-            }
-            let menu_guard = app.pty_menu();
-            if menu_guard
-                .as_ref()
-                .is_some_and(|g| g.is_blocked(session_id))
-            {
-                return Err(C::MenuGuardBlocked);
-            }
+            Self::pty_input_preflight(app, claimed, session_id, heartbeat)?;
             let authority = if source_plane == crate::phone::types::PtyInputSourcePlane::HostCli {
                 self.validate_claimed_host_authority(app, claimed).await
             } else {
@@ -137,12 +111,7 @@ impl MailboxPoller {
                     .map_err(|_| C::StoreTransient)?
             };
             if !authority.is_some_and(|route| {
-                route.sender.authority_fingerprint == claimed.sender_identity_fingerprint
-                    && route.target.authority_fingerprint == verified_target.authority_fingerprint
-                    && crate::path_identity::same_object(
-                        &route.target.replica_identity,
-                        &verified_target.replica_identity,
-                    )
+                Self::authority_route_matches(&route, claimed, verified_target)
             }) {
                 return Err(C::AuthorityChanged);
             }
@@ -184,8 +153,62 @@ impl MailboxPoller {
         }
     }
 
+    fn pty_input_preflight<S: PtyReadinessState + ?Sized>(
+        app: &S,
+        claimed: &crate::api::message_store::ClaimedPtyInputOperation,
+        session_id: Uuid,
+        heartbeat: &crate::api::message_store::PreparationHeartbeatGuard,
+    ) -> Result<(), crate::phone::types::PtyInputReasonCode> {
+        use crate::phone::types::PtyInputReasonCode as C;
+        let expires = crate::phone::types::parse_canonical_pty_timestamp(&claimed.expires_at)
+            .map_err(|_| C::StoreCorrupt)?;
+        if heartbeat.failed() {
+            return Err(if expires <= chrono::Utc::now() {
+                C::Expired
+            } else {
+                C::LeaseLost
+            });
+        }
+        if expires <= chrono::Utc::now() {
+            return Err(C::Expired);
+        }
+        if app
+            .pty_restore()
+            .is_some_and(|flag| flag.0.load(std::sync::atomic::Ordering::SeqCst))
+        {
+            return Err(C::RestoreInProgress);
+        }
+        if app
+            .pty_purge()
+            .is_some_and(|guard| guard.blocks_agent(&claimed.target_fqn))
+        {
+            return Err(C::PurgeInProgress);
+        }
+        let menu_guard = app.pty_menu();
+        if menu_guard
+            .as_ref()
+            .is_some_and(|g| g.is_blocked(session_id))
+        {
+            return Err(C::MenuGuardBlocked);
+        }
+        Ok(())
+    }
+
+    fn authority_route_matches(
+        route: &crate::config::teams::VerifiedPtyInputRoute,
+        claimed: &crate::api::message_store::ClaimedPtyInputOperation,
+        verified_target: &crate::config::teams::VerifiedPtyInputIdentity,
+    ) -> bool {
+        route.sender.authority_fingerprint == claimed.sender_identity_fingerprint
+            && route.target.authority_fingerprint == verified_target.authority_fingerprint
+            && crate::path_identity::same_object(
+                &route.target.replica_identity,
+                &verified_target.replica_identity,
+            )
+    }
+
     /// Process a single outbox message file.
-    /// `origin`: the directory the file was found in (#2232 phase 7). The
+    /// `origin`: the directory the file was found in (phase 7). The
     /// master/root-token origin is `OutboxOrigin::Master`.
     #[cfg(test)]
     pub(crate) async fn process_message<S: BrowserHost>(
@@ -223,7 +246,7 @@ impl MailboxPoller {
             .await
     }
 
-    /// (#1399) `deferred_tail`: `Some(slot)` when the caller owns a worker pool
+    /// `deferred_tail`: `Some(slot)` when the caller owns a worker pool
     /// and wants the delivery tail detached: the validated message is parked in
     /// `slot` and `Ok(())` is returned WITHOUT delivering. `None` runs the tail
     /// inline (the `#[cfg(test)]` `process_message` entry point). Every earlier
@@ -387,9 +410,9 @@ impl MailboxPoller {
         // layout (`<project>/<workspace>/wg-*/__agent_*/<local-dir>/outbox/<file>.json`),
         // include the derived `<project>` in the in-memory `paths` slice so qualified
         // WG-peer FQNs written by `cli::send` (which performs the symmetric walk-up
-        // augmentation — see #228 Step 1) resolve here too. Without this, the daemon
+        // augmentation) resolve here too. Without this, the daemon
         // re-rejects with `UnknownQualified` even though the CLI side succeeded.
-        // settings.json is NOT mutated. In-memory, this-message only. See #228 D1-a.
+        // settings.json is NOT mutated. In-memory, this-message only.
         match self
             .normalize_outbox_recipient(app, path, &mut msg, &outbox_project)
             .await?
@@ -607,7 +630,7 @@ impl MailboxPoller {
         is_app_outbox: bool,
         saw_session_token: bool,
     ) -> OutboxStage {
-        // ── #2232 phase 7: the Co-managed origin may express exactly one thing ──
+        // ── The Co-managed origin may express exactly one thing ──
         // A wake carrying a pointer. `action` and `command` are rejected here,
         // before the pre-routing dispatch below, because `purge-wg` and
         // `close-session` are destructive verbs and this origin is written by
@@ -631,7 +654,7 @@ impl MailboxPoller {
             ));
         }
 
-        // ── #617 self-clear: token-authorized self-operation ──
+        // ── Self-clear: token-authorized self-operation ──
         // Dispatched BEFORE the team-routing chain below. self-clear clears the
         // CALLER'S OWN context; it is authorized solely by session-token ownership
         // (proved just above: find_by_token + from==session_name anti-spoof), not by
@@ -652,7 +675,7 @@ impl MailboxPoller {
                     .await,
             ));
         }
-        // (#1632) Same pre-routing block, same reason: self-handoff-and-restart operates on the
+        // Same pre-routing block, same reason: self-handoff-and-restart operates on the
         // CALLER'S OWN session and is authorized by token ownership, not by team reachability.
         if msg.action.as_deref() == Some(SELF_RESTART_ACTION) {
             return Ok(std::ops::ControlFlow::Break(
@@ -665,15 +688,20 @@ impl MailboxPoller {
                 self.handle_raise_hand(app, path, msg, is_app_outbox).await,
             ));
         }
-        // (#3367) Same pre-routing block: the embedded web browser belongs to the
+        // Same pre-routing block: the embedded web browser belongs to the
         // app, so the token-owning caller is authorized by role, not team reach.
         if is_web_browser_action(msg.action.as_deref()) {
             return Ok(std::ops::ControlFlow::Break(
                 self.handle_web_browser(app, path, msg, is_app_outbox).await,
             ));
         }
+        if crate::phone::mailbox::question::is_question_action(msg.action.as_deref()) {
+            return Ok(std::ops::ControlFlow::Break(
+                self.handle_question(app, path, msg, is_app_outbox).await,
+            ));
+        }
 
-        // (#885 F-7) `purge-wg` dispatches pre-routing, after the anti-spoof block.
+        // (F-7) `purge-wg` dispatches pre-routing, after the anti-spoof block.
         // `msg.from` is anti-spoof-verified ONLY inside the `if !is_master` block
         // above, so it is unverified both for a tokenless message AND for a
         // master-token message. `saw_session_token` is the single bit that proves
@@ -703,7 +731,7 @@ impl MailboxPoller {
         msg: &OutboxMessage,
         root_agent_recipient: bool,
     ) -> OutboxStage {
-        // #2232 phase 7: no token, no master path, no anti-spoof. The FQN in
+        // Phase 7: no token, no master path, no anti-spoof. The FQN in
         // `from` is the credential and the destination check is the CLI's:
         // Root through the verified-coordinator validator, everything else
         // through `can_communicate`. An unreachable destination is rejected.
@@ -771,27 +799,7 @@ impl MailboxPoller {
         authentication: (bool, bool, bool),
     ) -> OutboxStage {
         let (is_master, saw_session_token, token_belongs_to_root_agent) = authentication;
-        let mut paths = {
-            let cfg = app.pty_settings();
-            let c = cfg.read().await;
-            c.project_paths.clone()
-        };
-        if let Some(root_project) = outbox_project.as_ref() {
-            let canon_root_project =
-                phone_mailbox::canonical_mailbox_path(Path::new(root_project)).ok();
-            let already_present = paths.iter().any(|p| match &canon_root_project {
-                Some(canon_target) => {
-                    phone_mailbox::canonical_mailbox_path(Path::new(p))
-                        .ok()
-                        .as_ref()
-                        == Some(canon_target)
-                }
-                None => p == root_project,
-            });
-            if !already_present {
-                paths.push(root_project.clone());
-            }
-        }
+        let paths = outbox_route_project_paths(app, outbox_project).await;
 
         if let Err(reason) = validate_root_sender_route(
             &msg.to,
@@ -824,33 +832,13 @@ impl MailboxPoller {
         msg: &OutboxMessage,
         outbox_project: &Option<String>,
     ) -> OutboxStage {
-        // #293 — coordinator → root recipient.
+        // Coordinator → root recipient.
         //
         // Build the same effective_project_paths slice the root-sender
         // branch uses (settings + the outbox file's WG-replica project
         // walk-up) so verified_wg_coordinator_target sees the project
         // where the outbox lives.
-        let mut paths = {
-            let cfg = app.pty_settings();
-            let c = cfg.read().await;
-            c.project_paths.clone()
-        };
-        if let Some(root_project) = outbox_project.as_ref() {
-            let canon_root_project =
-                phone_mailbox::canonical_mailbox_path(Path::new(root_project)).ok();
-            let already_present = paths.iter().any(|p| match &canon_root_project {
-                Some(canon_target) => {
-                    phone_mailbox::canonical_mailbox_path(Path::new(p))
-                        .ok()
-                        .as_ref()
-                        == Some(canon_target)
-                }
-                None => p == root_project,
-            });
-            if !already_present {
-                paths.push(root_project.clone());
-            }
-        }
+        let paths = outbox_route_project_paths(app, outbox_project).await;
 
         // Master/root token does NOT bypass the verified-coordinator check
         // for root-recipient: the URI is meaningful only when paired with
@@ -884,6 +872,14 @@ impl MailboxPoller {
             token_belongs_to_root_agent,
             saw_session_token,
         ) = authentication;
+        // close-session has its own authority check on `target` in the handler.
+        // Authentication matched this session token to `msg.from`.
+        if saw_session_token
+            && msg.action.as_deref() == Some("close-session")
+            && msg.command.is_none()
+        {
+            return Ok(std::ops::ControlFlow::Continue(()));
+        }
         if origin == OutboxOrigin::CoManaged {
             return self
                 .authorize_comanaged_outbox(app, path, msg, root_agent_recipient)
@@ -898,9 +894,23 @@ impl MailboxPoller {
                     (is_master, saw_session_token, token_belongs_to_root_agent),
                 )
                 .await;
+        } else if is_temp_room_address(&msg.from) {
+            return self
+                .authorize_temp_room_sender_outbox(
+                    app,
+                    path,
+                    msg,
+                    outbox_project,
+                    (is_master, saw_session_token),
+                )
+                .await;
         } else if root_agent_recipient {
             return self
                 .authorize_root_recipient_outbox(app, path, msg, outbox_project)
+                .await;
+        } else if is_temp_room_address(&msg.to) {
+            return self
+                .authorize_temp_room_recipient_outbox(app, path, msg, outbox_project)
                 .await;
         } else if is_master {
             log::debug!(
@@ -930,4 +940,34 @@ impl MailboxPoller {
 
         Ok(std::ops::ControlFlow::Continue(()))
     }
+}
+
+/// Settings project paths plus the outbox file's project, deduplicated by
+/// canonical path, for the verified-coordinator route checks.
+pub(super) async fn outbox_route_project_paths<S: PtyAuthorityState + ?Sized>(
+    app: &S,
+    outbox_project: &Option<String>,
+) -> Vec<String> {
+    let mut paths = {
+        let cfg = app.pty_settings();
+        let c = cfg.read().await;
+        c.project_paths.clone()
+    };
+    if let Some(root_project) = outbox_project.as_ref() {
+        let canon_root_project =
+            phone_mailbox::canonical_mailbox_path(Path::new(root_project)).ok();
+        let already_present = paths.iter().any(|p| match &canon_root_project {
+            Some(canon_target) => {
+                phone_mailbox::canonical_mailbox_path(Path::new(p))
+                    .ok()
+                    .as_ref()
+                    == Some(canon_target)
+            }
+            None => p == root_project,
+        });
+        if !already_present {
+            paths.push(root_project.clone());
+        }
+    }
+    paths
 }

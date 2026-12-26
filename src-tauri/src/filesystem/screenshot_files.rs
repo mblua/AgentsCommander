@@ -1,3 +1,7 @@
+//! Screenshot files: creating the screenshots directory, creating PNG files,
+//! validating saved screenshots, bounded reads of portal screenshots and removing
+//! partial files. Does not capture the screen.
+
 #![cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 
 use std::path::{Path, PathBuf};
@@ -33,7 +37,7 @@ pub(crate) fn ensure_screenshots_directory(root: &Path, child: &Path) -> Result<
 pub(crate) fn create_png_file(
     dir: &Path,
     base_filename: &str,
-) -> Result<(PathBuf, impl std::io::Write + std::io::Seek), String> {
+) -> Result<(PathBuf, impl std::io::Write + std::io::Seek + use<>), String> {
     let stem = base_filename
         .strip_suffix(".png")
         .ok_or_else(|| format!("filename '{base_filename}' must end in .png"))?;
@@ -84,7 +88,7 @@ pub(crate) fn validate_saved_screenshot(
     Ok(canonical)
 }
 
-/// #2774 Read the portal's screenshot file: a regular file (no symlink), at most
+/// Read the portal's screenshot file: a regular file (no symlink), at most
 /// `max_bytes`. Never writes or deletes it.
 #[cfg(target_os = "linux")]
 pub(crate) fn read_portal_screenshot(path: &Path, max_bytes: u64) -> Result<Vec<u8>, String> {
@@ -97,6 +101,11 @@ pub(crate) fn read_portal_screenshot(path: &Path, max_bytes: u64) -> Result<Vec<
         return Err("portal screenshot is too large".to_string());
     }
     std::fs::read(path).map_err(|e| format!("could not read the portal screenshot: {e}"))
+}
+
+/// Read a saved screenshot PNG for the clipboard. Never writes it.
+pub(crate) fn read_saved_screenshot(path: &Path) -> Result<Vec<u8>, String> {
+    std::fs::read(path).map_err(|e| format!("could not read the saved screenshot: {e}"))
 }
 
 /// Remove only the supplied partial screenshot.

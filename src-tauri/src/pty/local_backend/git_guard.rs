@@ -1,3 +1,9 @@
+//! Windows git guard for local agent sessions. Writes a `git.cmd` plus `git-guard.ps1`
+//! wrapper into the config dir's git-guard folder; the script only lets git run inside `repo-*`
+//! directories and refuses `--git-dir` / `--work-tree`. Owns the atomic, retrying file publish.
+//! It does NOT locate the real git binary (that is `process::git::watcher`) or put the wrapper
+//! on a session's `PATH`; the launch code in the parent module does that.
+
 #[cfg(windows)]
 use std::path::Path;
 
@@ -10,7 +16,9 @@ use std::time::Duration;
 use crate::config::instance_artifacts::GIT_GUARD_DIR_NAME;
 use crate::errors::AppError;
 
-use super::GitGuardTempSequence;
+pub(crate) trait TempSequence {
+    fn next(&self) -> u64;
+}
 
 #[cfg(windows)]
 pub(super) struct GitGuardEnv {
@@ -37,7 +45,7 @@ pub(super) fn resolve_real_git_path() -> Option<String> {
 
 #[cfg(windows)]
 pub(super) fn ensure_git_guard_wrapper(
-    sequence: &GitGuardTempSequence,
+    sequence: &impl TempSequence,
 ) -> Result<std::path::PathBuf, AppError> {
     let config_dir = crate::config::config_dir()
         .ok_or_else(|| AppError::Other("Could not resolve app config directory".to_string()))?;
@@ -133,7 +141,7 @@ exit $LASTEXITCODE
 pub(super) fn write_git_guard_file_if_changed(
     path: &Path,
     content: &str,
-    sequence: &GitGuardTempSequence,
+    sequence: &impl TempSequence,
 ) -> Result<(), String> {
     let desired = content.as_bytes();
     match documents::read_git_guard_file(path) {
@@ -150,7 +158,7 @@ pub(super) fn write_git_guard_file_if_changed(
 pub(super) fn write_git_guard_file_atomic(
     path: &Path,
     content: &[u8],
-    sequence: &GitGuardTempSequence,
+    sequence: &impl TempSequence,
 ) -> Result<(), String> {
     let parent = path
         .parent()

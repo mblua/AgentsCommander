@@ -1,3 +1,11 @@
+//! Builds the JSON value that the project-aware settings writer puts on disk.
+//! Owns the rules for keeping disk-owned fields: placement keys, the terminal snapshot gate,
+//! protected agent groups and legacy configuration commands.
+//! `save_settings_value` takes the settings lock, then hands off to the locked writer.
+//! The locked write itself lives in `save/locked.rs`; the atomic writer in `save.rs`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 #[cfg(test)]
 use super::super::SETTINGS_PRESERVE_LOCK_HOOK;
 use super::super::{
@@ -17,7 +25,7 @@ use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::path::Path;
 
-/// #2348 - serialize one placement component with the same error shape as the
+/// Serialize one placement component with the same error shape as the
 /// whole-object serializer, so a (theoretically impossible) serialization failure
 /// aborts the save instead of writing a partial pair.
 pub(crate) fn serialize_settings_component<T: serde::Serialize>(
@@ -36,7 +44,7 @@ pub(crate) fn serialize_settings_component<T: serde::Serialize>(
     })
 }
 
-/// #2348 - central `Preserve` handling for the placement pair. A present disk
+/// Central `Preserve` handling for the placement pair. A present disk
 /// VALUE is authoritative; a missing key and an explicit `null` both mean "no
 /// disk truth" (the same reading `read_project_paths_from_disk` uses for the
 /// `Option` fields), so neither erases a caller value synthesized by the
@@ -57,6 +65,11 @@ pub(crate) fn preserve_main_window_placement_keys(
     }
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "serialized settings are always a JSON object"
+)]
 pub(crate) fn preflight_duplicate_agents(
     settings: &AppSettings,
     path: &Path,
@@ -123,7 +136,7 @@ pub(crate) fn preflight_duplicate_agents(
     Ok(candidate.get("agents").cloned())
 }
 
-/// The #1077 project-aware atomic writer. Builds the output object per `mode`,
+/// the project-aware atomic writer. Builds the output object per `mode`,
 /// writes it atomically, then re-decodes the exact written value so the returned
 /// `AppSettings` carries fresh runtime projections + hidden state (never the
 /// possibly-stale caller state). See §4.2/§4.3.
@@ -182,6 +195,11 @@ pub(crate) fn save_settings_value_locked(
     )
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the profiles value was validated as a JSON object"
+)]
 pub(crate) fn restore_protected_agents_instance_groups(
     out: &mut Map<String, Value>,
     disk: Option<&Map<String, Value>>,
@@ -387,20 +405,23 @@ fn apply_prepared_profile_groups(
         // authority to materialize the caller's repaired/default profile view.
         out.remove("codingAgentProfiles");
     }
-    if !profiles_in_sidecar {
-        if let Some(prepared) = prepared_profiles {
-            if let Some(profiles) = prepared.get("codingAgentProfiles") {
-                out.insert("codingAgentProfiles".into(), profiles.clone());
-            }
-            if !agents_groups.contains_key("agents") {
-                if let Some(rows) = prepared.get("agents") {
-                    out.insert("agents".into(), rows.clone());
-                }
-            }
+    if !profiles_in_sidecar && let Some(prepared) = prepared_profiles {
+        if let Some(profiles) = prepared.get("codingAgentProfiles") {
+            out.insert("codingAgentProfiles".into(), profiles.clone());
+        }
+        if !agents_groups.contains_key("agents")
+            && let Some(rows) = prepared.get("agents")
+        {
+            out.insert("agents".into(), rows.clone());
         }
     }
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the retained settings value is always a JSON object"
+)]
 fn retain_disk_legacy_commands(
     out: Map<String, Value>,
     settings: &AppSettings,
@@ -414,10 +435,10 @@ fn retain_disk_legacy_commands(
         .iter()
         .any(|path| path.len() == 1 && path[0] == "codingAgentProfiles");
     let mut retained = Value::Object(out);
-    if retained.get("agents").is_some() {
-        if let Some(prepared) = prepared_duplicate_agents {
-            retained["agents"] = prepared.clone();
-        }
+    if retained.get("agents").is_some()
+        && let Some(prepared) = prepared_duplicate_agents
+    {
+        retained["agents"] = prepared.clone();
     }
     retain_configuration_commands(
         &mut retained,
@@ -455,7 +476,7 @@ pub(crate) fn apply_registered_main_disk_fields(
     }
     replace_project_projection(out, &Map::new());
 
-    // #1173: a whole-settings writer cannot opt in or re-enable an explicit
+    // A whole-settings writer cannot opt in or re-enable an explicit
     // value, and a present malformed gate is an error. An absent file or a
     // valid object with an absent legacy key materializes true: the default-on
     // phase deliberately reverses the shipped absent-key rule. Only the
@@ -486,7 +507,7 @@ pub(crate) fn apply_registered_main_disk_fields(
         Value::Bool(terminal_snapshots_enabled),
     );
 
-    // #2348: main-window placement is owned by the narrow placement command.
+    // Main-window placement is owned by the narrow placement command.
     // `Preserve` never regresses it: for each key independently, a PRESENT disk
     // value is authoritative, and an absent disk key leaves the caller value
     // alone. An absent legacy `mainGeometry`

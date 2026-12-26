@@ -190,8 +190,8 @@
       "metadataPolicy": "instance-artifacts-v1",
       "externalLiteralBaseline": 0,
       "writerInventory": {
-        "files": 40,
-        "sites": 98
+        "files": 43,
+        "sites": 100
       }
     },
     {
@@ -203,8 +203,8 @@
       "metadataPolicy": "instance-artifacts-v1",
       "externalLiteralBaseline": 0,
       "writerInventory": {
-        "files": 40,
-        "sites": 98
+        "files": 43,
+        "sites": 100
       }
     },
     {
@@ -227,8 +227,8 @@
       "metadataPolicy": "instance-artifacts-v1",
       "externalLiteralBaseline": 0,
       "writerInventory": {
-        "files": 40,
-        "sites": 98
+        "files": 43,
+        "sites": 100
       }
     },
     {
@@ -236,10 +236,12 @@
       "name": "web-token.txt",
       "scope": "src-tauri/src/filesystem/",
       "owner": "src-tauri/src/filesystem/documents.rs",
+      "literalScope": "src-tauri/src/",
+      "metadataPolicy": "instance-artifacts-v1",
       "externalLiteralBaseline": 0,
       "writerInventory": {
-        "files": 40,
-        "sites": 98
+        "files": 43,
+        "sites": 100
       }
     },
     {

@@ -1,3 +1,13 @@
+//! Applies UI edits to a physical agent file and persists them.
+//! Owns `prepare_agent_file_edits` (row patches, profile sets and slots, then command
+//! validation), the registered-instance save, the remembered source per menu, and the async
+//! `persist_agent_file_edits` entry point.
+//! Project personal catalogs are routed to the scoped catalog operation in `authority`; this
+//! module writes only the registered file and `settings.json`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
+use super::super::super::source::validate_configuration_identity_delta;
 use super::super::super::{
     list_active_sources, source_bytes_revision, source_diagnostic, write_value_atomic_labeled,
     AppSettings, OperationOutcome, SettingsOperationGuard, SettingsPublisher, SettingsState,
@@ -10,15 +20,21 @@ use super::super::{
     project_physical_profiles, recheck_registered_profile_gate, validate_agent_commands,
     ProfileCellConfig, ProfileSlotConfig,
 };
+use super::authority::{agent_file_checkpoint, read_agent_file_snapshot, CatalogDraft};
 use super::{
-    agent_file_checkpoint, agent_file_decode, agent_file_read, read_agent_file_snapshot,
-    AgentFileEdits, AgentFileProfileEdit, AgentFileRowAction, AgentFileRowEdit,
-    AgentFileSaveOutcome, AgentFileSaveReply, AgentFileSourceMenu, AgentFileSourcePreferences,
-    SelectedAgentFileSnapshot,
+    agent_file_decode, agent_file_read, AgentFileEdits, AgentFileProfileEdit, AgentFileRowAction,
+    AgentFileRowEdit, AgentFileSaveOutcome, AgentFileSaveReply, AgentFileSourceMenu,
+    AgentFileSourcePreferences, SelectedAgentFileSnapshot,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
+
+impl CatalogDraft for AgentFileEdits {
+    fn apply_to(&self, before: &Value) -> Result<Value, String> {
+        prepare_agent_file_edits(before, false, self)
+    }
+}
 
 pub(crate) fn prepare_agent_file_edits(
     before: &Value,
@@ -47,6 +63,8 @@ pub(crate) fn prepare_agent_file_edits(
         apply_profile_slot_edits(owner, slots)?;
     }
     let (agents, profiles) = agent_file_decode(&canonical, registered)?;
+    let (before_agents, _) = agent_file_decode(before, registered)?;
+    validate_configuration_identity_delta(&before_agents, &agents)?;
     validate_agent_commands(&AppSettings {
         agents,
         coding_agent_profiles: profiles,
@@ -67,7 +85,7 @@ fn apply_agent_row_edits(
             return Err("duplicateOrInvalidRowEdit".into());
         }
         if !registered {
-            crate::config::coding_agents_catalog::validate_catalog_key(&edit.entry_hint)?;
+            crate::config::catalog_format::validate_catalog_key(&edit.entry_hint)?;
         }
         if edit.patch.contains_key("command") && edit.patch.contains_key("baseCommand") {
             return Err("ambiguousCommandEdit".into());
@@ -96,7 +114,7 @@ fn apply_agent_row_edits(
         }
         if index.is_none() && !registered {
             let complete = serde_json::json!({"schemaVersion":2,"agents":[row.clone()]});
-            crate::config::coding_agents_catalog::parse_catalog_schema2(
+            super::parse_catalog_schema2(
                 &serde_json::to_vec(&complete).map_err(|_| "invalidAgentRow")?,
             )
             .map_err(|_| "incompleteNewCatalogRow")?;
@@ -234,6 +252,11 @@ fn apply_profile_set_edits(
     Ok(())
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the profile cell was just set to a JSON object"
+)]
 fn submitted_profile_cell(raw: &Value, old: Option<&Map<String, Value>>) -> Result<Value, String> {
     let cell: ProfileCellConfig =
         serde_json::from_value(raw.clone()).map_err(|_| "invalidProfileCells")?;
@@ -324,7 +347,7 @@ pub(crate) fn save_agent_file_locked(
     if &source_bytes_revision(&bytes) != expected {
         return Err("staleSourceRevision".into());
     }
-    let before = crate::config::coding_agents_catalog::parse_strict_json(&bytes)?;
+    let before = crate::config::catalog_format::parse_strict_json(&bytes)?;
     let candidate = prepare_agent_file_edits(&before, registered, edits)?;
     if serde_json::to_vec_pretty(&candidate)
         .map_err(|_| "invalidSource")?

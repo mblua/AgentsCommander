@@ -1,13 +1,20 @@
+//! Admission bookkeeping for the selection coordinator.
+//!
+//! Owns critical-admission keys, capacity, the `CoordinatorPhase` enum,
+//! `WatchdogKillOutcome`, and `BlockingSeedWorkTracker`, which counts queued and started
+//! blocking seed work so shutdown can seal it and wait until it is quiescent.
+//! Queue reservations and guards live in `envelope`.
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use thiserror::Error;
-use tokio::sync::{mpsc, Notify, OwnedSemaphorePermit};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
-use super::{remove_critical_key, CoordinatorEnvelope, CoordinatorInner};
+pub(super) const COORDINATOR_ADMISSION_CAPACITY: usize = 65;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CriticalAdmissionKind {
@@ -23,40 +30,9 @@ pub(super) struct CriticalAdmissionKey {
     pub(in crate::session) kind: CriticalAdmissionKind,
 }
 
-pub(super) struct CriticalAdmissionGuard {
-    pub(super) inner: Weak<CoordinatorInner>,
-    pub(super) key: CriticalAdmissionKey,
-}
-
-impl CriticalAdmissionGuard {
-    pub(in crate::session) fn new(
-        inner: &Arc<CoordinatorInner>,
-        key: CriticalAdmissionKey,
-    ) -> Self {
-        Self {
-            inner: Arc::downgrade(inner),
-            key,
-        }
-    }
-}
-
-impl Drop for CriticalAdmissionGuard {
-    fn drop(&mut self) {
-        if let Some(inner) = self.inner.upgrade() {
-            remove_critical_key(&inner, self.key);
-        }
-    }
-}
-
-pub(super) struct CriticalAdmissionReservation {
-    pub(super) admission: OwnedSemaphorePermit,
-    pub(super) slot: mpsc::OwnedPermit<CoordinatorEnvelope>,
-    pub(super) guard: CriticalAdmissionGuard,
-}
-
 pub use crate::pty::container_lifecycle::CriticalAdmissionOutcome;
 
-/// #1151 - `watchdog_resource_kill` must distinguish two conditions that the shared
+/// `watchdog_resource_kill` must distinguish two conditions that the shared
 /// `CriticalAdmissionOutcome::AlreadyPending` conflates: a genuinely in-flight critical
 /// admission for the same UUID, and a session that is no longer public or pending. Only
 /// the second may fall back to a registry-only quarantine retry.
@@ -256,7 +232,8 @@ impl BlockingSeedWorkTracker {
             if self.lock_state().work.is_empty() {
                 return true;
             }
-            let remaining = deadline.saturating_duration_since(Instant::now());
+            let remaining =
+                deadline.saturating_duration_since(tokio::time::Instant::now().into_std());
             if remaining.is_zero() || tokio::time::timeout(remaining, notified).await.is_err() {
                 return self.lock_state().work.is_empty();
             }

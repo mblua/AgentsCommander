@@ -1,59 +1,10 @@
+use cli_test_fixture::{self as cli_binary, spawn_lock, Fixture as Tmp};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 
 static TESTABLE_RESET_IDENTITY_LOCK: Mutex<()> = Mutex::new(());
-
-/// Excludes one test's open write descriptor on a freshly copied binary from
-/// overlapping another test's fork/exec. This is separate from the identity
-/// lock above, which governs testable-reset identity, not copied-binary
-/// serialization.
-static SPAWN_LOCK: Mutex<()> = Mutex::new(());
-
-fn spawn_lock() -> MutexGuard<'static, ()> {
-    // A test that panics elsewhere must not disable the guard for the rest.
-    SPAWN_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-struct Tmp(PathBuf);
-
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-impl Tmp {
-    fn new(prefix: &str) -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "ac-{}-{}-{}",
-            prefix,
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos())
-        ));
-        std::fs::create_dir_all(&path).expect("create tmp dir");
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-fn copy_binary_as(tmp: &Path, name: &str) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let dst = tmp.join(name);
-    {
-        let _guard = spawn_lock();
-        std::fs::copy(src, &dst).expect("copy binary");
-    }
-    dst
-}
 
 /// Returns a path that `Command` can actually launch for a copied binary.
 ///
@@ -152,7 +103,7 @@ fn open_without_delete_share(path: &Path) -> std::fs::File {
         .expect("open with restricted share mode")
 }
 
-/// #1773: a harness-owned handle to a named mutex. Closed on drop, so a panic
+/// A harness-owned handle to a named mutex. Closed on drop, so a panic
 /// between creation and the end of the test cannot leave the mutex held for the
 /// rest of this test binary's run.
 #[cfg(target_os = "windows")]
@@ -163,6 +114,8 @@ impl HeldMutex {
     fn create(name: &str) -> Self {
         use windows_sys::Win32::System::Threading::CreateMutexW;
         let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: wide owns a NUL-terminated UTF-16 name through CreateMutexW; null
+        // security attributes select defaults, and false initial ownership needs no release.
         let handle = unsafe { CreateMutexW(std::ptr::null(), 0, wide.as_ptr()) };
         assert!(!handle.is_null(), "failed to create mutex {name}");
         Self(handle)
@@ -177,6 +130,8 @@ impl HeldMutex {
 #[cfg(target_os = "windows")]
 impl Drop for HeldMutex {
     fn drop(&mut self) {
+        // SAFETY: HeldMutex::create rejects null and owns the CreateMutexW handle;
+        // HeldMutex is not Clone, and Drop closes that handle exactly once.
         unsafe {
             let _ = windows_sys::Win32::Foundation::CloseHandle(self.0);
         }
@@ -190,10 +145,14 @@ fn mutex_exists(name: &str) -> bool {
     use windows_sys::Win32::System::Threading::OpenMutexW;
     const SYNCHRONIZE: u32 = 0x0010_0000;
     let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: wide owns the NUL-terminated UTF-16 name for OpenMutexW; SYNCHRONIZE
+    // is a supported mutex access right, and the returned null handle is checked below.
     let handle = unsafe { OpenMutexW(SYNCHRONIZE, 0, wide.as_ptr()) };
     if handle.is_null() {
         return false;
     }
+    // SAFETY: the null check above rejected failure; this function owns the OpenMutexW
+    // handle and closes it exactly once here, with no subsequent handle access.
     unsafe {
         let _ = CloseHandle(handle);
     }
@@ -395,7 +354,7 @@ fn symlink_target_refuses_and_deletes_nothing() {
     );
 }
 
-/// #1773 positive control. This harness process holds the mutex and is a different
+/// Positive control. This harness process holds the mutex and is a different
 /// process from the binary under test, so the refusal must name it: our PID, our
 /// image name and the exact handle value we hold. The harness also holds a decoy,
 /// a second Mutant handle to a different named object; a lookup that reports
@@ -502,7 +461,7 @@ fn junction_target_refuses_and_deletes_nothing() {
     );
 }
 
-/// #1773: the guard must release the handle on the panic path, not only on the
+/// The guard must release the handle on the panic path, not only on the
 /// happy path. Uses its own mutex name so it never interacts with the real gate.
 /// Every prerequisite is asserted outside `catch_unwind`, so a failed setup fails
 /// the test instead of being caught; the closure contains nothing but the move and
@@ -532,4 +491,9 @@ fn held_mutex_guard_releases_the_handle_when_the_test_panics() {
         !mutex_exists(NAME),
         "the guard must close the handle during unwinding"
     );
+}
+
+fn copy_binary_as(tmp: &Path, name: &str) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    cli_binary::place_binary(src, tmp, name)
 }

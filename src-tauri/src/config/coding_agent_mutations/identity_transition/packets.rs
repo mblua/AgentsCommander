@@ -1,12 +1,20 @@
+//! Identity-transition packets: prepares and verifies per-target identity reference patches.
+//! `TransitionPackets::prepare` builds or recovers one packet per target and records its
+//! revision digests; `verify_original` and `verify_completed` check them later.
+//! Holds only borrowed lease, authority and callbacks; packet storage and the source
+//! transition state machine live in the parent module and `crate::config::settings`.
+
 #[cfg(test)]
 use super::IdentityTransitionTestControls;
 use super::{source_before_fence_boundary, source_durable_boundary, SourceTransitionError};
 use crate::config::coding_agent_profiles::prepare_identity_reference_patch;
-use crate::config::settings::verify_completed_source_target;
+use crate::config::settings::publication::{
+    recover_source_target_packet, verify_completed_source_target, SourceInventoryProof,
+    SourceLocalProgress, SourcePacketRecord, SourceWriteContext,
+};
 use crate::config::settings::{
-    recover_source_target_packet, source_transition_digest, IdentityReferenceError,
-    IdentityReferenceRequest, SourceCoordinationError, SourceInventoryProof, SourceLocalProgress,
-    SourcePacketRecord, SourceRevision, SourceWriteContext,
+    source_transition_digest, IdentityReferenceError, IdentityReferenceRequest,
+    SourceCoordinationError, SourceRevision,
 };
 
 /// Packet preparation and original-packet verification under the source authority.

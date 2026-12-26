@@ -1,5 +1,13 @@
+//! Locked, atomic writes for local JSON config files and config pairs.
+//! Facade over submodules for staging, publish with retry, write locks, pair reservations and
+//! revisions; `update_config_json_object` and `write_file_atomic` are the main entry points.
+//! This file only declares submodules and re-exports; it decides nothing about file contents.
+
 mod config_pair;
 mod json_object;
+pub(crate) use self::json_object::pretty_json_bytes;
+#[cfg(test)]
+pub(super) use json_object::update_color_with_publish;
 mod pair_image;
 mod pair_reservation;
 mod pair_revision;
@@ -16,6 +24,9 @@ pub(super) use config_pair::update_config_pair_inner;
 #[cfg(test)]
 use json_object::update_config_json_object_with_publish;
 pub(super) use json_object::write_file_atomic_with_publish;
+pub(crate) use json_object::{
+    inspect_project_settings, read_optional_color_object, update_project_color_object,
+};
 pub use json_object::{update_config_json_object, write_file_atomic};
 pub(super) use pair_image::ConfigPublisher;
 #[cfg(test)]

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// #2202 AC 4, the ordering half, end to end through the rendered sidebar rather
+// AC 4, the ordering half, end to end through the rendered sidebar rather
 // than through markActivity alone: a repo leaving `ci: "running"` must reach
 // `lastActivityBySessionId` and make `naturalCoordinatorItems` re-sort, so the
 // room whose CI just finished floats to the top of the coordinator rows.
@@ -30,8 +30,8 @@ const ciRepo = `${wg2Path}\\repo-AgentsCommander`;
 
 const SESSION_A = "session-coord-a";
 const SESSION_B = "session-coord-b";
-const rowA = "replica.row.quick.wg-1-dev-team.coord-a";
-const rowB = "replica.row.quick.wg-2-dev-team.coord-b";
+const rowA = "replica.row.quick.C-Project-.ac-wg-1-dev-team-__agent_coord-a";
+const rowB = "replica.row.quick.C-Project-.ac-wg-2-dev-team-__agent_coord-b";
 
 function projectDiscovery() {
   return discovery({
@@ -115,7 +115,7 @@ async function mount(sortByActivity: boolean) {
   return rendered;
 }
 
-describe("#2202 CI stop floats the room under sort-by-activity", () => {
+describe("CI stop floats the room under sort-by-activity", () => {
   let cleanupDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -144,7 +144,9 @@ describe("#2202 CI stop floats the room under sort-by-activity", () => {
     try {
       publishCi([[ciRepo, "idle"]]);
       // The stamp still lands; the order does not follow it.
-      await waitFor(() => expect(sessionsStore.lastActivityBySessionId[SESSION_B]).toBeTypeOf("number"));
+      await waitFor(() =>
+        expect(sessionsStore.lastActivityBySessionId[SESSION_B]).toBeTypeOf("number")
+      );
       expect(quickOrder(rendered)).toEqual([rowA, rowB]);
     } finally {
       rendered.cleanup();

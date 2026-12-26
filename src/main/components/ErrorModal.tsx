@@ -1,4 +1,13 @@
-import { Component, createEffect, createMemo, createSignal, onCleanup, onMount, Show, untrack } from "solid-js";
+import {
+  Component,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+  Show,
+  untrack
+} from "solid-js";
 import { Portal } from "solid-js/web";
 import type { UnlistenFn } from "../../shared/transport";
 import type { ErrorLogEntry } from "../../shared/types";
@@ -13,7 +22,7 @@ function formatEntry(e: ErrorLogEntry): string {
 
 const ErrorModal: Component = () => {
   const [copied, setCopied] = createSignal(false);
-  let messageRef: HTMLDivElement | undefined;
+  let messageRef: HTMLElement | undefined;
   let copyBtnRef: HTMLButtonElement | undefined;
   let dismissBtnRef: HTMLButtonElement | undefined;
   let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
@@ -23,7 +32,7 @@ const ErrorModal: Component = () => {
   const unlisteners: UnlistenFn[] = [];
   let disposed = false;
 
-  // #3037 - popup mute. The backend owns the muted set; this instance only
+  // Popup mute. The backend owns the muted set; this instance only
   // mirrors the last confirmed snapshot. `synced` is false until a snapshot
   // succeeds and after a failed reconciliation; `syncFailed` drives the status.
   const [mutedIds, setMutedIds] = createSignal<readonly string[]>([]);
@@ -39,7 +48,8 @@ const ErrorModal: Component = () => {
     return id !== null && mutedIds().includes(id);
   };
   const muteDisabled = () => !synced() || mutePending() || currentTypeId() === null;
-  const showSyncStatus = () => syncFailed() || (currentEntry() !== null && currentTypeId() === null);
+  const showSyncStatus = () =>
+    syncFailed() || (currentEntry() !== null && currentTypeId() === null);
 
   // One chain serializes snapshot/drain/set of this instance; each step owns
   // its errors, so a rejection never breaks the chain.
@@ -143,7 +153,10 @@ const ErrorModal: Component = () => {
       if (e.key === "Tab") {
         e.stopImmediatePropagation();
         const mute = muteRef && !muteRef.disabled ? muteRef : undefined;
-        trapTabFocus(e, [messageRef, mute, copyBtnRef, dismissBtnRef].filter(Boolean) as HTMLElement[]);
+        trapTabFocus(
+          e,
+          [messageRef, mute, copyBtnRef, dismissBtnRef].filter(Boolean) as HTMLElement[]
+        );
         return;
       }
       e.stopImmediatePropagation();
@@ -223,16 +236,15 @@ const ErrorModal: Component = () => {
               <span>{currentEntry()?.timestamp}</span>
               <span>{currentEntry()?.target}</span>
             </div>
-            <div
+            <section
               id="error-modal-message"
               class="error-modal-message"
               ref={messageRef}
               tabindex="0"
-              role="region"
               aria-label="Error detail"
             >
               {currentEntry()?.message}
-            </div>
+            </section>
             <div class="error-mute-field">
               <label class="settings-checkbox-field">
                 <input

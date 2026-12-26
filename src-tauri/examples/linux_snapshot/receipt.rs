@@ -1,4 +1,4 @@
-// Artifact owner for the #4248 snapshot experiment: the output directory, the
+// Artifact owner for the snapshot experiment: the output directory, the
 // PNG files and receipt.json. Every file is created new; nothing is replaced.
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -17,19 +17,42 @@ pub enum Probe {
     Blank,
     Stale,
     Cancel,
+    StallModule,
+    StallRaf,
 }
 
 impl Probe {
-    pub const ALL: [(&str, Self); 4] = [
+    pub const ALL: [(&str, Self); 6] = [
         ("none", Self::None),
         ("blank", Self::Blank),
         ("stale", Self::Stale),
         ("cancel", Self::Cancel),
+        ("stall-module", Self::StallModule),
+        ("stall-raf", Self::StallRaf),
     ];
 
     pub fn token(self) -> &'static str {
         let found = Self::ALL.iter().find(|(_, probe)| *probe == self);
         found.map_or("none", |(name, _)| name)
+    }
+
+    // Live AC-4248-008 stall probes: WebView initialization script, run at
+    // document start, so neither probe depends on the Rust frame eval.
+    pub fn init_script(self) -> Option<&'static str> {
+        match self {
+            Self::StallModule => Some(concat!(
+                "for (const n of [\"ac4248Frame\", \"ac4248Beacon\"]) ",
+                "Object.defineProperty(window, n, ",
+                "{ get: () => undefined, set: () => {}, configurable: true });",
+            )),
+            Self::StallRaf => Some(concat!(
+                "window.requestAnimationFrame = () => 0; ",
+                "document.addEventListener(\"DOMContentLoaded\", () => { ",
+                "window.ac4248Frame?.({ generation: \"stallraf\", frame: \"control\", ",
+                "zoom: 1, renderer: \"default\" }); });",
+            )),
+            Self::None | Self::Blank | Self::Stale | Self::Cancel => None,
+        }
     }
 }
 
@@ -260,6 +283,16 @@ impl Receipt {
         self.pngs
             .push(json!({ "name": name, "bytes": bytes.len(), "sha256": digest }));
         Ok(digest)
+    }
+
+    // Same bounded new-file write as publish_png, for a rejected surface kept
+    // for diagnosis; it is not listed in `pngs`.
+    pub fn save_rejected(&mut self, name: &str, bytes: &[u8]) -> io::Result<String> {
+        if bytes.len() > MAX_PNG_BYTES {
+            return Err(io::Error::other("encoded_size_limit"));
+        }
+        self.write_new(name, bytes)?;
+        Ok(sha256_hex(bytes))
     }
 
     pub fn finish(mut self, outcome: &Outcome) -> u8 {

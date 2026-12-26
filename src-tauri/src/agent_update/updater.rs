@@ -1,12 +1,23 @@
+//! Update step runner: `run_update_sequence` and `run_update_sequence_cancellable` run a
+//! target's update commands, with `TargetOwnerSlot`/`TargetOwnerLease` tracking the process
+//! owner. Builds `successful_update_result`, `failed_update_result` and
+//! `cancelled_update_result`.
+
 use super::gate::AgentUpdateGate;
 use super::plan::UpdateTarget;
-use super::target::{StepAdmission, TargetWork};
-use super::{AgentUpdateChange, AgentUpdateOutcome, AgentUpdateResult};
 #[cfg(test)]
-use super::{AgentUpdateNode, CANCELLATION_CLEANUP_ERROR};
+use super::target::AgentUpdateNode;
+use super::target::{
+    AgentUpdateChange, AgentUpdateOutcome, AgentUpdateResult, StepAdmission, TargetWork,
+};
 use crate::agent_version::{InstallState, InstallStatus, RetainedProbeOwner};
 use crate::config::agent_path::effective_search_path;
 use std::time::Duration;
+
+/// Per-update-command-step cap. On expiry the whole tree is killed and the step
+/// is reported failed; startup continues.
+pub(super) const UPDATE_STEP_TIMEOUT: Duration = Duration::from_secs(300);
+pub(super) const CANCELLATION_CLEANUP_ERROR: &str = "Cancellation cleanup did not complete.";
 
 #[cfg(test)]
 pub(crate) use crate::process::agent::update::{
@@ -52,6 +63,10 @@ impl TargetOwnerSlot {
     }
 
     pub(crate) fn identity(&self) -> (TargetWork, u64) {
+        #[allow(
+            clippy::expect_used,
+            reason = "identity is only called on an armed slot before clear()"
+        )]
         let lease = self.lease.as_ref().expect("active target owner lease");
         (lease.work, lease.epoch)
     }
@@ -221,6 +236,10 @@ async fn wait_and_settle_update_step(
     work: TargetWork,
     epoch: u64,
 ) -> (TargetWait, TargetSettlement) {
+    #[allow(
+        clippy::expect_used,
+        reason = "callers arm the lease and install the updater before waiting"
+    )]
     let waited = {
         let lease = owner_slot.lease.as_mut().expect("installed target lease");
         owner_slot
@@ -230,6 +249,10 @@ async fn wait_and_settle_update_step(
             .wait(step_timeout, &mut lease.cancel)
             .await
     };
+    #[allow(
+        clippy::expect_used,
+        reason = "callers arm the lease and install the updater before settling"
+    )]
     let settlement = {
         let lease = owner_slot.lease.as_mut().expect("settled target lease");
         owner_slot

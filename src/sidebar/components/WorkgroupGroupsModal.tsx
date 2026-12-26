@@ -1,6 +1,6 @@
-import { Component, For, Index, Show, createMemo, createResource, createSignal } from "solid-js";
+import { Component, For, Index, Show, createMemo, createSignal, onMount } from "solid-js";
 import { focusOnMount } from "../../shared/focus-on-mount";
-import { SettingsAPI } from "../../shared/ipc";
+import { settingsStore } from "../../shared/stores/settings";
 import type { NonStopGroupConfig, WorkgroupGroupsConfig } from "../../shared/types";
 import {
   MAX_GROUP_NAME_LENGTH,
@@ -25,11 +25,15 @@ function cloneConfig(config: WorkgroupGroupsConfig): WorkgroupGroupsConfig {
     groups: config.groups.map((group) => ({ ...group })),
     showAll: config.showAll,
     showUngrouped: config.showUngrouped,
-    // #777 (dev-webpage-ui #1, BLOCKER): the modal seeds its draft with THIS local
+    // The modal seeds its draft with THIS local
     // clone (not the store's), so it MUST deep-clone nonStop too, or opening the
     // modal drops a persisted nonStop and the first Save wipes it.
     nonStop: config.nonStop
-      ? { ...config.nonStop, telegram: { ...config.nonStop.telegram }, sound: { ...config.nonStop.sound } }
+      ? {
+          ...config.nonStop,
+          telegram: { ...config.nonStop.telegram },
+          sound: { ...config.nonStop.sound }
+        }
       : (config.nonStop ?? undefined),
   };
 }
@@ -64,7 +68,7 @@ const WorkgroupGroupsModal: Component<WorkgroupGroupsModalProps> = (props) => {
     setSaveError(null);
   };
 
-  // #746 — id of the row just added via "Add group"; its name input's ref
+  // Id of the row just added via "Add group"; its name input's ref
   // consumes this to focus+select the pre-filled name so the user can type
   // over it immediately. Plain variable (not a signal): addGroup sets it
   // synchronously right before setDraft creates the new row.
@@ -131,7 +135,7 @@ const WorkgroupGroupsModal: Component<WorkgroupGroupsModalProps> = (props) => {
     }
   };
 
-  // #777 Non-stop section state. An absent nonStop renders as the default for
+  // Non-stop section state. An absent nonStop renders as the default for
   // editing; the first touch materializes it in the draft (persisted by save()).
   const ns = (): NonStopGroupConfig => draft().nonStop ?? defaultNonStop();
   const setNonStop = (patch: Partial<NonStopGroupConfig>) => {
@@ -148,17 +152,10 @@ const WorkgroupGroupsModal: Component<WorkgroupGroupsModalProps> = (props) => {
     setDraft({ ...draft(), nonStop: { ...current, sound: { ...current.sound, ...patch } } });
     setSaveError(null);
   };
-  // Bots reuse the existing settings fetch (Change L dropped). The fetch swallows
-  // any error so a failed/absent settings handler yields an empty bot list (no
-  // unhandled rejection) rather than surfacing an error in the modal.
-  const [botsResource] = createResource(async () => {
-    try {
-      return await SettingsAPI.get();
-    } catch {
-      return null;
-    }
-  });
-  const bots = () => botsResource()?.telegramBots ?? [];
+  // settingsStore owns the bots. No generic settings event exists, so refresh on
+  // open keeps them fresh; refresh() catches and logs a failed fetch.
+  onMount(() => settingsStore.refresh());
+  const bots = () => settingsStore.current?.telegramBots ?? [];
 
   return (
     <div class="modal-overlay" data-ac-testid="workgroupGroups.modal">
@@ -187,15 +184,16 @@ const WorkgroupGroupsModal: Component<WorkgroupGroupsModalProps> = (props) => {
               <input
                 type="checkbox"
                 checked={draft().showUngrouped}
-                onChange={(e) => setToggle("showUngrouped", e.currentTarget.checked, e.currentTarget)}
+                onChange={(e) =>
+                  setToggle("showUngrouped", e.currentTarget.checked, e.currentTarget)}
                 data-ac-testid="workgroupGroups.toggle.showUngrouped"
               />
               <span>Show Ungrouped</span>
             </label>
           </div>
 
-          {/* #777 Non-stop watchdog section. Static JSX (NOT a keyed <For> over
-              field rows) so the text inputs keep focus (the #614 lesson). The
+          {/* Non-stop watchdog section. Static JSX (NOT a keyed <For> over
+              field rows) so the text inputs keep focus. The
               single show toggle = rail visibility AND watchdog on/off; Telegram
               and Sound are independent measures. */}
           <div class="workgroup-groups-nonstop">
@@ -292,13 +290,16 @@ const WorkgroupGroupsModal: Component<WorkgroupGroupsModalProps> = (props) => {
           </div>
 
           <div class="workgroup-groups-table">
-            {/* #746 — <Index>, NOT <For>: updateGroup replaces the edited row
+            {/* <Index>, NOT <For>: updateGroup replaces the edited row
                 object on every keystroke, and a reference-keyed <For> would
                 dispose+recreate the row, dropping focus after one character
-                (the #614 trap). Position-keyed rows keep the inputs stable. */}
+                (a keyed-list focus trap). Position-keyed rows keep the inputs stable. */}
             <Index each={draft().groups}>
               {(group) => (
-                <div class="workgroup-group-edit-row" data-ac-testid={`workgroupGroups.row.${group().id}`}>
+                <div
+                  class="workgroup-group-edit-row"
+                  data-ac-testid={`workgroupGroups.row.${group().id}`}
+                >
                   <input
                     class="workgroup-group-name-input"
                     ref={(el) => {
@@ -334,18 +335,30 @@ const WorkgroupGroupsModal: Component<WorkgroupGroupsModalProps> = (props) => {
             </Show>
           </div>
 
-          <button class="workgroup-group-add" onClick={addGroup} data-ac-testid="workgroupGroups.add">
+          <button
+            class="workgroup-group-add"
+            onClick={addGroup}
+            data-ac-testid="workgroupGroups.add"
+          >
             Add group
           </button>
 
           <Show when={validationErrors().length > 0}>
-            <div class="workgroup-groups-errors" role="alert" data-ac-testid="workgroupGroups.validation">
+            <div
+              class="workgroup-groups-errors"
+              role="alert"
+              data-ac-testid="workgroupGroups.validation"
+            >
               <For each={validationErrors()}>{(error) => <div>{error}</div>}</For>
             </div>
           </Show>
           <Show when={errorText()}>
             {(message) => (
-              <div class="workgroup-groups-errors" role="alert" data-ac-testid="workgroupGroups.error">
+              <div
+                class="workgroup-groups-errors"
+                role="alert"
+                data-ac-testid="workgroupGroups.error"
+              >
                 {message()}
               </div>
             )}

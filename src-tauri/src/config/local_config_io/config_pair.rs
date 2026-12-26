@@ -1,3 +1,6 @@
+//! Writes the decisions file and the state file as one guarded pair, under
+//! one lock. It owns no config keys; callers pass paths and keys.
+
 use super::pair_image::{
     prepared_pair_image, ConfigPairCleanup, ConfigPairFinish, ConfigPublisher, PhysicalState,
 };
@@ -18,7 +21,7 @@ use serde_json::Value;
 use std::cell::Cell;
 use std::path::Path;
 
-/// #2786 (C1) - write the decisions file and the state file as one guarded
+/// Write the decisions file and the state file as one guarded
 /// pair. `state` is the state file's path, `state_keys` the keys that live in
 /// it, and `on_stage` a named pause point (a no-op in production); all three
 /// are parameters so this module names no other module.
@@ -65,7 +68,10 @@ where
 
 /// The production PAIR boundary. Pending deltas are computed on private maps
 /// before cleanup or the caller's split-marker policy can change either file.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "guarded pair update takes both paths, hooks, mutator and finisher"
+)]
 pub(crate) fn update_config_pair_guarded<F>(
     decisions: &Path,
     state: &Path,
@@ -96,7 +102,10 @@ where
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "inner seam also takes the publisher and optional reservation"
+)]
 pub(in crate::config) fn update_config_pair_inner<F>(
     decisions: &Path,
     state: &Path,

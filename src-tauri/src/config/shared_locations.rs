@@ -1,6 +1,6 @@
 //! Filesystem locations that `AgentsCommander` creates and shares between agents:
 //! four project-level directories under a project's `.ac` root, and one room-level
-//! directory under a room root. #1795.
+//! directory under a room root.
 //!
 //! Leaf module by design: it depends on `std` only. `config::session_context`,
 //! `config::seeded_context_templates` and `commands::entity_creation` all call into
@@ -19,6 +19,9 @@ pub(crate) const PROJECT_SHARED_DIRS: &[&str] = &["plans", "tools", "errors", "p
 /// Shared directory created directly under a room root. Every agent in that room may
 /// read and write inside it.
 pub(crate) const PROJECT_SKILLS_DIR: &str = "project-skills";
+
+/// Entry file of every skill folder (`skills/<name>/SKILL.md`).
+pub(crate) const SKILL_MD_FILENAME: &str = "SKILL.md";
 
 /// Inspect before traversal; occupied paths are never repaired or replaced.
 pub(crate) fn ensure_project_skills_dir(ac_root: &Path) -> std::io::Result<()> {

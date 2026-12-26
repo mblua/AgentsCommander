@@ -1,11 +1,11 @@
-//! #714 Native screenshot runtime (Windows / Linux / macOS).
+//! Native screenshot runtime (Windows / Linux / macOS).
 //!
 //! Compiled on Windows, Linux and macOS; Linux Wayland captures through the
-//! xdg-desktop-portal Screenshot selector instead of xcap and overlays (#2774).
-//! Owns every native dependency for the feature: `xcap` desktop capture,
+//! xdg-desktop-portal Screenshot selector instead of xcap and overlays.
+//! Runs the native screenshot flow: `xcap` desktop capture,
 //! `image` crop/encode, the clipboard plugin, the global-shortcut plugin,
 //! overlay window creation, and the capture
-//! lifecycle state machine. Only the #1285 window-capture region stays
+//! lifecycle state machine. Only the window-capture region stays
 //! Windows-only. The every-other-target sibling (`super::unsupported`) mirrors
 //! this public surface without any native screenshot crates.
 //!
@@ -18,6 +18,7 @@
 
 #[cfg(test)]
 use std::path::Path;
+#[cfg(any(target_os = "linux", test))]
 use std::path::PathBuf;
 
 use base64::Engine as _;
@@ -29,30 +30,32 @@ use tauri_plugin_global_shortcut::Code;
 use tauri_plugin_global_shortcut::{Modifiers, Shortcut};
 use uuid::Uuid;
 
-use super::{
-    HotkeyModifier, ParsedHotkey, ScreenshotCaptureEvent, ScreenshotCaptureResult,
-    ScreenshotCaptureState, ScreenshotHost, ScreenshotHotkeyStatus, ScreenshotOverlayState,
-    ScreenshotSelection,
+use super::contract::{
+    ActiveScreenshotCapture, CapturedMonitor, ScreenshotCaptureEvent, ScreenshotCaptureLifecycle,
+    ScreenshotCaptureStarting, ScreenshotCaptureState, ScreenshotHost, ScreenshotHotkeyStatus,
 };
 #[cfg(test)]
-use crate::filesystem::screenshot_files::create_png_file;
+use super::contract::{MonitorGeometry, PlacementFrame, ScreenshotSelection};
+#[cfg(all(test, target_os = "linux"))]
+use super::contract::{ScreenshotCaptureResult, ScreenshotHotkeyRuntime};
 #[cfg(test)]
-use crate::screenshot::{MonitorGeometry, PlacementFrame};
+use crate::filesystem::screenshot_files::create_png_file;
+use crate::screenshot_hotkey::{parse_screenshot_hotkey, HotkeyModifier, ParsedHotkey};
 
 mod confirm;
 #[cfg(target_os = "linux")]
 mod hyprland_bind;
 mod key_code;
 #[cfg(target_os = "linux")]
-mod linux_display;
+pub(crate) mod linux_display;
 #[cfg(target_os = "macos")]
 mod macos_permission;
 mod overlay;
 #[cfg(target_os = "linux")]
-mod portal;
+pub(crate) mod portal;
 mod replica_root;
 #[cfg(target_os = "linux")]
-mod wayland_shortcut;
+pub(crate) mod wayland_shortcut;
 #[cfg(target_os = "windows")]
 mod window_capture;
 
@@ -83,9 +86,9 @@ use overlay::{
     xcap_logical_frame, OverlayWindowTraits, PlacementGeometry,
 };
 use overlay::{build_placements, destroy_overlays_for_capture, open_overlay_windows};
+use replica_root::resolve_session_replica_root;
 #[cfg(test)]
-use replica_root::find_replica_root;
-use replica_root::{resolve_session_replica_root, revalidate_replica_target};
+use replica_root::{find_replica_root, revalidate_replica_target};
 #[cfg(target_os = "linux")]
 use wayland_shortcut::{
     instance_token, press_may_cancel, shortcut_ids, ShortcutIds, WaylandPortalState, PORTAL_APP_ID,
@@ -97,78 +100,6 @@ pub(crate) use window_capture::{
 };
 #[cfg(all(test, target_os = "windows"))]
 use window_capture::{capture_window_worker, BoundedPngWriter, TargetWindowCaptureOps};
-
-// ── Lifecycle + runtime state ──────────────────────────────────────────────
-
-/// Capture lifecycle. `Starting` is the gate that blocks concurrent hotkey
-/// starts; it is reserved under the mutex before desktop capture and atomically
-/// replaced by `Active` only if the same capture id is still pending. `Finishing`
-/// is the teardown gate: `confirm_selection` holds it (instead of dropping
-/// straight to `Idle`) while it saves the PNG and destroys overlays, so a second
-/// hotkey press cannot start a capture that photographs the still-visible
-/// overlays. The `Uuid` is the finishing capture's id, so the final reset to
-/// `Idle` never clobbers a state another path already changed.
-pub enum ScreenshotCaptureLifecycle {
-    Idle,
-    Starting(ScreenshotCaptureStarting),
-    Active(ActiveScreenshotCapture),
-    Finishing(Uuid),
-}
-
-pub struct ScreenshotCaptureStarting {
-    pub id: Uuid,
-    pub target_session_id: Uuid,
-    pub target_session_name: String,
-    pub target_directory: PathBuf,
-    pub created_at: chrono::DateTime<Utc>,
-}
-
-pub struct ActiveScreenshotCapture {
-    pub id: Uuid,
-    pub target_session_id: Uuid,
-    pub target_session_name: String,
-    pub target_directory: PathBuf,
-    pub monitors: Vec<CapturedMonitor>,
-    pub overlay_labels: Vec<String>,
-    pub created_at: chrono::DateTime<Utc>,
-}
-
-pub struct CapturedMonitor {
-    /// Per-capture loop index (0..n). Stable key between capture storage and the
-    /// overlay's `getOverlayState`/selection, independent of OS monitor ids.
-    pub monitor_id: u32,
-    /// xcap monitor name, kept for placement matching and diagnostics.
-    pub name: String,
-    pub x: i32,
-    pub y: i32,
-    pub width: u32,
-    pub height: u32,
-    pub scale_factor: f64,
-    pub image: image::RgbaImage,
-    pub preview_data_url: String,
-}
-
-/// Global-hotkey runtime. `registered_shortcut` is the plugin handle held so a
-/// settings change can unregister the previous key before/after registering the
-/// new one. Commands never expose it; they clone `status`. `Default` yields the
-/// default status (see `ScreenshotHotkeyStatus::default`) and no registration.
-#[derive(Default)]
-pub struct ScreenshotHotkeyRuntime {
-    pub status: ScreenshotHotkeyStatus,
-    pub registered_shortcut: Option<Shortcut>,
-    /// #2774 Result of the one portal host registration of this process (ashpd's shared
-    /// D-Bus connection accepts one app id, before any other portal call on it).
-    #[cfg(target_os = "linux")]
-    pub(crate) portal_host: std::sync::Arc<portal::HostRegistration>,
-    /// #2774 Bumped by every Wayland registration request; only the latest one may write
-    /// the status or (P04) bindings.lua.
-    #[cfg(target_os = "linux")]
-    pub wayland_generation: u64,
-    /// #2774 Serializes Wayland registrations end to end (portal bind + P04 Hyprland apply +
-    /// status write). tokio mutex: held across awaits.
-    #[cfg(target_os = "linux")]
-    pub wayland: std::sync::Arc<tokio::sync::Mutex<WaylandPortalState>>,
-}
 
 // ── Hotkey registration ────────────────────────────────────────────────────
 
@@ -194,8 +125,8 @@ pub fn register_configured_hotkey<H: ScreenshotHost>(
     hyprland_bind: bool,
 ) -> Result<(), String> {
     #[cfg(not(target_os = "linux"))]
-    let _ = hyprland_bind; // #2774 read on Wayland only
-    let parsed = super::parse_screenshot_hotkey(configured)?;
+    let _ = hyprland_bind; // Read on Wayland only
+    let parsed = parse_screenshot_hotkey(configured)?;
     let shortcut = parsed_to_shortcut(&parsed)?;
 
     #[cfg(target_os = "linux")]
@@ -219,7 +150,9 @@ pub fn register_configured_hotkey<H: ScreenshotHost>(
 
     app.with_shortcuts(|gs| {
         let state = app.hotkey_state();
-        let mut runtime = state.lock().unwrap();
+        let mut runtime = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         // No-op save of the same key: it is already ours, so just record success and
         // avoid a spurious "already registered" error from re-registering.
@@ -294,12 +227,15 @@ fn hotkey_status_after_attempt(
 ///     later press it never observed.
 ///
 /// Naming the capture instead of passing `None` is what stops the Linux
-/// second-press cancel from destroying an unrelated capture (#1842).
+/// second-press cancel from destroying an unrelated capture.
 pub enum BeginOutcome {
     Started,
     Busy(Option<Uuid>),
-    /// #2774 The portal selector was dismissed; silent.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    /// The portal selector was dismissed; silent.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        allow(dead_code, reason = "Linux portal only")
+    )]
     Cancelled,
 }
 
@@ -536,7 +472,7 @@ async fn busy_pregate(state: &ScreenshotCaptureState) -> Option<BeginOutcome> {
     }
 }
 
-// ── Wayland portal capture (#2774) ─────────────────────────────────────────
+// ── Wayland portal capture ─────────────────────────────────────────
 
 /// The snapshot is READ here and TAKEN in run() during builder assembly
 /// (§3.5.1). Do not replace this with a call to display_env_snapshot(): by the
@@ -612,17 +548,24 @@ fn bind_ids(ids: &ShortcutIds) -> hyprland_bind::BindIds<'_> {
 
 #[cfg(target_os = "linux")]
 fn system_wayland<H: ScreenshotHost>(app: &H) -> SystemWayland {
-    let host = std::sync::Arc::clone(&app.hotkey_state().lock().unwrap().portal_host);
+    let host = std::sync::Arc::clone(
+        &app.hotkey_state()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .portal_host,
+    );
     SystemWayland { host }
 }
 
-// ── Wayland shortcut registration (#2774) ──────────────────────────────────
+// ── Wayland shortcut registration ──────────────────────────────────
 
 /// Start a Wayland registration request: it supersedes every earlier one.
 #[cfg(target_os = "linux")]
 fn begin_wayland_registration<H: ScreenshotHost>(app: &H) -> u64 {
     let state = app.hotkey_state();
-    let mut runtime = state.lock().unwrap();
+    let mut runtime = state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     runtime.registered_shortcut = None;
     runtime.wayland_generation += 1;
     runtime.wayland_generation
@@ -630,7 +573,11 @@ fn begin_wayland_registration<H: ScreenshotHost>(app: &H) -> u64 {
 
 #[cfg(target_os = "linux")]
 fn is_latest<H: ScreenshotHost>(app: &H, generation: u64) -> bool {
-    app.hotkey_state().lock().unwrap().wayland_generation == generation
+    app.hotkey_state()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .wayland_generation
+        == generation
 }
 
 /// Write the final status of request `generation` and emit it, unless superseded.
@@ -643,7 +590,9 @@ fn store_wayland_status<H: ScreenshotHost>(
 ) -> bool {
     let status = {
         let state = app.hotkey_state();
-        let mut runtime = state.lock().unwrap();
+        let mut runtime = state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if runtime.wayland_generation != generation {
             return false;
         }
@@ -670,7 +619,12 @@ async fn register_wayland<H: ScreenshotHost, B: WaylandBackend>(
     key: char,
     enabled: bool,
 ) {
-    let portal = app.hotkey_state().lock().unwrap().wayland.clone();
+    let portal = app
+        .hotkey_state()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .wayland
+        .clone();
     // Taken BEFORE the portal bind and held to the end.
     let mut st = portal.lock().await;
     if !is_latest(&app, generation) {
@@ -725,7 +679,9 @@ async fn forward_presses<H: ScreenshotHost, F: Fn(H) + Send + 'static>(
         st.binding = 0;
         let status = {
             let state = app.hotkey_state();
-            let mut runtime = state.lock().unwrap();
+            let mut runtime = state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let configured = runtime.status.configured.clone();
             runtime.status = hotkey_status_after_attempt(&configured, Err(PORTAL_SHORTCUT_ENDED));
             runtime.status.clone()

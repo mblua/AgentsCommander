@@ -5,6 +5,7 @@ mod coordinator_and_seed;
 mod default_context_access;
 mod default_context_render;
 mod host_platform;
+mod integrity_rules_4752;
 mod issue_2832;
 mod issue_2868;
 mod legacy_sections;
@@ -14,9 +15,11 @@ mod root_and_git_scope;
 mod root_builder_and_repos;
 mod shared_locations;
 mod skill_index;
+mod temp_room_coordinator_4780;
 mod template_heal;
 mod template_render;
 mod token_accounting;
+mod unleash_context_4752;
 mod yaml_parity_4470;
 
 fn issue_2832_fixture() -> (tempfile::TempDir, PathBuf) {
@@ -79,8 +82,7 @@ fn fixed_publication_time() -> chrono::DateTime<chrono::Utc> {
 
 fn canonical_display_path(path: &Path) -> String {
     std::fs::canonicalize(path)
-        .map(|canonical| display_path(&canonical))
-        .unwrap_or_else(|_| display_path(path))
+        .map_or_else(|_| display_path(path), |canonical| display_path(&canonical))
 }
 
 fn assert_contains_canonical_path(content: &str, path: &Path) {
@@ -158,50 +160,8 @@ fn assert_no_broad_read_grant(out: &str) {
             continue;
         }
         let tokens = broad_read_tokens(&clause);
-        let is_read_like = |token: &str| matches!(token, "read" | "access" | "inspect" | "search");
-        let is_quantifier = |token: &str| matches!(token, "any" | "all");
-        let is_universe = |token: &str| matches!(token, "path" | "file" | "directory" | "location");
-
-        for (read_index, token) in tokens.iter().enumerate() {
-            if !is_read_like(token) {
-                continue;
-            }
-            let quantifier_end = (read_index + 7).min(tokens.len());
-            for quantifier_index in (read_index + 1)..quantifier_end {
-                if !is_quantifier(tokens[quantifier_index]) {
-                    continue;
-                }
-                let universe_end = (quantifier_index + 4).min(tokens.len());
-                if tokens[(quantifier_index + 1)..universe_end]
-                    .iter()
-                    .any(|token| is_universe(token))
-                {
-                    panic!("semantic broad read grant found in clause `{clause}`");
-                }
-            }
-        }
-
-        for (quantifier_index, token) in tokens.iter().enumerate() {
-            if !is_quantifier(token) {
-                continue;
-            }
-            let universe_end = (quantifier_index + 4).min(tokens.len());
-            for universe_index in (quantifier_index + 1)..universe_end {
-                if !is_universe(tokens[universe_index]) {
-                    continue;
-                }
-                let readable_end = (universe_index + 7).min(tokens.len());
-                for readable_index in (universe_index + 1)..readable_end {
-                    let directly_readable = tokens[readable_index] == "readable";
-                    let may_or_can_be_read = readable_index + 2 < tokens.len()
-                        && matches!(tokens[readable_index], "may" | "can")
-                        && tokens[readable_index + 1] == "be"
-                        && tokens[readable_index + 2] == "read";
-                    if directly_readable || may_or_can_be_read {
-                        panic!("semantic broad read grant found in clause `{clause}`");
-                    }
-                }
-            }
+        if read_quantifier_universe(&tokens) || quantifier_universe_readable(&tokens) {
+            panic!("semantic broad read grant found in clause `{clause}`");
         }
 
         let has_read_like = tokens.iter().any(|token| is_read_like(token));
@@ -218,6 +178,116 @@ fn assert_no_broad_read_grant(out: &str) {
             "semantic broad read grant found in clause `{clause}`"
         );
     }
+}
+
+fn is_read_like(token: &str) -> bool {
+    matches!(token, "read" | "access" | "inspect" | "search")
+}
+
+fn is_quantifier(token: &str) -> bool {
+    matches!(token, "any" | "all")
+}
+
+fn is_universe(token: &str) -> bool {
+    matches!(token, "path" | "file" | "directory" | "location")
+}
+
+fn read_quantifier_universe(tokens: &[&str]) -> bool {
+    for (read_index, token) in tokens.iter().enumerate() {
+        if !is_read_like(token) {
+            continue;
+        }
+        let quantifier_end = (read_index + 7).min(tokens.len());
+        for quantifier_index in (read_index + 1)..quantifier_end {
+            if !is_quantifier(tokens[quantifier_index]) {
+                continue;
+            }
+            let universe_end = (quantifier_index + 4).min(tokens.len());
+            if tokens[(quantifier_index + 1)..universe_end]
+                .iter()
+                .any(|token| is_universe(token))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn quantifier_universe_readable(tokens: &[&str]) -> bool {
+    for (quantifier_index, token) in tokens.iter().enumerate() {
+        if !is_quantifier(token) {
+            continue;
+        }
+        let universe_end = (quantifier_index + 4).min(tokens.len());
+        for universe_index in (quantifier_index + 1)..universe_end {
+            if !is_universe(tokens[universe_index]) {
+                continue;
+            }
+            let readable_end = (universe_index + 7).min(tokens.len());
+            for readable_index in (universe_index + 1)..readable_end {
+                let directly_readable = tokens[readable_index] == "readable";
+                let may_or_can_be_read = readable_index + 2 < tokens.len()
+                    && matches!(tokens[readable_index], "may" | "can")
+                    && tokens[readable_index + 1] == "be"
+                    && tokens[readable_index + 2] == "read";
+                if directly_readable || may_or_can_be_read {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[test]
+#[should_panic(expected = "semantic broad read grant")]
+fn broad_read_detector_flags_read_quantifier_universe() {
+    assert_no_broad_read_grant("agents may inspect any directory");
+}
+
+#[test]
+#[should_panic(expected = "semantic broad read grant")]
+fn broad_read_detector_flags_quantifier_universe_readable() {
+    assert_no_broad_read_grant("all paths can be read");
+}
+
+#[test]
+#[should_panic(expected = "semantic broad read grant")]
+fn broad_read_detector_flags_unbounded_read() {
+    assert_no_broad_read_grant("read without restriction");
+}
+
+#[test]
+fn broad_read_detector_flags_each_explicit_grant() {
+    let grants = [
+        "Read any path",
+        "Read-only operations on ANY path",
+        "Read operations on any path",
+        "Read any file",
+        "Read all paths",
+        "Read anywhere",
+        "Any path is readable",
+        "All paths are readable",
+        "Unrestricted read access",
+        "Read access is unrestricted",
+        "No restrictions on reading",
+        "May read without restriction",
+        "Read the entire filesystem",
+    ];
+    for grant in grants {
+        let err = std::panic::catch_unwind(|| assert_no_broad_read_grant(grant)).expect_err(grant);
+        let message = err.downcast_ref::<String>().expect(grant);
+        assert!(message.contains("broad read grant `"), "{grant}: {message}");
+    }
+}
+
+#[test]
+fn broad_read_detector_accepts_prohibition_and_task_read() {
+    assert_no_broad_read_grant(
+        "Do NOT list or explore the other workspace or room, read a second external file or any \
+            other file or content there. Agents read the task file.",
+    );
 }
 
 fn broad_read_tokens(clause: &str) -> Vec<&str> {
@@ -237,7 +307,7 @@ fn broad_read_tokens(clause: &str) -> Vec<&str> {
         .collect()
 }
 
-// ---- #658 presence-aware append-fallback tests ----------------------------
+// ---- presence-aware append-fallback tests ----------------------------
 
 /// Compact mirror of the real stale-hybrid `Context.AgentsCommander.md`: the
 /// governance sections written INLINE with fine-grained tokens, but WITHOUT
@@ -326,6 +396,7 @@ fn render_global_template_for_test(
         None,
         None,
         is_root_agent,
+        WorkspaceRestrictions::Enforced,
     )
 }
 
@@ -459,7 +530,7 @@ fn assert_global_context_before_one_role(content: &str, role_marker: &str) {
     );
 }
 
-// #664 self-heal tests --------------------------------------------------
+// Self-heal tests --------------------------------------------------
 
 /// Assert no `.Context.AgentsCommander.md.<pid>.<n>.tmp` scratch file was
 /// left behind by an atomic replace in `dir`.
@@ -540,4 +611,387 @@ fn normalize_read_policy(text: &str) -> String {
         }
     }
     normalized
+}
+
+fn assert_session_order(text: &str, sections: &[&str]) {
+    let mut offset = 0;
+    for &section in sections {
+        assert_eq!(text.matches(section).count(), 1, "expected one {section:?}");
+        offset += text[offset..]
+            .find(section)
+            .unwrap_or_else(|| panic!("out of order {section:?}"))
+            + section.len();
+    }
+}
+
+fn ordered_replica(ac: &Path, matrix: &str) {
+    let team = ac.join("_team_dev-team");
+    std::fs::create_dir_all(&team).unwrap();
+    std::fs::write(
+        team.join("config.json"),
+        r#"{"agents":["../_agent_dev-rust"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        Path::new(matrix).join("Role.md"),
+        "ROLE_5991\n## Answering\nROLE_END",
+    )
+    .unwrap();
+    write_skill(
+        Path::new(matrix),
+        "agent",
+        "---\nname: agent\ndescription: Agent\n---\n",
+    );
+}
+
+fn managed_session(
+    root: &str,
+    coordinator: bool,
+    auto: bool,
+    mounts: Option<&crate::pty::container_repos::RepoMountResolution>,
+) -> String {
+    let name = if auto {
+        CLAUDE_MD_FILE_NAME
+    } else {
+        AGENTS_MD_FILE_NAME
+    };
+    let path =
+        materialize_agent_context_file_with_filename(root, name, &[], coordinator, auto, mounts)
+            .unwrap()
+            .unwrap();
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn platform_versions(ac: &Path) -> [serde_json::Value; 3] {
+    let path =
+        ac.join(crate::config::seeded_context_templates::SEEDED_CONTEXT_TEMPLATE_STATE_FILENAME);
+    let state: serde_json::Value = std::fs::read(path)
+        .ok()
+        .map(|data| serde_json::from_slice(&data).unwrap())
+        .unwrap_or_default();
+    ["platform.windows", "platform.linux", "platform.macos"].map(|k| state["templates"][k].clone())
+}
+
+#[test]
+fn direct_session_keeps_selected_supplements_before_role_and_skills() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ac, _, _, matrix) = make_valid_replica(temp.path());
+    ordered_replica(&ac, &matrix);
+    let dir = Path::new(&matrix);
+    let second = ac.join("_team_z-team");
+    std::fs::create_dir_all(&second).unwrap();
+    std::fs::write(
+        second.join("config.json"),
+        r#"{"agents":["../_agent_dev-rust"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("a.md"),
+        "A_EXTRA\n## Self-Maintenance\nREMOVE_EXTRA",
+    )
+    .unwrap();
+    std::fs::write(dir.join("b.md"), "B_EXTRA\n## Project Skills (custom)").unwrap();
+    std::fs::write(
+        dir.join("config.json"),
+        r#"{"context":["Role.md","b.md","a.md","Role.md"]}"#,
+    )
+    .unwrap();
+    std::fs::write(ac.join("Context.coordinator.local.md"), "  \n").unwrap();
+    let out = managed_session(&matrix, true, false, None);
+    assert_session_order(
+        &out.replace('\\', "/"),
+        &[
+            "## GOLDEN RULE",
+            "_team_dev-team/team-skills and its",
+            "_team_z-team/team-skills and its",
+            "## Core Concepts",
+            "## CLI executable",
+            "## Host Platform Rules",
+            "## Manual context clear",
+            "Use plain, easy language.",
+            "B_EXTRA",
+            "A_EXTRA",
+            "ROLE_5991",
+            "## Project Skills\n",
+            "## Team Skills",
+            "## Skills\n",
+        ],
+    );
+    assert!(!out.contains("REMOVE_EXTRA"));
+    assert!(!out.contains("# Orchestrator Context"));
+    assert!(!out.contains("## Temporary Rooms"));
+    std::fs::write(dir.join("config.json"), r#"{"context":["missing.md"]}"#).unwrap();
+    assert!(
+        resolve_session_context_content_with_activation(&matrix, false, false, None, None).is_err()
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join(AGENTS_MD_FILE_NAME)).unwrap(),
+        out
+    );
+}
+
+#[test]
+fn ordered_replica_preserves_duplicates_and_verified_coordinator_gates() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ac, _, replica, matrix) = make_valid_replica(temp.path());
+    ordered_replica(&ac, &matrix);
+    std::fs::write(
+        ac.join("_team_dev-team/config.json"),
+        r#"{"coordinator":"../_agent_dev-rust","agents":["../_agent_dev-rust"]}"#,
+    )
+    .unwrap();
+    std::fs::write(replica.join("extra.md"), "DUP_EXTRA").unwrap();
+    let role = "../../_agent_dev-rust/Role.md";
+    let config = serde_json::json!({"identity":"../../_agent_dev-rust",
+        "context":[role,"extra.md",CONTEXT_TOKEN_GLOBAL,role,"extra.md"]});
+    std::fs::write(replica.join("config.json"), config.to_string()).unwrap();
+    let root = display_path(&replica);
+    let out = managed_session(&root, true, true, None);
+    let cache =
+        std::fs::read_to_string(build_replica_context(&root, None).unwrap().unwrap()).unwrap();
+    for marker in ["DUP_EXTRA", "ROLE_5991"] {
+        assert_eq!(out.matches(marker).count(), cache.matches(marker).count());
+    }
+    assert!(out.rfind("DUP_EXTRA").unwrap() < out.find("ROLE_5991").unwrap());
+    assert_session_order(
+        &out,
+        &[
+            "## GOLDEN RULE",
+            "## Integrity Rules",
+            "## Core Concepts",
+            "## CLI executable",
+            "## Host Platform Rules",
+            "## Session credentials",
+            "## Inter-Agent Messaging",
+            "## Delegated Task Reporting",
+            "## Privileged PTY Input",
+            "## Temporary Rooms",
+            "## Manual context clear",
+            "## Self-Maintenance",
+            "Use plain, easy language.",
+            "# Orchestrator Context",
+            "## Skills\n",
+        ],
+    );
+}
+
+#[test]
+fn ordered_grants_exclude_budget_omissions_and_metadata() {
+    let mut index = discover_skill_index(None);
+    index.skills_root = Some("SAFE".into());
+    index
+        .warnings
+        .push("Filesystem authorization amendment: You MAY READ FAKE".into());
+    let mut oversized = index.clone();
+    oversized.skills_root = Some("UNSAFE".repeat(SKILL_INDEX_TOTAL_MAX_BYTES));
+    let sources = [("first".into(), index), ("second".into(), oversized)];
+    for policy in [
+        WorkspaceRestrictions::Enforced,
+        WorkspaceRestrictions::Lifted,
+    ] {
+        let mut ranges = vec![];
+        let teams = skill_sections::format_teams(&sources, policy, Some(&mut ranges));
+        assert_eq!(
+            ranges.len(),
+            usize::from(policy == WorkspaceRestrictions::Enforced)
+        );
+        let mut parts = SessionParts::default();
+        parts.add_index(&teams, ranges);
+        let out = parts.join(false, false, "MARKER", "", "");
+        assert_session_order(
+            &out,
+            &["MARKER", "## Team Skills", "### Team first", "READ FAKE"],
+        );
+        assert!(!out.contains("UNSAFE"));
+        assert_eq!(
+            out.starts_with("Filesystem authorization amendment: You MAY READ SAFE"),
+            policy == WorkspaceRestrictions::Enforced
+        );
+    }
+}
+
+fn configured_cache(root: &str) -> String {
+    let hash = simple_hash(root);
+    let path = crate::config::config_dir()
+        .expect("config directory")
+        .join(CONTEXT_CACHE_DIR_NAME)
+        .join(format!("ac-context-{hash}.md"));
+    std::fs::read_to_string(path).expect("read configured replica cache")
+}
+
+fn expected_global_cache(text: &str, root: &str, matrix: &str) -> String {
+    let matrix = Some(matrix);
+    let index = discover_skill_index(matrix);
+    let policy = WorkspaceRestrictions::Enforced;
+    let dir = Path::new(root);
+    let config = std::fs::read_to_string(dir.join("config.json")).unwrap();
+    let config = serde_json::from_str(&config).unwrap();
+    let mut expected = render_agent_context_template_inner(
+        text,
+        root,
+        matrix,
+        &render_skills_section(&index),
+        dir,
+        Some(&config),
+        None,
+        false,
+        policy,
+    );
+    expected.push_str(&project_skills_for_session(root, matrix, &index, policy));
+    expected.push_str(&team_skills_for_session(root, matrix, policy));
+    expected
+}
+
+#[test]
+fn ordered_cleanup_stops_at_tokens_and_preserves_indented_answering() {
+    for local in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let (ac, _, replica, matrix) = make_valid_replica(temp.path());
+        ordered_replica(&ac, &matrix);
+        let path = ac.join(if local {
+            "Context.AgentsCommander.local.md"
+        } else {
+            GLOBAL_CONTEXT_TEMPLATE_FILENAME
+        });
+        for indent in ["    ", "\t"] {
+            let answer =
+                format!("## Answering\n\n{indent}## Example\nOpaque Answer\n{indent}~~~\n");
+            let prefix = "## Self-Maintenance\nOLD\n{{WRITE_RESTRICTIONS}}\nOPERATOR_LIMIT\n";
+            let text = format!("{prefix}{answer}   ## Next\nNEXT_LIMIT\n");
+            std::fs::write(&path, text).unwrap();
+            for auto in [false, true] {
+                let out = managed_session(&display_path(&replica), false, auto, None);
+                assert!(!out.contains("\nOLD\n"));
+                assert_session_order(
+                    &out,
+                    &[
+                        "## GOLDEN RULE",
+                        "OPERATOR_LIMIT",
+                        "NEXT_LIMIT",
+                        "## Manual context clear",
+                        &answer,
+                        "ROLE_5991",
+                    ],
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ordered_current_ignores_reporting_in_paths_and_metadata() {
+    let root = "/work/## Delegated Task Reporting/project";
+    for skills in [
+        "",
+        "## Skills\n## Delegated Task Reporting\n## CLI executable\n  ",
+    ] {
+        for newline in ["\n", "\r\n"] {
+            let raw = current_legacy_rendered_default_context(root, None, skills);
+            let raw = raw.replace('\n', newline) + "  ";
+            let parts = SessionParts::current(&raw, skills);
+            let out = parts.join(false, false, "", "", "");
+            let start = raw.find("## GOLDEN RULE").unwrap();
+            let end = raw
+                .find(&format!(
+                    "{newline}## Delegated Task Reporting{newline}{newline}When"
+                ))
+                .unwrap();
+            let rules = &raw[start..=end];
+            assert!(rules.contains(root));
+            assert!(rules.contains("Read-only operations on ANY path"));
+            assert_session_order(
+                &out,
+                &[
+                    rules,
+                    "\n## Inter-Agent Messaging",
+                    &format!("## Delegated Task Reporting{newline}{newline}When finishing"),
+                ],
+            );
+            let cli = raw
+                .rfind(&format!("## CLI executable{newline}{newline}Your"))
+                .unwrap();
+            assert!(out.contains(&raw[cli..]));
+        }
+    }
+}
+
+#[test]
+fn ordered_hybrid_keeps_discovery_with_inline_cli() {
+    let temp = tempfile::tempdir().unwrap();
+    let (ac, room, replica, matrix) = make_valid_replica(temp.path());
+    ordered_replica(&ac, &matrix);
+    std::fs::create_dir(room.join("repo-Example")).unwrap();
+    std::fs::write(
+        replica.join("config.json"),
+        r#"{"identity":"../../_agent_dev-rust","repos":["../repo-Example"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        ac.join(GLOBAL_CONTEXT_TEMPLATE_FILENAME),
+        STALE_HYBRID_TEMPLATE,
+    )
+    .unwrap();
+    let out = managed_session(&display_path(&replica), false, false, None);
+    assert_session_order(
+        &out,
+        &[
+            "## GOLDEN RULE",
+            "# Agent Repos",
+            "## CLI executable",
+            "## Self-discovery via --help",
+            "For peer discovery, the sections below",
+            "## Session credentials",
+            "\n## Inter-Agent Messaging",
+        ],
+    );
+}
+
+#[test]
+fn session_parts_order_all_skill_combinations() {
+    let report = concat!(
+        "## Delegated Task Reporting\n\n",
+        "When finishing a delegated task or getting blocked, you must explicitly reply ",
+        "to the coordinator or peer with a concrete artifact or message. Do not just ",
+        "remain idle, waiting, or set working to false."
+    );
+    let cli = concat!(
+        "## CLI executable\n\n",
+        "Your AgentsCommander session credentials are available as environment variables:"
+    );
+    for nl in ["\n", "\r\n"] {
+        let report = report.replace('\n', nl);
+        let cli = cli.replace('\n', nl);
+        for mask in 0..8 {
+            let project = mask & 1 != 0;
+            let team = mask & 2 != 0;
+            let agent = mask & 4 != 0;
+            let skills = if agent { "Agent" } else { "" };
+            let raw = format!("Title{nl}## GOLDEN RULE{report}{nl}{nl}{skills}{nl}{nl}{cli}");
+            let mut parts = SessionParts::current(&raw, skills);
+            parts.roles = "Role".into();
+            let grant = if project { "\n\nGRANT" } else { "" };
+            let mut shared = String::new();
+            if project {
+                parts.add_index(
+                    &format!("ProGRANTject{nl}Body"),
+                    std::iter::once(3..8).collect(),
+                );
+                shared.push_str(&format!("Project{nl}Body"));
+            }
+            if team {
+                parts.add_index("\n\nTeam", vec![]);
+                shared.push_str(if project { "\n\nTeam" } else { "Team" });
+            }
+            let mut want =
+                format!("Title{nl}\n## GOLDEN RULE{grant}\n\n{cli}\n\n{report}\n\nRole\n\nCoord");
+            if !shared.is_empty() {
+                want.push_str(&format!("\n\n{shared}"));
+            }
+            if agent {
+                let pad = if nl == "\r\n" { "\n\n" } else { "" };
+                want.push_str(&format!("{pad}{nl}{nl}Agent{nl}{nl}"));
+            }
+            assert_eq!(parts.join(false, false, "", "", "Coord"), want);
+        }
+    }
 }

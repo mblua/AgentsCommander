@@ -1,3 +1,8 @@
+//! Mailbox request polling: `MailboxPoller` methods for session and refresh request files.
+//! Polls project refresh, session and coding agent requests and writes session results.
+//! Also moves messages to delivered, rejects messages and raw files, and sweeps stale results.
+//! Request and result shapes come from `cli::create_agent` (`SessionRequest`).
+
 use super::poller::{collect_project_refresh_requests, read_text_bom_tolerant, MailboxPoller};
 use crate::config::instance_artifacts::PROJECT_REFRESH_REQUESTS_DIR_NAME;
 use crate::config::instance_artifacts::SESSION_REQUESTS_DIR_NAME;
@@ -44,7 +49,7 @@ fn archive_id_is_plain(id: &str) -> bool {
 }
 
 fn sweep_stale_session_results(requests_dir: &Path) {
-    // #1163: sweep stale result sidecars. The CLI consumes the result it
+    // Sweep stale result sidecars. The CLI consumes the result it
     // reads and waits at most `SESSION_REQUEST_RESULT_TIMEOUT` (30 s); a
     // result older than 5 minutes is litter from a timed-out or crashed
     // CLI and is removed here (worst case a few KB in an already-ephemeral,
@@ -66,7 +71,7 @@ fn sweep_stale_session_results(requests_dir: &Path) {
     }
 }
 
-// #1163: answer each request with a result sidecar on every terminal
+// Answer each request with a result sidecar on every terminal
 // path (malformed, spawn-rebuild failure, create Ok/Err). Write the
 // result BEFORE deleting the request: a crash in between leaves a
 // re-processable request on disk (the pre-existing hazard), never a
@@ -94,7 +99,7 @@ fn read_session_request(path: &Path) -> Option<crate::cli::create_agent::Session
         Ok(r) => r,
         Err(e) => {
             log::warn!("[session-requests] Failed to parse {path:?}: {e}");
-            // #1163: answer with a rejected result so the CLI can
+            // Answer with a rejected result so the CLI can
             // distinguish rejection from a missing app. The request
             // filename IS `<id>.json`, so the id comes from the stem.
             write_session_result(crate::cli::create_agent::SessionRequestResult {
@@ -137,7 +142,7 @@ fn complete_session_request(
         }
     }
 
-    // #1163: answer the request with the terminal outcome, then delete.
+    // Answer the request with the terminal outcome, then delete.
     let result = match create_result {
         Ok(info) => crate::cli::create_agent::SessionRequestResult {
             id: request.id.clone(),
@@ -169,7 +174,8 @@ impl MailboxPoller {
     where
         S: MailboxDeliveryEvents + ResponseCompletionState + Clone + Send + Sync + 'static,
     {
-        let delivered_dir = path.parent().ok_or("No parent dir")?.join("delivered");
+        let outbox = path.parent().ok_or("No parent dir")?;
+        let delivered_dir = outbox.join("delivered");
         mailbox_disk::ensure_mailbox_archive_directory(&delivered_dir)
             .map_err(|e| format!("Failed to create delivered dir: {e}"))?;
 
@@ -177,18 +183,18 @@ impl MailboxPoller {
         let mut stripped = msg.clone();
         stripped.token = None;
 
-        let filename = if archive_id_is_plain(&msg.id) {
-            std::ffi::OsString::from(format!("{}.json", msg.id))
+        let dest = if archive_id_is_plain(&msg.id) {
+            crate::phone::types::outbox_delivered_receipt(outbox, &msg.id)
         } else {
             let origin = super::handoff::wake_claim_origin(path);
-            origin
+            let name = origin
                 .as_deref()
                 .unwrap_or(path)
                 .file_name()
                 .ok_or("No source basename for delivered archive")?
-                .to_os_string()
+                .to_os_string();
+            delivered_dir.join(name)
         };
-        let dest = delivered_dir.join(filename);
         let json = serde_json::to_string_pretty(&stripped)
             .map_err(|e| format!("Failed to serialize: {e}"))?;
         mailbox_disk::write_mailbox_document(&dest, json)
@@ -216,12 +222,13 @@ impl MailboxPoller {
             return Ok(());
         }
 
-        let rejected_dir = path.parent().ok_or("No parent dir")?.join("rejected");
+        let outbox = path.parent().ok_or("No parent dir")?;
+        let rejected_dir = outbox.join("rejected");
         mailbox_disk::ensure_mailbox_archive_directory(&rejected_dir)
             .map_err(|e| format!("Failed to create rejected dir: {e}"))?;
 
         // Write reason file FIRST — the CLI polls for this file to detect rejection
-        let reason_path = rejected_dir.join(format!("{}.reason.txt", msg.id));
+        let reason_path = crate::phone::types::outbox_rejected_reason(outbox, &msg.id);
         mailbox_disk::write_mailbox_document(&reason_path, reason)
             .map_err(|_| "Failed to write reason file".to_string())?;
 
@@ -229,7 +236,7 @@ impl MailboxPoller {
         let mut stripped = msg.clone();
         stripped.token = None;
 
-        let dest = rejected_dir.join(format!("{}.json", msg.id));
+        let dest = crate::phone::types::outbox_rejected_receipt(outbox, &msg.id);
         let json = serde_json::to_string_pretty(&stripped)
             .map_err(|e| format!("Failed to serialize: {e}"))?;
         mailbox_disk::write_mailbox_document(&dest, json)
@@ -323,7 +330,7 @@ impl MailboxPoller {
             Ok(rd) => rd
                 .filter_map(std::result::Result::ok)
                 .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
-                // #1163: result sidecars (`<id>.result.json`) are ANSWERS, not
+                // Result sidecars (`<id>.result.json`) are ANSWERS, not
                 // requests; without this exclusion a leftover result file would
                 // be parsed as a `SessionRequest` (parse fails -> spurious
                 // rejected result written for it).
@@ -358,7 +365,7 @@ impl MailboxPoller {
                 ) {
                     Ok(Some(spawn)) => (
                         Some(spawn),
-                        // #1271 - same-guard host shell: copied from the same
+                        // Same-guard host shell: copied from the same
                         // config snapshot that built the spawn, before any await.
                         Some(crate::pty::backend::ResolvedAgentHostShell {
                             program: cfg.default_shell.clone(),
@@ -409,7 +416,7 @@ impl MailboxPoller {
                     skip_auto_resume: true, // CLI session-request is a fresh create
                     resolved_spawn,
                     resolved_agent_host_shell,
-                    // #973 - headless caller: no terminal to measure, keep 120x30.
+                    // Headless caller: no terminal to measure, keep 120x30.
                     viewport: None,
                     selection_intent: CreateSelectionIntent::Background,
                 })
@@ -418,7 +425,7 @@ impl MailboxPoller {
         }
     }
 
-    /// #786: poll `<config_dir>/coding-agent-requests/` for CLI mutation requests
+    /// Poll `<config_dir>/coding-agent-requests/` for CLI mutation requests
     /// while the GUI runs. Scans bare `.json` files only (so `.processing`,
     /// `.tmp`, and the `results/` subdir are excluded). For each request, R8:
     /// write-lock `SettingsState`, clone a candidate, run the pure per-request

@@ -1,6 +1,6 @@
 use super::*;
 
-/// #2336 - `get_typing_hold` / `toggle_typing_hold`: UUID validation, absent
+/// `get_typing_hold` / `toggle_typing_hold`: UUID validation, absent
 /// session error, per-session isolation, and the flip/snapshot contract.
 #[tokio::test]
 async fn typing_hold_commands_report_and_reject_sessions() {
@@ -74,9 +74,47 @@ async fn typing_hold_commands_report_and_reject_sessions() {
         .await
         .unwrap();
     assert!(!released.closed);
+
+    let window = Duration::from_secs(30);
+    note_held_wake(app.handle(), first.id, "wake");
+    note_held_wake(app.handle(), first.id, "wake");
+    assert_eq!(
+        typing_hold_snapshot(app.handle(), first.id, window).held_count,
+        1
+    );
+    clear_held_wake(app.handle(), first.id, "wake");
+    assert_eq!(
+        typing_hold_snapshot(app.handle(), first.id, window).held_count,
+        0
+    );
 }
 
-/// #2336 - the desktop `pty_write` path is the only recorder for the typing
+#[test]
+fn held_wake_blocks_response_close_until_cleared() {
+    use crate::pty::manager::ResponseCloseError;
+    use std::time::Instant;
+
+    let (publisher, id) = p42_eligible_state();
+    let app = tauri::test::mock_builder()
+        .manage(publisher.clone())
+        .manage(crate::pty::input_activity::new_typing_hold_state())
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let window = Duration::from_secs(30);
+    let ticket = || publisher.select_ticket(id, Instant::now() + Duration::from_secs(60));
+
+    assert!(ticket().is_ok());
+    note_held_wake(app.handle(), id, "wake");
+    note_held_wake(app.handle(), id, "wake");
+    assert_eq!(typing_hold_snapshot(app.handle(), id, window).held_count, 1);
+    assert!(matches!(ticket(), Err(ResponseCloseError::Unknown)));
+
+    clear_held_wake(app.handle(), id, "wake");
+    assert_eq!(typing_hold_snapshot(app.handle(), id, window).held_count, 0);
+    assert!(ticket().is_ok());
+}
+
+/// The desktop `pty_write` path is the only recorder for the typing
 /// hold, and only qualifying human chunks arm it.
 #[test]
 fn typing_hold_recorder_arms_on_human_keys_and_ignores_terminal_sequences() {
@@ -97,7 +135,7 @@ fn typing_hold_recorder_arms_on_human_keys_and_ignores_terminal_sequences() {
     assert!(state.lock().unwrap().is_hold_active(id, window));
 }
 
-/// #2336 - the user-message bookkeeping is not the recording choke point:
+/// The user-message bookkeeping is not the recording choke point:
 /// the web transport's `UserInputSource::Web` never arms the hold.
 #[tokio::test]
 async fn typing_hold_user_message_sources_do_not_arm_hold() {
@@ -136,7 +174,7 @@ async fn typing_hold_user_message_sources_do_not_arm_hold() {
     assert!(!hold.lock().unwrap().is_hold_active(id, window));
 }
 
-/// #2336 - the destroy/restart side-state purge clears the typing hold with
+/// The destroy/restart side-state purge clears the typing hold with
 /// the substantive tracker it already reset, so no manual padlock or counted
 /// ID survives a session teardown.
 #[test]
@@ -161,7 +199,7 @@ fn typing_hold_is_cleared_by_session_side_state_purge() {
     assert_eq!(hold.lock().unwrap().snapshot(id, window).held_count, 0);
 }
 
-/// #2336 - deterministic boundary race: a qualifying desktop key lands while
+/// Deterministic boundary race: a qualifying desktop key lands while
 /// a logical-clear writer permit is in flight (before the stamp, the order
 /// the plan specifies), then the shared fresh-boundary stamp runs. The stamp
 /// resets ONLY the substantive tracker, so the hold stays armed, counted held

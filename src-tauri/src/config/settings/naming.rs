@@ -1,10 +1,14 @@
-//! The existing instance-settings naming transaction, owned by settings.
+//! The instance settings file path and its existing naming transaction, owned by settings.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::instance_artifacts as names;
 use crate::filesystem::naming_journal;
+
+pub(crate) fn settings_path() -> Option<PathBuf> {
+    crate::config::config_dir().map(|d| d.join(names::SETTINGS_FILE_NAME))
+}
 
 const INSTANCE_FAMILIES_SCOPE: &str = "instance-families";
 
@@ -35,7 +39,7 @@ fn refusal_reason(refusal: crate::config::naming_migration::Refusal) -> String {
     }
 }
 
-/// #2714 - the pre-migration names of the two single files, in rename order.
+/// The pre-migration names of the two single files, in rename order.
 pub(crate) const INSTANCE_FAMILIES_RENAMES: [crate::config::naming_migration::Rename; 2] = [
     crate::config::naming_migration::Rename {
         from: "settings.json",
@@ -47,7 +51,7 @@ pub(crate) const INSTANCE_FAMILIES_RENAMES: [crate::config::naming_migration::Re
     },
 ];
 
-/// #2714 - the four blocking-menus files, renamed after the settings families.
+/// The four blocking-menus files, renamed after the settings families.
 const BLOCKING_MENUS_RENAMES: [crate::config::naming_migration::Rename; 4] = [
     crate::config::naming_migration::Rename {
         from: "settings-blocking-menus.json",

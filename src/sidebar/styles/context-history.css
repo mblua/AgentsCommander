@@ -1,4 +1,4 @@
-/* #3532 P11 - CTX badge tint from the saved context mean, and its card.
+/* CTX badge tint from the saved context mean, and its card.
    Only the badge background/border change; the live text keeps the theme fg. */
 .ctx-badge.ctx-history {
   cursor: default;
@@ -142,4 +142,49 @@ html.light-theme .ctx-history-swatch.low {
 
 html.light-theme .ctx-history-swatch.high {
   background: #b91c1c;
+}
+
+.action-bar-expanded .ctx-view-picker {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+}
+
+.action-bar-expanded .ctx-view-picker .resource-monitor-btn {
+  padding: 0;
+  gap: 1px;
+  font-size: 14px;
+}
+
+.action-bar-expanded .ctx-view-picker .resource-monitor-btn::after {
+  right: 10px;
+  bottom: 5px;
+}
+
+.action-bar-expanded .ctx-view-picker .resource-monitor-btn.active {
+  background: var(--sidebar-active);
+}
+
+.action-bar-expanded .ctx-view-picker .resource-monitor-btn[aria-expanded="true"] {
+  background: var(--sidebar-hover);
+}
+
+.action-bar-expanded .ctx-view-picker button:focus-visible {
+  outline: 2px solid var(--sidebar-accent);
+  outline-offset: -2px;
+}
+
+.action-bar-expanded .ctx-view-picker .action-bar-menu {
+  left: auto;
+  right: 0;
+  width: max-content;
+  min-width: 220px;
+}
+
+.action-bar-expanded .ctx-view-picker .action-bar-menu-item span {
+  margin-left: auto;
+  color: var(--sidebar-accent);
+  white-space: nowrap;
 }

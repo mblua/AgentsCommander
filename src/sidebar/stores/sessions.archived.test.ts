@@ -3,8 +3,8 @@ import type { Session } from "../../shared/types";
 import { projectStore } from "./project";
 import { sessionsStore } from "./sessions";
 
-const PROJECT_PATH = "C:\\Users\\Maria\\Project";
-const OUTSIDE_PATH = "C:\\Users\\Maria\\Other\\.ac\\wg-9\\__agent_dev";
+const PROJECT_PATH = "C:\\Users\\Tester\\Project";
+const OUTSIDE_PATH = "C:\\Users\\Tester\\Other\\.ac\\wg-9\\__agent_dev";
 
 function session(overrides: Partial<Session>): Session {
   return {
@@ -36,7 +36,7 @@ function session(overrides: Partial<Session>): Session {
   };
 }
 
-describe("sessionsStore archived project filtering (#881)", () => {
+describe("sessionsStore archived project filtering", () => {
   beforeEach(() => {
     projectStore.clear();
     sessionsStore.setSessions([]);
@@ -77,7 +77,7 @@ describe("sessionsStore archived project filtering (#881)", () => {
   it("uses the project normalizer so verbatim archived paths still suppress sessions", async () => {
     sessionsStore.setSessions([session({ id: "verbatim" })]);
 
-    await projectStore.initFromSettings([], null, ["\\\\?\\C:\\Users\\Maria\\Project\\"]);
+    await projectStore.initFromSettings([], null, ["\\\\?\\C:\\Users\\Tester\\Project\\"]);
 
     expect(sessionsStore.filteredSessions).toEqual([]);
   });

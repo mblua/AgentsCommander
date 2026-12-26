@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-// #1871 section 10.4 - the catalogue imports no store, no ipc, no presentation
+// The catalogue imports no store, no ipc, no presentation
 // module and no other component: two EXACT ALLOWLISTS over raw source, on the
 // model of no-presentation-import.test.ts. Raw source is what makes this immune
 // to import elision; `toEqual` against a written-out literal is what makes an
@@ -52,7 +52,7 @@ const ALLOWED_IMPORTS: Record<string, string[]> = {
 };
 
 /** Assertion 2: ContextMenuSurface is private to the folder. Two siblings,
- *  SessionRowMenu and #2143's SelectionCopyMenu; the surface test is black-box
+ *  SessionRowMenu and SelectionCopyMenu; the surface test is black-box
  *  through SessionRowMenu and imports nothing named ContextMenuSurface. */
 const ALLOWED_SURFACE_IMPORTERS = [
   "sidebar/components/context-menu/SelectionCopyMenu.tsx",
@@ -156,7 +156,7 @@ function endsWithContextMenuSurface(specifier: string): boolean {
   return normalized.endsWith("ContextMenuSurface");
 }
 
-describe("#1871 context-menu import boundary", () => {
+describe("context-menu import boundary", () => {
   it("context-menu/ product files import exactly the allowed specifiers", () => {
     const actual: Record<string, string[]> = {};
     for (const [file, source] of Object.entries(SOURCES)) {
@@ -201,7 +201,10 @@ describe("#1871 context-menu import boundary", () => {
     const STORE = "../../stores/sessions";
 
     it.each([
-      ["a string literal containing `; import \"...\";`", `const example = '; import "${STORE}";';`],
+      [
+        "a string literal containing `; import \"...\";`",
+        `const example = '; import "${STORE}";';`
+      ],
       ["a line comment", `// import "${STORE}";`],
       ["a block comment", `/* import "${STORE}"; */`],
       ["a template literal", "const t = `}\nimport \"" + STORE + "\";`;"],
@@ -212,7 +215,10 @@ describe("#1871 context-menu import boundary", () => {
 
     it.each([
       ["a bare side-effect import at line start", `import "${STORE}";`],
-      ["a side-effect import after a statement on the same line", `const x = 1; import "${STORE}";`],
+      [
+        "a side-effect import after a statement on the same line",
+        `const x = 1; import "${STORE}";`
+      ],
       ["a side-effect import after a block comment", `/* review */ import "${STORE}";`],
       ["an import after do-while ASI", `do {} while(false) import "${STORE}";`],
       ["comment trivia between import and its specifier", `import /* comment */ "${STORE}";`],
@@ -222,9 +228,15 @@ describe("#1871 context-menu import boundary", () => {
       ["a dynamic import", `const p = () => import("${STORE}");`],
       ["a dynamic import with a parenthesised argument", `const p = () => import(("${STORE}"));`],
       ["a dynamic import with an `as` cast", `const p = () => import("${STORE}" as string);`],
-      ["a dynamic import with a `satisfies` wrapper", `const p = () => import("${STORE}" satisfies string);`],
+      [
+        "a dynamic import with a `satisfies` wrapper",
+        `const p = () => import("${STORE}" satisfies string);`
+      ],
       ["a dynamic import with a non-null wrapper", `const p = () => import("${STORE}"!);`],
-      ["a dynamic import with nested wrappers", `const p = () => import((("${STORE}" as string)!));`],
+      [
+        "a dynamic import with nested wrappers",
+        `const p = () => import((("${STORE}" as string)!));`
+      ],
       ["a typeof import type query", `type T = typeof import("${STORE}");`],
       ["an import-equals of a require", `import s = require("${STORE}");`],
     ])("collects %s", (_name, line) => {

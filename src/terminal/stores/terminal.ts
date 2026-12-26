@@ -1,5 +1,7 @@
 import { batch, createSignal } from "solid-js";
-import type { Session, SessionSelection, SessionSelectionMode, TaskSnapshot } from "../../shared/types";
+import type {
+  Session, SessionSelection, SessionSelectionMode, TaskSnapshot
+} from "../../shared/types";
 import type { TransportConnectionState } from "../../shared/transport";
 
 export type TaskReadState = "loading" | "ready" | "refreshing" | "error" | "committedCleanPending";
@@ -35,7 +37,8 @@ const [appliedRevision, setAppliedRevision] = createSignal(-1);
 const [retiredEpochs, setRetiredEpochs] = createSignal<ReadonlySet<string>>(new Set());
 const [connectionGeneration, setConnectionGeneration] = createSignal(-1);
 const [transportConnected, setTransportConnected] = createSignal(false);
-const [awaitingHydrationGeneration, setAwaitingHydrationGeneration] = createSignal<number | null>(null);
+const [awaitingHydrationGeneration, setAwaitingHydrationGeneration] =
+  createSignal<number | null>(null);
 const [bindingState, setBindingState] = createSignal<TerminalBindingState>("unavailable");
 const [activeSessionId, setActiveSessionId] = createSignal<string | null>(null);
 const [activeSessionName, setActiveSessionName] = createSignal("");
@@ -45,7 +48,7 @@ const [activeWorkingDirectory, setActiveWorkingDirectory] = createSignal("");
 const [activeWorkgroupTask, setActiveWorkgroupTask] = createSignal<string | null>(null);
 const [activeIsRootAgent, setActiveIsRootAgent] = createSignal(false);
 
-// #1455 - `activeWorkgroupTask` is a pure cache with no periodic refresh, so its two
+// `activeWorkgroupTask` is a pure cache with no periodic refresh, so its two
 // asynchronous writers (a local TASK mutation and a `SessionAPI.list()` snapshot)
 // used to resolve last-write-wins, and a snapshot taken before a save could revert
 // the header after it. These two values give the writers an order. Deliberately NOT
@@ -54,7 +57,7 @@ const [activeIsRootAgent, setActiveIsRootAgent] = createSignal(false);
 let taskWriteSeq = 0;
 let lastLocalTaskWrite: { workgroupRoot: string; seq: number } | null = null;
 
-// #1455 - TASK.md is per-WORKGROUP, not per-session: `find_workgroup_task_path_for_cwd`
+// TASK.md is per-WORKGROUP, not per-session: `find_workgroup_task_path_for_cwd`
 // (src-tauri/src/session/session.rs:242-256) walks up from a session's cwd to the first
 // `wg-*` ancestor, and `SessionInfo.workgroup_task` re-reads that path on every list
 // (`session.rs:396`), so every session under one workgroup root shows the same file.
@@ -79,7 +82,7 @@ function cwdUnderWorkgroupRoot(cwd: string, workgroupRoot: string): boolean {
   );
 }
 
-// #1455 - true when an accepted local task write landed after the caller took its
+// True when an accepted local task write landed after the caller took its
 // session snapshot AND that session displays the same TASK.md, i.e. the snapshot's
 // task field is already stale.
 function localTaskWriteWins(sessionCwd: string, expectedTaskSeq: number): boolean {
@@ -184,7 +187,9 @@ export const terminalStore = {
     if (workgroupRoot) {
       const root = normalizeTaskPath(workgroupRoot);
       const entry = taskCache.get(root);
-      if (entry) taskCache.set(root, { ...entry, state: entry.cleanPending ? "committedCleanPending" : "refreshing" });
+      if (entry) taskCache.set(root, {
+        ...entry, state: entry.cleanPending ? "committedCleanPending" : "refreshing"
+      });
       if (!cwdUnderWorkgroupRoot(activeWorkingDirectory(), root)) return;
     }
     taskRequestGeneration += 1;
@@ -199,7 +204,8 @@ export const terminalStore = {
   },
 
   acceptTaskSnapshot(snapshot: TaskSnapshot, generation: number, expectedTaskSeq: number): boolean {
-    if (generation !== taskRequestGeneration || localTaskWriteWins(snapshot.workgroupRoot, expectedTaskSeq) ||
+    if (generation !== taskRequestGeneration ||
+        localTaskWriteWins(snapshot.workgroupRoot, expectedTaskSeq) ||
         !cwdUnderWorkgroupRoot(activeWorkingDirectory(), snapshot.workgroupRoot)) return false;
     const root = normalizeTaskPath(snapshot.workgroupRoot);
     taskCache.set(root, { snapshot, state: "ready", cleanPending: false, cleanReadFailed: false });
@@ -216,7 +222,8 @@ export const terminalStore = {
     const state = this.cleanPending ? "committedCleanPending" : "error";
     if (activeTaskRoot) {
       const entry = taskCache.get(activeTaskRoot);
-      if (entry) taskCache.set(activeTaskRoot, { ...entry, state, cleanReadFailed: this.cleanPending });
+      if (entry)
+        taskCache.set(activeTaskRoot, { ...entry, state, cleanReadFailed: this.cleanPending });
     }
     if (this.cleanPending) setCleanReadFailed(true);
     setTaskReadState(state);
@@ -236,7 +243,9 @@ export const terminalStore = {
     taskWriteSeq += 1;
     lastLocalTaskWrite = { workgroupRoot, seq: taskWriteSeq };
     const root = normalizeTaskPath(workgroupRoot);
-    if (committedClean) taskCache.set(root, { snapshot: null, state: "committedCleanPending", cleanPending: true, cleanReadFailed: false });
+    if (committedClean) taskCache.set(root, {
+      snapshot: null, state: "committedCleanPending", cleanPending: true, cleanReadFailed: false
+    });
     if (cwdUnderWorkgroupRoot(activeWorkingDirectory(), root)) {
       activeTaskRoot = root;
       if (committedClean) {
@@ -344,7 +353,7 @@ export const terminalStore = {
     setActiveShellArgs(session.effectiveShellArgs);
     setActiveWorkingDirectory(session.workingDirectory);
     bindTaskCache(session.workingDirectory);
-    // #1455 - every other field binds unconditionally; only the task field can lose
+    // Every other field binds unconditionally; only the task field can lose
     // to a newer local write against the same workgroup's TASK.md.
     if (!localTaskWriteWins(session.workingDirectory, expectedTaskSeq)) {
       setActiveWorkgroupTask(session.workgroupTask ?? null);
@@ -388,7 +397,7 @@ export const terminalStore = {
     setActiveShellArgs(session.effectiveShellArgs);
     setActiveWorkingDirectory(session.workingDirectory);
     bindTaskCache(session.workingDirectory);
-    // #1455 - see bindLive.
+    // See bindLive.
     if (!localTaskWriteWins(session.workingDirectory, expectedTaskSeq)) {
       setActiveWorkgroupTask(session.workgroupTask ?? null);
     }
@@ -413,14 +422,14 @@ export const terminalStore = {
     setActiveWorkgroupTask(task);
   },
 
-  // #1455 - capture this immediately BEFORE an awaited `SessionAPI.list()` and hand
+  // Capture this immediately BEFORE an awaited `SessionAPI.list()` and hand
   // it back to `bindLive` / `bindLockedSession`. Non-reactive on purpose; see the
   // declaration.
   get taskWriteSeq() {
     return taskWriteSeq;
   },
 
-  // #1455 - the local-write side of the task ordering. `workgroupRoot` is the root
+  // The local-write side of the task ordering. `workgroupRoot` is the root
   // whose TASK.md the mutation just rewrote, straight off `TaskUpdateResult`. The
   // write is accepted unless the header is positively known to be showing a
   // DIFFERENT workgroup's file. While the store is unbound (`clearLiveMetadata`

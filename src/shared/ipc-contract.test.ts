@@ -1,4 +1,4 @@
-// #4316 - frontend `invoke("<cmd>", args)` calls must match a registered Rust
+// Frontend `invoke("<cmd>", args)` calls must match a registered Rust
 // `#[tauri::command]` by name and by argument keys (Tauri 2 lowerCamelCase keys).
 // Registered commands with no caller are printed, never failed.
 //
@@ -15,8 +15,20 @@ import {
   type Sources,
 } from "./testing/ipc-contract-scan";
 
-const WS_ONLY_COMMANDS = ["broadcast_event", "get_pty_size", "subscribe_session"];
-const FORWARDER_SITES: Record<string, number> = { "src/shared/ipc.ts": 1 };
+const WS_ONLY_COMMANDS = [
+  "broadcast_event",
+  "get_pty_size",
+  "subscribe_session",
+  "question_board_list",
+  "question_board_set_room_hidden",
+  "question_board_answer",
+  "question_board_close",
+  "question_board_reopen",
+];
+const FORWARDER_SITES: Record<string, number> = {
+  "src/shared/ipc.ts": 1,
+  "src/shared/question-board.ts": 1,
+};
 const OPTS: ContractOptions = { wsOnly: WS_ONLY_COMMANDS, forwarders: FORWARDER_SITES };
 
 const ROOT = new URL("../../", import.meta.url);
@@ -87,6 +99,88 @@ const NO_OPTS: ContractOptions = { wsOnly: [], forwarders: {} };
 function fixture(ts: string, rust: Sources = RUST, opts = NO_OPTS): string[] {
   return checkContract(rust, { "src/fake.ts": ts }, opts).failures;
 }
+
+describe("IPC contract for archive_project", () => {
+  function archiveCommand(type: string): Sources {
+    return {
+      "fixtures/archive.rs": [
+        "#[tauri::command]",
+        `fn archive_project(pty_mgr: ${type}, path: String) {}`,
+        "tauri::generate_handler![archive_project]",
+      ].join("\n"),
+    };
+  }
+
+  const injected = archiveCommand("ArchivePty<'_>");
+
+  it("accepts path alone when Tauri supplies ArchivePty", () => {
+    expect(fixture('invoke("archive_project", { path });', injected)).toEqual([]);
+  });
+
+  it("still requires path", () => {
+    expect(fixture('invoke("archive_project", {});', injected)).toEqual([
+      'missing required arg key "path" for "archive_project" at src/fake.ts:1',
+    ]);
+  });
+
+  it("rejects a frontend ptyMgr when Tauri supplies ArchivePty", () => {
+    expect(fixture('invoke("archive_project", { path, ptyMgr });', injected)).toEqual([
+      'extra arg key "ptyMgr" for "archive_project" at src/fake.ts:1',
+    ]);
+  });
+
+  it.each(["String", "ArchivePtyExtra<'_>"])("requires ptyMgr for %s", (type) => {
+    expect(fixture('invoke("archive_project", { path });', archiveCommand(type))).toEqual([
+      'missing required arg key "ptyMgr" for "archive_project" at src/fake.ts:1',
+    ]);
+  });
+});
+
+describe("IPC contract scanner equivalence", () => {
+  it("preserves head selection, parameter keys and the full report", () => {
+    const rust = {
+      "fixtures/plain.rs": "#[tauri::command]\nfn plain(" +
+        "mut : u8, mut __some_id: u8, optional: Option<u8>, " +
+        "injected: &tauri::State<'_, C>, noType:) {}",
+      "fixtures/generic.rs": "#[tauri::command]\nfn generic<T>\n + U> \t(required: u8) {}",
+      "fixtures/broken.rs": "#[tauri::command]\nfn absent<T (x: u8) {}",
+      "fixtures/later.rs": "#[tauri::command]\nfn rejected<T fn later(x: u8) {}",
+      "fixtures/boundary.rs": "#[tauri::command]\nxfn ghost() {}\néfn unicode(_c: u8) {}",
+      "fixtures/registered.rs": "tauri::generate_handler![plain, generic, absent, later, unicode]",
+    };
+    const frontend = {
+      "src/fake.ts": [
+        'invoke("plain", { mut: 1, injected: 2 });',
+        'invoke("generic");',
+        'invoke("unicode", { c: 1 });',
+      ].join("\n"),
+    };
+    expect(checkContract(rust, frontend, NO_OPTS)).toEqual({
+      failures: [
+        'extra arg key "injected" for "plain" at src/fake.ts:1',
+        'missing required arg key "required" for "generic" at src/fake.ts:2',
+        'missing required arg key "someId" for "plain" at src/fake.ts:1',
+        'registered command "absent" has no #[tauri::command] fn',
+        'unparsed parameter "noType:" in plain at fixtures/plain.rs',
+      ],
+      uncalled: ["absent", "later"],
+    });
+  });
+
+  it("retains parameters following LF, CR, LS and PS comments", () => {
+    const rust = {
+      "fixtures/comments.rs": "#[tauri::command]\n" +
+        "fn comments(one: u8, // LF\n two: u8, // CR\r three: u8, " +
+        "// LS\u2028 four: u8, // PS\u2029 five: u8, tail: Type// embedded\n) {}\n" +
+        "tauri::generate_handler![comments]",
+    };
+    const frontend = { "src/fake.ts": 'invoke("comments", { one, two, three, four, five });' };
+    expect(checkContract(rust, frontend, NO_OPTS)).toEqual({
+      failures: ['missing required arg key "tail" for "comments" at src/fake.ts:1'],
+      uncalled: [],
+    });
+  });
+});
 
 describe("IPC contract (negative controls)", () => {
   it("N1 fails on a command name mismatch", () => {

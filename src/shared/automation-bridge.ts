@@ -3,7 +3,7 @@ import {
   onUiAutomationRequest,
   type UiTerminalOperation,
 } from "./ipc";
-import { isTauri } from "./platform";
+import { isQuestionsPage, isTauri } from "./platform";
 import type {
   UiAutomationAction,
   UiAutomationDiagnostics,
@@ -53,10 +53,10 @@ async function resolveAutomationWindowLabel(explicit?: string): Promise<string> 
 }
 
 export async function initAutomationBridge(windowLabel?: string): Promise<void> {
-  if (started || !isTauri) return;
+  if (started || (!isTauri && !isQuestionsPage)) return;
 
   const enabled = await AutomationAPI.enabled().catch(() => false);
-  if (!enabled) return;
+  if (enabled !== true) return;
 
   const resolvedWindowLabel = await resolveAutomationWindowLabel(windowLabel);
   await onUiAutomationRequest((request) => {
@@ -215,7 +215,7 @@ async function resolveSingleTarget(
     };
   }
 
-  const element = matches[0];
+  const element = matches[0]!; // matches.length === 0 returned above.
   if (!isElementVisible(element)) {
     return {
       response: errorResponse(
@@ -1023,7 +1023,7 @@ function newEventWithView<E extends Event, I extends EventInit>(
   }
 }
 
-// ---- pointer and key actions (#2691) ----
+// ---- pointer and key actions ----
 
 type UiPointerOperation = {
   kind: "down" | "move" | "up" | "cancel";
@@ -1059,13 +1059,13 @@ const UI_KEY_CHORD =
   /^(Ctrl\+)?(Alt\+)?(Shift\+)?(Meta\+)?(Escape|Enter|Space|Tab|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Home|End)$/;
 
 function parseUiPointerOperation(value: string | null | undefined): UiPointerOperation | null {
-  if (typeof value !== "string" || !Object.prototype.hasOwnProperty.call(UI_POINTER_OPERATIONS, value)) return null;
-  return UI_POINTER_OPERATIONS[value];
+  if (typeof value !== "string" || !Object.hasOwn(UI_POINTER_OPERATIONS, value)) return null;
+  return UI_POINTER_OPERATIONS[value] ?? null;
 }
 
 function parseUiKeyChord(value: string | null | undefined): UiKeyChord | null {
   const match = typeof value === "string" ? UI_KEY_CHORD.exec(value) : null;
-  if (!match) return null;
+  if (match?.[5] === undefined) return null;
   const name = match[5];
   return {
     key: name === "Space" ? " " : name,
@@ -1208,8 +1208,8 @@ async function runKeyAction(
   const chord = parseUiKeyChord(request.value)!;
   const expired = expiredMutationResponse(windowLabel, request, diagnostics);
   if (expired) return expired;
-
   element.focus();
+  element.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   const focused = document.activeElement === element;
   const eventView = element.ownerDocument.defaultView ?? window;
   const init: KeyboardEventInit = { ...chord, bubbles: true, cancelable: true, composed: true };
@@ -1244,7 +1244,7 @@ function observedResponse(
   errors: string[],
 ): AnyUiAutomationResponse {
   if (errors.length === 0) return successResponse(windowLabel, request, snapshotTarget(target), diagnostics);
-  return errorResponse(windowLabel, request, "listener_exception", errors[0], availableTargets(), diagnostics);
+  return errorResponse(windowLabel, request, "listener_exception", errors[0]!, availableTargets(), diagnostics); // length > 0
 }
 
 function topmostElementAtCenter(element: HTMLElement): { ok: true } | { ok: false; element: HTMLElement | null } {

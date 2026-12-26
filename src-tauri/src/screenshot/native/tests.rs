@@ -1,6 +1,8 @@
 use super::*;
 
 #[cfg(target_os = "linux")]
+mod display_server_cases;
+#[cfg(target_os = "linux")]
 mod wayland;
 #[cfg(target_os = "windows")]
 mod window_screenshot;
@@ -150,7 +152,7 @@ fn resolve_rejects_regular_file() {
 fn resolve_rejects_dotdot_spoof_to_repo_sibling() {
     // A CWD that walks INTO the replica then back out via `..` into a `repo-*`
     // workgroup sibling must resolve (canonically) to the repo and be rejected,
-    // not spoof the `__agent_*` ancestor via a raw path-name walk (Grinch #714
+    // not spoof the `__agent_*` ancestor via a raw path-name walk (Grinch
     // MEDIUM). Requires real dirs so `canonicalize` can resolve `..`.
     let base = std::env::temp_dir().join(format!("ac-shot-spoof-{}", Uuid::new_v4().simple()));
     let wg = base.join("wg-6-dev-team");
@@ -173,7 +175,7 @@ fn resolve_rejects_dotdot_spoof_to_repo_sibling() {
 fn resolve_rejects_missing_child_of_replica() {
     // The replica exists, but the session CWD points to a now-missing child.
     // With no existing path to canonicalize, resolution must fail rather than
-    // fall back to the raw replica ancestor (Grinch #714 MEDIUM).
+    // fall back to the raw replica ancestor (Grinch MEDIUM).
     let base = std::env::temp_dir().join(format!("ac-shot-missing-{}", Uuid::new_v4().simple()));
     let replica = base.join("wg-6-dev-team").join("__agent_x");
     std::fs::create_dir_all(&replica).unwrap();
@@ -190,7 +192,7 @@ fn revalidate_rejects_plain_recreated_dir() {
     // A directory shaped like a replica root but WITHOUT the WG replica config
     // / matrix (models delete + recreate-as-plain between capture and confirm)
     // must be rejected at confirm time by the re-run identity checks, even
-    // though it passes the symlink/is_dir guard (Grinch #714 MEDIUM).
+    // though it passes the symlink/is_dir guard (Grinch MEDIUM).
     let base = std::env::temp_dir().join(format!("ac-shot-reval-{}", Uuid::new_v4().simple()));
     let replica = base.join("wg-6-dev-team").join("__agent_x");
     std::fs::create_dir_all(&replica).unwrap();
@@ -209,7 +211,7 @@ fn revalidate_rejects_plain_recreated_dir() {
 async fn finishing_gate_blocks_then_releases() {
     // The `Finishing` lifecycle is non-Idle, so begin_capture's Idle gate
     // rejects a new capture (returns Busy) until confirm_selection destroys the
-    // overlays and releases the gate (Grinch #714 HIGH finishing race).
+    // overlays and releases the gate (Grinch HIGH finishing race).
     let id = Uuid::new_v4();
     let state: ScreenshotCaptureState = std::sync::Arc::new(tokio::sync::Mutex::new(
         ScreenshotCaptureLifecycle::Finishing(id),
@@ -268,7 +270,7 @@ async fn busy_pregate_returns_busy_for_non_idle_before_resolution() {
     // AppHandle/SessionManager) it structurally cannot run the
     // active-session/CWD resolution begin_capture does afterwards, proving
     // the Busy no-op happens before any fallible resolution could surface an
-    // Err and raise AC mid-capture (Grinch #714 HIGH pre-gate ordering).
+    // Err and raise AC mid-capture (Grinch HIGH pre-gate ordering).
     let starting_id = Uuid::new_v4();
     let starting: ScreenshotCaptureState = std::sync::Arc::new(tokio::sync::Mutex::new(
         ScreenshotCaptureLifecycle::Starting(ScreenshotCaptureStarting {
@@ -327,7 +329,7 @@ fn hotkey_status_reflects_configured_shortcut_only() {
     // Failure (e.g. OS conflict): the configured shortcut is NOT active even if
     // an internal fallback stays registered. `registered` must be false and the
     // error present so the sidebar's `!registered && error` check warns that the
-    // configured combo does nothing (Grinch #714 LOW).
+    // configured combo does nothing (Grinch LOW).
     let err = hotkey_status_after_attempt("Ctrl+P", Err("hotkey already registered"));
     assert_eq!(err.configured, "Ctrl+P");
     assert!(!err.registered);
@@ -642,7 +644,7 @@ fn match_monitor_pairs_identical_twins_by_origin() {
 
 #[test]
 fn match_monitor_falls_back_to_nearest_origin() {
-    // Nothing inside tolerance (the sizes never agree), so the pre-#2173
+    // Nothing inside tolerance (the sizes never agree), so the older
     // behaviour stands: nearest origin wins.
     let at = |x: i32| MonitorGeometry {
         name: Some("Monitor #1".to_string()),
@@ -799,138 +801,20 @@ fn placement_frame_matches_target() {
     assert_eq!(placement_frame(), expected);
 }
 
-/// Link proof for the CoreGraphics gate; `CGRequestScreenCaptureAccess` is
-/// never called from tests (it would prompt).
+/// CoreGraphics gate link proof; tests never call `CGRequestScreenCaptureAccess` (it prompts).
 #[cfg(target_os = "macos")]
 #[test]
 fn macos_screen_recording_gate() {
     assert!(MACOS_SCREEN_RECORDING_REQUIRED.contains("Screen Recording"));
     assert!(MACOS_SCREEN_RECORDING_REQUIRED.contains("System Settings"));
+    // SAFETY: CGPreflightScreenCaptureAccess is a no-argument permission query, not a prompt.
     let _ = unsafe { CGPreflightScreenCaptureAccess() };
 }
 
 #[cfg(target_os = "linux")]
 #[test]
 fn linux_display_server_classification() {
-    struct Case {
-        n: u32,
-        xdg_session_type: Option<&'static str>,
-        wayland_socket: Option<&'static str>,
-        wayland_display: Option<&'static str>,
-        default_socket_present: bool,
-        expected: LinuxDisplayServer,
-    }
-    let cases = [
-        Case {
-            n: 1,
-            xdg_session_type: Some("x11"),
-            wayland_socket: None,
-            wayland_display: None,
-            default_socket_present: false,
-            expected: LinuxDisplayServer::X11,
-        },
-        Case {
-            n: 2,
-            xdg_session_type: Some("wayland"),
-            wayland_socket: None,
-            wayland_display: None,
-            default_socket_present: false,
-            expected: LinuxDisplayServer::Wayland,
-        },
-        Case {
-            n: 3,
-            xdg_session_type: Some("Wayland"),
-            wayland_socket: None,
-            wayland_display: None,
-            default_socket_present: false,
-            expected: LinuxDisplayServer::Wayland,
-        },
-        Case {
-            n: 4,
-            xdg_session_type: Some("x11"),
-            wayland_socket: None,
-            wayland_display: Some("wayland-0"),
-            default_socket_present: false,
-            expected: LinuxDisplayServer::X11,
-        },
-        Case {
-            n: 5,
-            xdg_session_type: Some("wayland"),
-            wayland_socket: None,
-            wayland_display: Some("wayland-0"),
-            default_socket_present: true,
-            expected: LinuxDisplayServer::Wayland,
-        },
-        Case {
-            n: 6,
-            xdg_session_type: None,
-            wayland_socket: None,
-            wayland_display: Some("wayland-0"),
-            default_socket_present: false,
-            expected: LinuxDisplayServer::Wayland,
-        },
-        Case {
-            n: 7,
-            xdg_session_type: Some(""),
-            wayland_socket: Some(""),
-            wayland_display: Some(""),
-            default_socket_present: false,
-            expected: LinuxDisplayServer::X11,
-        },
-        Case {
-            n: 8,
-            xdg_session_type: None,
-            wayland_socket: None,
-            wayland_display: None,
-            default_socket_present: false,
-            expected: LinuxDisplayServer::X11,
-        },
-        // The measured E5a host, kept as its own row so a change to the
-        // host's shape is visible, not inferred from row 1.
-        Case {
-            n: 9,
-            xdg_session_type: Some("x11"),
-            wayland_socket: None,
-            wayland_display: None,
-            default_socket_present: false,
-            expected: LinuxDisplayServer::X11,
-        },
-        // B4 row A: an inherited Wayland fd via WAYLAND_SOCKET, nothing else set.
-        Case {
-            n: 10,
-            xdg_session_type: None,
-            wayland_socket: Some("7"),
-            wayland_display: None,
-            default_socket_present: false,
-            expected: LinuxDisplayServer::Wayland,
-        },
-        // B4 row B: wl_display_connect(NULL)'s live wayland-0 fallback.
-        Case {
-            n: 11,
-            xdg_session_type: None,
-            wayland_socket: None,
-            wayland_display: None,
-            default_socket_present: true,
-            expected: LinuxDisplayServer::Wayland,
-        },
-        Case {
-            n: 12,
-            xdg_session_type: Some("x11"),
-            wayland_socket: None,
-            wayland_display: None,
-            default_socket_present: true,
-            expected: LinuxDisplayServer::X11,
-        },
-        // E row: WAYLAND_SOCKET must parse as a descriptor number.
-        Case {
-            n: 13,
-            xdg_session_type: None,
-            wayland_socket: Some("abc"),
-            wayland_display: None,
-            default_socket_present: false,
-            expected: LinuxDisplayServer::X11,
-        },
-    ];
+    let cases = display_server_cases::display_server_cases();
 
     // Accumulate and assert once: a panic on the first mismatched row hides
     // every later row, and the §7 probes must name *all* the rows they kill.

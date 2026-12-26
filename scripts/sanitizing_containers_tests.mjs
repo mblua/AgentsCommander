@@ -75,7 +75,7 @@ test('04 rejects unsafe basenames and nonstrings', () => {
   ]) {
     const registry = attemptsRegistry();
     registry.containers[0].name = name;
-    assert.throws(() => parseRegistry(JSON.stringify(registry)), String(name));
+    assert.throws(() => parseRegistry(JSON.stringify(registry)), JSON.stringify(name));
     assert.equal(containersGate(containerTree({}, registry)).status, 'ERROR');
   }
 });
@@ -96,7 +96,7 @@ const candidateSnapshot = () => {
     'HEAD moved while taking the candidate snapshot; rerun on a stable checkout');
   return snapshot;
 };
-// Live-clone gate calls return ERROR if HEAD moves mid-test (#4214 diagnosis:
+// Live-clone gate calls return ERROR if HEAD moves mid-test (diagnosis:
 // _sanitizing/flaky-test04-ac4214-001). Fail with the gate reasons, not later `undefined`.
 function stable(result, step) {
   if (result.status !== 'ERROR') return result;
@@ -448,7 +448,7 @@ test('04 settings immutable git and errors', t => {
   }
 });
 
-// #3919 stage 1: literalScope widens only the literal search; instance-artifacts-v1
+// Stage 1: literalScope widens only the literal search; instance-artifacts-v1
 // exempts exact instance metadata shapes for the registered name.
 const sessionsScope = root + 'config/sessions_persistence/';
 const snapshotRegistry = (extra = {}) => ({ version: 1, containers: [{
@@ -875,7 +875,11 @@ function injectionPlan(s, before, registries) {
     while (occupied.has(literal)) literal = '_' + literal;
   }
   const headTree = new Map(s.headTree), additions = new Map(), sites = [];
-  for (let i = 0; i < (existing ? 1 : 2); i++) {
+  const old = existing && before.unregistered.base.entries
+    .find(e => e.literal === existing.literal);
+  const count = existing
+    ? Math.max(1, (old?.files.length ?? 0) - existing.files.length + 1) : 2;
+  for (let i = 0; i < count; i++) {
     let p = root + 'proof_4024_' + i + '.rs';
     while (headTree.has(p)) p = p.replace('.rs', '_fresh.rs');
     const entry = { path: p }; headTree.set(p, entry);

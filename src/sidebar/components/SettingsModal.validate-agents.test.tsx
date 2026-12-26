@@ -11,7 +11,7 @@ import {
 } from "../../shared/testing/ui-harness";
 import type { AgentConfig, CodingAgentEnv, ProfileCellConfig } from "../../shared/types";
 
-// #2611 — validateAgents was split into helpers. These tests pin its messages
+// ValidateAgents was split into helpers. These tests pin its messages
 // and its order (agents, then profile cells; first error wins) through the
 // rendered footer error and the Save path.
 
@@ -65,7 +65,7 @@ async function expectFooterError(root: HTMLElement, text: string): Promise<void>
 const CODEX_RESUME_ERROR =
   ": Codex commands must not include resume or --last; AgentsCommander injects codex resume --last automatically";
 
-describe("SettingsModal validateAgents (#2611)", () => {
+describe("SettingsModal validateAgents", () => {
   let cleanupDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -85,7 +85,10 @@ describe("SettingsModal validateAgents (#2611)", () => {
       agent("codex", [{ key: " ", value: "x", source: "user", enabled: true }]),
     ]);
     try {
-      await expectFooterError(rendered.root, 'Agent "Codex": Environment variable keys cannot be empty.');
+      await expectFooterError(
+        rendered.root,
+        'Agent "Codex": Environment variable keys cannot be empty.'
+      );
       expect(q<HTMLButtonElement>(rendered.root, "settings.save")!.disabled).toBe(true);
     } finally {
       rendered.cleanup();
@@ -136,8 +139,8 @@ describe("SettingsModal validateAgents (#2611)", () => {
   });
 });
 
-// #3021 - base/profile labels and canonical keys on save after a mixed-key reload.
-describe("SettingsModal command field labels and writes (#3021)", () => {
+// Base/profile labels and canonical keys on save after a mixed-key reload.
+describe("SettingsModal command field labels and writes", () => {
   let cleanupDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -164,7 +167,10 @@ describe("SettingsModal command field labels and writes (#3021)", () => {
         ...base.codingAgentProfiles,
         profilesByAgent: { codex: {
           A: { enabled: true, env: {}, notes: "", additionalArguments: " ", command: "--legacy" },
-          B: { enabled: false, env: {}, notes: "", additionalArguments: "--new-off", command: "--old-off" },
+          B: {
+            enabled: false, env: {}, notes: "", additionalArguments: "--new-off",
+            command: "--old-off"
+          },
         } },
       },
     };
@@ -188,26 +194,31 @@ describe("SettingsModal command field labels and writes (#3021)", () => {
     return q<HTMLInputElement>(root, "settings.agentRow.0.command")!;
   }
 
-  it("labels the base and profile fields and keeps the legacy fallback visible on reload", async () => {
-    const { rendered } = renderWire();
-    try {
-      await ready(rendered.root);
-      await waitFor(() => expect(q(rendered.root, `${CARD}.command`)).toBeTruthy());
-      const baseInput = await openBaseCommand(rendered.root);
-      expect(baseInput.closest("label")?.querySelector(".settings-label")?.textContent).toBe("Base command");
-      expect(baseInput.value).toBe('codex --profile "x y"');
-      const cardInput = q<HTMLTextAreaElement>(rendered.root, `${CARD}.command`)!;
-      expect(cardInput.value).toBe("--legacy");
-      const labels = Array.from(rendered.root.querySelectorAll(".settings-profile-field-label"))
-        .map((label) => label.textContent);
-      expect(labels).toContain("Additional arguments");
-      expect(labels).not.toContain("Command");
-      expect(q(rendered.root, `${CARD}.commandBase`)?.textContent)
-        .toContain("If left empty, a previously saved legacy value still applies.");
-    } finally {
-      rendered.cleanup();
+  it(
+    "labels the base and profile fields and keeps the legacy fallback visible on reload",
+    async () => {
+      const { rendered } = renderWire();
+      try {
+        await ready(rendered.root);
+        await waitFor(() => expect(q(rendered.root, `${CARD}.command`)).toBeTruthy());
+        const baseInput = await openBaseCommand(rendered.root);
+        expect(
+          baseInput.closest("label")?.querySelector(".settings-label")?.textContent
+        ).toBe("Base command");
+        expect(baseInput.value).toBe('codex --profile "x y"');
+        const cardInput = q<HTMLTextAreaElement>(rendered.root, `${CARD}.command`)!;
+        expect(cardInput.value).toBe("--legacy");
+        const labels = Array.from(rendered.root.querySelectorAll(".settings-profile-field-label"))
+          .map((label) => label.textContent);
+        expect(labels).toContain("Additional arguments");
+        expect(labels).not.toContain("Command");
+        expect(q(rendered.root, `${CARD}.commandBase`)?.textContent)
+          .toContain("If left empty, a previously saved legacy value still applies.");
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("saves edited base text and effective cells under canonical keys only", async () => {
     const { fake, rendered } = renderWire();
@@ -224,8 +235,12 @@ describe("SettingsModal command field labels and writes (#3021)", () => {
       expect(draft.agents[0].baseCommand).toBe('wrapper "C:/Program Files/codex.exe" --fixed');
       expect(Object.keys(draft.agents[0])).not.toContain("command");
       const cells = draft.codingAgentProfiles.profilesByAgent.codex;
-      expect(cells.A).toEqual({ enabled: true, env: {}, notes: "", additionalArguments: "--legacy" });
-      expect(cells.B).toEqual({ enabled: false, env: {}, notes: "", additionalArguments: "--new-off" });
+      expect(cells.A).toEqual({
+        enabled: true, env: {}, notes: "", additionalArguments: "--legacy"
+      });
+      expect(cells.B).toEqual({
+        enabled: false, env: {}, notes: "", additionalArguments: "--new-off"
+      });
     } finally {
       rendered.cleanup();
     }

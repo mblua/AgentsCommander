@@ -1,3 +1,13 @@
+//! Configuration root: declares the `config::*` submodules and owns the
+//! resolution of the running instance's location.
+//!
+//! The cached `InstanceLocation` gives `config_dir()`, `agent_local_dir_name()`
+//! and `instance_base()`, chosen from the config-dir overrides, the executable
+//! name and HOME, with a write probe for portable directories. It also holds
+//! the transient-IO retry helper, the probe failure types, `ConfigStartupError`
+//! and the `config.json` and Root Agent directory names. It does not read or
+//! write settings, teams or sessions; the submodules do that.
+
 pub(crate) mod ac_root;
 pub(crate) mod activity_log;
 pub(crate) mod agency_cache;
@@ -7,12 +17,15 @@ pub(crate) mod agent_creation;
 pub(crate) mod agent_memory;
 pub(crate) mod agent_path;
 pub(crate) mod archive_gate;
+mod catalog_format;
 pub(crate) mod co_managed;
 pub(crate) mod coding_agent_mutations;
 pub(crate) mod coding_agent_profiles;
 pub(crate) mod coding_agents_catalog;
+pub(crate) mod command_text;
 pub(crate) mod config_seed;
 pub(crate) mod coordinator_clocks;
+pub(crate) mod coordinator_replica;
 pub(crate) mod daemon_pid;
 pub(crate) mod entity_creation;
 pub(crate) mod entity_prefix;
@@ -25,6 +38,7 @@ pub mod local_config_io;
 pub(crate) mod local_overlay;
 pub(crate) mod loops;
 pub(crate) mod naming_migration;
+pub(crate) mod peer_status;
 mod placeholders;
 pub mod profile;
 pub(crate) mod project_settings;
@@ -33,6 +47,7 @@ pub(crate) mod remote_activity_cache;
 pub(crate) mod replica_identity;
 pub(crate) mod role_templates;
 pub(crate) mod root_agent;
+pub(crate) mod seed_destination;
 pub(crate) mod seed_manifest;
 pub mod seeded_context_templates;
 pub mod session_context;
@@ -40,6 +55,8 @@ pub mod sessions_persistence;
 pub mod settings;
 pub(crate) mod shared_locations;
 pub(crate) mod teams;
+pub(crate) mod temp_rooms;
+pub(crate) mod unleashed_replicas;
 
 use crate::filesystem::config_write_probe;
 
@@ -366,7 +383,10 @@ impl fmt::Display for ConfigStartupError {
 
 impl std::error::Error for ConfigStartupError {}
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "test seam: each filesystem step and the sleep are injected as separate closures"
+)]
 fn probe_candidate_write_with<Handle, CreateDirectory, CreateFile, WriteFile, RemoveFile, Sleep>(
     platform: RetryPlatform,
     candidate: &Path,
@@ -782,6 +802,13 @@ pub fn agent_local_dir_name() -> String {
 /// Cached via the shared [`InstanceLocation`] — resolved once at first call.
 pub fn config_dir() -> Option<PathBuf> {
     instance_location().config_dir.clone()
+}
+
+/// #5279: `<config-dir>/webview-data`, this instance's own `WebView` data
+/// (`localStorage`, cache, cookies) on Linux and Windows. `None` in degraded
+/// mode; callers then keep the toolkit default.
+pub fn webview_data_dir() -> Option<PathBuf> {
+    config_dir().map(|dir| dir.join(instance_artifacts::WEBVIEW_DATA_DIR_NAME))
 }
 
 /// #1077: the authoritative ABSOLUTE instance base for portable project-path

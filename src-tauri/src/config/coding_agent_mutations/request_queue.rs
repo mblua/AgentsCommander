@@ -1,3 +1,9 @@
+//! File queue for coding-agent mutation requests sent from the CLI to the running app.
+//! Writes requests and results atomically, lists pending requests, and handles expiry.
+//! `process_coding_agent_request` claims one request, applies it and writes its result.
+//! Owns the request/result wire types and dir names; applying ops lives in `agent_op`.
+//! Raw file IO lives in `crate::filesystem::coding_agent_requests`.
+
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -6,6 +12,7 @@ use crate::config::settings::{AgentConfig, AppSettings};
 use crate::filesystem::coding_agent_requests;
 
 use super::agent_op::{apply_coding_agent_op, outcome_from_written, CodingAgentOp};
+use crate::config::coding_agent_profiles::ProfileOutcome;
 
 /// Subdirectory of the config dir holding pending coding-agent mutation requests.
 pub const CODING_AGENT_REQUESTS_DIR: &str =
@@ -31,8 +38,8 @@ pub struct CodingAgentRequest {
 pub struct CodingAgentResult {
     pub request_id: String,
     pub ok: bool,
-    /// #786: `"add"|"update"|"remove"` on success. Mirrored into the daemon-path
-    /// stdout so the JSON shape matches the direct (GUI-closed) path exactly.
+    /// The op kind (`"add"|"update"|"remove"|"profileAdd"|...`) on success. Mirrored
+    /// into the daemon-path stdout so the JSON shape matches the direct (GUI-closed) path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub op: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -41,6 +48,8 @@ pub struct CodingAgentResult {
     pub agent: Option<AgentConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub removed_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<ProfileOutcome>,
 }
 
 /// Disposition of a single processed request, returned by the pure handler so
@@ -117,7 +126,7 @@ pub fn write_coding_agent_request(dir: &Path, req: &CodingAgentRequest) -> Resul
     Ok(final_path)
 }
 
-/// #786 R4: the result writer OWNS the results dir (`create_dir_all` first) so
+/// R4: the result writer OWNS the results dir (`create_dir_all` first) so
 /// the very first result on a fresh config dir cannot fail for a missing dir.
 pub fn write_coding_agent_result(
     results_dir: &Path,
@@ -145,7 +154,7 @@ pub fn read_coding_agent_result(results_dir: &Path, request_id: &str) -> Option<
     serde_json::from_slice(&bytes).ok()
 }
 
-/// #786 R5: expiry with a saturating subtraction. A `created_at_ms` in the
+/// R5: expiry with a saturating subtraction. A `created_at_ms` in the
 /// future (wall clock stepped back between the CLI write and the poller read)
 /// yields age 0, so a fresh request is never wrongly rejected as expired.
 pub fn is_expired(created_at_ms: u64, now_ms: u64) -> bool {
@@ -158,7 +167,7 @@ pub(super) fn processing_path_for(request_path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
-/// #786 R8: process ONE request file end to end. PURE of Tauri:
+/// R8: process ONE request file end to end. PURE of Tauri:
 /// `settings` is the candidate to mutate and `save` persists it. Order (R2):
 /// claim (atomic rename to `.processing`) -> parse -> expiry -> apply -> write
 /// result -> delete `.processing` LAST. Path-parameterized for tempdir tests.
@@ -251,7 +260,8 @@ fn process_claimed(
                 .agent
                 .as_ref()
                 .map(|a| a.id.clone())
-                .or_else(|| outcome.removed_id.clone());
+                .or_else(|| outcome.removed_id.clone())
+                .or_else(|| outcome.profile.as_ref().and_then(|p| p.agent_id.clone()));
             let _ = write_coding_agent_result(
                 results_dir,
                 &CodingAgentResult {
@@ -261,6 +271,7 @@ fn process_claimed(
                     error: None,
                     agent: outcome.agent,
                     removed_id: outcome.removed_id,
+                    profile: outcome.profile,
                 },
             );
             RequestDisposition::Applied {
@@ -285,6 +296,7 @@ fn write_reject(results_dir: &Path, request_id: &str, error: String) {
             error: Some(error),
             agent: None,
             removed_id: None,
+            profile: None,
         },
     );
 }

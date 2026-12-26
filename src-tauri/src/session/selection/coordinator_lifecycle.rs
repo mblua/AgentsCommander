@@ -1,3 +1,14 @@
+//! Construction and bookkeeping of `SelectionCoordinator`: builds `CoordinatorInner`, reports
+//! phase and restore state, reserves envelope capacity, and submits `transition`/`destroy` jobs.
+//!
+//! Also manages the retained-replacements root: `prepare_owned_replacement` and
+//! `admit_owned_replacement` (checks retired carrier A, reserves create and delivery),
+//! `prepare_lifecycle_owner` and `insert_lifecycle_entry` (capacity-bounded), then
+//! `finish_lifecycle_entry`, and sealing and inspecting retained entries at shutdown.
+//! Other submitters live in `coordinator_requests`; worker start in `coordinator_runtime`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,14 +22,15 @@ use crate::session::manager::{PendingCreateBinding, SessionManager};
 use crate::session::session::SessionInfo;
 
 use super::admission::{BlockingSeedWorkTracker, CoordinatorPhase};
-use super::envelope::CoordinatorEnvelope;
+use super::envelope::{
+    CoordinatorEnvelope, OwnedReplacementContinuation, ReplacementAdmissionStep,
+};
 use super::payload::{SelectionCoordinatorError, SessionSelection};
 use super::replacement::{
     EntryCreateStage, EntryReleaseReceipt, EntryTerminal, EntryTerminalDisposition,
-    OwnedEffectState, OwnedReplacementContinuation, OwnedReplacementDescriptor,
-    PreparedOwnedReplacement, ReplacementAdmissionStep, ReplacementCleanupAuthority,
-    ReplacementOwner, ReplacementProgress, ReplacementStage, ReplacementState, ResolvedReplacement,
-    RetainedReplacements, SourceExecutorObservation,
+    OwnedEffectState, OwnedReplacementDescriptor, PreparedOwnedReplacement,
+    ReplacementCleanupAuthority, ReplacementOwner, ReplacementProgress, ReplacementStage,
+    ReplacementState, ResolvedReplacement, RetainedReplacements, SourceExecutorObservation,
 };
 use super::{
     CoordinatorInner, CoordinatorJob, SelectionCoordinator, SelectionRequest,
@@ -225,6 +237,7 @@ impl SelectionCoordinator {
         descriptor: ResolvedReplacement,
         binding: PendingCreateBinding,
     ) -> PreparedOwnedReplacement {
+        let started_at = std::time::Instant::now();
         let operation = Uuid::new_v4();
         let executor_nonce = Uuid::new_v4();
         let progress = ReplacementProgress {
@@ -264,6 +277,10 @@ impl SelectionCoordinator {
         PreparedOwnedReplacement {
             executor_nonce,
             owner: Arc::new(ReplacementOwner {
+                started_at,
+                root_destination: Default::default(),
+                binding_session: binding.session_id().into(),
+                transition_pair: (ReplacementStage::Admitted as u16).into(),
                 changed: Notify::new(),
                 operation,
                 descriptor: OwnedReplacementDescriptor::Replacement(Box::new(descriptor)),
@@ -409,11 +426,14 @@ impl SelectionCoordinator {
                     progress.reservations_released = released;
                     progress.terminal_verified = released;
                 }
-                state.stage = if released {
-                    ReplacementStage::Refused
-                } else {
-                    ReplacementStage::Ambiguous
-                };
+                prepared.owner.transition(
+                    &mut state,
+                    if released {
+                        ReplacementStage::Refused
+                    } else {
+                        ReplacementStage::Ambiguous
+                    },
+                );
             }
             return Err(error);
         }
@@ -434,7 +454,9 @@ impl SelectionCoordinator {
                 progress.preparing_started = begun;
             }
             if !begun {
-                state.stage = ReplacementStage::Ambiguous;
+                prepared
+                    .owner
+                    .transition(&mut state, ReplacementStage::Ambiguous);
                 state.retained_reason =
                     Some("replacement Preparing unavailable after acceptance".into());
             }
@@ -513,9 +535,14 @@ impl SelectionCoordinator {
     pub(super) fn prepare_lifecycle_owner(
         descriptor: OwnedReplacementDescriptor,
     ) -> (Arc<ReplacementOwner>, Uuid) {
+        let started_at = std::time::Instant::now();
         let operation = Uuid::new_v4();
         let executor_nonce = Uuid::new_v4();
         let owner = Arc::new(ReplacementOwner {
+            started_at,
+            root_destination: Default::default(),
+            binding_session: Default::default(),
+            transition_pair: (ReplacementStage::EntryWaiting as u16).into(),
             changed: Notify::new(),
             operation,
             descriptor,
@@ -675,12 +702,12 @@ impl SelectionCoordinator {
                                 .and_then(|create| create.reader_demand),
                         },
                     });
-                    state.stage = ReplacementStage::EntryTerminal;
+                    owner.transition(&mut state, ReplacementStage::EntryTerminal);
                     true
                 } else {
                     // The actual legacy result is observed, but individual reached
                     // effects must still be instrumented before terminal certification.
-                    state.stage = ReplacementStage::Ambiguous;
+                    owner.transition(&mut state, ReplacementStage::Ambiguous);
                     state.retained_reason =
                         Some("lifecycle reached-effect receipts incomplete".into());
                     false
@@ -751,19 +778,184 @@ impl SelectionCoordinator {
                 return;
             };
             cursor = Some(operation);
-            let safe = owner.state.try_lock().is_ok_and(|state| {
-                state.replacement_terminal_is_verified()
-                    || state.entry_terminal_is_verified(operation)
-            });
-            if !safe {
-                let detail = owner.state.try_lock().ok().map_or_else(
-                    || "detail=owner-state-unreadable".into(),
-                    |state| state.retained_effect_diagnostic(),
-                );
-                retained.push(format!(
-                    "reason=retained-lifecycle-entry operation={operation} state=unsafe {detail}"
-                ));
+            let (detail, flags, pair) = match owner.state.try_lock() {
+                Ok(state) => {
+                    let Err(replacement) = state.replacement_proof() else {
+                        continue;
+                    };
+                    let Err(entry) = state.entry_proof(operation) else {
+                        continue;
+                    };
+                    let detail = if state.replacement.is_some() {
+                        replacement
+                    } else {
+                        entry
+                    };
+                    (
+                        detail,
+                        Some(RetainedFlags::capture(&state)),
+                        owner.last_pair(),
+                    )
+                }
+                Err(error) => {
+                    let detail = match error {
+                        std::sync::TryLockError::WouldBlock => "owner-busy",
+                        std::sync::TryLockError::Poisoned(_) => "owner-poisoned",
+                    };
+                    (detail, None, owner.last_pair())
+                }
+            };
+            let mut line = owner.retained_line(None, pair, detail);
+            if let Some(flags) = flags {
+                flags.append(&mut line);
+            } else {
+                line.push_str(" transition_source=last");
             }
+            retained.push(line);
+        }
+    }
+}
+
+impl ReplacementOwner {
+    // Only the guarded state drives decisions. The pair is for busy/poisoned readers too.
+    pub(super) fn transition(&self, state: &mut ReplacementState, next: ReplacementStage) {
+        let previous = state.stage;
+        state.stage = next;
+        if previous != next {
+            let pair = u16::from_be_bytes([previous as u8, next as u8]);
+            self.transition_pair.store(pair, Ordering::Release);
+        }
+    }
+
+    pub(super) fn last_pair(&self) -> u16 {
+        self.transition_pair.load(Ordering::Acquire)
+    }
+
+    fn stage_name(code: u8) -> String {
+        [
+            ReplacementStage::Admitted,
+            ReplacementStage::PendingCreate,
+            ReplacementStage::FinalizedCarry,
+            ReplacementStage::FinalizedPreRename,
+            ReplacementStage::FinalizedPendingReadback,
+            ReplacementStage::FinalizedRetire,
+            ReplacementStage::FinalizedRecheckpoint,
+            ReplacementStage::FinalizedPublish,
+            ReplacementStage::Completed,
+            ReplacementStage::Refused,
+            ReplacementStage::RolledBack,
+            ReplacementStage::EntryWaiting,
+            ReplacementStage::Queued,
+            ReplacementStage::Executing,
+            ReplacementStage::Returned,
+            ReplacementStage::Ambiguous,
+            ReplacementStage::EntryTerminal,
+        ]
+        .into_iter()
+        .find(|stage| *stage as u8 == code)
+        .map_or_else(|| "none".into(), |stage| format!("{stage:?}"))
+    }
+
+    pub(super) fn retained_line(
+        &self,
+        cleanup: Option<PendingCreateBinding>,
+        pair: u16,
+        detail: &'static str,
+    ) -> String {
+        use super::replacement::OwnedReplacementWork::{OrdinaryOwned, PtyDurableReference};
+        let (reason, state) = if cleanup.is_some() {
+            ("owned-entry-cleanup-authority", "retained")
+        } else {
+            ("retained-lifecycle-entry", "unsafe")
+        };
+        let session = cleanup
+            .map(|binding| binding.session_id())
+            .or_else(|| self.binding_session.get().copied())
+            .or_else(|| match &self.descriptor {
+                OwnedReplacementDescriptor::EntryRestart(request) => Some(request.session_id),
+                OwnedReplacementDescriptor::EntryRoot(_) => self.root_destination.get().copied(),
+                OwnedReplacementDescriptor::Replacement(_) => None,
+            })
+            .map_or_else(|| "none".into(), |id| id.to_string());
+        let wake = match &self.descriptor {
+            OwnedReplacementDescriptor::Replacement(descriptor) => {
+                let raw = match &descriptor.work {
+                    OrdinaryOwned { message_id, .. } => message_id,
+                    PtyDurableReference { injection_id, .. } => injection_id,
+                };
+                Uuid::parse_str(raw)
+                    .ok()
+                    .filter(|id| id.to_string() == *raw)
+                    .map_or_else(|| "invalid".into(), |id| id.to_string())
+            }
+            _ => "none".into(),
+        };
+        let [from, stage] = pair.to_be_bytes().map(Self::stage_name);
+        let age_ms = self.started_at.elapsed().as_millis();
+        let operation = self.operation;
+        format!(
+            "reason={reason} operation={operation} state={state} session={session} wake={wake} \
+             age_ms={age_ms} from={from} stage={stage} detail={detail}"
+        )
+    }
+}
+
+struct RetainedFlags {
+    common: [bool; 4],
+    progress: Option<[bool; 4]>,
+    effect: Option<(usize, &'static str, Uuid)>,
+}
+
+impl RetainedFlags {
+    fn capture(state: &ReplacementState) -> Self {
+        let effect = state
+            .effects
+            .iter()
+            .enumerate()
+            .find_map(|(slot, effect)| match effect {
+                OwnedEffectState::Running(id) => Some((slot, "running", *id)),
+                OwnedEffectState::Ambiguous(id) => Some((slot, "ambiguous", *id)),
+                _ => None,
+            });
+        Self {
+            common: [
+                state.publication_observed,
+                state.envelope_released,
+                state.claim_released,
+                state.retained_reason.is_some(),
+            ],
+            progress: state.replacement.as_ref().map(|p| {
+                [
+                    p.work_transferred,
+                    p.terminal_verified,
+                    p.reservations_released,
+                    p.preparing_released,
+                ]
+            }),
+            effect,
+        }
+    }
+
+    fn append(self, line: &mut String) {
+        use std::fmt::Write;
+        let [publication, envelope, claim, retained_reason] = self.common;
+        let _ = write!(
+            line,
+            " publication={publication} envelope={envelope} claim={claim} \
+             retained_reason={retained_reason}"
+        );
+        if let Some([work, verified, reservations, preparing]) = self.progress {
+            let _ = write!(
+                line,
+                " work_transferred={work} terminal_verified={verified} \
+                 reservations_released={reservations} preparing_released={preparing}"
+            );
+        }
+        if let Some((slot, state, attempt)) = self.effect {
+            let _ = write!(
+                line,
+                " effect_slot={slot} effect_state={state} attempt={attempt}"
+            );
         }
     }
 }

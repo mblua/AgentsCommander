@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Component, JSX } from "solid-js";
 import type { AppSettings, WebServerOwnedStatus } from "../../shared/types";
 import type { FakeTransport } from "../../shared/testing/fake-transport";
+import { stubAutomationGeometry } from "../../shared/testing/automation-geometry";
 
 const tauriMocks = vi.hoisted(() => ({
   invoke: vi.fn(() => Promise.resolve("")),
@@ -58,7 +59,7 @@ interface MountedTitlebar {
 
 const cleanups: Array<() => void> = [];
 
-// --- #1093: always-on leaked zoom-listener tracking (plan §4) -----------------
+// --- Always-on leaked zoom-listener tracking (plan §4) -----------------
 // initZoom (src/shared/zoom.ts:136-137) attaches its wheel/keydown listeners on the
 // shared jsdom `document` only after two awaits. A test truncated mid-initZoom can
 // let that continuation resume later and attach an ORPHAN document listener whose
@@ -160,8 +161,8 @@ function assertNoKeydownDelegation(): void {
     throw new Error(
       'SolidJS keydown delegation is active on document (_$DX_DELEGATE contains "keydown"): a ' +
         "component in the mounted tree now renders onKeyDown, so the zoom-listener scrub can no " +
-        "longer assume the only document keydown listener is initZoom's. Revisit plan §4.3 before " +
-        "relying on this scrub.",
+        "longer assume the only document keydown listener is initZoom's. Revisit plan §4.3 before "
+        + "relying on this scrub.",
     );
   }
 }
@@ -289,10 +290,11 @@ describe("Titlebar zoom stepper", () => {
     expect(controls).toBeTruthy();
     const children = Array.from(controls?.children ?? []);
 
-    expect(children[0]?.getAttribute("data-ac-testid")).toBe("screenshot-hotkey-status");
-    expect(children[1]?.querySelector('[data-ac-testid="titlebar.webserver.button"]')).toBeTruthy();
-    expect(children[2]?.getAttribute("data-ac-testid")).toBe("titlebar.zoom");
-    expect(children[3]?.querySelector('[data-ac-testid="titlebar.layout.button"]')).toBeTruthy();
+    expect(children[0]?.getAttribute("data-ac-testid")).toBe("actionBar.theme");
+    expect(children[1]?.getAttribute("data-ac-testid")).toBe("screenshot-hotkey-status");
+    expect(children[2]?.querySelector('[data-ac-testid="titlebar.webserver.button"]')).toBeTruthy();
+    expect(children[3]?.getAttribute("data-ac-testid")).toBe("titlebar.zoom");
+    expect(children[4]?.querySelector('[data-ac-testid="titlebar.layout.button"]')).toBeTruthy();
   });
 
   it("clicking plus updates the live display and persists main zoom", async () => {
@@ -315,6 +317,38 @@ describe("Titlebar zoom stepper", () => {
         mainZoom: 1.1,
       });
       expect(mounted.getSettings().mainZoom).toBe(1.1);
+    });
+  });
+
+  it("exposes titlebar.zoom as a named group fieldset to the automation bridge", async () => {
+    const mounted = await mountTitlebar({ mainZoom: 1 });
+    await initMainZoom(mounted);
+    stubAutomationGeometry();
+    const bridge = await import("../../shared/automation-bridge");
+    bridge.resetAutomationBridgeForTests();
+    const query = async () => {
+      const response = await bridge.executeAutomationRequest("main", {
+        requestId: "query-titlebar.zoom", token: "test", window: "main", action: "query",
+        selector: "titlebar.zoom", expiresAtUnixMs: Date.now() + 5000,
+      });
+      if (!response.ok) throw new Error(response.error + ": " + response.message);
+      return response.target;
+    };
+
+    const group = byTestId<HTMLFieldSetElement>("titlebar.zoom");
+    expect(group.getAttribute("aria-label")).toBe("UI zoom");
+    expect(Array.from(group.children, (child) => child.getAttribute("data-ac-testid")))
+      .toEqual(["titlebar.zoom.out", "titlebar.zoom.value", "titlebar.zoom.in"]);
+    expect(await query()).toMatchObject({
+      testId: "titlebar.zoom", role: "group", tag: "fieldset", text: "-100%+",
+    });
+
+    mounted.modules.click(byTestId("titlebar.zoom.in"));
+    await mounted.modules.waitFor(() => {
+      expect(byTestId("titlebar.zoom.value").textContent).toBe("110%");
+    });
+    expect(await query()).toMatchObject({
+      testId: "titlebar.zoom", role: "group", tag: "fieldset", text: "-110%+",
     });
   });
 
@@ -374,74 +408,80 @@ describe("Titlebar zoom stepper", () => {
     });
   });
 
-  it("catches a rejected zoom apply from an initZoom listener instead of leaking an unhandled rejection (#1083)", async () => {
-    const mounted = await mountTitlebar({ mainZoom: 1 });
-    await initMainZoom(mounted);
+  it(
+    "catches a rejected zoom apply from an initZoom listener instead of leaking an unhandled rejection (#1083)",
+    async () => {
+      const mounted = await mountTitlebar({ mainZoom: 1 });
+      await initMainZoom(mounted);
 
-    // Model applyZoom rejecting exactly as the real Tauri webview module does
-    // during the flake: the next zoom apply from a listener rejects.
-    tauriMocks.setZoom.mockRejectedValue(new Error("boom"));
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+      // Model applyZoom rejecting exactly as the real Tauri webview module does
+      // during the flake: the next zoom apply from a listener rejects.
+      tauriMocks.setZoom.mockRejectedValue(new Error("boom"));
+      const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
-    document.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        metaKey: true,
-        key: "=",
-        bubbles: true,
-        cancelable: true,
-      }),
-    );
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          metaKey: true,
+          key: "=",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
 
-    // Let the rejected fire-and-forget apply settle on a macrotask tick.
-    await new Promise((resolve) => setTimeout(resolve, 0));
+      // Let the rejected fire-and-forget apply settle on a macrotask tick.
+      await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(errorSpy).toHaveBeenCalledWith("Failed to change zoom:", expect.any(Error));
+      expect(errorSpy).toHaveBeenCalledWith("Failed to change zoom:", expect.any(Error));
 
-    errorSpy.mockRestore();
-  });
+      errorSpy.mockRestore();
+    }
+  );
 
-  // #1093 — within-test deterministic gate (plan §9.1). Instance-agnostic, so it does
+  // Within-test deterministic gate (plan §9.1). Instance-agnostic, so it does
   // not depend on cross-test timing. Reproduce the 120% compounding with two
   // same-instance listeners, prove the full teardown scrubs the tracked orphan to an
   // empty registry, then show a freshly re-established single listener reads 110%. With
   // the scrub reduced to a no-op, step 3 reads 120% and the test fails (before/after gate).
-  it("scrubs a same-instance leaked zoom listener so a re-init reads 110%, not 120% (#1093)", async () => {
-    // Step 1: two live listeners on the SAME module instance (one owned, one orphaned).
-    // A single ctrl+wheel compounds 1.0 -> 1.1 -> 1.2 synchronously (plan §2.5).
-    const mounted = await mountTitlebar({ mainZoom: 1 });
-    await initMainZoom(mounted); // owned listener, cleanup captured
-    await leakInitZoomOrphan(mounted); // second listener on the same instance, cleanup dropped
+  it(
+    "scrubs a same-instance leaked zoom listener so a re-init reads 110%, not 120% (#1093)",
+    async () => {
+      // Step 1: two live listeners on the SAME module instance (one owned, one orphaned).
+      // A single ctrl+wheel compounds 1.0 -> 1.1 -> 1.2 synchronously (plan §2.5).
+      const mounted = await mountTitlebar({ mainZoom: 1 });
+      await initMainZoom(mounted); // owned listener, cleanup captured
+      await leakInitZoomOrphan(mounted); // second listener on the same instance, cleanup dropped
 
-    document.dispatchEvent(
-      new WheelEvent("wheel", { ctrlKey: true, deltaY: -1, bubbles: true, cancelable: true }),
-    );
+      document.dispatchEvent(
+        new WheelEvent("wheel", { ctrlKey: true, deltaY: -1, bubbles: true, cancelable: true }),
+      );
 
-    await mounted.modules.waitFor(() => {
-      expect(byTestId("titlebar.zoom.value").textContent).toBe("120%");
-    });
+      await mounted.modules.waitFor(() => {
+        expect(byTestId("titlebar.zoom.value").textContent).toBe("120%");
+      });
 
-    // Step 2: full teardown. The drain removes the owned cleanup; the scrub removes the
-    // remaining tracked orphan. A full type-scoped scrub leaves ZERO listeners (plan §9.1, G4).
-    while (cleanups.length > 0) cleanups.pop()?.();
-    document.body.innerHTML = "";
-    scrubZoomListeners();
-    expect(trackedZoomListeners.size).toBe(0);
+      // Step 2: full teardown. The drain removes the owned cleanup; the scrub removes the
+      // remaining tracked orphan. A full type-scoped scrub leaves ZERO listeners (plan §9.1, G4).
+      while (cleanups.length > 0) cleanups.pop()?.();
+      document.body.innerHTML = "";
+      scrubZoomListeners();
+      expect(trackedZoomListeners.size).toBe(0);
 
-    // Step 3: re-establish exactly one owned listener. Its restore path resets currentZoom
-    // to 1.0, so a single ctrl+wheel now reads 110% — not a leaked-orphan 120%.
-    const remounted = await mountTitlebar({ mainZoom: 1 });
-    await initMainZoom(remounted);
+      // Step 3: re-establish exactly one owned listener. Its restore path resets currentZoom
+      // to 1.0, so a single ctrl+wheel now reads 110% — not a leaked-orphan 120%.
+      const remounted = await mountTitlebar({ mainZoom: 1 });
+      await initMainZoom(remounted);
 
-    document.dispatchEvent(
-      new WheelEvent("wheel", { ctrlKey: true, deltaY: -1, bubbles: true, cancelable: true }),
-    );
+      document.dispatchEvent(
+        new WheelEvent("wheel", { ctrlKey: true, deltaY: -1, bubbles: true, cancelable: true }),
+      );
 
-    await remounted.modules.waitFor(() => {
-      expect(byTestId("titlebar.zoom.value").textContent).toBe("110%");
-    });
-  });
+      await remounted.modules.waitFor(() => {
+        expect(byTestId("titlebar.zoom.value").textContent).toBe("110%");
+      });
+    }
+  );
 
-  // #1093 — cross-test boundary regression, part 1 of 2 (plan §9.2): this test leaks an
+  // Cross-test boundary regression, part 1 of 2 (plan §9.2): this test leaks an
   // orphan whose cleanup is never captured, modelling a test that timed out mid-initZoom.
   // The boundary scrub must remove it before the sibling test below runs.
   it("leaves a leaked initZoom listener for the boundary scrub to remove (#1093)", async () => {
@@ -452,7 +492,7 @@ describe("Titlebar zoom stepper", () => {
     expect(trackedZoomListeners.size).toBeGreaterThan(0);
   });
 
-  // #1093 — cross-test boundary regression, part 2 of 2 (plan §9.2). Runs immediately
+  // Cross-test boundary regression, part 2 of 2 (plan §9.2). Runs immediately
   // after the leaking test above.
   it("does not carry a leaked initZoom listener into the next test (#1093)", async () => {
     // Deterministic discriminator: the prior test's orphan must have been scrubbed at the

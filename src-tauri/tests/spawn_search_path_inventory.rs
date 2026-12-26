@@ -105,16 +105,19 @@ enum Reason {
     PosixBaseUtility,
     /// An `open::` call handing a path or URL to the desktop handler.
     DesktopOpener,
+    /// #4843: probes what the app's own processes (WebKitGTK) see, so it keeps
+    /// the app's `PATH`.
+    AppEnvProbe,
 }
 
 use Reason::{
-    ContainerInternal, CoveredBy2589, CoveredByP1, DesktopOpener, Owner, PosixBaseUtility,
-    TestOnly, WindowsOnly,
+    AppEnvProbe, ContainerInternal, CoveredBy2589, CoveredByP1, DesktopOpener, Owner,
+    PosixBaseUtility, TestOnly, WindowsOnly,
 };
 
 const REASON_VOCABULARY: &str = "owner, covered-by-2589, covered-by-p1, container-internal, \
-windows-only, test-only, posix-base-utility, desktop-opener (precedence in that order, \
-test-only first)";
+windows-only, test-only, posix-base-utility, desktop-opener, app-env-probe \
+(precedence in that order, test-only first)";
 
 /// file, total constructor occurrences, covered, and the exempt breakdown.
 /// Sum of `covered` plus every reason count MUST equal `total`.
@@ -124,7 +127,34 @@ type Row = (&'static str, usize, usize, &'static [(Reason, usize)]);
 // Extracted helpers add no constructor sites; all 99 classified rows still match.
 // #4016: recertified by the source walk; cli/stdout/tests.rs adds one TestOnly
 // child-runner constructor, for 100 classified rows.
+// #4752 P02 adds one TestOnly row, for 101 classified rows.
+// #4788 adds two TestOnly rows (lock holder child, wrapper child), for 103
+// classified rows.
+// #4843 adds one AppEnvProbe site to the process.rs row (gst-inspect-1.0 probe).
+// #5174 P02 adds one TestOnly row (test_support.rs `#[cfg(test)]` run_case child).
+// #5275 adds one TestOnly row (signal_exit/tests.rs child re-exec).
+const FAKE_SHELL_RS: &str = "src-tauri/src/process/host/login/fake_shell.rs";
+const PROFILE_TESTS_RS: &str = "src-tauri/src/config/profile/tests.rs";
+const LOCK_TESTS_RS: &str = "src-tauri/src/filesystem/single_instance_lock/tests.rs";
+const WEB_ROUTES_TESTS: Row = (
+    "src-tauri/src/web/commands/tests/routes.rs",
+    1,
+    0,
+    &[(TestOnly, 1)],
+);
 const INVENTORY: &[Row] = &[
+    (
+        "src-tauri/src/commands/web_browser/tests.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
+    ),
+    (
+        "src-tauri/src/commands/window/main_window_diagnostics/tests.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
+    ),
     ("src-tauri/src/events/pty/tests.rs", 1, 0, &[(TestOnly, 1)]),
     (
         "src-tauri/src/pty/menu_guard/tests.rs",
@@ -151,6 +181,12 @@ const INVENTORY: &[Row] = &[
         &[(TestOnly, 1)],
     ),
     (
+        "src-tauri/src/events/session/tests.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
+    ),
+    (
         "src-tauri/src/phone/mailbox/tests/test_settle/root_protection.rs",
         1,
         0,
@@ -167,6 +203,12 @@ const INVENTORY: &[Row] = &[
         1,
         0,
         &[(ContainerInternal, 1)],
+    ),
+    (
+        "src-tauri/src/agent_update/tests/pass_end.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
     ),
     (
         "src-tauri/src/agent_update/tests/update_cancellation.rs",
@@ -199,6 +241,13 @@ const INVENTORY: &[Row] = &[
         &[(WindowsOnly, 1)],
     ),
     ("src-tauri/src/cli/stdout/tests.rs", 1, 0, &[(TestOnly, 1)]),
+    ("src-tauri/src/test_support.rs", 1, 0, &[(TestOnly, 1)]),
+    (
+        "src-tauri/src/app_run/signal_exit/tests.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
+    ),
     (
         "src-tauri/src/cli/tests/startup_message_tests.rs",
         1,
@@ -341,6 +390,8 @@ const INVENTORY: &[Row] = &[
         &[(TestOnly, 2)],
     ),
     ("src-tauri/src/process/host/login.rs", 1, 0, &[(Owner, 1)]),
+    // #4608: `#[cfg(all(test, unix))]` fake login shell; its executable probe is test-only.
+    (FAKE_SHELL_RS, 1, 0, &[(TestOnly, 1)]),
     (
         "src-tauri/src/config/coding_agents_catalog/tests.rs",
         1,
@@ -377,6 +428,7 @@ const INVENTORY: &[Row] = &[
         0,
         &[(TestOnly, 1)],
     ),
+    (PROFILE_TESTS_RS, 1, 0, &[(TestOnly, 1)]),
     (
         "src-tauri/src/config/environment/tests.rs",
         1,
@@ -457,6 +509,7 @@ const INVENTORY: &[Row] = &[
         &[(TestOnly, 1)],
     ),
     ("src-tauri/src/filesystem/tests.rs", 1, 0, &[(TestOnly, 1)]),
+    (LOCK_TESTS_RS, 1, 0, &[(TestOnly, 1)]),
     (
         "src-tauri/src/filesystem/context_history/tests.rs",
         1,
@@ -500,10 +553,16 @@ const INVENTORY: &[Row] = &[
         &[(TestOnly, 1)],
     ),
     (
-        "src-tauri/src/process.rs",
-        3,
+        "src-tauri/src/phone/mailbox/tests/stuck_wake.rs",
         1,
-        &[(WindowsOnly, 1), (PosixBaseUtility, 1)],
+        0,
+        &[(TestOnly, 1)],
+    ),
+    (
+        "src-tauri/src/process.rs",
+        4,
+        1,
+        &[(WindowsOnly, 1), (PosixBaseUtility, 1), (AppEnvProbe, 1)],
     ),
     (
         "src-tauri/src/process/host/credentials/tests.rs",
@@ -572,6 +631,12 @@ const INVENTORY: &[Row] = &[
         1,
         0,
         &[(TestOnly, 1)],
+    ),
+    (
+        "src-tauri/src/pty/local_backend/tests/unleash_git_brakes.rs",
+        3,
+        0,
+        &[(TestOnly, 3)],
     ),
     ("src-tauri/src/process/git/remote.rs", 1, 1, &[]),
     ("src-tauri/src/process/github.rs", 1, 1, &[]),
@@ -647,13 +712,19 @@ const INVENTORY: &[Row] = &[
         0,
         &[(TestOnly, 2)],
     ),
-    ("src-tauri/src/tests/startup.rs", 1, 0, &[(TestOnly, 1)]),
+    (
+        "src-tauri/src/tests/startup/issue_1930_linux.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
+    ),
     (
         "src-tauri/src/web/commands/tests/room_idle.rs",
         1,
         0,
         &[(TestOnly, 1)],
     ),
+    WEB_ROUTES_TESTS,
 ];
 
 const NEEDLES: &[&str] = &[

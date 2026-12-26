@@ -8,7 +8,10 @@ pub(super) struct ConfigEnvGuard {
 impl ConfigEnvGuard {
     pub(super) fn set(path: &Path) -> Self {
         let previous = std::env::var_os("AGENTSCOMMANDER_TEST_CONFIG_DIR");
-        std::env::set_var("AGENTSCOMMANDER_TEST_CONFIG_DIR", path);
+        // SAFETY: used only in isolated --test-threads=1 child processes
+        unsafe {
+            std::env::set_var("AGENTSCOMMANDER_TEST_CONFIG_DIR", path);
+        }
         Self { previous }
     }
 }
@@ -16,9 +19,15 @@ impl ConfigEnvGuard {
 impl Drop for ConfigEnvGuard {
     fn drop(&mut self) {
         if let Some(previous) = self.previous.take() {
-            std::env::set_var("AGENTSCOMMANDER_TEST_CONFIG_DIR", previous);
+            // SAFETY: used only in isolated --test-threads=1 child processes
+            unsafe {
+                std::env::set_var("AGENTSCOMMANDER_TEST_CONFIG_DIR", previous);
+            }
         } else {
-            std::env::remove_var("AGENTSCOMMANDER_TEST_CONFIG_DIR");
+            // SAFETY: used only in isolated --test-threads=1 child processes
+            unsafe {
+                std::env::remove_var("AGENTSCOMMANDER_TEST_CONFIG_DIR");
+            }
         }
     }
 }
@@ -57,8 +66,7 @@ impl FixtureBackend {
             .fanout
             .registration_token_for_session(id)
             .expect("fixture token");
-        self.fanout
-            .handle_output(&token, &id.to_string(), output.to_vec());
+        self.fanout.handle_output(&token, &id.to_string(), output);
     }
 
     pub(super) fn counts(&self, id: Uuid) -> BackendLookupCounts {
@@ -216,7 +224,7 @@ impl ReplicaPaths {
             r#"{"identity":"../../_agent_worker"}"#,
         )
         .expect("tampered replica config");
-        // #2317: sibling Room trees beside the legacy workgroup. The same
+        // Sibling Room trees beside the legacy workgroup. The same
         // project, team config and agent matrices are reused, so the existing
         // wg sessions and tests stay untouched; only the room directories and
         // their replica configs are new.

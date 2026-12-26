@@ -1,9 +1,14 @@
+//! Windows startup cursor-position query handling for the local PTY reader. Detects a single
+//! `ESC [ 6 n` request in the output stream, skipping string sequences, and writes the cursor
+//! reply back to the PTY. It owns only that one-shot parser state; reading the screen and
+//! forwarding output stay with the existing reader.
+
 use std::io::{Read, Write};
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-// #3029: a single startup transaction, owned by the existing Windows reader.
+// A single startup transaction, owned by the existing Windows reader.
 #[cfg(windows)]
 #[derive(Clone, Copy)]
 pub(super) enum CursorQueryState {

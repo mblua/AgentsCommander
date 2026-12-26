@@ -1,3 +1,10 @@
+//! Per-project room-group settings stored in the project's `.ac` root.
+//! Owns `WorkgroupGroupsConfig` (groups, show flags, optional Non-stop watchdog group) and the
+//! file named by `PROJECT_SETTINGS_FILE`, loaded by `load_workgroup_groups` and saved by
+//! `save_workgroup_groups`. Bad Non-stop values are clamped on load, not rejected.
+//! Color reads skip the locked migration of the legacy `project-settings.json` name.
+//! Saving is last-writer-wins; it does not merge concurrent edits.
+
 use crate::filesystem::documents;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -6,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use crate::config::naming_migration;
 
-/// #2717 (B4a) - the layer-50 name, composed once in the registry.
+/// The layer-50 name, composed once in the registry.
 pub const PROJECT_SETTINGS_FILE: &str =
     crate::config::instance_artifacts::PROJECT_SETTINGS_TARGET_NAME;
 pub const MAX_WORKGROUP_GROUPS: usize = 80;
@@ -26,7 +33,7 @@ pub struct WorkgroupGroup {
     pub id: String,
     pub name: String,
     pub regex: String,
-    /// (#965) Pinned into the rail's cross-project `Favorites` section. Absent on
+    /// Pinned into the rail's cross-project `Favorites` section. Absent on
     /// legacy configs => false. Lives on the group record so it survives rename
     /// (`id` is a stable UUID), travels with reorder, and dies with the group.
     #[serde(default)]
@@ -42,7 +49,7 @@ pub struct WorkgroupGroupsConfig {
     pub show_all: bool,
     #[serde(default = "default_true")]
     pub show_ungrouped: bool,
-    /// (#777) Built-in optional Non-stop watchdog group. Absent on legacy configs.
+    /// Built-in optional Non-stop watchdog group. Absent on legacy configs.
     #[serde(default)]
     pub non_stop: Option<NonStopGroupConfig>,
 }
@@ -58,7 +65,7 @@ impl Default for WorkgroupGroupsConfig {
     }
 }
 
-// (#777) Non-stop watchdog config, mirrored to `NonStopGroupConfig` in
+// Non-stop watchdog config, mirrored to `NonStopGroupConfig` in
 // `src/shared/types.ts`. All numeric ranges are repaired (clamped) on load by
 // `normalize_groups_config`, never fatally rejected, so a bad/hand-edited value
 // can never nuke the user's real groups.
@@ -103,8 +110,8 @@ pub struct NonStopGroupConfig {
     pub telegram: NonStopTelegramConfig,
     #[serde(default)]
     pub sound: NonStopSoundConfig,
-    /// (#1257) Pinned into the rail's cross-project `Favorites` section, mirroring
-    /// the group flag added by #965. Absent on legacy configs => false. Lives on
+    /// Pinned into the rail's cross-project `Favorites` section, mirroring
+    /// the group flag. Absent on legacy configs => false. Lives on
     /// the record, so it dies with it: `save_workgroup_groups` removes the whole
     /// `nonStop` key when `non_stop` is `None`, which makes an orphan favorite
     /// impossible. No `skip_serializing_if`: a non-favorite must still emit an
@@ -139,13 +146,13 @@ fn default_match_none_regex() -> String {
     "(?!)".to_string()
 }
 
-/// #2717 (B4a) - the pre-migration name, moved to `PROJECT_SETTINGS_FILE`.
+/// The pre-migration name, moved to `PROJECT_SETTINGS_FILE`.
 const LEGACY_PROJECT_SETTINGS_RENAME: naming_migration::Rename = naming_migration::Rename {
     from: "project-settings.json",
     to: PROJECT_SETTINGS_FILE,
 };
 
-/// #2717 (B4a) - the pre-migration lock sidecar. Held beside the new one for the
+/// The pre-migration lock sidecar. Held beside the new one for the
 /// whole scope, so a pre-migration binary is still excluded; never renamed.
 const LEGACY_PROJECT_SETTINGS_LOCK: &str = ".project-settings.json.lock";
 
@@ -160,7 +167,7 @@ fn sweep_pause_hook(stage: &str, dir: &Path) {
     naming_migration::pause::hook(stage, dir);
 }
 
-/// #2717 (B4a) 4.4 - appends to `<ac_root>/.gitignore` the project-settings
+/// B4a 4.4: appends to `<ac_root>/.gitignore` the project-settings
 /// rows it lacks. An appending write, never a rewrite, so no line another
 /// writer added can be lost; retirement of the old row stays with the writer
 /// at registration.
@@ -175,7 +182,7 @@ fn project_settings_scope_key(ac_root: &Path) -> String {
     format!("project-settings:{}", ac_root.display())
 }
 
-/// #2717 (B4a) - moves `project-settings.json` to `PROJECT_SETTINGS_FILE` in
+/// B4a: moves `project-settings.json` to `PROJECT_SETTINGS_FILE` in
 /// `ac_root`, under both lock sidecars, journalled in `journal_dir`. `Ok` is
 /// always the new name; every refusal is an `Err`, so no caller ever writes the
 /// old name. Both names present: the new file wins and the old one is set aside.
@@ -209,7 +216,7 @@ fn migrate_project_settings_name(
         naming_migration::MIGRATION_LOCK_BUDGET,
     )
     .map_err(refused)?;
-    // #2717 4.4: the new names are ignored before anything takes them; a failed
+    // 4.4: the new names are ignored before anything takes them; a failed
     // sweep refuses, so nothing is renamed into an unignored state.
     ensure_project_settings_ignore_rows(ac_root).map_err(refused)?;
     if let naming_migration::Outcome::Refused(refusal) = naming_migration::rename_step(
@@ -236,15 +243,17 @@ fn migrate_project_settings_name(
     Ok(PROJECT_SETTINGS_FILE)
 }
 
-/// #2717 (B4a) - the chokepoint: both production entries resolve their path
-/// here, so the migration runs before any read or write, and the name returned
-/// is the one the migration decided.
+fn project_settings_root(project_path: &Path) -> Result<PathBuf, String> {
+    crate::config::ac_root::existing_ac_root(project_path)
+        .ok_or_else(|| format!("Project has no .ac directory: {}", project_path.display()))
+}
+
+/// Group operations and color writes migrate here. Color reads bypass migration.
 fn project_settings_path_in(
     project_path: &Path,
     journal_dir: Option<&Path>,
 ) -> Result<PathBuf, String> {
-    let ac_root = crate::config::ac_root::existing_ac_root(project_path)
-        .ok_or_else(|| format!("Project has no .ac directory: {}", project_path.display()))?;
+    let ac_root = project_settings_root(project_path)?;
     let name = migrate_project_settings_name(&ac_root, journal_dir)?;
     Ok(ac_root.join(name))
 }
@@ -253,7 +262,7 @@ fn normalize_groups_config(mut config: WorkgroupGroupsConfig) -> WorkgroupGroups
     if !config.show_all && !config.show_ungrouped {
         config.show_all = true;
     }
-    // (#777 B3) Repair an out-of-range Non-stop config in place instead of failing
+    // Repair an out-of-range Non-stop config in place instead of failing
     // validation. A bad `nonStop` must never nuke the user's real groups, so these
     // are lossless-to-the-user fixes: they only touch already-invalid data.
     if let Some(ns) = config.non_stop.as_mut() {
@@ -319,21 +328,287 @@ fn validate_groups_config_structure(config: &WorkgroupGroupsConfig) -> Result<()
     Ok(())
 }
 
+const PROJECT_COLORS: [&str; 8] = [
+    "indigo", "blue", "teal", "green", "amber", "orange", "rose", "violet",
+];
+
+/// Archived projects must be readable without touching the journal or migrating names.
+pub(crate) fn load_project_color(project_path: &Path) -> Result<Option<String>, String> {
+    load_project_color_in(project_path, None)
+}
+
+fn load_project_color_in(
+    project_path: &Path,
+    _journal_dir: Option<&Path>,
+) -> Result<Option<String>, String> {
+    let root = project_settings_root(project_path)?;
+    let object = crate::config::local_config_io::read_optional_color_object(
+        &root.join(PROJECT_SETTINGS_FILE),
+        false,
+    )?;
+    Ok(object
+        .as_ref()
+        .and_then(|obj| obj.get("projectColor"))
+        .and_then(Value::as_str)
+        .and_then(canonical_color))
+}
+
+pub(crate) fn canonical_color(value: &str) -> Option<String> {
+    const RGB: [&str; 8] = [
+        "#4338ca", "#1d4ed8", "#0f766e", "#15803d", "#fbbf24", "#f97316", "#be123c", "#7c3aed",
+    ];
+    if PROJECT_COLORS.contains(&value) {
+        return Some(value.to_owned());
+    }
+    let hex = value.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let lower = value.to_ascii_lowercase();
+    match RGB.iter().position(|rgb| *rgb == lower) {
+        Some(index) => Some(PROJECT_COLORS[index].to_owned()),
+        None => Some(lower),
+    }
+}
+
+struct Palette {
+    original: Option<Value>,
+    colors: Vec<String>,
+}
+
+impl Palette {
+    fn read(dir: &Path) -> Result<Self, String> {
+        let path = dir.join(crate::config::instance_artifacts::PROJECT_COLORS_FILE);
+        let original = crate::config::local_config_io::read_optional_color_object(&path, true)?;
+        let mut colors = Vec::new();
+        if let Some(root) = &original {
+            let values = root
+                .get("colors")
+                .and_then(Value::as_array)
+                .ok_or("Missing or invalid colors")?;
+            let mut seen = HashSet::new();
+            for value in values {
+                let color = value
+                    .as_str()
+                    .and_then(canonical_color)
+                    .ok_or("Invalid color")?;
+                if !seen.insert(color.clone()) {
+                    return Err("Duplicate palette color".into());
+                }
+                colors.push(color);
+            }
+        } else {
+            colors.extend(PROJECT_COLORS.map(String::from));
+        }
+        Ok(Self { original, colors })
+    }
+
+    fn publish(&self, dir: &Path) -> Result<(), String> {
+        let path = dir.join(crate::config::instance_artifacts::PROJECT_COLORS_FILE);
+        crate::config::local_config_io::update_project_color_object(
+            &path,
+            true,
+            self.original.as_ref(),
+            |obj| {
+                obj.insert("colors".into(), Value::from(self.colors.clone()));
+                Ok(())
+            },
+        )?;
+        Ok(())
+    }
+}
+
+fn palette_lock(dir: &Path) -> Result<crate::config::local_config_io::SidecarWriteLock, String> {
+    crate::config::local_config_io::acquire_sidecar_write_lock(
+        &dir.join(crate::config::instance_artifacts::PROJECT_COLORS_TRANSACTION),
+        std::time::Duration::from_secs(5),
+        "palette_lock_timeout",
+        "project colors",
+    )
+}
+
+pub(crate) enum PaletteEdit<'a> {
+    Add(&'a str),
+    Remove(&'a str),
+}
+
+pub(crate) struct PaletteSnapshot {
+    pub colors: Vec<(String, usize)>,
+    pub complete: bool,
+    pub changed: bool,
+}
+
+pub(crate) fn palette_snapshot(
+    dir: &Path,
+    registry: impl FnOnce() -> (Vec<PathBuf>, Vec<PathBuf>, bool),
+    edit: Option<PaletteEdit<'_>>,
+) -> Result<PaletteSnapshot, String> {
+    palette_snapshot_before_publish(dir, registry, edit, || {})
+}
+
+pub(crate) fn palette_snapshot_before_publish(
+    dir: &Path,
+    registry: impl FnOnce() -> (Vec<PathBuf>, Vec<PathBuf>, bool),
+    edit: Option<PaletteEdit<'_>>,
+    before_publish: impl FnOnce(),
+) -> Result<PaletteSnapshot, String> {
+    let _guard = palette_lock(dir)?;
+    let mut palette = Palette::read(dir)?;
+    let (active, archived, mut complete) = registry();
+    let mut seen = HashSet::new();
+    let mut counts = std::collections::HashMap::new();
+    let mut changed = false;
+    for path in active.into_iter().chain(archived) {
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        match load_project_color(&path) {
+            Ok(Some(color)) => {
+                if !palette.colors.contains(&color) {
+                    palette.colors.push(color.clone());
+                    changed = true;
+                }
+                *counts.entry(color).or_insert(0usize) += 1;
+            }
+            Ok(None) => (),
+            Err(_) => complete = false,
+        }
+    }
+    match edit {
+        Some(PaletteEdit::Add(value)) => {
+            let color = canonical_color(value).ok_or("Invalid color")?;
+            if !value.starts_with('#') || palette.colors.contains(&color) {
+                return Err("Expected a new RGB color".into());
+            }
+            palette.colors.push(color);
+            changed = true;
+        }
+        Some(PaletteEdit::Remove(value)) => {
+            let color = canonical_color(value).ok_or("Invalid color")?;
+            if !complete || counts.contains_key(&color) || !palette.colors.contains(&color) {
+                return Err("Cannot remove missing or used color or verify usage".into());
+            }
+            palette.colors.retain(|item| item != &color);
+            changed = true;
+        }
+        None => (),
+    }
+    if changed {
+        before_publish();
+        palette.publish(dir)?;
+    }
+    let colors = palette
+        .colors
+        .into_iter()
+        .map(|color| {
+            let count = counts.get(&color).copied().unwrap_or_default();
+            (color, count)
+        })
+        .collect();
+    Ok(PaletteSnapshot {
+        colors,
+        complete,
+        changed,
+    })
+}
+
+pub(crate) fn registered_color(
+    project: &Path,
+    dir: &Path,
+) -> Result<(Option<String>, bool), String> {
+    let guard = palette_lock(dir);
+    let color = load_project_color(project)?;
+    let changed = guard
+        .and_then(|_lock| {
+            let mut palette = Palette::read(dir)?;
+            if let Some(value) = &color {
+                if !palette.colors.contains(value) {
+                    palette.colors.push(value.clone());
+                    palette.publish(dir)?;
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        })
+        .unwrap_or(false);
+    Ok((color, changed))
+}
+
+#[cfg(test)]
+fn save_project_color_in(
+    project: &Path,
+    color: Option<&str>,
+    dir: Option<&Path>,
+) -> Result<(), String> {
+    let root = dir
+        .map(Path::to_owned)
+        .or_else(crate::config::config_dir)
+        .ok_or("Missing configuration directory")?;
+    save_project_color_with_palette(project, color, &root)
+}
+
+pub(crate) fn save_project_color_with_palette(
+    project: &Path,
+    color: Option<&str>,
+    dir: &Path,
+) -> Result<(), String> {
+    let color = color
+        .map(|c| canonical_color(c).ok_or("Invalid project color"))
+        .transpose()?;
+    let _guard = palette_lock(dir)?;
+    if let Some(value) = &color {
+        if !Palette::read(dir)?.colors.contains(value) {
+            return Err("Color outside palette".into());
+        }
+    }
+    write_project_color(project, color.as_deref(), Some(dir))
+}
+
+fn write_project_color(
+    project_path: &Path,
+    color: Option<&str>,
+    journal_dir: Option<&Path>,
+) -> Result<(), String> {
+    use crate::config::local_config_io::{inspect_project_settings, update_project_color_object};
+    let root = project_settings_root(project_path)?;
+    for name in [PROJECT_SETTINGS_FILE, LEGACY_PROJECT_SETTINGS_RENAME.from] {
+        inspect_project_settings(&root.join(name))?;
+    }
+    let journal = journal_dir
+        .map(Path::to_owned)
+        .or_else(crate::config::config_dir);
+    let path = project_settings_path_in(project_path, journal.as_deref())?;
+    update_project_color_object(&path, false, None, |obj| {
+        if let Some(value) = color {
+            obj.insert("projectColor".into(), Value::String(value.into()));
+        } else {
+            obj.remove("projectColor");
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
+
 pub fn load_workgroup_groups(project_path: &Path) -> Result<WorkgroupGroupsConfig, String> {
     load_workgroup_groups_in(project_path, crate::config::config_dir().as_deref())
 }
 
-/// #2717 (B4a) - `load_workgroup_groups` with an explicit journal directory.
+/// `load_workgroup_groups` with an explicit journal directory.
 fn load_workgroup_groups_in(
     project_path: &Path,
     journal_dir: Option<&Path>,
 ) -> Result<WorkgroupGroupsConfig, String> {
     let path = project_settings_path_in(project_path, journal_dir)?;
-    if !documents::config_document_exists(&path) {
+    load_groups_file(&path)
+}
+
+/// Load, normalize and validate a groups file at `path`; default when absent.
+pub(crate) fn load_groups_file(path: &Path) -> Result<WorkgroupGroupsConfig, String> {
+    if !documents::config_document_exists(path) {
         return Ok(WorkgroupGroupsConfig::default());
     }
 
-    let content = documents::read_config_document(&path)
+    let content = documents::read_config_document(path)
         .map_err(|e| format!("Failed to read {}: {}", path.display(), e))?;
     let root: Value = serde_json::from_str(&content)
         .map_err(|e| format!("Failed to parse {}: {}", path.display(), e))?;
@@ -360,7 +635,7 @@ pub fn save_workgroup_groups(
     save_workgroup_groups_in(project_path, config, crate::config::config_dir().as_deref())
 }
 
-/// #2717 (B4a) - `save_workgroup_groups` with an explicit journal directory.
+/// `save_workgroup_groups` with an explicit journal directory.
 fn save_workgroup_groups_in(
     project_path: &Path,
     config: WorkgroupGroupsConfig,
@@ -368,13 +643,22 @@ fn save_workgroup_groups_in(
 ) -> Result<WorkgroupGroupsConfig, String> {
     validate_groups_config_structure(&config)?;
     let path = project_settings_path_in(project_path, journal_dir)?;
+    save_groups_file(&path, config)
+}
+
+/// Validate `config` and persist it into the groups file at `path`.
+pub(crate) fn save_groups_file(
+    path: &Path,
+    config: WorkgroupGroupsConfig,
+) -> Result<WorkgroupGroupsConfig, String> {
+    validate_groups_config_structure(&config)?;
 
     // This is a last-successful-writer-wins update across processes. The shared
     // helper serializes in-process writes and prevents torn JSON, but it is not
     // a merge or compare-and-swap layer. If another process wins a first-create
     // race on Windows after the helper's existence precheck, surfacing that
     // filesystem error is acceptable and the caller keeps its prior state.
-    crate::config::local_config_io::update_config_json_object(&path, true, |obj| {
+    crate::config::local_config_io::update_config_json_object(path, true, |obj| {
         let groups = serde_json::to_value(&config.groups)
             .map_err(|e| format!("Failed to serialize project groups: {e}"))?;
         obj.insert("groups".to_string(), groups);
@@ -383,7 +667,7 @@ fn save_workgroup_groups_in(
             "showUngrouped".to_string(),
             Value::Bool(config.show_ungrouped),
         );
-        // (#777 G2) Persist the built-in Non-stop group. Some -> write it; None ->
+        // Persist the built-in Non-stop group. Some -> write it; None ->
         // REMOVE the on-disk key so it is truly absent on reload. The merge helper
         // would otherwise preserve a stale `nonStop` and resurrect it as `Some`.
         // `remove` is a no-op when the key was never present, so legacy configs

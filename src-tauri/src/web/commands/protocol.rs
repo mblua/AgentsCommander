@@ -1,3 +1,9 @@
+//! Web command protocol checks: `route_web_command` maps a command name to a
+//! `WebCommandRoute` (browser project commands or `Other`), and
+//! `validate_client_broadcast` allows only `theme_changed`, `resource_monitor_attach`
+//! and `open_settings` events with strict payloads.
+//! It does not run any command; dispatch happens in other modules.
+
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -6,6 +12,8 @@ pub(crate) enum BrowserProjectCommand {
     CheckProjectPath,
     DiscoverProject,
     GetProjectFileDifference,
+    GetProjectColor,
+    SetProjectColor,
     GetProjectGroups,
     UpdateProjectGroups,
     OpenProject,
@@ -72,6 +80,12 @@ pub(crate) fn route_web_command(cmd: &str) -> WebCommandRoute {
         }
         "get_project_file_difference" => {
             WebCommandRoute::BrowserProject(BrowserProjectCommand::GetProjectFileDifference)
+        }
+        "get_project_color" => {
+            WebCommandRoute::BrowserProject(BrowserProjectCommand::GetProjectColor)
+        }
+        "set_project_color" => {
+            WebCommandRoute::BrowserProject(BrowserProjectCommand::SetProjectColor)
         }
         "get_project_groups" => {
             WebCommandRoute::BrowserProject(BrowserProjectCommand::GetProjectGroups)

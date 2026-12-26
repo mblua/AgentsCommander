@@ -26,7 +26,7 @@ function byTestId<T extends HTMLElement = HTMLElement>(testId: string): T {
   return element;
 }
 
-describe("AutoUnarchiveModal (#881)", () => {
+describe("AutoUnarchiveModal", () => {
   let dispose: (() => void) | null = null;
 
   beforeEach(() => {
@@ -43,7 +43,9 @@ describe("AutoUnarchiveModal (#881)", () => {
     document.body.replaceChildren();
   });
 
-  it("coalesces auto-unarchive events, dedupes by project path, and requires acknowledgement", async () => {
+  it(
+    "coalesces auto-unarchive events, dedupes by project path, and requires acknowledgement",
+    async () => {
     autoUnarchiveStore.push(event("C:\\ProjectA", "ProjectA"));
 
     await waitFor(() => expect(byTestId("autoUnarchive.modal")).toBeTruthy());

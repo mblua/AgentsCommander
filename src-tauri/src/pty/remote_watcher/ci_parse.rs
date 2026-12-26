@@ -1,15 +1,29 @@
+//! Parsers for the GitHub answers the remote watcher reads: CI run and job responses, the
+//! compare response (staleness, `behind_by`, `ahead_by`) and the `github.com` owner/name from a
+//! remote URL. Also merges CI run observations into `CiCompletionState`, which tracks run
+//! identities and completion proofs.
+//! It does NOT run `gh`; `query` does, and `outcome` applies the parsed answers.
+
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use chrono::DateTime;
 
-use super::{
-    build_gh_command_spec, run_query, CiState, FailureKind, GhQuery, GhSpawner, QueryKey,
-    StalenessState,
-};
+use super::gh_command::{build_gh_command_spec, GhQuery};
+use super::seams::{run_query, CiState, FailureKind, GhSpawner, StalenessState};
+
+/// The query unit: one network call per distinct `(nwo, head_sha, branch)` per
+/// axis. The branch belongs to the identity because one commit can carry runs
+/// from several branches, and only the repo's current branch may answer.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct QueryKey {
+    pub(crate) nwo: String,
+    pub(crate) sha40: String,
+    pub(crate) branch: String,
+}
 
 /// The compare answer for one key: the staleness state, `behind_by`, `ahead_by`
-/// and whether GitHub said `identical`. `ahead_by` is #2141's suppression input:
+/// and whether GitHub said `identical`. `ahead_by` is the suppression input:
 /// `Some(0)` means the branch carries no commit of its own, and `None` means the
 /// field was absent or out of range, which fails open.
 pub(crate) type CompareAnswer =
@@ -17,7 +31,7 @@ pub(crate) type CompareAnswer =
 
 /// The CI answer for one branch: the filtered state plus whether that branch
 /// has any run at all, which the identical-to-default rule reads. `run_ids`
-/// and `pull_requests` (#2473) come from the kept rows that are not completed.
+/// and `pull_requests` come from the kept rows that are not completed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct CiAnswer {
     pub(crate) state: CiState,
@@ -222,25 +236,13 @@ pub(crate) fn merge_ci_observations(
     for run in observations {
         let mut observation = run.clone();
         if let Some(old) = state.known.get(&run.id) {
-            let rejected = if old.workflow_id != run.workflow_id
-                || old.head_sha != run.head_sha
-                || old.head_branch != run.head_branch
-            {
-                Some(FailureKind::Other)
-            } else if run.run_attempt < old.run_attempt {
-                Some(FailureKind::Incomplete)
-            } else {
-                None
-            };
+            let rejected = identity_rejection(old, run);
             if let Some(kind) = rejected {
                 state.proofs.remove(&run.id);
                 state.closing_ready = false;
                 // Identity contradictions dominate stale attempts regardless of
                 // row order. Absorb compatible rows even when this round fails.
-                error = Some(match (error, kind) {
-                    (Some(FailureKind::Other), _) | (_, FailureKind::Other) => FailureKind::Other,
-                    _ => FailureKind::Incomplete,
-                });
+                error = Some(merged_failure(error, kind));
                 continue;
             }
             // Detail endpoints corroborate completion; the last list supplies
@@ -277,6 +279,26 @@ pub(crate) fn merge_ci_observations(
         }
     }
     error.map_or(Ok(()), Err)
+}
+
+fn identity_rejection(old: &CiRunObservation, run: &CiRunObservation) -> Option<FailureKind> {
+    if old.workflow_id != run.workflow_id
+        || old.head_sha != run.head_sha
+        || old.head_branch != run.head_branch
+    {
+        Some(FailureKind::Other)
+    } else if run.run_attempt < old.run_attempt {
+        Some(FailureKind::Incomplete)
+    } else {
+        None
+    }
+}
+
+fn merged_failure(error: Option<FailureKind>, kind: FailureKind) -> FailureKind {
+    match (error, kind) {
+        (Some(FailureKind::Other), _) | (_, FailureKind::Other) => FailureKind::Other,
+        _ => FailureKind::Incomplete,
+    }
 }
 
 pub(crate) fn parse_ci_jobs_response(
@@ -404,7 +426,7 @@ pub(crate) async fn corroborate_ci_run(
 /// said `identical`, which is the same statement the CI suppression rule needs.
 /// `ahead_by` is read with the same shape as `behind_by` and is NOT part of the
 /// classification: an absent or out-of-range value is `None`, never an error,
-/// because #2141 fails open on it.
+/// because the suppression fails open on it.
 pub(crate) fn parse_compare_response(body: &str) -> CompareAnswer {
     let value: serde_json::Value = serde_json::from_str(body).map_err(|_| FailureKind::Other)?;
     let status = value

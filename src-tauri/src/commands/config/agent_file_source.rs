@@ -1,3 +1,11 @@
+//! Tauri commands to list, read, save and remember coding-agent file sources.
+//!
+//! On each read or save it attaches selection tickets (default, every profile letter and `A`)
+//! per agent, strips the root token from returned effective settings, and emits
+//! `coding_agent_settings_updated` / `coding_agent_profiles_updated` after a real commit.
+//! File IO, revisions and persistence live in `config::settings`; profile resolution lives in
+//! `config::coding_agent_profiles`. It holds no state.
+
 use std::collections::BTreeMap;
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -106,7 +114,7 @@ pub(crate) async fn save_agent_file_source_inner(
     context_revision: String,
     edits: crate::config::settings::AgentFileEdits,
 ) -> Result<crate::config::settings::AgentFileSaveReply, String> {
-    let mut result = crate::config::settings::persist_agent_file_edits(
+    let mut result = crate::config::settings::agent_file_edit::persist_agent_file_edits(
         settings,
         source,
         expected_revision,
@@ -132,7 +140,9 @@ pub(crate) async fn remember_agent_file_source_inner(
     use crate::config::settings::SettingsOwnerError;
     let report = settings
         .with_operation("remember_agent_file_source", move |current, guard| {
-            crate::config::settings::remember_agent_file_locked(current, guard, menu, &source)
+            crate::config::settings::agent_file_edit::remember_agent_file_locked(
+                current, guard, menu, &source,
+            )
         })
         .await
         .map_err(|error| match error {

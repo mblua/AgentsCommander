@@ -1,6 +1,6 @@
-// #2746 (epic #2744) - generic guard: no CSS rule may be readable in dark mode
+// Generic guard: no CSS rule may be readable in dark mode
 // and unreadable in light mode.
-// Origin defect: #2744 (light-theme text resolved to dark-theme colors, e.g. a
+// Origin defect: (light-theme text resolved to dark-theme colors, e.g. a
 // `rgba(255, 255, 255, 0.5)` fallback on the #f5f5f7 light surface).
 //
 // For every leaf rule of `src/**/*.css` that declares a resolvable `color`, the
@@ -93,7 +93,9 @@ function parseColor(raw: string | null): Rgba | null {
     const alpha = m[2] === undefined ? 1 : parseInt(m[2], 16) / 255;
     return [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)).concat(alpha) as Rgba;
   }
-  if ((m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+%?))?\s*\)$/.exec(c))) {
+  if ((
+    m = /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)\s*(?:[,/]\s*([\d.]+%?))?\s*\)$/.exec(c)
+  )) {
     const a = m[4] === undefined ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : +m[4];
     return [+m[1], +m[2], +m[3], a];
   }

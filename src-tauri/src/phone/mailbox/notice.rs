@@ -1,4 +1,8 @@
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
+mod question_board;
 pub(crate) use super::refresh::{ProjectRefreshEventPayload, ProjectRefreshPollBatch};
+pub(crate) use question_board::{QuestionNotice, QuestionNoticeKind};
 
 use crate::config::injected_messages::render;
 use crate::config::injected_messages::BRANCH_STALE_MESSAGE_ID;
@@ -36,6 +40,10 @@ pub(crate) fn sender_name_for_session_cwd_with_root_flag(
 ) -> String {
     if is_root_agent {
         crate::config::root_agent::ROOT_AGENT_SENDER.to_string()
+    } else if let Some(address) =
+        crate::config::temp_rooms::temp_room_address_for_path(working_directory)
+    {
+        address
     } else {
         crate::config::teams::agent_fqn_from_path(working_directory)
     }
@@ -46,26 +54,7 @@ pub(crate) fn sender_name_for_session_cwd(working_directory: &str) -> String {
     sender_name_for_session_cwd_with_root_flag(working_directory, is_root_agent)
 }
 
-/// #881: session working dirs minus those under an archived project.
-///
-/// Subtractive on purpose: root-agent and ad-hoc CWD sessions outside every
-/// project path must still be scanned.
-pub(crate) fn retain_unarchived_session_dirs(
-    dirs: Vec<(Uuid, String)>,
-    normalized_archived_roots: &[String],
-) -> Vec<(Uuid, String)> {
-    if normalized_archived_roots.is_empty() {
-        return dirs;
-    }
-    dirs.into_iter()
-        .filter(|(_, dir)| {
-            !crate::config::sessions_persistence::is_under_normalized_archived_roots(
-                dir,
-                normalized_archived_roots,
-            )
-        })
-        .collect()
-}
+pub(crate) use crate::config::sessions_persistence::retain_unarchived_session_dirs;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WakeDeliveryOrigin {
@@ -73,7 +62,7 @@ pub(crate) enum WakeDeliveryOrigin {
     DbQueue,
 }
 
-/// Where a scanned message file was found (#2232 phase 7).
+/// Where a scanned message file was found (phase 7).
 ///
 /// Attribution is **by directory**, decided once per sweep: the mailbox routes
 /// and authorizes a message from this value and never from a path comparison at
@@ -213,6 +202,7 @@ pub(crate) enum InternalSystemNotice {
         at: String,
         blind_gap: Option<(String, String)>,
     },
+    QuestionBoard(QuestionNotice),
 }
 
 /// An `nwo` shaped `owner/name`, each part non-empty and free of anything that
@@ -294,7 +284,10 @@ impl InternalSystemNotice {
     /// rule, because a `%BEHIND%` that renders to nothing would silently produce
     /// a wrong sentence rather than a missing one. Every violation is an `Err`,
     /// never a silent default.
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "each remote-activity fact is a separate validated notice field"
+    )]
     pub(crate) fn for_remote_activity(
         kind: RemoteNoticeKind,
         repo_nwo: String,
@@ -365,13 +358,17 @@ impl InternalSystemNotice {
     pub(crate) fn thresholds(&self) -> Option<&[u8]> {
         match self {
             Self::ContextAlert { thresholds, .. } => Some(thresholds),
-            Self::RemoteActivity { .. } => None,
+            Self::RemoteActivity { .. } | Self::QuestionBoard(_) => None,
         }
     }
 
-    /// #1157 - the wording now lives in the operator-editable injected-message
+    /// The wording now lives in the operator-editable injected-message
     /// registry. This function keeps its signature and its threshold formatting;
     /// the only embedded copy of the text is `DEFAULT_CONTEXT_ALERT_TEMPLATE`.
+    #[allow(
+        clippy::expect_used,
+        reason = "a branch-stale notice always carries a commit count"
+    )]
     pub(crate) fn line(
         &self,
         warnings: &crate::config::injected_messages::MessageWarnings,
@@ -460,6 +457,7 @@ impl InternalSystemNotice {
                 }
                 truncate_to_rendered_cap(rendered)
             }
+            Self::QuestionBoard(notice) => notice.line(warnings),
         }
     }
 }
@@ -471,7 +469,7 @@ pub(crate) enum WakeContent<'a> {
         from: &'a str,
         body: &'a str,
         origin: WakeDeliveryOrigin,
-        /// #2232 phase 7: true only for a message the Co-managed supervisor
+        /// Phase 7: true only for a message the Co-managed supervisor
         /// wrote into the provenance queue. Display-only; `from` stays the
         /// exact FQN and is the credential.
         comanaged: bool,
@@ -695,7 +693,7 @@ pub(crate) struct ResolvedWakeSpawnPlan {
     pub(crate) spawn_args: Vec<String>,
     pub(crate) spawn_label: Option<String>,
     pub(crate) configured_spawn: Option<crate::config::agent_command::AgentSpawnCommand>,
-    /// #1271 - the configured host shell paired with the resolved agent, built
+    /// The configured host shell paired with the resolved agent, built
     /// from the same settings guard that produced the spawn.
     pub(crate) resolved_agent_host_shell: Option<crate::pty::backend::ResolvedAgentHostShell>,
 }
@@ -800,6 +798,9 @@ pub(crate) fn validate_root_sender_route(
         return Err("Root Agent sender requires the live root session token");
     }
 
+    if crate::config::temp_rooms::is_temp_room_address(to) {
+        return Ok(());
+    }
     if crate::config::teams::verified_wg_coordinator_target(to, project_paths).is_none() {
         return Err("Root Agent can only message verified Room orchestrator replicas");
     }
@@ -879,7 +880,7 @@ pub(crate) fn validate_root_sender_payload_with_root_dir(
 /// the mailbox can resolve qualified WG-peer FQNs against the same root-walk-up
 /// source the sending CLI used (and the same source `list_peers::detect_wg_replica`
 /// uses to report siblings as `reachable: true`). In-memory only — settings.json
-/// is NOT mutated. See #228 D1-a.
+/// is NOT mutated.
 ///
 /// The path layout is fixed by `MailboxPoller::poll` which constructs outbox
 /// paths as `Path::new(<all_paths-entry>).join(agent_local_dir_name()).join("outbox")`.
@@ -891,7 +892,7 @@ pub(crate) fn validate_root_sender_payload_with_root_dir(
 /// `__agent_* -> wg-* -> <workspace> -> <project>` walk-up is delegated to
 /// `config::ac_root::wg_replica_layout_from_agent_dir` (single source with
 /// `cli::send::project::derive_root_project_dir` and `list_peers::detect_wg_replica`,
-/// see #726); only the outbox-specific `<file>.json -> outbox -> <local-dir>`
+/// see the related change); only the outbox-specific `<file>.json -> outbox -> <local-dir>`
 /// prefix to reach the `__agent_*` dir stays here.
 pub(crate) fn derive_project_from_outbox_path(
     outbox_file: &Path,
@@ -937,13 +938,13 @@ pub(crate) const ERR_UNSUPPORTED_LOGICAL_REMOTE_COMMAND: &str =
 pub(crate) const ERR_UNMAPPED_LOGICAL_REMOTE_COMMAND: &str =
     "Cannot execute logical remote command";
 
-/// #1635-2 D6: a present `requestedProfile` that fails A-Z normalization is a
+/// A present `requestedProfile` that fails A-Z normalization is a
 /// permanent delivery error. The CLI already rejects it before enqueue
 /// (1635-1); this defends hand-written outbox JSON.
 pub(crate) const ERR_INVALID_DISPATCH_PROFILE: &str =
     "send: requestedProfile must be a single letter A through Z";
 
-/// #4309 - permanent marker: the shared PTY text policy rejected peer wake text.
+/// Permanent marker: the shared PTY text policy rejected peer wake text.
 pub(crate) const ERR_INVALID_PEER_TEXT: &str = "invalid_peer_text";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

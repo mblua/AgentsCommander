@@ -3,7 +3,7 @@ use super::*;
 use std::sync::PoisonError;
 
 // ---------------------------------------------------------------------
-// #1551 - commit and announce
+// Commit and announce
 // ---------------------------------------------------------------------
 
 #[tokio::test]
@@ -713,4 +713,284 @@ async fn rejected_spawn_cleanup_dominates_adapters_and_final_result() {
         let _updater_guards = assert_rejected_updater_cleanup_dominates(failure).await;
         assert_rejected_post_probe_cleanup_dominates(failure).await;
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn pacman_admission_row_and_batch() {
+    for batch in [false, true] {
+        for stage in ["begin", "commit", "spawn-failure", "running", "returned"] {
+            tokio::time::timeout(POLL_CAP, pacman_boundary(batch, stage))
+                .await
+                .unwrap_or_else(|_| panic!("deadlock at {stage}, batch={batch}"));
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn pacman_boundary(batch: bool, stage: &str) {
+    use super::pass_end::{executable, pacman_app, pacman_catalog, pacman_gate};
+    use tokio::sync::oneshot::channel;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let tool = root.join("tool");
+    let marker = root.join("marker");
+    let file = root.join("settings.json");
+    let command = "demo";
+    executable(&root.join(command), "#!/bin/sh\nexit 0\n");
+    let action = if stage == "running" {
+        "exec /bin/sleep 60"
+    } else {
+        "exit 0"
+    };
+    executable(
+        &tool,
+        &format!("#!/bin/sh\necho started > '{}'\n{action}", marker.display()),
+    );
+    let app = pacman_app(pacman_catalog(root, command, false), file.clone());
+    let gate = pacman_gate(&tool, ".");
+    let target = UpdateTarget {
+        command: command.into(),
+        label: "Demo".into(),
+        commands: vec![],
+        cwd: root.into(),
+    };
+    seed_retained_target(&gate, command, "Demo");
+    let (ready, wait) = channel();
+    let (resume, blocked) = channel();
+    let (accepted, response) = channel();
+    let (release, held) = channel();
+    {
+        let mut state = gate.state.lock().unwrap();
+        let control = state.controls.get_mut(command).unwrap();
+        control.step_admission_hook = Some(if stage == "begin" {
+            StepAdmissionTestHook {
+                after_begin: Some(ready),
+                release_commit: Some(blocked),
+                after_commit: None,
+                release_spawn: None,
+            }
+        } else {
+            StepAdmissionTestHook {
+                after_begin: None,
+                release_commit: None,
+                after_commit: Some(ready),
+                release_spawn: Some(blocked),
+            }
+        });
+        if !batch {
+            control.response_release_hook = Some(ResponseReleaseTestHook {
+                ready: Some(accepted),
+                release: Some(held),
+            });
+        }
+    }
+    let pass = PassSupervisor {
+        app: app.handle().clone(),
+        gate: gate.clone(),
+    };
+    let probe = tokio::spawn(async move {
+        assert!(!pass.skip_pacman(&target).await);
+        if pass.gate.cancellation_reserved(&target.command) {
+            pass.terminalize_pending_cancel(&target).await;
+        }
+    });
+    wait.await.unwrap();
+    assert!(gate.answer_serial.try_lock().is_ok());
+    if stage == "spawn-failure" {
+        std::fs::remove_file(&tool).unwrap();
+    }
+    let mut resume = Some(resume);
+    let handle = app.handle();
+    let cancel = cancel_probe(command, batch, stage, &gate, handle, &marker, &mut resume).await;
+    if !batch {
+        response.await.unwrap();
+        assert!(gate.answer_serial.try_lock().is_ok());
+        assert!(gate.snapshot().results.is_empty());
+        assert!(!probe.is_finished());
+        release.send(()).unwrap();
+    }
+    cancel.await.unwrap();
+    if let Some(resume) = resume {
+        resume.send(()).unwrap();
+    }
+    probe.await.unwrap();
+    if matches!(stage, "begin" | "spawn-failure") {
+        assert!(!marker.exists());
+    }
+    assert!(gate.snapshot().pacman_skips.is_empty());
+    assert!(!file.exists());
+    assert_eq!(
+        gate.snapshot().results[0].outcome,
+        AgentUpdateOutcome::Cancelled
+    );
+}
+
+#[cfg(target_os = "linux")]
+async fn cancel_probe(
+    command: &'static str,
+    batch: bool,
+    stage: &str,
+    gate: &Arc<AgentUpdateGate>,
+    handle: &tauri::AppHandle<tauri::test::MockRuntime>,
+    marker: &Path,
+    resume: &mut Option<tokio::sync::oneshot::Sender<()>>,
+) -> tokio::task::JoinHandle<()> {
+    // Queue cancellation first on the serial mutex, then let the positive probe return.
+    let serial = if stage == "returned" {
+        Some(gate.answer_serial.lock().await)
+    } else {
+        None
+    };
+    if stage == "running" {
+        resume.take().unwrap().send(()).unwrap();
+        while !marker.exists() {
+            tokio::task::yield_now().await;
+        }
+    }
+    let cancel = tokio::spawn({
+        let gate = gate.clone();
+        let handle = handle.clone();
+        async move {
+            if batch {
+                assert_eq!(cancel_all_updates(&handle, &gate).await.requested.len(), 1);
+            } else {
+                let result = cancel_update(&handle, &gate, command.into()).await;
+                assert_eq!(result.disposition, AgentUpdateCancelDisposition::Requested);
+            }
+        }
+    });
+    if stage == "returned" {
+        tokio::task::yield_now().await;
+        resume.take().unwrap().send(()).unwrap();
+        loop {
+            if gate.state.lock().unwrap().controls[command].phase == TargetPhase::Pending {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        drop(serial);
+    }
+    while !gate.cancellation_reserved(command) {
+        tokio::task::yield_now().await;
+    }
+    if matches!(stage, "commit" | "spawn-failure") {
+        assert!(!cancel.is_finished());
+        assert!(!gate.state.lock().unwrap().controls[command]
+            .acceptance
+            .is_open());
+        resume.take().unwrap().send(()).unwrap();
+    }
+    cancel
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn pacman_batch_during_prompt_preserves_refresh() {
+    use super::pass_end::{executable, pacman_app, pacman_catalog, pacman_gate};
+    for available in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let tool = root.join("tool");
+        if available {
+            executable(
+                &tool,
+                &format!("#!/bin/sh\ntouch '{}/called'", root.display()),
+            );
+        }
+        executable(&root.join("demo"), "#!/bin/sh\nexit 0\n");
+        let mut settings = pacman_catalog(root, "demo", true);
+        settings.agent_auto_update_by_command.remove("npm-agent");
+        let app = pacman_app(settings, root.join("settings.json"));
+        let gate = pacman_gate(&tool, ".");
+        let pass = PassSupervisor {
+            app: app.handle().clone(),
+            gate: gate.clone(),
+        };
+        let mut runtime = PassRuntime::default();
+        let cancel = async {
+            while gate.snapshot().prompt.is_none() {
+                tokio::task::yield_now().await;
+            }
+            assert_eq!(
+                cancel_all_updates(app.handle(), &gate)
+                    .await
+                    .requested
+                    .len(),
+                2
+            );
+        };
+        tokio::time::timeout(POLL_CAP, async {
+            tokio::join!(pass.run_body(&mut runtime), cancel);
+        })
+        .await
+        .unwrap();
+        assert_eq!(runtime.updated_targets.len(), 1);
+        assert_eq!(runtime.updated_targets[0].command, "demo");
+        pass.finalize(runtime).await;
+        assert!(gate.is_finished());
+        assert!(!root.join("called").exists());
+        assert!(gate.snapshot().pacman_skips.is_empty());
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(start_paused = true)]
+async fn pacman_expired_prompt_never_queries() {
+    use super::pass_end::{executable, pacman_app, pacman_catalog, pacman_gate};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let tool = root.join("tool");
+    executable(
+        &tool,
+        &format!("#!/bin/sh\necho called > '{}/called'", root.display()),
+    );
+    executable(&root.join("demo"), "#!/bin/sh\nexit 0");
+    let mut settings = pacman_catalog(root, "demo", false);
+    settings.agent_auto_update_by_command.clear();
+    let app = pacman_app(settings, root.join("settings.json"));
+    let gate = pacman_gate(&tool, ".");
+    PassSupervisor {
+        app: app.handle().clone(),
+        gate: gate.clone(),
+    }
+    .run()
+    .await;
+    assert!(gate.was_prompted("demo"));
+    assert!(gate.snapshot().pacman_skips.is_empty());
+    assert!(!root.join("called").exists());
+    assert!(!root.join("vendor").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn pacman_concurrent_no_skips_silently() {
+    use super::pass_end::{executable, pacman_app, pacman_catalog, pacman_gate};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let tool = root.join("tool");
+    executable(&tool, "#!/bin/sh\nexit 0");
+    executable(&root.join("demo"), "#!/bin/sh\nexit 0");
+    let mut settings = pacman_catalog(root, "demo", false);
+    settings
+        .agent_auto_update_by_command
+        .insert("demo".into(), false);
+    let file = root.join("settings.json");
+    let app = pacman_app(settings, file.clone());
+    let gate = pacman_gate(&tool, ".");
+    seed_retained_target(&gate, "demo", "Demo");
+    let pass = PassSupervisor {
+        app: app.handle().clone(),
+        gate: gate.clone(),
+    };
+    let target = UpdateTarget {
+        command: "demo".into(),
+        label: "Demo".into(),
+        commands: vec![],
+        cwd: root.into(),
+    };
+    assert!(pass.skip_pacman(&target).await);
+    assert!(gate.snapshot().pacman_skips.is_empty());
+    assert!(gate.snapshot().nodes.is_empty());
+    assert!(!file.exists());
 }

@@ -1,3 +1,10 @@
+//! Create-side helpers around destination proof, target lease, samplers and cleanup.
+//! Resolves and proves the create destination, acquires the PTY input target lease, registers
+//! and purges per-session sampler state, and settles the final create result in
+//! `finish_create_core_result` (marker ticket, owned replacement rollback, inline rollback).
+//! Owns no state; `rollback_pre_created_session` only logs, as the ticket or transaction owns
+//! teardown.
+
 use super::admission::{CoordinatorCreateTicket, OwnedCreateAdmission, OwnedCreateTargetLease};
 use super::contracts::CreateCompletion;
 use crate::commands::session::lifecycle::LifecycleEntryAuthority;
@@ -8,10 +15,10 @@ use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
-/// #1032 + #1171 - start sampling a freshly spawned session, with both engines.
+/// Start sampling a freshly spawned session, with both engines.
 ///
 /// **Sessions with no agent are never registered** with the scraper or the quota engine, and
-/// that rule lives HERE, once: a plain shell costs neither anything, ever. #2879 - the watcher
+/// that rule lives HERE, once: a plain shell costs neither anything, ever. The watcher
 /// engine is asked BEFORE that rule, with the optional agent, because its internal activity
 /// consumer may observe a Codex session that has no configured agent; it registers nothing
 /// when there is neither an agent nor a consumer. `try_state` and not `state`, because
@@ -41,7 +48,7 @@ pub(crate) fn register_session_samplers<R: tauri::Runtime>(
     }
 }
 
-/// #1171 - purge every per-session side structure a DESTROYED session leaves behind.
+/// Purge every per-session side structure a DESTROYED session leaves behind.
 ///
 /// One helper with two call sites, because the per-session side-state purge is already
 /// duplicated in this file: the destroy loop and `publish_restart_destroyed` are parallel
@@ -70,12 +77,12 @@ pub(crate) fn purge_session_side_state<R: tauri::Runtime>(app: &AppHandle<R>, se
     reset_substantive_input(app, session_id);
 }
 
-/// #871 - clear a session's substantive-input marker. (#2336) Also clears the
+/// Clear a session's substantive-input marker. Also clears the
 /// session's typing-hold entry, so the destroy and restart teardown paths drop
 /// the manual padlock, the natural clock and every counted held ID with the
 /// tracker they already reset.
 ///
-/// Extracted by #1171 so it has ONE definition rather than the two inline copies the destroy
+/// Extracted so it has ONE definition rather than the two inline copies the destroy
 /// and restart cleanups each carried. It is a map removal, so calling it twice for the same
 /// session is a no-op and not a second effect - which is what lets the destroy path keep
 /// resetting every id it publishes, retained-exited ones included, while the destroyed-only
@@ -229,26 +236,50 @@ pub(crate) async fn finish_create_core_result<R: tauri::Runtime>(
             t.succeeded();
         }
     }
+    let incoming = match &result {
+        Err(_) => "Err",
+        Ok(CreateCompletion::Retained) => "Retained",
+        Ok(CreateCompletion::Deferred(_)) => "Deferred",
+        Ok(CreateCompletion::Finalized(_)) => "Finalized",
+    };
     if let (Err(error), Some(continuation)) = (&result, owned_replacement) {
         let waiting = continuation.source_stop().is_none()
             && create_owner.lock().is_ok_and(|owner| owner.blocked_bound);
         if !waiting {
+            #[cfg(test)]
+            let _ = continuation
+                .fixture_reached(crate::session::selection::ReplacementFixtureCut::BeforeRollback)
+                .await;
             let manager = session_mgr.read().await.clone();
             continuation
-                .rollback_failed_create(&manager, pty_mgr, error)
+                .rollback_create_error(&manager, pty_mgr, error)
                 .await;
         }
     }
     if let Some(continuation) = owned_replacement {
-        if continuation.source_stop().is_some() {
+        if let Some(stop) = continuation.source_stop() {
+            #[cfg(test)]
+            if incoming == "Err" {
+                continuation.fixture_milestone("coercion");
+            }
+            continuation.log_create_retained(&format!(
+                "final=source_stop stop={stop:?} incoming={incoming}"
+            ));
             // Validation failure is not a setup Err or whole-source stopped
             // proof. Retain the real pending owner and its work.
             result = Ok(CreateCompletion::Retained);
         } else if create_owner.lock().is_ok_and(|owner| owner.blocked_bound) {
+            continuation
+                .log_create_retained(&format!("final=owned_blocked_bound incoming={incoming}"));
             result = Ok(CreateCompletion::Retained);
+        } else if has_preheld_target && create_owner.lock().is_ok_and(|owner| owner.blocked_bound) {
+            continuation
+                .log_create_retained(&format!("final=preheld_blocked_bound incoming={incoming}"));
+            result = Ok(CreateCompletion::Retained);
+        } else if matches!(result, Ok(CreateCompletion::Retained)) {
+            continuation.log_create_retained("final=body_retained incoming=Retained");
         }
-    }
-    if has_preheld_target && create_owner.lock().is_ok_and(|owner| owner.blocked_bound) {
+    } else if has_preheld_target && create_owner.lock().is_ok_and(|owner| owner.blocked_bound) {
         result = Ok(CreateCompletion::Retained);
     }
     if result.is_err() && owned_replacement.is_none() {

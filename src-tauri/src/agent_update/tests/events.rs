@@ -1,7 +1,7 @@
 use super::*;
 
 // ---------------------------------------------------------------------
-// #1551 - events and the emitter
+// Events and the emitter
 // ---------------------------------------------------------------------
 
 #[tokio::test]
@@ -182,22 +182,34 @@ fn agent_update_emits_only_through_emit_all() {
             .count();
         assert_eq!(emits, 0, "every agent-update emit must go through emit_all");
     }
-    let emit_all_line = production
+    let definitions = production
         .iter()
-        .position(|line| line.starts_with("fn emit_all<"))
+        .copied()
+        .chain(children.iter().flat_map(|src| src.lines()))
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .filter(|line| line.contains("fn emit_all<"))
+        .count();
+    assert_eq!(definitions, 1, "expected one production emit_all");
+    let plan: Vec<_> = include_str!("../plan.rs")
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect();
+    let emit_all_line = plan
+        .iter()
+        .position(|line| line.starts_with("pub(super) fn emit_all<"))
         .expect("generic fn emit_all");
-    let body_end = production[emit_all_line + 1..]
+    let body_end = plan[emit_all_line + 1..]
         .iter()
         .position(|line| *line == "}")
         .map(|offset| offset + emit_all_line + 1)
         .expect("emit_all body end");
-    let body = production[emit_all_line + 1..body_end].join("\n");
+    let body = plan[emit_all_line + 1..body_end].join("\n");
     assert_eq!(body.matches(".managed_event(").count(), 1);
     assert!(body.contains("app.managed_event(event, &payload)"));
 }
 
 // ---------------------------------------------------------------------
-// #1551 - rows and the probe policy
+// Rows and the probe policy
 // ---------------------------------------------------------------------
 
 #[test]
@@ -218,7 +230,8 @@ fn overview_rows_use_the_first_effective_entry_and_skip_empty_winners() {
     let mut installed = InstallState::installed("1.0".to_string(), Path::new("/bin/pi"));
     installed.seq = 7;
     let install_by_command = HashMap::from([("pi".to_string(), installed.clone())]);
-    let rows = build_update_overview_rows(&catalog, &install_by_command);
+    let managed_by_command = HashMap::from([("codex".to_string(), "mise".to_string())]);
+    let rows = build_update_overview_rows(&catalog, &install_by_command, &managed_by_command);
     assert_eq!(
         rows.iter().map(|row| row.key.as_str()).collect::<Vec<_>>(),
         vec!["claude", "codex", "hermes", "pi", "opencode", "agy"]
@@ -234,6 +247,21 @@ fn overview_rows_use_the_first_effective_entry_and_skip_empty_winners() {
     assert_eq!(pi.install, installed);
     assert_eq!(rows[0].install, InstallState::checking());
     assert_eq!(rows[0].install.seq, 0);
+    // Only the mapped command carries `managedBy`.
+    for row in &rows {
+        let expected = (row.command == "codex").then(|| "mise".to_string());
+        assert_eq!(row.managed_by, expected, "{}", row.command);
+    }
+    let codex = rows
+        .iter()
+        .find(|row| row.command == "codex")
+        .expect("codex row");
+    assert_eq!(
+        serde_json::to_value(codex).expect("json")["managedBy"],
+        "mise"
+    );
+    let claude = serde_json::to_value(&rows[0]).expect("json");
+    assert!(claude.get("managedBy").is_none(), "unexpected: {claude}");
 
     // An empty FIRST entry suppresses the command entirely: no row at all,
     // even when a later duplicate carries a sequence.
@@ -244,7 +272,39 @@ fn overview_rows_use_the_first_effective_entry_and_skip_empty_winners() {
             ..entry("pi", "Pi (alt)", vec!["pi --custom"])
         },
     ];
-    assert!(build_update_overview_rows(&suppressed, &HashMap::new()).is_empty());
+    assert!(build_update_overview_rows(&suppressed, &HashMap::new(), &HashMap::new()).is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn update_overview_with_marks_mise_rows() {
+    let (app, cache, _frames_rx) = app_with_cache();
+    let handle = app.handle().clone();
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (codex, claude) = mise_fixture(dir.path(), "mise/shims/codex", "plain/bin/claude");
+    let settings = bob_settings(dir.path());
+    let gate = AgentUpdateGate::new(); // not finished: every row is deferred, no probe
+    let calls = Arc::new(AtomicUsize::new(0));
+
+    let rows = update_overview_with(
+        &handle,
+        &settings,
+        &gate,
+        &cache,
+        forbidden_probe(Arc::clone(&calls)),
+    )
+    .await
+    .expect("persisted catalog is available");
+    let managed = |command: &str| {
+        rows.iter()
+            .find(|row| row.command == command)
+            .expect("row")
+            .managed_by
+            .clone()
+    };
+    assert_eq!(managed(&codex).as_deref(), Some("mise"));
+    assert_eq!(managed(&claude), None);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

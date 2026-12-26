@@ -1,3 +1,8 @@
+//! Creates fresh temp stage files for config writes and publishes pair sides.
+//! Owns the process-wide staging sequence and the bounded attempt count `MAX_STAGING_ATTEMPTS`.
+//! Also reads one pair side as a JSON map and writes changed pair sides, state first.
+//! The final publish lives in `publish`; raw file calls live in `crate::filesystem::local_config`.
+
 use super::pair_image::{ConfigPublisher, PairTargetGuard, PreparedPairError};
 #[cfg(test)]
 use super::publish::publish_temp_config;
@@ -10,7 +15,7 @@ use serde_json::Value;
 use std::path::Path;
 use std::path::PathBuf;
 
-/// #2786 (C1) - one side of the pair as a map: absent is empty, anything that
+/// (C1) - one side of the pair as a map: absent is empty, anything that
 /// is not a readable JSON object is an error.
 pub(super) fn read_pair_side(path: &Path) -> Result<Map<String, Value>, String> {
     let content = match read_local_config_text(path) {
@@ -28,7 +33,7 @@ pub(super) fn read_pair_side(path: &Path) -> Result<Map<String, Value>, String> 
     }
 }
 
-/// #2786 (C1) - publish the changed sides of one sequence, state first, firing
+/// (C1) - publish the changed sides of one sequence, state first, firing
 /// each side's stage only after its write.
 pub(super) fn publish_pair_sides(
     decisions: (&Path, &Map<String, Value>, &Map<String, Value>),
@@ -46,7 +51,7 @@ pub(super) fn publish_pair_sides(
     Ok(())
 }
 
-/// #2786 (C1) - temp plus `publish_temp_config`, never `write_file_atomic`:
+/// (C1) - temp plus `publish_temp_config`, never `write_file_atomic`:
 /// the pair already holds the process `Mutex`, which is not reentrant.
 #[cfg(test)]
 pub(super) fn publish_pair_side(path: &Path, map: &Map<String, Value>) -> Result<(), String> {

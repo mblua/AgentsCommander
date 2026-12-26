@@ -1,3 +1,8 @@
+//! Self-switch phases: `persist_and_restart`, `restart_with_alias`, `inject_handoff` and
+//! `begin_switch`, plus `abandon_reason` and `switch_outcome` helpers.
+//! Persistence, restart and injection are passed in as closures; handoff prompt injection
+//! reuses `inject_handoff_prompt_with_archive` from `settle`.
+
 use super::resolve_restarted_session;
 use super::{ForgottenSummary, SelfClearBoundary, SelfHandoffFlavor};
 use crate::phone::mailbox::settle::inject_handoff_prompt_with_archive;
@@ -66,8 +71,8 @@ where
         settle.as_secs(),
         flavor.phase2_verb
     );
-    // #749 - archive-first contract; see inject_handoff_prompt_with_archive.
-    // (#756) NOTE: the switch phase 1 fires NO Cleared event; it is a
+    // Archive-first contract; see inject_handoff_prompt_with_archive.
+    // NOTE: the switch phase 1 fires NO Cleared event; it is a
     // restart through restart_session_inner_with_activation (skip
     // Some(true)), which stamps record + mirror itself via C3. The
     // handoff lands on the CURRENT session_id (the post-switch id).
@@ -81,7 +86,7 @@ where
     )
     .await;
     if injected {
-        // (#756) switch handoff prompt is post-boundary content.
+        // Switch handoff prompt is post-boundary content.
         note_boundary(session_id, SelfClearBoundary::ContentInjected).await;
     }
 
@@ -94,7 +99,7 @@ pub(crate) async fn begin_switch(
     flavor: &SelfHandoffFlavor,
     target_agent: &str,
     target_profile: &str,
-) -> Result<impl Send, String> {
+) -> Result<impl Send + use<>, String> {
     log::info!(
         "[mailbox] {}: session {} idle >={}s; {} with coding agent '{}' profile \
                         '{}' (phase 1)",
@@ -131,7 +136,13 @@ pub(super) async fn restart_with_alias<Persist, PersistFut, Restart, RestartFut>
     current: &mut Option<Uuid>,
     persist: &mut Persist,
     restart: &mut Restart,
-) -> Result<(impl Send, Uuid), String>
+) -> Result<
+    (
+        impl Send + use<Persist, PersistFut, Restart, RestartFut>,
+        Uuid,
+    ),
+    String,
+>
 where
     Persist: FnMut(PathBuf, String, String) -> PersistFut,
     PersistFut: std::future::Future<Output = Result<(), String>>,

@@ -47,7 +47,9 @@ fn cli_notice_honors_toggle_and_version() {
     // Enabled + newer -> notice carrying the version + upgrade command.
     let notice = cli_notice(&newer, "0.9.16", true).expect("expected a notice");
     assert!(notice.contains("0.9.20"));
-    assert!(notice.contains("npm i -g @mblua/agentscommander"));
+    assert!(
+        notice.contains("npm i -g --allow-scripts=@mblua/agentscommander @mblua/agentscommander")
+    );
     // FIX-1: toggle OFF -> silent even with a newer cache.
     assert_eq!(cli_notice(&newer, "0.9.16", false), None);
     // Enabled but not newer -> silent.
@@ -132,9 +134,9 @@ fn resolve_latest_fetch_fail_no_cache() {
     assert_eq!(resolve_latest(CheckPlan::Fetch, None, &None), (None, false));
 }
 
-// ---- #1925: the remote blocking-menu download ---------------------------
+// ---- The remote blocking-menu download ---------------------------
 
 mod remote_blocking_menus_1925;
 
-/// #2133 (P7) - the agent-help download over an injected temp `settings_path`.
+/// (P7) - the agent-help download over an injected temp `settings_path`.
 mod remote_agent_help_2133;

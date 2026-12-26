@@ -1,3 +1,8 @@
+//! Cleanup scheduling on `ContainerTransportBackend`. Retains removed session resources,
+//! hands them to shutdown-work producers (or the explicit global sweep once work is sealed),
+//! and reaps pending sessions whose ticket expired. The attempt itself lives in
+//! `retained_cleanup`, and the worker pool and sealing live in `shutdown_work`.
+
 use super::retained_cleanup::RetainedContainerCleanup;
 use super::shutdown_work::ContainerShutdownProducer;
 use super::{
@@ -65,18 +70,25 @@ impl ContainerTransportBackend {
         };
         if let Some(producer) = producer {
             producer.spawn_owned(Some(session_id), reason, work);
-        } else if let Some(producer) = self.shutdown_work.register_producer() {
-            producer.spawn_owned(Some(session_id), reason, work);
         } else {
-            log::warn!(
+            match self.shutdown_work.register_producer() {
+                Some(producer) => {
+                    producer.spawn_owned(Some(session_id), reason, work);
+                }
+                _ => {
+                    log::warn!(
                 "[container-transport] cleanup retained for the explicit global sweep without \
                     reopening sealed shutdown work session={session_id} reason={reason} \
                     state=retained"
             );
+                }
+            }
         }
     }
 
     pub(crate) fn begin_shutdown(&self, deadline: Instant) -> bool {
+        #[cfg(test)]
+        self.observe_shutdown_stage(super::ShutdownStage::Begin(deadline));
         self.shutdown_work.begin_shutdown(deadline)
     }
 
@@ -84,6 +96,8 @@ impl ContainerTransportBackend {
         &self,
         deadline: Instant,
     ) -> ContainerShutdownReport {
+        #[cfg(test)]
+        self.observe_shutdown_stage(super::ShutdownStage::Drain(deadline));
         self.shutdown_work.seal_and_drain_until(deadline)
     }
 
@@ -126,14 +140,20 @@ impl ContainerTransportBackend {
         };
         if let Some(producer) = producer {
             producer.spawn_owned(Some(session_id), reason, work);
-        } else if let Some(producer) = self.shutdown_work.register_producer() {
-            producer.spawn_owned(Some(session_id), reason, work);
         } else {
-            log::warn!(
+            match self.shutdown_work.register_producer() {
+                Some(producer) => {
+                    producer.spawn_owned(Some(session_id), reason, work);
+                }
+                _ => {
+                    log::warn!(
                 "[container-transport] cleanup retained for the explicit global sweep without \
                     reopening sealed shutdown work session={session_id} reason={reason} \
                     state=retained"
             );
+                    return;
+                }
+            }
         }
         match tokio::time::timeout(CLEANUP_TASK_TIMEOUT, completion).await {
             Ok(Ok(())) => {}
@@ -151,7 +171,10 @@ impl ContainerTransportBackend {
 
     pub async fn reap_expired_pending_sessions(&self) -> usize {
         let expired = {
-            let sessions = self.sessions.lock().unwrap();
+            let sessions = self
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let now = Instant::now();
             sessions
                 .iter()

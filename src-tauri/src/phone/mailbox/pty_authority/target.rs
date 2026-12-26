@@ -1,3 +1,8 @@
+//! PTY target authority: `MailboxPoller` methods that resolve and validate PTY targets.
+//! Prepares replacements, resolves spawn targets and validates created targets.
+//! Classifies spawn failures and checks spawn authority and live or retained targets.
+//! Uses `PtyManager` and `SessionManager` state; it does not write PTY input.
+
 use super::{
     owned_replacement_launch_recipe, read_guarded_agent_state,
     select_persistent_exited_pty_candidate, session_has_current_pty_submission_provenance, Arc,
@@ -115,7 +120,7 @@ impl MailboxPoller {
         .map_err(|_| C::UnsafePath)?;
         let config_value = crate::path_identity::parse_json_no_duplicates(&config_bytes)
             .map_err(|_| C::UnsupportedProfile)?;
-        // #2786 (C1) - the state file goes through the same guarded read as
+        // The state file goes through the same guarded read as
         // config.json (regular file, no-follow, size, duplicate keys); only a
         // missing file is absence. The shared loader's policy overlays it.
         let state_value = read_guarded_agent_state(target_root)?;

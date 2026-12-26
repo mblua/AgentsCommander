@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// #1682 — the last coding-agent message timestamp in the terminal status strip.
+// The last coding-agent message timestamp in the terminal status strip.
 //
 // The user asked for "el último timestamp de sistema del último mensaje recibido
 // desde el coding agent por esta terminal", rendered to the LEFT of the existing
@@ -218,7 +218,7 @@ async function awaitAgentMessageListener(fake: FakeTransport): Promise<void> {
   );
 }
 
-describe("TerminalView last coding-agent message stamp (#1682)", () => {
+describe("TerminalView last coding-agent message stamp", () => {
   let cleanupDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -323,7 +323,9 @@ describe("TerminalView last coding-agent message stamp (#1682)", () => {
     }
   });
 
-  it("ignores an event for a different session and applies one for the visible session", async () => {
+  it(
+    "ignores an event for a different session and applies one for the visible session",
+    async () => {
     const fake = new FakeTransport();
     setupTerminalTransport(fake);
     fake.resolve("get_last_agent_message", localIso(8, 31, 21, 29));
@@ -420,7 +422,9 @@ describe("TerminalView last coding-agent message stamp (#1682)", () => {
     }
   });
 
-  it("degrades to a blank chip when the command rejects, and still renders the terminal", async () => {
+  it(
+    "degrades to a blank chip when the command rejects, and still renders the terminal",
+    async () => {
     const fake = new FakeTransport();
     setupTerminalTransport(fake);
     fake.reject("get_last_agent_message", "no dispatcher entry");

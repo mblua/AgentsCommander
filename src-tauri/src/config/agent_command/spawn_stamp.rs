@@ -1,3 +1,8 @@
+//! Debug log line that records what the profile hash covered at spawn time.
+//! `log_profile_stamp` logs the agent, profile, hash, effective and canonical command,
+//! and the env keys; env values are left out on purpose because they may hold secrets.
+//! It owns no state; computing the hash lives in `profile_hash`.
+
 use super::{canonical_command_text, raw_merged_profile_env};
 use crate::config::coding_agent_profiles::ProfileResolution;
 use crate::config::settings::AgentConfig;
@@ -9,7 +14,7 @@ pub(crate) fn log_profile_stamp(
     effective_command: &str,
 ) {
     let merged_profile_env = raw_merged_profile_env(agent, &profile_resolution.cell.env);
-    // #592/#597 - surface exactly what gets hashed at spawn so a later drift
+    // Surface exactly what gets hashed at spawn so a later drift
     // mismatch can be traced. Kept at debug for support; off the hot path (fires
     // once per spawn). Env VALUES are intentionally omitted (they may hold
     // secrets); the hash already fingerprints them, and the key set + count

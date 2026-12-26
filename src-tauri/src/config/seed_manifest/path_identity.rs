@@ -1,4 +1,9 @@
-use super::{ManifestPathEncoding, ResourceBoundKind, SeedManifestError, MAX_FIELD_BYTES};
+//! Manifest path identities: parse, validate and encode `.ac`-relative row paths.
+//! Owns `ManifestPathIdentity`, `DecodedPathComponents` and the sortable `ManifestPathKey`,
+//! covering `utf8`, `unix_bytes_hex` and `windows_utf16_hex` encodings.
+//! Pure value logic: no disk access; row kind and scope rules live in `state.rs`.
+
+use super::wire::{ManifestPathEncoding, ResourceBoundKind, SeedManifestError, MAX_FIELD_BYTES};
 use std::path::{Component, Path};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,7 +121,10 @@ impl ManifestPathIdentity {
             return Self::parse(ManifestPathEncoding::WindowsUtf16Hex, serialized);
         }
 
-        #[allow(unreachable_code)]
+        #[allow(
+            unreachable_code,
+            reason = "fallback for non-unix, non-windows targets"
+        )]
         Err(SeedManifestError::Validation(
             "native path encoding is unsupported on this platform".to_string(),
         ))

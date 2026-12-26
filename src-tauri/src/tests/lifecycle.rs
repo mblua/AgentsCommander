@@ -1,6 +1,6 @@
 use super::*;
 
-// Stage E (#1064) shutdown-decision conformance (plan section 10.4 items
+// Stage E shutdown-decision conformance (plan section 10.4 items
 // 14/15/34). Stage E extends only lib.rs `#[cfg(test)]` coverage; the exit
 // wiring order itself is exercised by the selection/alert/scraper shutdown
 // tests. Persistence is allowed only when BOTH the selection tracker and the
@@ -667,7 +667,7 @@ async fn sample_adapter_is_nonblocking_and_recovers_only_after_quarter_capacity(
     assert!(adapter.closed_logged.load(Ordering::Relaxed));
 }
 
-/// #1032 - the adapter must hand `compile` the string the user wrote, byte for byte.
+/// The adapter must hand `compile` the string the user wrote, byte for byte.
 ///
 /// The pattern is the ONLY defence this feature has: the engine deliberately ships no
 /// anchoring rules of its own, so every rule that makes a reading trustworthy lives in
@@ -846,4 +846,36 @@ fn idle_git_and_discovery_are_held_by_the_real_restore_completion_barrier() {
             .unwrap();
     }
     assert_eq!(*starts.lock().unwrap(), ["idle", "git", "discovery"]);
+}
+
+#[test]
+fn claude_legacy_context_resolution_respects_command_and_exact_bytes() {
+    use crate::pty::context_scrape::{pattern, rows};
+
+    let legacy = r"(?:\[[^\]]+\] ctx|^ {2}Context [░█]+) (\d{1,3})%";
+    let current = r"(?:^ {2}Context [░█]+|^.*?\[[^\]]+\] ctx|\| ctx) (\d{1,3})%|\| ctx --";
+    let edited = format!("{legacy} ");
+    for (command, source, expected) in [
+        (Some("claude"), legacy, current),
+        (Some(r#""claude" --model opus"#), legacy, current),
+        (Some(r#""pi" --model claude"#), legacy, legacy),
+        (None, legacy, legacy), // codex fixture
+        (Some("claude"), edited.as_str(), edited.as_str()),
+        (Some("\"claude"), legacy, legacy),
+    ] {
+        let mut settings = settings_with_context_regex(source);
+        if let Some(command) = command {
+            settings.agents[0].command = command.to_string();
+        }
+        let id = settings.agents[0].id.clone();
+        let patterns = resolved(settings);
+        assert_eq!(patterns[&id], expected, "{command:?}");
+        if expected == current {
+            let compiled = pattern::compile(&patterns[&id]).unwrap();
+            assert_eq!(
+                rows::extract(&compiled, &["Opus | ctx 12%".into()]),
+                Some(12)
+            );
+        }
+    }
 }

@@ -71,6 +71,8 @@ fn open_is_idempotent_on_repeat_call() {
     assert_eq!(s.project_paths.len(), 1);
 }
 
+// Case-insensitive, slash-agnostic dedup is a Windows filesystem property.
+#[cfg(windows)]
 #[test]
 fn open_dedup_is_case_insensitive_and_slash_agnostic() {
     let fix = FixtureRoot::new("proj-open-norm");
@@ -86,6 +88,20 @@ fn open_dedup_is_case_insensitive_and_slash_agnostic() {
     assert_eq!(s.project_paths.len(), 1);
     // Original retained, NOT replaced with the mangled form.
     assert_eq!(s.project_paths[0], original);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn open_rejects_case_variant_missing_on_unix() {
+    let fix = FixtureRoot::new("proj-open-case-sensitive");
+    std::fs::create_dir_all(fix.path().join(".ac")).unwrap();
+    let original = fix.path().to_string_lossy().to_string();
+    let mut settings = AppSettings::default();
+    register_existing_project(&mut settings, &original).unwrap();
+    let result = register_existing_project(&mut settings, &original.to_uppercase());
+    assert!(matches!(result, Err(ProjectError::PathMissing(_))));
+    assert_eq!(settings.project_paths.len(), 1);
+    assert_eq!(settings.project_paths[0], original);
 }
 
 // ── register_new_project ─────────────────────────────────────────────
@@ -456,7 +472,7 @@ fn synchronous_new_project_refreshes_and_saves_disk_authoritative_settings() {
         disk_settings.project_paths,
         vec![expected_disk_only, expected_new_project]
     );
-    // #2716 (B3): the file no longer decodes as a whole `AppSettings` (its
+    // B3: the file no longer decodes as a whole `AppSettings` (its
     // `agents` moved to the agents file), so the written key is read raw.
     let saved: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(settings_path.with_file_name("project-paths.json")).unwrap(),
@@ -513,7 +529,7 @@ fn new_is_idempotent_for_registration() {
     assert_eq!(s.project_paths.len(), 1);
 }
 
-// Stage E (#1064) clone/no-backfill registration sentinel (plan section 10.3
+// Stage E clone/no-backfill registration sentinel (plan section 10.3
 // item 7, section 12 item 10, acceptance item 28/38): a cloned project
 // arrives with its `.ac` already present; registration never recreates it,
 // and re-discovery from a fresh settings snapshot neither backfills nor
@@ -577,4 +593,249 @@ fn synchronous_project_checkpoint_compensates_without_reencoding_raw_fields() {
     let restored: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&sidecar).unwrap()).unwrap();
     assert_eq!(restored, raw);
+}
+
+// ── #5339: duplicate project folder names ─────────────────────────────
+
+/// Creates `<root>/<rel>/.ac` and returns the project path as text.
+fn ac_project_text(root: &Path, rel: &str) -> String {
+    create_ac_project(&root.join(rel));
+    root.join(rel).to_string_lossy().into_owned()
+}
+
+fn settings_with(active: &[&str], archived: &[&str]) -> AppSettings {
+    let mut s = AppSettings {
+        project_paths: active.iter().map(ToString::to_string).collect(),
+        archived_project_paths: archived.iter().map(ToString::to_string).collect(),
+        ..AppSettings::default()
+    };
+    s.project_path = s.project_paths.first().cloned();
+    s
+}
+
+fn assert_lists(s: &AppSettings, active: &[&str], archived: &[&str]) {
+    assert_eq!(s.project_paths, active);
+    assert_eq!(s.archived_project_paths, archived);
+}
+
+#[test]
+fn open_rejects_folder_name_used_by_active_project_ignoring_case() {
+    let fix = FixtureRoot::new("proj-dup-active");
+    let a = ac_project_text(fix.path(), "a/Foo");
+    let b = ac_project_text(fix.path(), "b/foo");
+    let mut s = settings_with(&[&a], &[]);
+    let err = register_existing_project(&mut s, &b).unwrap_err();
+    assert!(
+        matches!(err, ProjectError::DuplicateProjectName { .. }),
+        "{err}"
+    );
+    assert!(err.to_string().contains(&a), "{err}");
+    assert_lists(&s, &[&a], &[]);
+}
+
+#[test]
+fn open_rejects_folder_name_used_by_archived_project() {
+    let fix = FixtureRoot::new("proj-dup-archived");
+    let a = ac_project_text(fix.path(), "a/foo");
+    let b = ac_project_text(fix.path(), "b/FOO");
+    let mut s = settings_with(&[], &[&a]);
+    let err = register_existing_project(&mut s, &b).unwrap_err();
+    assert!(
+        matches!(err, ProjectError::DuplicateProjectName { .. }),
+        "{err}"
+    );
+    assert_lists(&s, &[], &[&a]);
+}
+
+#[test]
+fn reopen_of_active_path_skips_name_check_with_existing_duplicates() {
+    let fix = FixtureRoot::new("proj-dup-reopen");
+    let a = ac_project_text(fix.path(), "a/foo");
+    let b = ac_project_text(fix.path(), "b/foo");
+    let mut s = settings_with(&[&a, &b], &[]);
+    let r = register_existing_project(&mut s, &a).expect("re-open");
+    assert!(!r.registered);
+    assert_lists(&s, &[&a, &b], &[]);
+}
+
+#[test]
+fn unarchive_rejects_name_used_by_other_project() {
+    let fix = FixtureRoot::new("proj-dup-unarchive");
+    let a = ac_project_text(fix.path(), "a/foo");
+    let b = ac_project_text(fix.path(), "b/Foo");
+    let mut s = settings_with(&[&a], &[&b]);
+    let err = register_existing_project(&mut s, &b).unwrap_err();
+    assert!(
+        matches!(err, ProjectError::DuplicateProjectName { .. }),
+        "{err}"
+    );
+    assert_lists(&s, &[&a], &[&b]);
+}
+
+#[test]
+fn unarchive_with_unique_name_restores() {
+    let fix = FixtureRoot::new("proj-dup-restore");
+    let a = ac_project_text(fix.path(), "a/foo");
+    let b = ac_project_text(fix.path(), "b/bar");
+    let mut s = settings_with(&[&b], &[&a]);
+    let r = register_existing_project(&mut s, &a).expect("restore");
+    assert!(r.registered);
+    assert!(s.archived_project_paths.is_empty());
+}
+
+#[test]
+fn new_rejects_duplicate_name_without_creating_files() {
+    let fix = FixtureRoot::new("proj-dup-new");
+    let a = ac_project_text(fix.path(), "a/foo");
+    let b = fix.path().join("b/Foo");
+    let settings_path = fix.path().join("settings.json");
+    let mut s = settings_with(&[&a], &[]);
+    let err =
+        register_new_project_with_settings_path(&mut s, b.to_str().unwrap(), &settings_path, None)
+            .unwrap_err();
+    assert!(
+        matches!(err, ProjectError::DuplicateProjectName { .. }),
+        "{err}"
+    );
+    assert!(!b.exists());
+    assert!(!settings_path.exists());
+}
+
+#[test]
+fn commit_prepared_new_project_rechecks_name() {
+    let fix = FixtureRoot::new("proj-dup-commit");
+    let a = ac_project_text(fix.path(), "a/foo");
+    let b = fix.path().join("b/Foo");
+    let prepared = prepare_new_project_impl(b.to_str().unwrap(), None, |ac_root, _| {
+        crate::config::session_context::create_default_context_templates(ac_root)
+    })
+    .expect("prepare");
+    let mut s = settings_with(&[&a], &[]);
+    let err = commit_prepared_new_project(&mut s, &prepared).unwrap_err();
+    assert!(
+        matches!(err, ProjectError::DuplicateProjectName { .. }),
+        "{err}"
+    );
+    assert_lists(&s, &[&a], &[]);
+    prepared.release();
+}
+
+#[cfg(unix)]
+#[test]
+fn reopen_through_symlink_is_same_project() {
+    let fix = FixtureRoot::new("proj-dup-symlink");
+    let real = ac_project_text(fix.path(), "real/foo");
+    std::os::unix::fs::symlink(fix.path().join("real"), fix.path().join("link")).unwrap();
+    let link = fix.path().join("link/foo").to_string_lossy().into_owned();
+
+    let mut s = settings_with(&[&link], &[]);
+    register_existing_project(&mut s, &real).expect("open real path of linked project");
+    assert!(s.project_paths.contains(&link));
+
+    let mut s = settings_with(&[&real], &[]);
+    register_existing_project(&mut s, &link).expect("open linked path of real project");
+    assert!(s.project_paths.contains(&real));
+}
+
+#[test]
+fn reopen_with_mid_path_dotdot_is_same_project() {
+    let fix = FixtureRoot::new("proj-dup-mid-dotdot");
+    let a = ac_project_text(fix.path(), "a/foo");
+    std::fs::create_dir_all(fix.path().join("a/x")).unwrap();
+    let via = fix.path().join("a/x/../foo");
+    let mut s = settings_with(&[&a], &[]);
+    register_existing_project(&mut s, via.to_str().unwrap()).expect("same folder");
+    assert!(s.project_paths.contains(&a));
+}
+
+#[test]
+fn open_path_ending_in_dotdot_is_checked() {
+    let fix = FixtureRoot::new("proj-dup-open-dotdot");
+    let a = ac_project_text(fix.path(), "a/foo");
+    ac_project_text(fix.path(), "b/foo");
+    std::fs::create_dir_all(fix.path().join("b/foo/sub")).unwrap();
+    let via = fix.path().join("b/foo/sub/..");
+    let mut s = settings_with(&[&a], &[]);
+    let err = register_existing_project(&mut s, via.to_str().unwrap()).unwrap_err();
+    assert!(
+        matches!(err, ProjectError::DuplicateProjectName { .. }),
+        "{err}"
+    );
+    assert_lists(&s, &[&a], &[]);
+}
+
+#[test]
+fn stored_entry_ending_in_dotdot_is_compared() {
+    let fix = FixtureRoot::new("proj-dup-stored-dotdot");
+    std::fs::create_dir_all(fix.path().join("b/foo/sub")).unwrap();
+    let stored = fix
+        .path()
+        .join("b/foo/sub/..")
+        .to_string_lossy()
+        .into_owned();
+    let a = ac_project_text(fix.path(), "a/Foo");
+    let mut s = settings_with(&[&stored], &[]);
+    match register_existing_project(&mut s, &a) {
+        Err(ProjectError::DuplicateProjectName { existing_name, .. }) => {
+            assert_eq!(existing_name, "foo");
+        }
+        other => panic!("expected DuplicateProjectName, got {other:?}"),
+    }
+}
+
+#[test]
+fn new_with_path_ending_in_dotdot_is_checked() {
+    let fix = FixtureRoot::new("proj-dup-new-dotdot");
+    let a = ac_project_text(fix.path(), "a/foo");
+    std::fs::create_dir_all(fix.path().join("b/foo/sub")).unwrap();
+    let via = fix.path().join("b/foo/sub/..");
+    let settings_path = fix.path().join("settings.json");
+    let mut s = settings_with(&[&a], &[]);
+    let err = register_new_project_with_settings_path(
+        &mut s,
+        via.to_str().unwrap(),
+        &settings_path,
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ProjectError::DuplicateProjectName { .. }),
+        "{err}"
+    );
+    assert!(!fix.path().join("b/foo/.ac").exists());
+    assert!(!settings_path.exists());
+}
+
+#[test]
+fn new_with_dotdot_over_missing_folder_is_checked() {
+    let fix = FixtureRoot::new("proj-dup-new-missing-dotdot");
+    let a = ac_project_text(fix.path(), "a/foo");
+    std::fs::create_dir_all(fix.path().join("b/foo")).unwrap();
+    let via = fix.path().join("b/foo/sub/..");
+    let settings_path = fix.path().join("settings.json");
+    let mut s = settings_with(&[&a], &[]);
+    let err = register_new_project_with_settings_path(
+        &mut s,
+        via.to_str().unwrap(),
+        &settings_path,
+        None,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err, ProjectError::DuplicateProjectName { .. }),
+        "{err}"
+    );
+    assert!(!fix.path().join("b/foo/.ac").exists());
+    assert!(!settings_path.exists());
+}
+
+#[test]
+fn reopen_via_dotdot_with_existing_duplicates_passes() {
+    let fix = FixtureRoot::new("proj-dup-dotdot-dups");
+    let a = ac_project_text(fix.path(), "a/foo");
+    let b = ac_project_text(fix.path(), "b/foo");
+    std::fs::create_dir_all(fix.path().join("a/x")).unwrap();
+    let via = fix.path().join("a/x/../foo");
+    let mut s = settings_with(&[&a, &b], &[]);
+    register_existing_project(&mut s, via.to_str().unwrap()).expect("same folder");
 }

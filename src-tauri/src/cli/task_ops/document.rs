@@ -1,6 +1,11 @@
+//! Pure TASK.md text model. Parses a file into `ParsedTask` (BOM, line ending, frontmatter,
+//! body), renders it back, and applies `TaskOp` edits: set title, append or set body, clean.
+//! Also owns the `USER:` human-owned title marker helpers.
+//! It does no file IO and takes no lock; `flow` and `clean` do the reads and writes.
+
 use super::operation::TaskOp;
 
-/// Reserved marker that flags a task title as human-set (#738).
+/// Reserved marker that flags a task title as human-set.
 pub(crate) const USER_TITLE_PREFIX: &str = "USER:";
 
 #[derive(Debug, Clone, Copy)]
@@ -287,7 +292,7 @@ pub(crate) fn apply_clean(parsed: &ParsedTask) -> ParsedTask {
 }
 
 /// Extract the decoded value of the first `title:` line in the frontmatter, for
-/// the semantic idempotence short-circuit (MED-3) and the #738 user-lock guard.
+/// the semantic idempotence short-circuit (MED-3) and the user-lock guard.
 /// Matches the key case-insensitively and decodes single/double-quoted and bare
 /// scalars via [`decode_title_scalar`], mirroring the app's other title readers.
 /// Returns `None` when the frontmatter has no title-shaped line.

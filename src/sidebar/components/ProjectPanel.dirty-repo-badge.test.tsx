@@ -1,19 +1,19 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import ProjectPanel from "./ProjectPanel";
+import { installProjectPanelHooks } from "./ProjectPanel.testkit";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
   baseSettings,
   discovery,
-  installBrowserDomStubs,
   renderWithFakeTransport,
-  resetUiStoresForTests,
   waitFor,
 } from "../../shared/testing/ui-harness";
 import { projectStore } from "../stores/project";
 import { replicaVolatileStore } from "../stores/replica-volatile";
+import { automationIdPart as AP } from "./replica-repo-badges";
 
-// #1028/#1078 - the repo badge's letters go red when that repo has local work not
+// The repo badge's letters go red when that repo has local work not
 // confirmed by cached origin tracking: a dirty worktree, but also a clean local-ahead
 // commit, a missing/gone origin target, or a detached HEAD.
 //
@@ -42,7 +42,7 @@ const REPO_B = `${workgroupPath}\\repo-webpage`;
 const TREE = "workgroups";
 const QUICK = "quick";
 
-/** The badge's own data-ac-testid: replica.repoBadge.<ctx>.<wg>.<replica>.<i>.<label> */
+/** The badge's own data-ac-testid: replica.repoBadge.<ctx>.<replicaPath>.<i>.<label> */
 function badgeIn(
   root: Element,
   ctx: string,
@@ -51,7 +51,8 @@ function badgeIn(
   label: string
 ): HTMLElement | null {
   return root.querySelector<HTMLElement>(
-    `[data-ac-testid="replica.repoBadge.${ctx}.wg-2-dev-team.${replicaName}.${index}.${label}"]`
+    `[data-ac-testid="replica.repoBadge.${ctx}.${AP(`${workgroupPath}\\__agent_${replicaName}`)}`
+      + `.${index}.${label}"]`
   );
 }
 
@@ -94,51 +95,46 @@ async function renderDormantRepoRow(fake: FakeTransport, repoPaths: string[]) {
   return rendered;
 }
 
-describe("ProjectPanel dirty repo badge (#1028)", () => {
-  let cleanupDom: (() => void) | null = null;
+describe("ProjectPanel dirty repo badge", () => {
+  installProjectPanelHooks();
 
-  beforeEach(() => {
-    cleanupDom = installBrowserDomStubs();
-    resetUiStoresForTests();
-  });
+  it(
+    "adds the dirty class to a DORMANT coordinator's badge when the repo is dirty (AC 4)",
+    async () => {
+      const fake = new FakeTransport();
+      const rendered = await renderDormantRepoRow(fake, [REPO_A]);
+      try {
+        // Before any event lands: no dirty class, and the tooltip says why.
+        await waitFor(() =>
+          expect(
+            badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")
+          ).not.toBeNull()
+        );
+        const before = badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")!;
+        expect(before.classList.contains("dirty")).toBe(false);
+        expect(before.title).toBe(`${REPO_A} (status unknown)`);
 
-  afterEach(() => {
-    cleanupDom?.();
-    cleanupDom = null;
-    resetUiStoresForTests();
-    document.body.replaceChildren();
-  });
+        // A Gate A tick for a replica with NO session: the badge still goes red.
+        replicaVolatileStore.applyDiscoveryBranchUpdate(coordPath, "main", [REPO_A], ["main"], [
+          true,
+        ]);
 
-  it("adds the dirty class to a DORMANT coordinator's badge when the repo is dirty (AC 4)", async () => {
-    const fake = new FakeTransport();
-    const rendered = await renderDormantRepoRow(fake, [REPO_A]);
-    try {
-      // Before any event lands: no dirty class, and the tooltip says why.
-      await waitFor(() =>
-        expect(badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")).not.toBeNull()
-      );
-      const before = badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")!;
-      expect(before.classList.contains("dirty")).toBe(false);
-      expect(before.title).toBe(`${REPO_A} (status unknown)`);
-
-      // A Gate A tick for a replica with NO session: the badge still goes red.
-      replicaVolatileStore.applyDiscoveryBranchUpdate(coordPath, "main", [REPO_A], ["main"], [
-        true,
-      ]);
-
-      await waitFor(() => {
-        const badge = badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")!;
-        expect(badge.classList.contains("dirty")).toBe(true);
-        // ADDITIVE variant: `.branch` must survive alongside it, or the badge loses
-        // its background and the `.branch.dirty` rule stops matching at all.
-        expect(badge.className).toBe("ac-discovery-badge branch dirty");
-        expect(badge.title).toBe(`${REPO_A} (local work not confirmed by cached origin tracking)`);
-        expect(badge.textContent).toBe("AgentsCommander/main");
-      });
-    } finally {
-      rendered.cleanup();
+        await waitFor(() => {
+          const badge = badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")!;
+          expect(badge.classList.contains("dirty")).toBe(true);
+          // ADDITIVE variant: `.branch` must survive alongside it, or the badge loses
+          // its background and the `.branch.dirty` rule stops matching at all.
+          expect(badge.className).toBe("ac-discovery-badge branch dirty");
+          expect(badge.title).toBe(
+            `${REPO_A} (local work not confirmed by cached origin tracking)`
+          );
+          expect(badge.textContent).toBe("AgentsCommander/main");
+        });
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("reddens the coordinator's quick-access copy from the same event", async () => {
     // The coordinator row renders in two places off one code path. Pinned so a future
@@ -173,7 +169,7 @@ describe("ProjectPanel dirty repo badge (#1028)", () => {
         expect(badge.textContent).toBe("AgentsCommander/main");
         expect(badge.classList.contains("dirty")).toBe(false);
         expect(badge.className).toBe("ac-discovery-badge branch");
-        // A detected-clean repo keeps the bare path, exactly as before #1028.
+        // A detected-clean repo keeps the bare path, exactly as before the badge.
         expect(badge.title).toBe(REPO_A);
       });
     } finally {

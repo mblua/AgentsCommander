@@ -1,3 +1,10 @@
+//! Internal system wake delivery: `MailboxPoller` methods that deliver internal notices.
+//! Finds live or exited target sessions, spawns background sessions and injects into the PTY.
+//! Also holds `inject_wake_into_pty`, `has_pty_session_for_wake` and `destroy_exited_wake_session`.
+//! Spawn awaiting and wake receipt bookkeeping live in `background_spawn` and `wake_receipt`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use super::notice::{
     canonical_cwd_owned_by_replica, format_wake_content, internal_system_envelope,
     resolve_wake_agent_command_from_sources, InternalNoticeGuard, InternalSystemNotice,
@@ -128,6 +135,39 @@ impl MailboxPoller {
             .await
     }
 
+    /// #5886: delivers only to a live session; never destroys, spawns or respawns.
+    /// `Ok(true)` = injected; `Ok(false)` = no live session, nothing sent.
+    pub(crate) async fn deliver_internal_system_notice_if_live<S: MailboxHost>(
+        &self,
+        app: &S,
+        target: InternalSystemTarget,
+        notice: InternalSystemNotice,
+        cancellation: CancellationToken,
+        guard: InternalNoticeGuard,
+    ) -> Result<bool, String> {
+        // Admission reservation, as in `deliver_wake_engine`: a response-close waits for
+        // this in-flight delivery.
+        let _response_delivery = match app.message_store() {
+            Some(state) => match &state.store {
+                Ok(store) => Some(store.begin_response_delivery(target.fqn())?),
+                Err(_) => None,
+            },
+            None => None,
+        };
+        wake_receipt::check_cancellation(&cancellation)?;
+        if let Some(purge) = app.pty_purge() {
+            wake_receipt::check_purge(purge, target.fqn())?;
+        }
+        Self::run_internal_guard(Arc::clone(&guard)).await?;
+        match self
+            .deliver_internal_live_notice(app, &target, &notice, &cancellation, &guard)
+            .await?
+        {
+            InternalLiveDelivery::Delivered => Ok(true),
+            InternalLiveDelivery::Exited(_) => Ok(false),
+        }
+    }
+
     fn stale_internal_session_error(exited_id: Uuid, error: String) -> String {
         format!("Failed to destroy stale orchestrator session {exited_id}: {error}")
     }
@@ -193,8 +233,7 @@ impl MailboxPoller {
         let cwd = target.replica_dir().to_string_lossy().to_string();
         let settings_snapshot = {
             let settings = app.pty_settings();
-            let snapshot = settings.read().await.clone();
-            snapshot
+            settings.read().await.clone()
         };
         let (resolved_spawn, resolved_agent_host_shell) =
             Self::resolve_internal_spawn_profile(settings_snapshot, agent_id, &cwd, target).await?;
@@ -313,7 +352,7 @@ impl MailboxPoller {
                                 return;
                             }
                         }
-                        // #2586 - the internal-notice injector is a non-wake path that reports
+                        // The internal-notice injector is a non-wake path that reports
                         // `Unknown`, so this readiness is not carried.
                         let _ = self.settle_live_before_inject(app, session_id).await;
                     };
@@ -371,7 +410,7 @@ impl MailboxPoller {
         ),
         String,
     > {
-        // #1271 - copy the configured default host shell from the SAME snapshot
+        // Copy the configured default host shell from the SAME snapshot
         // that builds the spawn below, before the snapshot moves into the
         // resolution task (Phase 1 items 1-2: never read one half of the pair
         // after configuration has changed).
@@ -431,7 +470,7 @@ impl MailboxPoller {
         let agents = {
             let settings = app.pty_settings();
             let settings = settings.read().await;
-            // #2716 (B3, option C): the same refusal as `resolve_agent_command`.
+            // (B3, option C): the same refusal as `resolve_agent_command`.
             if let Some(path) = settings.agents_layer.unreadable_path() {
                 return Err(crate::config::settings::agents_unreadable_session_error(
                     path,
@@ -740,6 +779,13 @@ impl MailboxPoller {
                     sha7
                 );
             }
+            InternalSystemNotice::QuestionBoard(notice) => log::info!(
+                "[question-board] delivered session={} project={} kind={:?} question={}",
+                session_id,
+                project.unwrap_or(""),
+                notice.kind,
+                notice.question_id
+            ),
         }
     }
 
@@ -762,7 +808,9 @@ impl MailboxPoller {
         }
 
         let pty_mgr = app.pty_routes();
-        let pty = pty_mgr.lock().unwrap();
+        let pty = pty_mgr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         pty.has_session(id)
     }
 
@@ -808,7 +856,7 @@ impl MailboxPoller {
                     results.pop_front()
                 }
                 .unwrap_or(Ok(()));
-                // (#1001 PR1 / G6) On a successful inject, if a consumption
+                // (PR1 / G6) On a successful inject, if a consumption
                 // verdict is scripted, run the SAME verdict_to_result the
                 // production path uses so AC3 covers the real conversion. No
                 // scripted verdict => Ok (existing hooked tests unchanged).
@@ -862,7 +910,7 @@ impl MailboxPoller {
         if result.is_ok() {
             wake_receipt::mark_response_submitted(response, msg);
         }
-        // #552 auto-close: a successful inter-agent wake is activity for the
+        // Auto-close: a successful inter-agent wake is activity for the
         // recipient team's silence clock (NOT the badge; inter-agent is not a
         // user message). This single site covers both wake paths (deliver_wake
         // and the spawned-wake path), which both funnel through here. The
@@ -871,7 +919,7 @@ impl MailboxPoller {
         if result.is_ok() {
             touch_silence();
         }
-        // (#1001 PR1 / G6) Route the successful-inject return through the
+        // (PR1 / G6) Route the successful-inject return through the
         // shared verdict_to_result so this production site runs the exact
         // conversion the AC3 hooked test exercises. PR1 wires no oracle yet,
         // so the verdict is NotApplicable => Ok(()): today's write-receipt

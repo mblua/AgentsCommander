@@ -13,13 +13,15 @@ use portable_pty::{native_pty_system, PtySize};
 use uuid::Uuid;
 
 use crate::errors::AppError;
-use crate::pty::backend::{BackendSpawnSpec, PreflightLaunch, PreflightLaunchRequest, PtyBackend};
+use crate::pty::backend::{
+    BackendSpawnSpec, KillEvidence, NativeExit, PreflightLaunch, PreflightLaunchRequest, PtyBackend,
+};
 use crate::pty::context_scrape::{ContextSessionLiveness, ScreenRowsRead};
 use crate::pty::git_watcher::GitWatcher;
 use crate::pty::idle_detector::IdleDetector;
 use crate::pty::output::{PtyScreenSnapshot, SessionIoFanout};
 use crate::pty::output_senders::OutputSenderMap;
-use crate::pty::spawn_diagnostics::{self, ChildLiveness, ExitCause, SpawnRecord, SpawnRecordInit};
+use crate::pty::spawn_diagnostics::{self, ChildLiveness, ExitCause, SpawnRecordInit};
 use crate::pty::watchers::{FrameStamp, ScreenRowsSince};
 
 mod blocking_spawn;
@@ -42,7 +44,7 @@ use cursor_query::{CursorReplyObserver, OneShotCursorQuery};
 use git_guard::write_git_guard_file_if_changed;
 #[cfg(windows)]
 use git_guard::{ensure_git_guard_wrapper, resolve_real_git_path, GitGuardEnv};
-use instance::{hand_over_held_size, resize_instance, PtyInstance};
+use instance::{hand_over_held_size, resize_instance, tree_exit, PtyInstance};
 #[cfg(test)]
 use instance::{send_size_to_conpty, StartupGate};
 use launch::prepare_launch;
@@ -54,14 +56,17 @@ use launch::{
 };
 use liveness::{
     context_liveness_from_child_liveness, probe_child_contained, probe_child_in,
-    screen_rows_if_child_alive,
+    reap_child_in_background, screen_rows_if_child_alive,
 };
 
 #[cfg(windows)]
 pub struct GitGuardTempSequence(AtomicU64);
 
 #[cfg(windows)]
-#[allow(clippy::new_without_default)]
+#[allow(
+    clippy::new_without_default,
+    reason = "new() starts a shared temp-name counter; owned via AppOwners only"
+)]
 impl GitGuardTempSequence {
     pub fn new() -> Self {
         Self(AtomicU64::new(0))
@@ -70,6 +75,55 @@ impl GitGuardTempSequence {
     fn next(&self) -> u64 {
         self.0.fetch_add(1, Ordering::Relaxed)
     }
+}
+
+#[cfg(windows)]
+impl self::git_guard::TempSequence for GitGuardTempSequence {
+    fn next(&self) -> u64 {
+        GitGuardTempSequence::next(self)
+    }
+}
+
+#[cfg(all(test, windows))]
+impl self::git_guard::TempSequence for Arc<GitGuardTempSequence> {
+    fn next(&self) -> u64 {
+        GitGuardTempSequence::next(self.as_ref())
+    }
+}
+
+// P02: the two Git brakes of a spawn (GIT_CEILING_DIRECTORIES and the Windows git.cmd
+// guard on PATH). An unleashed replica gets neither; both variables are removed because
+// CommandBuilder::new copies the whole parent env.
+fn apply_git_brakes(
+    command: &mut portable_pty::CommandBuilder,
+    spawn_cwd: &str,
+    unleashed: bool,
+    #[cfg(windows)] git_guard: &GitGuardTempSequence,
+) -> Result<(), AppError> {
+    if unleashed {
+        command.env_remove("GIT_CEILING_DIRECTORIES");
+        command.env_remove("AC_REAL_GIT");
+        log::info!("[pty] #4752 unleashed session cwd {spawn_cwd}: Git brakes not applied");
+        return Ok(());
+    }
+    if let Some(git_ceiling_dirs) =
+        crate::config::session_context::git_ceiling_directories_for_session_root(spawn_cwd)
+    {
+        command.env("GIT_CEILING_DIRECTORIES", &git_ceiling_dirs);
+        log::info!(
+            "[pty] Applied GIT_CEILING_DIRECTORIES for session cwd {spawn_cwd}: \
+             {git_ceiling_dirs}"
+        );
+
+        #[cfg(windows)]
+        if let Some(git_guard_env) = build_git_guard_env(git_guard)? {
+            command.env("PATH", &git_guard_env.path);
+            command.env("PATHEXT", &git_guard_env.pathext);
+            command.env("AC_REAL_GIT", &git_guard_env.real_git);
+            log::info!("[pty] Enabled git guard wrapper for session cwd {spawn_cwd}");
+        }
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -104,7 +158,7 @@ fn spawn_local_child(
     let child = slave
         .spawn_command(command)
         .map_err(|e| AppError::PtyError(e.to_string()))?;
-    // #2413 - a child exists from here on; every later `Err` is fenced.
+    // A child exists from here on; every later `Err` is fenced.
     launch_witness.mark();
     let child_pid = child.process_id();
     log::info!("[pty] Spawned session {id} with child pid {child_pid:?}");
@@ -119,7 +173,7 @@ pub struct LocalProcessBackend {
     ptys: Arc<Mutex<HashMap<Uuid, PtyInstance>>>,
     fanout: SessionIoFanout,
     git_watcher: Arc<GitWatcher>,
-    /// #1271 - per-instance, invocation-scoped pre-PTY attempt observer, test
+    /// Per-instance, invocation-scoped pre-PTY attempt observer, test
     /// builds only. Incremented inside the real `spawn_sync` immediately before
     /// `native_pty_system()`, so a deterministic invalid-input rejection (which
     /// happens at the TOP of `spawn_sync`, before any spawn accounting) leaves
@@ -249,7 +303,7 @@ impl LocalProcessBackend {
             launch_witness,
         } = spec;
 
-        // #1271 - validate and construct the adapted launch at the TOP of
+        // Validate and construct the adapted launch at the TOP of
         // `spawn_sync`, BEFORE any spawn accounting or PTY resource acquisition
         // (Grinch Finding 10): a rejected configured-host token is counted
         // nowhere and never opens a PTY. The same adapter result feeds both
@@ -279,7 +333,7 @@ impl LocalProcessBackend {
             },
         )?;
 
-        // #942 - time zero for time-to-first-output.
+        // Time zero for time-to-first-output.
         let spawn_started = Instant::now();
         let (child, child_pid) =
             spawn_local_child(pair.slave.as_ref(), command, &launch_witness, id)?;
@@ -335,11 +389,11 @@ impl LocalProcessBackend {
 
         let output_token =
             self.register_spawn_output(id, instance, idle_tuning, rows, cols, output_target)?;
-        // #942 - emits `[pty] spawn-record` (argv, cwd, CLI, profile, CODEX_HOME,
+        // Emits `[pty] spawn-record` (argv, cwd, CLI, profile, CODEX_HOME,
         // concurrency).
         let record = spawn_diagnostics::register(record_init(), self.spawn.as_ref());
 
-        // #942 - the startup verdict at the deadline and exit attribution. The PTY
+        // The startup verdict at the deadline and exit attribution. The PTY
         // reader alone cannot carry either: ConPTY holds the pipe open past the death of
         // the child, so a child that dies on its own would stay invisible until the
         // session is torn down. The monitor polls the child handle instead and ends with
@@ -401,7 +455,7 @@ impl LocalProcessBackend {
         cols: u16,
         rows: u16,
     ) -> Result<SpawnPty, AppError> {
-        // #942 - how many sessions were spawned in the window just before this one,
+        // How many sessions were spawned in the window just before this one,
         // and how many of them were the same CLI. Concurrent startups against shared
         // agent state (the global ~/.codex) are a prime suspect for the intermittent
         // blank terminal, so every spawn record carries its own concurrency context.
@@ -413,7 +467,7 @@ impl LocalProcessBackend {
             diag_thresholds,
             self.spawn.as_ref(),
         );
-        // #1271 - accepted spawns only: the increment sits immediately before
+        // Accepted spawns only: the increment sits immediately before
         // `native_pty_system()`, so every invalid-input rejection above left the
         // per-instance observer at zero.
         #[cfg(test)]
@@ -458,19 +512,19 @@ impl LocalProcessBackend {
         } = environment;
         let mut command = launch.command_builder();
         command.cwd(spawn_cwd);
-        // #2683 - set PATH to the #2589 effective search path, which is also
+        // Set PATH to the effective search path, which is also
         // what portable_pty searches to resolve a bare program name. Placement
         // is the precedence rule: the env-removal loop and the configured-env
         // loop below run later, so a configured PATH still wins and a removed
         // PATH is still removed. The Windows git-guard PATH also runs later.
         crate::config::agent_path::apply_search_path_to_pty_command(&mut command);
 
-        // #942 - the argv exactly as executed, adapted host-shell wrapper
+        // The argv exactly as executed, adapted host-shell wrapper
         // included. Built from the SAME `PreparedLaunch` the `CommandBuilder`
         // came from (one adapter decision), never mirrored by hand.
         let exec_argv = launch.exec_argv();
 
-        // #942 - what the child will really see for CODEX_HOME: an explicit configured
+        // What the child will really see for CODEX_HOME: an explicit configured
         // value wins, then an explicit removal, then the AC environment the child
         // inherits. None here means this Codex shares the global ~/.codex with every
         // other one.
@@ -515,23 +569,13 @@ impl LocalProcessBackend {
             );
         }
 
-        if let Some(git_ceiling_dirs) =
-            crate::config::session_context::git_ceiling_directories_for_session_root(spawn_cwd)
-        {
-            command.env("GIT_CEILING_DIRECTORIES", &git_ceiling_dirs);
-            log::info!(
-                "[pty] Applied GIT_CEILING_DIRECTORIES for session cwd {spawn_cwd}: \
-                 {git_ceiling_dirs}"
-            );
-
+        apply_git_brakes(
+            &mut command,
+            spawn_cwd,
+            crate::config::unleashed_replicas::is_unleashed(spawn_cwd),
             #[cfg(windows)]
-            if let Some(git_guard_env) = build_git_guard_env(&self.git_guard)? {
-                command.env("PATH", &git_guard_env.path);
-                command.env("PATHEXT", &git_guard_env.pathext);
-                command.env("AC_REAL_GIT", &git_guard_env.real_git);
-                log::info!("[pty] Enabled git guard wrapper for session cwd {spawn_cwd}");
-            }
-        }
+            &self.git_guard,
+        )?;
 
         Ok(SpawnCommand {
             command,
@@ -540,7 +584,7 @@ impl LocalProcessBackend {
         })
     }
 
-    /// #973 (B) - the child rendered. Hand the `ConPTY` the size the view has been waiting to
+    /// (B) - the child rendered. Hand the `ConPTY` the size the view has been waiting to
     /// give it, and bring the vt100 screen with it. Called from the PTY read loop, once per
     /// session in practice. The decision itself is `hand_over_held_size`.
     fn open_startup_gate(&self, id: Uuid) {
@@ -565,7 +609,7 @@ impl LocalProcessBackend {
         }
     }
 
-    /// #942 - liveness of the child of a session, without disturbing it. Never blocks
+    /// Liveness of the child of a session, without disturbing it. Never blocks
     /// (zero timeout) and never reports a child it could not query as running.
     fn probe_child(&self, id: Uuid) -> ChildLiveness {
         probe_child_in(&self.ptys, id)
@@ -609,7 +653,7 @@ impl PtyBackend for LocalProcessBackend {
         id: Uuid,
         data: &[u8],
     ) -> Result<(), AppError> {
-        // #942 - poison-tolerant: a panic anywhere under this guard (portable-pty unwraps
+        // Poison-tolerant: a panic anywhere under this guard (portable-pty unwraps
         // inside its own child polling) must not brick every terminal write that follows.
         write_to_local_pty(&self.ptys, id, data)
     }
@@ -627,7 +671,7 @@ impl PtyBackend for LocalProcessBackend {
 
     fn resize(&self, id: Uuid, cols: u16, rows: u16) -> Result<(), AppError> {
         // The idle grace sees every resize the view ASKED for, held or refused. Idle semantics
-        // are #954's, not this fix's.
+        // are another fix's, not this one's.
         self.fanout.record_resize(id);
 
         let sent = {
@@ -641,12 +685,12 @@ impl PtyBackend for LocalProcessBackend {
             resize_instance(instance, id, cols, rows)?
         };
 
-        // #973 - the vt100 screen models the CHILD's screen, so it may only follow a size the
+        // The vt100 screen models the CHILD's screen, so it may only follow a size the
         // ConPTY actually took.
         //
-        // A refused `0x0` would otherwise set the parser to zero rows (`output.rs`), and #955's
+        // A refused `0x0` would otherwise set the parser to zero rows (`output.rs`), and the
         // `get_screen_snapshot` reads `contents_formatted()` off that grid: an empty snapshot,
-        // and a black tile on re-attach - the exact bug #955 shipped to kill.
+        // and a black tile on re-attach - the exact bug that fix shipped to kill.
         //
         // A HELD size is not the child's size either. The child is still emitting for the size
         // the PTY was opened at, and a screen moved ahead of it would parse that output against
@@ -663,7 +707,15 @@ impl PtyBackend for LocalProcessBackend {
     }
 
     fn kill(&self, id: Uuid) -> Result<(), AppError> {
-        // #942 - probe the child BEFORE we tag the stop and BEFORE we touch job or
+        self.kill_observed(id).map(drop)
+    }
+
+    fn kill_observed(&self, id: Uuid) -> Result<NativeExit, AppError> {
+        self.kill_with_evidence(id).map(|evidence| evidence.child)
+    }
+
+    fn kill_with_evidence(&self, id: Uuid) -> Result<KillEvidence, AppError> {
+        // Probe the child BEFORE we tag the stop and BEFORE we touch job or
         // child. That ordering is the whole trick: nothing AC does can have killed a
         // child this probe already finds dead, so "was it already gone when we asked?"
         // has a witness that no race can flip. The old "already exited" line fired both
@@ -677,10 +729,13 @@ impl PtyBackend for LocalProcessBackend {
             self.spawn.as_ref(),
         );
 
+        let mut exit = NativeExit::Unobserved;
+        let mut job = None;
         let instance = remove_local_pty(&self.ptys, id);
 
         if let Some(mut instance) = instance {
-            if let Some(job) = instance.job.take() {
+            job = instance.job.take();
+            if let Some(job) = &job {
                 job.terminate();
             }
             if let Some(mut child) = instance.child.take() {
@@ -720,12 +775,14 @@ impl PtyBackend for LocalProcessBackend {
                                 );
                             }
                         }
+                        exit = NativeExit::Observed;
                     }
                     Ok(None) => {
                         if let Err(e) = child.kill() {
                             log::warn!("[pty] Failed to kill session {id} child pid {pid:?}: {e}");
                         }
-                        reap_child_in_background(id, pid, child, record);
+                        exit =
+                            NativeExit::Reaping(reap_child_in_background(id, pid, child, record));
                     }
                     Err(e) => {
                         log::warn!("[pty] Failed to poll session {id} child pid {pid:?}: {e}");
@@ -735,7 +792,8 @@ impl PtyBackend for LocalProcessBackend {
                                  error: {kill_err}"
                             );
                         }
-                        reap_child_in_background(id, pid, child, record);
+                        exit =
+                            NativeExit::Reaping(reap_child_in_background(id, pid, child, record));
                     }
                 }
             }
@@ -745,10 +803,13 @@ impl PtyBackend for LocalProcessBackend {
         self.git_watcher.remove_session(id);
         spawn_diagnostics::forget(id, self.spawn.as_ref());
 
-        Ok(())
+        Ok(KillEvidence {
+            child: exit,
+            tree: tree_exit(job),
+        })
     }
 
-    /// #942 - record who asked for the stop and what the child looked like BEFORE any
+    /// Record who asked for the stop and what the child looked like BEFORE any
     /// process is touched. The resource monitor kills a process tree without going through
     /// the PTY layer, so a caller that is about to do that publishes the witness here
     /// first; without it, a child that had already died on its own would be logged as our
@@ -759,7 +820,7 @@ impl PtyBackend for LocalProcessBackend {
     }
 
     fn terminate_job_for_session(&self, id: Uuid) -> bool {
-        // #942 - AC asked for this stop. Probe first (same reason as `kill`), then tag,
+        // AC asked for this stop. Probe first (same reason as `kill`), then tag,
         // so a child that was already dead is never charged to us. This stop can also
         // FAIL (a Quarantined resource-monitor kill leaves the instance intact), which
         // is why the tag only owns exits that follow it inside the attribution window.
@@ -791,7 +852,7 @@ impl PtyBackend for LocalProcessBackend {
         let mut terminated = 0;
         let mut jobless = 0;
         for (id, instance) in ptys.iter_mut() {
-            // #942 - shutdown stops every live session; tag them all as ours, with the
+            // Shutdown stops every live session; tag them all as ours, with the
             // same pre-stop witness every other stop path publishes. Lock order here is
             // ptys -> diagnostics registry; nothing ever takes them the other way round
             // (the monitor holds no registry lock while it probes under ptys).
@@ -850,7 +911,7 @@ impl PtyBackend for LocalProcessBackend {
         self.fanout.shutdown_terminal_output();
     }
 
-    #[allow(private_interfaces)]
+    #[allow(private_interfaces, reason = "crate-private return type on pub trait")]
     fn copy_terminal_screen(&self, id: Uuid) -> crate::pty::backend::TerminalScreenCopyRead {
         self.fanout.copy_terminal_screen(id)
     }
@@ -863,7 +924,7 @@ impl PtyBackend for LocalProcessBackend {
         screen_rows_if_child_alive(&self.ptys, &self.fanout, id)
     }
 
-    /// #1171 - straight to the fanout, with **no child liveness probe**.
+    /// Straight to the fanout, with **no child liveness probe**.
     ///
     /// `get_screen_rows` above probes the child under the `ptys` guard, "the one every
     /// terminal write, resize and kill locks on" (`:1116-1117`). At 200 ms that probe would be
@@ -889,44 +950,6 @@ impl PtyBackend for LocalProcessBackend {
         self.fanout
             .register_response_watcher(session_id, request_id, response_dir);
     }
-}
-
-fn reap_child_in_background(
-    session_id: Uuid,
-    pid: Option<u32>,
-    mut child: Box<dyn portable_pty::Child + Send + Sync>,
-    record: Option<Arc<SpawnRecord>>,
-) {
-    std::thread::spawn(move || match child.wait() {
-        Ok(status) => {
-            // #942 - the exit AC asked for. The monitor may have reported this child
-            // first (it died a hair before our stop); then the event is already on
-            // record with the right cause and we only leave a reap crumb.
-            let liveness = ChildLiveness::from(&status);
-            match record.as_ref() {
-                Some(record) => {
-                    let cause = record.attribute_exit(record.stop_snapshot());
-                    if !record.log_child_exit(cause, &liveness, "reaped-after-stop") {
-                        log::debug!(
-                            "[pty] Reaped session {session_id} child pid {pid:?}: {status:?} \
-                             (exit already reported)"
-                        );
-                    }
-                }
-                None => log::info!(
-                    "[pty] child-exit session={} pid={:?} cause=ac-requested \
-                        detail=reaped-after-stop \
-                        child={}",
-                    session_id,
-                    pid,
-                    liveness.as_log()
-                ),
-            }
-        }
-        Err(e) => {
-            log::warn!("[pty] Failed to reap session {session_id} child pid {pid:?}: {e}");
-        }
-    });
 }
 
 #[cfg(test)]
@@ -955,7 +978,7 @@ fn spawn_redaction_values(
     extra_env: &[(String, String)],
     configured_env: &[(String, String)],
 ) -> Vec<String> {
-    // #942 - app.log is what users paste into issues, so a secret must never be
+    // App.log is what users paste into issues, so a secret must never be
     // echoed back out through the child output or the argv we log. Keyed on the env
     // NAME (token / key / secret / password / credential), across both AC's own
     // credential env and the configured rows where AC tells users to keep their API

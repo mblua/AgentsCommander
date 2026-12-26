@@ -1,3 +1,10 @@
+//! Fake executor for `role-experiment run --execute --fake-executor`. Builds the execution
+//! plan, creates the run room, fakes each attempt result from `--provider`, and writes the
+//! run, attempts and report artifacts. Also holds the shared experiment validation pass.
+//! It runs no real PTY or provider; real execution is not implemented here.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use super::arguments::RunArgs;
 use super::artifacts::AttemptArtifact;
 use super::artifacts::AttemptExecutionResult;
@@ -28,6 +35,8 @@ use super::resume::reconcile_mutable_artifacts;
 use super::resume::replica_root_for_attempt;
 use super::storage::atomic_write_bytes;
 use super::storage::atomic_write_json;
+use super::storage::attempt_done_path;
+use super::storage::attempt_running_path;
 use super::storage::create_run_workgroup_dirs;
 use super::storage::ensure_run_artifact_dirs;
 use super::storage::load_experiment;
@@ -231,6 +240,10 @@ fn prepare_execution_plan(
     }
     let suite = parse_prompt_suite(Path::new(&args.prompt_suite))?;
     let (run_id, run_dir) = if args.resume_run {
+        #[allow(
+            clippy::expect_used,
+            reason = "resume_run args are validated to carry a run id"
+        )]
         let run_id = args.run_id.clone().expect("validated run id");
         validate_run_id(&run_id)?;
         let dir = run_dir(&loaded, &run_id);
@@ -355,10 +368,10 @@ fn execute_attempts_with_fake_executor(
             started_at: started_at.clone(),
         };
         atomic_write_json(
-            &plan
-                .run_dir
-                .join("attempt-state")
-                .join(format!("{}.running.json", plan.attempts[idx].attempt_id)),
+            &attempt_running_path(
+                &plan.run_dir.join("attempt-state"),
+                &plan.attempts[idx].attempt_id,
+            ),
             &ownership,
         )?;
         plan.attempts[idx].status = "running".to_string();
@@ -380,10 +393,10 @@ fn execute_attempts_with_fake_executor(
             fake_output_text(&result, &started_at, &completed_at).as_bytes(),
         )?;
         atomic_write_json(
-            &plan
-                .run_dir
-                .join("attempt-state")
-                .join(format!("{}.done.json", plan.attempts[idx].attempt_id)),
+            &attempt_done_path(
+                &plan.run_dir.join("attempt-state"),
+                &plan.attempts[idx].attempt_id,
+            ),
             &ownership,
         )?;
         plan.attempts[idx].status = result.status.clone();

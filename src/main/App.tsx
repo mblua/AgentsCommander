@@ -17,6 +17,7 @@ import {
 import {
   SettingsAPI,
   QuitAPI,
+  logQuit,
   onAppQuitCancelled,
   onAppQuitOutcome,
   onAppQuitStarted,
@@ -74,11 +75,11 @@ const SIDEBAR_PULSE_REQUEST_TIMEOUT_MS = 8000;
 
 const SIDEBAR_ANIMATION_FALLBACK_MS = 400;
 
-// #2297 phase 3 - main close handshake.
+// Main close handshake.
 const QUIT_RETRY_GRACE_MS = 2000;
 const QUIT_FORCE_OFFER_MS = 10_000;
 
-/** #2349 - the visible carrier of an overlay-pinned placement flush. Emitted at
+/** The visible carrier of an overlay-pinned placement flush. Emitted at
  *  most once per accepted close round. */
 const PLACEMENT_OVERLAY_ALERT =
   "Window placement is pinned by the local settings overlay and was not saved.";
@@ -94,6 +95,7 @@ type QuitStatus =
   | { kind: "failed"; errors: string[] };
 
 interface QuitRound {
+  readonly closeId: string;
   epoch: number | null;
   attemptId: string | null;
   attempts: number;
@@ -256,7 +258,7 @@ const pulsePhase = (
   completedObserverAck,
 });
 
-/** #3532 - the registered path of the sidebar's selected project; no fallback. */
+/** The registered path of the sidebar's selected project; no fallback. */
 export function selectedHistoryProject(): string | null {
   const key = workgroupGroupsStore.activeProjectPath();
   if (key === null) return null;
@@ -272,8 +274,7 @@ const MainApp: Component = () => {
   const [sidebarWidth, setSidebarWidth] = createSignal(DEFAULT_MAIN_SIDEBAR_WIDTH);
   const [sidebarSide, setSidebarSide] = createSignal<MainSidebarSide>(DEFAULT_SIDEBAR_SIDE);
   const [dragging, setDragging] = createSignal(false);
-  const [quitModalCount, setQuitModalCount] = createSignal<number | null>(null);
-
+  const [quitModal, setQuitModal] = createSignal<{ count: number; closeId: string } | null>(null);
   const [quitStatus, setQuitStatus] = createSignal<QuitStatus | null>(null);
   const [quitForceOfferVisible, setQuitForceOfferVisible] = createSignal(false);
   const [quitForceDialogVisible, setQuitForceDialogVisible] = createSignal(false);
@@ -298,7 +299,7 @@ const MainApp: Component = () => {
   let endActiveDividerDrag: (() => void) | null = null;
   let sidebarAnimationTimer: ReturnType<typeof setTimeout> | null = null;
 
-  // #2236 phase 7 — the pulse's seven width couplings go through these named
+  // The pulse's seven width couplings go through these named
   // seams. Expanded mode delegates to the host accessors unchanged; compact
   // mode reads and writes the rail nudge instead of the hidden live width.
   const seams = createPulseWidthSeams({
@@ -1058,11 +1059,7 @@ const MainApp: Component = () => {
     round.startedUnlisten = null;
   };
 
-  /**
-   * Read by `QuitConfirmModal`'s cleanup: false once the round is terminal
-   * (the parent restores focus itself), true while a Force dialog is merely
-   * declined (the modal restores focus to the still-available offer).
-   */
+  // Modal cleanup restores focus only while the round is live.
   const shouldRestoreQuitFocus = (): boolean => {
     const round = activeQuitRound;
     return round !== null && !round.ended;
@@ -1089,8 +1086,7 @@ const MainApp: Component = () => {
     });
   };
 
-  /** A matching `app_quit_cancelled` (or a terminal outcome) kills the round's
-   *  Force clock and offer; a cancelled round is never offered Force. */
+  // A cancelled round must never offer Force.
   const suppressQuitForce = (round: QuitRound): void => {
     round.forceEarned = false;
     round.forceSuppressed = true;
@@ -1103,12 +1099,9 @@ const MainApp: Component = () => {
     hideQuitForce();
   };
 
-  /** Binds the round to its epoch and, if the 10-second clock already earned
-   *  the offer while unbound, shows it now. */
+  // Binding can unlock a Force offer already earned while unbound.
   const bindQuitEpoch = (round: QuitRound, epoch: number): void => {
-    if (!isLiveEpoch(epoch) || round.ended || activeQuitRound !== round) {
-      return;
-    }
+    if (!isLiveEpoch(epoch) || round.ended || activeQuitRound !== round) return;
     if (round.epoch === null) {
       round.epoch = epoch;
     } else if (round.epoch !== epoch) {
@@ -1120,13 +1113,22 @@ const MainApp: Component = () => {
     }
   };
 
-  const finishQuitExited = (round: QuitRound): void => {
-    if (round.ended) return;
+  const finishQuit = (
+    round: QuitRound, stage?: "exiting" | "aborted" | "stale", epoch = round.epoch,
+  ): boolean => {
+    if (round.ended) return false;
+    const attemptId = round.attemptId ?? undefined;
+    if (stage) logQuit(round.closeId, stage, { attemptId, epoch: epoch ?? undefined });
     round.ended = true;
     round.terminalHandled = true;
     clearQuitTimers(round);
     detachQuitStartedListener(round);
     quitInProgress = false;
+    return true;
+  };
+
+  const finishQuitExited = (round: QuitRound, epoch = round.epoch): void => {
+    if (!finishQuit(round, "exiting", epoch)) return;
     activeQuitRound = null;
     batch(() => {
       setQuitStatus(null);
@@ -1136,12 +1138,7 @@ const MainApp: Component = () => {
   };
 
   const finishQuitAborted = (round: QuitRound, outcome: QuitOutcome): void => {
-    if (round.ended) return;
-    round.ended = true;
-    round.terminalHandled = true;
-    clearQuitTimers(round);
-    detachQuitStartedListener(round);
-    quitInProgress = false;
+    if (!finishQuit(round, "aborted", outcome.epoch)) return;
     setQuitStatus({
       kind: "aborted",
       reason: outcome.reason ?? null,
@@ -1154,15 +1151,8 @@ const MainApp: Component = () => {
     focusAfterQuitTermination();
   };
 
-  /** Force was atomically rejected as stale (already aborted or replaced):
-   *  clear the old Force UI, keep the app open and allow a fresh attempt. */
-  const finishQuitStale = (round: QuitRound): void => {
-    if (round.ended) return;
-    round.ended = true;
-    round.terminalHandled = true;
-    clearQuitTimers(round);
-    detachQuitStartedListener(round);
-    quitInProgress = false;
+  const finishQuitStale = (round: QuitRound, epoch = round.epoch): void => {
+    if (!finishQuit(round, "stale", epoch)) return;
     batch(() => {
       setQuitStatus(null);
       setQuitForceOfferVisible(false);
@@ -1172,15 +1162,9 @@ const MainApp: Component = () => {
     focusAfterQuitTermination();
   };
 
-  /** Both normal attempts were rejected with no epoch bound: a visible failed
-   *  state with both errors, no Force offer, reentrancy released. */
+  // Both attempts already logged their rejections without binding an epoch.
   const finishQuitFailed = (round: QuitRound): void => {
-    if (round.ended) return;
-    round.ended = true;
-    round.terminalHandled = true;
-    clearQuitTimers(round);
-    detachQuitStartedListener(round);
-    quitInProgress = false;
+    if (!finishQuit(round)) return;
     setQuitStatus({ kind: "failed", errors: [...round.errors] });
     setQuitForceOfferVisible(false);
     setQuitForceDialogVisible(false);
@@ -1194,10 +1178,11 @@ const MainApp: Component = () => {
     payload: { epoch: number; attemptId: string },
   ): void => {
     if (round.ended || activeQuitRound !== round) return;
-    // Ignore starts for settled or superseded attempts.
-    if (round.attemptId !== attemptId) return;
-    if (payload?.attemptId !== attemptId) return;
+    if (round.attemptId !== attemptId || payload?.attemptId !== attemptId) return;
     bindQuitEpoch(round, payload.epoch);
+    if (round.epoch === payload.epoch && isLiveEpoch(payload.epoch)) {
+      logQuit(round.closeId, "started", { attemptId, epoch: payload.epoch });
+    }
   };
 
   const handleQuitOutcomeEvent = (payload: QuitOutcome): void => {
@@ -1223,13 +1208,15 @@ const MainApp: Component = () => {
     if (!round || round.ended) return;
     if (!payload || !isLiveEpoch(payload.epoch)) return;
     if (round.epoch === null || round.epoch !== payload.epoch) return;
+    logQuit(round.closeId, "cancelled", {
+      attemptId: round.attemptId ?? undefined, epoch: payload.epoch,
+    });
     suppressQuitForce(round);
   };
 
-  /** #2349 - one bounded placement flush per accepted close round. Retries and
-   *  Force reuse the round's promise and result, and the overlay alert is
-   *  counted per round so none of them can alert twice. */
+  // One placement flush and overlay alert per round, including retries and Force.
   const awaitPlacementFlush = async (round: QuitRound): Promise<void> => {
+    if (!round.placementFlush) logQuit(round.closeId, "placement");
     const pending = round.placementFlush ?? flushMainWindowGeometry();
     round.placementFlush = pending;
     let result: MainWindowGeometryFlushResult;
@@ -1257,14 +1244,16 @@ const MainApp: Component = () => {
     round.attemptId = attemptId;
     detachQuitStartedListener(round);
 
-    // The scoped start listener must exist before the invoke; a retry gets its
-    // own listener bound to its own attemptId.
+    const { closeId } = round;
+    if (round.attempts > 1) logQuit(closeId, "retry", { attemptId });
+    logQuit(closeId, "listening", { attemptId });
     let unlisten: (() => void) | null = null;
     try {
       unlisten = await onAppQuitStarted((payload) =>
         handleQuitStarted(round, attemptId, payload),
       );
     } catch (error) {
+      logQuit(closeId, "listener-error", { attemptId });
       console.warn("[quit] app_quit_started listener failed:", error);
     }
     if (round.ended || activeQuitRound !== round || round.attemptId !== attemptId) {
@@ -1276,19 +1265,21 @@ const MainApp: Component = () => {
     let result: QuitOutcome | null = null;
     let rejection: unknown = null;
     try {
+      logQuit(closeId, "invoke", { attemptId });
       result = await QuitAPI.startQuit(attemptId);
+      logQuit(closeId, "result", { attemptId, epoch: result?.epoch, outcome: result?.outcome });
     } catch (error) {
+      logQuit(closeId, "rejection", { attemptId, epoch: round.epoch ?? undefined });
       rejection = error;
     }
     handleNormalOutcome(round, attemptId, result, rejection);
   }
 
-  /** The normal attempt's invoke result, for the attempt that is still current. */
   function applyStartQuitResult(round: QuitRound, result: QuitOutcome): void {
     if (!isLiveEpoch(result.epoch)) return;
     if (round.epoch !== null && round.epoch !== result.epoch) return;
     if (result.outcome === "Exiting") {
-      finishQuitExited(round);
+      finishQuitExited(round, result.epoch);
       return;
     }
     if (result.outcome === "Aborted") {
@@ -1300,7 +1291,7 @@ const MainApp: Component = () => {
       return;
     }
     if (result.outcome === "Stale") {
-      finishQuitStale(round);
+      finishQuitStale(round, result.epoch);
     }
   }
 
@@ -1318,16 +1309,11 @@ const MainApp: Component = () => {
       return;
     }
 
-    if (round.epoch !== null) {
-      // A live epoch is bound: a rejection cannot prove no quit started and
-      // only that epoch's terminal outcome may end the attempt.
-      return;
-    }
-
+    // A rejection cannot end an already bound round.
+    if (round.epoch !== null) return;
     round.errors.push(errorText(rejection));
     if (round.attempts <= 1) {
-      // Unconditional 2-second grace: a late start event may still bind the
-      // epoch, in which case the retry is skipped.
+      // A late start during grace binds the epoch and skips the retry.
       round.graceTimer = setTimeout(() => {
         round.graceTimer = null;
         if (round.ended || activeQuitRound !== round || round.epoch !== null) return;
@@ -1343,12 +1329,14 @@ const MainApp: Component = () => {
     return `quit-${Date.now().toString(36)}-${quitAttemptSeq}`;
   };
 
-  const beginQuitRound = (): void => {
+  const beginQuitRound = (closeId: string): void => {
     if (quitInProgress || !isTauri) return;
     quitInProgress = true;
+    logQuit(closeId, "round-start");
     const focused = document.activeElement;
     quitPreviousFocus = focused instanceof HTMLElement ? focused : null;
     const round: QuitRound = {
+      closeId,
       epoch: null,
       attemptId: null,
       attempts: 0,
@@ -1372,8 +1360,7 @@ const MainApp: Component = () => {
       setQuitForceDialogVisible(false);
     });
 
-    // The 10-second wall clock starts at the first accepted close action and
-    // therefore covers the grace and the retry as well.
+    // The Force clock includes grace and retry.
     round.forceTimer = setTimeout(() => {
       round.forceTimer = null;
       if (round.ended || activeQuitRound !== round || round.forceSuppressed) return;
@@ -1408,8 +1395,7 @@ const MainApp: Component = () => {
       setQuitForceOfferVisible(round.forceOffer);
       setQuitForceDialogVisible(false);
     });
-    // A click does not necessarily leave the offer focused (jsdom never
-    // focuses it); declining must land focus back on the still-available offer.
+    // A click may leave the restored offer unfocused.
     if (round.forceOffer) {
       try {
         forceOfferRef?.focus();
@@ -1429,16 +1415,17 @@ const MainApp: Component = () => {
       await awaitPlacementFlush(round);
       if (activeQuitRound !== round || round.ended) return;
       let result: QuitOutcome | null = null;
+      const ids = { attemptId: round.attemptId ?? undefined, epoch };
       try {
+        logQuit(round.closeId, "force", ids);
         result = await QuitAPI.forceQuit(epoch);
+        logQuit(round.closeId, "result", { ...ids, outcome: result?.outcome });
       } catch (error) {
+        logQuit(round.closeId, "rejection", ids);
         console.error("[quit] force quit failed:", error);
       }
       if (activeQuitRound !== round || round.ended) return;
-      if (!result) {
-        // The round may still be live; leave the dialog for a retry.
-        return;
-      }
+      if (!result) return; // Keep the dialog available for a retry.
       if (result.outcome === "Stale") {
         finishQuitStale(round);
       } else if (result.outcome === "Exiting") {
@@ -1449,11 +1436,12 @@ const MainApp: Component = () => {
     })();
   };
 
-  const onModalCancel = () => setQuitModalCount(null);
-
-  const onModalQuit = () => {
-    setQuitModalCount(null);
-    beginQuitRound();
+  const closeModal = (stage: "cancel" | "confirm") => {
+    const modal = quitModal();
+    if (!modal) return;
+    logQuit(modal.closeId, stage);
+    setQuitModal(null);
+    if (stage === "confirm") beginQuitRound(modal.closeId);
   };
 
   const onWindowResize = () => {
@@ -1527,8 +1515,7 @@ const MainApp: Component = () => {
     window.addEventListener("main-sidebar-side-change", onSidebarSideChange);
 
     if (isTauri) {
-      // A terminal abort is addressed at main; a cancelled epoch is addressed
-      // at the gates, but main keeps the filter as a defensive fallback.
+      // Main also filters gate cancellation as a defensive fallback.
       unlisteners.push(
         await onAppQuitOutcome(handleQuitOutcomeEvent, { scopeToCurrentWindow: true }),
       );
@@ -1537,20 +1524,27 @@ const MainApp: Component = () => {
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
       const win = getCurrentWindow();
       const unlistenClose = await win.onCloseRequested(async (e) => {
-        // Every main close is intercepted synchronously, including the
-        // zero-detached case; the round decides what happens next.
         e.preventDefault();
-        if (closeRequestPending || quitInProgress || quitModalCount() !== null) {
+        const closeId = newQuitAttemptId();
+        logQuit(closeId, "requested-prevented");
+        if (closeRequestPending || quitInProgress || quitModal() !== null) {
+          logQuit(closeId, "ignored");
           return;
         }
         closeRequestPending = true;
         try {
-          const count = await countDetachedWindows();
+          logQuit(closeId, "count-start");
+          const count = await countDetachedWindows().catch((error) => {
+            logQuit(closeId, "count-error");
+            throw error;
+          });
+          logQuit(closeId, "count-ok", { count });
           if (count > 0) {
-            setQuitModalCount(count);
+            logQuit(closeId, "modal", { count });
+            setQuitModal({ count, closeId });
             return;
           }
-          beginQuitRound();
+          beginQuitRound(closeId);
         } finally {
           closeRequestPending = false;
         }
@@ -1647,7 +1641,7 @@ const MainApp: Component = () => {
             <div class="main-rm-pane" data-ac-testid="main.contextHistoryPane">
               <Show
                 when={selectedHistoryProject()}
-                fallback={<p>Elegí un proyecto para consultar su historial.</p>}
+                fallback={<p>Choose a project to view its history.</p>}
                 keyed
               >
                 {(projectPath) => (
@@ -1670,18 +1664,17 @@ const MainApp: Component = () => {
           </Show>
         </div>
       </div>
-      <Show when={quitModalCount() !== null}>
+      <Show when={quitModal() !== null}>
         <QuitConfirmModal
-          detachedCount={quitModalCount()!}
-          onCancel={onModalCancel}
-          onQuit={onModalQuit}
+          detachedCount={quitModal()!.count}
+          onCancel={() => closeModal("cancel")}
+          onQuit={() => closeModal("confirm")}
         />
       </Show>
       <Show when={quitStatus()}>
         {(status) => (
-          <div
+          <output
             class="quit-status"
-            role="status"
             style={{
               position: "fixed",
               left: "50%",
@@ -1699,7 +1692,7 @@ const MainApp: Component = () => {
             }}
           >
             {quitStatusText(status())}
-          </div>
+          </output>
         )}
       </Show>
       <Show when={quitForceOfferVisible()}>

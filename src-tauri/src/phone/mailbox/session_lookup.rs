@@ -1,3 +1,8 @@
+//! Session lookup for the mailbox: `MailboxPoller` finders for active, live, root and
+//! temp-room sessions (`find_active_session`, `find_live_candidates`, ...).
+//! Also handles close-session requests (`handle_close_session`): token checks, target
+//! resolution, teardown recording via `CloseSessionOutcome`, and the response write.
+
 use super::handoff::{is_viable_root_recipient, is_viable_wake_candidate};
 use super::poller::MailboxPoller;
 use super::pty_observation::PtyAuthorityState;
@@ -89,8 +94,8 @@ impl MailboxPoller {
     /// Find ALL viable CWD-matched candidates for wake delivery, sorted by
     /// preference (Active/Running first, then Idle, then Exited; non-temp before
     /// temp). Filters out records whose `SessionStatus` is non-`Exited` but
-    /// whose `PtyManager` entry is missing — those are desync phantoms (issue
-    /// #223). `Exited(_)` candidates are RETAINED for the respawn path.
+    /// whose `PtyManager` entry is missing — those are desync phantoms (a
+    /// known case). `Exited(_)` candidates are RETAINED for the respawn path.
     ///
     /// Returns `(viable, had_any_match)`:
     /// - `viable`: viable candidates with captured `SessionStatus` so the caller
@@ -121,7 +126,7 @@ impl MailboxPoller {
         }
 
         // Same sort key as the legacy `find_active_session`.
-        // TODO(#223-fu1): once AC3's PTY-exit hook lands and starts emitting
+        // TODO: once AC3's PTY-exit hook lands and starts emitting
         // non-zero exit codes, add a tertiary tie-break (e.g. created_at) so
         // Exited-within-bucket ordering is deterministic. (grinch G.L2.)
         matches.sort_by_key(|s| {
@@ -219,7 +224,9 @@ impl MailboxPoller {
         let candidate = matches.into_iter().next()?;
 
         let id = Uuid::parse_str(&candidate.id).ok()?;
-        let pty = pty_mgr.lock().unwrap();
+        let pty = pty_mgr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let has_pty = pty.has_session(id);
         drop(pty);
 
@@ -227,6 +234,62 @@ impl MailboxPoller {
             log::warn!(
                 "[mailbox] root recipient: not viable (id={} status={:?} has_pty={}); preserving \
                 record, no destroy",
+                id,
+                candidate.status,
+                has_pty
+            );
+            return None;
+        }
+
+        Some((id, candidate.status.clone()))
+    }
+
+    /// Live session of the temp room at `address`. Same viability rule as
+    /// the Root Agent: a temp room is user-launched and never spawned.
+    pub(crate) async fn find_temp_room_session_candidate<S: PtyAuthorityState + ?Sized>(
+        &self,
+        app: &S,
+        address: &str,
+    ) -> Option<(Uuid, SessionStatus)> {
+        let session_mgr = app.pty_sessions();
+        let pty_mgr = app.pty_routes();
+
+        let mgr = session_mgr.read().await;
+        let sessions = mgr.list_sessions().await;
+
+        let matches: Vec<_> = sessions
+            .iter()
+            .filter(|s| {
+                crate::config::temp_rooms::temp_room_address_for_path(&s.working_directory)
+                    .as_deref()
+                    == Some(address)
+            })
+            .collect();
+        if matches.len() > 1 {
+            log::warn!(
+                "[mailbox] temp-room recipient: {} sessions found for '{}' ({}); routing to first",
+                matches.len(),
+                address,
+                matches
+                    .iter()
+                    .map(|s| s.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
+        }
+        let candidate = matches.into_iter().next()?;
+
+        let id = Uuid::parse_str(&candidate.id).ok()?;
+        let pty = pty_mgr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let has_pty = pty.has_session(id);
+        drop(pty);
+
+        if !is_viable_root_recipient(&candidate.status, has_pty) {
+            log::warn!(
+                "[mailbox] temp-room recipient: not viable (id={} status={:?} has_pty={}); \
+                preserving record, no destroy",
                 id,
                 candidate.status,
                 has_pty
@@ -292,7 +355,8 @@ impl MailboxPoller {
         restore_in_progress_result
     }
 
-    /// Handle close-session action: validate coordinator auth, find target sessions, destroy them.
+    /// Handle close-session action: check close-session authority, then find and destroy
+    /// target sessions.
     ///
     /// NEW ACTION HANDLERS: resolve user-supplied target fields via
     /// `config::teams::resolve_agent_target` BEFORE privileged operations.
@@ -335,7 +399,8 @@ impl MailboxPoller {
             };
         let target = resolved_target.as_str();
 
-        // Re-check master token for coordinator auth bypass (independent of routing bypass above)
+        // Re-check master token for the close-session authority bypass
+        // (independent of routing bypass above)
         let is_master = if let Some(ref token_str) = msg.token {
             let master = app.master_required();
             accepts_close_session_token(master, token_str)
@@ -343,20 +408,8 @@ impl MailboxPoller {
             false
         };
 
-        if !is_master {
-            let discovered = teams::discover_teams();
-            if !teams::is_coordinator_of(&msg.from, target, &discovered) {
-                return self
-                    .reject_message(
-                        path,
-                        msg,
-                        &format!(
-                            "Not authorized: '{}' is not an orchestrator of '{}' team",
-                            msg.from, target
-                        ),
-                    )
-                    .await;
-            }
+        if !is_master && let Err(reason) = authorize_close_request(app, msg, target).await {
+            return self.reject_message(path, msg, &reason).await;
         }
 
         // Find all sessions for the target agent.
@@ -383,6 +436,11 @@ impl MailboxPoller {
                     .wait_for_restored_close_targets(app, target, restore_flag, &mut session_ids)
                     .await;
             }
+        }
+
+        // Sessions restored during the wait were not visible to the first check.
+        if !is_master && let Err(reason) = authorize_close_request(app, msg, target).await {
+            return self.reject_message(path, msg, &reason).await;
         }
 
         let force = msg.force.unwrap_or(false);
@@ -431,6 +489,22 @@ fn accepts_close_session_token(master: &MasterToken, token_str: &str) -> bool {
         let settings = crate::config::settings::load_settings();
         settings.root_token.as_deref() == Some(token_str)
     }
+}
+
+/// Rejects tokenless requests. Authentication has already rejected a supplied token that is
+/// neither root authority nor the live session token of `msg.from`.
+async fn authorize_close_request<S: MailboxHost>(
+    app: &S,
+    msg: &OutboxMessage,
+    target: &str,
+) -> Result<(), String> {
+    if msg.token.is_none() {
+        return Err("close-session requires a session token".to_string());
+    }
+    let project_paths = app.pty_settings().read().await.project_paths.clone();
+    let sessions = app.pty_sessions().read().await.list_sessions().await;
+    let cwds: Vec<String> = sessions.into_iter().map(|s| s.working_directory).collect();
+    teams::authorize_close_session(&msg.from, target, &project_paths, &cwds)
 }
 
 async fn resolve_close_session_target(
@@ -521,9 +595,16 @@ struct CloseSessionOutcome<'a> {
     session_ids: &'a [Uuid],
     closed_ids: Vec<String>,
     failure: Option<String>,
-    outcome_unknown: bool,
+    certainty: CloseOutcomeCertainty,
     actively_closed: bool,
-    may_complete_later: bool,
+}
+
+/// Whether the close result is known; `MayCompleteLater` also means unknown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CloseOutcomeCertainty {
+    Known,
+    Unknown,
+    MayCompleteLater,
 }
 
 impl<'a> CloseSessionOutcome<'a> {
@@ -534,9 +615,8 @@ impl<'a> CloseSessionOutcome<'a> {
             session_ids,
             closed_ids: Vec::new(),
             failure: None,
-            outcome_unknown: false,
+            certainty: CloseOutcomeCertainty::Known,
             actively_closed: false,
-            may_complete_later: false,
         }
     }
 
@@ -551,8 +631,11 @@ impl<'a> CloseSessionOutcome<'a> {
                 ..
             } = outcome
             {
-                self.may_complete_later = pending;
-                self.outcome_unknown = true;
+                self.certainty = if pending {
+                    CloseOutcomeCertainty::MayCompleteLater
+                } else {
+                    CloseOutcomeCertainty::Unknown
+                };
             }
             return false;
         }
@@ -575,9 +658,8 @@ async fn write_close_session_response(
         session_ids,
         closed_ids,
         failure,
-        outcome_unknown,
+        certainty,
         actively_closed,
-        may_complete_later,
     } = outcome;
     // Write response with details.
     //
@@ -606,8 +688,8 @@ async fn write_close_session_response(
             "status": status,
             "sessions_closed": closed_ids.len(),
             "reason": failure,
-            "outcome_unknown": outcome_unknown,
-            "may_complete_later": may_complete_later,
+            "outcome_unknown": certainty != CloseOutcomeCertainty::Known,
+            "may_complete_later": certainty == CloseOutcomeCertainty::MayCompleteLater,
             "session_ids": closed_ids,
             "requested_by": msg.from,
         });

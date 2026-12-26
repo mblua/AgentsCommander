@@ -1,14 +1,82 @@
-use super::{
-    classify_open_error, is_exact_not_found, open_regular_no_follow, parse_utf8_components,
-    ManifestFileKind, ManifestPathEncoding, ManifestPathIdentity, ManifestPathKey, ManifestSource,
-    OpenedRegularFile, ResourceBoundKind, SeedManifestError, SeedManifestRowWire, SeedManifestWire,
-    COVERAGE, COVERAGE_VERSION, MANAGED_HEADER, MAX_FIELD_BYTES, MAX_MANIFEST_BYTES,
-    MAX_MANIFEST_ROWS, SCHEMA_VERSION, SEED_MANIFEST_FILENAME,
+//! In-memory seed-manifest state and its strict wire conversion.
+//! Owns `ManifestState` (rows keyed by `ManifestPathKey`), `PublishedManifestRow`,
+//! the mutation journals for rollback, row validation, exact-size serialization and parsing.
+//! Also has bounded file reads and the lock-free `has_catalog_publication` query.
+//! Locking and atomic writes live in `guard.rs`; wire structs live in `wire.rs`.
+
+use super::handles::{
+    classify_open_error, is_exact_not_found, open_regular_no_follow, OpenedRegularFile,
 };
+use super::path_identity::{parse_utf8_components, ManifestPathIdentity, ManifestPathKey};
+use super::wire::{
+    ManifestDegradedReason, ManifestFileKind, ManifestPathEncoding, ManifestSource,
+    ResourceBoundKind, SeedManifestError, SeedManifestRowWire, SeedManifestWire, COVERAGE,
+    COVERAGE_VERSION, MANAGED_HEADER, MAX_FIELD_BYTES, MAX_MANIFEST_BYTES, MAX_MANIFEST_ROWS,
+    SCHEMA_VERSION, SEED_MANIFEST_FILENAME,
+};
+use crate::config::entity_creation::directories::parse_team_from_workgroup_name;
+use crate::config::entity_creation::names::validate_existing_name;
 use chrono::{DateTime, SecondsFormat, Utc};
 use std::collections::BTreeMap;
+use std::fmt;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+
+pub(crate) enum CanonicalSnapshot {
+    Writable {
+        raw: Vec<u8>,
+        state: ManifestState,
+        canonical: Option<OpenedRegularFile>,
+    },
+    ReadOnly {
+        reason: ManifestDegradedReason,
+        canonical: Option<OpenedRegularFile>,
+    },
+}
+
+impl fmt::Debug for CanonicalSnapshot {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Writable {
+                raw,
+                state,
+                canonical,
+            } => formatter
+                .debug_struct("WritableCanonicalSnapshot")
+                .field("raw_len", &raw.len())
+                .field("row_count", &state.rows.len())
+                .field("canonical_present", &canonical.is_some())
+                .finish(),
+            Self::ReadOnly { reason, canonical } => formatter
+                .debug_struct("ReadOnlyCanonicalSnapshot")
+                .field("reason", reason)
+                .field("canonical_present", &canonical.is_some())
+                .finish(),
+        }
+    }
+}
+
+impl CanonicalSnapshot {
+    pub(crate) fn reason(&self) -> Option<ManifestDegradedReason> {
+        match self {
+            Self::Writable { .. } => None,
+            Self::ReadOnly { reason, .. } => Some(*reason),
+        }
+    }
+
+    pub(crate) fn has_valid_existing_canonical(&self) -> bool {
+        matches!(
+            self,
+            Self::Writable {
+                canonical: Some(_),
+                ..
+            }
+        )
+    }
+}
+
+/// Relative path of the coding-agent catalog publication row.
+pub(crate) const CODING_AGENTS_CATALOG_REL_PATH: &str = ".ac/coding-agents/agents.json";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PublishedManifestRow {
@@ -54,7 +122,7 @@ impl PublishedManifestRow {
         Ok(row)
     }
 
-    /// #1318 - one coding-agent catalog publication row: `.ac/coding-agents/
+    /// One coding-agent catalog publication row: `.ac/coding-agents/
     /// agents.json`, `builtin` source, scope `catalog:coding-agents`. Records
     /// the WRITE, not content validity: a verbatim-migrated legacy catalog that
     /// does not parse still records its copy (the read path self-heals).
@@ -352,7 +420,7 @@ pub(crate) fn validate_row(row: &PublishedManifestRow) -> Result<(), SeedManifes
             let expected_scope = match row.path.serialized.as_str() {
                 ".ac/Context.AgentsCommander.md" => "context:agentscommander",
                 ".ac/Context.coordinator.md" => "context:coordinator",
-                // #1605: the per-platform `{{HOST_PLATFORM_RULES}}` files join the
+                // The per-platform `{{HOST_PLATFORM_RULES}}` files join the
                 // project-context scope set (mirrors
                 // `manifest_scope_for_project_context_filename` in session_context.rs;
                 // literals kept here to avoid a new module arc).
@@ -396,7 +464,7 @@ pub(crate) fn validate_row(row: &PublishedManifestRow) -> Result<(), SeedManifes
                         .to_string(),
                 ));
             }
-            if row.path.serialized != ".ac/coding-agents/agents.json" {
+            if row.path.serialized != CODING_AGENTS_CATALOG_REL_PATH {
                 return Err(SeedManifestError::Validation(format!(
                     "unsupported coding-agent catalog path {}",
                     row.path.serialized
@@ -430,17 +498,15 @@ pub(crate) fn parse_config_scope(scope: &str) -> Result<Vec<String>, SeedManifes
             "config scope must be config:.ac/<room>/<replica>/<dest>: {scope}"
         )));
     }
-    crate::commands::entity_creation::parse_team_from_workgroup_name(&components[1])
-        .map_err(SeedManifestError::Validation)?;
+    parse_team_from_workgroup_name(&components[1]).map_err(SeedManifestError::Validation)?;
     let agent = components[2].strip_prefix("__agent_").ok_or_else(|| {
         SeedManifestError::Validation(format!(
             "config scope replica must be named __agent_<name>: {}",
             components[2]
         ))
     })?;
-    crate::commands::entity_creation::validate_existing_name(agent, "Agent")
-        .map_err(SeedManifestError::Validation)?;
-    crate::config::settings::validate_config_seed_dest(&components[3])
+    validate_existing_name(agent, "Agent").map_err(SeedManifestError::Validation)?;
+    crate::config::seed_destination::validate_config_seed_dest(&components[3])
         .map_err(SeedManifestError::Validation)?;
     Ok(components)
 }
@@ -715,7 +781,7 @@ pub(crate) fn read_bounded_file(
     Ok(raw)
 }
 
-/// #1968 - narrow READ-ONLY query: does this project's seed manifest carry a
+/// Narrow READ-ONLY query: does this project's seed manifest carry a
 /// canonical coding-agent catalog publication row for
 /// `.ac/coding-agents/agents.json`?
 ///
@@ -764,7 +830,7 @@ pub(crate) fn has_catalog_publication(project_root: &Path) -> Result<bool, SeedM
     }
     let state = parse_manifest_bytes(&raw)?;
     let identity =
-        ManifestPathIdentity::from_relative_path(Path::new(".ac/coding-agents/agents.json"))?;
+        ManifestPathIdentity::from_relative_path(Path::new(CODING_AGENTS_CATALOG_REL_PATH))?;
     Ok(state.rows.values().any(|row| {
         row.path == identity
             && row.kind == ManifestFileKind::CodingAgentCatalog

@@ -11,7 +11,7 @@ import { remoteActivityStore } from "../stores/remote-activity";
 import { configuredReplicaRepoBadges } from "./replica-repo-badges";
 
 export function replicaSessionName(room: AcWorkgroup, replica: AcAgentReplica): string {
-  return `${room.name}/${replica.name}`;
+  return replica.sessionName ?? `${room.name}/${replica.name}`;
 }
 
 function normalizedReplicaSessionPath(path: string | null | undefined): string | null {
@@ -19,15 +19,26 @@ function normalizedReplicaSessionPath(path: string | null | undefined): string |
   return trimmed ? normalizeProjectPathForCompare(trimmed) : null;
 }
 
-export function findReplicaSession(room: AcWorkgroup, replica: AcAgentReplica): Session | undefined {
+export function findReplicaSession(
+  room: AcWorkgroup,
+  replica: AcAgentReplica,
+  sessions: readonly Session[] = sessionsStore.sessions
+): Session | undefined {
   const expectedName = replicaSessionName(room, replica);
   const expectedPath = normalizedReplicaSessionPath(replica.path);
   if (!expectedPath) return undefined;
 
-  return sessionsStore.sessions.find(
+  return sessions.find(
     (session) =>
       session.name === expectedName &&
       normalizedReplicaSessionPath(session.workingDirectory) === expectedPath
+  );
+}
+
+export function hasSessionInFolder(path: string, sessions: readonly Session[]): boolean {
+  const expected = normalizedReplicaSessionPath(path);
+  return expected !== null && sessions.some(
+    (session) => normalizedReplicaSessionPath(session.workingDirectory) === expected
   );
 }
 
@@ -65,7 +76,7 @@ export function configuredReplicaRepoBadgesLive(
   );
 }
 
-/** #2202 - the SAME rule the room row's `repoBadges()` memo uses (session
+/** The SAME rule the room row's `repoBadges()` memo uses (session
  *  `gitRepos` first, configured badges as fallback), reading the SAME
  *  `findReplicaSession` the row reads, so the rail counter and the row tint
  *  cannot disagree for one room in one frame. */
@@ -76,7 +87,7 @@ export function replicaRepoBadgesLive(room: AcWorkgroup, replica: AcAgentReplica
     : configuredReplicaRepoBadgesLive(replica, room);
 }
 
-/** #2202 - the coordinator gate matches the row's `isCoord()` term: a
+/** The coordinator gate matches the row's `isCoord()` term: a
  *  non-coordinator replica's CI counts on no surface. */
 export function replicaCiRunning(room: AcWorkgroup, replica: AcAgentReplica): boolean {
   if (!replica.isCoordinator) return false;
@@ -110,7 +121,10 @@ export function roomHasBlockedMenu(room: AcWorkgroup): boolean {
 }
 
 /** Raw room policy shared by the confirmation observer. */
-export function isRoomSessionBusy(session: Session | null | undefined, comanaged: boolean): boolean {
+export function isRoomSessionBusy(
+  session: Session | null | undefined,
+  comanaged: boolean
+): boolean {
   if (!session || sessionRuntimeState(session.status) === "exited") return false;
   return comanaged || isSessionWorking(session);
 }
@@ -118,6 +132,9 @@ export function isRoomSessionBusy(session: Session | null | undefined, comanaged
 export function roomIsRawActive(room: AcWorkgroup): boolean {
   return room.agents.some((replica) => {
     const session = findReplicaSession(room, replica);
-    return isRoomSessionBusy(session, !!session && !!sessionsStore.comanagedBySessionId[session.id]);
+    return isRoomSessionBusy(
+      session,
+      !!session && !!sessionsStore.comanagedBySessionId[session.id]
+    );
   }) || roomCiRunning(room);
 }

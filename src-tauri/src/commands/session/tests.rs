@@ -57,6 +57,7 @@ mod resume_policy;
 mod root_agent;
 mod samplers;
 mod support;
+mod temp_room_bare;
 
 pub(crate) use backends::ScriptedSpawnBackend;
 use backends::{BarrierDestroyBackend, FailingSpawnBackend, GatedSpawnBackend};
@@ -143,7 +144,7 @@ fn inner_matched_selection_loads_once() {
     call(tmp.path(), "via-new-b");
 }
 
-// ---- #3532 P14: context-history state registration (Tauri edge harness) -------------------
+// ---- P14: context-history state registration (Tauri edge harness) -------------------
 
 type HistoryReceiver = tokio::sync::mpsc::Receiver<crate::history_runtime::IngressMessage>;
 

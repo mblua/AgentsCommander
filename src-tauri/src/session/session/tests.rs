@@ -126,7 +126,7 @@ fn session_info_from_session_copies_telegram_bot_id_internally() {
     assert_eq!(info.telegram_bot_id.as_deref(), Some("bot-1"));
 }
 
-// #2451 - match carrier plumbing: always on the wire, `null` when unset.
+// Match carrier plumbing: always on the wire, `null` when unset.
 #[test]
 fn session_info_serializes_match_tier_as_null_when_absent() {
     let json = serde_json::to_value(SessionInfo::from(&sample_session(None)))
@@ -175,7 +175,7 @@ fn session_info_serialization_does_not_expose_telegram_bot_id() {
     assert!(json.get("telegramBotId").is_none());
 }
 
-// #1088: context_percent is an internal carrier for snapshot_sessions,
+// `context_percent` is an internal carrier for snapshot_sessions,
 // mapped by From<&Session> but kept off the frontend IPC wire (badge path
 // untouched).
 #[test]
@@ -214,23 +214,39 @@ fn live_session_record_requires_id_and_non_exited_status() {
     ));
 }
 
-// ── find_workgroup_task_path_for_cwd — issue #107 ──
+// ── find_workgroup_task_path_for_cwd ──
 
 #[test]
 fn find_workgroup_task_path_returns_path_when_cwd_is_workgroup_root() {
-    let p = find_workgroup_task_path_for_cwd(r"C:\proj\.ac\wg-3-team");
+    let p = find_workgroup_task_path_for_cwd(if cfg!(windows) {
+        r"C:\proj\.ac\wg-3-team"
+    } else {
+        "/proj/.ac/wg-3-team"
+    });
     assert_eq!(
         p,
-        Some(std::path::PathBuf::from(r"C:\proj\.ac\wg-3-team\TASK.md"))
+        Some(std::path::PathBuf::from(if cfg!(windows) {
+            r"C:\proj\.ac\wg-3-team\TASK.md"
+        } else {
+            "/proj/.ac/wg-3-team/TASK.md"
+        }))
     );
 }
 
 #[test]
 fn find_workgroup_task_path_walks_up_from_replica_dir() {
-    let p = find_workgroup_task_path_for_cwd(r"C:\proj\.ac\wg-3-team\__agent_dev-rust");
+    let p = find_workgroup_task_path_for_cwd(if cfg!(windows) {
+        r"C:\proj\.ac\wg-3-team\__agent_dev-rust"
+    } else {
+        "/proj/.ac/wg-3-team/__agent_dev-rust"
+    });
     assert_eq!(
         p,
-        Some(std::path::PathBuf::from(r"C:\proj\.ac\wg-3-team\TASK.md"))
+        Some(std::path::PathBuf::from(if cfg!(windows) {
+            r"C:\proj\.ac\wg-3-team\TASK.md"
+        } else {
+            "/proj/.ac/wg-3-team/TASK.md"
+        }))
     );
 }
 
@@ -239,6 +255,8 @@ fn find_workgroup_task_path_returns_none_outside_workgroup() {
     assert_eq!(find_workgroup_task_path_for_cwd(r"C:\Users\me\misc"), None);
 }
 
+// The verbatim UNC prefix exists only on Windows; the two path-walk tests cover Unix.
+#[cfg(windows)]
 #[test]
 fn find_workgroup_task_path_handles_unc_prefix_input() {
     // The helper is a pure path walk; it does not strip `\\?\` itself —
@@ -251,7 +269,7 @@ fn find_workgroup_task_path_handles_unc_prefix_input() {
     assert!(p.ends_with(r"\wg-3-team\TASK.md"));
 }
 
-// --- #1028: SessionRepo.dirty is backend-authoritative and never restored ---
+// --- SessionRepo.dirty is backend-authoritative and never restored ---
 
 /// The whole point of `skip_deserializing`. A `sessions.json` written before the app
 /// closed can hold `dirty: true` from a worktree state that is long gone; restoring
@@ -278,7 +296,7 @@ fn session_repo_dirty_is_never_deserialized() {
     );
 }
 
-/// Back-compat: `sessions.json` from before #1028 has no `dirty` key at all.
+/// Back-compat: `sessions.json` from older builds has no `dirty` key at all.
 #[test]
 fn session_repo_without_dirty_key_restores_as_none() {
     let old = r#"{"label":"A","sourcePath":"C:/a","branch":"main"}"#;
@@ -362,4 +380,27 @@ fn is_working_ignores_pending_review() {
         idle.pending_review = pending_review;
         assert!(!is_working(&idle));
     }
+}
+
+#[test]
+fn session_debug_redacts_token() {
+    let mut s = sample_session(None);
+    s.token = Uuid::new_v4();
+    let out = format!("{s:?}");
+    assert!(!out.contains(&s.token.to_string()));
+    assert!(!out.contains(&s.token.simple().to_string()));
+    assert!(out.contains("[REDACTED]"));
+    assert!(out.contains("Session 1"));
+}
+
+#[test]
+fn session_info_debug_redacts_token() {
+    let mut s = sample_session(None);
+    s.token = Uuid::new_v4();
+    let info = SessionInfo::from(&s);
+    let out = format!("{info:?}");
+    assert!(!out.contains(&s.token.to_string()));
+    assert!(!out.contains(&s.token.simple().to_string()));
+    assert!(out.contains("[REDACTED]"));
+    assert!(out.contains("Session 1"));
 }

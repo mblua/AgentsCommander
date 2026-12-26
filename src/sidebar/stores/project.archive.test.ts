@@ -7,7 +7,7 @@ vi.mock("../../shared/ipc", () => ipcMock);
 
 import { projectStore } from "./project";
 
-const PROJECT_PATH = "C:\\Users\\Maria\\Project";
+const PROJECT_PATH = "C:\\Users\\Tester\\Project";
 
 function discovery() {
   return {
@@ -19,7 +19,7 @@ function discovery() {
   };
 }
 
-describe("projectStore archive operations (#881)", () => {
+describe("projectStore archive operations", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     projectStore.clear();
@@ -71,23 +71,26 @@ describe("projectStore archive operations (#881)", () => {
     expect(projectStore.archivedPaths).toEqual([]);
   });
 
-  it("unarchives via the backend registration path, discovers, appends, and clears archivedPaths", async () => {
-    await projectStore.initFromSettings([], null, [PROJECT_PATH]);
-    expect(projectStore.archivedPaths).toEqual([PROJECT_PATH]);
-    m.unarchive.mockResolvedValueOnce({
-      path: "C:\\Users\\Maria\\Project",
-      registered: true,
-      created: false,
-    });
+  it(
+    "unarchives via the backend registration path, discovers, appends, and clears archivedPaths",
+    async () => {
+      await projectStore.initFromSettings([], null, [PROJECT_PATH]);
+      expect(projectStore.archivedPaths).toEqual([PROJECT_PATH]);
+      m.unarchive.mockResolvedValueOnce({
+        path: "C:\\Users\\Tester\\Project",
+        registered: true,
+        created: false,
+      });
 
-    await projectStore.unarchiveProject("c:/users/maria/project");
+      await projectStore.unarchiveProject("c:/users/tester/project");
 
-    expect(m.unarchive).toHaveBeenCalledWith("c:/users/maria/project");
-    expect(m.discover).toHaveBeenCalledWith(PROJECT_PATH);
-    expect(projectStore.archivedPaths).toEqual([]);
-    expect(projectStore.projects).toHaveLength(1);
-    expect(projectStore.projects[0].path).toBe(PROJECT_PATH);
-  });
+      expect(m.unarchive).toHaveBeenCalledWith("c:/users/tester/project");
+      expect(m.discover).toHaveBeenCalledWith(PROJECT_PATH);
+      expect(projectStore.archivedPaths).toEqual([]);
+      expect(projectStore.projects).toHaveLength(1);
+      expect(projectStore.projects[0].path).toBe(PROJECT_PATH);
+    }
+  );
 
   it("initFromSettings seeds archivedPaths", async () => {
     await projectStore.initFromSettings([], null, ["C:\\Archived"]);

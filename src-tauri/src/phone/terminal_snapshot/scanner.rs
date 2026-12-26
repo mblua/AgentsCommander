@@ -1,3 +1,8 @@
+//! Terminal snapshot mailbox scanner: `SnapshotMailboxScanner` finds, claims and
+//! dispatches snapshot requests per requester root (`scan_root`, `startup_sweep_root`).
+//! Verifies scan directories and private file modes before claiming (`claim_request`).
+//! Request processing is in `process`; task tracking at shutdown is in `shutdown`.
+
 use super::failure::record_host_ingress_failure;
 use super::process::process_claimed;
 use super::process::TerminalSnapshotHost;
@@ -6,16 +11,16 @@ use super::publish::protocol_cleanup_name;
 use super::publish::protocol_request_name;
 use super::publish::safe_remove;
 use super::publish::sweep_directory;
+use super::request::CURSOR_CAP;
+use super::request::MAX_DIRECTORY_ENTRIES;
+use super::request::MAX_PER_POLL;
+use super::request::REQUEST_DIRECTORY;
+use super::request::RESPONSE_DIRECTORY;
+use super::request::RESPONSE_TTL;
 use super::shutdown::ScannerTaskCleanup;
 use super::shutdown::ScannerTaskOwnership;
 use super::shutdown::SnapshotScannerShutdownOwner;
 use super::task::SnapshotTaskHost;
-use super::CURSOR_CAP;
-use super::MAX_DIRECTORY_ENTRIES;
-use super::MAX_PER_POLL;
-use super::REQUEST_DIRECTORY;
-use super::RESPONSE_DIRECTORY;
-use super::RESPONSE_TTL;
 use crate::filesystem::terminal_snapshots;
 use std::collections::HashMap;
 use std::path::Path;
@@ -101,7 +106,7 @@ fn verified_scan_directories(requester_root: &Path) -> Option<ScanDirectories> {
 }
 
 impl SnapshotMailboxScanner {
-    /// (#1399) For a delivery-only poller. Reuses whatever owner is currently
+    /// For a delivery-only poller. Reuses whatever owner is currently
     /// registered, so no second owner is created, and falls back to a
     /// non-registering owner rather than to `Default`, whose hand-written impl
     /// writes itself into the process-global `ACTIVE_SCANNER_SHUTDOWN_OWNER`
@@ -109,8 +114,8 @@ impl SnapshotMailboxScanner {
     /// the shutdown drain.
     ///
     /// (R8) Deliberately "whatever is currently registered" and not "the live
-    /// owner": `active()` returns whatever registered LAST, and while #1403 is
-    /// open that is an `api::dispatcher` throwaway roughly twice a second, not
+    /// owner": `active()` returns whatever registered LAST, and currently
+    /// that is an `api::dispatcher` throwaway roughly twice a second, not
     /// the long-lived poller's owner. Harmless, because a delivery poller never
     /// spawns a scanner task and so never uses the owner it holds.
     ///

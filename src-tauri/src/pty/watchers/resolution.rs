@@ -1,13 +1,29 @@
+//! Resolves which configured watchers reach which agent, within the per-agent budget, and
+//! returns notices instead of logging them. Pure: no logging, no locks, no I/O, so the engine
+//! and the Settings preview get the same answer. Matching patterns against frames is done in
+//! `evaluation.rs`.
+
 use crate::config::coding_agents_catalog::command_executable_basename;
 use crate::config::settings::WatcherDedupe;
 use crate::config::settings::WatcherEntry;
 use crate::config::settings::WatcherMode;
-use crate::pty::watchers::MAX_DEDUPE_WINDOW_MS;
-use crate::pty::watchers::WATCHERS_PER_AGENT_BUDGET;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
+
+/// How many watchers may run on one agent. Resolution takes the first 8 in `BTreeMap` key
+/// order, which is alphabetical over user-chosen ids, so adding a watcher named `aaa-test`
+/// really can displace the eighth. That is why the dropped ones are both logged and reported
+/// per row by `preview_watcher_reach`, instead of leaving the user with a log line.
+pub const WATCHERS_PER_AGENT_BUDGET: usize = 8;
+
+/// `dedupeWindowMs` is clamped to this on read.
+///
+/// Without it, a large window plus a `row` key would grow the key set to every distinct row
+/// seen in that window; the 256-key bound per `(watcher, session)` is the other half of the
+/// same defence.
+pub const MAX_DEDUPE_WINDOW_MS: u64 = 60_000;
 
 /// One enabled, well-formed watcher, ready for a tick.
 ///

@@ -9,10 +9,15 @@ import {
   resetUiStoresForTests,
   waitFor,
 } from "../../shared/testing/ui-harness";
-import { acDiscoveryTransport, agentRowSel, filterSel, replicaRowSel } from "./ac-discovery-fixture";
+import {
+  acDiscoveryTransport,
+  agentRowSel,
+  filterSel,
+  replicaRowSel
+} from "./ac-discovery-fixture";
 import { ROW_KEY_PROXY_CLASS } from "./RowKeyProxy";
 
-// #2659 - the agent and replica rows open the Coding Agent picker by keyboard
+// The agent and replica rows open the Coding Agent picker by keyboard
 // through their row key proxy; mouse click and right-click are unchanged.
 
 const press = (key: string) => (row: HTMLElement) => {
@@ -21,7 +26,7 @@ const press = (key: string) => (row: HTMLElement) => {
   proxy!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
 };
 
-describe("AcDiscoveryPanel row keyboard access (#2659)", () => {
+describe("AcDiscoveryPanel row keyboard access", () => {
   let cleanupDom: (() => void) | null = null;
   let rendered: ReturnType<typeof renderWithFakeTransport>;
 
@@ -47,7 +52,11 @@ describe("AcDiscoveryPanel row keyboard access (#2659)", () => {
   };
 
   for (const [label, sel] of [["agent", agentRowSel], ["replica", replicaRowSel]] as const) {
-    for (const [name, act] of [["Enter", press("Enter")], ["Space", press(" ")], ["click", click]] as const) {
+    for (const [name, act] of [
+      ["Enter", press("Enter")],
+      ["Space", press(" ")],
+      ["click", click]
+    ] as const) {
       it(`opens the picker once from the ${label} row with ${name}`, async () => {
         const r = await row(sel);
         expect(document.querySelector(filterSel)).toBeNull();
@@ -60,7 +69,9 @@ describe("AcDiscoveryPanel row keyboard access (#2659)", () => {
 
   it("right-click on the replica row still opens its context menu", async () => {
     contextMenu(await row(replicaRowSel));
-    await waitFor(() => expect(document.body.querySelector(".session-context-option")).not.toBeNull());
+    await waitFor(() =>
+      expect(document.body.querySelector(".session-context-option")).not.toBeNull()
+    );
     expect(document.querySelector(filterSel)).toBeNull();
   });
 });

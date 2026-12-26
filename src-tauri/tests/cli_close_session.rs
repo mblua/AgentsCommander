@@ -7,32 +7,16 @@
 //! outbox files written by the CLI subprocess. On non-Windows the simulator
 //! remains an in-process Rust helper.
 
+use cli_test_fixture::{self as cli_binary, spawn_lock, Fixture as Tmp};
+#[cfg(not(target_os = "windows"))]
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, MutexGuard};
 
 #[cfg(not(target_os = "windows"))]
 use std::sync::mpsc;
 #[cfg(not(target_os = "windows"))]
 use std::time::{Duration, Instant};
-
-/// Excludes one test's open write descriptor on a freshly copied binary from
-/// overlapping another test's fork/exec.
-///
-/// These tests run in parallel and each copies the binary into its own temp dir
-/// before exec'ing it. `Command::spawn` forks, and the child inherits the write
-/// descriptor another thread still holds on *its* copy; exec'ing a binary that
-/// any process holds open for writing fails with `ETXTBSY`. Covering both the
-/// copy and the spawn closes that window. The lock is released before output is
-/// collected, so the binary runs themselves still overlap.
-static SPAWN_LOCK: Mutex<()> = Mutex::new(());
-
-fn spawn_lock() -> MutexGuard<'static, ()> {
-    // A test that panics elsewhere must not disable the guard for the rest.
-    SPAWN_LOCK
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 fn command_for_binary(bin: &Path) -> Command {
     let mut command = Command::new(bin);
@@ -46,44 +30,6 @@ fn command_for_binary(bin: &Path) -> Command {
 fn config_dir_for_bin(bin: &Path) -> PathBuf {
     let stem = bin.file_stem().expect("bin stem").to_string_lossy();
     bin.parent().expect("bin parent").join(format!(".{stem}"))
-}
-
-struct Tmp(PathBuf);
-impl Drop for Tmp {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-impl Tmp {
-    fn new(prefix: &str) -> Self {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        std::process::id().hash(&mut h);
-        std::thread::current().id().hash(&mut h);
-        let path = std::env::temp_dir().join(format!(
-            "ac-{}-{}-{}",
-            prefix,
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos()),
-            h.finish()
-        ));
-        std::fs::create_dir_all(&path).expect("create tmp dir");
-        Self(path)
-    }
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-fn copy_binary_into(tmp: &Path) -> PathBuf {
-    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let dst = tmp.join(src.file_name().expect("binary file name"));
-    {
-        let _guard = spawn_lock();
-        std::fs::copy(src, &dst).expect("copy binary");
-    }
-    dst
 }
 
 struct Fixture {
@@ -421,20 +367,15 @@ fn spawn_daemon_simulator(
 }
 
 #[cfg(not(target_os = "windows"))]
-fn simulate_daemon_response(
+fn wait_for_ready_outbox_message(
     outbox_dir: &Path,
-    responses_dir: &Path,
-    response_body: &str,
-    expected_target: &str,
-    expected_timeout_secs: u32,
-    mode: &str,
     overall_timeout: Duration,
-) -> Result<String, String> {
+) -> Result<(PathBuf, String, serde_json::Value, String, String), String> {
     let start = Instant::now();
     let poll = Duration::from_millis(50);
     let mut last_readiness_error = None::<String>;
 
-    let (msg_path, body, msg, msg_id, request_id) = loop {
+    loop {
         if start.elapsed() >= overall_timeout {
             return Err(match last_readiness_error {
                 Some(e) => format!(
@@ -450,7 +391,7 @@ fn simulate_daemon_response(
             let mut files: Vec<_> = rd
                 .flatten()
                 .map(|entry| entry.path())
-                .filter(|p| p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("json"))
+                .filter(|p| p.is_file() && p.extension().and_then(OsStr::to_str) == Some("json"))
                 .collect();
             files.sort();
             files.into_iter().next()
@@ -506,8 +447,22 @@ fn simulate_daemon_response(
         let msg_id = msg_id.to_string();
         let request_id = request_id.to_string();
 
-        break (path, body, msg, msg_id, request_id);
-    };
+        break Ok((path, body, msg, msg_id, request_id));
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn simulate_daemon_response(
+    outbox_dir: &Path,
+    responses_dir: &Path,
+    response_body: &str,
+    expected_target: &str,
+    expected_timeout_secs: u32,
+    mode: &str,
+    overall_timeout: Duration,
+) -> Result<String, String> {
+    let (msg_path, body, msg, msg_id, request_id) =
+        wait_for_ready_outbox_message(outbox_dir, overall_timeout)?;
 
     if mode == "reject" {
         // §1440: el daemon rechaza antes de validar el contrato y antes de
@@ -924,4 +879,65 @@ stderr: {stderr}"
         "stdout must begin with the complete response JSON (no torn prefix \
             may reach stdout); got: {stdout}"
     );
+}
+
+// #5335 P02: a session token runs the CLI authority check; allowed closes reach the daemon.
+#[test]
+fn session_authority_reaches_daemon_and_returns_normally() {
+    let tmp = Tmp::new("close-authority");
+    let mut fix = build_fixture(tmp.path(), "lead");
+    let ac = tmp.path().join("proj").join(".ac");
+    let team = ac.join("_team_test");
+    for dir in [&team, &ac.join("_agent_lead"), &ac.join("_agent_worker")] {
+        std::fs::create_dir_all(dir).expect("create team fixture dir");
+    }
+    std::fs::create_dir_all(ac.join("wg-1-test").join("__agent_worker")).expect("worker replica");
+    std::fs::write(
+        team.join("config.json"),
+        r#"{"agents":["_agent_lead","_agent_worker"],"coordinator":"_agent_lead","repos":[]}"#,
+    )
+    .expect("write team config");
+    let root_agent = config_dir_for_bin(&fix.bin).join("ac-root-agent");
+    std::fs::create_dir_all(&root_agent).expect("create Root dir");
+    fix.master = "6f1c2a3b-4d5e-4f60-8a71-92b3c4d5e6f7".to_string();
+    let stem = fix.bin.file_stem().unwrap().to_string_lossy().to_string();
+    let cases = [
+        (
+            fix.agent_root.clone(),
+            "proj:wg-1-test/worker",
+            "proj:wg-1-test/lead",
+        ),
+        (
+            root_agent,
+            "proj:wg-1-test/lead",
+            "agentscommander://root-agent",
+        ),
+    ];
+    for (root, target, from) in cases {
+        fix.agent_root = root;
+        let response = close_response("closed", 1, &["s-1"], target);
+        let (code, stdout, stderr, sim_out, sim_err) =
+            run_close_session_with_simulator(tmp.path(), &fix, response.clone(), target, "5");
+        assert_eq!(
+            code,
+            Some(0),
+            "{from}: stdout: {stdout}\nstderr: {stderr}\nsim: {sim_out} {sim_err}"
+        );
+        assert!(stdout.starts_with(&response), "{from}: got stdout {stdout}");
+        let delivered = fix.agent_root.join(format!(".{stem}/outbox/delivered"));
+        let files: Vec<_> = std::fs::read_dir(&delivered)
+            .expect("delivered dir")
+            .flatten()
+            .collect();
+        assert_eq!(files.len(), 1, "{from}: one delivered message");
+        let body = std::fs::read_to_string(files[0].path()).expect("read delivered");
+        let msg: serde_json::Value = serde_json::from_str(&body).expect("delivered JSON");
+        assert_eq!(msg["from"], from, "{from}: delivered message sender");
+    }
+}
+
+fn copy_binary_into(tmp: &Path) -> PathBuf {
+    let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
+    let name = src.file_name().expect("binary file name").to_string_lossy();
+    cli_binary::place_binary(src, tmp, &name)
 }

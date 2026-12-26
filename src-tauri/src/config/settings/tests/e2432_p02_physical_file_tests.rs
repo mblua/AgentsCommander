@@ -73,14 +73,14 @@ fn e2432_p02_registered_scoped_save_raw_alias_and_fresh_revision() {
         raw["agents"][0]["extension"],
         source()["agents"][0]["extension"]
     );
-    assert_eq!(
-        raw["codingAgentProfiles"]["profilesByBaseHash"][&hash]["B"]["opaque"],
-        json!({"keep":true})
-    );
+    // #5910: the only row left `hash`, so its set moved with the row.
+    assert!(raw["codingAgentProfiles"]["profilesByBaseHash"]
+        .get(&hash)
+        .is_none());
     let new_hash = configuration_identity("tool --new", &[]);
     assert_eq!(
-        raw["codingAgentProfiles"]["profilesByBaseHash"][&new_hash],
-        raw["codingAgentProfiles"]["profilesByBaseHash"][&hash]
+        raw["codingAgentProfiles"]["profilesByBaseHash"][&new_hash]["B"]["opaque"],
+        json!({"keep":true})
     );
     assert!(raw["codingAgentProfiles"].get("profilesByAgent").is_none());
     assert_eq!(std::fs::read(&path).unwrap(), main);
@@ -349,9 +349,10 @@ fn e2432_p02_profile_edits_preserve_unknowns_and_reject_duplicate_or_orphan_targ
         edits(json!({"rows":[{"entryHint":"same","action":"delete","patch":{}}],"profileSets":[]}));
     let removed = prepare_agent_file_edits(&after, true, &deletion).unwrap();
     assert!(removed["agents"].as_array().unwrap().is_empty());
+    // #5910: deleting the last row releases its set.
     assert_eq!(
         removed["codingAgentProfiles"]["profilesByBaseHash"],
-        after["codingAgentProfiles"]["profilesByBaseHash"]
+        json!({})
     );
 }
 
@@ -393,4 +394,77 @@ fn e2432_p02_registered_atomic_failure_retains_actual_revision_and_owner() {
     let (_, actual) = selected(&owner, &path);
     assert_eq!(actual.revision, before.revision);
     assert_eq!(actual.rows[0].raw["label"], json!("Own"));
+}
+
+// #5288: an agent-file edit never adds a row to a shared configuration identity.
+fn identity_file(registered: bool, rows: &[(&str, &str, &str)]) -> Value {
+    let key = if registered { "id" } else { "key" };
+    let agents: Vec<Value> = rows
+        .iter()
+        .map(|(id, label, command)| {
+            let mut row = json!({key:id,"label":label,"color":"blue","baseCommand":command});
+            if !registered {
+                row["description"] = json!("d");
+            }
+            row
+        })
+        .collect();
+    if registered {
+        let profiles = json!({"profilesByAgent":{},"profileLabelsByAgent":{}});
+        json!({"agents":agents,"codingAgentProfiles":profiles})
+    } else {
+        json!({"schemaVersion":1,"agents":agents})
+    }
+}
+
+fn identity_upsert(hint: &str, patch: Value) -> AgentFileEdits {
+    edits(json!({"rows":[{"entryHint":hint,"action":"upsert","patch":patch}],"profileSets":[]}))
+}
+
+#[test]
+fn agent_file_edit_refuses_new_identity_duplicate() {
+    for registered in [true, false] {
+        let raw = identity_file(
+            registered,
+            &[("one", "One", "tool"), ("two", "Two", "other")],
+        );
+        let mut patch = json!({"label":"Three","color":"blue","baseCommand":"tool"});
+        if !registered {
+            patch["description"] = json!("d");
+        }
+        let added = identity_upsert("three", patch);
+        let error = prepare_agent_file_edits(&raw, registered, &added).unwrap_err();
+        assert!(error.contains("DuplicateConfigurationIdentity"), "{error}");
+        assert!(error.contains("'One'"), "{error}");
+        let edited = identity_upsert("two", json!({"baseCommand":"TO OL"}));
+        let error = prepare_agent_file_edits(&raw, registered, &edited).unwrap_err();
+        assert!(error.contains("'One'"), "{error}");
+    }
+}
+
+#[test]
+fn agent_file_edit_earlier_row_names_later() {
+    for registered in [true, false] {
+        let raw = identity_file(
+            registered,
+            &[("one", "One", "tool"), ("two", "Two", "other")],
+        );
+        let edited = identity_upsert("one", json!({"baseCommand":"other"}));
+        let error = prepare_agent_file_edits(&raw, registered, &edited).unwrap_err();
+        assert!(error.contains("'Two'"), "{error}");
+        assert!(!error.contains("'One'"), "{error}");
+    }
+}
+
+#[test]
+fn agent_file_edit_keeps_existing_duplicates() {
+    for registered in [true, false] {
+        let raw = identity_file(
+            registered,
+            &[("one", "One", "tool"), ("two", "Two", "tool")],
+        );
+        let edited = identity_upsert("two", json!({"label":"Renamed"}));
+        let after = prepare_agent_file_edits(&raw, registered, &edited).unwrap();
+        assert_eq!(after["agents"][1]["label"], "Renamed");
+    }
 }

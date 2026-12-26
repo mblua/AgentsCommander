@@ -1,14 +1,24 @@
+//! Runs the remote watcher's queries: one compare and one CI query per key through the `gh`
+//! spawner seam, with a per-call timeout, plus the production `gh` and local git spawners and the
+//! room map. It owns no long-lived state.
+//! It does NOT build `gh` arguments (that is `gh_command`) or parse the answers (`ci_parse`).
+
 use std::collections::HashMap;
 use std::path::Path;
+use std::time::Duration;
 
 use crate::process::github::{self, QueryError};
 
-use super::{
-    build_gh_command_spec, corroborate_ci_run, failure_kind, merge_ci_observations,
-    parse_ci_response, parse_compare_response, CiCompletionDecision, CiCompletionState, CiState,
-    FailureKind, GhCallOutput, GhCommandSpec, GhQuery, GhSpawner, KeyOutcome, KeyPlan, QueryKey,
-    CALL_TIMEOUT,
+use super::ci_parse::{
+    corroborate_ci_run, merge_ci_observations, parse_ci_response, parse_compare_response,
+    CiCompletionDecision, CiCompletionState, CompareAnswer, QueryKey,
 };
+use super::gh_command::{build_gh_command_spec, GhCommandSpec, GhQuery};
+use super::seams::{run_query, CiState, FailureKind, GhCallOutput, GhSpawner};
+use super::sweeper_state::{KeyOutcome, KeyPlan};
+
+/// Bound on one `gh` call and one local git call. Hanging is not an answer.
+const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) fn room_map(
     git_state: &crate::pty::git_watcher::GitState,
@@ -151,7 +161,7 @@ fn unproven_ci_run(completion: &CiCompletionState) -> Option<u64> {
         .map(|run| run.id)
 }
 
-async fn query_compare(spawner: &GhSpawner, gh: &Path, key: &QueryKey) -> super::CompareAnswer {
+async fn query_compare(spawner: &GhSpawner, gh: &Path, key: &QueryKey) -> CompareAnswer {
     match build_gh_command_spec(
         gh,
         GhQuery::Compare {
@@ -184,21 +194,6 @@ async fn query_ci(
             .await
         }
         Err(_) => Err(FailureKind::Other),
-    }
-}
-
-pub(crate) async fn run_query<T, P>(
-    spawner: &GhSpawner,
-    spec: GhCommandSpec,
-    parse: P,
-) -> Result<T, FailureKind>
-where
-    P: FnOnce(&str) -> Result<T, FailureKind>,
-{
-    match (spawner)(spec).await {
-        Ok(output) if output.success => parse(&output.stdout),
-        Ok(output) => Err(failure_kind(&output)),
-        Err(kind) => Err(kind),
     }
 }
 

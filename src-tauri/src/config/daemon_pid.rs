@@ -1,6 +1,6 @@
 //! Daemon PID file: written by the daemon at startup, removed on graceful exit.
 //! Used by CLI verbs (`list-sessions`) to detect whether `sessions.json` is
-//! authoritative or stale. See #231.
+//! authoritative or stale.
 //!
 //! Format: a single line containing the daemon's PID as a u32, no whitespace.
 
@@ -97,13 +97,9 @@ fn is_pid_alive(pid: u32) -> bool {
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
-    // SAFETY: All three Win32 calls receive scalar arguments only (a raw u32
-    // PID, the BOOL constant FALSE, and feature-flag constants); no pointers
-    // into our address space are aliased, no buffers are shared across calls.
-    // The handle returned by OpenProcess is owned by this function: it is
-    // consumed by GetExitCodeProcess and then closed by CloseHandle before we
-    // return. `code` is a stack u32 written by GetExitCodeProcess; no escape.
-    // GetLastError is thread-local.
+    // SAFETY: OpenProcess takes scalar flags/PID; null is checked before use. A non-null handle
+    // stays open through the synchronous GetExitCodeProcess, which writes live u32 `code`, then
+    // is closed once. GetLastError has no pointer preconditions; it reads this thread's error.
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
         if handle.is_null() {
@@ -124,9 +120,9 @@ fn is_pid_alive(pid: u32) -> bool {
     }
 }
 
-/// #2394: Unix liveness shares the #2382 probe (`kill(pid, 0)`, EPERM = alive,
+/// Unix liveness shares the probe (`kill(pid, 0)`, EPERM = alive,
 /// Linux zombie = dead, pid 0 and non-`pid_t` values = dead). `testability`
-/// is compiled in every build, so this is not a test-only dependency. #4066: call
+/// is compiled in every build, so this is not a test-only dependency. Call
 /// the `liveness` leaf directly, not the `ui_automation` facade, so the facade's
 /// CLI code can depend on this module without forming a cycle.
 #[cfg(not(target_os = "windows"))]

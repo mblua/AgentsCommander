@@ -5,6 +5,13 @@
 <h1 align="center">Agents Commander</h1>
 
 <p align="center">
+  <a href="README.md">English</a> ·
+  <a href="README.es.md">Español</a> ·
+  <a href="README.pt-BR.md">Português (Brasil)</a> ·
+  <a href="README.zh-CN.md">简体中文</a>
+</p>
+
+<p align="center">
   <b>Stop letting your experience disappear between sessions. Build it into your own agent ecosystem.</b> For developers working solo or in Teams: keep roles, skills, and recorded experience in your repository, refine them from real work, and bring the setup to your next task. Your coding agents run in real terminals; you decide how they work together.
 </p>
 
@@ -25,9 +32,7 @@
   <a href="docs/quickstart.md"><b>Your first team</b></a>
 </p>
 
-<p align="center">
-  <img src="docs/screenshots/hero.png" alt="AgentsCommander desktop with agent terminals and the active agent sidebar" />
-</p>
+https://github.com/user-attachments/assets/51a00436-e6e1-4e79-acb8-fe3a143a3df4
 
 ## Get started
 
@@ -40,7 +45,7 @@ Bring your own coding-agent CLIs, accounts, and model access. Choose how you wan
 Requires Node.js 18 or newer and npm. Run:
 
 ```bash
-npm install -g @mblua/agentscommander@latest
+npm install -g --allow-scripts=@mblua/agentscommander @mblua/agentscommander@latest
 ```
 
 Then launch:
@@ -62,7 +67,7 @@ winget install --id mblua.AgentsCommander --exact --source winget
 Paste this into the coding agent you already use:
 
 ```text
-Install the stable version of AgentsCommander with npm install -g @mblua/agentscommander@latest.
+Install the stable version of AgentsCommander with npm install -g --allow-scripts=@mblua/agentscommander @mblua/agentscommander@latest.
 Verify that it works, tell me how to launch it, and explain the basic concepts used by AgentsCommander: Agents-Matrix, Teams, and Rooms.
 ```
 

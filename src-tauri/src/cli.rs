@@ -1,3 +1,13 @@
+//! Command-line surface: the `clap` definition (`Cli`, `Commands`), one
+//! submodule per verb, and `handle_cli`, which dispatches a parsed command
+//! and returns its exit code.
+//!
+//! It also owns the console helpers for CLI and startup output
+//! (`attach_parent_console`, `present_fatal_startup_message`,
+//! `flush_outputs`, `cli_println!`), the token shape check
+//! `validate_cli_token` and the `plain-clear` verb's runner. It does not
+//! authorize tokens: the daemon mailbox does that for write-path verbs.
+
 pub(crate) mod agency_templates;
 mod api_client;
 mod close_session;
@@ -15,6 +25,7 @@ mod open_project;
 pub(crate) mod outbox_delivery;
 mod plain_clear;
 mod purge_wg;
+mod question;
 mod raise_hand;
 mod role_experiment;
 pub(crate) mod self_clear;
@@ -48,7 +59,7 @@ use clap::{Parser, Subcommand};
 /// panicking. ANY OTHER write error (`PermissionDenied`, `StorageFull`,
 /// `WriteZero`, `Interrupted`, `Other`, etc.) panics like `println!` does
 /// today — those are real failures and a silent exit-0 would let consumers
-/// believe an empty redirect target is a successful empty result. See #230.
+/// believe an empty redirect target is a successful empty result.
 ///
 /// Use this in CLI verbs anywhere we currently call `println!` for primary
 /// output (JSON results, status lines, response bodies). Continue using
@@ -145,6 +156,9 @@ pub enum Commands {
     /// Drive the web browser shown over the terminal pane: navigate, reload, status
     #[command(name = "web-browser")]
     WebBrowser(web_browser::WebBrowserArgs),
+    /// Post a question for the user on the question board, and reply, close or get it
+    #[command(name = "question")]
+    Question(question::QuestionArgs),
     /// List reachable peers (returns JSON array with name, status, role, teams)
     ListPeers(list_peers::ListPeersArgs),
     /// List reachable peers (lean JSON — name, working, sessionStatus, reachable, teams)
@@ -162,7 +176,7 @@ pub enum Commands {
     /// Manage Role.md variant experiments
     #[command(hide = true)]
     RoleExperiment(role_experiment::RoleExperimentArgs),
-    /// Close all sessions for a target agent (orchestrator authorization required)
+    /// Close all sessions for a target agent (Root Agent or room orchestrator; see AUTHORIZATION)
     CloseSession(close_session::CloseSessionArgs),
     /// Purge every agent in the caller's own room (orchestrator-only, fail-closed busy gate)
     #[command(name = "purge-room", alias = "purge-wg")]
@@ -255,7 +269,7 @@ pub enum Commands {
 /// have invalid/missing handles. When stdio is already valid (inherited pipes,
 /// inherited console handles, or file redirects from the parent), `AttachConsole`
 /// would REBIND the std handles to a fresh console buffer — breaking those
-/// inherited channels. That rebinding is the root cause of issue #129: PS
+/// inherited channels. That rebinding breaks this case: PS
 /// -`NonInteractive` `&` direct calls inherit pipe handles to the GUI-subsystem
 /// child, and `AttachConsole`'s rebind sends subsequent writes to a console buffer
 /// that PS does not surface, dropping all output.
@@ -265,7 +279,10 @@ pub enum Commands {
 /// useful (the user double-clicked the GUI exe in explorer.exe, etc.). For PIPE,
 /// CHAR, DISK, REMOTE — the inherited handle is already routable, leave it alone.
 #[cfg(target_os = "windows")]
-#[allow(clippy::collapsible_if)]
+#[allow(
+    clippy::collapsible_if,
+    reason = "Windows-only; the destination gate stays separate from the unsafe console calls"
+)]
 pub fn attach_parent_console() {
     use windows_sys::Win32::System::Console::{AllocConsole, AttachConsole, ATTACH_PARENT_PROCESS};
 
@@ -273,6 +290,8 @@ pub fn attach_parent_console() {
     if startup_message_destination(stdout_invalid, stderr_invalid)
         == StartupMessageDestination::NativeDialog
     {
+        // SAFETY: AttachConsole uses the documented ATTACH_PARENT_PROCESS sentinel; it and
+        // AllocConsole take no pointers. The destination check above gates console creation.
         unsafe {
             if AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
                 AllocConsole();
@@ -312,6 +331,8 @@ fn standard_handle_is_invalid(handle: windows_sys::Win32::Foundation::HANDLE) ->
 
     // GetFileType returns FILE_TYPE_UNKNOWN for null/invalid handles. Short-
     // circuit the null check first so GetFileType is never called on null.
+    // SAFETY: The short-circuit `handle.is_null()` excludes null. GetFileType accepts
+    // the standard handle from `standard_handle_state` and reports invalid handles as UNKNOWN.
     handle.is_null() || unsafe { GetFileType(handle) == FILE_TYPE_UNKNOWN }
 }
 
@@ -319,6 +340,8 @@ fn standard_handle_is_invalid(handle: windows_sys::Win32::Foundation::HANDLE) ->
 fn standard_handle_state() -> (bool, bool) {
     use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE};
 
+    // SAFETY: GetStdHandle accepts the STD_OUTPUT_HANDLE and STD_ERROR_HANDLE constants,
+    // returns borrowed handles, and needs no pointer arguments or ownership transfer.
     unsafe {
         let stdout = GetStdHandle(STD_OUTPUT_HANDLE);
         let stderr = GetStdHandle(STD_ERROR_HANDLE);
@@ -342,6 +365,8 @@ fn show_native_startup_message(message: &str) {
         .chain(std::iter::once(0))
         .collect();
 
+    // SAFETY: `message` and `title` are live NUL-terminated UTF-16 buffers; MessageBoxW
+    // borrows them during the call and permits a null owner window.
     unsafe {
         MessageBoxW(
             std::ptr::null_mut(),
@@ -385,7 +410,7 @@ pub fn present_fatal_startup_message(message: &str) {
 ///
 /// Consequence: any valid UUID-shaped string passes this check. A UUID issued by a
 /// different binary instance will pass here but be rejected by the daemon's mailbox.
-/// Documented in `cli::Cli`'s `after_help` under TOKEN VALIDATION MODEL. See #229.
+/// Documented in `cli::Cli`'s `after_help` under TOKEN VALIDATION MODEL.
 pub fn validate_cli_token(token: &Option<String>) -> Result<(String, bool), String> {
     let token = match token {
         Some(t) if !t.is_empty() => t.clone(),
@@ -440,6 +465,7 @@ pub fn handle_cli(
         Commands::SelfRestart(args) => self_restart::execute(args),
         Commands::RaiseHand(args) => raise_hand::execute(args),
         Commands::WebBrowser(args) => web_browser::execute(args),
+        Commands::Question(args) => question::execute(args),
         Commands::ListPeers(args) => list_peers::execute(args),
         Commands::ListPeersLean(args) => list_peers::execute_lean(args),
         Commands::ListSessions(args) => list_sessions::execute(args),

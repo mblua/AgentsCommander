@@ -1,3 +1,4 @@
+use cli_test_fixture::{self as cli_binary, Fixture};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -36,30 +37,18 @@ fn host_process_guard() -> MutexGuard<'static, ()> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-struct TempDirectory(PathBuf);
+struct TempDirectory(Fixture);
 
 impl TempDirectory {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "ac-terminal-snapshot-host-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
-        std::fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TempDirectory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        Self(Fixture::new("ac-terminal-snapshot-host"))
     }
 }
 
 fn copied_binary(directory: &Path) -> PathBuf {
     let source = Path::new(env!("CARGO_BIN_EXE_agentscommander"));
-    let destination = directory.join(source.file_name().unwrap());
-    std::fs::copy(source, &destination).unwrap();
-    destination
+    let name = source.file_name().unwrap().to_string_lossy();
+    cli_binary::place_binary(source, directory, &name)
 }
 
 fn run(binary: &Path, arguments: &[&str]) -> Output {
@@ -103,7 +92,7 @@ fn assert_fixed_failure(output: &Output, code: &str, attribution: &str) {
 fn terminal_snapshot_help_is_machine_clean_and_names_target_discovery() {
     let _guard = host_process_guard();
     let temporary = TempDirectory::new();
-    let binary = copied_binary(&temporary.0);
+    let binary = copied_binary(temporary.0.path());
     let output = run(&binary, &["terminal-snapshot", "--help"]);
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
@@ -126,9 +115,9 @@ fn terminal_snapshot_help_is_machine_clean_and_names_target_discovery() {
 fn terminal_snapshot_semantic_failures_are_fixed_and_secret_free() {
     let _guard = host_process_guard();
     let temporary = TempDirectory::new();
-    let binary = copied_binary(&temporary.0);
+    let binary = copied_binary(temporary.0.path());
     let secret = "sentinel-secret-token-value";
-    let root = temporary.0.join("sentinel-secret-root");
+    let root = temporary.0.path().join("sentinel-secret-root");
     let root_text = root.to_string_lossy();
     let output = run(
         &binary,
@@ -201,9 +190,9 @@ fn terminal_snapshot_semantic_failures_are_fixed_and_secret_free() {
 fn terminal_snapshot_rejects_a_persisted_static_token_before_publication() {
     let _guard = host_process_guard();
     let temporary = TempDirectory::new();
-    let binary = copied_binary(&temporary.0);
+    let binary = copied_binary(temporary.0.path());
     let stem = binary.file_stem().unwrap().to_string_lossy();
-    let config = temporary.0.join(format!(".{stem}"));
+    let config = temporary.0.path().join(format!(".{stem}"));
     std::fs::create_dir_all(&config).unwrap();
     let token = "00000000-0000-4000-8000-000000000118";
     std::fs::write(
@@ -211,7 +200,7 @@ fn terminal_snapshot_rejects_a_persisted_static_token_before_publication() {
         format!("{{\"rootToken\":\"{token}\"}}"),
     )
     .unwrap();
-    let root_text = temporary.0.to_string_lossy();
+    let root_text = temporary.0.path().to_string_lossy();
     let output = run(
         &binary,
         &[
@@ -250,7 +239,7 @@ struct HostLayout {
 
 impl HostLayout {
     fn new(temporary: &TempDirectory) -> Self {
-        let bundle = temporary.0.join(HOST_PATH_CANARY);
+        let bundle = temporary.0.path().join(HOST_PATH_CANARY);
         std::fs::create_dir(&bundle).unwrap();
         let binary = copied_binary(&bundle);
         let stem = binary.file_stem().unwrap().to_string_lossy();
@@ -360,6 +349,8 @@ fn publish_test_response(source: &Path, destination: &Path) {
     use std::os::windows::ffi::OsStrExt;
 
     #[link(name = "kernel32")]
+    // SAFETY: MoveFileExW matches Windows winbase.h: two LPCWSTR pointers, DWORD flags and BOOL
+    // result, with the Windows system calling convention.
     unsafe extern "system" {
         fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
     }
@@ -379,6 +370,8 @@ fn publish_test_response(source: &Path, destination: &Path) {
         .chain(Some(0))
         .collect();
     assert_ne!(
+        // SAFETY: source and destination are live UTF-16 vectors with appended NUL terminators.
+        // MoveFileExW reads them synchronously; 0x00000008 is MOVEFILE_WRITE_THROUGH.
         unsafe { MoveFileExW(source.as_ptr(), destination.as_ptr(), 0x0000_0008) },
         0
     );
@@ -883,7 +876,7 @@ fn terminal_snapshot_host_process_transport_deadline_collision_and_output_failur
     );
 }
 
-/// #2317: a canonical room target is valid target syntax. The CLI must pass
+/// A canonical room target is valid target syntax. The CLI must pass
 /// target validation and stop at the next gate: requester root verification.
 /// A malformed room-shaped target still returns the fixed
 /// `target_syntax_invalid` error, and neither line may leak caller data.
@@ -891,8 +884,8 @@ fn terminal_snapshot_host_process_transport_deadline_collision_and_output_failur
 fn terminal_snapshot_room_target_syntax_passes_and_stops_at_requester_identity() {
     let _guard = host_process_guard();
     let temporary = TempDirectory::new();
-    let binary = copied_binary(&temporary.0);
-    let root = temporary.0.join("sentinel-room-root");
+    let binary = copied_binary(temporary.0.path());
+    let root = temporary.0.path().join("sentinel-room-root");
     let root_text = root.to_string_lossy();
 
     let malformed = run(

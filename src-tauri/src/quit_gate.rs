@@ -1,4 +1,6 @@
-//! Backend quit gate (#2296).
+//! Backend quit gate.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -6,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 // ---------------------------------------------------------------------------
-// #2296 — backend quit gate.
+// Backend quit gate.
 //
 // Closing the main window must not kill the app while another window still
 // holds unsaved work. Every window that owns such work registers as a *gate*;
@@ -27,7 +29,7 @@ pub const QUIT_GATE_TIMEOUT: Duration = Duration::from_secs(30);
 /// The only window allowed to start or force a quit.
 pub const QUIT_GATE_MAIN_LABEL: &str = "main";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum QuitOutcomeKind {
     Exiting,
     Aborted,
@@ -163,7 +165,7 @@ pub trait QuitGateHost: Send + Sync + 'static {
     fn exit(&self, code: i32);
 }
 
-/// #2563 - closes detached terminal windows at the moment quit is decided,
+/// Closes detached terminal windows at the moment quit is decided,
 /// before the blocking `RunEvent::Exit` work, then exits.
 pub(crate) fn exit_closing_detached(host: &dyn QuitGateHost) {
     let closed = host.close_detached_terminals();
@@ -241,6 +243,11 @@ pub(crate) struct QuitGateInner {
     terminal: Option<(u64, QuitOutcome)>,
     /// Guards the one-exit rule for the current terminal `Exiting`.
     exit_claimed: bool,
+    /// Sticky one-exit rule for the whole process, shared by the gate and the
+    /// Unix signal route. Never reset by `finish`: a second `app.exit` would
+    /// make Tauri skip the `[shutdown]` block.
+    process_exit_claimed: bool,
+    winning_epoch: Option<u64>,
 }
 
 impl QuitGateInner {
@@ -348,6 +355,10 @@ impl QuitGate {
         unanswered.sort();
         let outcome = QuitOutcome::aborted(epoch, reason, refusing, unanswered);
         let effects = {
+            #[allow(
+                clippy::expect_used,
+                reason = "round checked live above under the same lock guard"
+            )]
             let round = inner
                 .live_round(epoch)
                 .expect("round checked live above under the same lock");
@@ -383,7 +394,8 @@ impl QuitGate {
         }
     }
 
-    /// True exactly once per terminal `Exiting`, for the single exit site.
+    /// True at most once per terminal `Exiting` and once per process (see
+    /// `claim_signal_exit`), for the single exit site.
     fn try_claim_exit(&self, epoch: u64) -> bool {
         let mut inner = self.lock();
         let is_exiting = matches!(
@@ -393,11 +405,47 @@ impl QuitGate {
                 ..
             })
         );
-        if is_exiting && !inner.exit_claimed {
+        if is_exiting && !inner.exit_claimed && !inner.process_exit_claimed {
             inner.exit_claimed = true;
+            inner.process_exit_claimed = true;
+            inner.winning_epoch = Some(epoch);
             true
         } else {
             false
+        }
+    }
+
+    /// Claims the single process exit for a Unix signal. False when the gate
+    /// or an earlier signal already claimed it; that exit is already running.
+    #[cfg_attr(
+        not(unix),
+        allow(dead_code, reason = "only the Unix signal route calls it")
+    )]
+    pub(crate) fn claim_signal_exit(&self) -> bool {
+        let won = {
+            let mut inner = self.lock();
+            let available = !inner.exit_claimed && !inner.process_exit_claimed;
+            if available {
+                inner.process_exit_claimed = true;
+            }
+            available
+        };
+        log::info!(
+            "[main-close] pid={} source=signal won={won}",
+            std::process::id()
+        );
+        won
+    }
+
+    pub(crate) fn exit_snapshot(&self) -> String {
+        let (claimed, epoch) = {
+            let inner = self.lock();
+            (inner.process_exit_claimed, inner.winning_epoch)
+        };
+        match (claimed, epoch) {
+            (false, _) => "unclaimed".into(),
+            (true, None) => "signal".into(),
+            (true, Some(n)) => format!("gate({n})"),
         }
     }
 
@@ -461,6 +509,10 @@ impl QuitGate {
             .unwrap_or_default();
         let outcome = QuitOutcome::aborted(epoch, reason, refusing, vec![label.to_string()]);
         let effects = {
+            #[allow(
+                clippy::expect_used,
+                reason = "round checked live above under the same lock guard"
+            )]
             let round = inner
                 .live_round(epoch)
                 .expect("round checked live above under the same lock");
@@ -507,6 +559,10 @@ impl QuitGate {
             let outcome =
                 QuitOutcome::aborted(epoch, QuitAbortReason::Refused, refusing, Vec::new());
             let effects = {
+                #[allow(
+                    clippy::expect_used,
+                    reason = "round checked live above under the same lock guard"
+                )]
                 let round = inner
                     .live_round(epoch)
                     .expect("round checked live above under the same lock");
@@ -626,8 +682,45 @@ impl Drop for QuitRoundGuard {
         if !self.armed {
             return;
         }
+        log::info!(
+            "[main-close] pid={} source=gate stage=cancelled epoch={}",
+            std::process::id(),
+            self.epoch
+        );
         let effects = self.gate.abort(self.epoch, QuitAbortReason::Cancelled);
         apply_quit_gate_effects(self.host.as_ref(), &effects);
+    }
+}
+
+pub(crate) fn valid_quit_id(id: &str) -> bool {
+    let Some((token, number)) = id.strip_prefix("quit-").and_then(|s| s.split_once('-')) else {
+        return false;
+    };
+    id.len() <= 64
+        && !token.is_empty()
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && !number.is_empty()
+        && number.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub(crate) fn safe_attempt(id: &str) -> &str {
+    if valid_quit_id(id) {
+        id
+    } else {
+        "invalid"
+    }
+}
+
+fn claim_and_exit(gate: &QuitGate, host: &dyn QuitGateHost, epoch: u64) {
+    let won = gate.try_claim_exit(epoch);
+    log::info!(
+        "[main-close] pid={} source=gate stage=claim epoch={epoch} won={won}",
+        std::process::id()
+    );
+    if won {
+        exit_closing_detached(host);
     }
 }
 
@@ -651,13 +744,16 @@ fn force_quit_round(gate: &QuitGate, host: &dyn QuitGateHost, epoch: Option<u64>
             false
         }
     };
+    let decision = if claimed { "Exiting" } else { "Stale" };
+    log::info!(
+        "[main-close] pid={} source=gate stage=force epoch={supplied} outcome={decision}",
+        std::process::id()
+    );
     if !claimed {
         return QuitOutcome::stale(supplied);
     }
     gate.notify.notify_waiters();
-    if gate.try_claim_exit(supplied) {
-        exit_closing_detached(host);
-    }
+    claim_and_exit(gate, host, supplied);
     QuitOutcome::exiting(supplied)
 }
 
@@ -691,6 +787,28 @@ fn install_quit_round(
     Ok((new_epoch, receivers))
 }
 
+fn request_quit_consent(gate: &QuitGate, host: &dyn QuitGateHost, new_epoch: u64) {
+    let targets: Vec<String> = {
+        let mut inner = gate.lock();
+        inner
+            .live_round(new_epoch)
+            .map(|round| round.snapshot.iter().cloned().collect())
+            .unwrap_or_default()
+    };
+    for label in &targets {
+        if let Err(e) = host.emit_to(
+            label,
+            "app_quit_requested",
+            serde_json::json!({ "epoch": new_epoch, "label": label }),
+        ) {
+            log::warn!("[quit-gate] app_quit_requested emit to {label} failed: {e}");
+        }
+    }
+
+    // A round with no gates consents immediately.
+    gate.finalize_consent(new_epoch);
+}
+
 /// Runs a quit round to its terminal outcome. `force` takes the epoch to
 /// supersede; a non-force call allocates a fresh one.
 pub async fn quit_gate_run(
@@ -719,9 +837,21 @@ pub async fn quit_gate_run(
 
     let (new_epoch, receivers) = match install_quit_round(gate.as_ref()) {
         Ok(installed) => installed,
-        Err(outcome) => return Ok(outcome),
+        Err(outcome) => {
+            log::info!(
+                "[main-close] pid={} source=gate outcome=InFlight epoch={}",
+                std::process::id(),
+                outcome.epoch
+            );
+            return Ok(outcome);
+        }
     };
 
+    log::info!(
+        "[main-close] pid={} source=gate stage=installed epoch={new_epoch} attempt={}",
+        std::process::id(),
+        safe_attempt(&attempt_id)
+    );
     let mut guard = QuitRoundGuard {
         gate: Arc::clone(&gate),
         host: Arc::clone(&host),
@@ -731,12 +861,18 @@ pub async fn quit_gate_run(
 
     // Start event before awaiting any gate, so main can show its progress UI
     // and its 10-second Force offer for a round that is already installed.
-    if let Err(e) = host.emit_to(
-        QUIT_GATE_MAIN_LABEL,
-        "app_quit_started",
-        serde_json::json!({ "epoch": new_epoch, "attemptId": attempt_id }),
-    ) {
-        log::warn!("[quit-gate] app_quit_started emit failed: {e}");
+    if host
+        .emit_to(
+            QUIT_GATE_MAIN_LABEL,
+            "app_quit_started",
+            serde_json::json!({ "epoch": new_epoch, "attemptId": attempt_id }),
+        )
+        .is_err()
+    {
+        log::info!(
+            "[main-close] pid={} source=gate stage=emit-abort epoch={new_epoch} reason=Cancelled",
+            std::process::id()
+        );
         // An unobservable live round is worse than no round: tear it down and
         // return its own terminal result.
         guard.armed = false;
@@ -753,25 +889,7 @@ pub async fn quit_gate_run(
         return Ok(outcome);
     }
 
-    let targets: Vec<String> = {
-        let mut inner = gate.lock();
-        inner
-            .live_round(new_epoch)
-            .map(|round| round.snapshot.iter().cloned().collect())
-            .unwrap_or_default()
-    };
-    for label in &targets {
-        if let Err(e) = host.emit_to(
-            label,
-            "app_quit_requested",
-            serde_json::json!({ "epoch": new_epoch, "label": label }),
-        ) {
-            log::warn!("[quit-gate] app_quit_requested emit to {label} failed: {e}");
-        }
-    }
-
-    // A round with no gates consents immediately.
-    gate.finalize_consent(new_epoch);
+    request_quit_consent(&gate, host.as_ref(), new_epoch);
 
     let mut receivers: futures_util::stream::FuturesUnordered<_> = receivers.into_iter().collect();
 
@@ -808,8 +926,14 @@ pub async fn quit_gate_run(
     };
 
     guard.armed = false;
-    if outcome.outcome == QuitOutcomeKind::Exiting && gate.try_claim_exit(new_epoch) {
-        exit_closing_detached(host.as_ref());
+    log::info!(
+        "[main-close] pid={} source=gate stage=decision epoch={new_epoch} outcome={:?} reason={:?}",
+        std::process::id(),
+        outcome.outcome,
+        outcome.reason
+    );
+    if outcome.outcome == QuitOutcomeKind::Exiting {
+        claim_and_exit(&gate, host.as_ref(), new_epoch);
     }
     Ok(outcome)
 }

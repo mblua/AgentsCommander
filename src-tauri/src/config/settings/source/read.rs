@@ -1,3 +1,5 @@
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use super::super::agents_instance_groups;
 use super::super::agents_instance_path;
 use super::super::apply_project_decode_to_value;
@@ -64,7 +66,7 @@ impl SourceReadContext {
         settings: &AppSettings,
         settings_path: &Path,
     ) -> Result<Self, SourcePreparationError> {
-        let primary = crate::config::coding_agents_catalog::primary_project_root(settings);
+        let primary = super::primary_project_root(settings);
         Self::from_primary(settings_path, primary)
     }
 
@@ -89,7 +91,7 @@ impl SourceReadContext {
         ))
         .map_err(|_| SourcePreparationError::ContextUnavailable)?;
         let SourceRevision::Bytes { sha256 } = source_bytes_revision(&bytes) else {
-            unreachable!()
+            unreachable!("source_bytes_revision always returns SourceRevision::Bytes")
         };
         Ok(Self {
             settings_path: config.join(SETTINGS_FILE_NAME),
@@ -99,6 +101,11 @@ impl SourceReadContext {
         })
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        reason = "the settings path is constructed with a parent"
+    )]
     pub(crate) fn source(&self, kind: SourceKind) -> SourceRef {
         let registered = kind == SourceKind::RegisteredInstance;
         SourceRef {
@@ -153,11 +160,16 @@ impl SourceReadContext {
         } else {
             self.catalog_root.clone()
         };
-        crate::config::coding_agents_catalog::independent_catalog_path(&ac, source.kind)
+        super::independent_catalog_path(&ac, source.kind)
             .ok_or(SourcePreparationError::ContextUnavailable)
     }
 }
 
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "the settings path always has a parent"
+)]
 pub(crate) fn list_active_sources(context: &SourceReadContext) -> Vec<SourceRef> {
     let mut contexts = vec![context.clone()];
     if context.project {
@@ -386,7 +398,7 @@ pub(crate) fn source_snapshot_from_original(
             let catalog_gate = if source.kind == SourceKind::RegisteredInstance {
                 None
             } else {
-                crate::config::coding_agents_catalog::parse_strict_json(bytes)
+                crate::config::catalog_format::parse_strict_json(bytes)
                     .and_then(|value| decode_physical_catalog(&value))
                     .err()
                     .map(|reason| format!("{}: {reason}", path.display()))
@@ -406,7 +418,7 @@ pub(crate) fn source_snapshot_from_original(
                     .ok_or(SourcePreparationError::InvalidCandidate)
                     .and_then(|value| decode_registered_snapshot(&value, &mut snapshot))
             } else {
-                crate::config::coding_agents_catalog::parse_strict_json(bytes)
+                crate::config::catalog_format::parse_strict_json(bytes)
                     .and_then(|value| decode_catalog_snapshot(&value, &mut snapshot))
                     .map_err(|_| SourcePreparationError::InvalidCandidate)
             };
@@ -707,7 +719,10 @@ impl LegacyCompatibilityOrigin {
     /// this pure seam verifies that evidence against the captured source and
     /// complete origin binding, without scanning or mutating any matrix.
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)] // Complete original source and target CAS evidence.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "complete original source and target CAS evidence"
+    )]
     pub(crate) fn bind_original_selection(
         &self,
         snapshot: &RawSourceSnapshot,
@@ -735,7 +750,10 @@ impl LegacyCompatibilityOrigin {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "CAS evidence plus the explicit original slot to bind"
+    )]
     pub(crate) fn bind_original_selection_at(
         &self,
         snapshot: &RawSourceSnapshot,

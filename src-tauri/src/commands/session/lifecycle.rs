@@ -1,3 +1,10 @@
+//! Lifecycle entry authority for restart and other replace-in-place operations.
+//! Owns `LifecycleEntryAuthority`: the target lease, verified source identity, create-owner
+//! reservation and an optional manual-discard carrier, plus the `interrupted` flag.
+//! Prepares, revalidates and finally retires that protection before teardown, and prepares the
+//! restore variant. It never tears down or creates sessions itself; restart and create use it.
+//! Target-lease acquisition and discard comparison live in the `admission` submodule.
+
 mod admission;
 
 use crate::pty::manager::PtyManager;
@@ -744,7 +751,7 @@ pub(crate) async fn prepare_restore_lifecycle_authority<R: tauri::Runtime>(
         return Err(crate::session::selection::SelectionCoordinatorError::Unavailable.to_string());
     };
     let mut root_directory = if root_request {
-        Some(crate::config::root_agent::ensure_root_agent_dir()?)
+        Some(crate::config::root_agent::startup::ensure_root_agent_dir()?)
     } else {
         None
     };
@@ -781,7 +788,7 @@ pub(crate) async fn prepare_restore_lifecycle_authority<R: tauri::Runtime>(
                 return Ok((authority, root_directory));
             }
             LifecycleAuthorityAdmission::NeedsRootDirectory => {
-                root_directory = Some(crate::config::root_agent::ensure_root_agent_dir()?);
+                root_directory = Some(crate::config::root_agent::startup::ensure_root_agent_dir()?);
             }
             LifecycleAuthorityAdmission::Waiting => {
                 transaction.invalidate_restore_ownership();

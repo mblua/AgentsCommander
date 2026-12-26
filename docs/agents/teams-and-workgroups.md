@@ -40,10 +40,12 @@ The orchestrator is the only team member that can:
 
 - Send messages to any other team member (members can only message peers in the same team plus their orchestrator).
 - Edit the room `TASK.md` through the CLI (`task-set-title`, `task-append-body`).
-- Close other members' sessions (`close-session`).
+- Close subagents of its own team in its own room ([`close-session`](../reference/cli.md#close-session)).
 - See the synthetic `agentscommander://root-agent` peer when verified.
 
 This is enforced at the daemon mailbox boundary. Non-orchestrator attempts return an authorization error.
+
+The Root Agent is not a team member. It can also use `close-session` to close any subagent or orchestrator in a room of a registered project, but not itself. Neither the Root Agent nor an orchestrator can close an agent whose project name is [ambiguous](../reference/cli.md#close-session).
 
 ### One agent, many teams
 

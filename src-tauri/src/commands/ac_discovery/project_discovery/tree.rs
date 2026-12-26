@@ -1,3 +1,10 @@
+//! Directory walk behind `discover_project`: builds the `DiscoveryTree` of one AC root.
+//!
+//! Reads `_agent_*` matrices, room/`wg-*` workgroups with their `__agent_*` replicas, and
+//! `_team_*` team configs; per replica it fills identity, selection, repos, single-repo branch,
+//! coordinator flag and persisted clocks. `associate_workgroups_with_teams` links teams.
+//! Sorting, branch-watcher updates and events stay in the parent `project_discovery`.
+
 use super::super::model::{AcAgentMatrix, AcAgentReplica, AcTeam, AcWorkgroup};
 use super::super::project_git::detect_repo_branch;
 use super::super::replica_read::{
@@ -198,15 +205,17 @@ async fn discover_workgroup(
                         call_id,
                     );
 
-                // #1941 - strict protection state from the same validated
+                // Strict protection state from the same validated
                 // replica directory; an invalid state is surfaced as
                 // `invalid`, never as default false.
                 let (saved_pair, selection_state, selection_error) =
                     replica_selection_wire_fields(&wg_path);
 
+                let path = projected_path_string(&wg_path);
                 wg_agents.push(AcAgentReplica {
                     name: replica_name,
-                    path: projected_path_string(&wg_path),
+                    unleashed: crate::config::unleashed_replicas::is_unleashed(&path),
+                    path,
                     identity_path,
                     origin_project,
                     preferred_agent_id,
@@ -261,7 +270,7 @@ fn replica_coordinator_fields(
             fqn='{project_folder}:{dir_name}/{replica_name}' is_coordinator={is_coordinator}"
     );
 
-    // #552 look up this coordinator's persisted clocks by FQN
+    // Look up this coordinator's persisted clocks by FQN
     // (same shape as agent_fqn_from_path: <project>:<wg>/<agent>).
     let fqn = format!("{project_folder}:{dir_name}/{replica_name}");
     let clock_entry = if is_coordinator {
@@ -269,7 +278,7 @@ fn replica_coordinator_fields(
     } else {
         None
     };
-    // (#580) the badge field carries the unified idle anchor
+    // The badge field carries the unified idle anchor
     // max(user, activity) (rename deferred, Decision C) so a
     // dormant/just-loaded row shows the real accumulated idle
     // (closed time included), not just the user-message age.

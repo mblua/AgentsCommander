@@ -1,3 +1,8 @@
+//! Failure reporting for replica-context preparation during a session create.
+//! `notify_replica_context_failure` logs the error and shows the launch-error dialog, or lets a
+//! test fixture observe it instead.
+//! Owns no state; the context preparation itself runs in `create::core::context`.
+
 use crate::session::selection::OwnedReplacementContinuation;
 
 /// Logs a failed replica-context preparation and shows the launch-error
@@ -9,7 +14,7 @@ pub(crate) fn notify_replica_context_failure<R: tauri::Runtime>(
 ) {
     log::error!("Replica context validation failed: {e}");
     use tauri_plugin_dialog::DialogExt;
-    // #537 facet (b) - the old copy blamed "context files missing",
+    // Facet (b) - the old copy blamed "context files missing",
     // but the real cause is usually a transient config.json lock
     // during replica identity repair. State what actually failed;
     // the interpolated error carries the precise, retry-suggesting

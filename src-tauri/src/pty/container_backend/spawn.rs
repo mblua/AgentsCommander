@@ -105,7 +105,10 @@ impl Drop for ContainerSpawnCancellationGuard<'_> {
 }
 
 impl ContainerTransportBackend {
-    #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "pending session needs id, size, cwd, tuning, target, slot and creds"
+    )]
     pub(super) fn create_pending_session(
         &self,
         id: Uuid,
@@ -136,7 +139,10 @@ impl ContainerTransportBackend {
             container_credential_path,
         };
 
-        let mut sessions = self.sessions.lock().unwrap();
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if sessions.contains_key(&id) {
             return Err(AppError::PtyError(format!(
                 "container transport session {id} already exists"
@@ -189,7 +195,10 @@ impl ContainerTransportBackend {
         session_id: Uuid,
         handle: ContainerRuntimeHandle,
     ) -> Result<(), AppError> {
-        let mut sessions = self.sessions.lock().unwrap();
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let state = sessions
             .get_mut(&session_id)
             .ok_or_else(|| AppError::SessionNotFound(session_id.to_string()))?;
@@ -208,7 +217,7 @@ impl ContainerTransportBackend {
     ) {
         if let Some(plan) = plan {
             match crate::pty::container_credentials::copy_in(plan) {
-                // #930 - a copied token is only USED if the agent skips its
+                // A copied token is only USED if the agent skips its
                 // interactive first-run wizard: Claude gates that on
                 // .claude.json flags, not on the credential file. Same gate as
                 // the copy, same best-effort contract.
@@ -449,7 +458,7 @@ impl ContainerTransportBackend {
         let canceled_cleanup_ownership = Arc::clone(&self.cleanup_ownership);
         let canceled_cleanup_epoch = self.cleanup_attempt_epoch.fetch_add(1, Ordering::Relaxed);
         let (start_result_sender, start_result_receiver) = oneshot::channel();
-        // #2413 - the runtime may start from here on; every later `Err` is fenced.
+        // The runtime may start from here on; every later `Err` is fenced.
         launch_witness.mark();
         start_producer.spawn_owned(Some(id), "runtime-start", move |control| {
             let result = (|| {
@@ -600,12 +609,12 @@ impl ContainerTransportBackend {
             }
             _ => {
                 if let Some(resources) = self.remove_session_state(id) {
-                    let diagnostics = if let (Some(runtime), Some(handle)) =
-                        (self.runtime.clone(), resources.runtime_handle.clone())
+                    let diagnostics = match (self.runtime.clone(), resources.runtime_handle.clone())
                     {
-                        Some(Self::collect_container_diagnostics(runtime, handle).await)
-                    } else {
-                        None
+                        (Some(runtime), Some(handle)) => {
+                            Some(Self::collect_container_diagnostics(runtime, handle).await)
+                        }
+                        _ => None,
                     };
                     if let Some(diagnostics) = diagnostics.as_ref() {
                         log::error!(

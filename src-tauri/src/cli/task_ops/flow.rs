@@ -1,3 +1,8 @@
+//! Locked write flow for non-clean TASK.md edits. Takes the lock, recovers any pending
+//! clean, reads the file, applies the user-title guards and no-op checks, writes a
+//! timestamped backup, then publishes through a temp file with an external-write check.
+//! The `Clean` op is handed to `clean`; text editing itself is done by `document`.
+
 use super::clean::clean_pair_locked;
 use super::clean::recover_clean_pair_locked;
 use super::document::apply_edit;
@@ -24,6 +29,10 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+pub(super) fn task_lock_path(root: &Path) -> PathBuf {
+    root.join(format!("{TASK_FILE_NAME}.lock"))
+}
+
 pub(crate) fn perform_inner<F>(
     wg_root: &Path,
     op: TaskOp,
@@ -33,7 +42,7 @@ where
     F: FnOnce() -> DateTime<Utc>,
 {
     let task_path = wg_root.join(TASK_FILE_NAME);
-    let lock_path = wg_root.join(format!("{TASK_FILE_NAME}.lock"));
+    let lock_path = task_lock_path(wg_root);
     // Per-PID tmp suffix eliminates the tmp-collision race during stale-lock
     // recovery (HIGH-2).
     let tmp_path = wg_root.join(format!("{TASK_FILE_NAME}.tmp.{}", std::process::id()));
@@ -70,7 +79,7 @@ where
     let current_title = title_value_of(&parsed);
     let current_is_user_owned = current_title.as_deref().is_some_and(is_user_owned_title);
 
-    // #738 user-lock: a coordinator SetTitle must never overwrite a human-owned
+    // User lock: a coordinator SetTitle must never overwrite a human-owned
     // (`USER:`) title. This is a successful outcome (exit 0): no write, no backup.
     // Ordered before the reserved-prefix check so a coordinator re-sending the
     // same `USER: X` is rejected here (not treated as invalid input).
@@ -78,7 +87,7 @@ where
         return Ok(EditOutcome::RejectedUserTitle {});
     }
 
-    // #738 reserved-prefix: a coordinator SetTitle whose own input starts with
+    // Reserved prefix: a coordinator SetTitle whose own input starts with
     // `USER:` is invalid input (it would forge a human lock) unless an existing
     // user-owned title already blocked the write above. Hard error, exit 1, no
     // write, no backup. SetUserTitle/creation are unaffected (human-owned paths).
@@ -149,6 +158,11 @@ fn description_publication(
                 };
                 if len_changed || mtime_changed {
                     let _ = remove_task_artifact(&tmp_path);
+                    #[allow(
+                        clippy::expect_used,
+                        reason = "pre_sentinel is Some only when file_existed; \
+                                  description_backup then returns Some or Err"
+                    )]
                     let bp = backup_path
                         .clone()
                         .expect("file_existed ⇒ backup_path is Some");
@@ -161,6 +175,11 @@ fn description_publication(
                 // (normal create on both Windows MoveFileExW(MOVEFILE_REPLACE_EXISTING)
                 // and Unix), undoing the external delete. Treat as ExternalWrite.
                 let _ = remove_task_artifact(&tmp_path);
+                #[allow(
+                    clippy::expect_used,
+                    reason = "pre_sentinel is Some only when file_existed; \
+                              description_backup then returns Some or Err"
+                )]
                 let bp = backup_path
                     .clone()
                     .expect("file_existed ⇒ backup_path is Some");
@@ -195,7 +214,7 @@ where
 {
     let backup_path = if file_existed {
         // NOTE: backup filenames sort by wall-clock; an NTP backward correction
-        // can break chronological ordering. Acceptable per spec; see plan #137 LOW-2.
+        // can break chronological ordering. Acceptable per spec.
         let ts = now().format("%Y%m%d-%H%M%S").to_string();
         let mut chosen: Option<PathBuf> = None;
         for n in 0..=99u32 {

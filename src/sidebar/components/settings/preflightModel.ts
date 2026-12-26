@@ -1,4 +1,4 @@
-// #3516 - pure preflight settings and test-panel logic. No Solid, no IPC.
+// Pure preflight settings and test-panel logic. No Solid, no IPC.
 import type {
   AppSettings,
   PreflightStageReport,
@@ -42,8 +42,7 @@ export function isTimeoutKeyOfAgent(key: string, agentId: string): boolean {
 export function preflightFingerprint(settings: AppSettings, agentId: string): string {
   const row = settings.agents.find((agent) => agent.id === agentId);
   const cells = settings.codingAgentProfiles?.profilesByAgent?.[agentId] ?? {};
-  const cellInputs = Object.keys(cells).sort((a, b) => a.localeCompare(b)).map((letter) => {
-    const cell = cells[letter];
+  const cellInputs = Object.entries(cells).sort(([a], [b]) => a.localeCompare(b)).map(([letter, cell]) => {
     return [letter, {
       command: cell.command,
       env: cell.env,
@@ -112,7 +111,7 @@ export function activeLine(snapshot: PreflightTestSnapshot, cancelSent: boolean)
   if (running) return runningLine(running.source);
   if (snapshot.phase === "running") {
     const started = snapshot.stages.filter((stage) => stage.status !== "pending");
-    const last = started[started.length - 1];
+    const last = started.at(-1);
     return last ? runningLine(last.source) : PREPARING_TEXT;
   }
   return null;
@@ -129,7 +128,7 @@ export const ALL_RUNNING_TEXT = "Stop one of these agents before testing.";
 
 type DraftSource = { preflight?: string; preflightTimeoutSeconds?: number } | undefined;
 
-/** #3832 - one stage of the draft payload: only the command and its timeout. */
+/** One stage of the draft payload: only the command and its timeout. */
 function draftStage(source: DraftSource): PreflightDraftStage {
   return {
     command: source?.preflight ?? null,
@@ -137,7 +136,7 @@ function draftStage(source: DraftSource): PreflightDraftStage {
   };
 }
 
-/** #3832 - the unsaved preflight commands and timeouts of one Coding Agent. */
+/** The unsaved preflight commands and timeouts of one Coding Agent. */
 export function buildPreflightDraft(settings: AppSettings, agentId: string): PreflightTestDraft {
   const row = settings.agents.find((agent) => agent.id === agentId);
   const cells = settings.codingAgentProfiles?.profilesByAgent?.[agentId] ?? {};
@@ -146,19 +145,19 @@ export function buildPreflightDraft(settings: AppSettings, agentId: string): Pre
   return { codingAgent: draftStage(row), profiles };
 }
 
-/** #3832 - stable text of a draft payload, to match a description to its request. */
+/** Stable text of a draft payload, to match a description to its request. */
 export function draftKey(draft: PreflightTestDraft): string {
   return JSON.stringify(draft);
 }
 
-/** #3832 - Profile-cell mode keeps rows that launch with `letter`; card mode keeps all. */
+/** Profile-cell mode keeps rows that launch with `letter`; card mode keeps all. */
 export function rowsForLetter(
   rows: readonly PreflightTestTarget[], letter: string | null,
 ): PreflightTestTarget[] {
   return letter === null ? [...rows] : rows.filter((row) => row.effectiveProfile === letter);
 }
 
-/** #3832 - why no row can be chosen (empty or all running), or null when one can. */
+/** Why no row can be chosen (empty or all running), or null when one can. */
 export function targetListText(
   rows: readonly PreflightTestTarget[], letter: string | null,
 ): string | null {

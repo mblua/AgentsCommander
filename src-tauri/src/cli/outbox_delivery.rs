@@ -1,3 +1,8 @@
+//! Shared outbox helpers for CLI verbs: `deliver` writes an `OutboxMessage` JSON into an
+//! outbox directory and `confirm` waits up to 30s for its `delivered/` receipt or
+//! `rejected/` reason. Owns `ConfirmationError`. It does not wait for daemon response files;
+//! each verb polls its own `responses/` file afterwards.
+
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -10,8 +15,8 @@ pub(crate) enum ConfirmationError {
 }
 
 pub(crate) fn confirm(outbox: &Path, id: &str) -> Result<(), ConfirmationError> {
-    let delivered = outbox.join("delivered").join(format!("{id}.json"));
-    let rejected = outbox.join("rejected").join(format!("{id}.reason.txt"));
+    let delivered = crate::phone::types::outbox_delivered_receipt(outbox, id);
+    let rejected = crate::phone::types::outbox_rejected_reason(outbox, id);
     let start = Instant::now();
     while !directories::cli_outbox_artifact_exists(&delivered) {
         if directories::cli_outbox_artifact_exists(&rejected) {

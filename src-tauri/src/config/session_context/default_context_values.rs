@@ -1,10 +1,16 @@
-use super::{
-    display_path, render_project_shared_entry, render_room_shared_entry, replica_shared_roots,
+//! Dynamic values placed into the default context (paths, guidance text).
+//! It computes strings only; it does not write files.
+
+use super::default_context::{
+    render_project_shared_entry, render_room_shared_entry, render_room_task_rules,
     DefaultContextDynamicValues, DIRECT_MATRIX_GIT_SCOPE, ROOT_AUTHORITY_SECTION, ROOT_GIT_SCOPE,
-    ROOT_PROJECT_SCOPE_ENTRY, WORKGROUP_GIT_SCOPE,
+    ROOT_PROJECT_SCOPE_ENTRY,
 };
+use super::repos::{display_path, replica_shared_roots};
 #[cfg(test)]
-use super::{render_default_agent_context, render_root_runtime_prologue_inner};
+use super::{
+    render_default_agent_context, render_root_runtime_prologue_inner, WorkspaceRestrictions,
+};
 #[cfg(test)]
 use std::path::Path;
 
@@ -23,7 +29,7 @@ pub(crate) fn default_context_dynamic_values(
         "root agent must not also have an origin matrix (single item-3 invariant)"
     );
 
-    // #923 D1: the Root Agent may read and write every agent's replica under a
+    // D1: the Root Agent may read and write every agent's replica under a
     // registered project (ROOT_PROJECT_SCOPE_ENTRY), so
     // the peer-replica prohibition is rendered for non-root agents only.
     let replica_usage = if is_root_agent {
@@ -97,23 +103,28 @@ pub(crate) fn default_context_dynamic_values(
         (String::new(), String::new())
     };
 
-    // #1795: both entries come from ONE resolution of the agent root, so they are
+    // Both entries come from ONE resolution of the agent root, so they are
     // empty together or populated together. No `debug_assert!` that entry 4 implies
     // entries 5 and 6: under the strict resolver a nested non-replica renders entry 4
     // and must NOT render entries 5 and 6, so that implication is false by design.
-    let (project_shared_entry, room_shared_entry) = match replica_shared_roots(agent_root) {
-        Some((ac_root, room_root)) => (
-            render_project_shared_entry(&ac_root),
-            render_room_shared_entry(&room_root),
-        ),
-        None => (String::new(), String::new()),
-    };
+    let (project_shared_entry, room_shared_entry, room_task_rules) =
+        match replica_shared_roots(agent_root) {
+            Some((ac_root, room_root)) => (
+                render_project_shared_entry(&ac_root),
+                render_room_shared_entry(&room_root),
+                render_room_task_rules(&room_root),
+            ),
+            None => (String::new(), String::new(), String::new()),
+        };
+    let messaging_integrity_rule = messaging_integrity_rule(&messaging_mode);
     DefaultContextDynamicValues {
         replica_usage,
         matrix_section,
         workgroup_messaging_entry,
         project_shared_entry,
         room_shared_entry,
+        messaging_integrity_rule,
+        room_task_rules,
         messaging_exception,
         messaging_allowed,
         forbidden_scope,
@@ -202,7 +213,7 @@ fn messaging_access_grants(messaging_mode: &MessagingContextMode) -> (String, St
         // Workgroup messaging renders in the standard entry-4 block and Root
         // messaging remains in its Narrow exception; neither uses this fine bullet.
         MessagingContextMode::Workgroup(_) | MessagingContextMode::Root(_) => String::new(),
-        // #923 D3: this session has no messaging directory of its own (no `wg-<N>-*`
+        // This session has no messaging directory of its own (no `wg-<N>-*`
         // ancestor, not the Root Agent), so `send --send` rejects it outright
         // (cli/send.rs:406). It can still be a delivery target, and the Inter-Agent
         // Messaging block tells it to read the notified path. Grant exactly that read,
@@ -220,7 +231,7 @@ fn messaging_access_grants(messaging_mode: &MessagingContextMode) -> (String, St
 }
 
 fn forbidden_read_scope(is_root_agent: bool, messaging_read_phrase: &str) -> String {
-    // #923: reads are now restricted to the same allowed entries as writes. The Root
+    // Reads are now restricted to the same allowed entries as writes. The Root
     // Agent already holds a project-wide read grant, so it gets a scope sentence rather
     // than the peer-privacy clause that applies to every other agent. D2: that scope is
     // defined by `project-paths.json`, which lives in the app config dir OUTSIDE every
@@ -265,10 +276,7 @@ You MAY create message files inside this directory:
 {path}
 ```
 
-Strictly limited to canonical inter-agent message files whose name matches the pattern "#,
-                r#"`YYYYMMDD-HHMMSS-<roomN>-<you>-to-<roomN>-<peer>-<slug>.md` (the CLI rejects "#,
-                r#"any other shape). Do NOT modify or delete any message file once written. "#,
-                r#"Do NOT write any other kind of file here. You may also READ message "#,
+You may also READ message "#,
                 r#"files inside this directory, and list your room root "#,
                 r#"(`room-<N>-*`) to resolve that directory's path.
 
@@ -286,7 +294,8 @@ You MAY also READ exactly one specifically identified canonical inter-agent mess
                 r#"provide that "#,
                 r#"exact file "#,
                 r#"path without directory discovery, and the filename must match the canonical "#,
-                r#"pattern above. This authorization is read-only and limited to that file. "#,
+                r#"pattern in Integrity Rules. "#,
+                r#"This authorization is read-only and limited to that file. "#,
                 r#"Do NOT list or explore the other workspace or room, read a second "#,
                 r#"external file or any other file or content there, or create, "#,
                 r#"write, modify, or delete anything in its `messaging` directory.
@@ -296,6 +305,25 @@ You MAY also READ exactly one specifically identified canonical inter-agent mess
             path = path,
         )),
         MessagingContextMode::Root(_) | MessagingContextMode::None => None,
+    }
+}
+
+// D5: the message file rules, rendered in the Integrity Rules block.
+fn messaging_integrity_rule(messaging_mode: &MessagingContextMode) -> String {
+    match messaging_mode {
+        MessagingContextMode::Workgroup(path) => format!(
+            concat!(
+                r#"Messaging directory `{path}`: strictly limited to canonical inter-agent "#,
+                r#"message files whose name matches the pattern "#,
+                r#"`YYYYMMDD-HHMMSS-<roomN>-<you>-to-<roomN>-<peer>-<slug>.md` (the CLI rejects "#,
+                r#"any other shape). Do NOT modify or delete any message file once written. "#,
+                r#"Do NOT write any other kind of file there.
+
+"#
+            ),
+            path = path,
+        ),
+        MessagingContextMode::Root(_) | MessagingContextMode::None => String::new(),
     }
 }
 
@@ -332,7 +360,7 @@ fn send_message_instructions(messaging_mode: &MessagingContextMode) -> String {
              ```\n\n\
              `--send` takes the filename ONLY, never a path.\n"
             .to_string(),
-        // #923 D3: no `wg-<N>-*` ancestor and not the Root Agent, so `send --send`
+        // No `wg-<N>-*` ancestor and not the Root Agent, so `send --send`
         // refuses this root (cli/send.rs:406-414). Telling it to walk up to a workgroup
         // root it does not have would order an operation the Golden Rule forbids and the
         // CLI rejects. State the truth instead.
@@ -350,8 +378,8 @@ pub(crate) fn root_agency_cache_guidance(agent_root: &str) -> String {
         return String::new();
     }
     let cache_path = std::path::Path::new(agent_root).parent().map_or_else(
-        || std::path::PathBuf::from(crate::commands::role_templates::AGENCY_TEMPLATES_DIR),
-        |p| p.join(crate::commands::role_templates::AGENCY_TEMPLATES_DIR),
+        || std::path::PathBuf::from(crate::config::instance_artifacts::AGENCY_TEMPLATES_DIR),
+        |p| p.join(crate::config::instance_artifacts::AGENCY_TEMPLATES_DIR),
     );
     format!(
         "Root Agent Agency template cache: `{}`. Manage it only through the documented \
@@ -375,10 +403,11 @@ pub(crate) fn default_context(
         Path::new(agent_root),
         None,
         None,
+        WorkspaceRestrictions::Enforced,
     )
 }
 
-/// #979 G.2: Root no longer reaches the global-template renderer, so every Root
+/// G.2: Root no longer reaches the global-template renderer, so every Root
 /// governance test that rides this helper must exercise the code-owned prologue.
 /// Left pointed at `render_agent_context_template_inner`, nine of them would keep
 /// passing while asserting nothing about Root's real prompt. Tests that
@@ -403,3 +432,8 @@ pub(crate) fn default_context_as_root(
         true,
     )
 }
+
+pub(crate) const WORKGROUP_GIT_SCOPE: &str =
+    "`room-*/` and `wg-*/` are gitignored; origin Agent Matrices are \
+    not and can be tracked. Git discovery above replica and Matrix roots is blocked. \
+    State-changing Git belongs in `repo-*`; read-only Git is allowed within scope.";

@@ -1,3 +1,9 @@
+//! Test-only child-mode helpers for the Stage D lock-order proofs. Holds the frozen env-var
+//! protocol (action, nonce, control dir), validates it into a `ChildContext`, and implements
+//! the reached/release marker barrier plus the owned workgroup fixture a child runs against.
+//! It does not spawn children or assert on ordering; the Stage E parent tests do that.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 #![cfg(test)]
 
 use std::path::PathBuf;
@@ -115,7 +121,10 @@ impl ChildContext {
         ] {
             std::fs::create_dir_all(dir).expect("fixture dir");
         }
-        std::env::set_var("AGENTSCOMMANDER_TEST_CONFIG_DIR", &config_dir);
+        // SAFETY: only the driven child or the ignored --test-threads=1 driver writes these
+        unsafe {
+            std::env::set_var("AGENTSCOMMANDER_TEST_CONFIG_DIR", &config_dir);
+        }
         let settings = serde_json::json!({
             "defaultShell": "powershell.exe",
             "defaultShellArgs": [],
@@ -165,9 +174,12 @@ impl EnvGuard {
 impl Drop for EnvGuard {
     fn drop(&mut self) {
         for (key, value) in &self.saved {
-            match value {
-                Some(value) => std::env::set_var(key, value),
-                None => std::env::remove_var(key),
+            // SAFETY: only the driven child or the ignored --test-threads=1 driver writes these
+            unsafe {
+                match value {
+                    Some(value) => std::env::set_var(key, value),
+                    None => std::env::remove_var(key),
+                }
             }
         }
     }

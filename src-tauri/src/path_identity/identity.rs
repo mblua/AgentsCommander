@@ -71,7 +71,10 @@ pub(crate) enum UnixFileWitnessState {
 // the cleanup hook fires, which is BEFORE the step it is named after. Renaming to
 // `Restore` / `ClaimRename` / `ClaimUnlink` would name the steps instead and lose
 // that. clippy's shared-prefix heuristic cannot distinguish the two cases.
-#[allow(clippy::enum_variant_names)]
+#[allow(
+    clippy::enum_variant_names,
+    reason = "Before* names test hook points before each cleanup step"
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum UnixTrackedCleanupStage {
     BeforeClaimRename,
@@ -160,10 +163,14 @@ pub(crate) fn handle_identity(file: &File) -> Result<(FileObjectId, u64), String
 
     let mut information = MaybeUninit::<BY_HANDLE_FILE_INFORMATION>::zeroed();
     let succeeded =
+        // SAFETY: `file` borrows a live File handle; `information` supplies writable storage
+        // for BY_HANDLE_FILE_INFORMATION, which GetFileInformationByHandle fills on success.
         unsafe { GetFileInformationByHandle(file.as_raw_handle(), information.as_mut_ptr()) };
     if succeeded == 0 {
         return Err("unsafe_path".to_string());
     }
+    // SAFETY: the nonzero `succeeded` check above proves GetFileInformationByHandle
+    // initialized the entire BY_HANDLE_FILE_INFORMATION output.
     let information = unsafe { information.assume_init() };
     Ok((
         FileObjectId {

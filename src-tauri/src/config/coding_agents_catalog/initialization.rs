@@ -1,3 +1,9 @@
+//! Startup initialization of the coding-agents catalog for a project or the instance.
+//! Under the catalog lock it recovers interrupted migrations, renames the old `agents.*`
+//! files, then refreshes, migrates or fresh-seeds the managed base, and seeds masters.
+//! It also records the catalog publication in the project seed manifest.
+//! Migration steps live in `migration`; the lock and atomic writes live in `publication`.
+
 use std::path::Path;
 
 use chrono::{DateTime, Utc};
@@ -6,23 +12,54 @@ use crate::config::naming_migration;
 use crate::config::seed_manifest::{
     acquire_project_gate_soft, has_catalog_publication, ManifestActivationToken,
     ManifestPathIdentity, ProjectSeedManifestGuard, PublishedManifestRow, SoftProjectGate,
+    CODING_AGENTS_CATALOG_REL_PATH,
 };
 use crate::filesystem::{catalog, config_seed};
 
-use super::{
-    acquire_catalog_lock, analyze_base_bytes, catalog_diagnostic, catalog_dir, ensure_catalog_dir,
-    ensure_seeded_masters, fresh_initialize_catalog, migrate_legacy, read_instance_legacy_source,
-    read_optional_regular_file, recover_interrupted_migration, refresh_managed_base,
-    resume_backup_only_migration, CatalogBaseKind, CatalogDiagnostic, CatalogInitOutcome,
-    CatalogPaths, CATALOG_DIR_NAME, CATALOG_LOCK_FILENAME, CATALOG_MANIFEST_FILENAME,
-    LOCAL_CATALOG_FILENAME, MIGRATION_BACKUP_FILENAME, MIGRATION_JOURNAL_FILENAME,
-    MIGRATION_SOURCE_INSTANCE, MIGRATION_SOURCE_PROJECT, REPORT_CODE_MIGRATION_CONFLICT,
-    REPORT_CODE_REFRESH_FAILED,
+use crate::config::coding_agents_catalog::definition::registered_project_roots;
+use crate::config::coding_agents_catalog::layer_managed::{
+    catalog_diagnostic, CatalogDiagnostic, CATALOG_LOCK_FILENAME, LOCAL_CATALOG_FILENAME,
+    MIGRATION_BACKUP_FILENAME, MIGRATION_JOURNAL_FILENAME, MIGRATION_SOURCE_INSTANCE,
+    MIGRATION_SOURCE_PROJECT, REPORT_CODE_MIGRATION_CONFLICT, REPORT_CODE_REFRESH_FAILED,
 };
+use crate::config::coding_agents_catalog::migration::{
+    fresh_initialize_catalog, migrate_legacy, recover_interrupted_migration, refresh_managed_base,
+    resume_backup_only_migration, CatalogInitOutcome,
+};
+use crate::config::coding_agents_catalog::publication::{
+    acquire_catalog_lock, catalog_dir, ensure_catalog_dir, CatalogPaths,
+};
+use crate::config::coding_agents_catalog::seed_master::ensure_seeded_masters;
+use crate::config::coding_agents_catalog::snapshot::{
+    analyze_base_bytes, read_instance_legacy_source, read_optional_regular_file, CatalogBaseKind,
+};
+use crate::config::instance_artifacts::{
+    CODING_AGENTS_BASE_FILENAME as CATALOG_MANIFEST_FILENAME,
+    CODING_AGENTS_CATALOG_DIR_NAME as CATALOG_DIR_NAME,
+};
+
+/// Seed the catalog + masters for one registered project root, then record the
+/// catalog publication in that project's seed manifest.
+///
+/// Preconditions (enforced before ANY filesystem effect, in both entry points):
+/// a non-absolute root (a hand-edited relative settings entry must never seed
+/// relative to the process CWD) or a missing root (a deleted/stale registered
+/// root must never be resurrected by the seed's `create_dir_all`) is logged and
+/// skipped. The CATALOG has no existence shortcut: every startup/registration
+/// takes the catalog lock (and, in production, the soft project gate) to
+/// validate ownership/revision and to recover, refresh or migrate. Only the
+/// MASTER staging keeps its existence optimization.
+pub(crate) fn ensure_seeded_for_project(project_root: &Path) {
+    #[cfg(not(test))]
+    let activation = Some(ManifestActivationToken::production());
+    #[cfg(test)]
+    let activation: Option<ManifestActivationToken> = None;
+    ensure_seeded_for_project_with_token(project_root, activation.as_ref());
+}
 
 /// Which surface is being initialized. `Project` keeps the complete project
 /// state machine above it (recovery, migration, seed-manifest ownership);
-/// `Instance` is the #2021 no-project instance catalog, which may only
+/// `Instance` is the no-project instance catalog, which may only
 /// fresh-seed an absent base or refresh a stale managed one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InitScope {
@@ -93,7 +130,7 @@ fn recover_project_catalog(
 /// One initialization pass UNDER THE HELD CATALOG LOCK: recover an interrupted
 /// transaction, then refresh, migrate or fresh-seed exactly one base. Order is
 /// fixed by the plan: recovery first, then the base state machine. `scope`
-/// selects the #2021 instance policy: instance initialization never resumes a
+/// selects the instance policy: instance initialization never resumes a
 /// migration journal or backup, and never migrates a legacy file in place.
 pub(crate) fn initialize_catalog_under_lock(
     paths: &CatalogPaths,
@@ -102,7 +139,7 @@ pub(crate) fn initialize_catalog_under_lock(
 ) -> CatalogInitOutcome {
     let mut outcome = CatalogInitOutcome::default();
 
-    // #2021: no production caller has ever run this initialization on the
+    // No production caller has ever run this initialization on the
     // config dir, so a journal or backup beside an instance catalog cannot be
     // ours. Leave any such sidecar untouched and never resume it.
     if scope == InitScope::Project
@@ -155,7 +192,7 @@ pub(crate) fn initialize_catalog_under_lock(
                 }
                 CatalogBaseKind::ForeignManaged => {}
                 CatalogBaseKind::Legacy => {
-                    // #2021: a legacy instance file is the migration source for
+                    // A legacy instance file is the migration source for
                     // future projects; the instance scope never migrates or
                     // rewrites it in place.
                     if scope == InitScope::Project {
@@ -200,7 +237,7 @@ fn initialize_absent_catalog(
         },
         None => None,
     };
-    // #2021 2.3: a MANAGED (or foreign-managed) instance base is not
+    // 2.3: a MANAGED (or foreign-managed) instance base is not
     // importable legacy territory; importing it would fail with
     // MIGRATION_CONFLICT and leave the project without a catalog, so
     // fresh-seed the project's own managed base instead. A marker-less
@@ -256,7 +293,7 @@ pub(crate) fn run_catalog_initialization(
     )
 }
 
-/// #2021: initialize or refresh the INSTANCE catalog at
+/// Initialize or refresh the INSTANCE catalog at
 /// `<config_dir>/coding-agents/agents.json` when no project is registered, so
 /// the first-run Welcome surface lists the built-in coding agents.
 ///
@@ -271,7 +308,7 @@ pub(crate) fn ensure_seeded_instance(config_dir: &Path) -> Option<DateTime<Utc>>
 }
 
 /// [`ensure_seeded_instance`] with the naming-migration journal directory
-/// injected (#2715), so a test never touches the process-wide `config_dir()`.
+/// injected, so a test never touches the process-wide `config_dir()`.
 pub(crate) fn ensure_seeded_instance_in(
     config_dir: &Path,
     journal_dir: Option<&Path>,
@@ -286,7 +323,7 @@ pub(crate) fn run_catalog_initialization_with_scope(
     journal_dir: Option<&Path>,
     scope: InitScope,
 ) -> CatalogInitOutcome {
-    // #2715 5.4: the legacy instance catalog first, before any project lock
+    // 5.4: the legacy instance catalog first, before any project lock
     // exists for this pass, so the two catalog locks never nest. A failure
     // seeds nothing: a project must not get defaults beside a source that
     // could not be moved.
@@ -331,7 +368,7 @@ pub(crate) fn run_catalog_initialization_with_scope(
             }
         }
     };
-    // #2715 5.1: the family rename under the held catalog lock, immediately
+    // 5.1: the family rename under the held catalog lock, immediately
     // before the base can be created. `lock_scope_under_held` adds only the old
     // sidecar: re-opening the new one would block on this pass's own handle.
     let migrated = naming_migration::lock_scope_under_held(
@@ -368,7 +405,7 @@ pub(crate) fn run_catalog_initialization_with_scope(
 }
 
 // ---------------------------------------------------------------------------
-// #2715 (phase B2 of #2703) - the `agents.*` family rename, per catalog
+// The `agents.*` family rename, per catalog
 // directory, inside the one function every seeding entry point reaches.
 // ---------------------------------------------------------------------------
 
@@ -414,10 +451,10 @@ pub(crate) fn catalog_path_present(path: &Path) -> Result<bool, CatalogDiagnosti
 }
 
 /// Move the catalog family in `dir` (canonical) to its target names under the
-/// caller's held locks. Rule F1: in a project directory an interrupted #1968
+/// caller's held locks. Rule F1: in a project directory an interrupted
 /// migration is finished first, over the PRE-migration names, and a blocked
 /// one defers the scope and renames nothing. The instance directory never
-/// resumes a sidecar (#2021). Returns the recovery's publication instant.
+/// resumes a sidecar. Returns the recovery's publication instant.
 pub(crate) fn migrate_catalog_family(
     dir: &Path,
     legacy_catalog_dir: Option<&Path>,
@@ -525,7 +562,7 @@ fn record_catalog_family_completion(
     journal_dir: Option<&Path>,
     key: &str,
 ) -> Result<(), naming_migration::Refusal> {
-    // A lock sidecar and the two immutable #1968 sidecars are never renamed
+    // A lock sidecar and the two immutable migration sidecars are never renamed
     // or deleted, only noted.
     let mut notes = Vec::new();
     for (name, why) in [
@@ -555,7 +592,7 @@ fn record_catalog_family_completion(
     .map(|_| ())
 }
 
-/// #2715 5.4 - the legacy instance catalog is its own scope, migrated before
+/// 5.4 - the legacy instance catalog is its own scope, migrated before
 /// any project lock is taken, so a new project imports the real instance
 /// catalog. It holds no caller lock, so it takes both sidecars itself. A
 /// directory that does not exist holds nothing to rename and is not created.
@@ -643,7 +680,7 @@ pub(crate) fn ensure_seeded_for_project_with_token(
     project_root: &Path,
     activation: Option<&ManifestActivationToken>,
 ) {
-    // #2715: the one place this seeding chain reads `config_dir()`; it names
+    // The one place this seeding chain reads `config_dir()`; it names
     // both the legacy instance catalog and the naming-migration journal.
     let config_dir = crate::config::config_dir();
     let legacy = config_dir.as_ref().map(|dir| dir.join(CATALOG_DIR_NAME));
@@ -656,7 +693,7 @@ pub(crate) fn ensure_seeded_for_project_with_token(
 }
 
 /// [`ensure_seeded_for_project_with_token`] with the legacy catalog and the
-/// naming-migration journal directory injected (#2715).
+/// naming-migration journal directory injected.
 pub(crate) fn ensure_seeded_for_project_in(
     project_root: &Path,
     activation: Option<&ManifestActivationToken>,
@@ -738,15 +775,14 @@ pub(crate) fn record_catalog_publication(
     activation: &ManifestActivationToken,
     published_at: DateTime<Utc>,
 ) {
-    let identity = match ManifestPathIdentity::from_relative_path(Path::new(
-        ".ac/coding-agents/agents.json",
-    )) {
-        Ok(identity) => identity,
-        Err(error) => {
-            log::warn!("[coding-agents] seed-manifest catalog row rejected path error={error}");
-            return;
-        }
-    };
+    let identity =
+        match ManifestPathIdentity::from_relative_path(Path::new(CODING_AGENTS_CATALOG_REL_PATH)) {
+            Ok(identity) => identity,
+            Err(error) => {
+                log::warn!("[coding-agents] seed-manifest catalog row rejected path error={error}");
+                return;
+            }
+        };
     let row = match PublishedManifestRow::coding_agent_catalog(identity, published_at) {
         Ok(row) => row,
         Err(error) => {
@@ -756,4 +792,31 @@ pub(crate) fn record_catalog_publication(
     };
     let outcome = guard.publication_permit().record_file(activation, row);
     log::debug!("[coding-agents] seed-manifest catalog publication outcome={outcome:?}");
+}
+
+/// #5914 Boot backfill of default project skills over the registered (non-archived) projects of
+/// `settings`, following its saved per-skill switch. Root rules match catalog boot seeding
+/// (absolute, existing root). Fail-soft and log-only; an unknown saved switch skips every project.
+pub(crate) fn backfill_default_project_skills(settings: &crate::config::settings::AppSettings) {
+    let roots = registered_project_roots(settings);
+    let Some(seeding) = settings.project_skill_seeding.saved() else {
+        if !roots.is_empty() {
+            log::warn!(
+                "[project-skills] saved per-skill switch unknown; skipping default project \
+                 skill backfill"
+            );
+        }
+        return;
+    };
+    for root in &roots {
+        if !root.is_absolute() || !crate::filesystem::directories::registered_project_is_dir(root) {
+            log::warn!(
+                "[project-skills] skipping non-absolute or missing registered project root {}",
+                root.display()
+            );
+            continue;
+        }
+        let ac_dir = root.join(crate::config::ac_root::CANONICAL_AC_ROOT_DIR);
+        crate::config::root_agent::backfill_default_project_skills(&ac_dir, seeding);
+    }
 }

@@ -1,6 +1,6 @@
 use super::*;
 
-/// #1245: the writer and `config::teams::team_members` enforced mutually
+/// The writer and `config::teams::team_members` enforced mutually
 /// exclusive invariants over the same `agents` array, so every team config
 /// the application was able to write was rejected by the privileged
 /// validator. The two assertions below cannot both hold unless the writer
@@ -390,7 +390,7 @@ fn team_config_normalization_rejects_filesystem_paths() {
     assert!(err.contains("filesystem paths"), "unexpected error: {err}");
 
     let windows_config = TeamConfigResult {
-        agents: vec![r"C:\Users\maria\project\.ac\_agent_architect".to_string()],
+        agents: vec![r"C:\Users\tester\project\.ac\_agent_architect".to_string()],
         coordinator: "_agent_architect".to_string(),
         repos: Vec::new(),
         context_alert_percentages: Vec::new(),
@@ -557,5 +557,5 @@ fn create_replica_writes_expected_local_identity_for_portable_ref() {
 }
 
 // ------------------------------------------------------------------
-// #1939 replica config initialization (guarded, lossless, default).
+// Replica config initialization (guarded, lossless, default).
 // ------------------------------------------------------------------

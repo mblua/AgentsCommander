@@ -1,3 +1,6 @@
+//! Repository discovery: repo names, remote URL sanitizing, coding-agent
+//! detection, repository search and Git working-tree checks.
+
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -16,7 +19,7 @@ pub(crate) fn derive_repo_name(path: &Path) -> Option<String> {
     Some(name)
 }
 
-/// #943 - drop `user[:password]@` from a scheme-form remote URL.
+/// Drop `user[:password]@` from a scheme-form remote URL.
 ///
 /// `git remote get-url` returns whatever `.git/config` holds, and a repo cloned
 /// with a token carries `https://<user>:<ghp_...>@github.com/o/r.git`. The caller
@@ -48,7 +51,13 @@ pub(crate) fn strip_userinfo(remote: &str) -> String {
 /// Agent detection: label + list of possible markers (files or dirs)
 /// An agent is detected if ANY of its markers exist in the repo.
 const AGENT_DETECTORS: &[(&str, &[&str])] = &[
-    ("Claude", &[".claude", "CLAUDE.md"]),
+    (
+        "Claude",
+        &[
+            ".claude",
+            crate::config::instructions_filename::CLAUDE_MD_FILE_NAME,
+        ],
+    ),
     ("Codex", &[".codex"]),
     ("OpenCode", &[".opencode", "opencode.json"]),
     ("Cursor", &[".cursor", ".cursorrules"]),

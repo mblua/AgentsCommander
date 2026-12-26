@@ -1,3 +1,11 @@
+//! Narrow settings setters: UI preferences, log level and coding-agent order.
+//!
+//! Each setter clones settings under the write lock, changes one field (sounds, theme, resource
+//! monitor, rail collapse, log level), saves and publishes, so it cannot clobber unrelated fields.
+//! Agent move and reorder reject while the local overlay owns `agents`, and emit
+//! `coding_agent_settings_updated`. Ordering rules live in `config::coding_agent_mutations`;
+//! saving lives in `config::settings`.
+
 use tauri::{AppHandle, Emitter, State};
 
 use crate::config::coding_agent_mutations::{
@@ -12,7 +20,7 @@ pub fn get_instance_label() -> String {
     crate::config::profile::instance_label().to_string()
 }
 
-/// `pub(crate)` since #1171: `set_watchers_geometry` lives in `commands/window.rs` beside the
+/// `pub(crate)` because `set_watchers_geometry` lives in `commands/window.rs` beside the
 /// window it belongs to, and must write its one field through this same candidate-save-publish
 /// path rather than a second one of its own.
 pub(crate) async fn persist_narrow_settings_update(
@@ -27,21 +35,71 @@ pub(crate) async fn persist_narrow_settings_update_with_saver(
     mutate_candidate: impl FnOnce(&mut AppSettings),
     save: impl FnOnce(&AppSettings) -> Result<AppSettings, String>,
 ) -> Result<(), String> {
-    let mut s = settings.write().await;
-    let mut candidate = s.clone();
-    mutate_candidate(&mut candidate);
-    let written = save(&candidate)?;
-    *s = written;
-    Ok(())
+    persist_conditional(settings, |_| Ok(true), mutate_candidate, save)
+        .await
+        .map(|_| ())
 }
 
-/// #2306 P2 - the ordered-move rejection while the local overlay owns the whole
+async fn persist_conditional(
+    settings: &SettingsState,
+    check: impl FnOnce(&AppSettings) -> Result<bool, String>,
+    mutate_candidate: impl FnOnce(&mut AppSettings),
+    save: impl FnOnce(&AppSettings) -> Result<AppSettings, String>,
+) -> Result<bool, String> {
+    let mut s = settings.write().await;
+    if !check(&s)? {
+        return Ok(false);
+    }
+    let mut candidate = s.clone();
+    mutate_candidate(&mut candidate);
+    *s = save(&candidate)?;
+    Ok(true)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) async fn disable_auto_update_with_saver(
+    settings: &SettingsState,
+    command: &str,
+    save: impl FnOnce(&AppSettings) -> Result<AppSettings, String>,
+) -> Result<bool, String> {
+    persist_conditional(
+        settings,
+        |live| {
+            if live.agent_auto_update_by_command.get(command) != Some(&true) {
+                return Ok(false);
+            }
+            if live
+                .local_overlay_state
+                .owns_top_level("agentAutoUpdateByCommand")
+            {
+                return Err("Auto-update controlled by settings overlay".into());
+            }
+            Ok(true)
+        },
+        |candidate| {
+            candidate
+                .agent_auto_update_by_command
+                .insert(command.into(), false);
+        },
+        |candidate| {
+            let mut written = save(candidate)?;
+            if written.agent_auto_update_by_command.get(command) != Some(&false) {
+                return Err("Auto-update preference was not saved".into());
+            }
+            written.pacman_disabled.insert(command.into());
+            Ok(written)
+        },
+    )
+    .await
+}
+
+/// The ordered-move rejection while the local overlay owns the whole
 /// top-level `agents` key. Stable token shared by the Tauri command and the
 /// browser route (transport parity).
 pub(crate) const AGENT_ORDER_OVERLAY_PINNED: &str =
     "agent order is controlled by the local settings overlay (settings.local.json)";
 
-/// #2306 P2 - fallible sibling of `persist_narrow_settings_update_with_saver`,
+/// Fallible sibling of `persist_narrow_settings_update_with_saver`,
 /// used by the ordered move.
 ///
 /// Same candidate-save-publish pattern with two differences:
@@ -76,7 +134,7 @@ pub(crate) async fn persist_narrow_settings_update_fallible_with_saver(
 }
 
 /// Narrow setter for `sounds_enabled`. Same candidate-save-publish
-/// pattern as the other narrow setters (issue #158). Replaces the toolbar's
+/// pattern as the other narrow setters. Replaces the toolbar's
 /// previous full-object `update_settings(next)` call, which could clobber
 /// unrelated fields from a stale `settingsStore.current` snapshot.
 #[tauri::command]
@@ -91,7 +149,7 @@ pub async fn set_sounds_enabled(
 }
 
 /// Narrow setter for `theme_light`. Same candidate-save-publish
-/// pattern as `set_sounds_enabled` (issue #289). Lets the UI persist the
+/// pattern as `set_sounds_enabled`. Lets the UI persist the
 /// user's light/dark mode choice without going through `update_settings`,
 /// which could clobber unrelated fields from a stale snapshot.
 #[tauri::command]
@@ -99,13 +157,20 @@ pub async fn set_theme_light(
     settings: State<'_, SettingsState>,
     value: bool,
 ) -> Result<(), String> {
-    persist_narrow_settings_update(settings.inner(), |candidate| {
+    set_theme_light_inner(settings.inner(), value).await
+}
+
+pub(crate) async fn set_theme_light_inner(
+    settings: &SettingsState,
+    value: bool,
+) -> Result<(), String> {
+    persist_narrow_settings_update(settings, |candidate| {
         candidate.theme_light = value;
     })
     .await
 }
 
-/// Narrow setter for `main_resource_monitor_attached` (#587). Same
+/// Narrow setter for `main_resource_monitor_attached`. Same
 /// candidate-save-publish pattern as `set_theme_light`; lets the central-view
 /// toggle persist without a get+update round-trip racing `SettingsModal`.
 #[tauri::command]
@@ -119,7 +184,7 @@ pub async fn set_main_resource_monitor_attached(
     .await
 }
 
-/// #965 narrow setter for the rail collapse snapshot. Same candidate-save-publish
+/// Narrow setter for the rail collapse snapshot. Same candidate-save-publish
 /// pattern as `set_theme_light`: holds the `SettingsState` write lock across
 /// `save_settings`, so it cannot lose an interleaved `update_settings`.
 /// ONE command for both fields: the rail always persists its whole snapshot, so a
@@ -173,7 +238,7 @@ pub async fn set_rail_collapse(
     set_rail_collapse_inner(settings.inner(), collapsed_projects, favorites_collapsed).await
 }
 
-/// #2306 P2 - narrow owner of the registered-agent move. Mutates only the
+/// Narrow owner of the registered-agent move. Mutates only the
 /// `agents` vector under the settings write guard, persists through the
 /// preserving `save_settings`, and returns the authoritative ordered ids.
 #[tauri::command]
@@ -237,7 +302,7 @@ pub(crate) async fn move_coding_agent_inner_with_saver(
         .collect())
 }
 
-/// #2542 - narrow owner of the one-step reorder: moves `id` to `target_index`
+/// Narrow owner of the one-step reorder: moves `id` to `target_index`
 /// when `expected_ids` still matches the effective order. Mutates only the
 /// `agents` vector under the settings write guard and persists through the
 /// preserving `save_settings`.
@@ -308,7 +373,7 @@ pub(crate) fn move_coding_agent_event_payload(id: &str) -> serde_json::Value {
     serde_json::json!({ "op": "move", "agentId": id })
 }
 
-/// #612 apply the runtime log level (no-op under `RUST_LOG`) and broadcast so
+/// Apply the runtime log level (no-op under `RUST_LOG`) and broadcast so
 /// every webview re-applies its own console gate. Single point that both the
 /// dedicated `set_log_level` command and the `SettingsModal` Save path reuse.
 pub(crate) fn apply_and_broadcast_log_level(app: &AppHandle, level: &str) {
@@ -325,7 +390,7 @@ pub(crate) fn apply_and_broadcast_log_level(app: &AppHandle, level: &str) {
     let _ = app.emit("log_level_changed", serde_json::json!({ "level": level }));
 }
 
-/// #612 canonical command to change ONLY the log level: validates, persists
+/// Canonical command to change ONLY the log level: validates, persists
 /// `logLevel`, applies live, broadcasts. Used by programmatic callers / future
 /// quick-switch; the `SettingsModal` uses the form Save path (`save_settings_draft`).
 #[tauri::command]

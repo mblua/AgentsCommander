@@ -1,3 +1,9 @@
+//! CLI side of UI automation: `run_cli_request` writes a request file, waits for the
+//! response, and cleans up; plus session loading and liveness checks, preflight and
+//! timeout errors, and trimming of responses before they are printed as JSON.
+//! Also decides if automation is enabled (`resolve_enabled_from_cli_or_env`) and checks
+//! that the current exe is the testable build. The app side that answers is elsewhere.
+
 use super::files::{read_session_file_with_retry, retry_remove_file, write_json_atomic_new};
 #[cfg(target_os = "windows")]
 use super::liveness::process_path;
@@ -17,6 +23,24 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
+
+fn request_file_path(automation_dir: &Path, request_id: &str) -> PathBuf {
+    automation_dir
+        .join(REQUESTS_DIR)
+        .join(format!("{request_id}.json"))
+}
+
+pub(super) fn inflight_file_path(automation_dir: &Path, request_id: &str) -> PathBuf {
+    automation_dir
+        .join(REQUESTS_DIR)
+        .join(format!("{request_id}.inflight.json"))
+}
+
+pub(super) fn response_file_path(automation_dir: &Path, request_id: &str) -> PathBuf {
+    automation_dir
+        .join(RESPONSES_DIR)
+        .join(format!("{request_id}.json"))
+}
 
 pub(super) fn run_cli_request(input: &CliRequest) -> Result<UiAutomationResponse, Value> {
     ensure_current_exe_is_testable()?;
@@ -39,15 +63,9 @@ pub(super) fn run_cli_request(input: &CliRequest) -> Result<UiAutomationResponse
         expires_at_unix_ms: Some(request_expires_at_unix_ms(input.timeout_ms)),
     };
 
-    let request_path = automation_dir
-        .join(REQUESTS_DIR)
-        .join(format!("{request_id}.json"));
-    let inflight_path = automation_dir
-        .join(REQUESTS_DIR)
-        .join(format!("{request_id}.inflight.json"));
-    let response_path = automation_dir
-        .join(RESPONSES_DIR)
-        .join(format!("{request_id}.json"));
+    let request_path = request_file_path(&automation_dir, &request_id);
+    let inflight_path = inflight_file_path(&automation_dir, &request_id);
+    let response_path = response_file_path(&automation_dir, &request_id);
 
     write_json_atomic_new(&request_path, &request).map_err(|e| {
         response_error_value(

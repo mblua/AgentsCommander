@@ -1,4 +1,4 @@
-// #4049 - Settings > Context Heat Map (desktop only). Renders the preferences;
+// Settings > Context Heat Map (desktop only). Renders the preferences;
 // the modal owns the draft, validation and Save/Cancel. No persistence or history here.
 import { type Component, For, Show } from "solid-js";
 import { sessionWindowLabel } from "../../../shared/context-history";
@@ -6,7 +6,7 @@ import { sessionWindowLabel } from "../../../shared/context-history";
 export const CONTEXT_HISTORY_RETENTION_DAYS_MIN = 1;
 export const CONTEXT_HISTORY_RETENTION_DAYS_MAX = 365;
 export const CONTEXT_HISTORY_RETENTION_DAYS_DEFAULT = 30;
-// #4091 Session-window list bounds; the backend owns the default list.
+// Session-window list bounds; the backend owns the default list.
 export const CONTEXT_HISTORY_SESSION_WINDOWS_MAX_LEN = 8;
 export const CONTEXT_HISTORY_SESSION_WINDOW_MAX = 10000;
 
@@ -21,7 +21,7 @@ export function parseContextHistoryRetentionDays(raw: string): number | null {
 }
 
 /**
- * #4091 Comma-separated session counts: 1..8 ascending distinct whole numbers
+ * Comma-separated session counts: 1..8 ascending distinct whole numbers
  * in 1..10000, or null. Never sorts, deduplicates or drops a blank token.
  */
 export function parseContextHistorySessionWindows(raw: string): number[] | null {
@@ -32,7 +32,8 @@ export function parseContextHistorySessionWindows(raw: string): number[] | null 
     if (!/^\d+$/.test(token)) return null;
     const value = Number(token);
     if (value < 1 || value > CONTEXT_HISTORY_SESSION_WINDOW_MAX) return null;
-    if (counts.length > 0 && value <= counts[counts.length - 1]) return null;
+    const previous = counts.at(-1);
+    if (previous !== undefined && value <= previous) return null;
     counts.push(value);
   }
   return counts;
@@ -114,7 +115,7 @@ const ContextHistorySettings: Component<ContextHistorySettingsProps> = (props) =
       )}
     </Show>
     <label class="settings-field">
-      <span class="settings-label">Período para el color de la media de contexto</span>
+      <span class="settings-label">Period for the context average color</span>
       <select
         class="settings-input"
         value={props.colorSessions === null ? "" : String(props.colorSessions)}
@@ -130,9 +131,9 @@ const ContextHistorySettings: Component<ContextHistorySettingsProps> = (props) =
         </For>
       </select>
       <div class="settings-hint" data-ac-testid="settings.contextHistory.colorSessions.hint">
-        Colorea la media de contexto del agente o del team en esa ventana de sesiones, no
-        el CTX vivo; el hover muestra todas las ventanas de sesiones. No cambia la captura
-        ni el período del historial.
+        Colors the agent or team context average over that session window, not the live
+        CTX; hover shows every session window. It does not change capture or the history
+        period.
       </div>
     </label>
   </div>

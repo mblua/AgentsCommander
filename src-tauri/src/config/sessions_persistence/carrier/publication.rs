@@ -1,3 +1,10 @@
+//! Per-directory publication registry for protected carrier sessions.
+//! Owns the process-wide `PublicationRegistry` of `PublicationSlot`s, each holding a
+//! `PublicationState`: epoch, last `PublicationCheckpoint` and `CarrierProtection` list.
+//! Defines `InitialCarrierIntent`, `PublishedCarrier` and the `ProtectionPhase` states.
+//! It does not write `sessions.json` or confirm readbacks; that lives in `write` and
+//! `persist`. Replacement, closing and discard transitions live in the parent `carrier`.
+
 use super::super::record::PersistedSession;
 use crate::filesystem::directories::canonical_carrier_cwd;
 use crate::session::session::SessionStatus;
@@ -289,6 +296,21 @@ pub(crate) struct PublishedCarrier {
 }
 
 impl PublishedCarrier {
+    #[cfg(test)]
+    pub(crate) fn isolated_for_shutdown(session_id: Uuid, directory: PathBuf) -> Self {
+        Self {
+            target: "shutdown-target".into(),
+            session_id,
+            token: Uuid::new_v4(),
+            nonce: Uuid::new_v4(),
+            version: 1,
+            slot: Default::default(),
+            directory,
+            lifetime: Default::default(),
+            retired_local: None,
+        }
+    }
+
     /// Historical generation, never a live route or writer capability.
     pub(crate) fn retired_local_generation(&self) -> Option<u64> {
         self.retired_local.as_ref().map(|fact| fact.generation)

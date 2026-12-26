@@ -1,3 +1,10 @@
+//! Snapshot scanner shutdown: `SnapshotScannerShutdownOwner` tracks spawned tasks
+//! (`spawn_tracked`) and seals and drains them (`seal_and_drain_until`).
+//! Owns per-task ownership states (`ScannerTaskOwnership`), the task cap and abort grace,
+//! and `SnapshotScannerTaskStartControl` for tests that gate task start.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
 use super::failure::record_host_ingress_failure;
 use super::task::{SnapshotTask, SnapshotTaskHost};
 use std::collections::HashMap;
@@ -154,7 +161,7 @@ impl SnapshotScannerShutdownOwner {
         }
     }
 
-    /// (#1399) An owner that does NOT claim `ACTIVE_SCANNER_SHUTDOWN_OWNER`.
+    /// An owner that does NOT claim `ACTIVE_SCANNER_SHUTDOWN_OWNER`.
     /// For scanners that will never run a task and must never displace the
     /// long-lived poller's owner on the shutdown path.
     pub(crate) fn unregistered() -> Self {

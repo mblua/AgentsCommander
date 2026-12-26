@@ -1,3 +1,12 @@
+//! Main window geometry at startup: picks test, saved or default placement and builds the window.
+//! `resolve_main_geometry` validates saved physical geometry against monitors and converts it to
+//! logical pixels; `create_main_window` builds the Main `WebviewWindowBuilder` window.
+//! Also logs monitors and applies a Windows-only test window placement.
+//! It does not save geometry; settings loading and migration live in `config::settings`.
+
+#![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
+
+use crate::commands::window::webview_data::InstanceDataDir;
 use crate::config::settings::WindowGeometry;
 use crate::testability::window_placement::TestWindowPlacement;
 use crate::{
@@ -89,7 +98,7 @@ pub(super) fn create_main_window(
     test_window_placement: Option<&TestWindowPlacement>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let icon = tauri::image::Image::from_bytes(include_bytes!("../../../icons/icon.png"))
-        .expect("Failed to load app icon");
+        .map_err(|e| format!("Failed to load app icon: {e}"))?;
 
     // Load saved window geometry
     let saved_settings = config::settings::load_settings();
@@ -109,7 +118,7 @@ pub(super) fn create_main_window(
         &default_main,
     );
 
-    // #2348: resolve the startup display state once. A test placement's
+    // Resolve the startup display state once. A test placement's
     // `maximized` boolean overrides the saved state entirely; otherwise the
     // saved state applies (and a saved maximize is only a request, never a
     // fatal failure: `apply_main_display_state` logs and keeps the window
@@ -119,21 +128,24 @@ pub(super) fn create_main_window(
         test_window_placement,
     );
 
+    crate::register_main_window_diagnostics(&*app);
     // Create the unified Main window (replaces sidebar + terminal windows).
     let main_win = WebviewWindowBuilder::new(
         &*app,
         "main",
         WebviewUrl::App("index.html?window=main".into()),
     )
+    .instance_data_dir(crate::config::webview_data_dir())
     .title(config::profile::app_title())
     .icon(icon)
-    .expect("Failed to set main window icon")
+    .map_err(|e| format!("Failed to set main window icon: {e}"))?
     .min_inner_size(800.0, 500.0)
     .decorations(false)
     .zoom_hotkeys_enabled(false)
     .inner_size(main_geo.width, main_geo.height)
     .position(main_geo.x, main_geo.y)
     .build()?;
+    crate::commands::window::main_window_diagnostics::attach(&main_win);
 
     if let Some(test_geo) = test_window_placement {
         let native_handled = apply_test_window_placement(&main_win, test_geo);
@@ -237,6 +249,8 @@ fn log_selected_monitor(
         GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST,
     };
 
+    // SAFETY: `requested` borrows an initialized RECT for MonitorFromRect. The null check
+    // guards GetMonitorInfoW; `monitor_info.cbSize` names its writable MONITORINFO size.
     unsafe {
         let monitor = MonitorFromRect(requested, MONITOR_DEFAULTTONEAREST);
         if monitor.is_null() {
@@ -309,6 +323,10 @@ fn apply_test_window_placement(
         };
 
         match win.hwnd() {
+            // SAFETY: `win.hwnd()` returned this window handle; `win` remains borrowed here.
+            // GetWindowPlacement receives a local WINDOWPLACEMENT with its length set below.
+            // The initialized storage remains usable on query failure. SetWindowPos has no Z-order
+            // handle requirement with SWP_NOZORDER. ShowWindow and IsZoomed take this HWND.
             Ok(hwnd) => unsafe {
                 let requested = RECT {
                     left: x,

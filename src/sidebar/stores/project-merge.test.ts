@@ -1,13 +1,18 @@
 import { describe, expect, it } from "vitest";
-import type { AcAgentReplica, AcDiscoveryResult, AcLoopSummary, AcWorkgroup } from "../../shared/types";
+import type {
+  AcAgentReplica,
+  AcDiscoveryResult,
+  AcLoopSummary,
+  AcWorkgroup
+} from "../../shared/types";
 import type { ProjectState } from "./project";
 import { deepEqual, mergeDiscoveryResult } from "./project-merge";
 
-// #748 — the identity-preserving discovery merge. Object references drive the
+// The identity-preserving discovery merge. Object references drive the
 // reference-keyed <For>s in ProjectPanel: every ref preserved here is a DOM row
 // NOT disposed/re-created on reload (and a click over it NOT lost).
 
-const PROJECT_PATH = "C:\\Users\\Maria\\Project";
+const PROJECT_PATH = "C:\\Users\\Tester\\Project";
 
 function makeReplica(path: string, overrides: Partial<AcAgentReplica> = {}): AcAgentReplica {
   return {
@@ -92,7 +97,7 @@ function snapshot(): AcDiscoveryResult {
   });
 }
 
-describe("mergeDiscoveryResult (#748)", () => {
+describe("mergeDiscoveryResult", () => {
   it("returns the existing project object itself for an identical snapshot", () => {
     const existing = makeProject(snapshot());
 
@@ -139,9 +144,9 @@ describe("mergeDiscoveryResult (#748)", () => {
     const existing = makeProject(snapshot());
     const next = snapshot();
     next.workgroups[1] = makeWorkgroup("wg-2-team", [
-      makeReplica("c:/users/maria/project/.ac/wg-2-team/__agent_coord-c"),
+      makeReplica("c:/users/tester/project/.ac/wg-2-team/__agent_coord-c"),
     ]);
-    next.workgroups[1].path = "c:/users/maria/project/.ac/wg-2-team";
+    next.workgroups[1].path = "c:/users/tester/project/.ac/wg-2-team";
 
     const merged = mergeDiscoveryResult(existing, next);
 
@@ -151,7 +156,7 @@ describe("mergeDiscoveryResult (#748)", () => {
     // workgroup keeps identity.
     expect(merged.workgroups).toHaveLength(2);
     expect(merged.workgroups[1]).not.toBe(existing.workgroups[1]);
-    expect(merged.workgroups[1].path).toBe("c:/users/maria/project/.ac/wg-2-team");
+    expect(merged.workgroups[1].path).toBe("c:/users/tester/project/.ac/wg-2-team");
     expect(merged.workgroups[0]).toBe(existing.workgroups[0]);
   });
 
@@ -178,7 +183,7 @@ describe("mergeDiscoveryResult (#748)", () => {
   });
 });
 
-describe("deepEqual (#748)", () => {
+describe("deepEqual", () => {
   it("treats an undefined-valued key and a missing key as equal (optional fields)", () => {
     expect(deepEqual({ a: 1, b: undefined }, { a: 1 })).toBe(true);
     expect(deepEqual({ a: 1 }, { a: 1, b: undefined })).toBe(true);

@@ -43,6 +43,7 @@ function mountEditor(initial: ContextAlertThresholdDraft[], initiallyDisabled = 
     () => (
       <TeamContextAlertsEditor
         idPrefix="test-context-alerts"
+        testIdPrefix="t"
         drafts={drafts()}
         validation={validateContextAlertThresholdDrafts(drafts())}
         disabled={disabled()}
@@ -109,8 +110,9 @@ describe("TeamContextAlertsEditor", () => {
 
     expect(mounted.drafts()).toEqual([{ id: 1, raw: "" }]);
     expect(thresholdInput.getAttribute("aria-invalid")).toBe("true");
-    expect(mounted.root.querySelector('[role="alert"][aria-label="Context alert threshold errors"]'))
-      .toBeTruthy();
+    expect(
+      mounted.root.querySelector('[role="alert"][aria-label="Context alert threshold errors"]')
+    ).toBeTruthy();
 
     for (const raw of ["+", "+50", "050"] as const) {
       input(thresholdInput, raw);
@@ -136,30 +138,41 @@ describe("TeamContextAlertsEditor", () => {
     expect(inputs(capped.root)).toHaveLength(4);
     expect(capped.root.textContent).toContain("4 of 3 thresholds");
     expect(button(capped.root, "Add threshold").disabled).toBe(true);
-    expect(Array.from(capped.root.querySelectorAll<HTMLButtonElement>("[aria-label^='Remove threshold']")))
-      .toHaveLength(4);
-    expect(Array.from(capped.root.querySelectorAll<HTMLButtonElement>("[aria-label^='Remove threshold']"))
-      .every((candidate) => !candidate.disabled)).toBe(true);
+    expect(
+      Array.from(
+        capped.root.querySelectorAll<HTMLButtonElement>("[aria-label^='Remove threshold']")
+      )
+    ).toHaveLength(4);
+    expect(
+      Array.from(
+        capped.root.querySelectorAll<HTMLButtonElement>("[aria-label^='Remove threshold']")
+      ).every((candidate) => !candidate.disabled)
+    ).toBe(true);
   });
 
-  it("preserves surviving keyed nodes and focuses next, previous, then Add after removals", async () => {
-    const mounted = mountEditor([draft(1, "10"), draft(2, "20"), draft(3, "30")]);
-    cleanupEditor = mounted.cleanup;
-    const [first, second, third] = inputs(mounted.root);
-    if (!first || !second || !third) throw new Error("Expected three inputs");
+  it(
+    "preserves surviving keyed nodes and focuses next, previous, then Add after removals",
+    async () => {
+      const mounted = mountEditor([draft(1, "10"), draft(2, "20"), draft(3, "30")]);
+      cleanupEditor = mounted.cleanup;
+      const [first, second, third] = inputs(mounted.root);
+      if (!first || !second || !third) throw new Error("Expected three inputs");
 
-    click(removeButton(mounted.root, 2));
-    await waitFor(() => expect(document.activeElement).toBe(third));
-    expect(inputs(mounted.root)).toEqual([first, third]);
+      click(removeButton(mounted.root, 2));
+      await waitFor(() => expect(document.activeElement).toBe(third));
+      expect(inputs(mounted.root)).toEqual([first, third]);
 
-    click(removeButton(mounted.root, 2));
-    await waitFor(() => expect(document.activeElement).toBe(first));
-    expect(inputs(mounted.root)).toEqual([first]);
+      click(removeButton(mounted.root, 2));
+      await waitFor(() => expect(document.activeElement).toBe(first));
+      expect(inputs(mounted.root)).toEqual([first]);
 
-    click(removeButton(mounted.root, 1));
-    await waitFor(() => expect(document.activeElement).toBe(button(mounted.root, "Add threshold")));
-    expect(inputs(mounted.root)).toEqual([]);
-  });
+      click(removeButton(mounted.root, 1));
+      await waitFor(() =>
+        expect(document.activeElement).toBe(button(mounted.root, "Add threshold"))
+      );
+      expect(inputs(mounted.root)).toEqual([]);
+    }
+  );
 
   it("uses stable accessible text inputs and exposes exact raw spellings to the validator", () => {
     const mounted = mountEditor([draft(9, "50")]);
@@ -211,5 +224,35 @@ describe("TeamContextAlertsEditor", () => {
     mounted.setDisabled(false);
     expect(thresholdInput.disabled).toBe(false);
     expect(removeButton(mounted.root, 1).disabled).toBe(false);
+  });
+
+  it("exposes data-ac-testid hooks under the given prefix", () => {
+    const editor = mountEditor([]);
+    cleanupEditor = editor.cleanup;
+    const byId = (id: string) => editor.root.querySelectorAll(`[data-ac-testid="${id}"]`);
+    expect(byId("t.add")).toHaveLength(1);
+    expect(byId("t.count")).toHaveLength(1);
+    expect(byId("t.empty")).toHaveLength(1);
+    click(byId("t.add")[0]);
+    expect(byId("t.threshold.0")).toHaveLength(1);
+    expect(byId("t.threshold.0.remove")).toHaveLength(1);
+    expect(byId("t.empty")).toHaveLength(0);
+    click(byId("t.threshold.0.remove")[0]);
+    expect(byId("t.threshold.0")).toHaveLength(0);
+    expect(byId("t.empty")).toHaveLength(1);
+  });
+
+  it("shows row and summary error hooks only for an invalid draft", () => {
+    const editor = mountEditor([draft(1, "30"), draft(2, "abc")]);
+    cleanupEditor = editor.cleanup;
+    const q = (id: string) => editor.root.querySelectorAll(`[data-ac-testid="${id}"]`);
+    expect(q("t.threshold.0.error")).toHaveLength(0);
+    expect(q("t.threshold.1.error")).toHaveLength(1);
+    expect(q("t.threshold.1.error")[0].textContent?.trim()).not.toBe("");
+    expect(q("t.errors")).toHaveLength(1);
+    expect(q("t.errors")[0].textContent?.trim()).not.toBe("");
+    editor.setDrafts([draft(1, "30")]);
+    expect(q("t.threshold.1.error")).toHaveLength(0);
+    expect(q("t.errors")).toHaveLength(0);
   });
 });

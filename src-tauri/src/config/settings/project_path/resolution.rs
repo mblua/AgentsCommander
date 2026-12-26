@@ -1,3 +1,9 @@
+//! Pure resolution of persisted project registrations into selected paths.
+//! Owns `ProjectPathPersistenceState`, `ResolvedPair` and the issue and repair kinds.
+//! `resolve_registrations` applies the side matrix, merges the legacy singular, quarantines
+//! conflicts and dedupes by identity. Filesystem probes come in through `CandidateResolver`;
+//! reading and writing the sidecar live in `project_path/migration.rs`.
+
 use std::path::{Path, PathBuf};
 
 use super::codec::decode_instance_relative;
@@ -19,7 +25,7 @@ pub(crate) fn normalize_for_compare(s: &str) -> String {
         .to_string()
 }
 
-// ── #1077 resolution matrix, merge, quarantine, dedup (§3.4-§3.7) ───────────
+// ── Resolution matrix, merge, quarantine, dedup (§3.4-§3.7) ───────────
 
 /// Which persisted field group a logical registration belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,7 +181,7 @@ pub(crate) struct ProjectPathPersistenceState {
     /// Set for a state synthesized from a direct-constructed `AppSettings`'s
     /// runtime lists (no decoder-produced hidden state). Such a state is legacy
     /// runtime-authoritative: a Reconcile write emits its groups verbatim rather
-    /// than copying disk, matching pre-#1077 verbatim-writer behavior until the
+    /// than copying disk, matching the earlier verbatim-writer behavior until the
     /// explicit mutators maintain a real hidden state.
     pub runtime_authoritative: bool,
 }
@@ -460,10 +466,9 @@ pub(super) fn singular_mirrors_first(singular: &ResolvedPair, first: &ResolvedPa
     if let (Some(a), Some(b)) = (
         singular.raw_absolute.value.as_deref(),
         first.raw_absolute.value.as_deref(),
-    ) {
-        if normalize_for_compare(a) == normalize_for_compare(b) {
-            return true;
-        }
+    ) && normalize_for_compare(a) == normalize_for_compare(b)
+    {
+        return true;
     }
     if let (Some(a), Some(b)) = (
         &singular.selected_canonical_raw,

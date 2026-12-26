@@ -15,8 +15,9 @@ import {
 import { projectStore } from "../stores/project";
 import { sessionsStore } from "../stores/sessions";
 import { settingsStore } from "../../shared/stores/settings";
+import { automationIdPart as AP } from "./replica-repo-badges";
 
-// #592: the profile-drift "outdated" badge must surface on a WG replica row, not
+// The profile-drift "outdated" badge must surface on a WG replica row, not
 // only on the sidebar SessionItem. The backend marks profileOutdated in
 // list_sessions (loaded cell hash != current config); the row reads the SAME store
 // value the status dot reads. Rendered through the real ProjectPanel + FakeTransport
@@ -27,8 +28,9 @@ const workgroupPath = `${projectPath}\\.ac\\wg-2-dev-team`;
 const replicaPath = `${workgroupPath}\\__agent_dev-webpage-ui`;
 const replicaName = "dev-webpage-ui";
 const sessionName = `wg-2-dev-team/${replicaName}`;
-// #2435 - a second replica with no session: the dormant row.
+// A second replica with no session: the dormant row.
 const dormantName = "dormant-ui";
+const dormantPath = `${workgroupPath}\\__agent_${dormantName}`;
 
 function replicaDiscovery() {
   return discovery({
@@ -48,7 +50,7 @@ function replicaDiscovery() {
           },
           {
             name: dormantName,
-            path: `${workgroupPath}\\__agent_${dormantName}`,
+            path: dormantPath,
             repoPaths: [],
             isCoordinator: false,
             currentProfile: "B",
@@ -85,7 +87,7 @@ async function mount() {
   return rendered;
 }
 
-describe("ProjectPanel replica profile-outdated badge (#592)", () => {
+describe("ProjectPanel replica profile-outdated badge", () => {
   let cleanupDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -126,7 +128,7 @@ describe("ProjectPanel replica profile-outdated badge (#592)", () => {
   });
 });
 
-describe("ProjectPanel replica tier badge (#2435)", () => {
+describe("ProjectPanel replica tier badge", () => {
   let cleanupDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -146,50 +148,53 @@ describe("ProjectPanel replica tier badge (#2435)", () => {
       row.textContent?.includes(name),
     );
 
-  it("shows the tier badge on a row with a tier-carrying session and none on a dormant row", async () => {
-    const rendered = await mount();
-    try {
-      sessionsStore.setSessions([
-        session({
-          id: "replica-live",
-          name: sessionName,
-          workingDirectory: replicaPath,
-          isCoordinator: true,
-          status: "running",
-          agentId: "codex",
-          agentLabel: "Codex",
-          requestedProfile: "B",
-          effectiveProfile: "B",
-          profileFallbackApplied: false,
-          matchTier: "commandAndLetter",
-        }),
-      ]);
-      const tierSelector =
-        '[data-ac-testid="replica.tierBadge.workgroups.wg-2-dev-team.dev-webpage-ui"]';
-      await waitFor(() => expect(rendered.root.querySelector(tierSelector)).not.toBeNull());
-      const tier = rendered.root.querySelector<HTMLElement>(tierSelector)!;
-      expect(tier.tagName).toBe("SPAN");
-      expect(tier.textContent).toBe("B·cmd");
-      expect(tier.getAttribute("title")).toBe(
-        "Matched by command, not by name or configuration. Effective profile: B.",
-      );
-      const liveBadges = rowOf(rendered.root, replicaName)!.querySelectorAll(".profile-badge");
-      expect(Array.from(liveBadges, (el) => el.textContent)).toEqual(["B", "B·cmd"]);
+  it(
+    "shows the tier badge on a row with a tier-carrying session and none on a dormant row",
+    async () => {
+      const rendered = await mount();
+      try {
+        sessionsStore.setSessions([
+          session({
+            id: "replica-live",
+            name: sessionName,
+            workingDirectory: replicaPath,
+            isCoordinator: true,
+            status: "running",
+            agentId: "codex",
+            agentLabel: "Codex",
+            requestedProfile: "B",
+            effectiveProfile: "B",
+            profileFallbackApplied: false,
+            matchTier: "commandAndLetter",
+          }),
+        ]);
+        const tierSelector =
+          `[data-ac-testid="replica.tierBadge.workgroups.${AP(replicaPath)}"]`;
+        await waitFor(() => expect(rendered.root.querySelector(tierSelector)).not.toBeNull());
+        const tier = rendered.root.querySelector<HTMLElement>(tierSelector)!;
+        expect(tier.tagName).toBe("SPAN");
+        expect(tier.textContent).toBe("B·cmd");
+        expect(tier.getAttribute("title")).toBe(
+          "Matched by command, not by name or configuration. Effective profile: B.",
+        );
+        const liveBadges = rowOf(rendered.root, replicaName)!.querySelectorAll(".profile-badge");
+        expect(Array.from(liveBadges, (el) => el.textContent)).toEqual(["B", "B·cmd"]);
 
-      // Dormant row: today's bare-letter badge, and no tier badge.
-      const dormant = rowOf(rendered.root, dormantName)!;
-      expect(dormant).toBeDefined();
-      const dormantBadges = dormant.querySelectorAll(".profile-badge");
-      expect(Array.from(dormantBadges, (el) => el.textContent)).toEqual(["B"]);
-      expect(dormant.querySelector('[data-ac-testid^="replica.tierBadge."]')).toBeNull();
-      expect(dormant.querySelector(".profile-badge--tier")).toBeNull();
-    } finally {
-      rendered.cleanup();
+        // Dormant row: today's bare-letter badge, and no tier badge.
+        const dormant = rowOf(rendered.root, dormantName)!;
+        expect(dormant).toBeDefined();
+        const dormantBadges = dormant.querySelectorAll(".profile-badge");
+        expect(Array.from(dormantBadges, (el) => el.textContent)).toEqual(["B"]);
+        expect(dormant.querySelector('[data-ac-testid^="replica.tierBadge."]')).toBeNull();
+        expect(dormant.querySelector(".profile-badge--tier")).toBeNull();
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 });
 
-describe("ProjectPanel replica orphan notice (#2568)", () => {
+describe("ProjectPanel replica orphan notice", () => {
   let cleanupDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -207,12 +212,13 @@ describe("ProjectPanel replica orphan notice (#2568)", () => {
   });
 
   const liveSelector =
-    '[data-ac-testid="replica.orphanNotice.workgroups.wg-2-dev-team.dev-webpage-ui"]';
+    `[data-ac-testid="replica.orphanNotice.workgroups.${AP(replicaPath)}"]`;
   const dormantSelector =
-    '[data-ac-testid="replica.orphanNotice.workgroups.wg-2-dev-team.dormant-ui"]';
+    `[data-ac-testid="replica.orphanNotice.workgroups.${AP(dormantPath)}"]`;
   // The coordinator row also renders in other panel sections; count the
   // workgroups surface only.
-  const WG_NOTICES = '[data-ac-testid^="replica.orphanNotice.workgroups."]:not([data-ac-testid$=".dismiss"])';
+  const WG_NOTICES =
+    '[data-ac-testid^="replica.orphanNotice.workgroups."]:not([data-ac-testid$=".dismiss"])';
   const TEXT = "Saved coding agent not found. Using Codex B, same name.";
 
   /** An adopted session on the named replica row; the agent key comes from `dir` + `agentId`. */
@@ -277,7 +283,10 @@ describe("ProjectPanel replica orphan notice (#2568)", () => {
       ]);
       const allNotices = '.orphan-notice[data-ac-testid^="replica.orphanNotice."]';
       await waitFor(() => expect(rendered.root.querySelectorAll(allNotices)).toHaveLength(2));
-      const ids = Array.from(rendered.root.querySelectorAll(allNotices), (el) => el.getAttribute("data-ac-testid"));
+      const ids = Array.from(
+        rendered.root.querySelectorAll(allNotices),
+        (el) => el.getAttribute("data-ac-testid")
+      );
       expect(new Set(ids).size).toBe(2);
       click(rendered.root.querySelector<HTMLElement>(`${liveSelector.slice(0, -2)}.dismiss"]`)!);
       await Promise.resolve();

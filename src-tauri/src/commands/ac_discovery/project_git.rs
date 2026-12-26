@@ -1,3 +1,10 @@
+//! Read-only Git queries for discovery: replica branch and project file difference.
+//!
+//! `get_project_file_difference` counts distinct paths in the Project's own repository that
+//! differ from cached `origin/main`, untracked files included, under one 5s bound. A nested
+//! project or any failed read yields `None`, never zero. It holds no state.
+//! Spawning `git` lives in `process::git::read`; ongoing branch polling is in `branch_watcher`.
+
 use crate::config::ac_root::existing_ac_root;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -7,7 +14,7 @@ pub(crate) async fn detect_repo_branch(dir: &str) -> Option<String> {
     crate::process::git::read::detect_repo_branch(dir).await
 }
 
-// --- Project file difference (#3060) ---
+// --- Project file difference ---
 
 /// One total bound for every Git read of a single `get_project_file_difference` request.
 pub(crate) const PROJECT_FILE_DIFFERENCE_TIMEOUT: Duration = Duration::from_secs(5);

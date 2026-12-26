@@ -24,10 +24,11 @@ import { terminalStore } from "./stores/terminal";
 import { homeStore } from "../main/stores/home";
 import Titlebar from "./components/Titlebar";
 import WorkgroupTask from "./components/WorkgroupTask";
-import LastPrompt from "./components/LastPrompt";
+import LastPromptRow from "./components/LastPromptRow";
 import TerminalView from "./components/TerminalView";
 import StatusBar from "./components/StatusBar";
 import HomeView from "../main/components/HomeView";
+import TutorialLayer from "../main/components/TutorialLayer";
 import ExternalLinkConfirm from "../shared/components/ExternalLinkConfirm";
 import "../shared/styles/external-link-confirm.css";
 import "./styles/terminal.css";
@@ -78,11 +79,13 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
       const writeSeq = terminalStore.taskWriteSeq;
       const current = () => !disposed && terminalStore.activeSessionId === id &&
         terminalStore.activeWorkingDirectory === cwd && terminalStore.bindingState === "bound" &&
-        terminalStore.connectionGeneration === connection && terminalStore.selectionEpoch === epoch &&
+        terminalStore.connectionGeneration === connection &&
+        terminalStore.selectionEpoch === epoch &&
         terminalStore.appliedRevision === revision;
       void TaskAPI.getSnapshot(id).then(snapshot => {
         if (!current()) return;
-        if (!terminalStore.acceptTaskSnapshot(snapshot, request, writeSeq)) terminalStore.failTaskRead(request);
+        if (!terminalStore.acceptTaskSnapshot(snapshot, request, writeSeq))
+          terminalStore.failTaskRead(request);
       }).catch(() => { if (current()) terminalStore.failTaskRead(request); });
     });
   });
@@ -142,7 +145,7 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
     if (selection.mode !== "live") return true;
 
     try {
-      // #1455 - captured BEFORE the await: it is the ordering token the bind
+      // Captured BEFORE the await: it is the ordering token the bind
       // compares a later local write against.
       const expectedTaskSeq = terminalStore.taskWriteSeq;
       const sessions = await SessionAPI.list();
@@ -253,10 +256,11 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
   const loadLockedSession = async (): Promise<void> => {
     const generation = observedConnection.generation;
     try {
-      // #1455 - see reconcileSelection.
+      // See reconcileSelection.
       const expectedTaskSeq = terminalStore.taskWriteSeq;
       const sessions = await SessionAPI.list();
-      if (disposed || observedConnection.generation !== generation || observedConnection.state !== "connected") return;
+      if (disposed || observedConnection.generation !== generation ||
+        observedConnection.state !== "connected") return;
       const session = sessions.find((candidate) => candidate.id === props.lockedSessionId);
       if (session && typeof session.status === "string") {
         terminalStore.bindLockedSession(session, expectedTaskSeq);
@@ -271,7 +275,9 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
     }
   };
 
-  const handleSessionDestroyed = ({ id }: Parameters<Parameters<typeof onSessionDestroyed>[0]>[0]) => {
+  const handleSessionDestroyed = (
+    { id }: Parameters<Parameters<typeof onSessionDestroyed>[0]>[0]
+  ) => {
     voiceRecorder.revokeSession(id);
     if (props.lockedSessionId && id === props.lockedSessionId) {
       if (isTauri) {
@@ -286,7 +292,9 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
     if (isCentral()) terminalStore.safetySuspendDestroyed(id);
   };
 
-  const handleWorkgroupTaskUpdated = (data: Parameters<Parameters<typeof onWorkgroupTaskUpdated>[0]>[0]) => {
+  const handleWorkgroupTaskUpdated = (
+    data: Parameters<Parameters<typeof onWorkgroupTaskUpdated>[0]>[0]
+  ) => {
     if (data.source === "poll") {
       const targetId = props.lockedSessionId ?? terminalStore.activeSessionId;
       if (!targetId || !data.sessionIds.includes(targetId)) return;
@@ -295,7 +303,8 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
     if (!cwd || !data.workgroupRoot) return;
     const path = normalizePathForCompare(cwd);
     const root = normalizePathForCompare(data.workgroupRoot);
-    if (path === root || path.startsWith(root + "/")) terminalStore.invalidateTask(data.workgroupRoot);
+    if (path === root || path.startsWith(root + "/"))
+      terminalStore.invalidateTask(data.workgroupRoot);
   };
 
   // The mount steps below return false where onMount must stop (the window was disposed).
@@ -431,7 +440,7 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
       <Show when={!terminalStore.activeIsRootAgent}>
         <WorkgroupTask />
       </Show>
-      <LastPrompt sessionId={props.lockedSessionId} />
+      <LastPromptRow sessionId={props.lockedSessionId} />
       <div class="terminal-content-area">
         <Show
           when={shouldMountTerminal()}
@@ -452,6 +461,9 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
       <StatusBar detached={props.detached} />
       <Show when={isHomeShown()}>
         <HomeView />
+      </Show>
+      <Show when={props.embedded && !props.detached}>
+        <TutorialLayer />
       </Show>
       <Show when={isTauri && !props.embedded}>
         <ExternalLinkConfirm />

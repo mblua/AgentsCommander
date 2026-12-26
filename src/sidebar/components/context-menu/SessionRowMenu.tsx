@@ -1,4 +1,4 @@
-// #1871 phase 1 - the session-row context-menu CATALOGUE. This component owns
+// The session-row context-menu CATALOGUE. This component owns
 // the complete item set, its order, its labels, its icons, its markup and
 // where the separators fall. A host turns items on by handing in a per-item
 // capability record (SessionRowMenuCaps) built from *Spec helpers; it cannot
@@ -26,6 +26,7 @@ import ContextMenuSurface, { type ContextMenuSurfaceApi } from "./ContextMenuSur
 import type {
   ActionSpec,
   AddToGroupSpec,
+  DisabledItemSpec,
   EditTaskTitleSpec,
   ReposSpec,
   SessionRowMenuCaps,
@@ -44,7 +45,7 @@ const UNBRIDGED_TELEGRAM_TINT = "#0088cc";
 const FOLDER_ICON_PATH =
   "M1.75 4.25A1.75 1.75 0 0 1 3.5 2.5h3.1c.46 0 .9.18 1.22.5l.9.9h3.78A1.75 1.75 0 0 1 14.25 5.65v5.1a1.75 1.75 0 0 1-1.75 1.75h-9A1.75 1.75 0 0 1 1.75 10.75v-6.5Z";
 
-// #1871 phase 1 - the copies at ProjectPanel.tsx:297-310/1842-1851 and
+// The copies at ProjectPanel.tsx:297-310/1842-1851 and
 // SessionItem.tsx:554-563 are deleted when those hosts migrate (phases 2 and 3).
 const RepoFolderIcon: Component = () => (
   <svg class="session-context-repo-icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -52,7 +53,7 @@ const RepoFolderIcon: Component = () => (
   </svg>
 );
 
-// #1871 phase 1 - the copies at ProjectPanel.tsx:297-310/1842-1851 and
+// The copies at ProjectPanel.tsx:297-310/1842-1851 and
 // SessionItem.tsx:554-563 are deleted when those hosts migrate (phases 2 and 3).
 const MatrixFolderIcon: Component = () => (
   <svg class="session-context-matrix-icon" viewBox="0 0 16 16" aria-hidden="true">
@@ -69,7 +70,11 @@ const deferToFrame = (fn: () => void): void => {
 };
 
 const optionClass = (danger: boolean, dim: boolean): string =>
-  ["session-context-option", danger ? "context-option-danger" : "", dim ? "context-option-disabled" : ""]
+  [
+    "session-context-option",
+    danger ? "context-option-danger" : "",
+    dim ? "context-option-disabled" : ""
+  ]
     .filter((c) => c !== "")
     .join(" ");
 
@@ -102,6 +107,33 @@ const ActionItem: Component<{
   </button>
 );
 
+/** The dimmed, inert form of a flyout or editor item. */
+const isDisabledItem = (
+  spec: AddToGroupSpec | EditTaskTitleSpec | DisabledItemSpec,
+): spec is DisabledItemSpec =>
+  "disabled" in spec && !("choices" in spec) && !("draft" in spec);
+
+/** One dimmed row with the item's label and icon; no flyout, no editor. */
+const DisabledItem: Component<{
+  spec: DisabledItemSpec;
+  testId: string;
+  label: string;
+  children: JSX.Element;
+}> = (props) => (
+  <button
+    class={optionClass(false, true)}
+    disabled={true}
+    title={props.spec.title}
+    data-ac-testid={props.testId}
+    data-ac-role="menuitem"
+  >
+    <span class="session-context-option-icon" aria-hidden="true">
+      {props.children}
+    </span>{" "}
+    {props.label}
+  </button>
+);
+
 interface CatalogueBodyProps {
   surface: ContextMenuSurfaceApi;
   caps: SessionRowMenuCaps;
@@ -122,6 +154,7 @@ const CatalogueBody: Component<CatalogueBodyProps> = (props) => {
         props.caps.openFolder ||
         props.caps.repos ||
         props.caps.matrixFolder ||
+        props.caps.unleash ||
         props.caps.close
       ),
   );
@@ -136,12 +169,29 @@ const CatalogueBody: Component<CatalogueBodyProps> = (props) => {
 
   // Rule 3: exactly two booleans, each a memo so only a real change reclamps.
   const botsShown = createMemo(() => {
-    const telegram = props.caps.telegram;
-    return !!(telegram && telegram.bots);
+    const telegram = props.caps.telegram || undefined;
+    return !!telegram?.bots;
+  });
+  // addToGroup / editTaskTitle split into their live and dimmed forms.
+  const liveGroup = createMemo(() => {
+    const spec = props.caps.addToGroup;
+    return spec && !isDisabledItem(spec) ? spec : false;
+  });
+  const dimGroup = createMemo(() => {
+    const spec = props.caps.addToGroup;
+    return spec && isDisabledItem(spec) ? spec : false;
+  });
+  const liveTitle = createMemo(() => {
+    const spec = props.caps.editTaskTitle;
+    return spec && !isDisabledItem(spec) ? spec : false;
+  });
+  const dimTitle = createMemo(() => {
+    const spec = props.caps.editTaskTitle;
+    return spec && isDisabledItem(spec) ? spec : false;
   });
   const editorShown = createMemo(() => {
-    const editor = props.caps.editTaskTitle;
-    return !!(editor && editor.editing);
+    const editor = liveTitle() || undefined;
+    return !!editor?.editing;
   });
   createEffect(on([botsShown, editorShown], () => props.surface.reclamp(), { defer: true }));
 
@@ -207,6 +257,7 @@ const CatalogueBody: Component<CatalogueBodyProps> = (props) => {
               <Show when={props.surface.flyoutKey() === key()}>
                 <div
                   class="session-context-flyout"
+                  role="none"
                   ref={(el) => props.surface.setFlyoutEl(el)}
                   style={{
                     left: `${props.surface.flyoutPos()?.x ?? 0}px`,
@@ -329,6 +380,7 @@ const CatalogueBody: Component<CatalogueBodyProps> = (props) => {
           <Show when={props.surface.flyoutKey() === KEY}>
             <div
               class="session-context-flyout"
+              role="none"
               ref={(el) => props.surface.setFlyoutEl(el)}
               style={{
                 left: `${props.surface.flyoutPos()?.x ?? 0}px`,
@@ -445,7 +497,7 @@ const CatalogueBody: Component<CatalogueBodyProps> = (props) => {
         Edit TASK title
       </button>
       <Show when={spec().editing}>
-        <div class="session-context-title-edit" onClick={stop}>
+        <div class="session-context-title-edit" role="none" onClick={stop}>
           <input
             ref={(el) =>
               deferToFrame(() => {
@@ -454,6 +506,7 @@ const CatalogueBody: Component<CatalogueBodyProps> = (props) => {
               })
             }
             class="session-context-title-input"
+            data-ac-testid={id(".menu.editTaskTitle.input")}
             value={spec().draft}
             onInput={(e) => spec().onDraft(e.currentTarget.value)}
             onKeyDown={(e) => {
@@ -473,6 +526,7 @@ const CatalogueBody: Component<CatalogueBodyProps> = (props) => {
           />
           <button
             class="session-context-title-btn save"
+            data-ac-testid={id(".menu.editTaskTitle.save")}
             onClick={(e) => {
               e.stopPropagation();
               spec().onSave();
@@ -484,6 +538,7 @@ const CatalogueBody: Component<CatalogueBodyProps> = (props) => {
           </button>
           <button
             class="session-context-title-btn cancel"
+            data-ac-testid={id(".menu.editTaskTitle.cancel")}
             onClick={(e) => {
               e.stopPropagation();
               spec().onCancel();
@@ -562,6 +617,20 @@ const CatalogueBody: Component<CatalogueBodyProps> = (props) => {
           </ActionItem>
         )}
       </Show>
+      <Show when={props.caps.unleash}>
+        {(spec) => (
+          <ActionItem
+            spec={spec()}
+            testId={id(".menu.unleash")}
+            label={spec().label ?? "Unleash"}
+            danger={true}
+            dim={true}
+            onDismiss={props.onDismiss}
+          >
+            {"\u26D3"}
+          </ActionItem>
+        )}
+      </Show>
       <Show when={props.caps.close}>
         {(spec) => (
           <ActionItem
@@ -629,13 +698,27 @@ const CatalogueBody: Component<CatalogueBodyProps> = (props) => {
       <Show when={sepBefore4()}>
         <div class="context-separator" />
       </Show>
-      <Show when={props.caps.addToGroup}>{(spec) => addToGroupItem(spec)}</Show>
+      <Show when={liveGroup()}>{(spec) => addToGroupItem(spec)}</Show>
+      <Show when={dimGroup()}>
+        {(spec) => (
+          <DisabledItem spec={spec()} testId={id(".menu.addToGroup")} label="Add to Group">
+            <UserPlusIcon class="session-context-group-add-icon" />
+          </DisabledItem>
+        )}
+      </Show>
 
       {/* G5 */}
       <Show when={sepBefore5()}>
         <div class="context-separator" />
       </Show>
-      <Show when={props.caps.editTaskTitle}>{(spec) => editTaskTitleItem(spec)}</Show>
+      <Show when={liveTitle()}>{(spec) => editTaskTitleItem(spec)}</Show>
+      <Show when={dimTitle()}>
+        {(spec) => (
+          <DisabledItem spec={spec()} testId={id(".menu.editTaskTitle")} label="Edit TASK title">
+            {"✎"}
+          </DisabledItem>
+        )}
+      </Show>
       <Show when={props.caps.clearTaskTitle}>
         {(spec) => (
           <ActionItem

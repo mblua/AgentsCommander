@@ -1,54 +1,25 @@
+//! Commit side of a project-paths write transaction held under the settings lock.
+//! Begins transactions with migrated, fresh project state, writes active and archived groups,
+//! and revalidates under the same lock after an uncertain write.
+//! `repair_fresh_project_paths_at_path` runs the fresh-state repair.
+//! Source selection and migration live in `project_path/migration.rs`.
+
 use super::super::{
     project_lists_from_projection, refresh_coding_agent_identity_at_locked_path,
     replace_project_projection, report_settings_save_error, write_value_atomic, AppSettings,
-    SettingsFileLock, SettingsSaveError, SettingsSaveReportSurface, SettingsSaveStage,
+    SettingsSaveError, SettingsSaveReportSurface, SettingsSaveStage,
 };
 use super::migration::{
-    ensure_project_paths_migrated_locked, project_migration_error, project_paths_path,
-    read_raw_project_source, select_project_source_locked, ProjectPathsRepairStage,
-    ProjectPathsWriteTransaction,
+    empty_project_transaction, ensure_project_paths_migrated_locked, project_migration_error,
+    project_paths_path, read_raw_project_source, select_project_source_locked,
+    ProjectPathsRepairStage, ProjectPathsWriteTransaction,
 };
 use super::{
-    decode_project_state, hidden_state_for_write, production_instance_base, write_active_group,
-    write_archived_group,
+    apply_selected_project_state, hidden_state_for_write, production_instance_base,
+    write_active_group, write_archived_group,
 };
-use crate::config::settings::project_path as projects;
 use serde_json::{Map, Value};
 use std::path::Path;
-use std::sync::Arc;
-
-#[track_caller]
-pub(crate) fn empty_project_transaction(
-    path: &Path,
-    operation: &'static str,
-) -> Result<ProjectPathsWriteTransaction, SettingsSaveError> {
-    Ok(ProjectPathsWriteTransaction {
-        _lock: SettingsFileLock::acquire_contextual(
-            path,
-            std::time::Duration::from_secs(2),
-            operation,
-        )?,
-        path: path.to_path_buf(),
-        fresh: AppSettings::default(),
-        revalidated_after_failure: false,
-    })
-}
-
-pub(crate) fn apply_selected_project_state(
-    settings: &mut AppSettings,
-    projection: &Map<String, Value>,
-) {
-    let state = decode_project_state(
-        projection,
-        production_instance_base().as_deref(),
-        &projects::FsCandidateResolver,
-    );
-    settings.project_paths = state.active_selected();
-    settings.project_path = state.selected_head.clone();
-    settings.archived_project_paths = state.archived_management_paths();
-    settings.project_path_state = Arc::new(state);
-    settings.project_paths_persistence_error = None;
-}
 
 pub(crate) fn begin_project_paths_transaction_at_path(
     current: &AppSettings,

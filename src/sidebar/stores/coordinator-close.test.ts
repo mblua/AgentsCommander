@@ -14,14 +14,14 @@ import {
   __resetCoordinatorCloseModalHostForTests,
 } from "./coordinator-close";
 
-// #588 — the single by-id helper funnels all three close paths (ProjectPanel
+// The single by-id helper funnels all three close paths (ProjectPanel
 // "X", SessionItem, keyboard shortcut). A non-coordinator is a plain destroy; a
 // coordinator goes through close_coordinator and opens the busy-confirm modal
 // (the module-level pendingCoordinatorClose signal) when the backend refuses.
 
 const COORD_NAME = "wg-2-dev-team/dev-webpage-ui";
 
-describe("coordinator-close helper (#588)", () => {
+describe("coordinator-close helper", () => {
   let fake: FakeTransport;
   let restoreTransport: () => void;
   // Tests that expect the confirm modal must register a host (a window with a
@@ -47,46 +47,57 @@ describe("coordinator-close helper (#588)", () => {
     vi.restoreAllMocks();
   });
 
-  it("routes a non-coordinator close straight to destroy_session (no close_coordinator, no modal)", async () => {
-    const s = session({ id: "s-plain", isCoordinator: false });
-    sessionsStore.setSessions([s]);
-    fake.resolve("destroy_session", undefined);
+  it(
+    "routes a non-coordinator close straight to destroy_session (no close_coordinator, no modal)",
+    async () => {
+      const s = session({ id: "s-plain", isCoordinator: false });
+      sessionsStore.setSessions([s]);
+      fake.resolve("destroy_session", undefined);
 
-    await requestCoordinatorClose(s);
+      await requestCoordinatorClose(s);
 
-    expect(fake.callsFor("destroy_session").map((c) => c.args)).toEqual([{ id: "s-plain" }]);
-    expect(fake.callsFor("close_coordinator")).toHaveLength(0);
-    expect(pendingCoordinatorClose()).toBeNull();
-  });
+      expect(fake.callsFor("destroy_session").map((c) => c.args))
+        .toEqual([{ id: "s-plain" }]);
+      expect(fake.callsFor("close_coordinator")).toHaveLength(0);
+      expect(pendingCoordinatorClose()).toBeNull();
+    }
+  );
 
-  it("closes an idle coordinator directly (close_coordinator confirmed:false -> closed:true, no modal)", async () => {
-    const s = session({ id: "s-coord", name: COORD_NAME, isCoordinator: true });
-    sessionsStore.setSessions([s]);
-    fake.resolve("close_coordinator", { closed: true, workingCount: 0 });
+  it(
+    "closes an idle coordinator directly (close_coordinator confirmed:false -> closed:true, no modal)",
+    async () => {
+      const s = session({ id: "s-coord", name: COORD_NAME, isCoordinator: true });
+      sessionsStore.setSessions([s]);
+      fake.resolve("close_coordinator", { closed: true, workingCount: 0 });
 
-    await requestCoordinatorClose(s);
+      await requestCoordinatorClose(s);
 
-    const calls = fake.callsFor("close_coordinator");
-    expect(calls).toHaveLength(1);
-    expect(calls[0].args).toEqual({ id: "s-coord", confirmed: false });
-    expect(fake.callsFor("destroy_session")).toHaveLength(0);
-    expect(pendingCoordinatorClose()).toBeNull();
-  });
+      const calls = fake.callsFor("close_coordinator");
+      expect(calls).toHaveLength(1);
+      expect(calls[0].args).toEqual({ id: "s-coord", confirmed: false });
+      expect(fake.callsFor("destroy_session")).toHaveLength(0);
+      expect(pendingCoordinatorClose()).toBeNull();
+    }
+  );
 
-  it("opens the confirmation modal (named from the session) when the backend reports working members", async () => {
-    disposeModalHost = registerCoordinatorCloseModalHost(); // a window with the modal host
-    const s = session({ id: "s-coord", name: COORD_NAME, isCoordinator: true });
-    sessionsStore.setSessions([s]);
-    fake.resolve("close_coordinator", { closed: false, workingCount: 3 });
+  it(
+    "opens the confirmation modal (named from the session) when the backend reports working members",
+    async () => {
+      disposeModalHost =
+        registerCoordinatorCloseModalHost(); // a window with the modal host
+      const s = session({ id: "s-coord", name: COORD_NAME, isCoordinator: true });
+      sessionsStore.setSessions([s]);
+      fake.resolve("close_coordinator", { closed: false, workingCount: 3 });
 
-    await requestCoordinatorClose(s);
+      await requestCoordinatorClose(s);
 
-    const pending = pendingCoordinatorClose();
-    expect(pending).not.toBeNull();
-    expect(pending!.sessionId).toBe("s-coord");
-    expect(pending!.name).toBe(COORD_NAME);
-    expect(pending!.workingCount).toBe(3);
-  });
+      const pending = pendingCoordinatorClose();
+      expect(pending).not.toBeNull();
+      expect(pending!.sessionId).toBe("s-coord");
+      expect(pending!.name).toBe(COORD_NAME);
+      expect(pending!.workingCount).toBe(3);
+    }
+  );
 
   it("confirm calls close_coordinator(confirmed:true) and clears the modal", async () => {
     setPendingCoordinatorClose({ sessionId: "s-coord", name: "x", workingCount: 2 });
@@ -157,19 +168,22 @@ describe("coordinator-close helper (#588)", () => {
     expect(pendingCoordinatorClose()).toBeNull();
   });
 
-  it("catches an initial coordinator close failure without opening a modal or dispatching again", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const s = session({ id: "s-coord", isCoordinator: true });
-    sessionsStore.setSessions([s]);
-    fake.reject("close_coordinator", "close-failed");
+  it(
+    "catches an initial coordinator close failure without opening a modal or dispatching again",
+    async () => {
+      const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const s = session({ id: "s-coord", isCoordinator: true });
+      sessionsStore.setSessions([s]);
+      fake.reject("close_coordinator", "close-failed");
 
-    await requestCoordinatorClose(s);
+      await requestCoordinatorClose(s);
 
-    expect(fake.callsFor("close_coordinator")).toHaveLength(1);
-    expect(fake.callsFor("destroy_session")).toHaveLength(0);
-    expect(error).toHaveBeenCalledOnce();
-    expect(pendingCoordinatorClose()).toBeNull();
-  });
+      expect(fake.callsFor("close_coordinator")).toHaveLength(1);
+      expect(fake.callsFor("destroy_session")).toHaveLength(0);
+      expect(error).toHaveBeenCalledOnce();
+      expect(pendingCoordinatorClose()).toBeNull();
+    }
+  );
 
   it("consumes a confirmed cascade before catching its failure", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);

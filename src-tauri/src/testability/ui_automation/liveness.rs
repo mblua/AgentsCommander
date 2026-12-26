@@ -1,3 +1,8 @@
+//! Process and path helpers for UI automation session checks: `pid_is_alive` and
+//! `pid_is_zombie` per platform, `process_path` on Windows, path comparison that ignores
+//! case on Windows, and `now_unix_ms`.
+//! Holds no state; used by the CLI runner to decide if a session's app is still running.
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -49,6 +54,8 @@ pub fn pid_is_alive(pid: u32) -> bool {
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
     };
+    // SAFETY: OpenProcess takes numeric rights/PID; null is checked before querying. `code` is
+    // writable u32 for GetExitCodeProcess; the non-null handle stays open, then closed once.
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
         if handle.is_null() {
@@ -84,7 +91,7 @@ pub fn pid_is_alive(pid: u32) -> bool {
     std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-/// #2382: Linux keeps a terminated child as a zombie until its parent waits.
+/// Linux keeps a terminated child as a zombie until its parent waits.
 /// `kill` reports a zombie as existing, but the automation session it names
 /// can no longer answer, so treat it as dead - matching the Windows branch,
 /// which does not report an exited process as alive either.
@@ -119,6 +126,9 @@ pub(super) fn process_path(pid: u32) -> Option<PathBuf> {
     use windows_sys::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
     };
+    // SAFETY: OpenProcess failure returns before use; the successful handle stays open
+    // through QueryFullProcessImageNameW. `buf` has 32768 writable UTF-16 units and
+    // `len` supplies that capacity; CloseHandle closes this owned handle once.
     unsafe {
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
         if handle.is_null() {

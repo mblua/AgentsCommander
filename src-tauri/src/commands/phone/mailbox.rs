@@ -5,8 +5,10 @@ use crate::config::coordinator_clocks::CoordinatorClocksState;
 use crate::config::sessions_persistence::CreationGateEnforcement;
 use crate::config::settings::SettingsState;
 use crate::phone::mailbox::browser::snapshot::WebBrowserSnapshot;
-use crate::phone::mailbox::host::{BrowserHost, MailboxHost, MailboxSessionCreate};
+use crate::phone::mailbox::host::{BrowserHost, MailboxHost, MailboxSessionCreate, QuestionHost};
 use crate::pty::manager::PtyManager;
+use crate::question_board::store::{QuestionBoardState, QuestionStore};
+use crate::question_board::QUESTION_BOARD_CHANGED_EVENT;
 use crate::session::create_contracts::{
     OwnedReplacementCreateRequest, OwnedReplacementCreateStep, PtyTargetCreateStep,
 };
@@ -73,25 +75,7 @@ impl<R: tauri::Runtime> MailboxHost for tauri::AppHandle<R> {
         &'a self,
         request: MailboxSessionCreate<'a>,
     ) -> Result<SessionInfo, String> {
-        crate::commands::session::create_session_inner(
-            self,
-            request.session_mgr,
-            request.pty_mgr,
-            request.shell,
-            request.shell_args,
-            request.cwd,
-            request.session_name,
-            request.agent_id,
-            request.agent_label,
-            request.skip_tooling_save,
-            request.git_repos,
-            request.skip_auto_resume,
-            request.resolved_spawn,
-            request.resolved_agent_host_shell,
-            request.viewport,
-            request.selection_intent,
-        )
-        .await
+        crate::commands::session::create_session_inner_for_wake(self, request).await
     }
 
     async fn create_session_inner_with_pty_target_ownership<'a, 'guard>(
@@ -146,7 +130,6 @@ impl<R: tauri::Runtime> MailboxHost for tauri::AppHandle<R> {
         crate::commands::session::background_destroy_session_inner(self, uuid).await
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn restart_session_inner_with_intent<'a>(
         &'a self,
         _session_mgr: &'a Arc<RwLock<SessionManager>>,
@@ -184,7 +167,7 @@ impl<R: tauri::Runtime> MailboxHost for tauri::AppHandle<R> {
         bot_id: Option<&'a str>,
     ) {
         crate::commands::session::attach_persisted_telegram_if_configured(self, session_id, bot_id)
-            .await
+            .await;
     }
 
     async fn stamp_fresh_boundary_to_session(&self, session_id: Uuid) -> BoundaryMetadataOutcome {
@@ -214,6 +197,22 @@ impl<R: tauri::Runtime> BrowserHost for tauri::AppHandle<R> {
 
     fn snapshot(&self) -> WebBrowserSnapshot {
         crate::commands::web_browser::snapshot(self)
+    }
+}
+
+impl<R: tauri::Runtime> QuestionHost for tauri::AppHandle<R> {
+    fn question_store(&self) -> Result<Arc<QuestionStore>, String> {
+        self.try_state::<QuestionBoardState>()
+            .ok_or_else(|| "question board is not available".to_string())
+            .and_then(|state| state.store.clone())
+    }
+
+    fn question_board_changed(&self, open_count: u64) {
+        crate::web::event_broadcast::broadcast_all_r(
+            self,
+            QUESTION_BOARD_CHANGED_EVENT,
+            &serde_json::json!({ "openCount": open_count }),
+        );
     }
 }
 

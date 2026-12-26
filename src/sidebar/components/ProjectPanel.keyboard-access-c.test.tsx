@@ -18,7 +18,7 @@ import { ROW_KEY_PROXY_CLASS } from "./RowKeyProxy";
 
 vi.mock("../attention", () => ({ requestTaskbarAttention: vi.fn() }));
 
-// #2659 - the replica row runs its click action (switch to its live session)
+// The replica row runs its click action (switch to its live session)
 // by keyboard through its row key proxy; its nested buttons keep their own keys.
 const projectPath = "C:\\Project";
 const wgName = "room-kb";
@@ -110,7 +110,9 @@ describe("ProjectPanel Phase C replica row keyboard access", () => {
     await Promise.resolve();
     expect(fake.callsFor("switch_session")).toHaveLength(0);
     contextMenu(row());
-    await waitFor(() => expect(document.body.querySelector(".session-context-option")).not.toBeNull());
+    await waitFor(() =>
+      expect(document.body.querySelector(".session-context-option")).not.toBeNull()
+    );
     expect(fake.callsFor("switch_session")).toHaveLength(0);
   });
 });

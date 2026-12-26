@@ -1,21 +1,24 @@
+//! Creates or reuses the Root Agent session through selection transactions.
+//! Owns no long-lived state. Does not handle non-root sessions.
+
 pub(crate) use super::restart::context::ensure_owned_root_directory;
 use super::restart::context::{ensure_lifecycle_root_directory, LifecycleExecutionContext};
-use crate::commands::session::attach_local_config_telegram_if_any;
-use crate::commands::session::build_configured_agent_spawn_for_cwd;
-use crate::commands::session::create_session_inner_impl;
-use crate::commands::session::prepare_restore_lifecycle_authority;
-use crate::commands::session::resolve_root_agent_command;
+use crate::commands::session::agent_command::resolve_root_agent_command;
+use crate::commands::session::create::build_configured_agent_spawn_for_cwd;
+use crate::commands::session::create::create_session_inner_impl;
+use crate::commands::session::create::CreateSelectionIntent;
+use crate::commands::session::lifecycle::prepare_restore_lifecycle_authority;
+use crate::commands::session::lifecycle::LifecycleEntryAuthority;
 use crate::commands::session::restart::execution::execute_restart_transaction_in_context;
-use crate::commands::session::CreateSelectionIntent;
-use crate::commands::session::LifecycleEntryAuthority;
-use crate::commands::session::LifecycleEntryOutcome;
-use crate::commands::session::RestartJobRequest;
+use crate::commands::session::telegram::attach_local_config_telegram_if_any;
 use crate::config::settings::SettingsState;
 use crate::pty::backend::ResolvedAgentHostShell;
 use crate::pty::manager::PtyManager;
 use crate::session::manager::LifecycleMutations;
 use crate::session::manager::SessionManager;
+use crate::session::selection::LifecycleEntryOutcome;
 use crate::session::selection::LifecycleExecutorState;
+use crate::session::selection::RestartJobRequest;
 use crate::session::selection::SelectionCause;
 use crate::session::selection::SelectionCoordinator;
 use crate::session::selection::SelectionSource;
@@ -50,7 +53,10 @@ pub(crate) fn classify_existing_root(status: &SessionStatus, has_pty: bool) -> E
 
 pub(crate) use crate::session::selection::RootJobRequest;
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "root agent create takes each state handle plus agent and profile"
+)]
 pub(crate) async fn create_root_agent_inner(
     app: &AppHandle,
     session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>,
@@ -76,7 +82,10 @@ pub(crate) async fn create_root_agent_inner(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "adds trusted intent and select_after to the root agent inputs"
+)]
 pub(crate) async fn create_root_agent_inner_with_intent(
     app: &AppHandle,
     _session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>,
@@ -171,7 +180,7 @@ async fn resolve_root_agent_launch(
         )?
     };
     let (resolved_spawn, resolved_agent_host_shell) = if let Some(agent_id) = agent_id.as_deref() {
-        // #1271 - build the spawn and copy the configured default host shell
+        // Build the spawn and copy the configured default host shell
         // from the SAME single guard, before any await, so the pair can never
         // mix across a configuration change (Phase 1 items 1-2; mirrors the
         // restart pattern).
@@ -345,6 +354,7 @@ pub(crate) async fn execute_root_transaction_in_context<R: tauri::Runtime>(
 
     if let Some(existing) = existing {
         let session_id = Uuid::parse_str(&existing.id).map_err(|error| error.to_string())?;
+        transaction.observe_root_destination(session_id);
         session_mgr
             .read()
             .await

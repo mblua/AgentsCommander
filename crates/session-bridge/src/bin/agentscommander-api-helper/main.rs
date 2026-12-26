@@ -1,3 +1,7 @@
+//! Entry point of the container API helper: parses its CLI commands and sends
+//! them to the AgentsCommander host API over HTTP.
+//! It holds no session state; it does not spawn PTYs or render snapshots itself.
+
 use crate::config::{api_url, authorization_value, next_utf8, HelperResult};
 use crate::pty_result::{
     canonical_uuid_v4, http_error_code, parse_api_error_code, parse_result, read_capped_response,
@@ -159,7 +163,7 @@ fn parse_send_options(args: Vec<OsString>) -> HelperResult<SendOptions> {
                 if options.pty_input.is_some() || options.pty_input_stdin {
                     return Err("exactly_one_payload_required".to_string());
                 }
-                options.pty_input = Some(iter.next().ok_or_else(|| "invalid_text".to_string())?)
+                options.pty_input = Some(iter.next().ok_or_else(|| "invalid_text".to_string())?);
             }
             "--pty-input-stdin" => {
                 if options.pty_input.is_some() || options.pty_input_stdin {

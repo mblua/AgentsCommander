@@ -1,5 +1,11 @@
+//! Session destroy: legacy destroy transaction, root retention and manual close helpers.
+//! Routes destroy requests through `SelectionCoordinator`, retires each carrier, tears down
+//! Telegram, resource group and PTY, then commits removals or retained-exited root rows and
+//! picks a selection fallback. Also counts working members for coordinator close.
+//! Owns no state; conditional response closes are in the `response_close` submodule.
+
 use crate::app_state::DetachedSessionsState;
-use crate::commands::session::publish_legacy_destroy_outcome;
+use crate::commands::session::create::{purge_session_side_state, reset_substantive_input};
 #[cfg(test)]
 use crate::commands::session::restart_reader_seam;
 use crate::pty::manager::PtyManager;
@@ -8,6 +14,7 @@ use crate::resource_monitor::ResourceMonitorState;
 use crate::session::manager::acquire_carrier_mutation_permit;
 use crate::session::manager::CommitDecision;
 use crate::session::manager::LifecycleMutations;
+use crate::session::selection::response_close::{DiscardHold, ResponseEffectOwner};
 use crate::session::selection::CriticalAdmissionOutcome;
 use crate::session::selection::SelectionCoordinator;
 use crate::session::selection::SelectionTransaction;
@@ -23,9 +30,9 @@ mod response_close;
 #[cfg(test)]
 pub(crate) use response_close::detach_response_close_telegram;
 pub(crate) use response_close::execute_owned_response_close;
-pub(crate) use response_close::execute_response_close_transaction;
 pub(crate) use response_close::reconcile_response_closes;
 pub(crate) use response_close::DestroyCompletion;
+use response_close::ResponseCloseDisposition;
 
 pub(crate) async fn destroy_one_legacy_session<R: tauri::Runtime>(
     transaction: &SelectionTransaction<R>,
@@ -57,11 +64,26 @@ pub(crate) async fn destroy_one_legacy_session<R: tauri::Runtime>(
         let permit = acquire_carrier_mutation_permit().await;
         tracker.invalidate_manager_row(session_id, std::time::Instant::now());
         if !crate::config::sessions_persistence::retire_carrier_for_discard(&permit, session_id) {
-            response_close::log_discard_veto(transaction.app(), &permit, session_id);
-            outcome
-                .failed
-                .push((session_id, "response_close_deferred".to_owned()));
-            return;
+            let recovered = if matches!(
+                request.source,
+                DestructionSource::ManualClose | DestructionSource::ExplicitDiscard
+            ) {
+                recover_quiescent_closing(transaction.app(), &permit, session_id)
+            } else {
+                Err(DiscardHold::NotExplicitDiscard)
+            };
+            if let Err(hold) = recovered {
+                log::warn!(
+                    target: "agentscommander_lib::response_close_diag",
+                    "stage=discard_recovery outcome=held reason={} session={session_id}",
+                    hold.code()
+                );
+                log_discard_veto(transaction.app(), &permit, session_id);
+                outcome
+                    .failed
+                    .push((session_id, "response_close_deferred".to_owned()));
+                return;
+            }
         }
         crate::session::selection::forget_response_close_registration(session_id);
     }
@@ -90,6 +112,166 @@ pub(crate) async fn destroy_one_legacy_session<R: tauri::Runtime>(
     } else {
         mutations.remove(session_id);
         outcome.destroyed_ids.push(session_id);
+    }
+}
+
+fn closing_owner_for_discard<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    id: Uuid,
+) -> Result<Arc<ResponseEffectOwner>, DiscardHold> {
+    let owners = app
+        .try_state::<crate::app_state::AppOwners>()
+        .and_then(|state| state.response_effects.snapshot())
+        .ok_or(DiscardHold::OwnerUnavailable)?;
+    let tracker = app
+        .try_state::<crate::pty::manager::ResponseCloseState>()
+        .ok_or(DiscardHold::OwnerUnavailable)?;
+    let owner = owners
+        .into_iter()
+        .find(|owner| owner.registration().member.session_id == id)
+        .ok_or(DiscardHold::OwnerUnavailable)?;
+    let registration = owner.registration();
+    let binding = owner.ticket().committed_binding();
+    let carrier = &registration.carrier;
+    if binding.member == registration.member
+        && carrier.session_id == id
+        && carrier.token == binding.member.token
+        && carrier.target == binding.member.target
+        && registration.tracker.same_state(&tracker)
+    {
+        Ok(owner)
+    } else {
+        Err(DiscardHold::OwnerIdentityMismatch)
+    }
+}
+
+/// Runs under the discard's carrier permit, so no settlement can race.
+fn recover_quiescent_closing<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    permit: &crate::session::manager::CarrierMutationPermit,
+    id: Uuid,
+) -> Result<(), DiscardHold> {
+    let owner = closing_owner_for_discard(app, id)?;
+    owner.discard_quiescence()?;
+    let registration = owner.registration();
+    if !registration
+        .tracker
+        .discarded_close_is_current(owner.ticket())
+    {
+        return Err(DiscardHold::TrackerCloseMismatch);
+    }
+    if !crate::config::sessions_persistence::retire_closing_carrier_for_discard(
+        permit,
+        &registration.carrier,
+    ) {
+        return Err(DiscardHold::CarrierRetireRejected);
+    }
+    let binding = owner.ticket().committed_binding();
+    if registration
+        .tracker
+        .retire_discarded_close(owner.ticket())
+        .is_err()
+    {
+        log::warn!(
+            target: "agentscommander_lib::response_close_diag",
+            "stage=discard_recovery outcome=residual reason=tracker_retire_failed session={id}"
+        );
+    }
+    if response_close::response_effect_owners(app)
+        .remove(id)
+        .is_err()
+    {
+        log::warn!(
+            target: "agentscommander_lib::response_close_diag",
+            "stage=discard_recovery outcome=residual reason=owner_remove_failed session={id}"
+        );
+    }
+    log::warn!(
+        target: "agentscommander_lib::response_close_diag",
+        "stage=discard_recovery outcome=retired session={id} close_nonce={} generation={}",
+        binding.close_nonce,
+        binding.member.generation
+    );
+    Ok(())
+}
+
+fn diagnostic_value<T: std::fmt::Display>(value: Option<T>) -> String {
+    value.map_or_else(|| "unknown".to_owned(), |value| value.to_string())
+}
+
+pub(crate) fn log_discard_veto<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    permit: &crate::session::manager::CarrierMutationPermit,
+    id: Uuid,
+) {
+    use crate::config::sessions_persistence::{observe_discard_veto, DiscardVetoReason};
+    // This returns owned data and drops all lower locks before consulting owners.
+    let observations: Vec<crate::config::sessions_persistence::DiscardVetoObservation> =
+        observe_discard_veto(permit, id);
+    let owners = app
+        .try_state::<crate::app_state::AppOwners>()
+        .and_then(|state| state.response_effects.snapshot());
+    let tracker = app.try_state::<crate::pty::manager::ResponseCloseState>();
+    for observed in observations {
+        let mut owner_reason = "owner_unavailable";
+        let mut close_nonce = None;
+        let mut generation = None;
+        let mut recorded_terminal = None;
+        let mut quiescence = None;
+        if observed.reason == DiscardVetoReason::ProtectionClosing {
+            let owner = owners.as_ref().and_then(|owners| {
+                owners.iter().find(|owner| {
+                    Some(owner.registration().member.session_id) == observed.protected_session
+                })
+            });
+            if let Some(owner) = owner {
+                let registration = owner.registration();
+                let binding = owner.ticket().committed_binding();
+                let carrier = &registration.carrier;
+                if binding.member == registration.member
+                    && observed.protected_session == Some(carrier.session_id)
+                    && observed.token == Some(binding.member.token)
+                    && observed.token == Some(carrier.token)
+                    && observed.target.as_ref() == Some(&binding.member.target)
+                    && observed.target.as_ref() == Some(&carrier.target)
+                    && observed.protection_nonce == Some(carrier.nonce)
+                    && tracker
+                        .as_ref()
+                        .is_some_and(|t| registration.tracker.same_state(t))
+                {
+                    close_nonce = Some(binding.close_nonce);
+                    generation = Some(binding.member.generation);
+                    recorded_terminal = owner.diagnostic_terminal();
+                    quiescence = Some(match owner.discard_quiescence() {
+                        Ok(()) => "quiescent",
+                        Err(hold) => hold.code(),
+                    });
+                    owner_reason = if recorded_terminal.is_some() {
+                        "observed"
+                    } else {
+                        "owner_record_unreadable"
+                    };
+                } else {
+                    owner_reason = "owner_identity_mismatch";
+                }
+            }
+        }
+        log::warn!(
+            target: "agentscommander_lib::response_close_diag",
+            "stage=discard_veto reason={} session={} protected_session={} target={} \
+             phase={} protection_nonce={} epoch={} version={} owner_reason={} \
+             close_nonce={} generation={} recorded_terminal={} quiescence={} \
+             owner_nonce={} previous={} replacement={}",
+            observed.reason.code(), observed.session,
+            diagnostic_value(observed.protected_session),
+            diagnostic_value(observed.target), diagnostic_value(observed.phase),
+            diagnostic_value(observed.protection_nonce),
+            diagnostic_value(observed.epoch), diagnostic_value(observed.version), owner_reason,
+            diagnostic_value(close_nonce), diagnostic_value(generation),
+            diagnostic_value(recorded_terminal), diagnostic_value(quiescence),
+            diagnostic_value(observed.owner_nonce),
+            diagnostic_value(observed.previous), diagnostic_value(observed.replacement)
+        );
     }
 }
 
@@ -257,6 +439,89 @@ pub(crate) async fn destroy_sessions_with_source<R: tauri::Runtime>(
         .await
 }
 
+pub(crate) async fn execute_response_close_transaction<R: tauri::Runtime>(
+    transaction: &SelectionTransaction<R>,
+    ticket: crate::pty::manager::ResponseCloseTicket,
+) -> Result<ResponseCloseDisposition, String> {
+    let id = ticket.committed_binding().member.session_id;
+    execute_destroy_transaction_common(
+        transaction,
+        DestroyRequest {
+            ids: vec![id],
+            source: DestructionSource::BackgroundCleanup,
+            force_destroy_root: false,
+        },
+        Some(ticket),
+    )
+    .await
+    .map(|completion| match completion {
+        DestroyCompletion::Response(disposition) => disposition,
+        DestroyCompletion::Legacy(_) => {
+            unreachable!("conditional close selected the response core")
+        }
+    })
+}
+
+async fn publish_legacy_destroy_outcome<R: tauri::Runtime>(
+    transaction: &SelectionTransaction<R>,
+    source: &DestructionSource,
+    outcome: &DestroyOutcome,
+    committed: &crate::session::manager::CommitResult,
+    retained_marked: &std::collections::HashSet<uuid::Uuid>,
+) {
+    for session_id in outcome
+        .destroyed_ids
+        .iter()
+        .chain(outcome.retained_exited_ids.iter())
+        .copied()
+    {
+        transaction.publish_destroyed(session_id);
+        let label = format!("terminal-{}", session_id.to_string().replace('-', ""));
+        if let Some(window) = transaction.app().get_webview_window(&label) {
+            if let Err(error) = window.destroy() {
+                log::warn!(
+                    target: "agentscommander_lib::commands::session",
+                    "[session] detached window destroy failed session={} source={:?}: {}",
+                    session_id,
+                    source,
+                    error
+                );
+            }
+        }
+        reset_substantive_input(transaction.app(), session_id);
+    }
+
+    // #1171 - a SEPARATE loop over `destroyed_ids` only, rather than a membership test inside
+    // the loop above. That loop iterates `destroyed_ids.chain(retained_exited_ids)`, so a
+    // `contains` check would be O(n squared) and, worse, would express a business rule as a
+    // condition inside a loop that does something else. A separate loop makes "destroyed only"
+    // structural.
+    //
+    // Root-agent sessions retained as `Exited` are deliberately NOT purged: they stay in the
+    // manager and their row is still in the list, so their post-mortem view still has a place
+    // to be shown.
+    for session_id in outcome.destroyed_ids.iter().copied() {
+        purge_session_side_state(transaction.app(), session_id);
+        // #2232 phase 4 section 5: destroy releases **both** demands, which
+        // cancels the reader and closes the session's `CaptureRegistry` entry.
+        crate::commands::telegram::release_all_reader_demands(transaction.app(), session_id).await;
+    }
+
+    for row in committed
+        .changed_rows
+        .iter()
+        .filter(|row| Uuid::parse_str(&row.id).is_ok_and(|id| retained_marked.contains(&id)))
+    {
+        transaction.publish_created(row);
+    }
+    for session_id in &committed.cleared_raise_hand_ids {
+        transaction.publish_communication_cleared(*session_id);
+    }
+    if let Some(selection) = committed.selection.as_ref() {
+        transaction.publish_selection(selection);
+    }
+}
+
 pub(crate) async fn execute_destroy_transaction<R: tauri::Runtime>(
     transaction: &SelectionTransaction<R>,
     request: DestroyRequest,
@@ -371,7 +636,8 @@ pub(crate) async fn execute_destroy_transaction_common<R: tauri::Runtime>(
             }
             DestructionSource::AutoClose
             | DestructionSource::SpawnRollback
-            | DestructionSource::BackgroundCleanup => CommitDecision::Clear,
+            | DestructionSource::BackgroundCleanup
+            | DestructionSource::ExplicitDiscard => CommitDecision::Clear,
         }
     } else {
         CommitDecision::Keep
@@ -408,7 +674,7 @@ pub struct CoordinatorCloseOutcome {
     pub working_count: usize,
 }
 
-/// #588 Count LIVE team members that are working (not `waiting_for_input`). Pure so
+/// Count LIVE team members that are working (not `waiting_for_input`). Pure so
 /// the working-gate rule is unit-testable without a live app, mirroring how
 /// `auto_close.rs` extracts `team_is_closeable`. A member counts only when it is
 /// both live (PTY-backed) and not waiting for input.

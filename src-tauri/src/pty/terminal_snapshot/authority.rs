@@ -1,4 +1,9 @@
-use super::{
+//! Authority checks for terminal snapshots: prove who the requester is, select the target
+//! session, compare authorities and build the payload. Owns `RequesterProof` and
+//! `SelectedSession`. Re-checking these facts just before the response is sent is done in
+//! `finalization.rs`; rate limits live in `limiter.rs`.
+
+use super::request::{
     PreparedSnapshotPayload, TerminalSnapshotRequesterSelector, TerminalSnapshotSourcePlane,
 };
 use crate::config::teams::VerifiedPtyInputIdentity;
@@ -231,12 +236,15 @@ pub(super) fn select_target_session(
             .then_with(|| right.fact.created_at.cmp(&left.fact.created_at))
             .then_with(|| left.fact.id.as_bytes().cmp(right.fact.id.as_bytes()))
     });
-    if let Some(selected) = eligible.into_iter().next() {
-        Ok(selected)
-    } else if unavailable {
-        Err(TerminalSnapshotReasonCode::SnapshotUnavailable)
-    } else {
-        Err(TerminalSnapshotReasonCode::TargetUnavailable)
+    match eligible.into_iter().next() {
+        Some(selected) => Ok(selected),
+        _ => {
+            if unavailable {
+                Err(TerminalSnapshotReasonCode::SnapshotUnavailable)
+            } else {
+                Err(TerminalSnapshotReasonCode::TargetUnavailable)
+            }
+        }
     }
 }
 
