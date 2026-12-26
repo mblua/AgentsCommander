@@ -1,6 +1,5 @@
 import { type Accessor, Show } from "solid-js";
 import { Portal } from "solid-js/web";
-import { SessionAPI } from "../../../../shared/ipc";
 import {
   pendingCoordinatorClose, setPendingCoordinatorClose, confirmPendingCoordinatorClose,
 } from "../../../stores/coordinator-close";
@@ -18,7 +17,7 @@ import RestartPromptModal from "../../RestartPromptModal";
 import AgentMatrixNoticeModal from "../../AgentMatrixNoticeModal";
 import { UnleashPromptHost } from "../../ReplicaSessionActions";
 import { UnleashInitHost } from "../../UnleashInit";
-import { replicaScopeContext, showSessionTerminal } from "../../replica-launch";
+import { launchReplica, replicaScopeContext } from "../../replica-launch";
 import EditTeamModal from "../../EditTeamModal";
 import { replicaSessionName } from "../../room-session";
 import type {
@@ -281,16 +280,9 @@ export function renderProjectDialogs(
             currentRequestedProfile={pendingLaunch()!.currentRequestedProfile}
             scopeContext={pendingLaunch()!.scopeContext}
             onSelect={async (selection) => {
-              const pending = pendingLaunch()!;
-              const newSession = await SessionAPI.create({
-                cwd: pending.path,
-                sessionName: pending.sessionName,
-                agentId: selection.agent.id,
-                requestedProfile: selection.requestedProfile,
-                gitRepos: pending.gitRepos,
-                skipAutoResume: pending.resumeOnLaunch ? false : undefined,
-              });
-              await showSessionTerminal(newSession.id);
+              await launchReplica(
+                pendingLaunch()!, selection.agent.id, selection.requestedProfile
+              );
               setPendingLaunch(null);
             }}
             onClose={() => setPendingLaunch(null)}
