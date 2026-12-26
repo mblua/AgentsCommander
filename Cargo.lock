@@ -16,7 +16,6 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cairo-rs",
- "chrono",
  "clap",
  "cli-test-fixture",
  "croner",
@@ -62,6 +61,7 @@ dependencies = [
  "ts-rs",
  "uuid",
  "vt100",
+ "wall-clock",
  "webkit2gtk",
  "which",
  "windows-sys 0.59.0",
@@ -5346,7 +5346,6 @@ name = "terminal-snapshot-renderer"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "chrono",
  "crc32fast",
  "fontdue",
  "png",
@@ -5355,6 +5354,7 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "uuid",
+ "wall-clock",
 ]
 
 [[package]]

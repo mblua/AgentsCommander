@@ -19,7 +19,8 @@ render = ["protocol", "dep:fontdue", "dep:sha2"]
 
 [dependencies]
 base64 = "=0.22.1"
-chrono = { version = "0.4", features = ["serde"] }
+# #6164: our own crate, under the name of the unmaintained one it replaces.
+chrono = { package = "wall-clock", path = "../wall-clock" }
 crc32fast = "=1.5.0"
 png = "=0.18.1"
 serde = { version = "1", features = ["derive"] }

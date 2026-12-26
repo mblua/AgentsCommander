@@ -21,8 +21,9 @@ tokio = { version = "1", features = [
 ] }
 portable-pty = "=0.9.0"
 uuid = { version = "1", features = ["v4", "serde"] }
-chrono = { version = "0.4", features = ["serde"] }
-croner = "5.1.1"
+# #6164: our own crate, under the name of the unmaintained one it replaces.
+chrono = { package = "wall-clock", path = "../crates/wall-clock", features = ["cron"] }
+croner = { version = "5.1.1", default-features = false, features = ["std"] }
 log = "0.4"
 env_logger = "0.11"
 clap = { version = "4", features = ["derive"] }
