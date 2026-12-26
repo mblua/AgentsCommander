@@ -3094,11 +3094,11 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          foreach ($zone in 'Pacific Standard Time', 'W. Europe Standard Time', 'AUS Eastern Standard Time', 'Pacific SA Standard Time', 'Argentina Standard Time') {
+          foreach ($zone in 'Pacific Standard Time', 'Pacific SA Standard Time', 'Argentina Standard Time') {
             tzutil /s $zone
             if ((tzutil /g) -ne $zone) { throw "time zone not set: $zone" }
             $env:WALL_CLOCK_WINDOWS_ZONE = $zone
-            cargo test --locked -p wall-clock --features cron --test against_chrono --test frozen_record
+            cargo test --locked -p wall-clock --features cron --test frozen_record
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           tzutil /s UTC

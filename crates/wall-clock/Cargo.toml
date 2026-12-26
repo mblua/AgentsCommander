@@ -27,7 +27,4 @@ jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Time"] }
 
 [dev-dependencies]
-croner = { version = "5.1.1", features = ["chrono"] }
-# Oracle for tests/against_chrono.rs. Removed in the last commit of #6164.
-real-chrono = { package = "chrono", version = "0.4.46", features = ["serde"] }
 serde_json = "1"
