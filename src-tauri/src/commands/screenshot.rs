@@ -192,6 +192,10 @@ impl crate::screenshot::ScreenshotHost for AppHandle {
         // there.
         #[cfg(not(target_os = "macos"))]
         let builder = builder.transparent(true);
+        // #4497 Since tauri 2.13, Windows clears a transparent window only
+        // when it has a background color; the builder does not set one.
+        #[cfg(windows)]
+        let builder = builder.background_color(tauri::window::Color(0, 0, 0, 0));
         let window = builder
             .always_on_top(true)
             .skip_taskbar(true)
