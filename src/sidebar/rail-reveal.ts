@@ -3,6 +3,7 @@ import {
   createEffect, createMemo, createSignal, on, onCleanup, untrack, type Accessor,
 } from "solid-js";
 import type { MainSidebarSide } from "../shared/types";
+import { onMainWindowEdge, type WindowEdgePoint } from "../shared/window-edge";
 
 const SHOW_AFTER_MS = 150;
 const HIDE_AFTER_MS = 300;
@@ -26,6 +27,21 @@ interface RailRevealOptions {
   parts: () => RailParts;
 }
 
+/** The listener is ready later: `signal` can end it before that. */
+function listenToWindowEdge(
+  callback: (point: WindowEdgePoint | null) => void, signal: AbortSignal,
+): void {
+  onMainWindowEdge((point) => { if (!signal.aborted) callback(point); }).then(
+    (unlisten) => {
+      if (signal.aborted) unlisten();
+      else signal.addEventListener("abort", () => unlisten(), { once: true });
+    },
+    (error: unknown) => {
+      console.warn("[rail-reveal] no notices from the border of the window:", error);
+    },
+  );
+}
+
 export function createRailReveal(options: RailRevealOptions) {
   // Both come from the settings, which are replaced whole on each reload: only a real change of
   // these values may put the rail away.
@@ -35,6 +51,9 @@ export function createRailReveal(options: RailRevealOptions) {
   let timer: number | undefined;
   /** The mouse left the zone since the rail came out. False if the mouse was not used. */
   let mouseAway = false;
+  /** The mouse is on the border of the window or out of it: a move of the page may be older than
+   * the last notice, so only the notices count until one says that the mouse came back. */
+  let noticesRule = false;
 
   const cancelWait = (): void => {
     window.clearTimeout(timer);
@@ -60,7 +79,7 @@ export function createRailReveal(options: RailRevealOptions) {
     }
   };
 
-  const inZone = ({ clientX, clientY }: MouseEvent): boolean => {
+  const inZone = (clientX: number, clientY: number): boolean => {
     const { body, strip, rail } = options.parts();
     const { left, right, top, bottom } = body.getBoundingClientRect();
     if (clientY < top || clientY > bottom) return false;
@@ -75,16 +94,23 @@ export function createRailReveal(options: RailRevealOptions) {
   /** Out, and free to hide without a wait. */
   const canHide = (): boolean => out() && !options.held();
 
-  const onPointerMove = (event: PointerEvent): void => {
-    if (event.pointerType !== "mouse") return;
-    const near = inZone(event);
+  const followMouse = (near: boolean): void => {
     mouseAway = !near;
     waitFor(near);
   };
+  const onPointerMove = (event: PointerEvent): void => {
+    if (noticesRule || event.pointerType !== "mouse") return;
+    followMouse(inZone(event.clientX, event.clientY));
+  };
   const onPointerLeave = (event: PointerEvent): void => {
-    if (event.pointerType !== "mouse") return;
-    mouseAway = true;
-    waitFor(false);
+    if (noticesRule || event.pointerType !== "mouse") return;
+    followMouse(false);
+  };
+  const onWindowEdge = (point: WindowEdgePoint | null): void => {
+    noticesRule = point === null || point.edge;
+    followMouse(
+      point !== null && inZone(point.x * window.innerWidth, point.y * window.innerHeight),
+    );
   };
   const onPointerDown = (event: PointerEvent): void => {
     if (canHide() && !inside(event.target)) hide();
@@ -107,6 +133,8 @@ export function createRailReveal(options: RailRevealOptions) {
     side();
     if (!active()) return;
     mouseAway = false;
+    // The notice that ends it may have come while nobody listened.
+    noticesRule = false;
     // An open dialog lives in the rail and would disappear with it.
     setOut(untrack(options.held));
     const listeners = new AbortController();
@@ -119,6 +147,7 @@ export function createRailReveal(options: RailRevealOptions) {
     document.documentElement.addEventListener(
       "pointerleave", onPointerLeave, { signal: listeners.signal },
     );
+    listenToWindowEdge(onWindowEdge, listeners.signal);
     onCleanup(() => {
       listeners.abort();
       settle(false);

@@ -5,6 +5,8 @@
 //! `SelectionCoordinator`; settings persistence goes to `crate::config::settings`.
 
 pub(crate) mod main_window_diagnostics;
+#[cfg(target_os = "linux")]
+pub(crate) mod main_window_edge;
 pub(crate) mod webview_data;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -600,6 +602,8 @@ pub async fn focus_main_window(app: AppHandle) -> Result<(), String> {
 
     let win = builder.build().map_err(|e| e.to_string())?;
     main_window_diagnostics::attach(&win);
+    #[cfg(target_os = "linux")]
+    main_window_edge::attach(&win);
     win.set_focus().map_err(|e| e.to_string())?;
 
     Ok(())

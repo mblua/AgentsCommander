@@ -146,6 +146,8 @@ pub(super) fn create_main_window(
     .position(main_geo.x, main_geo.y)
     .build()?;
     crate::commands::window::main_window_diagnostics::attach(&main_win);
+    #[cfg(target_os = "linux")]
+    crate::commands::window::main_window_edge::attach(&main_win);
 
     if let Some(test_geo) = test_window_placement {
         let native_handled = apply_test_window_placement(&main_win, test_geo);
