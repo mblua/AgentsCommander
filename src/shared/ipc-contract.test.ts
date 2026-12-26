@@ -24,6 +24,7 @@ const WS_ONLY_COMMANDS = [
   "question_board_answer",
   "question_board_close",
   "question_board_reopen",
+  "question_board_view_changed",
 ];
 const FORWARDER_SITES: Record<string, number> = {
   "src/shared/ipc.ts": 1,

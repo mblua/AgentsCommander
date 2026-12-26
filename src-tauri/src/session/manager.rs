@@ -36,7 +36,7 @@ pub(crate) use self::lookup::{
 use self::prompt::apply_commit_prompt_domains;
 pub(crate) use self::state::{
     CodingAgentBinding, CommitDecision, CommitResult, LifecycleMutations, ManagerAggregateSnapshot,
-    PendingCreateBinding, PromptKey, RetainedPrompt,
+    PendingCreateBinding, PromptKey, RetainedPrompt, TurnObserver,
 };
 use self::state::{FinalizeMutation, SessionManagerState};
 pub use self::state::{SessionManager, UniqueLiveTokenError};
@@ -132,6 +132,12 @@ impl Default for SessionManager {
 impl SessionManager {
     pub(crate) fn activity_owner(&self) -> Arc<crate::config::activity_log::ActivityCoalescer> {
         Arc::clone(&self.activity)
+    }
+
+    /// Binds the one observer of armed turns, for this manager and all its clones.
+    /// Returns false when one was already bound.
+    pub(crate) fn bind_turn_observer(&self, observer: Arc<dyn TurnObserver>) -> bool {
+        self.turn_observer.set(observer).is_ok()
     }
 
     pub(crate) async fn mark_idle_with_carrier_permit(
@@ -267,7 +273,7 @@ impl SessionManager {
     {
         use crate::pty::idle_detector::PtyInputBoundaryFailure as Failure;
 
-        let (route_guard, was_idle, activity) = {
+        let (route_guard, was_idle, activity, agent_id, cwd) = {
             let settings_guard = Arc::clone(settings)
                 .try_current_read_owned()
                 .map_err(|_| Failure::RouteUnavailable)?;
@@ -343,10 +349,12 @@ impl SessionManager {
                 crate::config::activity_log::BusyReason::PtyInputBoundary,
                 &self.activity,
             );
+            let agent_id = session.agent_id.clone();
+            let cwd = session.working_directory.clone();
             let (mut route_guard, was_idle) = prepared;
             route_guard.retain_authority_guard(authority_route_guard);
             route_guard.retain_settings_guard(settings_guard);
-            (route_guard, was_idle, activity)
+            (route_guard, was_idle, activity, agent_id, cwd)
         }; // write guard released here
         crate::config::activity_log::append(activity, &self.activity);
         // The `mark_busy` this reaches through the idle callback then sees no
@@ -358,6 +366,7 @@ impl SessionManager {
         // so it sets no mark of its own; this cancels one a preceding control write
         // left, so a focus report before a `send --pty-input` cannot suppress its edge.
         idle_detector.clear_control_write(id);
+        self.notify_turn_armed(id, agent_id.as_deref(), &cwd);
         Ok(route_guard)
     }
 

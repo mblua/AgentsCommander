@@ -1,0 +1,331 @@
+/* The `Rooms` and `Updates` tabs, and the entries of `Updates`. */
+.sidebar-segment {
+  --updates-line: color-mix(in srgb, var(--sidebar-fg) 16%, transparent);
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Compact mode leaves only the group rail. */
+.sidebar-compact .sidebar-segment {
+  display: none;
+}
+
+.sidebar-scrollable[hidden],
+.updates-view[hidden] {
+  display: none;
+}
+
+/* Tabs */
+.sidebar-view-bar {
+  position: relative;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--updates-line);
+}
+
+.sidebar-view-tabs {
+  display: grid;
+  grid-template-columns: minmax(min-content, 2fr) minmax(max-content, 3fr);
+}
+
+.sidebar-view-tab {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  align-items: center;
+  padding: 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--sidebar-fg-dim);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sidebar-view-tab[aria-selected="true"] {
+  color: var(--sidebar-fg);
+  border-bottom-color: var(--sidebar-accent);
+  background: var(--sidebar-surface);
+}
+
+/* Room for the order button, drawn over the end of the chosen tab. */
+.sidebar-updates-tab[aria-selected="true"] {
+  padding-right: 68px;
+}
+
+.updates-count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--status-pending);
+  color: #0a0a0f;
+  font-size: 10px;
+  font-weight: 700;
+  text-align: center;
+}
+
+html.light-theme .updates-count {
+  color: #fff;
+}
+
+.updates-count.zero,
+html.light-theme .updates-count.zero {
+  background: var(--sidebar-active);
+  color: var(--sidebar-fg-dim);
+}
+
+.updates-order {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  padding: 3px 6px;
+  border: 1px solid var(--updates-line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sidebar-fg-dim);
+  font-family: inherit;
+  font-size: 9px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.updates-order:hover {
+  color: var(--sidebar-fg);
+  background: var(--sidebar-hover);
+}
+
+/* List */
+.updates-view {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.updates-empty {
+  padding: 26px 18px;
+  text-align: center;
+  color: var(--sidebar-fg-dim);
+}
+
+.updates-empty .update-action {
+  margin-top: 8px;
+}
+
+.updates-dismissed-toggle {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--sidebar-fg-dim);
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Entry */
+.update-entry {
+  display: flex;
+  align-items: flex-start;
+  border-bottom: 1px solid var(--sidebar-border);
+}
+
+.update-entry-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px 8px 6px;
+  border: 0;
+  border-left: var(--ac-selected-rail-width) solid transparent;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.update-entry-main:hover {
+  background: var(--sidebar-hover);
+}
+
+.update-entry.front,
+.update-entry.front .update-entry-main {
+  background: var(--sidebar-active);
+}
+
+.update-entry.front .update-entry-main {
+  border-left-color: var(--ac-selected-rail-color);
+}
+
+.update-entry .session-item-status {
+  margin-top: 3px;
+}
+
+.update-entry .session-item-status.pending {
+  background: var(--status-pending);
+  box-shadow: 0 0 6px var(--status-pending);
+}
+
+.update-entry .session-item-status.waiting {
+  background: var(--status-waiting);
+  box-shadow: 0 0 6px var(--status-waiting);
+}
+
+.update-entry-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.update-entry-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.update-entry-chips .ac-discovery-badge {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.update-state {
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.update-state.stopped {
+  color: var(--status-waiting);
+}
+
+.update-state.question {
+  color: var(--status-pending);
+}
+
+.update-state.menu {
+  color: var(--status-blocked);
+}
+
+.update-state.closed {
+  color: var(--sidebar-fg-dim);
+}
+
+.update-state.closed-working {
+  color: var(--status-exited);
+}
+
+.update-time {
+  color: var(--sidebar-fg-dim);
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.update-opened-mark {
+  padding: 0 5px;
+  border: 1px solid var(--sidebar-fg-dim);
+  border-radius: 3px;
+  color: var(--sidebar-fg);
+  font-size: 9px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.update-entry-title {
+  overflow: hidden;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.update-entry-summary {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--sidebar-fg);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+/* An opened entry stays in the list, dimmed. Its mark keeps full contrast. */
+.update-entry.dimmed .update-entry-info > :not(:first-child),
+.update-entry.dimmed .update-state,
+.update-entry.dimmed .update-time {
+  opacity: 0.5;
+}
+
+.update-entry.dimmed .update-entry-title {
+  font-weight: 400;
+}
+
+.update-entry.dimmed .session-item-status {
+  border: 1.5px solid var(--sidebar-fg-dim);
+  background: transparent;
+  box-shadow: none;
+}
+
+.update-entry-actions {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 72px;
+  padding: 7px 6px 7px 0;
+}
+
+.update-action {
+  padding: 3px 5px;
+  border: 1px solid var(--updates-line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sidebar-fg);
+  font-family: inherit;
+  font-size: 9px;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.update-action:hover {
+  background: var(--sidebar-hover);
+}
+
+.update-action[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.update-action.questions {
+  border-color: var(--status-pending);
+}
+
+.update-action.showing {
+  border-color: var(--sidebar-accent);
+  background: var(--toolbar-btn-bg);
+  color: var(--sidebar-accent);
+  opacity: 1;
+  cursor: default;
+}
+
+.sidebar-view-tab:focus-visible,
+.updates-order:focus-visible,
+.updates-dismissed-toggle:focus-visible,
+.update-entry-main:focus-visible,
+.update-action:focus-visible {
+  outline: 2px solid var(--sidebar-accent);
+  outline-offset: -1px;
+}

@@ -10,7 +10,7 @@ export function idleTitle(autoClose: boolean) {
 }
 
 // Mirror question_board/store.rs room_key, independent of the web client's OS.
-function roomKey(root: string) {
+export function roomKey(root: string) {
   const drive = /^[a-zA-Z]:[\\/]/;
   const windows = drive.test(root) || root.startsWith("//") || root.startsWith("\\\\");
   let path = root;

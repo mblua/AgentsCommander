@@ -1,6 +1,6 @@
 //! Web command dispatch for the question board page: `question_board_list`,
 //! `question_board_answer`, `question_board_close`, `question_board_reopen`,
-//! `question_board_set_room_hidden` and `question_board_status`.
+//! `question_board_set_room_hidden`, `question_board_status` and `question_board_view_changed`.
 //! `dispatch_question_board_command` returns `None` for commands it
 //! does not own. From its parent it names only `super::args`, so it stays out of the
 //! `web::commands <-> agent_update_dispatch` cycle.
@@ -23,6 +23,8 @@ pub(crate) trait QuestionBoardOperations: Send + Sync {
     fn question_board_reopen(&self, id: i64) -> BoxResult<'_>;
     fn question_board_set_room_hidden(&self, key: String, hidden: bool) -> BoxResult<'_>;
     fn question_board_status(&self) -> BoxResult<'_>;
+    /// The page shows `project` and `room` now; an empty text means no filter.
+    fn question_board_view_changed(&self, project: String, room: String) -> BoxResult<'_>;
 }
 
 pub(super) async fn dispatch_question_board_command<O: QuestionBoardOperations + ?Sized>(
@@ -52,6 +54,12 @@ pub(super) async fn dispatch_question_board_command<O: QuestionBoardOperations +
             (Err(error), _) | (_, Err(error)) => Err(error),
         },
         "question_board_status" => ops.question_board_status().await,
+        "question_board_view_changed" => {
+            match (require_str(args, "project"), require_str(args, "room")) {
+                (Ok(project), Ok(room)) => ops.question_board_view_changed(project, room).await,
+                (Err(error), _) | (_, Err(error)) => Err(error),
+            }
+        }
         _ => return None,
     })
 }

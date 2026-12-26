@@ -119,11 +119,38 @@ fn could_not_open(error: String) -> String {
     format!("The question board could not open: {error}")
 }
 
-/// Shows the board page in the in-app browser, authorized with the web token. Starts the web
-/// server first when it is off and local-only. Every error is a text ready for the user.
+/// `url` opened on one room: adds `project`, `room` and `view=app`, which tells the page to
+/// report its filters. Without both names `url` is returned unchanged; with only one it fails.
+fn focused_board_url(
+    url: &str,
+    project: Option<&str>,
+    room: Option<&str>,
+) -> Result<String, String> {
+    let (project, room) = match (project, room) {
+        (None, None) => return Ok(url.to_string()),
+        (Some(project), Some(room)) => (project, room),
+        _ => return Err("a project and a room are needed together".into()),
+    };
+    let mut url = tauri::Url::parse(url).map_err(|e| e.to_string())?;
+    url.query_pairs_mut()
+        .append_pair("project", project)
+        .append_pair("room", room)
+        .append_pair("view", "app");
+    Ok(url.into())
+}
+
+/// Shows the board page in the in-app browser, authorized with the web token, on one room when
+/// `project` and `room` are given. Starts the web server first when it is off and local-only.
+/// Every error is a text ready for the user.
 #[tauri::command]
-pub async fn question_board_open(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn question_board_open(
+    app: tauri::AppHandle,
+    project: Option<String>,
+    room: Option<String>,
+) -> Result<(), String> {
     let url = start_board_page(&app).await?;
+    let url =
+        focused_board_url(&url, project.as_deref(), room.as_deref()).map_err(could_not_open)?;
     crate::commands::web_browser::agent_navigate(&app, &url)
         .map(|_| ())
         .map_err(could_not_open)

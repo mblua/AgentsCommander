@@ -43,7 +43,14 @@ export interface QuestionView {
 export interface QuestionBoardStatus {
   openCount: number;
   hasBlocking?: boolean;
-  rooms: Array<{ roomKey: string; count: number; blocking: boolean; hidden?: boolean }>;
+  rooms: Array<{
+    roomKey: string;
+    count: number;
+    blocking: boolean;
+    /** Text of one question waiting for the user: a blocking one first, then the oldest. */
+    question?: string;
+    hidden?: boolean;
+  }>;
 }
 
 /** Legacy events count all open questions, regardless of whose turn it is. */
@@ -51,11 +58,20 @@ export interface QuestionBoardChanged {
   openCount: number;
 }
 
+/** The project and room the board page is filtered on; "" means no filter. */
+export interface QuestionBoardView {
+  project: string;
+  room: string;
+}
+
 /** Browser mode: open the board page in a new tab with the remote token. */
-async function openInNewTab(): Promise<void> {
+async function openInNewTab(view?: QuestionBoardView): Promise<void> {
   const token = resolveRemoteToken(new URLSearchParams(window.location.search), sessionStorage);
+  const focused = view
+    ? `&project=${encodeURIComponent(view.project)}&room=${encodeURIComponent(view.room)}`
+    : "";
   window.open(
-    "/?window=questions&remoteToken=" + encodeURIComponent(token),
+    "/?window=questions&remoteToken=" + encodeURIComponent(token) + focused,
     "_blank",
     "noopener",
   );
@@ -65,7 +81,18 @@ async function openInNewTab(): Promise<void> {
 export function createQuestionBoardAPI(transport: Pick<Transport, "invoke" | "listen">) {
   return {
     status: () => transport.invoke<QuestionBoardStatus>("question_board_status"),
-    open: () => (isTauri ? transport.invoke<void>("question_board_open") : openInNewTab()),
+    /** Opens the board, on one room when it is given. */
+    open: (view?: QuestionBoardView) => {
+      if (!isTauri) return openInNewTab(view);
+      return view
+        ? transport.invoke<void>("question_board_open", { project: view.project, room: view.room })
+        : transport.invoke<void>("question_board_open");
+    },
+    /** From the page in the app's browser: tells the desktop windows what it shows. */
+    reportView: (project: string, room: string) =>
+      transport.invoke<{ ok: true }>("question_board_view_changed", { project, room }),
+    onView: (cb: (view: QuestionBoardView) => void) =>
+      transport.listen<QuestionBoardView>("question_board_view", cb),
     list: () => transport.invoke<{ questions: QuestionView[]; hiddenRoomKeys?: string[] }>(
       "question_board_list",
     ),

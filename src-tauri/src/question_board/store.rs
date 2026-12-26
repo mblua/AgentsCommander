@@ -211,6 +211,8 @@ pub(crate) struct RoomCount {
     room_key: String,
     count: u64,
     blocking: bool,
+    /// Text of one question waiting for the user: a blocking one first, then the oldest.
+    question: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     hidden: bool,
 }
@@ -869,15 +871,15 @@ impl QuestionStore {
     ) -> Result<BoardStatus, QuestionBoardError> {
         let (pending, hidden) = self.write(|tx| {
             let mut statement = tx.prepare(
-                "SELECT q.owner_root, q.room, q.blocking, \
+                "SELECT q.owner_root, q.room, q.blocking, q.question, \
                  (SELECT author FROM question_messages \
                   WHERE question_id = q.id AND author != 'system' ORDER BY id DESC LIMIT 1) \
-                 FROM questions q WHERE q.state = 'open'",
+                 FROM questions q WHERE q.state = 'open' ORDER BY q.blocking DESC, q.id",
             )?;
             let mut rows = statement.query([])?;
             let mut pending = Vec::new();
             while let Some(row) = rows.next()? {
-                let last: Option<String> = row.get(3)?;
+                let last: Option<String> = row.get(4)?;
                 let author = last.as_deref().map(parse_author).transpose()?;
                 if turn_after(QuestionState::Open, author) != Some(Turn::User) {
                     continue;
@@ -885,24 +887,27 @@ impl QuestionStore {
                 let blocking: bool = row.get(2)?;
                 let root: String = row.get(0)?;
                 let room: Option<String> = row.get(1)?;
-                pending.push((root, room, blocking));
+                let question: String = row.get(3)?;
+                pending.push((root, room, blocking, question));
             }
             Ok((pending, hidden_rooms(tx)?))
         })?;
-        let roots = pending.iter().map(|(root, _, _)| root.as_str());
+        let roots = pending.iter().map(|(root, ..)| root.as_str());
         let archived = ArchivedProjects::new(registry, aliases, roots);
         let mut open_count = 0;
         let mut has_blocking = false;
         let mut rooms = BTreeMap::new();
-        for (root, room, blocking) in pending {
+        for (root, room, blocking, question) in pending {
             if archived.excludes(&root) {
                 continue;
             }
             if let Some(key) = room.and_then(|name| board_room_key(&root, &name)) {
+                // `pending` comes in priority order, so the first question of a room stays.
                 let group = rooms.entry(key).or_insert_with_key(|key| RoomCount {
                     room_key: key.clone(),
                     count: 0,
                     blocking: false,
+                    question,
                     hidden: hidden.contains(key),
                 });
                 group.count += 1;

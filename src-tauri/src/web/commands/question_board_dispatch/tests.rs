@@ -54,6 +54,10 @@ impl QuestionBoardOperations for FakeOperations {
             }),
         )
     }
+
+    fn question_board_view_changed(&self, project: String, room: String) -> BoxResult<'_> {
+        self.record(format!("view:{project}:{room}"), json!({"ok": true}))
+    }
 }
 
 async fn run(ops: &FakeOperations, cmd: &str, args: Value) -> Option<Result<Value, String>> {
@@ -139,6 +143,26 @@ async fn room_visibility_requires_both_typed_arguments() {
         json!({"roomKey":"key","hidden":"false"}),
     ] {
         assert!(matches!(run(&ops, cmd, args).await, Some(Err(_))));
+    }
+    assert!(ops.take().is_empty());
+}
+
+#[tokio::test]
+async fn view_changed_requires_both_names_and_accepts_empty_ones() {
+    let ops = FakeOperations::default();
+    let cmd = "question_board_view_changed";
+    for (project, room) in [("Foo", "room-1-x"), ("Foo", ""), ("", "")] {
+        let args = json!({"project": project, "room": room});
+        assert_eq!(run(&ops, cmd, args).await, Some(Ok(json!({"ok": true}))));
+        assert_eq!(ops.take(), [format!("view:{project}:{room}")]);
+    }
+    for (args, missing) in [
+        (json!({"project": "Foo"}), "room"),
+        (json!({"room": "room-1-x"}), "project"),
+        (json!({"project": "Foo", "room": null}), "room"),
+    ] {
+        let error = format!("Missing required field: {missing}");
+        assert_eq!(run(&ops, cmd, args).await, Some(Err(error)));
     }
     assert!(ops.take().is_empty());
 }

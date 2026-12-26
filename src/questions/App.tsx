@@ -24,6 +24,7 @@ import {
   type StateFilter,
 } from "./board";
 import { createDrafts } from "./drafts";
+import { parsePageView } from "./view";
 import QuestionCard, { emptyCardUi, type CardUi } from "./QuestionCard";
 import "./styles/questions.css";
 
@@ -48,7 +49,11 @@ function readFilters() {
 }
 
 const QuestionsApp: Component = () => {
-  const saved = readFilters();
+  const pageView = parsePageView(window.location.search);
+  // An opening focused on a room neither reads nor writes the saved filters.
+  const saved = pageView.focused
+    ? { filters: { ...DEFAULT_FILTERS, ...pageView.focused }, focus: false }
+    : readFilters();
   const drafts = createDrafts();
   const [data, setData] = createStore<{ list: QuestionView[] }>({ list: [] });
   const [ui, setUi] = createStore<Record<number, CardUi | undefined>>({});
@@ -84,7 +89,10 @@ const QuestionsApp: Component = () => {
   );
   const [collapsed, setCollapsed] = createSignal(new Set<string>());
   const [focus, setFocus] = createSignal(saved.focus);
+  // With a room chosen, Focus waits: the page works as if it were off and keeps its value.
+  const focusOn = () => focus() && !filters().room;
   const saveFilters = () => {
+    if (pageView.focused) return;
     try {
       localStorage.setItem(filtersKey, JSON.stringify({ ...filters(), focus: focus() }));
     } catch {
@@ -94,7 +102,7 @@ const QuestionsApp: Component = () => {
   const [activeRoom, setActiveRoom] = createSignal<string>();
   let lastOpened: string | undefined;
 
-  const roomOpen = (key: string) => focus() ? activeRoom() === key : !collapsed().has(key);
+  const roomOpen = (key: string) => focusOn() ? activeRoom() === key : !collapsed().has(key);
   const hidden = (q: QuestionView) => {
     const { project, room } = groupKeys(q);
     return collapsed().has(project) || !roomOpen(room) || suppressed(room);
@@ -115,12 +123,12 @@ const QuestionsApp: Component = () => {
   };
   const expandRoom = (key: string) => {
     lastOpened = key;
-    if (focus()) setActiveRoom(key);
+    if (focusOn()) setActiveRoom(key);
     else setExpanded(key, true);
   };
   const toggleRoom = (key: string) => {
     if (!roomOpen(key)) expandRoom(key);
-    else if (focus()) setActiveRoom(undefined);
+    else if (focusOn()) setActiveRoom(undefined);
     else setExpanded(key, false);
   };
   const enterFocus = () => {
@@ -169,9 +177,11 @@ const QuestionsApp: Component = () => {
   const resort = () => setOrder(sortedIds(data.list, filters()));
   const setFilter = (p: Partial<BoardFilters>) => {
     const next = { ...filters(), ...p };
+    const wasFocusOn = focusOn();
     setFilters(p.project === undefined ? next : reconcileFilters(next, data.list));
     saveFilters();
     resort();
+    if (!wasFocusOn && focusOn()) enterFocus();
   };
 
   /** First card whose bottom is below the bar's bottom, with its current top. */
@@ -215,6 +225,7 @@ const QuestionsApp: Component = () => {
       }
       setRevealed(keep);
     }
+    const wasFocusOn = loaded() && focusOn();
     const current = filters();
     const valid = reconcileFilters(current, next);
     if (valid !== current) {
@@ -239,7 +250,7 @@ const QuestionsApp: Component = () => {
     setData("list", reconcile(next, { key: "id" }));
     setOrder(loaded() && valid === current
       ? mergeOrder(order(), next, valid) : sortedIds(next, valid));
-    if (!loaded() && focus()) enterFocus();
+    if (!wasFocusOn && focusOn()) enterFocus();
     setLoaded(true);
   });
 
@@ -276,6 +287,31 @@ const QuestionsApp: Component = () => {
       inFlight = undefined;
     }
   };
+
+  if (pageView.inApp) {
+    const project = createMemo(() => filters().project);
+    const room = createMemo(() => filters().room);
+    let connections = 0;
+    const report = async () => {
+      const sentOn = connections;
+      try {
+        await QuestionBoardAPI.reportView(project(), room());
+      } catch (error) {
+        console.error("Failed to report the question board view:", error);
+      }
+      // Begun before a reconnection, it may have arrived after a newer report.
+      if (sentOn !== connections && !disposed) void report();
+    };
+    createEffect(() => {
+      if (loaded()) void report();
+    });
+    // A report made offline is lost: repeat the current one on every reconnection.
+    const listening = QuestionBoardAPI.onConnected(() => {
+      connections++;
+      if (loaded()) void report();
+    });
+    onCleanup(() => void listening.then((off) => off()));
+  }
 
   const changeRoom = async (key: string, hidden: boolean) => {
     if (pendingRooms[key]) return;
@@ -546,7 +582,7 @@ const QuestionsApp: Component = () => {
           <option value="closed">Closed</option>
           <option value="all">All</option>
         </select>
-        <label class="qb-group">
+        <label class="qb-group" style={{ display: filters().room ? "none" : undefined }}>
           <input
             type="checkbox"
             data-ac-testid="questions.focus"

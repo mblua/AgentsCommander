@@ -41,6 +41,7 @@ mod args;
 mod coding_agent_dispatch;
 mod protocol;
 mod question_board_dispatch;
+mod room_stops_dispatch;
 mod session_dispatch;
 mod settings_dispatch;
 
@@ -51,6 +52,7 @@ use args::{require_json, require_str};
 pub(crate) use question_board_dispatch::{
     BoxResult as QuestionBoardResult, QuestionBoardOperations,
 };
+pub(crate) use room_stops_dispatch::{BoxResult as RoomStopsResult, RoomStopsOperations};
 
 use protocol::{
     route_web_command, validate_client_broadcast, BrowserProjectCommand, WebCommandRoute,
@@ -81,7 +83,7 @@ pub(crate) struct WebSessionCreate {
 pub(crate) use agent_update_dispatch::AgentUpdateOperations;
 
 pub(crate) trait WebOperations:
-    AgentUpdateOperations + QuestionBoardOperations + Send + Sync
+    AgentUpdateOperations + QuestionBoardOperations + RoomStopsOperations + Send + Sync
 {
     /// `None`: automation is off for web clients.
     fn ui_automation_page(&self) -> Option<&dyn UiAutomationPageOperations> {
@@ -277,6 +279,11 @@ async fn dispatch_with_target(
     }
     if let Some(result) =
         question_board_dispatch::dispatch_question_board_command(operations, cmd, args).await
+    {
+        return result;
+    }
+    if let Some(result) =
+        room_stops_dispatch::dispatch_room_stops_command(operations, cmd, args).await
     {
         return result;
     }
