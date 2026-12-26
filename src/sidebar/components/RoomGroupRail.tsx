@@ -8,6 +8,7 @@ import { setSidebarCompactMode } from "../../shared/sidebar-compact";
 import { projectStore, type ProjectState } from "../stores/project";
 import { projectCollapseStore } from "../stores/project-collapse";
 import { railCollapseStore } from "../stores/rail-collapse";
+import { sidebarViewStore } from "../stores/sidebar-view";
 import {
   compileWorkgroupGroups, isUngroupedWorkgroup, workgroupGroupsStore, type WorkgroupGroupSelection,
 } from "../stores/workgroup-groups";
@@ -75,6 +76,7 @@ function isSelected(projectPath: string, button: GroupButton): boolean {
 }
 
 function selectFromRail(project: ProjectState, selection: WorkgroupGroupSelection): void {
+  sidebarViewStore.show("rooms");
   workgroupGroupsStore.select(project.path, selection);
   projectCollapseStore.collapseAllExceptKnown(
     project.path,
