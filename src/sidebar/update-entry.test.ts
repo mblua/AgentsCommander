@@ -54,7 +54,7 @@ const live = (overrides: Partial<Session> = {}) =>
 const exited = (overrides: Partial<Session> = {}) => live({ status: { exited: 0 }, ...overrides });
 const text = (overrides: Partial<UpdateSource> = {}) => updateText({
   projectName: PROJECT, room: ROOM, entry: entry(), sessions: sessionsStore.sessions,
-  questions: undefined, nowMs: NOW, ...overrides,
+  sessionsLoaded: true, questions: undefined, nowMs: NOW, ...overrides,
 });
 const stateLine = (overrides: Partial<UpdateSource> = {}) => {
   const { state, label, time } = text(overrides);
@@ -98,6 +98,19 @@ describe("state of an update", () => {
 
   it("says Closed and when it stopped if the closing time is unknown", () => {
     expect(stateLine()).toEqual({ state: "closed", label: "Closed", time: "Stopped 2h ago" });
+  });
+
+  it.each([
+    ["with no closing time", {}, undefined],
+    ["with a closing time", {}, 5],
+    ["closed while working", { closedWhileWorking: true }, 5],
+  ] as const)("calls no room closed before the sessions load, %s", (_when, flags, closed) => {
+    if (closed) replicaVolatileStore.setAutoClosedAt(COORDINATOR, isoMinutesAgo(closed));
+    const loading = { entry: entry(flags), sessionsLoaded: false };
+    expect(stateLine(loading)).toEqual({ state: "stopped", label: null, time: "Stopped 2h ago" });
+    expect(text(loading).terminalButton).toEqual({ text: "Open Orchestrator", showing: false });
+    expect(stateLine({ ...loading, questions: QUESTIONS }).label).toBe("Needs your answer");
+    expect(stateLine({ ...loading, sessionsLoaded: true }).state).toMatch(/^closed/);
   });
 
   it.each([["before", 121], ["at", 120]])(

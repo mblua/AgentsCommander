@@ -122,7 +122,7 @@ const SidebarBody: Component<SidebarBodyProps> = (props) => {
           <TemporaryRoomsPanel />
           <ProjectPanel />
         </div>
-        <UpdatesView />
+        <UpdatesView ready={props.ready} />
       </div>
       <Show when={props.railSide === "right"}>
         <RoomGroupRail projects={props.railProjects} surface={props.surface} />

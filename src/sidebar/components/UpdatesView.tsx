@@ -169,7 +169,12 @@ function projectNameOf(projectPath: string): string {
   return project?.folderName ?? TEMP_ROOMS_LABEL;
 }
 
-const UpdatesView: Component = () => {
+interface UpdatesViewProps {
+  /** The session list is loaded. Until then no room is known to be closed. */
+  ready: boolean;
+}
+
+const UpdatesView: Component<UpdatesViewProps> = (viewProps) => {
   const chosen = createMemo(() => sidebarViewStore.view() === "updates");
   const [showDismissed, setShowDismissed] = createSignal(false);
   const questionCounts = useQuestionBoardCounts();
@@ -221,9 +226,12 @@ const UpdatesView: Component = () => {
       room: props.update.room,
       entry: props.update.stop.entry,
       sessions: sessions(),
+      sessionsLoaded: viewProps.ready,
       questions: questionsOf(props.update.room, questionCounts().rooms),
       nowMs: clockStore.nowMs,
     }));
+    const opening = () =>
+      openingRoom().includes(normalizeProjectPathForCompare(props.update.room.path));
     return (
       <UpdateEntry
         text={text()}
@@ -231,7 +239,7 @@ const UpdatesView: Component = () => {
         projectName={props.update.projectName}
         projectStyle={projectColorStyle(colorOf(props.update.projectPath))}
         roomName={props.update.room.name}
-        opening={openingRoom().includes(normalizeProjectPathForCompare(props.update.room.path))}
+        terminalBlocked={!viewProps.ready || opening()}
         onPress={() => markOpened(props.update)}
         onDismissOrRestore={() => void dismissOrRestore(props.update)}
         onOpenTerminal={() => openTerminal(props.update)}

@@ -1,16 +1,20 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { settingsStore } from "../../shared/stores/settings";
 import type { RoomStopEntry } from "../../shared/room-stops";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
-  click, discovery, installBrowserDomStubs, renderWithFakeTransport, resetUiStoresForTests,
+  baseSettings, click, discovery, installBrowserDomStubs, renderWithFakeTransport,
+  resetUiStoresForTests, session,
 } from "../../shared/testing/ui-harness";
 import type { AcWorkgroup } from "../../shared/types";
 import { projectStore } from "../stores/project";
 import { roomStopsStore } from "../stores/room-stops";
 import { sessionsStore } from "../stores/sessions";
 import { sidebarViewStore } from "../stores/sidebar-view";
+import { tempRoomsStore } from "../stores/temp-rooms";
 import { declValue, scanRules, soleRuleBody } from "../styles/css-test-helpers";
 import SidebarBody from "./SidebarBody";
 
@@ -55,14 +59,16 @@ afterEach(() => {
   cleanups.splice(0).reverse().forEach((cleanup) => cleanup());
   roomStopsStore.resetForTests();
   sidebarViewStore.resetForTests();
+  tempRoomsStore.resetForTests();
   resetUiStoresForTests();
   vi.restoreAllMocks();
 });
 
 async function mount() {
+  const [ready, setReady] = createSignal(false);
   const { root, cleanup } = renderWithFakeTransport(() => (
     <SidebarBody
-      railProjects={[]} railSide="right" surface="embedded" scrollRef={() => {}} ready={false}
+      railProjects={[]} railSide="right" surface="embedded" scrollRef={() => {}} ready={ready()}
     />
   ), fake);
   cleanups.push(cleanup);
@@ -71,6 +77,7 @@ async function mount() {
   const get = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
   return {
     root,
+    setReady,
     rooms: get<HTMLButtonElement>("#sidebar-rooms-tab"),
     updates: get<HTMLButtonElement>("#sidebar-updates-tab"),
     roomsPanel: get("#sidebar-rooms-panel"),
@@ -168,5 +175,62 @@ describe("tabs of the sidebar", () => {
     const rules = scanRules(css.replace(/\/\*[\s\S]*?\*\//g, ""));
     const body = soleRuleBody(rules, ".sidebar-compact .sidebar-segment");
     expect(declValue(body, "display")).toBe("none");
+  });
+});
+
+describe("Updates while the interface starts", () => {
+  const TEMP = "C:/config/temp-room-1";
+  it.each([
+    ["project", ROOMS[0].path, "room-1", ROOMS[0].agents[0].path, "room-1/coord"],
+    ["temporary", TEMP, "temp-room-1", TEMP, "temp-room-1"],
+  ])("never starts a second session of a live %s room", async (_kind, path, room, cwd, name) => {
+    const live = session({ id: "live", name, workingDirectory: cwd, status: "idle" });
+    const choice = { agentId: "codex", requestedProfile: null };
+    fake.resolve("get_settings", {
+      ...baseSettings({ agents: [{
+        id: "codex", label: "Codex", command: "codex", color: "#d97706", envs: [],
+        isolatedHome: false,
+      }] }),
+      tempRoomAgent: choice,
+    });
+    fake.resolve("discover_project", discovery({ workgroups: ROOMS.map((wg) => ({
+      ...wg, agents: wg.agents.map((agent) => ({ ...agent, currentCodingAgentId: "codex" })),
+    })) }));
+    fake.resolve("list_temp_rooms", [{ name: "temp-room-1", path: TEMP, unleashed: false }]);
+    fake.resolve("create_session", { ...live, id: "second" });
+    const { entry } = contentOf({}).rooms[0];
+    fake.resolve("room_stops_list", {
+      revision: ++revision, rooms: [{ path, working: false, markedAt: 0, entry }],
+    });
+    const { root, updates, setReady } = await mount();
+    await settingsStore.load();
+    await tempRoomsStore.refresh();
+    click(updates);
+    const terminal = () => root.querySelector(`[data-ac-testid="updates.entry.${room}.terminal"]`)!;
+    const press = async () => {
+      click(terminal());
+      await settled();
+      await settled();
+    };
+    await press();
+    expect(fake.callsFor("create_session")).toEqual([]);
+
+    sessionsStore.setSessions([live]);
+    setReady(true);
+    expect(terminal().textContent).toBe("Open Orchestrator");
+    await press();
+    expect(fake.callsFor("switch_session").map(({ args }) => args.id)).toEqual(["live"]);
+    expect(fake.callsFor("create_session")).toEqual([]);
+  });
+
+  it("reopens a closed room once the sessions load", async () => {
+    fake.resolve("room_stops_list", contentOf({}));
+    const { root, updates, setReady } = await mount();
+    click(updates);
+    const terminal = root.querySelector('[data-ac-testid="updates.entry.room-1.terminal"]')!;
+    const looks = () => [terminal.textContent, terminal.getAttribute("aria-disabled")];
+    expect(looks()).toEqual(["Open Orchestrator", "true"]);
+    setReady(true);
+    expect(looks()).toEqual(["Reopen room", "false"]);
   });
 });

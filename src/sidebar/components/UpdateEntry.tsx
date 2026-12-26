@@ -11,8 +11,8 @@ interface UpdateEntryProps {
   /** Undefined draws the project as a plain chip. */
   projectStyle: ReturnType<typeof projectColorStyle>;
   roomName: string;
-  /** The room is being opened, so its terminal button does nothing. */
-  opening: boolean;
+  /** The terminal button does nothing: the room is opening or the sessions are not loaded. */
+  terminalBlocked: boolean;
   onPress: () => void;
   onDismissOrRestore: () => void;
   onOpenTerminal: () => void;
@@ -21,7 +21,7 @@ interface UpdateEntryProps {
 
 const UpdateEntry: Component<UpdateEntryProps> = (props) => {
   const front = () => props.text.terminalButton.showing;
-  const terminalDisabled = () => front() || props.opening;
+  const terminalDisabled = () => front() || props.terminalBlocked;
   const dot = () => {
     if (props.text.state === "closed" || props.text.state === "closed-working") return "offline";
     return props.entry.opened || front() ? "waiting" : "pending";

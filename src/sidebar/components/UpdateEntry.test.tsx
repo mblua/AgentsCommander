@@ -23,7 +23,7 @@ afterEach(() => cleanup?.());
 function mount(
   text: Partial<UpdateText> = {},
   {
-    opened = false, dismissed = false, opening = false, projectName = "Foo",
+    opened = false, dismissed = false, terminalBlocked = false, projectName = "Foo",
     color = null as string | null,
   } = {},
 ) {
@@ -37,7 +37,7 @@ function mount(
       projectName={projectName}
       projectStyle={projectColorStyle(color)}
       roomName="room-1-x"
-      opening={opening}
+      terminalBlocked={terminalBlocked}
       {...pressed}
     />
   ));
@@ -137,7 +137,7 @@ describe("UpdateEntry", () => {
 
   it("ignores the terminal button while the room opens", () => {
     const reopen = { terminalButton: { text: "Reopen room", showing: false } };
-    const { pressed, button } = mount(reopen, { opening: true });
+    const { pressed, button } = mount(reopen, { terminalBlocked: true });
     expect(button("Reopen room").getAttribute("aria-disabled")).toBe("true");
     expect(button("Reopen room").classList).not.toContain("showing");
     click(button("Reopen room"));

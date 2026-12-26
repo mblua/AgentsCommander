@@ -24,6 +24,8 @@ export interface UpdateSource {
   room: AcWorkgroup;
   entry: RoomStopEntry;
   sessions: readonly Session[];
+  /** False until the session list arrives: a room without a session may still be live. */
+  sessionsLoaded: boolean;
   questions: RoomQuestions | undefined;
   nowMs: number;
 }
@@ -104,7 +106,7 @@ function stateOf(
   const { room, entry, questions, nowMs } = source;
   const stopped = timeAgo("Stopped", entry.stoppedAt, nowMs);
   const say = (state: UpdateState, time: string) => ({ state, label: LABELS[state], time });
-  if (!live) {
+  if (!live && source.sessionsLoaded) {
     if (entry.closedWhileWorking) {
       return say("closed-working", timeAgo("Closed", entry.stoppedAt, nowMs));
     }
@@ -133,11 +135,12 @@ function summaryOf(source: UpdateSource): string {
 }
 
 // An exited session can stay selected, but it has no terminal to show.
-function terminalButtonOf(live: readonly Session[]): UpdateButton {
+function terminalButtonOf(live: readonly Session[], sessionsLoaded: boolean): UpdateButton {
   const showing = centralViewStore.view === "terminal" && !homeStore.visible &&
     live.some((session) => session.id === sessionsStore.activeId);
   if (showing) return { text: "Showing Terminal", showing };
-  return { text: live.length > 0 ? "Open Orchestrator" : "Reopen room", showing };
+  const closed = live.length === 0 && sessionsLoaded;
+  return { text: closed ? "Reopen room" : "Open Orchestrator", showing };
 }
 
 function boardButtonOf({ projectName, room, questions }: UpdateSource): UpdateButton | null {
@@ -157,14 +160,14 @@ export function questionsOf(
 }
 
 export function updateText(source: UpdateSource): UpdateText {
-  const { room, entry, sessions } = source;
+  const { room, entry, sessions, sessionsLoaded } = source;
   const live = liveSessions(room, sessions);
   return {
     title: room.taskTitle?.trim() || room.name,
     ...stateOf(source, live.length > 0),
     summary: summaryOf(source),
     dismissButton: entry.dismissed ? "Restore" : "Dismiss",
-    terminalButton: terminalButtonOf(live),
+    terminalButton: terminalButtonOf(live, sessionsLoaded),
     boardButton: boardButtonOf(source),
   };
 }

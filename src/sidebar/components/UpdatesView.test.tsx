@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetCentralViewStoreForTests, centralViewStore } from "../../main/stores/centralView";
 import type { RoomStopEntry, RoomStopMark, RoomStopRecord } from "../../shared/room-stops";
@@ -109,9 +110,10 @@ afterEach(() => {
   resetUiStoresForTests();
 });
 
-async function mount({ view = "updates" as "rooms" | "updates" } = {}) {
+async function mount({ view = "updates" as "rooms" | "updates", ready = true } = {}) {
+  const [loaded, setLoaded] = createSignal(ready);
   sidebarViewStore.show(view);
-  const { root, cleanup } = renderWithFakeTransport(() => <UpdatesView />, fake);
+  const { root, cleanup } = renderWithFakeTransport(() => <UpdatesView ready={loaded()} />, fake);
   cleanups.push(cleanup, roomStopsStore.start());
   await projectStore.createAndLoad(FOO);
   await projectStore.createAndLoad(BAR);
@@ -134,7 +136,7 @@ async function mount({ view = "updates" as "rooms" | "updates" } = {}) {
   };
   const titles = () =>
     [...root.querySelectorAll(".update-entry-title")].map((title) => title.textContent);
-  return { root, entry, text, button, press, pressEntry, titles };
+  return { root, entry, text, button, press, pressEntry, titles, setLoaded };
 }
 
 describe("what Updates shows", () => {
@@ -337,6 +339,32 @@ describe("actions of an entry", () => {
     sessionsStore.setSessions([leadOf(ROOM_1)]);
     expect(button("Open Orchestrator", entry(ROOM_1))).toBeDefined();
     expect(text(ROOM_1, "opened-mark")).toBe("✓ Opened");
+  });
+
+  it("offers no terminal until the sessions load, then what each room needs", async () => {
+    stop(ROOM_1.path, 3);
+    stop(ROOM_2.path, 4, { closedWhileWorking: true });
+    sessionsStore.setSessions([]);
+    const open = vi.fn(async () => {});
+    cleanups.push(registerRoomOpener("project", open));
+    const { root, entry, text, button, press, setLoaded } = await mount({ ready: false });
+    expect([ROOM_1, ROOM_2].map((room) => text(room, "state")))
+      .toEqual(["Stopped 3m ago", "Stopped 4m ago"]);
+    expect(root.textContent).not.toMatch(/closed|reopen/i);
+    expect(button("Open Orchestrator", entry(ROOM_1))?.getAttribute("aria-disabled")).toBe("true");
+    await press("Open Orchestrator", ROOM_1);
+    // An event can announce a session before the list arrives.
+    sessionsStore.addSession(leadOf(ROOM_2));
+    await press("Open Orchestrator", ROOM_2);
+    expect(open).not.toHaveBeenCalled();
+    expect(marks()).toEqual([]);
+
+    sessionsStore.setSessions([leadOf(ROOM_1)]);
+    setLoaded(true);
+    expect(text(ROOM_2, "state")).toBe("Closed while working");
+    await press("Open Orchestrator", ROOM_1);
+    await press("Reopen room", ROOM_2);
+    expect(open).toHaveBeenCalledTimes(2);
   });
 
   it("opens a temporary room with its own opener, on a plain chip", async () => {
