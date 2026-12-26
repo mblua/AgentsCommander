@@ -3,6 +3,7 @@ import {
   onDiscoveryBranchUpdated, onCoordinatorClockUpdated, onCoordinatorAutoCloseChanged,
   onCoordinatorManualCloseChanged, onRemoteActivityUpdated,
 } from "../../shared/ipc";
+import { registerPanelSections } from "../room-reveal";
 import { registerCoordinatorCloseModalHost } from "../stores/coordinator-close";
 import { projectStore } from "../stores/project";
 import { replicaVolatileStore } from "../stores/replica-volatile";
@@ -82,6 +83,8 @@ const ProjectPanel: Component = () => {
       [key]: !(prev[key] ?? defaultCollapsed),
     }));
   };
+
+  onCleanup(registerPanelSections({ isPanelCollapsed, togglePanelCollapsed }));
 
   const isProjectPanelCollapsed = (projectPath: string) =>
     projectCollapseStore.isProjectCollapsed(projectPath);
