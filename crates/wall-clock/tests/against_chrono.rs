@@ -25,7 +25,7 @@ const PATTERNS: [&str; 10] = [
     "%d",
 ];
 const OFFSETS: [&str; 7] = [
-    "-03:00", "+05:45", "-03:30", "-00:01", "+01:00", "+23:59", "-23:59",
+    "-03:00", "+05:45", "-03:30", "+01:00", "-00:01", "+23:59", "-23:59",
 ];
 
 /// xorshift64 with a fixed seed: every run sees the same cases.
@@ -61,6 +61,21 @@ impl Random {
         let unit = self.pick(&[1_000_000_000, 1_000_000, 1000, 1]);
         nanos / unit * unit
     }
+}
+
+/// Evaluates an expression with each crate as `$api` and requires the same result.
+macro_rules! same {
+    (|$api:ident| $result:expr $(, $label:literal)?) => {{
+        let ours = {
+            use wall_clock as $api;
+            $result
+        };
+        let theirs = {
+            use real_chrono as $api;
+            $result
+        };
+        assert_eq!(ours, theirs $(, $label)?);
+    }};
 }
 
 type OurUtc = ours::DateTime<ours::Utc>;
@@ -106,45 +121,43 @@ fn instants(count: usize) -> Vec<(i64, u32)> {
     found
 }
 
+/// Every text of an instant. The first 18 are columns of `text.tsv`, in its order.
+macro_rules! texts {
+    ($krate:ident, $at:expr) => {{
+        use $krate::SecondsFormat::{AutoSi, Micros, Millis, Nanos, Secs};
+        let at = $at;
+        let mut texts = vec![
+            at.to_rfc3339(),
+            serde_json::to_string(&at).unwrap(),
+            at.to_rfc3339_opts(Secs, true),
+            at.to_rfc3339_opts(Millis, true),
+            at.to_rfc3339_opts(Nanos, true),
+            at.to_rfc3339_opts(Nanos, false),
+            format!("{at}"),
+            format!("{at:?}"),
+        ];
+        texts.extend(PATTERNS.map(|pattern| at.format(pattern).to_string()));
+        texts.extend([
+            format!("{at:>60}|{at:<60?}|"),
+            format!("{:>40}|{:04}|", at.format("%Y%m%d-%H%M%S"), at.format("%m")),
+            format!("{:*^30.12}", at.format("%Y-%m-%d %H:%M:%S%.3f")),
+            at.to_rfc3339_opts(Micros, true),
+            at.to_rfc3339_opts(AutoSi, true),
+        ]);
+        texts.extend([Secs, Millis, Micros, AutoSi].map(|p| at.to_rfc3339_opts(p, false)));
+        texts
+    }};
+}
+
 fn our_texts<Tz: ours::Zone>(at: ours::DateTime<Tz>) -> Vec<String> {
-    use ours::SecondsFormat::{AutoSi, Micros, Millis, Nanos, Secs};
-    let mut texts = vec![
-        at.to_rfc3339(),
-        serde_json::to_string(&at).unwrap(),
-        format!("{at}"),
-        format!("{at:?}"),
-        format!("{at:>60}|{at:<60?}|"),
-        format!("{:>40}|{:04}|", at.format("%Y%m%d-%H%M%S"), at.format("%m")),
-        format!("{:*^30.12}", at.format("%Y-%m-%d %H:%M:%S%.3f")),
-    ];
-    for precision in [Secs, Millis, Micros, Nanos, AutoSi] {
-        texts.push(at.to_rfc3339_opts(precision, true));
-        texts.push(at.to_rfc3339_opts(precision, false));
-    }
-    texts.extend(PATTERNS.map(|pattern| at.format(pattern).to_string()));
-    texts
+    texts!(ours, at)
 }
 
 fn their_texts<Tz: theirs::TimeZone>(at: &theirs::DateTime<Tz>) -> Vec<String>
 where
     Tz::Offset: std::fmt::Display,
 {
-    use theirs::SecondsFormat::{AutoSi, Micros, Millis, Nanos, Secs};
-    let mut texts = vec![
-        at.to_rfc3339(),
-        serde_json::to_string(at).unwrap(),
-        format!("{at}"),
-        format!("{at:?}"),
-        format!("{at:>60}|{at:<60?}|"),
-        format!("{:>40}|{:04}|", at.format("%Y%m%d-%H%M%S"), at.format("%m")),
-        format!("{:*^30.12}", at.format("%Y-%m-%d %H:%M:%S%.3f")),
-    ];
-    for precision in [Secs, Millis, Micros, Nanos, AutoSi] {
-        texts.push(at.to_rfc3339_opts(precision, true));
-        texts.push(at.to_rfc3339_opts(precision, false));
-    }
-    texts.extend(PATTERNS.map(|pattern| at.format(pattern).to_string()));
-    texts
+    texts!(theirs, at)
 }
 
 /// The same offset in both crates. Ours has no public constructor: it comes from a text.
@@ -178,15 +191,13 @@ fn written_text_matches_chrono() {
             assert_eq!(our_shown[0], their_shown.to_rfc3339());
         }
         // Only the patterns of a date: any code of the time is an error in both.
-        let (our, their) = (our.date_naive(), their.date_naive());
         for pattern in ["%Y/%m/%d", "%Y", "%H", "%.3f", "%:z"] {
-            let (mut our_text, mut their_text) = (String::new(), String::new());
-            let our_result = write!(our_text, "{}", our.format(pattern));
-            let their_result = write!(their_text, "{}", their.format(pattern));
-            assert_eq!(
-                our_result.map(|()| our_text),
-                their_result.map(|()| their_text)
-            );
+            same!(|api| {
+                let at = api::DateTime::from_timestamp(seconds, nanos).unwrap();
+                let mut text = String::new();
+                let result = write!(text, "{}", at.date_naive().format(pattern));
+                result.map(|()| text)
+            });
         }
     }
     let (our, _) = both(0, 0);
@@ -195,24 +206,23 @@ fn written_text_matches_chrono() {
     }
 }
 
-/// Instant, nanoseconds and offset of a text, or `None` if it is rejected.
-fn our_reading(text: &str) -> Option<(i64, u32, i32)> {
-    let at = ours::DateTime::parse_from_rfc3339(text).ok()?;
-    Some((
-        at.timestamp(),
-        at.nanosecond(),
-        at.offset().local_minus_utc(),
-    ))
+/// Seconds, nanoseconds and offset.
+macro_rules! shown {
+    ($at:expr) => {{
+        let at = $at;
+        // `chrono` keeps a leap second as nanoseconds past the ordinary one.
+        let nanos = at.nanosecond() % 1_000_000_000;
+        (at.timestamp(), nanos, at.offset().local_minus_utc())
+    }};
 }
 
-fn their_reading(text: &str) -> Option<(i64, u32, i32)> {
-    let at = theirs::DateTime::parse_from_rfc3339(text).ok()?;
-    Some((
-        at.timestamp(),
-        // `chrono` keeps a leap second as nanoseconds past the ordinary one.
-        at.nanosecond() % 1_000_000_000,
-        at.offset().local_minus_utc(),
-    ))
+/// What a text says, or `None` if it is rejected.
+macro_rules! reading {
+    ($krate:ident, $text:expr) => {
+        $krate::DateTime::parse_from_rfc3339($text)
+            .ok()
+            .map(|at| shown!(at))
+    };
 }
 
 #[test]
@@ -255,68 +265,29 @@ fn strict_parse_matches_chrono() {
             }
         }
         let text: String = text.into_iter().collect();
-        let their = their_reading(&text);
-        assert_eq!(our_reading(&text), their, "{text:?}");
+        let their = reading!(theirs, &text);
+        assert_eq!(reading!(ours, &text), their, "{text:?}");
         accepted += u32::from(their.is_some());
     }
     assert!((3000..50_000).contains(&accepted), "{accepted} accepted");
 }
 
 /// Everything a duration says of itself.
-type DurationFacts = (i64, i64, Option<std::time::Duration>);
-
-fn our_facts(span: ours::Duration) -> DurationFacts {
-    (
-        span.num_seconds(),
-        span.num_milliseconds(),
-        span.to_std().ok(),
-    )
+macro_rules! facts {
+    ($span:expr) => {{
+        let span = $span;
+        let whole = (span.num_seconds(), span.num_milliseconds());
+        (whole, span.to_std().ok())
+    }};
 }
 
-fn their_facts(span: theirs::Duration) -> DurationFacts {
-    (
-        span.num_seconds(),
-        span.num_milliseconds(),
-        span.to_std().ok(),
-    )
-}
-
-fn our_instant(at: OurUtc) -> (i64, i64, Option<i64>, u32) {
-    (
-        at.timestamp(),
-        at.timestamp_millis(),
-        at.timestamp_nanos_opt(),
-        at.nanosecond(),
-    )
-}
-
-fn their_instant(at: TheirUtc) -> (i64, i64, Option<i64>, u32) {
-    (
-        at.timestamp(),
-        at.timestamp_millis(),
-        at.timestamp_nanos_opt(),
-        at.nanosecond(),
-    )
-}
-
-/// Spans of every size, both signs: from microseconds to longer than the whole range.
-fn spans(random: &mut Random) -> (ours::Duration, theirs::Duration) {
-    let shift = random.below(64);
-    let count = random.next().cast_signed() >> shift;
-    match random.below(3) {
-        0 => (
-            ours::Duration::microseconds(count),
-            theirs::Duration::microseconds(count),
-        ),
-        1 => (
-            ours::Duration::milliseconds(count.max(-i64::MAX)),
-            theirs::Duration::milliseconds(count.max(-i64::MAX)),
-        ),
-        _ => (
-            ours::Duration::seconds(count / 1000),
-            theirs::Duration::seconds(count / 1000),
-        ),
-    }
+/// Everything an instant says of itself.
+macro_rules! instant {
+    ($at:expr) => {{
+        let at = $at;
+        let whole = (at.timestamp(), at.timestamp_millis());
+        (whole, at.timestamp_nanos_opt(), at.nanosecond())
+    }};
 }
 
 #[test]
@@ -324,28 +295,28 @@ fn arithmetic_matches_chrono() {
     let mut random = Random::new();
     let instants = instants(20_000);
     for &(seconds, nanos) in &instants {
-        let (our, their) = both(seconds, nanos);
-        assert_eq!(our_instant(our), their_instant(their));
-
-        let (our_span, their_span) = spans(&mut random);
-        assert_eq!(our_facts(our_span), their_facts(their_span));
-        assert_eq!(our_facts(-our_span), their_facts(-their_span));
-        assert_eq!(
-            our.checked_add_signed(our_span).map(our_instant),
-            their.checked_add_signed(their_span).map(their_instant),
-            "{their:?} + {their_span:?}"
+        // Spans of every size, both signs: from microseconds to longer than the whole range.
+        let shift = random.below(64);
+        let count = random.next().cast_signed() >> shift;
+        let unit = random.below(3);
+        let (other_seconds, other_nanos) = random.pick(&instants);
+        same!(
+            |api| {
+                let at = api::DateTime::from_timestamp(seconds, nanos).unwrap();
+                let span = match unit {
+                    0 => api::Duration::microseconds(count),
+                    1 => api::Duration::milliseconds(count.max(-i64::MAX)),
+                    _ => api::Duration::seconds(count / 1000),
+                };
+                let sum = at.checked_add_signed(span).map(|at| instant!(at));
+                let difference = at.checked_sub_signed(span).map(|at| instant!(at));
+                let spans = [facts!(span), facts!(-span)];
+                let other = api::DateTime::from_timestamp(other_seconds, other_nanos).unwrap();
+                let order = (facts!(at - other), at.cmp(&other), at == other);
+                (instant!(at), spans, sum, difference, order)
+            },
+            "{seconds} {nanos}, {unit} {count}, {other_seconds} {other_nanos}"
         );
-        assert_eq!(
-            our.checked_sub_signed(our_span).map(our_instant),
-            their.checked_sub_signed(their_span).map(their_instant),
-            "{their:?} - {their_span:?}"
-        );
-
-        let (seconds, nanos) = random.pick(&instants);
-        let (our_other, their_other) = both(seconds, nanos);
-        assert_eq!(our_facts(our - our_other), their_facts(their - their_other));
-        assert_eq!(our.cmp(&our_other), their.cmp(&their_other));
-        assert_eq!(our == our_other, their == their_other);
     }
     constructors_match(&mut random);
     replaced_fields_match(&mut random);
@@ -355,71 +326,52 @@ fn arithmetic_matches_chrono() {
 }
 
 fn constructors_match(random: &mut Random) {
-    type Pair = (fn(i64) -> ours::Duration, fn(i64) -> theirs::Duration);
-    let pairs: [Pair; 6] = [
-        (ours::Duration::days, theirs::Duration::days),
-        (ours::Duration::hours, theirs::Duration::hours),
-        (ours::Duration::minutes, theirs::Duration::minutes),
-        (ours::TimeDelta::seconds, theirs::TimeDelta::seconds),
-        (ours::Duration::milliseconds, theirs::Duration::milliseconds),
-        (ours::Duration::microseconds, theirs::Duration::microseconds),
-    ];
-    for (our, their) in pairs {
-        for _ in 0..200 {
-            let count = random.between(-1_000_000, 1_000_000);
-            assert_eq!(our_facts(our(count)), their_facts(their(count)));
-        }
-        for count in [i64::MIN, -i64::MAX, i64::MAX] {
-            let ours = catch_unwind(|| our_facts(our(count))).ok();
-            let theirs = catch_unwind(|| their_facts(their(count))).ok();
-            assert_eq!(ours, theirs, "{count}");
-        }
+    let edges = [i64::MIN, -i64::MAX, i64::MAX];
+    let counts = (0..200).map(|_| random.between(-1_000_000, 1_000_000));
+    for count in counts.chain(edges) {
+        same!(
+            |api| [
+                api::Duration::days,
+                api::Duration::hours,
+                api::Duration::minutes,
+                api::TimeDelta::seconds,
+                api::Duration::milliseconds,
+                api::Duration::microseconds,
+            ]
+            .map(|make| catch_unwind(|| facts!(make(count))).ok()),
+            "{count}"
+        );
     }
-    assert_eq!(
-        our_facts(ours::Duration::default()),
-        their_facts(theirs::Duration::default())
-    );
+    same!(|api| facts!(api::Duration::default()));
     let longest = std::time::Duration::from_millis(i64::MAX as u64);
     let nano = std::time::Duration::from_nanos(1);
     for span in [nano, longest, longest + nano, std::time::Duration::MAX] {
-        assert_eq!(
-            ours::Duration::from_std(span).ok().map(our_facts),
-            theirs::Duration::from_std(span).ok().map(their_facts)
-        );
+        same!(|api| api::Duration::from_std(span).ok().map(|span| facts!(span)));
     }
 }
 
 fn replaced_fields_match(random: &mut Random) {
     for (seconds, nanos) in instants(2000) {
-        let (our, their) = both(seconds, nanos);
-        assert_eq!(our.second(), their.second());
-        let second = random.below(62) as u32;
-        assert_eq!(
-            our.with_second(second).map(our_instant),
-            their.with_second(second).map(their_instant)
-        );
-        let nanos = random.fraction();
-        assert_eq!(
-            our.with_nanosecond(nanos).map(our_instant),
-            their.with_nanosecond(nanos).map(their_instant)
-        );
+        let (second, fraction) = (random.below(62) as u32, random.fraction());
+        same!(|api| {
+            let at = api::DateTime::from_timestamp(seconds, nanos).unwrap();
+            let replaced = [at.with_second(second), at.with_nanosecond(fraction)];
+            (at.second(), replaced.map(|at| at.map(|at| instant!(at))))
+        });
     }
 }
 
-/// The instant and the offset, if there is exactly one.
-fn our_single<Tz: ours::Zone>(at: ours::LocalResult<ours::DateTime<Tz>>) -> Option<(i64, i32)> {
-    match at {
-        ours::LocalResult::Single(at) => Some((at.timestamp(), at.offset().local_minus_utc())),
-        ours::LocalResult::Ambiguous(..) | ours::LocalResult::None => None,
-    }
-}
-
-fn their_single<Tz: theirs::TimeZone>(
-    at: theirs::LocalResult<theirs::DateTime<Tz>>,
-) -> Option<(i64, i32)> {
-    use theirs::Offset as _;
-    let at = at.single()?;
-    Some((at.timestamp(), at.offset().fix().local_minus_utc()))
+/// The instants of a reading: none, one or two. The text shows the offset.
+macro_rules! resolved {
+    ($krate:ident, $result:expr) => {
+        match $result {
+            $krate::LocalResult::Single(at) => vec![(at.timestamp(), at.to_rfc3339())],
+            $krate::LocalResult::Ambiguous(first, second) => [first, second]
+                .map(|at| (at.timestamp(), at.to_rfc3339()))
+                .to_vec(),
+            $krate::LocalResult::None => vec![],
+        }
+    };
 }
 
 fn calendar_readings_match(random: &mut Random) {
@@ -428,22 +380,18 @@ fn calendar_readings_match(random: &mut Random) {
         -262_144, -262_143, -1, 0, 1900, 2024, 2026, 262_142, 262_143,
     ];
     for _ in 0..20_000 {
-        let year = random.pick(&years);
-        let (month, day) =
-            random.pick(&[(0, 1), (1, 0), (1, 1), (2, 29), (4, 31), (12, 31), (13, 1)]);
-        let hour = random.below(25) as u32;
-        let (minute, second) = (random.below(61) as u32, random.below(61) as u32);
+        let y = random.pick(&years);
+        let (mo, d) = random.pick(&[(0, 1), (1, 0), (1, 1), (2, 29), (4, 31), (12, 31), (13, 1)]);
+        let [h, mi, s] = [25, 61, 61].map(|end| random.below(end) as u32);
         let (our_offset, their_offset) = random.pick(&offsets);
-        let label = format!("{year}-{month}-{day} {hour}:{minute}:{second} {their_offset}");
-        assert_eq!(
-            our_single(ours::Utc.with_ymd_and_hms(year, month, day, hour, minute, second)),
-            their_single(theirs::Utc.with_ymd_and_hms(year, month, day, hour, minute, second)),
-            "{label}"
+        same!(
+            |api| resolved!(api, api::Utc.with_ymd_and_hms(y, mo, d, h, mi, s)),
+            "{y}-{mo}-{d} {h}:{mi}:{s}"
         );
         assert_eq!(
-            our_single(our_offset.with_ymd_and_hms(year, month, day, hour, minute, second)),
-            their_single(their_offset.with_ymd_and_hms(year, month, day, hour, minute, second)),
-            "{label}"
+            resolved!(ours, our_offset.with_ymd_and_hms(y, mo, d, h, mi, s)),
+            resolved!(theirs, their_offset.with_ymd_and_hms(y, mo, d, h, mi, s)),
+            "{y}-{mo}-{d} {h}:{mi}:{s} {their_offset}"
         );
     }
 }
@@ -469,9 +417,8 @@ fn limits_match() {
     for seconds in [i64::MIN, first - 1, first, 0, last, last + 1, i64::MAX] {
         // A billion nanoseconds is a leap second for `chrono` when the second is 59.
         for nanos in [0, 1, 999_999_999, 2_000_000_000, u32::MAX] {
-            assert_eq!(
-                ours::DateTime::from_timestamp(seconds, nanos).map(our_instant),
-                theirs::DateTime::from_timestamp(seconds, nanos).map(their_instant),
+            same!(
+                |api| api::DateTime::from_timestamp(seconds, nanos).map(|at| instant!(at)),
                 "{seconds} {nanos}"
             );
         }
@@ -480,77 +427,40 @@ fn limits_match() {
     assert!(theirs::DateTime::from_timestamp(0, 1_000_000_000).is_none());
     let (first, last) = (first * 1000, last * 1000 + 999);
     for millis in [i64::MIN, first - 1, first, -1, 0, last, last + 1, i64::MAX] {
-        let their = theirs::DateTime::from_timestamp_millis(millis);
-        assert_eq!(
-            ours::DateTime::from_timestamp_millis(millis).map(our_instant),
-            their.map(their_instant)
-        );
-        assert_eq!(
-            our_single(ours::Utc.timestamp_millis_opt(millis)),
-            their_single(theirs::Utc.timestamp_millis_opt(millis))
-        );
+        same!(|api| api::DateTime::from_timestamp_millis(millis).map(|at| instant!(at)));
+        same!(|api| resolved!(api, api::Utc.timestamp_millis_opt(millis)));
     }
     for nanos in [i64::MIN, -1, 0, 1, i64::MAX] {
-        assert_eq!(
-            our_instant(ours::DateTime::from_timestamp_nanos(nanos)),
-            their_instant(theirs::DateTime::from_timestamp_nanos(nanos))
-        );
+        same!(|api| instant!(api::DateTime::from_timestamp_nanos(nanos)));
     }
-    assert_eq!(
-        our_instant(ours::DateTime::UNIX_EPOCH),
-        their_instant(TheirUtc::UNIX_EPOCH)
-    );
+    same!(|api| instant!(api::DateTime::UNIX_EPOCH));
     operators_match();
 }
 
 /// The operators give the checked result, or panic out of range.
 fn operators_match() {
     let (first, last) = first_and_last();
-    let (our_first, their_first) = both(first, 0);
-    let (our_last, their_last) = both(last, 999_999_999);
-    let (our_step, their_step) = (
-        ours::Duration::microseconds(1),
-        theirs::Duration::microseconds(1),
-    );
-    let mut our_next = our_first;
-    our_next += our_step;
-    assert_eq!(
-        our_instant(our_next),
-        their_instant(their_first + their_step)
-    );
-    assert_eq!(
-        our_instant(our_last - our_step),
-        their_instant(their_last - their_step)
-    );
-    assert!(catch_unwind(|| our_last + our_step).is_err());
-    assert!(catch_unwind(|| their_last + their_step).is_err());
-    assert!(catch_unwind(|| our_first - our_step).is_err());
-    assert!(catch_unwind(|| their_first - their_step).is_err());
-
-    let hour = 3600;
-    for back in [
-        -49 * hour,
-        -25 * hour,
-        -1,
-        0,
-        1,
-        23 * hour,
-        24 * hour,
-        400 * DAY,
-    ] {
-        let (our, their) = both(1_798_296_807, 0);
-        let our = our.date_naive() - ours::Duration::seconds(back);
-        let their = their.date_naive() - theirs::Duration::seconds(back);
-        assert_eq!(
-            our.format("%Y-%m-%d").to_string(),
-            their.format("%Y-%m-%d").to_string()
-        );
+    same!(|api| {
+        let first = api::DateTime::from_timestamp(first, 0).unwrap();
+        let last = api::DateTime::from_timestamp(last, 999_999_999).unwrap();
+        let (step, day) = (api::Duration::microseconds(1), api::Duration::days(1));
+        let mut next = first;
+        next += step;
+        assert!(catch_unwind(|| last + step).is_err());
+        assert!(catch_unwind(|| first - step).is_err());
+        assert!(catch_unwind(|| first.date_naive() - day).is_err());
+        assert!(catch_unwind(|| last.date_naive() - -day).is_err());
+        (instant!(next), instant!(last - step))
+    });
+    // Days backward and forward, some of them not whole.
+    let hours = [-49, -25, 0, 23, 24, 9600].map(|hours| hours * 3600);
+    for back in hours.into_iter().chain([-1, 1]) {
+        same!(|api| {
+            let at = api::DateTime::from_timestamp(1_798_296_807, 0).unwrap();
+            let date = at.date_naive() - api::Duration::seconds(back);
+            date.format("%Y-%m-%d").to_string()
+        });
     }
-    let (our_day, their_day) = (ours::Duration::days(1), theirs::Duration::days(1));
-    assert!(catch_unwind(|| our_first.date_naive() - our_day).is_err());
-    assert!(catch_unwind(|| their_first.date_naive() - their_day).is_err());
-    assert!(catch_unwind(|| our_last.date_naive() - -our_day).is_err());
-    assert!(catch_unwind(|| their_last.date_naive() - -their_day).is_err());
 }
 
 #[test]
@@ -599,8 +509,8 @@ fn written_text_is_read_back() {
         ] {
             // Years with a sign are written but not read, here and in `parse_from_rfc3339`.
             if text.starts_with(['+', '-']) {
-                assert_eq!(their_reading(&text), None, "{text}");
-                assert_eq!(our_reading(&text), None, "{text}");
+                assert_eq!(reading!(theirs, &text), None, "{text}");
+                assert_eq!(reading!(ours, &text), None, "{text}");
                 continue;
             }
             let strict = ours::DateTime::parse_from_rfc3339(&text).unwrap();
@@ -674,7 +584,7 @@ const SYSTEM_ZONES: [&str; 23] = [
 #[cfg(unix)]
 fn run_again(test: &str, zone: &str) -> std::process::Output {
     Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test])
+        .args(["--exact", "--show-output", test])
         .env("TZ", zone)
         .env(CHILD, "1")
         .output()
@@ -725,14 +635,14 @@ fn their_offset(seconds: i64) -> i32 {
     at.with_timezone(&theirs::Local).offset().local_minus_utc()
 }
 
-/// The first instant after each change of offset from 2026 to 2028, or one instant of 2026 in a
-/// zone without changes.
-fn changes() -> Vec<i64> {
-    let start_of = |year| {
-        let at = theirs::Utc.with_ymd_and_hms(year, 1, 1, 0, 0, 0);
+/// The first instant after each change of offset in those years, or the first of July in a zone
+/// without changes.
+fn changes(years: std::ops::Range<i32>) -> Vec<i64> {
+    let start_of = |year, month| {
+        let at = theirs::Utc.with_ymd_and_hms(year, month, 1, 0, 0, 0);
         at.unwrap().timestamp()
     };
-    let (start, end, step) = (start_of(2026), start_of(2029), 1800);
+    let (start, end, step) = (start_of(years.start, 1), start_of(years.end, 1), 1800);
     let mut found = vec![];
     for from in (start..end).step_by(step as usize) {
         let (mut before, mut after) = (from, from + step);
@@ -750,7 +660,7 @@ fn changes() -> Vec<i64> {
         found.push(after);
     }
     if found.is_empty() {
-        found.push(1_782_864_000);
+        found.push(start_of(years.start, 7));
     }
     found
 }
@@ -781,49 +691,30 @@ fn local_text_matches_chrono() {
     });
 }
 
-/// Seconds, nanoseconds and offset.
-type Instant = (i64, u32, i32);
-
-fn our_local(at: ours::DateTime<ours::Local>) -> Instant {
-    let offset = at.offset().local_minus_utc();
-    (at.timestamp(), at.nanosecond(), offset)
-}
-
-fn their_local(at: TheirLocal) -> Instant {
-    let offset = at.offset().local_minus_utc();
-    (at.timestamp(), at.nanosecond(), offset)
+/// What the clock shows at a Unix time that already includes the offset.
+fn clock(local: i64) -> theirs::NaiveDateTime {
+    let at = theirs::DateTime::from_timestamp(local, 0).unwrap();
+    at.naive_utc()
 }
 
 #[test]
 fn local_readings_match_chrono() {
     in_every_system_zone("local_readings_match_chrono", || {
-        for change in changes() {
+        for change in changes(2026..2029) {
             let local = change + i64::from(their_offset(change - 1));
             for step in (-3 * 3600..=4 * 3600).step_by(300) {
                 for second in [-1, 0, 1] {
-                    let reading = theirs::DateTime::from_timestamp(local + step + second, 0);
-                    let reading = reading.unwrap().naive_utc();
-                    let our = match ours::Local.with_ymd_and_hms(
+                    let reading = clock(local + step + second);
+                    let our = ours::Local.with_ymd_and_hms(
                         reading.year(),
                         reading.month(),
                         reading.day(),
                         reading.hour(),
                         reading.minute(),
                         reading.second(),
-                    ) {
-                        ours::LocalResult::Single(at) => vec![our_local(at)],
-                        ours::LocalResult::Ambiguous(first, second) => {
-                            vec![our_local(first), our_local(second)]
-                        }
-                        ours::LocalResult::None => vec![],
-                    };
-                    let their = match theirs::Local.from_local_datetime(&reading) {
-                        theirs::LocalResult::Single(at) => vec![their_local(at)],
-                        theirs::LocalResult::Ambiguous(first, second) => {
-                            vec![their_local(first), their_local(second)]
-                        }
-                        theirs::LocalResult::None => vec![],
-                    };
+                    );
+                    let our = resolved!(ours, our);
+                    let their = resolved!(theirs, theirs::Local.from_local_datetime(&reading));
                     assert_eq!(our, their, "{reading}");
                 }
             }
@@ -831,43 +722,52 @@ fn local_readings_match_chrono() {
     });
 }
 
+/// The first ten are the ones of the record.
+#[cfg(any(unix, feature = "cron"))]
+const EXPRESSIONS: [&str; 14] = [
+    "* * * * *",
+    "*/15 * * * *",
+    "0 * * * *",
+    "30 * * * *",
+    "30 1 * * *",
+    "0 2 * * *",
+    "30 2 * * *",
+    "0 3 * * *",
+    "0 9 * * 1-5",
+    "0 */2 * * *",
+    "0/15 * * * *",
+    "0 0 * * *",
+    "0 1 * * *",
+    "15 0 * * 0",
+];
+
+/// An expression, read as the app does.
+#[cfg(any(unix, feature = "cron"))]
+fn cron(expression: &str) -> croner::Cron {
+    let parser = croner::parser::CronParser::builder()
+        .sloppy_ranges(true)
+        .build();
+    parser.parse(expression).unwrap()
+}
+
 #[cfg(feature = "cron")]
 #[test]
 fn schedules_match_chrono() {
-    const EXPRESSIONS: [&str; 14] = [
-        "* * * * *",
-        "*/15 * * * *",
-        "0/15 * * * *",
-        "0 * * * *",
-        "30 * * * *",
-        "0 0 * * *",
-        "0 1 * * *",
-        "30 1 * * *",
-        "0 2 * * *",
-        "30 2 * * *",
-        "0 3 * * *",
-        "0 9 * * 1-5",
-        "0 */2 * * *",
-        "15 0 * * 0",
-    ];
     in_every_system_zone("schedules_match_chrono", || {
-        let parser = croner::parser::CronParser::builder()
-            .sloppy_ranges(true)
-            .build();
-        let crons = EXPRESSIONS.map(|expression| parser.parse(expression).unwrap());
-        for change in changes() {
+        let crons = EXPRESSIONS.map(cron);
+        for change in changes(2026..2029) {
             for seconds in (change - 30 * 3600..=change + 30 * 3600).step_by(1733) {
                 for nanos in [0, 123_456_789] {
                     let (our, their) = both_local(seconds, nanos);
                     for (cron, expression) in crons.iter().zip(EXPRESSIONS) {
                         assert_eq!(
-                            our_local(cron.find_next_occurrence(&our, false).unwrap()),
-                            their_local(cron.find_next_occurrence(&their, false).unwrap()),
+                            shown!(cron.find_next_occurrence(&our, false).unwrap()),
+                            shown!(cron.find_next_occurrence(&their, false).unwrap()),
                             "{expression} after {their:?}"
                         );
                         assert_eq!(
-                            our_local(cron.find_previous_occurrence(&our, true).unwrap()),
-                            their_local(cron.find_previous_occurrence(&their, true).unwrap()),
+                            shown!(cron.find_previous_occurrence(&our, true).unwrap()),
+                            shown!(cron.find_previous_occurrence(&their, true).unwrap()),
                             "{expression} until {their:?}"
                         );
                     }
@@ -935,5 +835,152 @@ fn known_differences_from_chrono() {
         let pattern = "%Y%m%d-%H%M%S";
         assert!(ours::NaiveDateTime::parse_from_str(stamp, pattern).is_err());
         assert!(theirs::NaiveDateTime::parse_from_str(stamp, pattern).is_ok());
+    }
+}
+
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+
+/// The record that `frozen_record.rs` reads. With `WALL_CLOCK_WRITE_RECORD=1`, writes it first.
+#[test]
+fn record_is_what_chrono_writes() {
+    #[cfg(unix)]
+    if std::env::var_os(CHILD).is_some() {
+        return print_zone_rows();
+    }
+    check_record("text", &text_rows());
+    check_record("parse", &parse_rows());
+    // Windows has no `TZ` to choose the zone with.
+    #[cfg(unix)]
+    for (name, rows) in zone_rows("record_is_what_chrono_writes") {
+        check_record(name, &rows);
+    }
+}
+
+fn check_record(name: &str, rows: &[String]) {
+    let path = format!("{FIXTURES}/{name}.tsv");
+    let text = format!("# chrono 0.4.46\n{}\n", rows.join("\n"));
+    if std::env::var("WALL_CLOCK_WRITE_RECORD").is_ok_and(|value| value == "1") {
+        std::fs::write(&path, &text).unwrap();
+    }
+    let saved = std::fs::read_to_string(&path).unwrap();
+    let mut lines = saved.lines().zip(text.lines());
+    let change = lines.find(|(saved, written)| saved != written);
+    assert!(saved == text, "{name}.tsv differs, first at {change:?}");
+}
+
+fn text_rows() -> Vec<String> {
+    fn row<Tz: theirs::TimeZone>(at: &theirs::DateTime<Tz>, offset: i32) -> String
+    where
+        Tz::Offset: std::fmt::Display,
+    {
+        let (seconds, nanos) = (at.timestamp(), at.nanosecond());
+        let texts = their_texts(at)[..18].join("\t").replace('"', "");
+        format!("{seconds}\t{nanos}\t{offset}\t{texts}")
+    }
+    let nanos = [0, 123_000_000, 123_456_000, 123_456_789];
+    let in_2026 = nanos.map(|nanos| (1_798_296_807, nanos));
+    let ends = [(-1, 999_999_999), (YEAR_10000 - 1, 0)];
+    let at = [&[(0, 0)], &in_2026[..], &ends, &instants(57)].concat();
+    let mut rows: Vec<String> = at.iter().map(|&(s, n)| row(&both(s, n).1, 0)).collect();
+    for (_, offset) in OFFSETS.map(offsets) {
+        let shown = in_2026.map(|(s, n)| both(s, n).1.with_timezone(&offset));
+        rows.extend(shown.map(|at| row(&at, offset.local_minus_utc())));
+    }
+    rows
+}
+
+fn parse_rows() -> Vec<String> {
+    use theirs::SecondsFormat::{Millis, Nanos};
+    const ACCEPTED: &str = "2026-12-26T14:53:27Z|2026-12-26T14:53:27.123456789+00:00|\
+        2026-12-26t14:53:27z|2026-12-26 14:53:27-03:30|\
+        2026-12-26T14:53:27.1234567890123+05:45|2026-12-26T14:53:27.1Z|\
+        0000-01-01T00:00:00Z|0000-01-01T00:00:00+01:00|9999-12-31T23:59:59.999999999Z|\
+        9999-12-31T23:59:59-01:00|2026-12-26T14:53:27\u{2212}03:00|\
+        2026-12-26T14:53:27-00:00|2026-12-26T14:53:27+23:59|2024-02-29T00:00:00Z";
+    // The first one is empty.
+    const REJECTED: &str = "|2026-12-26|2026-12-26T14:53Z|2026-12-26T14:53:27|\
+        2026-12-26T14:53:27+0000|2026-12-26T14:53:27+00|2026-12-26T14:53:27+00:60|\
+        2026-12-26T14:53:27+24:00|2026-12-26T14:53:27 +00:00|2026-12-26 14:53:27 UTC|\
+        2026-12-26T14:53:27.Z|2026-12-6T14:53:27Z|2025-02-29T00:00:00Z|\
+        2026-13-01T00:00:00Z|2026-12-26T24:00:00Z|2026-12-26T14:60:00Z|\
+        2026-12-26T14:53:61Z| 2026-12-26T14:53:27Z|2026-12-26T14:53:27Z |\
+        +10000-01-01T00:00:00Z";
+    const STAMPS: &str = "20261226-145327|20240229-000000|20260230-000000|20261226-240000|\
+        20260229-120000|20261301-120000|20261226-146027|20261226_145327";
+    let mut rows = vec![];
+    for text in ACCEPTED.split('|').chain(REJECTED.split('|')) {
+        let result = match theirs::DateTime::parse_from_rfc3339(text) {
+            Ok(at) => {
+                let exact = at.to_rfc3339_opts(Nanos, false);
+                let utc = at.to_utc().to_rfc3339_opts(Millis, true);
+                format!("{}\t{exact}\t{utc}", at.timestamp())
+            }
+            Err(_) => "E".into(),
+        };
+        rows.push(format!("rfc3339\t{text}\t{result}"));
+    }
+    for stamp in STAMPS.split('|') {
+        let read = theirs::NaiveDateTime::parse_from_str(stamp, PATTERNS[0]);
+        let result = if read.is_ok() { "OK" } else { "E" };
+        rows.push(format!("stamp\t{stamp}\t{result}"));
+    }
+    rows
+}
+
+/// The rows of `readings.tsv` and `schedules.tsv`, from one process for each zone.
+#[cfg(unix)]
+fn zone_rows(test: &str) -> [(&'static str, Vec<String>); 2] {
+    const ZONES: &str = "UTC America/New_York America/Los_Angeles \
+        America/Argentina/Buenos_Aires Europe/Madrid Europe/London Asia/Kolkata \
+        sydney-full sydney-compact <+1030>-10:30<+11>-11,M10.1.0,M4.1.0";
+    let mut files = [("readings", vec![]), ("schedules", vec![])];
+    for zone in ZONES.split(' ') {
+        let file = format!("{FIXTURES}/{zone}.tzif");
+        let is_file = zone.starts_with("sydney-");
+        let runs = [(zone, run_again(test, if is_file { &file } else { zone }))];
+        assert_passed(&runs);
+        for line in String::from_utf8_lossy(&runs[0].1.stdout).lines() {
+            for (name, rows) in &mut files {
+                if let Some(row) = line.strip_prefix(&format!("ROW {name} ")) {
+                    rows.push(format!("{zone}\t{row}"));
+                }
+            }
+        }
+    }
+    files
+}
+
+/// Prints the rows of the system time zone, around its changes of 2025.
+#[cfg(unix)]
+fn print_zone_rows() {
+    for change in changes(2025..2026) {
+        let before = their_offset(change - 1);
+        // A zone without changes has no readings in the record.
+        if before != their_offset(change) {
+            let steps = [
+                -5400, -3601, -3600, -3599, -1, 0, 1, 1799, 3599, 3600, 3601, 5400,
+            ];
+            for step in steps {
+                let reading = clock(change + i64::from(before) + step);
+                let found = resolved!(theirs, theirs::Local.from_local_datetime(&reading));
+                let result = match &found[..] {
+                    [] => "N".into(),
+                    [(at, _)] => format!("S:{at}"),
+                    [(first, _), (second, _), ..] => format!("A:{first},{second}"),
+                };
+                let reading = reading.format("%Y-%m-%dT%H:%M:%S");
+                println!("ROW readings {reading}\t{result}");
+            }
+        }
+        for from in [-5400, -1800, -1, 0, 1800, 5400].map(|step| change + step) {
+            let (_, at) = both_local(from, 0);
+            for expression in &EXPRESSIONS[..10] {
+                let cron = cron(expression);
+                let next = cron.find_next_occurrence(&at, false).unwrap();
+                let last = cron.find_previous_occurrence(&at, true).unwrap();
+                let (next, last) = (next.timestamp(), last.timestamp());
+                println!("ROW schedules {expression}\t{from}\t{next}\t{last}");
+            }
+        }
     }
 }

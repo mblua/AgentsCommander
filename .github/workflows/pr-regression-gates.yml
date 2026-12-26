@@ -1455,6 +1455,10 @@ jobs:
           path: ${{ runner.temp }}/cog-observed-linux.json
           if-no-files-found: warn
 
+      # #6164: this crate decides when Loops fire, so every PR runs its tests.
+      - name: Test locked wall clock
+        run: cargo test --locked -p wall-clock --features cron
+
       - name: Length gate
         shell: bash
         run: |
@@ -3071,6 +3075,23 @@ jobs:
         shell: bash
         run: cargo test --locked -p session-bridge --bin agentscommander-api-helper 2>&1 | tee api-helper-test.log
 
+      - name: Test locked wall clock
+        shell: bash
+        run: cargo test --locked -p wall-clock --features cron 2>&1 | tee wall-clock-test.log
+
+      - name: Test wall clock in other Windows time zones
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($zone in 'Pacific Standard Time', 'W. Europe Standard Time', 'AUS Eastern Standard Time', 'Pacific SA Standard Time') {
+            tzutil /s $zone
+            if ((tzutil /g) -ne $zone) { throw "time zone not set: $zone" }
+            $env:WALL_CLOCK_WINDOWS_ZONE = $zone
+            cargo test --locked -p wall-clock --features cron --test against_chrono --test frozen_record
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          tzutil /s UTC
+
       # #4527: observation only. It never changes this job's result (D4a).
       - name: "Flaky observations: write record (#4527)"
         if: always()
@@ -3080,7 +3101,7 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           shopt -s nullglob
-          logs=(snapshot-renderer-test.log api-helper-test.log)
+          logs=(snapshot-renderer-test.log api-helper-test.log wall-clock-test.log)
           args=()
           for f in "${logs[@]}"; do args+=(--log "$f"); done
           node scripts/flaky-observations.mjs cargo \
