@@ -21,6 +21,7 @@ mapped path no longer exists. Add one line here when you add a store module.
 | `src/sidebar/stores/project-refresh.ts` | (none) | pure path-compare helpers for `projectStore`, no state |
 | `src/sidebar/stores/project-collapse.ts` | `projectCollapseStore` | ProjectPanel section collapse map |
 | `src/sidebar/stores/rail-collapse.ts` | `railCollapseStore` | rail project collapse map, favorites collapsed |
+| `src/sidebar/stores/rail-hold.ts` | module functions | what keeps the auto-hiding rail out (drag, menu, dialog), by owner, not persisted |
 | `src/sidebar/stores/workgroup-groups.ts` | `workgroupGroupsStore` | workgroup group config per project, active project key |
 | `src/sidebar/stores/coding-agents.ts` | `codingAgentsStore` | coding-agent catalog, reseedable commands, load state and error |
 | `src/sidebar/stores/agent-update-overview.ts` | `agentUpdateOverviewStore` | agent update rows, install states |

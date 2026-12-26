@@ -1,6 +1,10 @@
 import { Component, Show, createEffect, onCleanup, onMount } from "solid-js";
+import { sidebarCompact } from "../../shared/sidebar-compact";
+import { settingsStore } from "../../shared/stores/settings";
 import type { MainSidebarSide } from "../../shared/types";
+import { createRailReveal } from "../rail-reveal";
 import type { ProjectState } from "../stores/project";
+import { railHeldBy } from "../stores/rail-hold";
 import { roomStopsStore } from "../stores/room-stops";
 import { startRoomStopsRecorder } from "../stores/room-stops-recorder";
 import { sidebarViewStore, type SidebarView } from "../stores/sidebar-view";
@@ -103,10 +107,50 @@ const SidebarBody: Component<SidebarBodyProps> = (props) => {
     if (props.ready) onCleanup(startRoomStopsRecorder());
   });
 
+  let body!: HTMLDivElement;
+  let strip!: HTMLButtonElement;
+  // Compact mode leaves only the rail, so there it never hides.
+  const autoHide = () =>
+    (settingsStore.current?.autoHideGroupRail ?? true) && !sidebarCompact();
+  const reveal = createRailReveal({
+    side: () => props.railSide,
+    active: autoHide,
+    held: () => railHeldBy(),
+    parts: () => ({
+      body, strip, rail: body.querySelector<HTMLElement>(".workgroup-group-rail")!,
+    }),
+  });
+  /** The strip goes first on both sides, so Tab moves from it into the rail. */
+  const Rail: Component = () => (
+    <>
+      <Show when={autoHide()}>
+        <button
+          type="button"
+          class="rail-strip"
+          ref={strip}
+          aria-label="Show groups"
+          aria-expanded={reveal.out()}
+          data-ac-testid="sidebar.rail.strip"
+          onClick={reveal.onStripClick}
+        />
+      </Show>
+      <RoomGroupRail projects={props.railProjects} surface={props.surface} />
+    </>
+  );
+
   return (
-    <div class="sidebar-body" data-rail-side={props.railSide}>
+    <div
+      class="sidebar-body"
+      classList={{
+        "rail-auto": autoHide(),
+        "rail-out": autoHide() && reveal.out(),
+        "rail-dialog": autoHide() && railHeldBy("dialog"),
+      }}
+      data-rail-side={props.railSide}
+      ref={body}
+    >
       <Show when={props.railSide === "left"}>
-        <RoomGroupRail projects={props.railProjects} surface={props.surface} />
+        <Rail />
       </Show>
       <div class="sidebar-segment">
         <ViewTabs />
@@ -125,7 +169,7 @@ const SidebarBody: Component<SidebarBodyProps> = (props) => {
         <UpdatesView ready={props.ready} />
       </div>
       <Show when={props.railSide === "right"}>
-        <RoomGroupRail projects={props.railProjects} surface={props.surface} />
+        <Rail />
       </Show>
     </div>
   );
