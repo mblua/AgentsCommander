@@ -329,7 +329,8 @@ const TerminalView: Component<TerminalViewProps> = (props) => {
         .then((text) => {
           if (!text) return;
           if (visibleSessionId !== sessionId) return; // session switched during await
-          if (terminal.element?.isConnected !== true) return; // terminal not in DOM (pre-open or post-dispose detached)
+          if (terminal.element?.isConnected !== true)
+            return; // terminal not in DOM (pre-open or post-dispose detached)
           const sanitized = text.replace(/\x9b20[01]~|\x1b\[20[01]~/g, "");
           terminal.paste(sanitized);
         })
@@ -1194,13 +1195,10 @@ const TerminalView: Component<TerminalViewProps> = (props) => {
     return settle;
   };
 
-  const logSnapshotSettle = (
-    sessionId: string,
-    requestedAt: number,
-    pendingEvents: number
-  ) => {
+  const logSnapshotSettle = (sessionId: string, requestedAt: number, pendingEvents: number) => {
     const elapsedMs = Math.round(performance.now() - requestedAt);
-    const line = `[terminal] snapshot ${sessionId} settled in ${elapsedMs}ms, pendingEvents=${pendingEvents}`;
+    const line =
+      `[terminal] snapshot ${sessionId} settled in ${elapsedMs}ms, pendingEvents=${pendingEvents}`;
 
     if (elapsedMs > SNAPSHOT_SETTLE_WARN_MS) {
       console.warn(line);
