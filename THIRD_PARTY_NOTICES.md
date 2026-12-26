@@ -78,9 +78,9 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - cargo_metadata 0.19.2 — MIT — texts: T3
 - cfb 0.14.0 — MIT — texts: T47
 - cfg-if 1.0.5 — MIT OR Apache-2.0 — texts: T7, T48
-- chrono 0.4.45 — MIT OR Apache-2.0 — texts: T49
-- clap 4.6.7 — MIT OR Apache-2.0 — texts: T50, T13
-- clap_builder 4.6.7 — MIT OR Apache-2.0 — texts: T50, T13
+- chrono 0.4.46 — MIT OR Apache-2.0 — texts: T49
+- clap 4.6.10 — MIT OR Apache-2.0 — texts: T50, T13
+- clap_builder 4.6.10 — MIT OR Apache-2.0 — texts: T50, T13
 - clap_lex 1.1.1 — MIT OR Apache-2.0 — texts: T50, T13
 - clipboard-win 5.4.3 — BSL-1.0 — texts: T51
 - color_quant 1.1.0 — MIT — texts: T52
@@ -140,7 +140,7 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - enumflags2 0.7.12 — MIT OR Apache-2.0 — texts: T98, T99
 - env_filter 2.0.0 — MIT OR Apache-2.0 — texts: T12, T13
 - env_home 0.1.0 — MIT OR Apache-2.0 — texts: T93, T3
-- env_logger 0.11.11 — MIT OR Apache-2.0 — texts: T12, T13
+- env_logger 0.11.13 — MIT OR Apache-2.0 — texts: T50, T13
 - equator 0.4.2 — MIT — texts: T100
 - equivalent 1.0.3 — Apache-2.0 OR MIT — texts: T7, T101
 - erased-serde 0.4.11 — MIT OR Apache-2.0 — texts: T14, T3
@@ -246,7 +246,9 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - javascriptcore-rs 1.1.2 — MIT — texts: T165
 - javascriptcore-rs-sys 1.1.1 — MIT — texts: T166
 - jiff 0.2.46 — Unlicense OR MIT — texts: T4, T5, T6
+- jiff 1.1.1 — Unlicense OR MIT — texts: T4, T5, T6
 - jiff-core 0.1.8 — Unlicense OR MIT — texts: T4, T5, T6
+- jiff-core 1.1.1 — Unlicense OR MIT — texts: T4, T5, T6
 - jiff-tzdb 0.1.10 — Unlicense OR MIT — texts: T4, T5, T6
 - jiff-tzdb-platform 0.1.3 — Unlicense OR MIT — texts: T4, T5, T6
 - json-patch 4.2.0 — MIT/Apache-2.0 — texts: T12, T167
@@ -258,9 +260,10 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - lebe 0.5.3 — BSD-3-Clause — texts: T171
 - libappindicator 0.9.0 — Apache-2.0 OR MIT — texts: T7, T172
 - libappindicator-sys 0.9.0 — Apache-2.0 OR MIT — texts: T173, T174
-- libc 0.2.191 — MIT OR Apache-2.0 — texts: T14, T175
+- libc 0.2.192 — MIT OR Apache-2.0 — texts: T14, T175
 - libdbus-sys 0.2.7 — Apache-2.0/MIT — texts: T72, T73
 - libloading 0.7.4 — ISC — texts: T176
+- libloading 0.8.9 — ISC — texts: T176
 - libspa 0.9.2 — MIT — texts: T177
 - libspa-sys 0.9.2 — MIT — texts: T177
 - libsqlite3-sys 0.40.0 — MIT — texts: T178
@@ -367,9 +370,9 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - rayon 1.12.0 — MIT OR Apache-2.0 — texts: T7, T293
 - rayon-core 1.13.0 — MIT OR Apache-2.0 — texts: T7, T293
 - ref-cast 1.0.27 — MIT OR Apache-2.0 — texts: T14, T3
-- regex 1.13.1 — MIT OR Apache-2.0 — texts: T7, T35
-- regex-automata 0.4.18 — MIT OR Apache-2.0 — texts: T7, T35
-- regex-syntax 0.8.11 — MIT OR Apache-2.0 — texts: T7, T35
+- regex 1.13.2 — MIT OR Apache-2.0 — texts: T7, T35
+- regex-automata 0.4.19 — MIT OR Apache-2.0 — texts: T7, T35
+- regex-syntax 0.8.12 — MIT OR Apache-2.0 — texts: T7, T35
 - reqwest 0.12.28 — MIT OR Apache-2.0 — texts: T294, T295
 - rfd 0.15.4 — MIT — texts: T296
 - rfd 0.17.2 — MIT — texts: T296
@@ -436,14 +439,14 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - system-configuration-sys 0.6.0 — MIT OR Apache-2.0 — texts: T7, T334
 - tao 0.37.2 — Apache-2.0 — texts: T69, T335
 - target-features 0.1.6 — MIT OR Apache-2.0 — texts: T93, T336
-- tauri 2.12.5 — Apache-2.0 OR MIT — texts: T15, T337
+- tauri 2.12.7 — Apache-2.0 OR MIT — texts: T15, T337
 - tauri-plugin-clipboard-manager 2.5.0 — Apache-2.0 OR MIT — texts: T338, T15, T337
 - tauri-plugin-dialog 2.8.4 — Apache-2.0 OR MIT — texts: T338, T15, T337
 - tauri-plugin-fs 2.7.1 — Apache-2.0 OR MIT — texts: T338, T15, T337
 - tauri-plugin-global-shortcut 2.4.1 — Apache-2.0 OR MIT — texts: T338, T15, T337
-- tauri-runtime 2.12.2 — Apache-2.0 OR MIT — texts: T15, T337
-- tauri-runtime-wry 2.12.3 — Apache-2.0 OR MIT — texts: T15, T337
-- tauri-utils 2.10.2 — Apache-2.0 OR MIT — texts: T15, T337
+- tauri-runtime 2.12.4 — Apache-2.0 OR MIT — texts: T15, T337
+- tauri-runtime-wry 2.12.5 — Apache-2.0 OR MIT — texts: T15, T337
+- tauri-utils 2.10.4 — Apache-2.0 OR MIT — texts: T15, T337
 - tempfile 3.27.0 — MIT OR Apache-2.0 — texts: T7, T339
 - tendril 0.5.1 — MIT OR Apache-2.0 — texts: T7, T340
 - thiserror 1.0.69 — MIT OR Apache-2.0 — texts: T14, T3
@@ -453,7 +456,7 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - time-core 0.1.9 — MIT OR Apache-2.0 — texts: T15, T342
 - tinystr 0.8.5 — Unicode-3.0 — texts: T154
 - tinyvec 1.13.3 — Zlib OR Apache-2.0 OR MIT — texts: T93, T70, T45
-- tokio 1.54.1 — MIT — texts: T343
+- tokio 1.55.0 — MIT — texts: T343
 - tokio-native-tls 0.3.1 — MIT — texts: T344
 - tokio-rustls 0.26.6 — MIT OR Apache-2.0 — texts: T345, T346
 - tokio-tungstenite 0.29.0 — MIT — texts: T347
@@ -491,7 +494,7 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - utf8_iter 1.1.0 — Apache-2.0 OR MIT — texts: T363, T93, T96
 - utf8parse 0.2.2 — Apache-2.0 OR MIT — texts: T14, T364
 - utf_types 1.0.0 — Apache-2.0 OR MIT — texts: T365, T93, T96
-- uuid 1.29.2 — Apache-2.0 OR MIT — texts: T7, T366
+- uuid 1.29.3 — Apache-2.0 OR MIT — texts: T7, T366
 - v_frame 0.3.9 — BSD-2-Clause — texts: T367
 - vt100 0.15.2 — MIT — texts: T368
 - vte 0.11.1 — Apache-2.0 OR MIT — texts: T14, T364
@@ -521,6 +524,7 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - windows-collections 0.3.2 — MIT OR Apache-2.0 — texts: T382, T383
 - windows-core 0.62.2 — MIT OR Apache-2.0 — texts: T382, T383
 - windows-future 0.3.2 — MIT OR Apache-2.0 — texts: T382, T383
+- windows-link 0.101.0 — MIT OR Apache-2.0 — texts: T382, T383
 - windows-link 0.2.1 — MIT OR Apache-2.0 — texts: T382, T383
 - windows-numerics 0.3.1 — MIT OR Apache-2.0 — texts: T382, T383
 - windows-registry 0.6.1 — MIT OR Apache-2.0 — texts: T382, T383

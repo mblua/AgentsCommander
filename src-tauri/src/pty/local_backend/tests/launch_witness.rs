@@ -422,3 +422,68 @@ fn issue_3317_real_kill_of_exited_child_is_observed() {
         Ok(NativeExit::Observed)
     ));
 }
+
+/// Kills the session and polls its evidence until it settles.
+fn settle(backend: &LocalProcessBackend, id: Uuid) -> Result<(), &'static str> {
+    let mut evidence = backend.kill_with_evidence(id).expect("kill the session");
+    let mut settled = None;
+    wait_until("the kill evidence", || {
+        settled = evidence.settled();
+        settled.is_some()
+    });
+    settled.unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn issue_6153_settled_kill_leaves_no_process() {
+    let backend = test_backend();
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, trap) in [("plain", ""), ("ignores-hup", "trap '' HUP; ")] {
+        let ready = dir.path().join(name);
+        let script = format!("{trap}: > '{}'; while :; do sleep 1; done", ready.display());
+        let spec = spawn_spec("/bin/sh", &["-c", &script]);
+        let id = spec.id;
+        backend.spawn_sync(spec).expect("spawn the shell");
+        wait_until("the shell", || ready.exists());
+        let pid = {
+            let ptys = backend.ptys.lock().unwrap();
+            ptys[&id].child.as_ref().unwrap().process_id().unwrap()
+        };
+        let alive = || {
+            // SAFETY: signal 0 only checks that the pid exists; no memory is involved.
+            unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+        };
+        assert!(alive(), "{name}");
+        assert_eq!(settle(&backend, id), Ok(()), "{name}");
+        assert!(!alive(), "{name} is gone and reaped");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn issue_6153_settled_kill_empties_the_job() {
+    let backend = test_backend();
+    let spawn = || {
+        let spec = spawn_spec("cmd.exe", &["/C", "ping", "-n", "30", "127.0.0.1"]);
+        let id = spec.id;
+        backend.spawn_sync(spec).expect("spawn the wrapper");
+        id
+    };
+    let id = spawn();
+    wait_until("the grandchild", || {
+        let ptys = backend.ptys.lock().unwrap();
+        let job = ptys[&id].job.as_ref().expect("contained child");
+        job.active_processes().expect("job accounting") >= 2
+    });
+    // `Ok` already requires zero processes in the Job.
+    assert_eq!(settle(&backend, id), Ok(()));
+
+    let id = spawn();
+    let job = {
+        let mut ptys = backend.ptys.lock().unwrap();
+        ptys.get_mut(&id).unwrap().job.take()
+    };
+    drop(job);
+    assert_eq!(settle(&backend, id), Err("exit-uncontained"));
+}

@@ -1,11 +1,11 @@
 use crate::config::settings::AgentConfig;
 use crate::phone::types::OutboxMessage;
-use crate::pty::backend::{BackendSpawnSpec, PtyBackend};
+use crate::pty::backend::{BackendSpawnSpec, NativeExit, PtyBackend};
 use crate::pty::manager::PtyManager;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use uuid::Uuid;
 
 // (#885 E-3) Minimal mock PTY backend for purge-wg e2e tests. Sessions
@@ -25,9 +25,30 @@ pub(crate) struct MailboxMockPtyBackend {
     pub(crate) rows: Mutex<HashMap<Uuid, Option<Vec<String>>>>,
     pub(crate) captures: Mutex<HashMap<Uuid, usize>>,
     pub(crate) enter_times: Mutex<HashMap<Uuid, Vec<std::time::Instant>>>,
+    /// Evidence of the next kill; `None` proves nothing, like the trait default.
+    pub(crate) next_exit: Mutex<Option<NativeExit>>,
+    /// When set, each kill records whether this PTY mutex was free.
+    pub(crate) watched_pty: Mutex<Option<Weak<Mutex<PtyManager>>>>,
+    pub(crate) pty_free_at_kill: Mutex<Vec<bool>>,
 }
 
 impl MailboxMockPtyBackend {
+    /// Retries for 100 ms, so an unrelated short holder does not count as the killer.
+    fn record_pty_free(&self) {
+        let watched = self.watched_pty.lock().unwrap().clone();
+        let Some(pty) = watched.and_then(|pty| pty.upgrade()) else {
+            return;
+        };
+        let free = (0..20).any(|_| {
+            let free = pty.try_lock().is_ok();
+            if !free {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            free
+        });
+        self.pty_free_at_kill.lock().unwrap().push(free);
+    }
+
     pub(crate) fn set_live(&self, id: Uuid) {
         self.live.lock().unwrap().insert(id);
     }
@@ -99,6 +120,7 @@ impl PtyBackend for MailboxMockPtyBackend {
 
     fn kill(&self, id: Uuid) -> Result<(), crate::errors::AppError> {
         self.kill_attempts.fetch_add(1, Ordering::SeqCst);
+        self.record_pty_free();
         if self.fail_kill_once.swap(false, Ordering::SeqCst) {
             return Err(crate::errors::AppError::PtyError(
                 "simulated fixture kill failure once".into(),
@@ -106,6 +128,12 @@ impl PtyBackend for MailboxMockPtyBackend {
         }
         self.live.lock().unwrap().remove(&id);
         Ok(())
+    }
+
+    fn kill_observed(&self, id: Uuid) -> Result<NativeExit, crate::errors::AppError> {
+        self.kill(id)?;
+        let exit = self.next_exit.lock().unwrap().take();
+        Ok(exit.unwrap_or(NativeExit::Unobserved))
     }
 
     fn has_session(&self, id: Uuid) -> bool {
