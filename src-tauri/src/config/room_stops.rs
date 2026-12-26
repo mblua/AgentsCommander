@@ -4,6 +4,7 @@
 //! `recover_in`, and drops deleted rooms with `forget_under`.
 //! `RoomStopsWorker` marks the rooms that work: the session edges only queue a `RoomMark`
 //! through a `RoomStopsHandle`, and one thread applies them in order, saves and publishes.
+//! A `RoomStopsRequest` waits in that same queue, so its answer includes every earlier mark.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -22,17 +23,22 @@ use crate::config::local_config_io::{update_config_json_object, write_file_atomi
 use crate::config::temp_rooms::is_temp_room_path_in;
 use crate::config::unleashed_replicas::replica_key;
 use crate::filesystem::room_stops as store_io;
+use crate::session::session::{is_live_session_record, persisted_is_working, SessionInfo};
 
 // Store file format version: `{"schemaVersion": 1, "rooms": {"<key>": RoomStop}}`.
 const SCHEMA_VERSION: u64 = 1;
 
 /// Event that carries every saved change to the interface.
 pub(crate) const ROOM_STOPS_EVENT: &str = "room_stops_changed";
+/// Error of a command when no worker keeps the list.
+pub(crate) const ROOM_STOPS_UNAVAILABLE: &str = "roomStopsUnavailable";
 
 // How often an activity in doubt is looked at again.
 const DOUBT_WAIT: Duration = Duration::from_millis(500);
 // How long a failed write waits when no new mark arrives, in ms.
 const RETRY_MS: u64 = 5_000;
+// How long a request waits for its answer.
+const REQUEST_WAIT: Duration = Duration::from_secs(15);
 
 /// Rooms by normalized folder key (`replica_key`).
 pub(crate) type Rooms = BTreeMap<String, RoomStop>;
@@ -61,6 +67,16 @@ pub(crate) struct StopEntry {
     pub(crate) opened: bool,
     pub(crate) dismissed: bool,
     pub(crate) closed_while_working: bool,
+}
+
+impl RoomStop {
+    // Ends the work; `entry` is what the user sees from now on.
+    fn stop(&mut self, entry: Option<StopEntry>) {
+        self.entry = entry;
+        self.working = false;
+        self.busy.clear();
+        self.idle_at = None;
+    }
 }
 
 // Why the store could not be loaded: only unusable content may be replaced.
@@ -143,14 +159,11 @@ fn recover_room(room: &mut RoomStop, last_alive_ms: Option<i64>) {
     } else {
         room.idle_at.unwrap_or(room.marked_at)
     };
-    room.entry = Some(StopEntry {
+    room.stop(Some(StopEntry {
         stopped_at,
         closed_while_working,
         ..StopEntry::default()
-    });
-    room.working = false;
-    room.busy.clear();
-    room.idle_at = None;
+    }));
 }
 
 /// Turns the rooms left working by the previous run into stops; returns whether it wrote.
@@ -235,15 +248,129 @@ impl RoomMark {
     }
 }
 
-/// The end of the queue where the session edges leave their marks. Never waits.
+/// What the user did with an entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum EntryMark {
+    Opened,
+    Dismissed,
+    Restored,
+}
+
+/// The sessions of one room, as `room_sessions` sees them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RoomSessions {
+    /// The ones that are working now.
+    pub(crate) working: Vec<Uuid>,
+    /// None is alive.
+    pub(crate) closed: bool,
+}
+
+/// One command over the list. Every one is answered with the whole list.
+#[derive(Debug)]
+pub(crate) enum RoomStopsRequest {
+    List,
+    Mark {
+        path: String,
+        mark: EntryMark,
+    },
+    Settle {
+        path: String,
+        marked_at: i64,
+        viewed: bool,
+        sessions: RoomSessions,
+    },
+}
+
+impl RoomStopsRequest {
+    fn apply(&self, rooms: &mut Rooms, now_ms: i64) {
+        match self {
+            Self::List => {}
+            Self::Mark { path, mark } => mark_in(rooms, path, *mark),
+            Self::Settle {
+                path,
+                marked_at,
+                viewed,
+                sessions,
+            } => {
+                if let Some(room) = rooms.get_mut(&replica_key(path)) {
+                    settle_in(room, *marked_at, *viewed, sessions, now_ms);
+                }
+            }
+        }
+    }
+}
+
+// Changes the entry of the room at `path`; without an entry there is nothing to change.
+fn mark_in(rooms: &mut Rooms, path: &str, mark: EntryMark) {
+    let room = rooms.get_mut(&replica_key(path));
+    let Some(entry) = room.and_then(|room| room.entry.as_mut()) else {
+        return;
+    };
+    match mark {
+        EntryMark::Opened => entry.opened = true,
+        EntryMark::Dismissed => entry.dismissed = true,
+        EntryMark::Restored => entry.dismissed = false,
+    }
+}
+
+// Confirms the stop of `room` as it was marked at `marked_at`, unless it works again.
+fn settle_in(
+    room: &mut RoomStop,
+    marked_at: i64,
+    viewed: bool,
+    sessions: &RoomSessions,
+    now_ms: i64,
+) {
+    let newer_mark = !room.working || room.marked_at != marked_at;
+    if newer_mark || room.busy.iter().any(|id| sessions.working.contains(id)) {
+        return;
+    }
+    let closed_while_working = sessions.closed && !room.busy.is_empty();
+    let stopped_at = if closed_while_working {
+        now_ms
+    } else {
+        room.idle_at.unwrap_or(now_ms)
+    };
+    room.stop((!viewed).then(|| StopEntry {
+        stopped_at,
+        closed_while_working,
+        ..StopEntry::default()
+    }));
+}
+
+type Answer = Result<Value, String>;
+
+// What travels in the queue of the worker.
+enum Message {
+    Mark(RoomMark),
+    Request(RoomStopsRequest, Sender<Answer>),
+}
+
+/// The end of the queue where the session edges leave their marks and the commands their
+/// requests.
 #[derive(Clone)]
-pub(crate) struct RoomStopsHandle(Sender<RoomMark>);
+pub(crate) struct RoomStopsHandle(Sender<Message>);
 
 impl RoomStopsHandle {
+    /// Never waits.
     pub(crate) fn mark(&self, mark: RoomMark) {
-        if self.0.send(mark).is_err() {
+        if self.0.send(Message::Mark(mark)).is_err() {
             log::error!("[room-stops] the worker is gone; a mark was lost");
         }
+    }
+
+    /// Blocks until the worker answers, `REQUEST_WAIT` at most. After a timeout the request
+    /// is still queued and may be applied later.
+    pub(crate) fn request(&self, request: RoomStopsRequest) -> Answer {
+        let (reply, answer) = channel();
+        self.0
+            .send(Message::Request(request, reply))
+            .map_err(|_| ROOM_STOPS_UNAVAILABLE.to_string())?;
+        answer.recv_timeout(REQUEST_WAIT).map_err(|e| match e {
+            RecvTimeoutError::Timeout => "roomStopsTimeout".to_string(),
+            RecvTimeoutError::Disconnected => ROOM_STOPS_UNAVAILABLE.to_string(),
+        })?
     }
 }
 
@@ -263,7 +390,31 @@ fn room_of_folder(cwd: &str, base: Option<&Path>) -> Option<String> {
         .then(|| cwd.to_string())
 }
 
-// What the interface receives after a change.
+/// Which sessions of `room` work now, and whether none is alive. A temp room is its own
+/// session folder, so its base is the parent of `room`.
+pub(crate) fn room_sessions(sessions: &[SessionInfo], room: &str) -> RoomSessions {
+    let key = replica_key(room);
+    let base = Path::new(room).parent();
+    let mut found = RoomSessions {
+        closed: true,
+        ..RoomSessions::default()
+    };
+    for session in sessions {
+        let owner = room_of_folder(&session.working_directory, base);
+        if owner.is_none_or(|owner| replica_key(&owner) != key) {
+            continue;
+        }
+        if is_live_session_record(!session.id.is_empty(), Some(&session.status)) {
+            found.closed = false;
+        }
+        if persisted_is_working(Some(&session.status), Some(session.waiting_for_input)) {
+            found.working.extend(Uuid::parse_str(&session.id));
+        }
+    }
+    found
+}
+
+// What the interface receives, after a change or as an answer.
 fn content(revision: i64, rooms: &Rooms) -> Value {
     let rooms: Vec<Value> = rooms
         .values()
@@ -332,30 +483,41 @@ impl RoomStopsWorker {
             log::error!("[room-stops] cannot recover interrupted rooms: {e}");
         }
         let worker = Self::new(path, now_ms(), recent_touch);
-        let (sender, marks) = channel();
+        let (sender, queue) = channel();
         std::thread::Builder::new()
             .name("room-stops-writer".to_string())
-            .spawn(move || worker.run(&marks, publish))?;
+            .spawn(move || worker.run(&queue, publish))?;
         Ok(RoomStopsHandle(sender))
     }
 
     // Takes everything queued before each step, so a quiet edge that already happened
     // settles its doubt before the clock does.
-    fn run(mut self, marks: &Receiver<RoomMark>, publish: impl Fn(Value)) {
+    // A request stops there: it is applied and answered before what comes behind it.
+    fn run(mut self, queue: &Receiver<Message>, publish: impl Fn(Value)) {
         loop {
             let first = match self.next_wait() {
-                Some(wait) => match marks.recv_timeout(wait) {
-                    Ok(mark) => Some(mark),
+                Some(wait) => match queue.recv_timeout(wait) {
+                    Ok(message) => Some(message),
                     Err(RecvTimeoutError::Timeout) => None,
                     Err(RecvTimeoutError::Disconnected) => return,
                 },
-                None => match marks.recv() {
-                    Ok(mark) => Some(mark),
+                None => match queue.recv() {
+                    Ok(message) => Some(message),
                     Err(_) => return,
                 },
             };
-            for mark in first.into_iter().chain(marks.try_iter()) {
-                self.receive(mark);
+            for message in first.into_iter().chain(queue.try_iter()) {
+                match message {
+                    Message::Mark(mark) => self.receive(mark),
+                    Message::Request(request, reply) => {
+                        let saved = self.save(Some(&request), now_ms());
+                        // Whoever asked may be gone after its timeout.
+                        let _ = reply.send(saved.clone().map(|(content, _)| content));
+                        if let Ok((content, true)) = saved {
+                            publish(content);
+                        }
+                    }
+                }
             }
             if let Some(content) = self.step(now_ms()) {
                 publish(content);
@@ -424,6 +586,20 @@ impl RoomStopsWorker {
         if self.pending.is_empty() || self.must_wait(now_ms) {
             return None;
         }
+        match self.save(None, now_ms) {
+            Ok((content, true)) => Some(content),
+            _ => None,
+        }
+    }
+
+    // Applies the pending marks and then `request`, in one write. Returns the whole list and
+    // whether it changed. After a failure the marks stay pending and the request does not.
+    // Doubts are left alone: a quiet edge behind the request may still settle them.
+    fn save(
+        &mut self,
+        request: Option<&RoomStopsRequest>,
+        now_ms: i64,
+    ) -> Result<(Value, bool), String> {
         self.fresh = false;
         // `update_in` runs the change twice; the last run is on what it saves.
         let saved = RefCell::new(Rooms::new());
@@ -438,22 +614,25 @@ impl RoomStopsWorker {
                     rooms.insert(replica_key(path), room);
                 }
             }
+            if let Some(request) = request {
+                request.apply(rooms, now_ms);
+            }
             saved.replace(rooms.clone());
         });
         match result {
             Ok(changed) => {
                 self.failed_at = None;
                 self.pending.clear();
-                changed.then(|| {
+                if changed {
                     self.revision += 1;
-                    content(self.revision, &saved.borrow())
-                })
+                }
+                Ok((content(self.revision, &saved.borrow()), changed))
             }
             Err(e) => {
-                if self.failed_at.replace(now_ms).is_none() {
+                if !self.pending.is_empty() && self.failed_at.replace(now_ms).is_none() {
                     log::error!("[room-stops] cannot save the marks; retrying: {e}");
                 }
-                None
+                Err(e)
             }
         }
     }

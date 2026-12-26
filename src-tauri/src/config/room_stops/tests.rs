@@ -467,10 +467,12 @@ fn a_queued_quiet_edge_wins_over_an_expired_doubt() {
     // The quiet edge is behind another mark: the thread must take the whole queue.
     let other = Uuid::from_u128(2);
     let (sender, marks) = channel();
-    sender
-        .send(armed(other, "/w/.ac/room-2-t/__agent_b", 390))
-        .unwrap();
-    sender.send(idle(true, 400)).unwrap();
+    for mark in [
+        armed(other, "/w/.ac/room-2-t/__agent_b", 390),
+        idle(true, 400),
+    ] {
+        sender.send(Message::Mark(mark)).unwrap();
+    }
     drop(sender);
     worker.run(&marks, |_| {});
     assert_eq!(load_room(&path, ROOM), stopped);
@@ -559,7 +561,7 @@ fn marks_queued_before_the_thread_starts_keep_order_and_hour() {
     let path = worker.path.clone();
     let (sender, marks) = channel();
     for mark in [armed(ID, AGENT, 100), idle(false, 200), busy(false, 300)] {
-        sender.send(mark).unwrap();
+        sender.send(Message::Mark(mark)).unwrap();
     }
     drop(sender);
     worker.run(&marks, |_| {});
@@ -670,4 +672,328 @@ fn only_rooms_and_temp_rooms_are_recorded() {
     let mut expected = [ROOM, "/w/.ac/wg-3-t", temp_room];
     expected.sort_unstable();
     assert_eq!(paths, expected);
+}
+
+const OTHER: Uuid = Uuid::from_u128(2);
+
+// A session as `SessionManager::list_sessions` returns it.
+fn session(id: Uuid, cwd: &str, status: Value, waiting: bool) -> SessionInfo {
+    serde_json::from_value(serde_json::json!({
+        "id": id.to_string(), "name": "s", "shell": "sh", "shellArgs": [], "createdAt": "now",
+        "workingDirectory": cwd, "status": status, "waitingForInput": waiting,
+        "lastPrompt": null, "token": "t",
+    }))
+    .unwrap()
+}
+
+// Sessions of the room: the ones of `working` work; `closed` says that none is alive.
+fn found(working: &[Uuid], closed: bool) -> RoomSessions {
+    let working = working.to_vec();
+    RoomSessions { working, closed }
+}
+
+#[test]
+fn a_room_whose_only_session_exited_is_closed() {
+    let exited = serde_json::json!({ "exited": 0 });
+    let sessions = [session(ID, AGENT, exited, false)];
+    assert_eq!(room_sessions(&sessions, ROOM), found(&[], true));
+    assert_eq!(room_sessions(&[], ROOM), found(&[], true));
+}
+
+#[test]
+fn sessions_of_a_room_with_a_similar_name_do_not_count() {
+    let cwd = "/w/.ac/room-10/__agent_a";
+    let sessions = [session(ID, cwd, "running".into(), false)];
+    let of = |room| room_sessions(&sessions, room);
+    assert_eq!(of("/w/.ac/room-1"), found(&[], true));
+    assert_eq!(of("/w/.ac/room-10"), found(&[ID], false));
+}
+
+#[test]
+fn only_the_session_that_does_not_wait_for_input_works() {
+    let other = "/w/.ac/room-1-t/__agent_b";
+    let sessions = [
+        session(ID, AGENT, "running".into(), true),
+        session(OTHER, other, "running".into(), false),
+    ];
+    // The room may arrive written in another way than in the session folder.
+    for room in [ROOM, "/w/.ac/room-1-t/"] {
+        assert_eq!(room_sessions(&sessions, room), found(&[OTHER], false));
+    }
+    assert_eq!(room_sessions(&sessions[..1], ROOM), found(&[], false));
+}
+
+#[test]
+fn a_temp_room_finds_its_own_session() {
+    let room = "/home/u/.agentscommander/temp-room-tr01";
+    let sessions = [session(ID, room, "active".into(), false)];
+    assert_eq!(room_sessions(&sessions, room), found(&[ID], false));
+}
+
+fn settle_request(marked_at: i64, viewed: bool, sessions: RoomSessions) -> RoomStopsRequest {
+    RoomStopsRequest::Settle {
+        path: ROOM.to_string(),
+        marked_at,
+        viewed,
+        sessions,
+    }
+}
+
+// Twenty minutes after the quiet edge of 800.
+const LATER: i64 = 800 + 20 * 60 * 1000;
+
+// The room `before` after asking at `LATER` to settle the mark of `marked_at`.
+fn settled(before: &RoomStop, marked_at: i64, viewed: bool, sessions: RoomSessions) -> RoomStop {
+    let mut rooms = Rooms::from([(replica_key(ROOM), before.clone())]);
+    settle_request(marked_at, viewed, sessions).apply(&mut rooms, LATER);
+    rooms[&replica_key(ROOM)].clone()
+}
+
+// `ROOM`, marked at 1000, after its stop at `stopped_at` was confirmed.
+fn confirmed_room(stopped_at: i64, closed_while_working: bool) -> RoomStop {
+    let mut room = stopped_room(ROOM, stopped_at);
+    room.marked_at = 1000;
+    room.entry.as_mut().unwrap().closed_while_working = closed_while_working;
+    room
+}
+
+// `ROOM`, marked at 1000, quiet since `idle_at` and with an old entry the user dismissed.
+fn quiet_room(idle_at: Option<i64>) -> RoomStop {
+    let mut room = confirmed_room(500, true);
+    let entry = room.entry.as_mut().unwrap();
+    (entry.opened, entry.dismissed) = (true, true);
+    (room.working, room.idle_at) = (true, idle_at);
+    room
+}
+
+#[test]
+fn settle_ignores_a_confirmed_room_and_an_old_mark() {
+    for (before, marked_at) in [
+        (confirmed_room(800, false), 1000),
+        (quiet_room(Some(800)), 999),
+        (quiet_room(Some(800)), 1001),
+    ] {
+        let after = settled(&before, marked_at, false, found(&[], true));
+        assert_eq!(after, before, "{marked_at}");
+    }
+}
+
+#[test]
+fn settle_waits_for_a_session_that_still_works() {
+    let mut before = busy_room();
+    before.busy.push(OTHER);
+    for viewed in [false, true] {
+        let after = settled(&before, 1000, viewed, found(&[OTHER], false));
+        assert_eq!(after, before, "{viewed}");
+    }
+    // Work of a session that the room does not have as busy does not hold the stop.
+    let quiet = quiet_room(Some(800));
+    let after = settled(&quiet, 1000, false, found(&[OTHER], false));
+    assert_eq!(after, confirmed_room(800, false));
+}
+
+#[test]
+fn settle_makes_a_clean_entry_with_the_real_hour_or_none_if_viewed() {
+    let mut vanished = busy_room();
+    vanished.idle_at = Some(800);
+    let mut viewed = confirmed_room(800, false);
+    viewed.entry = None;
+    for (before, closed, expected) in [
+        (quiet_room(Some(800)), false, confirmed_room(800, false)),
+        (quiet_room(Some(800)), true, confirmed_room(800, false)),
+        (quiet_room(None), false, confirmed_room(LATER, false)),
+        // A busy session vanished: with another one alive, and without any.
+        (vanished.clone(), false, confirmed_room(800, false)),
+        (vanished, true, confirmed_room(LATER, true)),
+    ] {
+        let after = settled(&before, 1000, false, found(&[], closed));
+        assert_eq!(after, expected, "{closed}");
+        let after = settled(&before, 1000, true, found(&[], closed));
+        assert_eq!(after, viewed, "{closed}");
+    }
+}
+
+fn mark_request(path: &str, mark: EntryMark) -> RoomStopsRequest {
+    let path = path.to_string();
+    RoomStopsRequest::Mark { path, mark }
+}
+
+#[test]
+fn marks_change_only_their_field_of_the_entry() {
+    let mut rooms = Rooms::from([(replica_key(ROOM), stopped_room(ROOM, 200))]);
+    for (mark, opened, dismissed) in [
+        (EntryMark::Dismissed, false, true),
+        (EntryMark::Opened, true, true),
+        (EntryMark::Restored, true, false),
+    ] {
+        mark_request("/w/.ac/room-1-t/", mark).apply(&mut rooms, 9000);
+        let mut expected = stopped_room(ROOM, 200);
+        let entry = expected.entry.as_mut().unwrap();
+        (entry.opened, entry.dismissed) = (opened, dismissed);
+        assert_eq!(rooms[&replica_key(ROOM)], expected, "{mark:?}");
+    }
+}
+
+#[test]
+fn a_mark_without_an_entry_answers_the_list_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut worker, _touch) = worker_in(&dir);
+    save(&worker.path, &[busy_room()]);
+    let list = worker.save(Some(&RoomStopsRequest::List), 9000);
+    assert_eq!(list.as_ref().unwrap().0["rooms"][0]["path"], ROOM);
+    for path in [ROOM, "/w/.ac/room-7"] {
+        let answer = worker.save(Some(&mark_request(path, EntryMark::Opened)), 9000);
+        assert_eq!(answer, list, "{path}");
+    }
+    assert_eq!(load_in(&worker.path).unwrap().len(), 1);
+}
+
+#[test]
+fn a_dismissed_room_that_works_and_stops_again_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut worker, _touch) = worker_in(&dir);
+    confirm_stop(&mut worker);
+    let dismiss = mark_request(ROOM, EntryMark::Dismissed);
+    assert!(worker.save(Some(&dismiss), 250).unwrap().1);
+    assert!(load_room(&worker.path, ROOM).entry.unwrap().dismissed);
+    worker.receive(busy(false, 300));
+    worker.receive(idle(false, 400));
+    let settle = settle_request(400, false, found(&[], false));
+    assert!(worker.save(Some(&settle), 900).unwrap().1);
+    assert_eq!(load_room(&worker.path, ROOM), stopped_room(ROOM, 400));
+}
+
+#[test]
+fn a_stop_refused_while_it_works_is_recorded_when_it_stops() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut worker, _touch) = worker_in(&dir);
+    worker.receive(armed(ID, AGENT, 100));
+    let sessions = |waiting| room_sessions(&[session(ID, AGENT, "running".into(), waiting)], ROOM);
+    let settle = settle_request(100, false, sessions(false));
+    worker.save(Some(&settle), 200).unwrap();
+    let room = load_room(&worker.path, ROOM);
+    assert_eq!((room.busy, room.entry), (vec![ID], None));
+
+    worker.receive(idle(false, 300));
+    let settle = settle_request(300, false, sessions(true));
+    assert!(worker.save(Some(&settle), 900).unwrap().1);
+    assert_eq!(load_room(&worker.path, ROOM), stopped_room(ROOM, 300));
+}
+
+// Runs `worker` over `messages`; returns the answers and the events, each in order.
+fn run_all(worker: RoomStopsWorker, messages: Vec<Message>) -> (Vec<Answer>, Vec<Value>) {
+    let (sender, queue) = channel();
+    let (reply, answers) = channel();
+    for mut message in messages {
+        if let Message::Request(_, answer) = &mut message {
+            *answer = reply.clone();
+        }
+        sender.send(message).unwrap();
+    }
+    drop((sender, reply));
+    let events = RefCell::new(Vec::new());
+    worker.run(&queue, |content| events.borrow_mut().push(content));
+    (answers.iter().collect(), events.into_inner())
+}
+
+fn ask(request: RoomStopsRequest) -> Message {
+    Message::Request(request, channel().0)
+}
+
+#[test]
+fn an_answer_includes_the_marks_queued_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (worker, _touch) = worker_in(&dir);
+    let messages = vec![
+        Message::Mark(armed(ID, AGENT, 100)),
+        ask(RoomStopsRequest::List),
+        Message::Mark(idle(false, 200)),
+        ask(settle_request(200, false, found(&[], false))),
+        ask(RoomStopsRequest::List),
+        Message::Mark(busy(false, 300)),
+    ];
+    let (answers, events) = run_all(worker, messages);
+    let list = |revision: i64, working: bool, marked_at: i64, entry: Value| {
+        serde_json::json!({ "revision": revision, "rooms": [
+            { "path": ROOM, "working": working, "markedAt": marked_at, "entry": entry },
+        ] })
+    };
+    let entry = serde_json::json!({ "stoppedAt": 200, "opened": false, "dismissed": false,
+        "closedWhileWorking": false });
+    let first = list(51, true, 100, Value::Null);
+    // The mark of 200 and the request behind it are one write.
+    let second = list(52, false, 200, entry.clone());
+    let answers: Vec<_> = answers.into_iter().map(Result::unwrap).collect();
+    assert_eq!(answers, [first.clone(), second.clone(), second.clone()]);
+    // Only what changed is published, with the content of its answer.
+    assert_eq!(events, [first, second, list(53, true, 300, entry)]);
+}
+
+#[test]
+fn a_request_leaves_the_doubts_for_the_end_of_the_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut worker, touch) = worker_in(&dir);
+    let stopped = confirm_stop(&mut worker);
+    let path = worker.path.clone();
+    *touch.lock().unwrap() = Some(false);
+    let messages = vec![
+        Message::Mark(busy(true, 300)),
+        ask(RoomStopsRequest::List),
+        Message::Mark(idle(true, 400)),
+    ];
+    let (answers, events) = run_all(worker, messages);
+    assert_eq!(answers[0].as_ref().unwrap()["rooms"][0]["working"], false);
+    assert_eq!(events, Vec::<Value>::new());
+    assert_eq!(load_room(&path, ROOM), stopped);
+}
+
+#[test]
+fn an_unreadable_store_is_an_error_and_never_an_empty_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let (worker, _touch) = worker_in(&dir);
+    let path = worker.path.clone();
+    std::fs::write(&path, "not json").unwrap();
+    let messages = vec![
+        ask(RoomStopsRequest::List),
+        ask(mark_request(ROOM, EntryMark::Opened)),
+    ];
+    let (answers, events) = run_all(worker, messages);
+    assert!(matches!(answers[..], [Err(_), Err(_)]), "{answers:?}");
+    assert_eq!(events, Vec::<Value>::new());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+}
+
+#[test]
+fn a_failed_request_is_not_repeated_but_its_marks_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut worker, _touch) = worker_in(&dir);
+    confirm_stop(&mut worker);
+    let lock = block_writes(&worker.path);
+    worker.receive(idle(false, 300));
+    let dismiss = mark_request(ROOM, EntryMark::Dismissed);
+    assert!(worker.save(Some(&dismiss), 1000).is_err());
+    std::fs::remove_dir(lock).unwrap();
+    assert_eq!(worker.step(5999), None);
+    assert!(worker.step(6000).is_some());
+    let room = load_room(&worker.path, ROOM);
+    assert_eq!(room.idle_at, Some(300));
+    assert!(!room.entry.unwrap().dismissed);
+}
+
+#[test]
+fn the_handle_brings_the_answer_of_the_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = store_in(&dir);
+    save(&path, &[stopped_room(ROOM, 200)]);
+    let (published_tx, published) = channel();
+    let publish = move |content| published_tx.send(content).unwrap();
+    let handle = RoomStopsWorker::start(path, None, |_| None, publish).unwrap();
+    let dismiss = mark_request(ROOM, EntryMark::Dismissed);
+    let answer = handle.request(dismiss).unwrap();
+    assert_eq!(answer["rooms"][0]["entry"]["dismissed"], true);
+    let event = published.recv_timeout(Duration::from_secs(20)).unwrap();
+    assert_eq!(event, answer);
+    let sender = channel().0;
+    let without_worker = RoomStopsHandle(sender).request(RoomStopsRequest::List);
+    assert_eq!(without_worker, Err(ROOM_STOPS_UNAVAILABLE.to_string()));
 }

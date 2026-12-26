@@ -113,6 +113,15 @@ impl QuestionBoardOperations for TestOperations {
     }
 }
 
+impl RoomStopsOperations for TestOperations {
+    fn room_stops_list(&self) -> RoomStopsResult<'_> {
+        Box::pin(async { Ok(json!("rooms")) })
+    }
+    fn room_stops_mark(&self, _path: String, _mark: EntryMark) -> RoomStopsResult<'_> {
+        panic!("unexpected room_stops_mark")
+    }
+}
+
 impl WebOperations for TestOperations {
     fn selection(&self) -> &crate::session::selection::SelectionCoordinator {
         panic!("unexpected selection")
@@ -438,6 +447,8 @@ async fn recognized_updates_including_malformed_args_bypass_restore_lookup() {
     .await;
     assert_eq!(answer, json!({"id": 9, "result": true}));
     assert_eq!(take_log(&host), ["answer:codex:true"]);
+    let rooms = dispatch(&state, 9, "room_stops_list", &json!({})).await;
+    assert_eq!(rooms["result"], "rooms");
     let guarded = dispatch(&state, 10, "destroy_session", &json!({})).await;
     assert_eq!(
         guarded,
@@ -462,6 +473,8 @@ async fn question_board_commands_reach_their_dispatch() {
         dispatch(&state, 3, cmd, &args).await,
         json!({"id":3,"error":"invalid room"})
     );
+    let settle = dispatch(&state, 4, "room_stops_settle", &json!({})).await;
+    assert_eq!(settle["error"], "Unknown command: room_stops_settle");
 }
 
 #[tokio::test]

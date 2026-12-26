@@ -1,6 +1,6 @@
 //! Glue between the web server and the desktop app: builds `WsState` and implements
-//! `WebOperations`, `AgentUpdateOperations` and `QuestionBoardOperations` for
-//! `tauri::AppHandle`.
+//! `WebOperations`, `AgentUpdateOperations`, `QuestionBoardOperations` and
+//! `RoomStopsOperations` for `tauri::AppHandle`.
 //! Exposes no Tauri commands and owns no state; operations delegate to desktop command code
 //! (`commands::session`, `commands::config`, `commands::ac_discovery`, `commands::pty`)
 //! and agency template ops to `crate::cli::agency_templates`.
@@ -21,7 +21,9 @@ use crate::commands::ac_discovery::AcDiscoveryResult;
 use crate::commands::config::{
     ApplyCodingAgentProfileSelectionRequest, ApplyCodingAgentProfileSelectionResult,
 };
+use crate::commands::room_stops::ask_room_stops;
 use crate::config::projects::ProjectRegistration;
+use crate::config::room_stops::{EntryMark, RoomStopsRequest};
 use crate::config::settings::SettingsState;
 use crate::phone::mailbox::host::QuestionHost;
 use crate::pty::manager::PtyManager;
@@ -32,8 +34,8 @@ use crate::session::session::SessionInfo;
 use crate::web::automation_page::AutomationPage;
 use crate::web::broadcast::WsClient;
 use crate::web::commands::{
-    AgentUpdateOperations, QuestionBoardOperations, QuestionBoardResult,
-    UiAutomationPageOperations, WebOperations, WebSessionCreate,
+    AgentUpdateOperations, QuestionBoardOperations, QuestionBoardResult, RoomStopsOperations,
+    RoomStopsResult, UiAutomationPageOperations, WebOperations, WebSessionCreate,
 };
 
 mod question_notice;
@@ -308,6 +310,16 @@ impl QuestionBoardOperations for tauri::AppHandle {
                 .map_err(|e| e.to_string())?;
             serde_json::to_value(status).map_err(|e| e.to_string())
         })
+    }
+}
+
+impl RoomStopsOperations for tauri::AppHandle {
+    fn room_stops_list(&self) -> RoomStopsResult<'_> {
+        Box::pin(ask_room_stops(self, RoomStopsRequest::List))
+    }
+
+    fn room_stops_mark(&self, path: String, mark: EntryMark) -> RoomStopsResult<'_> {
+        Box::pin(ask_room_stops(self, RoomStopsRequest::Mark { path, mark }))
     }
 }
 
