@@ -16,7 +16,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["deb", "rpm", "appimage", "nsis", "msi", "app", "dmg"],
     "publisher": "AgentsCommander Contributors",
     "category": "Development",
     "resources": {
