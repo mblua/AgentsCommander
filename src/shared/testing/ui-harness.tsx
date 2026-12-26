@@ -305,6 +305,9 @@ function isStyleHidden(el: Element): boolean {
   return false;
 }
 
+/** The menu closes when the element that opened it has no size. */
+const REPLICA_MENU_ORIGINS = ".replica-item, .update-entry";
+
 function installReplicaMenuGeometry(): () => void {
   const previous = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "getBoundingClientRect");
   const captured = previous?.value as ((this: HTMLElement) => DOMRect) | undefined;
@@ -317,8 +320,8 @@ function installReplicaMenuGeometry(): () => void {
         ? captured.call(this)
         : Element.prototype.getBoundingClientRect.call(this);
       if (rect.width !== 0 || rect.height !== 0 || !this.isConnected) return rect;
-      const isRow = this.classList.contains("replica-item");
-      if (!isRow && !this.querySelector(".replica-item")) return rect;
+      const isRow = this.matches(REPLICA_MENU_ORIGINS);
+      if (!isRow && !this.querySelector(REPLICA_MENU_ORIGINS)) return rect;
       if (isStyleHidden(this)) return rect;
       if (isRow) {
         const { left, top, width, height } = REPLICA_ROW_FALLBACK_RECT;
@@ -336,9 +339,9 @@ function installReplicaMenuGeometry(): () => void {
   };
 }
 
-/** `replicaMenuGeometry` (default true) gives connected, visible replica rows
- *  and the ancestors that contain them synthetic bounds when they measure 0x0;
- *  pass false in a test that models that geometry itself. */
+/** `replicaMenuGeometry` (default true) gives connected, visible replica rows,
+ *  entries of `Updates` and the ancestors that contain them synthetic bounds when they
+ *  measure 0x0; pass false in a test that models that geometry itself. */
 export function installBrowserDomStubs(
   options: { replicaMenuGeometry?: boolean } = {}
 ): () => void {

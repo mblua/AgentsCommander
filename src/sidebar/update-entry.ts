@@ -45,7 +45,10 @@ export interface UpdateText {
   /** Where the room was left. */
   summary: string;
   dismissButton: "Dismiss" | "Restore";
-  terminalButton: UpdateButton;
+  /** A terminal of the room is in front. */
+  front: boolean;
+  /** The terminal in front is the one a click would open. */
+  orchestratorFront: boolean;
   /** Null when the room has no open questions. */
   boardButton: UpdateButton | null;
 }
@@ -135,12 +138,9 @@ function summaryOf(source: UpdateSource): string {
 }
 
 // An exited session can stay selected, but it has no terminal to show.
-function terminalButtonOf(live: readonly Session[], sessionsLoaded: boolean): UpdateButton {
-  const showing = centralViewStore.view === "terminal" && !homeStore.visible &&
-    live.some((session) => session.id === sessionsStore.activeId);
-  if (showing) return { text: "Showing Terminal", showing };
-  const closed = live.length === 0 && sessionsLoaded;
-  return { text: closed ? "Reopen room" : "Open Orchestrator", showing };
+function isInFront(session: Session | undefined): boolean {
+  return isLive(session) && session.id === sessionsStore.activeId &&
+    centralViewStore.view === "terminal" && !homeStore.visible;
 }
 
 function boardButtonOf({ projectName, room, questions }: UpdateSource): UpdateButton | null {
@@ -160,14 +160,17 @@ export function questionsOf(
 }
 
 export function updateText(source: UpdateSource): UpdateText {
-  const { room, entry, sessions, sessionsLoaded } = source;
+  const { room, entry, sessions } = source;
   const live = liveSessions(room, sessions);
+  const orchestrator = orchestratorOf(room);
   return {
     title: room.taskTitle?.trim() || room.name,
     ...stateOf(source, live.length > 0),
     summary: summaryOf(source),
     dismissButton: entry.dismissed ? "Restore" : "Dismiss",
-    terminalButton: terminalButtonOf(live, sessionsLoaded),
+    front: live.some(isInFront),
+    orchestratorFront: orchestrator !== undefined &&
+      isInFront(findReplicaSession(room, orchestrator, sessions)),
     boardButton: boardButtonOf(source),
   };
 }

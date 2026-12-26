@@ -11,6 +11,7 @@ import { createRepositoryMenu } from "../menus/RepositoryMenu";
 import { createReplicaActions } from "../menus/ReplicaActions";
 import { createTaskTitle } from "../header/TaskTitle";
 import { createGroupMenu } from "../menus/GroupMenu";
+import { findReplicaSession } from "../../room-session";
 import type { MenuState } from "./ProjectState";
 import type { GroupFilters } from "./ProjectFilters";
 import type { ProjectActions } from "./ProjectSessions";
@@ -308,6 +309,12 @@ export function createProjectMenus(
     listenForDismiss(dismiss, e);
   };
 
+  const openReplicaMenu = (e: MouseEvent, wg: AcWorkgroup, replica: AcAgentReplica) => {
+    const session = findReplicaSession(wg, replica);
+    if (session) handleReplicaContextMenu(e, session, wg, replica);
+    else handleReplicaInactiveContextMenu(e, wg, replica);
+  };
+
   // The project owns the one dismiss listener shared by all its row menus.
   const openRowMenu = <T,>(e: MouseEvent, setMenu: (value: T | null) => void, value: T) => {
     e.preventDefault();
@@ -339,7 +346,6 @@ export function createProjectMenus(
     cleanupCtx, listenForDismiss, replicaPosition, openMatrixFolder, openReplicaFolder,
     renderAddToGroupItem, title, actions, renderRepoMenuEntries, closeOtherMenus, deleteLoop,
     handleLoopContextMenu, handleRemoveProject, runProjectAction, handleTeamContextMenu,
-    handleWgContextMenu, handleReplicaContextMenu, handleReplicaInactiveContextMenu,
-    openRowMenu,
+    handleWgContextMenu, openReplicaMenu, openRowMenu,
   };
 }

@@ -16,7 +16,7 @@ import { toastStore } from "../../shared/stores/toasts";
 import { TEMP_ROOMS_GROUPS_KEY } from "../../shared/temp-rooms";
 import type { UnlistenFn } from "../../shared/transport";
 import type { Session } from "../../shared/types";
-import { openingRoom, openRoom } from "../room-opener";
+import { openingRoom, openRoom, showRoomMenu } from "../room-opener";
 import { clockStore } from "../stores/clock";
 import { projectStore } from "../stores/project";
 import { normalizeProjectPathForCompare } from "../stores/project-refresh";
@@ -206,10 +206,9 @@ const UpdatesView: Component<UpdatesViewProps> = (viewProps) => {
     }
     if (await markStop(stop.path, "dismissed")) showDismissNotice(stop.path);
   };
-  const openTerminal = (update: Update): void => {
-    const temporary = update.projectPath === TEMP_ROOMS_GROUPS_KEY;
-    void openRoom(temporary ? "temporary" : "project", update.room);
-    markOpened(update);
+  /** Also reopens a closed room. */
+  const openTerminal = ({ projectPath, room }: Update): void => {
+    void openRoom(projectPath === TEMP_ROOMS_GROUPS_KEY ? "temporary" : "project", room);
   };
   const openBoard = async ({ projectName, room }: Update): Promise<void> => {
     try {
@@ -232,6 +231,10 @@ const UpdatesView: Component<UpdatesViewProps> = (viewProps) => {
     }));
     const opening = () =>
       openingRoom().includes(normalizeProjectPathForCompare(props.update.room.path));
+    const press = (): void => {
+      if (!text().orchestratorFront) openTerminal(props.update);
+      markOpened(props.update);
+    };
     return (
       <UpdateEntry
         text={text()}
@@ -239,10 +242,10 @@ const UpdatesView: Component<UpdatesViewProps> = (viewProps) => {
         projectName={props.update.projectName}
         projectStyle={projectColorStyle(colorOf(props.update.projectPath))}
         roomName={props.update.room.name}
-        terminalBlocked={!viewProps.ready || opening()}
-        onPress={() => markOpened(props.update)}
+        blocked={!text().orchestratorFront && (!viewProps.ready || opening())}
+        onPress={press}
+        onMenu={(event) => showRoomMenu(props.update.projectPath, event, props.update.room)}
         onDismissOrRestore={() => void dismissOrRestore(props.update)}
-        onOpenTerminal={() => openTerminal(props.update)}
         onOpenBoard={() => void openBoard(props.update)}
       />
     );

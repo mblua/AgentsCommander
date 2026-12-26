@@ -6,7 +6,7 @@ import { settingsStore } from "../../shared/stores/settings";
 import type { RoomStopEntry } from "../../shared/room-stops";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
-  baseSettings, click, discovery, installBrowserDomStubs, renderWithFakeTransport,
+  baseSettings, click, contextMenu, discovery, installBrowserDomStubs, renderWithFakeTransport,
   resetUiStoresForTests, session,
 } from "../../shared/testing/ui-harness";
 import type { AcWorkgroup } from "../../shared/types";
@@ -206,9 +206,8 @@ describe("Updates while the interface starts", () => {
     await settingsStore.load();
     await tempRoomsStore.refresh();
     click(updates);
-    const terminal = () => root.querySelector(`[data-ac-testid="updates.entry.${room}.terminal"]`)!;
     const press = async () => {
-      click(terminal());
+      click(root.querySelector(`[data-ac-testid="updates.entry.${room}.main"]`)!);
       await settled();
       await settled();
     };
@@ -217,20 +216,139 @@ describe("Updates while the interface starts", () => {
 
     sessionsStore.setSessions([live]);
     setReady(true);
-    expect(terminal().textContent).toBe("Open Orchestrator");
     await press();
     expect(fake.callsFor("switch_session").map(({ args }) => args.id)).toEqual(["live"]);
     expect(fake.callsFor("create_session")).toEqual([]);
   });
 
-  it("reopens a closed room once the sessions load", async () => {
+  it("lets a click reopen a closed room once the sessions load", async () => {
     fake.resolve("room_stops_list", contentOf({}));
     const { root, updates, setReady } = await mount();
     click(updates);
-    const terminal = root.querySelector('[data-ac-testid="updates.entry.room-1.terminal"]')!;
-    const looks = () => [terminal.textContent, terminal.getAttribute("aria-disabled")];
-    expect(looks()).toEqual(["Open Orchestrator", "true"]);
+    const main = root.querySelector('[data-ac-testid="updates.entry.room-1.main"]')!;
+    expect(main.getAttribute("aria-disabled")).toBe("true");
     setReady(true);
-    expect(looks()).toEqual(["Reopen room", "false"]);
+    expect(main.getAttribute("aria-disabled")).toBe("false");
+  });
+});
+
+describe("menu of an entry of Updates", () => {
+  const OTHER = "C:/Other";
+  const TEMP = "C:/config/temp-room-1";
+  const otherRoom: AcWorkgroup = {
+    name: "room-9", path: `${OTHER}/.ac/room-9`, task: null,
+    agents: [{
+      name: "coord", path: `${OTHER}/.ac/room-9/__agent_coord`, repoPaths: [], isCoordinator: true,
+    }],
+  };
+  const openMenus = () => [...document.querySelectorAll<HTMLElement>(".session-context-menu")];
+  const options = () => openMenus().map((menu) =>
+    [...menu.querySelectorAll("button")].map((button) => button.textContent?.trim()));
+  const option = (label: string) =>
+    openMenus().flatMap((menu) => [...menu.querySelectorAll("button")])
+      .find((button) => button.textContent?.includes(label))!;
+  const rightClick = async (element: Element) => {
+    contextMenu(element);
+    await settled();
+  };
+
+  /** One stop in each kind of list: two projects and the temporary rooms. */
+  async function mountMenus({ withSessions = true } = {}) {
+    const cwds: [string, string, string][] = [
+      ["room-1", "room-1/coord", ROOMS[0].agents[0].path],
+      ["room-9", "room-9/coord", otherRoom.agents[0].path],
+      ["temp-room-1", "temp-room-1", TEMP],
+    ];
+    if (withSessions) {
+      sessionsStore.setSessions(cwds.map(([id, name, workingDirectory]) =>
+        session({ id, name, workingDirectory, status: "idle" })));
+    }
+    fake.onInvoke("new_project", ({ path }) => ({ path, registered: true, created: false }));
+    fake.onInvoke("discover_project", ({ path }) =>
+      discovery({ workgroups: path === OTHER ? [otherRoom] : ROOMS }));
+    fake.resolve("list_temp_rooms", [{ name: "temp-room-1", path: TEMP, unleashed: false }]);
+    fake.resolve("open_in_explorer", null);
+    const { entry } = contentOf({}).rooms[0];
+    fake.resolve("room_stops_list", {
+      revision: ++revision,
+      rooms: [ROOMS[0].path, otherRoom.path, TEMP].map((path) =>
+        ({ path, working: false, markedAt: 0, entry })),
+    });
+    const mounted = await mount();
+    await projectStore.createAndLoad(OTHER);
+    mounted.setReady(true);
+    await settled();
+    const { root, rooms, updates } = mounted;
+    return {
+      ...mounted,
+      tile: (room: string) => {
+        click(rooms);
+        return room === "temp-room-1"
+          ? root.querySelector('[data-ac-testid="tempRoom.temp-room-1.row"]')!
+          : [...root.querySelectorAll(".replica-item")].find((row) =>
+            row.getAttribute("title")?.includes(`/${room}/`))!;
+      },
+      entry: (room: string) => {
+        click(updates);
+        return root.querySelector(`[data-ac-testid="updates.entry.${room}"]`)!;
+      },
+    };
+  }
+
+  it.each([
+    ["project", "room-9", true, "Restart Session"],
+    ["project", "room-9", false, "Coding Agent"],
+    ["temporary", "temp-room-1", true, "Restart"],
+    ["temporary", "temp-room-1", false, "Restart"],
+  ])("is the one of the %s tile of %s (session: %s)", async (_k, room, withSessions, some) => {
+    const { tile, entry } = await mountMenus({ withSessions });
+    await rightClick(tile(room));
+    const ofTile = options();
+    expect(ofTile).toHaveLength(1);
+    expect(ofTile[0].join()).toContain(some);
+    click(document.body);
+    expect(options()).toEqual([]);
+    await rightClick(entry(room));
+    expect(options()).toEqual(ofTile);
+  });
+
+  it.each([
+    ["room-9", "Open Replica's Folder", otherRoom.agents[0].path],
+    ["temp-room-1", "Folder", TEMP],
+  ])("acts on %s, also while its list is collapsed", async (room, label, path) => {
+    const { root, entry } = await mountMenus();
+    for (const toggle of root.querySelectorAll(".project-header-main")) click(toggle);
+    expect(root.querySelector(".replica-item")).toBeNull();
+    await rightClick(entry(room));
+    click(option(label));
+    await settled();
+    expect(fake.callsFor("open_in_explorer").map(({ args }) => args.path)).toEqual([path]);
+    expect(options()).toEqual([]);
+  });
+
+  it("leaves only the last menu open, whichever list it belongs to", async () => {
+    const { entry } = await mountMenus();
+    // Found first: `entry` clicks the tab, and a click closes the menus.
+    const targets = ["room-1", "room-9", "temp-room-1", "room-1"]
+      .map((room) => ({ room, title: entry(room).querySelector(".update-entry-title")! }));
+    for (const { room, title } of targets) {
+      await rightClick(title);
+      expect(openMenus()).toHaveLength(1);
+      expect(openMenus()[0].innerHTML).toContain(room === "temp-room-1" ? "tempRoom." : room);
+    }
+  });
+
+  it.each([
+    ["Escape", () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))],
+    ["a click outside", () => click(document.body)],
+    ["a right click on a button of the entry", () =>
+      contextMenu(document.querySelector('[data-ac-testid="updates.entry.room-1.dismiss"]')!)],
+  ])("closes with %s", async (_how, close) => {
+    const { entry } = await mountMenus();
+    await rightClick(entry("room-1"));
+    expect(openMenus()).toHaveLength(1);
+    close();
+    await settled();
+    expect(openMenus()).toEqual([]);
   });
 });

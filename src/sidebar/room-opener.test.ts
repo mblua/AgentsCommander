@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toastStore } from "../shared/stores/toasts";
 import type { AcWorkgroup } from "../shared/types";
-import { openingRoom, openRoom, registerRoomOpener } from "./room-opener";
+import {
+  openingRoom, openRoom, registerRoomMenu, registerRoomOpener, showRoomMenu,
+} from "./room-opener";
 
 const roomAt = (path: string): AcWorkgroup => ({ name: "room-1", path, task: null, agents: [] });
 const ROOM = roomAt("C:\\Project\\.ac\\room-1");
@@ -96,5 +98,25 @@ describe("room opener", () => {
     removeOlder();
     await openRoom("project", ROOM);
     expect(newer).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("room menu", () => {
+  it("uses the menu of the project, and the newer one after a redraw", () => {
+    const [older, newer, other] = [vi.fn(), vi.fn(), vi.fn()];
+    const event = {} as MouseEvent;
+    vi.stubGlobal("window", new EventTarget());
+    vi.stubGlobal("MouseEvent", Event);
+    const removeOlder = registerRoomMenu("/a", older);
+    const removers = [registerRoomMenu("/a", newer), registerRoomMenu("/b", other)];
+    removeOlder();
+    showRoomMenu("/a", event, ROOM);
+    expect(newer).toHaveBeenCalledExactlyOnceWith(event, ROOM);
+    expect(older).not.toHaveBeenCalled();
+    expect(other).not.toHaveBeenCalled();
+    removers.forEach((remove) => remove());
+    showRoomMenu("/a", event, ROOM);
+    expect(newer).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
   });
 });

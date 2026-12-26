@@ -10,6 +10,7 @@ import { renderProjectHeader } from "../header/ProjectHeader";
 import { renderRoomDialogs } from "../dialogs/RoomDialogs";
 import { renderReplicaMenu } from "../menus/ReplicaMenu";
 import { renderTeamDialogs } from "../dialogs/TeamDialogs";
+import { registerRoomMenu } from "../../../room-opener";
 import type { ProjectState } from "../../../stores/project";
 import type { ProjectActions } from "./ProjectSessions";
 import { createProjectState } from "./ProjectState";
@@ -112,12 +113,15 @@ export function renderProject(
     cleanupCtx, listenForDismiss, replicaPosition, openMatrixFolder, openReplicaFolder,
     renderAddToGroupItem, title, actions, renderRepoMenuEntries, closeOtherMenus, deleteLoop,
     handleLoopContextMenu, handleRemoveProject, runProjectAction, handleTeamContextMenu,
-    handleWgContextMenu, handleReplicaContextMenu, handleReplicaInactiveContextMenu,
-    openRowMenu,
+    handleWgContextMenu, openReplicaMenu, openRowMenu,
   } = createProjectMenus(proj, menus, controls, groups, {
     setNewLoopTarget,
     restartReplicaSessionCore,
   });
+  onCleanup(registerRoomMenu(proj.path, (e, wg) => {
+    const orchestrator = wg.agents.find((agent) => agent.isCoordinator);
+    if (orchestrator) openReplicaMenu(e, wg, orchestrator);
+  }));
   const projectAutomationId = () => automationIdPart(proj.path);
 
   const {
@@ -128,7 +132,7 @@ export function renderProject(
 
   const renderReplicaItem = createReplicaRenderer({
     proj, resolveReplicaAgentLabel, resolveReplicaAgentId, resolveReplicaProfileBadge,
-    handleReplicaClick, handleReplicaContextMenu, handleReplicaInactiveContextMenu,
+    handleReplicaClick, openReplicaMenu,
     restartReplicaSession: actions.restartReplicaSession,
   });
 

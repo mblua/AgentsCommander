@@ -218,7 +218,7 @@ describe("what Updates shows", () => {
 });
 
 describe("actions of an entry", () => {
-  it("only marks the pressed entry as opened, and keeps the focus on it", async () => {
+  it("opens the room of the pressed entry and marks it once, keeping the focus", async () => {
     stop(ROOM_1.path, 3);
     centralViewStore.showBrowser();
     const open = vi.fn(async () => {});
@@ -232,10 +232,67 @@ describe("actions of an entry", () => {
     expect(fake.calls).toEqual([
       { cmd: "room_stops_mark", args: { path: ROOM_1.path, mark: "opened" } },
     ]);
-    expect(open).not.toHaveBeenCalled();
-    expect(centralViewStore.view).toBe("browser");
+    expect(open.mock.calls).toEqual(
+      [1, 2].map(() => [expect.objectContaining({ path: ROOM_1.path })]),
+    );
     expect(text(ROOM_1, "opened-mark")).toBe("✓ Opened");
     expect(document.activeElement).toBe(main);
+  });
+
+  it("only marks the entry whose terminal is in front, also before the sessions load", async () => {
+    stop(ROOM_1.path, 3);
+    sessionsStore.setVisibleActiveIdForTests(ROOM_1.name);
+    const open = vi.fn(async () => {});
+    cleanups.push(registerRoomOpener("project", open));
+    const { pressEntry } = await mount({ ready: false });
+    await pressEntry(ROOM_1);
+    expect(marks()).toEqual([{ path: ROOM_1.path, mark: "opened" }]);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("opens the orchestrator while another agent of the room is in front", async () => {
+    const helper = {
+      name: "dev", path: `${ROOM_1.path}/__agent_dev`, repoPaths: [], isCoordinator: false,
+    };
+    const room = { ...ROOM_1, agents: [...ROOM_1.agents, helper] };
+    fake.onInvoke("discover_project", ({ path }) =>
+      discovery({ workgroups: path === FOO ? [room] : [] }));
+    sessionsStore.setSessions([leadOf(ROOM_1), session({
+      id: "dev", name: `${ROOM_1.name}/dev`, workingDirectory: helper.path, status: "idle",
+    })]);
+    sessionsStore.setVisibleActiveIdForTests("dev");
+    stop(ROOM_1.path, 3);
+    const open = vi.fn(async () => {});
+    cleanups.push(registerRoomOpener("project", open));
+    const { pressEntry, entry } = await mount();
+    expect(entry(ROOM_1)?.classList).toContain("front");
+    await pressEntry(ROOM_1);
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the room of a dismissed entry, which stays dismissed", async () => {
+    stop(ROOM_1.path, 3, { dismissed: true });
+    const open = vi.fn(async () => {});
+    cleanups.push(registerRoomOpener("project", open));
+    const { press, pressEntry } = await mount();
+    await press("Dismissed (1)");
+    await pressEntry(ROOM_1);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(stops.get(ROOM_1.path)?.entry).toMatchObject({ opened: true, dismissed: true });
+  });
+
+  it("does not open the room with its buttons", async () => {
+    const waiting = { roomKey: ROOM_1_KEY, count: 1, blocking: false, question: "Merge the PR?" };
+    fake.resolve("question_board_status", { openCount: 1, rooms: [waiting] });
+    stop(ROOM_1.path, 3);
+    const open = vi.fn(async () => {});
+    cleanups.push(registerRoomOpener("project", open));
+    const { press } = await mount();
+    await press("Open QB Focused", ROOM_1);
+    await press("Dismiss", ROOM_1);
+    await press("Dismissed (1)");
+    await press("Restore", ROOM_1);
+    expect(open).not.toHaveBeenCalled();
   });
 
   it("keeps the time and the mark through Dismiss, Undo and Restore", async () => {
@@ -324,46 +381,45 @@ describe("actions of an entry", () => {
     let finish = (): void => {};
     const open = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
     cleanups.push(registerRoomOpener("project", open));
-    const { press, button, entry, text } = await mount();
-    await press("Reopen room", ROOM_1);
+    const { pressEntry, entry, text } = await mount();
+    await pressEntry(ROOM_1);
     expect(open.mock.calls).toEqual([[expect.objectContaining({ path: ROOM_1.path })]]);
     expect(marks()).toEqual([{ path: ROOM_1.path, mark: "opened" }]);
-    const terminal = () => button("Reopen room", entry(ROOM_1));
-    expect(terminal()?.getAttribute("aria-disabled")).toBe("true");
-    await press("Reopen room", ROOM_1);
+    const blocked = () =>
+      entry(ROOM_1)?.querySelector(".update-entry-main")?.getAttribute("aria-disabled");
+    expect(blocked()).toBe("true");
+    await pressEntry(ROOM_1);
     expect(open).toHaveBeenCalledTimes(1);
 
     finish();
     await settled();
-    expect(terminal()?.getAttribute("aria-disabled")).toBe("false");
+    expect(blocked()).toBe("false");
     sessionsStore.setSessions([leadOf(ROOM_1)]);
-    expect(button("Open Orchestrator", entry(ROOM_1))).toBeDefined();
     expect(text(ROOM_1, "opened-mark")).toBe("✓ Opened");
   });
 
-  it("offers no terminal until the sessions load, then what each room needs", async () => {
+  it("opens nothing until the sessions load", async () => {
     stop(ROOM_1.path, 3);
     stop(ROOM_2.path, 4, { closedWhileWorking: true });
     sessionsStore.setSessions([]);
     const open = vi.fn(async () => {});
     cleanups.push(registerRoomOpener("project", open));
-    const { root, entry, text, button, press, setLoaded } = await mount({ ready: false });
+    const { root, text, pressEntry, setLoaded } = await mount({ ready: false });
     expect([ROOM_1, ROOM_2].map((room) => text(room, "state")))
       .toEqual(["Stopped 3m ago", "Stopped 4m ago"]);
-    expect(root.textContent).not.toMatch(/closed|reopen/i);
-    expect(button("Open Orchestrator", entry(ROOM_1))?.getAttribute("aria-disabled")).toBe("true");
-    await press("Open Orchestrator", ROOM_1);
+    expect(root.textContent).not.toMatch(/closed/i);
+    await pressEntry(ROOM_1);
     // An event can announce a session before the list arrives.
     sessionsStore.addSession(leadOf(ROOM_2));
-    await press("Open Orchestrator", ROOM_2);
+    await pressEntry(ROOM_2);
     expect(open).not.toHaveBeenCalled();
     expect(marks()).toEqual([]);
 
     sessionsStore.setSessions([leadOf(ROOM_1)]);
     setLoaded(true);
     expect(text(ROOM_2, "state")).toBe("Closed while working");
-    await press("Open Orchestrator", ROOM_1);
-    await press("Reopen room", ROOM_2);
+    await pressEntry(ROOM_1);
+    await pressEntry(ROOM_2);
     expect(open).toHaveBeenCalledTimes(2);
   });
 
@@ -374,13 +430,13 @@ describe("actions of an entry", () => {
     for (const kind of ["project", "temporary"] as const) {
       cleanups.push(registerRoomOpener(kind, async () => { opened.push(kind); }));
     }
-    const { press, root } = await mount();
+    const { root } = await mount();
     await tempRoomsStore.refresh();
     const badge = root.querySelector<HTMLElement>(".ac-discovery-badge");
     expect(badge?.textContent).toBe("Temporary Rooms");
     expect(badge?.getAttribute("style")).toBeNull();
     expect(fake.callsFor("get_project_color")).toEqual([]);
-    await press("Reopen room");
+    click(root.querySelector(".update-entry-main")!);
     expect(opened).toEqual(["temporary"]);
   });
 

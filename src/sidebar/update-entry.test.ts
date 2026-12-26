@@ -108,7 +108,6 @@ describe("state of an update", () => {
     if (closed) replicaVolatileStore.setAutoClosedAt(COORDINATOR, isoMinutesAgo(closed));
     const loading = { entry: entry(flags), sessionsLoaded: false };
     expect(stateLine(loading)).toEqual({ state: "stopped", label: null, time: "Stopped 2h ago" });
-    expect(text(loading).terminalButton).toEqual({ text: "Open Orchestrator", showing: false });
     expect(stateLine({ ...loading, questions: QUESTIONS }).label).toBe("Needs your answer");
     expect(stateLine({ ...loading, sessionsLoaded: true }).state).toMatch(/^closed/);
   });
@@ -259,25 +258,35 @@ describe("title and buttons of an update", () => {
     expect(text({ entry: entry({ dismissed: true }) }).dismissButton).toBe("Restore");
   });
 
-  it("offers to reopen a room without live sessions, also while one is selected", () => {
-    const reopen = { text: "Reopen room", showing: false };
-    expect(text().terminalButton).toEqual(reopen);
+  const fronts = () => {
+    const { front, orchestratorFront } = text();
+    return { front, orchestratorFront };
+  };
+  const NONE = { front: false, orchestratorFront: false };
+
+  it("has no terminal in front without live sessions, also while one is selected", () => {
+    expect(fronts()).toEqual(NONE);
     exited();
     sessionsStore.setVisibleActiveIdForTests("lead");
-    expect(text().terminalButton).toEqual(reopen);
+    expect(fronts()).toEqual(NONE);
   });
 
-  it("says that the terminal is showing only while it is in front", () => {
-    const open = { text: "Open Orchestrator", showing: false };
+  it("has its terminal in front only while it can be seen", () => {
     live();
-    expect(text().terminalButton).toEqual(open);
+    expect(fronts()).toEqual(NONE);
     sessionsStore.setVisibleActiveIdForTests("lead");
-    expect(text().terminalButton).toEqual({ text: "Showing Terminal", showing: true });
+    expect(fronts()).toEqual({ front: true, orchestratorFront: true });
     homeStore.show();
-    expect(text().terminalButton).toEqual(open);
+    expect(fronts()).toEqual(NONE);
     homeStore.hide();
     centralViewStore.showBrowser();
-    expect(text().terminalButton).toEqual(open);
+    expect(fronts()).toEqual(NONE);
+  });
+
+  it("tells the orchestrator's terminal from the one of another agent", () => {
+    sessionsStore.setSessions([agentSession("lead"), agentSession("dev")]);
+    sessionsStore.setVisibleActiveIdForTests("dev");
+    expect(fronts()).toEqual({ front: true, orchestratorFront: false });
   });
 
   it("offers the question board only with open questions", () => {
