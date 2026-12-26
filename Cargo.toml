@@ -5,6 +5,7 @@ members = [
     "crates/rust-source-scrub",
     "crates/terminal-snapshot-renderer",
     "crates/cli-test-fixture",
+    "crates/wall-clock",
 ]
 default-members = [
     "src-tauri",
@@ -12,6 +13,7 @@ default-members = [
     "crates/rust-source-scrub",
     "crates/terminal-snapshot-renderer",
     "crates/cli-test-fixture",
+    "crates/wall-clock",
 ]
 resolver = "3"
 

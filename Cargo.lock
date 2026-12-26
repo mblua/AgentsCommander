@@ -6914,6 +6914,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "wall-clock"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "want"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,21 @@
+[package]
+name = "wall-clock"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "MIT"
+description = "Wall-clock instants with the text formats AgentsCommander persists"
+
+[lints]
+workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+serde = { version = "1", default-features = false }
+
+[dev-dependencies]
+# Oracle for tests/against_chrono.rs. Removed in the last commit of #6164.
+real-chrono = { package = "chrono", version = "0.4.46", features = ["serde"] }
+serde_json = "1"
