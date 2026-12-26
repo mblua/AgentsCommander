@@ -685,7 +685,7 @@ impl crate::window::ResourceMonitorWindows for ResourceMonitorWindow<'_> {
         let icon = tauri::image::Image::from_bytes(include_bytes!("../../icons/icon.png"))
             .expect("Failed to load app icon");
 
-        WebviewWindowBuilder::new(
+        let window = WebviewWindowBuilder::new(
             self.0,
             RESOURCE_MONITOR_WINDOW_LABEL,
             WebviewUrl::App("index.html?window=resource-monitor".into()),
@@ -700,7 +700,18 @@ impl crate::window::ResourceMonitorWindows for ResourceMonitorWindow<'_> {
         .decorations(false)
         .zoom_hotkeys_enabled(false)
         .build()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        // #4497 With monitors of different scales, Windows can create the window on the wrong
+        // one. The final move would then change the size set before it: change monitor first.
+        if cfg!(windows) {
+            if let Some(main) = self.lookup(MAIN_WINDOW_LABEL) {
+                let area = self.work_area(&main)?;
+                if window.scale_factor().map_err(|e| e.to_string())? != area.scale_factor {
+                    self.set_position(&window, area.rect.x, area.rect.y)?;
+                }
+            }
+        }
+        Ok(window)
     }
 
     fn set_size(&self, window: &Self::Window, width: u32, height: u32) -> Result<(), String> {
