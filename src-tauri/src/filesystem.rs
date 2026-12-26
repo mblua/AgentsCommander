@@ -50,6 +50,7 @@ pub(crate) mod projects;
 pub(crate) mod remote_activity;
 pub(crate) mod repositories;
 pub(crate) mod room_diagnostics;
+pub(crate) mod room_stops;
 pub(crate) mod screenshot_files;
 pub(crate) mod seed_manifest;
 pub(crate) mod self_clear_files;
@@ -83,6 +84,13 @@ pub(crate) fn read_capture_catalog(path: &Path) -> std::io::Result<String> {
 /// Preserve canonical loop event paths, falling back to the supplied spelling.
 pub(crate) fn canonical_loop_event_path(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.into())
+}
+
+/// Last modification time of `path`, or `None` when it cannot be read.
+pub(crate) fn modified_at(path: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
 }
 
 /// Probe snapshot or stage existence with unchanged native semantics.
