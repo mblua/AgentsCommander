@@ -62,22 +62,32 @@ impl PageFollows {
     }
 }
 
-/// What an event says about the mouse: `Some(None)` is an exit, `None` is nothing to tell.
-fn notice(page: &impl WidgetExt, event: &Event) -> Option<Option<EdgePoint>> {
-    let kind = event.event_type();
-    if !matches!(
-        kind,
-        EventType::MotionNotify | EventType::EnterNotify | EventType::LeaveNotify
-    ) || !is_mouse(event.source_device().map(|device| device.source()))
-    {
-        return None;
+/// Tells what an event says about the mouse, if it says anything.
+fn hear(page: &impl WidgetExt, event: &Event, tell: impl FnOnce(Option<EdgePoint>)) {
+    if !is_mouse(event.source_device().map(|device| device.source())) {
+        return;
     }
-    if kind == EventType::LeaveNotify {
-        let crossing = event.downcast_ref::<EventCrossing>()?;
-        return is_exit(crossing.mode(), crossing.detail()).then_some(None);
+    match event.event_type() {
+        EventType::MotionNotify | EventType::EnterNotify => {
+            let size = (page.allocated_width(), page.allocated_height());
+            let point = event
+                .coords()
+                .and_then(|place| edge_point(place, (size.0.into(), size.1.into())));
+            // Without a point the mouse is not out: there is nothing to tell.
+            if point.is_some() {
+                tell(point);
+            }
+        }
+        EventType::LeaveNotify => {
+            if event
+                .downcast_ref::<EventCrossing>()
+                .is_some_and(|crossing| is_exit(crossing.mode(), crossing.detail()))
+            {
+                tell(None);
+            }
+        }
+        _ => {}
     }
-    let size = (page.allocated_width(), page.allocated_height());
-    edge_point(event.coords()?, (size.0.into(), size.1.into())).map(Some)
 }
 
 fn send<R: Runtime>(app: &AppHandle<R>, point: Option<EdgePoint>) -> bool {
@@ -92,9 +102,9 @@ pub(crate) fn attach<R: Runtime>(window: &WebviewWindow<R>) {
     let attached = window.with_webview(move |platform| {
         let follows = PageFollows::default();
         platform.inner().connect_event(move |page, event| {
-            if let Some(point) = notice(page, event) {
+            hear(page, event, |point| {
                 follows.tell(point, |point| send(&app, point));
-            }
+            });
             Propagation::Proceed
         });
     });
