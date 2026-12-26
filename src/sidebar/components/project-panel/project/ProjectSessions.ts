@@ -1,7 +1,6 @@
-import { type Accessor, createMemo, createSignal } from "solid-js";
+import { type Accessor, createMemo, createSignal, onCleanup } from "solid-js";
 import type { AcWorkgroup, AcAgentReplica, UnresolvedLoopTarget } from "../../../../shared/types";
-import { SessionAPI, WindowAPI, LoopAPI } from "../../../../shared/ipc";
-import type { SessionRepoInput } from "../../../../shared/ipc";
+import { SessionAPI, SettingsAPI, WindowAPI, LoopAPI } from "../../../../shared/ipc";
 import { isTauri } from "../../../../shared/platform";
 import { launchErrorMessage } from "../../../../shared/launch-errors";
 import { projectStore } from "../../../stores/project";
@@ -13,20 +12,19 @@ import { normalizeProjectPathForCompare } from "../../../stores/project-refresh"
 import { sessionsStore } from "../../../stores/sessions";
 import { toastStore } from "../../../../shared/stores/toasts";
 import type { AgentPickerScopeContext } from "../../AgentPickerModal";
-import { buildGitRepos, replicaScopeContext, showSessionTerminal } from "../../replica-launch";
+import {
+  buildGitRepos, launchReplica, replicaScopeContext, showSessionTerminal, type ReplicaLaunch,
+} from "../../replica-launch";
+import { registerRoomOpener } from "../../../room-opener";
 import { findReplicaSession as replicaSession, replicaSessionName } from "../../room-session";
 import {
   deriveScopeContextFromSession, RESTART_TIMEOUT_MS, isSessionLive,
 } from "../rows/Identity";
 
-export interface PendingLaunch {
-  path: string;
-  sessionName: string;
-  gitRepos: SessionRepoInput[];
+export interface PendingLaunch extends ReplicaLaunch {
   currentAgentId?: string;
   currentRequestedProfile?: string | null;
   scopeContext?: AgentPickerScopeContext;
-  resumeOnLaunch?: boolean;
 }
 
 export interface RestartPrompt {
@@ -295,39 +293,65 @@ export function createProjectSessions({
     }
   };
 
-  const handleReplicaClick = async (replica: AcAgentReplica, wg: AcWorkgroup) => {
+  const pendingLaunchOf = (replica: AcAgentReplica, wg: AcWorkgroup): PendingLaunch => ({
+    path: replica.path,
+    sessionName: replicaSessionName(wg, replica),
+    gitRepos: buildGitRepos(replica),
+    currentAgentId: replica.currentCodingAgentId ?? replica.preferredAgentId,
+    currentRequestedProfile: replica.currentProfile ?? null,
+    scopeContext: replicaScopeContext(wg, replica),
+    resumeOnLaunch: !!(effectiveAutoClosedAt(replica) || effectiveManuallyClosedAt(replica)),
+  });
+
+  /** Returns the id of the session it woke; undefined when it woke none. */
+  const handleReplicaClick = async (
+    replica: AcAgentReplica,
+    wg: AcWorkgroup
+  ): Promise<string | undefined> => {
     const existing = replicaSession(wg, replica);
     if (existing) {
       if (!isSessionLive(existing)) {
         try {
-          await SessionAPI.restart(existing.id, { skipAutoResume: false });
+          const woken = await SessionAPI.restart(existing.id, { skipAutoResume: false });
           if (isTauri) {
             await WindowAPI.focusMain();
           }
+          return woken.id;
         } catch (e) {
           console.error("Failed to wake session:", e);
           toastStore.error(launchErrorMessage(e));
         }
-        return;
+        return undefined;
       }
       await showSessionTerminal(existing.id);
-      return;
+      return undefined;
     }
 
-    const gitRepos = buildGitRepos(replica);
-    const resumeOnLaunch = !!(
-      effectiveAutoClosedAt(replica) || effectiveManuallyClosedAt(replica)
-    );
-    setPendingLaunch({
-      path: replica.path,
-      sessionName: replicaSessionName(wg, replica),
-      gitRepos,
-      currentAgentId: replica.currentCodingAgentId ?? replica.preferredAgentId,
-      currentRequestedProfile: replica.currentProfile ?? null,
-      scopeContext: replicaScopeContext(wg, replica),
-      resumeOnLaunch,
-    });
+    setPendingLaunch(pendingLaunchOf(replica, wg));
+    return undefined;
   };
+
+  /** A deleted coding agent stays in the replica until the project is discovered again. */
+  const isConfigured = async (agentId: string) =>
+    (await SettingsAPI.get()).agents.some((agent) => agent.id === agentId);
+
+  /** The row's click, except that a saved coding agent skips the picker. */
+  const openOrchestrator = async (wg: AcWorkgroup) => {
+    const replica = wg.agents.find((agent) => agent.isCoordinator);
+    if (!replica) throw new Error(`${wg.name} has no orchestrator.`);
+    const pending = pendingLaunchOf(replica, wg);
+    const agentId = pending.currentAgentId;
+    if (!replicaSession(wg, replica) && agentId && (await isConfigured(agentId))) {
+      // Another client can open the room while the settings are read.
+      if (!replicaSession(wg, replica)) {
+        await launchReplica(pending, agentId, pending.currentRequestedProfile ?? null);
+        return;
+      }
+    }
+    const wokenId = await handleReplicaClick(replica, wg);
+    if (wokenId) await showSessionTerminal(wokenId);
+  };
+  onCleanup(registerRoomOpener("project", openOrchestrator));
 
   /** An Agent Matrix row is not launchable: a left click only explains it. */
   const handleAgentClick = (agent: { name: string; path: string }) => {

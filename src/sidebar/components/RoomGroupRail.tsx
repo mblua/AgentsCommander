@@ -8,6 +8,8 @@ import { setSidebarCompactMode } from "../../shared/sidebar-compact";
 import { projectStore, type ProjectState } from "../stores/project";
 import { projectCollapseStore } from "../stores/project-collapse";
 import { railCollapseStore } from "../stores/rail-collapse";
+import { holdRail, WHOLE_RAIL } from "../stores/rail-hold";
+import { sidebarViewStore } from "../stores/sidebar-view";
 import {
   compileWorkgroupGroups, isUngroupedWorkgroup, workgroupGroupsStore, type WorkgroupGroupSelection,
 } from "../stores/workgroup-groups";
@@ -75,6 +77,7 @@ function isSelected(projectPath: string, button: GroupButton): boolean {
 }
 
 function selectFromRail(project: ProjectState, selection: WorkgroupGroupSelection): void {
+  sidebarViewStore.show("rooms");
   workgroupGroupsStore.select(project.path, selection);
   projectCollapseStore.collapseAllExceptKnown(
     project.path,
@@ -358,6 +361,9 @@ const ProjectRailSection: Component<{
     return result;
   });
   const [reorderState, setReorderState] = createSignal<ReorderState | null>(null);
+  const holdOwner = props.project.path; // Fixed for this block; not readable on disposal.
+  createEffect(() => holdRail(holdOwner, "drag", reorderState() !== null));
+  onCleanup(() => holdRail(holdOwner, "drag", false));
   let holdTimer: number | null = null;
   let suppressClickGroupId: string | null = null;
   let projectEl: HTMLDivElement | undefined;
@@ -764,6 +770,13 @@ const RoomGroupRail: Component<RoomGroupRailProps> = (props) => {
   const editingProject = createMemo(() => {
     const path = editingProjectPath();
     return path ? (props.projects.find((project) => project.path === path) ?? null) : null;
+  });
+
+  createEffect(() => holdRail(WHOLE_RAIL, "menu", contextTarget() !== null));
+  createEffect(() => holdRail(WHOLE_RAIL, "dialog", showArchived() || editingProject() !== null));
+  onCleanup(() => {
+    holdRail(WHOLE_RAIL, "menu", false);
+    holdRail(WHOLE_RAIL, "dialog", false);
   });
 
   let previousProjects: ProjectState[] = [];

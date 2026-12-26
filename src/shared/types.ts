@@ -387,7 +387,7 @@ export interface AppSettings {
   restartResumeOrchestratorPrompt: string;
   restartResumeAgentPrompt: string;
   sidebarAlwaysOnTop: boolean;
-  raiseTerminalOnClick: boolean;
+  raiseTerminalOnClick: boolean; autoHideGroupRail?: boolean;
   soundsEnabled: boolean;
   teamIdleBeepEnabled: boolean;
   projectSkillSeeding?: { questionBoard: boolean; selfHandoff: boolean };

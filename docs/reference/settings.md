@@ -74,6 +74,7 @@ A minimal `settings.30.instance.no-git.json`:
   ],
   "telegramBots": [],
   "raiseTerminalOnClick": true,
+  "autoHideGroupRail": true,
   "voiceToTextEnabled": false,
   "geminiApiKey": "",
   "geminiModel": "gemini-2.5-flash",
@@ -378,6 +379,7 @@ installer behavior are unchanged.
 | `sidebarAlwaysOnTop` | bool | `false` | Pin sidebar above other windows. |
 | `mainAlwaysOnTop` | bool | `false` | Pin the unified main window. |
 | `raiseTerminalOnClick` | bool | `true` | Raise the terminal window when clicking a session. |
+| `autoHideGroupRail` | bool | `true` | Hide the group rail and show it over the sidebar when the pointer reaches the window edge. |
 | `mainSidebarWidth` | number | platform-default | Sidebar pane width inside the main window. Clamped to `[200, 600]`. |
 | `mainSidebarSide` | `"left" \| "right"` | `"right"` | Side of the main window where the sidebar lives. |
 | `mainZoom` / `terminalZoom` / `sidebarZoom` | number | `1.0` | Per-window zoom (1.0 = 100%). |

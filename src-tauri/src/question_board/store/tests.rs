@@ -1,6 +1,8 @@
 use super::*;
 use crate::question_board::Turn;
 
+mod room_question;
+
 const OWNER: &str = "p:r/a";
 const OTHER: &str = "p:r/ab";
 
@@ -449,66 +451,6 @@ fn post_at(store: &QuestionStore, fqn: &str, root: &str, blocking: bool) -> i64 
 }
 
 #[test]
-fn status_groups_only_user_turns_by_full_room_path() {
-    let (_dir, store) = fixture();
-    let empty = serde_json::json!({"openCount": 0, "hasBlocking": false, "rooms": []});
-    assert_eq!(status_json(&store), empty);
-    let a = "439db738f9ae42e39c2a292e978450d0";
-    let b = "7256ab22723fcc4b94f04fe896fbfb9f";
-    let fqn = "Foo:room-1-x/a";
-    let id = post_at(&store, fqn, "/a/Foo/.ac/room-1-x/__agent_a", true);
-    let red = serde_json::json!({"roomKey": a, "count": 1, "blocking": true});
-    assert_eq!(
-        status_json(&store),
-        serde_json::json!({"openCount": 1, "hasBlocking": true, "rooms": [red]})
-    );
-    post_at(&store, fqn, "/b/Foo/.ac/room-1-x/__agent_a", false);
-    let yellow = serde_json::json!({"roomKey": b, "count": 1, "blocking": false});
-    assert_eq!(
-        status_json(&store),
-        serde_json::json!({"openCount": 2, "hasBlocking": true, "rooms": [red, yellow]})
-    );
-    post_at(
-        &store,
-        "Foo:room-1-x/b",
-        "/a/Foo/.ac/room-1-x/__agent_b",
-        false,
-    );
-    post_at(&store, "Foo/origin", "/a/Foo/.ac/_agent_origin", true);
-    let other = "/a/Foo/.ac/room-2-y/__agent_c";
-    post_at(&store, "Foo:room-2-y/c", other, false);
-    let c = room_key(other, "room-2-y").unwrap();
-    let mut rooms = vec![
-        serde_json::json!({"roomKey": a, "count": 2, "blocking": true}),
-        yellow,
-        serde_json::json!({"roomKey": c, "count": 1, "blocking": false}),
-    ];
-    rooms.sort_by_key(|r| r["roomKey"].as_str().unwrap().to_owned());
-    assert_eq!(
-        status_json(&store),
-        serde_json::json!({"openCount": 5, "hasBlocking": true, "rooms": rooms})
-    );
-    store.user_answer(id, &[], "ok", now()).unwrap();
-    store.add_system(id, "notice", now()).unwrap();
-    assert_eq!(store.open_count().unwrap(), 5);
-    let group = rooms.iter_mut().find(|r| r["roomKey"] == a).unwrap();
-    *group = serde_json::json!({"roomKey": a, "count": 1, "blocking": false});
-    assert_eq!(
-        status_json(&store),
-        serde_json::json!({"openCount": 4, "hasBlocking": true, "rooms": rooms})
-    );
-    store.user_close(id, now()).unwrap();
-    assert_eq!(status_json(&store)["openCount"], 4);
-    store.reopen(id).unwrap();
-    assert_eq!(status_json(&store)["openCount"], 4);
-    store.agent_reply(id, fqn, "again", now()).unwrap();
-    store.add_system(id, "notice", now()).unwrap();
-    assert_eq!(status_json(&store)["openCount"], 5);
-    store.agent_close(id, fqn, now()).unwrap();
-    assert_eq!(status_json(&store)["openCount"], 4);
-}
-
-#[test]
 fn status_matches_room_case_only_on_windows() {
     let (_dir, store) = fixture();
     post_at(
@@ -521,7 +463,8 @@ fn status_matches_room_case_only_on_windows() {
         status_json(&store),
         serde_json::json!({
             "openCount": 1, "hasBlocking": true, "rooms": [{
-                "roomKey": "db3c7af2e448c3da9cd6bb0da3917498", "count": 1, "blocking": true
+                "roomKey": "db3c7af2e448c3da9cd6bb0da3917498", "count": 1, "blocking": true,
+                "question": "Which one?"
             }]
         })
     );
@@ -593,7 +536,8 @@ fn status_tracks_blocking_origin_only_during_user_turns() {
     let root = "/a/Foo/.ac/room-1-x/__agent_a";
     let a = post_at(&store, "Foo:room-1-x/a", root, false);
     let room = serde_json::json!({
-        "roomKey": room_key(root, "room-1-x").unwrap(), "count": 1, "blocking": false
+        "roomKey": room_key(root, "room-1-x").unwrap(), "count": 1, "blocking": false,
+        "question": "Which one?"
     });
     let normal = serde_json::json!({"openCount": 1, "hasBlocking": false, "rooms": [room]});
     assert_eq!(status_json(&store), normal);

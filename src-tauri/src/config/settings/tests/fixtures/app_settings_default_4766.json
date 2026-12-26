@@ -11,6 +11,7 @@
   "apiServerEnabled": false,
   "archivedProjectPaths": [],
   "autoGenerateTaskTitle": true,
+  "autoHideGroupRail": true,
   "autoSelfClearByAgent": {},
   "autoSelfClearEnabled": true,
   "branchStalenessEnabled": true,

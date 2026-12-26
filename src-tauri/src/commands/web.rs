@@ -1,6 +1,6 @@
 //! Glue between the web server and the desktop app: builds `WsState` and implements
-//! `WebOperations`, `AgentUpdateOperations` and `QuestionBoardOperations` for
-//! `tauri::AppHandle`.
+//! `WebOperations`, `AgentUpdateOperations`, `QuestionBoardOperations` and
+//! `RoomStopsOperations` for `tauri::AppHandle`.
 //! Exposes no Tauri commands and owns no state; operations delegate to desktop command code
 //! (`commands::session`, `commands::config`, `commands::ac_discovery`, `commands::pty`)
 //! and agency template ops to `crate::cli::agency_templates`.
@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use uuid::Uuid;
 
 use crate::agent_update::{
@@ -21,7 +21,9 @@ use crate::commands::ac_discovery::AcDiscoveryResult;
 use crate::commands::config::{
     ApplyCodingAgentProfileSelectionRequest, ApplyCodingAgentProfileSelectionResult,
 };
+use crate::commands::room_stops::ask_room_stops;
 use crate::config::projects::ProjectRegistration;
+use crate::config::room_stops::{EntryMark, RoomStopsRequest};
 use crate::config::settings::SettingsState;
 use crate::phone::mailbox::host::QuestionHost;
 use crate::pty::manager::PtyManager;
@@ -32,8 +34,8 @@ use crate::session::session::SessionInfo;
 use crate::web::automation_page::AutomationPage;
 use crate::web::broadcast::WsClient;
 use crate::web::commands::{
-    AgentUpdateOperations, QuestionBoardOperations, QuestionBoardResult,
-    UiAutomationPageOperations, WebOperations, WebSessionCreate,
+    AgentUpdateOperations, QuestionBoardOperations, QuestionBoardResult, RoomStopsOperations,
+    RoomStopsResult, UiAutomationPageOperations, WebOperations, WebSessionCreate,
 };
 
 mod question_notice;
@@ -307,6 +309,38 @@ impl QuestionBoardOperations for tauri::AppHandle {
                 .map_err(|e| format!("question board task failed: {e}"))?
                 .map_err(|e| e.to_string())?;
             serde_json::to_value(status).map_err(|e| e.to_string())
+        })
+    }
+
+    /// Tells the desktop windows only: other browser clients have their own view.
+    fn question_board_view_changed(
+        &self,
+        project: String,
+        room: String,
+    ) -> QuestionBoardResult<'_> {
+        Box::pin(async move {
+            let view = json!({ "project": project, "room": room });
+            self.emit("question_board_view", view)
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
+        })
+    }
+}
+
+/// Reads the mark a browser sent; an unknown one is an error.
+fn read_room_mark(mark: Value) -> Result<EntryMark, String> {
+    serde_json::from_value(mark).map_err(|e| format!("Invalid field mark: {e}"))
+}
+
+impl RoomStopsOperations for tauri::AppHandle {
+    fn room_stops_list(&self) -> RoomStopsResult<'_> {
+        Box::pin(ask_room_stops(self, RoomStopsRequest::List))
+    }
+
+    fn room_stops_mark(&self, path: String, mark: Value) -> RoomStopsResult<'_> {
+        Box::pin(async move {
+            let mark = read_room_mark(mark)?;
+            ask_room_stops(self, RoomStopsRequest::Mark { path, mark }).await
         })
     }
 }
