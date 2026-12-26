@@ -5,8 +5,11 @@
 #[cfg(unix)]
 use std::process::Command;
 use std::time::Duration as StdDuration;
+use wall_clock as library;
 use wall_clock::{DateTime, Duration, FixedOffset, Local, NaiveDateTime, SecondsFormat, Utc, Zone};
 use wall_clock::{LocalResult, TimeZone as _};
+
+mod fixed_values;
 
 const STAMP: &str = "%Y%m%d-%H%M%S";
 const PATTERNS: [&str; 10] = [
@@ -279,6 +282,47 @@ fn a_failed_reread_keeps_the_zone() {
     expect(36000, "cut short");
     std::fs::copy("/usr/share/zoneinfo/Asia/Kolkata", &file).unwrap();
     expect(19800, "another zone");
+}
+
+/// The zone the system names, used when `TZ` names none, stays when it cannot be read again.
+///
+/// `chrono` does not do this: a new thread changes to UTC. The process opens files until the
+/// system allows no more, so every read fails and nothing in the machine changes.
+///
+/// Known limit: on a machine in UTC, to keep the zone and to fall back to UTC look the same. CI
+/// sets another zone on Linux and gives its offset in `WALL_CLOCK_SYSTEM_OFFSET`. On macOS this
+/// runs in CI but cannot tell them apart; the code is the same.
+#[cfg(unix)]
+#[test]
+fn a_zone_the_system_names_is_kept() {
+    if std::env::var_os(CHILD).is_none() {
+        // Some machines allow a billion open files. This limit is only for the child.
+        let run = Command::new("sh")
+            .args(["-c", "ulimit -n 64 && exec \"$0\" \"$@\""])
+            .arg(std::env::current_exe().unwrap())
+            .args(["--exact", "a_zone_the_system_names_is_kept"])
+            .env("TZ", "Not/A_Zone")
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&run.stdout);
+        // A name that matches no test also exits with 0.
+        return assert!(run.status.success() && text.contains("1 passed"), "{text}");
+    }
+    let offset = || {
+        std::thread::sleep(StdDuration::from_millis(1100));
+        let at = DateTime::from_timestamp(1_751_328_000, 0).unwrap();
+        at.with_timezone(&Local).offset().local_minus_utc()
+    };
+    let named = offset();
+    if let Ok(expected) = std::env::var("WALL_CLOCK_SYSTEM_OFFSET") {
+        assert_eq!(named.to_string(), expected, "the zone of the machine");
+    }
+    let open = || std::fs::File::open("/dev/null").ok();
+    let held: Vec<_> = std::iter::from_fn(open).collect();
+    let kept = offset();
+    drop(held);
+    assert_eq!(kept, named);
 }
 
 /// Windows has no `TZ`: CI sets the zone of the machine and names it in the variable.

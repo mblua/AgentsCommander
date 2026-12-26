@@ -1,4 +1,5 @@
 //! Compares this crate with the real `chrono`, result by result.
+use real_chrono as library;
 use real_chrono as theirs;
 use real_chrono::{Datelike as _, TimeZone as _, Timelike as _};
 use std::fmt::Write as _;
@@ -8,6 +9,8 @@ use std::process::Command;
 use std::time::SystemTime;
 use wall_clock as ours;
 use wall_clock::{TimeZone as _, Timelike as _};
+
+mod fixed_values;
 
 const DAY: i64 = 86_400;
 /// 10000-01-01T00:00:00Z.

@@ -3079,11 +3079,22 @@ jobs:
         shell: bash
         run: cargo test --locked -p wall-clock --features cron 2>&1 | tee wall-clock-test.log
 
+      # The runner is in UTC, where a test cannot tell a kept zone from the fallback.
+      - name: Test wall clock in another Linux time zone
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          WALL_CLOCK_SYSTEM_OFFSET: "19800"
+        run: |
+          sudo ln -sf /usr/share/zoneinfo/Asia/Kolkata /etc/localtime
+          cargo test --locked -p wall-clock --features cron --test frozen_record
+          sudo ln -sf /usr/share/zoneinfo/Etc/UTC /etc/localtime
+
       - name: Test wall clock in other Windows time zones
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          foreach ($zone in 'Pacific Standard Time', 'W. Europe Standard Time', 'AUS Eastern Standard Time', 'Pacific SA Standard Time') {
+          foreach ($zone in 'Pacific Standard Time', 'W. Europe Standard Time', 'AUS Eastern Standard Time', 'Pacific SA Standard Time', 'Argentina Standard Time') {
             tzutil /s $zone
             if ((tzutil /g) -ne $zone) { throw "time zone not set: $zone" }
             $env:WALL_CLOCK_WINDOWS_ZONE = $zone
