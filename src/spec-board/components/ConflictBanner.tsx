@@ -17,12 +17,17 @@ const ConflictBanner: Component = () => {
 
   const handleSaveAs = async () => {
     if (!specBoardStore.docId) return;
-    const doc = await SpecBoardAPI.pickSave(
-      specBoardStore.docId,
-      specBoardStore.content,
-      specBoardStore.repoRoot
-    );
-    if (doc) setSpecBoardStore(doc);
+    try {
+      const doc = await SpecBoardAPI.pickSave(
+        specBoardStore.docId,
+        specBoardStore.content,
+        specBoardStore.repoRoot
+      );
+      if (doc) setSpecBoardStore(doc);
+    } catch (e) {
+      console.error(e);
+      setSpecBoardStore("actionError", String(e));
+    }
   };
 
   return (

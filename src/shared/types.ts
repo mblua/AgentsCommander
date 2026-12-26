@@ -2218,9 +2218,7 @@ export interface SpecBoardDocument {
   docId: string;
   repoRoot: string;
   path: string | null;
-  fileKind: SpecBoardFileKind;
   content: string;
-  diagramSource: string;
   dirty: boolean;
   conflict: SpecBoardConflict | null;
   versionIndex: number;
@@ -2228,12 +2226,9 @@ export interface SpecBoardDocument {
   updatedAtMs: number;
 }
 
-export type SpecBoardFileKind = "mermaid" | "markdown";
-
 export interface SpecBoardConflict {
   path: string;
   pendingExternalContent: string;
-  pendingExternalDiagramSource: string;
   detectedAtMs: number;
 }
 
@@ -2243,7 +2238,6 @@ export interface SpecBoardSnapshot {
   createdAtMs: number;
   source: SpecBoardSnapshotSource;
   content: string;
-  diagramSource: string;
   hash: string;
 }
 
@@ -2253,7 +2247,6 @@ export interface SpecBoardChangedEvent {
   docId: string;
   path: string | null;
   content: string;
-  diagramSource: string;
   versionIndex: number;
   versionCount: number;
   external: boolean;

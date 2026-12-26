@@ -245,7 +245,7 @@ pub(crate) fn install_container_route_remover(pty_mgr: &Arc<Mutex<PtyManager>>) 
 // sees a pending update.
 pub type UpdateCheckState = Arc<std::sync::OnceLock<update_check::UpdateInfo>>;
 
-/// Floating spec/Mermaid board document state.
+/// Floating Spec Board document state.
 pub type SpecBoardState = Arc<tokio::sync::RwLock<commands::spec_board::SpecBoardManager>>;
 
 /// #632 - hard ceiling on the shutdown reaper cleanup. For jobbed sessions the Job
