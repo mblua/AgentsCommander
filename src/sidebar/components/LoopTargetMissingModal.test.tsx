@@ -155,4 +155,13 @@ describe("LoopTargetMissingModal", () => {
     ).toBe(true);
     expect(byTestId<HTMLButtonElement>(`loopTargetMissing.${action}.other`).disabled).toBe(false);
   });
+
+  it("shows an invalid cron expression without blaming the room", async () => {
+    dispose = mount({ alerts: [alert({ error: "Invalid cron expression: bad list" })] });
+    await waitFor(() => expect(byTestId("loopTargetMissing.modal")).toBeTruthy());
+    const text = byTestId("loopTargetMissing.modal").textContent ?? "";
+    expect(text).toContain("Loops that cannot run");
+    expect(text).toContain("Invalid cron expression: bad list");
+    expect(text).not.toContain("does not exist");
+  });
 });
