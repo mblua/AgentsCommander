@@ -291,11 +291,26 @@ const QuestionsApp: Component = () => {
   if (pageView.inApp) {
     const project = createMemo(() => filters().project);
     const room = createMemo(() => filters().room);
+    let connections = 0;
+    const report = async () => {
+      const sentOn = connections;
+      try {
+        await QuestionBoardAPI.reportView(project(), room());
+      } catch (error) {
+        console.error("Failed to report the question board view:", error);
+      }
+      // Begun before a reconnection, it may have arrived after a newer report.
+      if (sentOn !== connections && !disposed) void report();
+    };
     createEffect(() => {
-      if (!loaded()) return;
-      QuestionBoardAPI.reportView(project(), room()).catch((error) =>
-        console.error("Failed to report the question board view:", error));
+      if (loaded()) void report();
     });
+    // A report made offline is lost: repeat the current one on every reconnection.
+    const listening = QuestionBoardAPI.onConnected(() => {
+      connections++;
+      if (loaded()) void report();
+    });
+    onCleanup(() => void listening.then((off) => off()));
   }
 
   const changeRoom = async (key: string, hidden: boolean) => {

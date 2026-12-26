@@ -273,11 +273,64 @@ describe("reports to the app", () => {
     expect(shown()).toEqual([2]);
   });
 
+  it("repeats the current view when the connection is back", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await open(IN_APP);
+    fake.setConnectionState({ state: "disconnected", generation: 1 });
+    fake.reject("question_board_view_changed", "offline");
+    choose("room", "room-1");
+    await flush();
+    fake.clearCalls();
+    fake.resolve("question_board_view_changed", { ok: true });
+    fake.setConnectionState({ state: "connected", generation: 2 });
+    await flush();
+    expect(reports()).toEqual([{ project: "p", room: "room-1" }]);
+    expect(root!.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("ends on the current view when older reports arrive late", async () => {
+    await open(IN_APP);
+    const arrived: unknown[] = [];
+    const waiting: (() => void)[] = [];
+    let online = false;
+    // Like the web transport: a request made offline waits, and goes out in any order.
+    fake.onInvoke("question_board_view_changed", async ({ room }) => {
+      if (!online) await new Promise<void>((resolve) => { waiting.push(resolve); });
+      arrived.push(room);
+    });
+    fake.setConnectionState({ state: "disconnected", generation: 1 });
+    choose("room", "room-1");
+    choose("room", "");
+    online = true;
+    fake.setConnectionState({ state: "connected", generation: 2 });
+    await flush();
+    waiting.reverse().forEach((send) => send());
+    await flush();
+    expect(arrived).toContain("room-1");
+    expect(arrived.at(-1)).toBe("");
+  });
+
+  it("does not report a reconnection before the first load or after closing", async () => {
+    const reconnect = () => fake.setConnectionState({ state: "connected", generation: 2 });
+    await open(IN_APP, new Promise(() => {}));
+    reconnect();
+    expect(reports()).toEqual([]);
+    close();
+    await open(IN_APP);
+    close();
+    await flush();
+    fake.clearCalls();
+    reconnect();
+    expect(reports()).toEqual([]);
+  });
+
   it.each([FOCUSED, "/?window=questions"])("reports nothing from %s", async (url) => {
     await open(url);
     choose("room", "room-1");
     choose("room", "");
     await refresh([ROWS[2]]);
+    fake.setConnectionState({ state: "connected", generation: 2 });
+    await flush();
     expect(reports()).toEqual([]);
   });
 });
