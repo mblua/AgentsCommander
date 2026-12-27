@@ -251,6 +251,7 @@ export const SESSION_WARNING_KINDS = [
   "outside-mount",
   "no-value",
   "protocol-mismatch", "self-handoff-failed",
+  "instructions-too-large",
 ] as const;
 
 export type SessionWarningKind = (typeof SESSION_WARNING_KINDS)[number];

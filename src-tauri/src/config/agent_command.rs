@@ -69,7 +69,8 @@ pub use crate::config::command_text::{
 };
 pub use instructions::{
     default_instructions_filename_for_command, is_safe_instructions_filename,
-    managed_instructions_filenames, resolve_instructions_filename, resolve_target_filename,
+    managed_instructions_filenames, resolve_instructions_filename, resolve_instructions_size_limit,
+    resolve_target_filename, InstructionsSizeLimit,
 };
 #[cfg(test)]
 use matching::resolve_portable_reference_logged;

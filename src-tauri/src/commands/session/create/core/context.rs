@@ -30,8 +30,11 @@ use crate::commands::session::resume_probe::effective_codex_home_for_backend;
 use crate::commands::session::resume_probe::injected_claude_config_dir_for_copy;
 use crate::commands::session::resume_probe::should_inject_continue;
 use crate::commands::session::resume_probe::should_inject_fresh_session_id;
+use crate::config::agent_command::InstructionsSizeLimit;
+use crate::config::session_context::MaterializedContext;
 use crate::config::settings::SettingsState;
 use crate::pty::backend::SessionBackendKind;
+use crate::pty::container_paths::ContainerEnvWarning;
 use crate::pty::container_paths::CLAUDE_CONFIG_DIR_KEY;
 use crate::resource_monitor::ResourceMonitorState;
 use crate::session::manager::SessionManager;
@@ -42,6 +45,8 @@ use crate::session::session::SessionStatus;
 use std::sync::Arc;
 use tauri::Manager;
 use uuid::Uuid;
+
+pub const WARNING_KIND_INSTRUCTIONS_TOO_LARGE: &str = "instructions-too-large";
 
 pub(crate) async fn prepare<'a: 'b, 'b, R: tauri::Runtime>(
     ctx: &'b CreateBodyContext<'a, R>,
@@ -277,7 +282,7 @@ pub(crate) async fn prepare_instructions<'a: 'b, 'b, R: tauri::Runtime>(
     // configured agent's filename for cleanup. Computed under a single settings
     // read guard that is dropped before any filesystem I/O (no guard across the
     // materialize call).
-    let (target_filename, managed_filenames, auto_self_clear) = {
+    let (target_filename, managed_filenames, auto_self_clear, size_limit) = {
         let settings_state = app.state::<SettingsState>();
         let cfg = match settings_state.current_read().await {
             Ok(cfg) => cfg,
@@ -294,7 +299,12 @@ pub(crate) async fn prepare_instructions<'a: 'b, 'b, R: tauri::Runtime>(
         // CodingAgentKind provider tuning.
         let auto_self_clear =
             resolve_launch_auto_self_clear(&cfg, shell, cwd, input.pending.is_coordinator);
-        (target, managed, auto_self_clear)
+        let size_limit = crate::config::agent_command::resolve_instructions_size_limit(
+            input.pending.agent_id.as_deref(),
+            &cfg,
+            input.pending.agent_kind,
+        );
+        (target, managed, auto_self_clear, size_limit)
     };
 
     if let Some(ref target_filename) = target_filename {
@@ -343,7 +353,10 @@ pub(crate) async fn prepare_instructions<'a: 'b, 'b, R: tauri::Runtime>(
             }
         };
         match context_result {
-            Ok(_) => {}
+            Ok(Some(written)) => {
+                warn_oversized_instructions(&mut input, size_limit, target_filename, &written);
+            }
+            Ok(None) => {}
             Err(e) => {
                 notify_replica_context_failure(app, owned_replacement, &e);
                 return Err(rollback_context(ctx, input, e).await);
@@ -352,6 +365,24 @@ pub(crate) async fn prepare_instructions<'a: 'b, 'b, R: tauri::Runtime>(
     }
 
     backend::spawn(ctx, input).await
+}
+
+/// Queues a session warning when the instructions file just written is over the
+/// agent's limit. Without a limit it does nothing; it never fails the launch.
+fn warn_oversized_instructions(
+    input: &mut ContextReady,
+    size_limit: Option<InstructionsSizeLimit>,
+    filename: &str,
+    written: &MaterializedContext,
+) {
+    let message = size_limit.and_then(|limit| limit.exceeded_message(filename, written.bytes));
+    if let Some(message) = message {
+        input.session_env_warnings.push(ContainerEnvWarning {
+            key: filename.to_string(),
+            kind: WARNING_KIND_INSTRUCTIONS_TOO_LARGE,
+            message,
+        });
+    }
 }
 
 /// Releases the launch permit, drops the manager and rolls back the pre-created
@@ -511,7 +542,7 @@ struct ContextWorkInput<'a> {
 async fn run_context_work<R: tauri::Runtime>(
     ctx: &CreateBodyContext<'_, R>,
     input: ContextWorkInput<'_>,
-) -> Result<Result<Option<String>, String>, impl std::fmt::Display + use<R>> {
+) -> Result<Result<Option<MaterializedContext>, String>, impl std::fmt::Display + use<R>> {
     let ContextWorkInput {
         target_filename,
         managed_filenames,
