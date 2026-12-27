@@ -17,7 +17,6 @@ ignore = [
   { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained, via zbus (Linux)" },
   { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained, via zbus (Linux)" },
   { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained, via zbus (Linux)" },
-  { id = "RUSTSEC-2026-0543", reason = "#4787: chrono unmaintained, no fixed release" },
 ]
 
 [licenses]
