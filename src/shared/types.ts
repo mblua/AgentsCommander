@@ -37,6 +37,8 @@ export interface AgentConfig {
   envs: CodingAgentEnv[];
   isolatedHome: boolean;
   instructionsFilename?: string;
+  /** Size in bytes above which a launch warns; omitted means the command's default. */
+  instructionsMaxBytes?: number;
   configSeed?: ConfigSeedConfig;
   contextRegex?: string;
   backend?: AgentBackendConfig;
@@ -251,6 +253,7 @@ export const SESSION_WARNING_KINDS = [
   "outside-mount",
   "no-value",
   "protocol-mismatch", "self-handoff-failed",
+  "instructions-too-large",
 ] as const;
 
 export type SessionWarningKind = (typeof SESSION_WARNING_KINDS)[number];

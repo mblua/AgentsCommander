@@ -46,7 +46,6 @@ use self::legacy_detection::{
     LegacyRenderedDefaultContext, LEGACY_GIT_SCOPE_WITHOUT_MATRIX_BEFORE_1072,
     LEGACY_GIT_SCOPE_WITH_MATRIX_BEFORE_1072, WORKGROUP_GIT_SCOPE_BEFORE_ROOM_RENAME,
 };
-pub(crate) use self::materialize::materialize_agent_context_file_with_filename_activated;
 #[cfg(test)]
 use self::materialize::{
     is_generated_context_filename, is_link_or_reparse, resolve_session_context_content,
@@ -55,6 +54,9 @@ use self::materialize::{
 pub use self::materialize::{
     materialize_agent_context_file, materialize_agent_context_file_with_filename,
     sweep_context_cache_at_startup, sweep_context_cache_dir,
+};
+pub(crate) use self::materialize::{
+    materialize_agent_context_file_with_filename_activated, MaterializedContext,
 };
 pub use self::repos::git_ceiling_directories_for_session_root;
 #[cfg(test)]

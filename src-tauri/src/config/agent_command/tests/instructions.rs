@@ -269,4 +269,86 @@ fn is_safe_instructions_filename_rejects_unsafe_names() {
     );
 }
 
+fn size_limit(
+    agent: AgentConfig,
+    launched: Option<crate::session::profile::CodingAgentKind>,
+) -> Option<InstructionsSizeLimit> {
+    let id = agent.id.clone();
+    let settings = AppSettings {
+        agents: vec![agent],
+        ..AppSettings::default()
+    };
+    resolve_instructions_size_limit(Some(&id), &settings, launched)
+}
+
+fn agent_with_max_bytes(command: &str, max_bytes: Option<u32>) -> AgentConfig {
+    let mut configured = agent("configured", command);
+    configured.instructions_max_bytes = max_bytes;
+    configured
+}
+
+/// An `agy` agent saved before the field existed gets the verified limit, and only a
+/// file larger than it warns.
+#[test]
+fn registered_agy_without_the_field_warns_only_above_24000_bytes() {
+    let stored: AgentConfig = serde_json::from_value(serde_json::json!({
+        "id": "agy",
+        "label": "My Antigravity",
+        "command": "agy",
+        "color": "#000000",
+    }))
+    .expect("agent stored without instructionsMaxBytes");
+    let limit = size_limit(stored, None).expect("agy has a verified limit");
+    assert_eq!(limit.max_bytes, 24_000);
+    assert_eq!(limit.exceeded_message("AGENTS.md", 24_000), None);
+    assert_eq!(
+        limit.exceeded_message("AGENTS.md", 24_001).as_deref(),
+        Some(concat!(
+            "AGENTS.md for My Antigravity is 24001 bytes, 1 over its 24000-byte limit. ",
+            "The agent may not read the rest. Shorten its instructions, ",
+            "or change the limit in Settings > Coding Agents."
+        ))
+    );
+}
+
+/// The configured executable decides first: detection over the whole command reads
+/// `agy --model claude-x` as Claude. A wrapper falls back to the launched kind.
+#[test]
+fn instructions_size_limit_kind_comes_from_the_executable_then_the_launch() {
+    use crate::session::profile::CodingAgentKind;
+    let by_path = agent("agy", "/usr/bin/agy --model claude-x");
+    let limit = size_limit(by_path, Some(CodingAgentKind::Claude));
+    assert_eq!(limit.map(|limit| limit.max_bytes), Some(24_000));
+    let wrapped = agent("agy", "cmd /c agy");
+    let limit = size_limit(wrapped, Some(CodingAgentKind::Antigravity));
+    assert_eq!(limit.map(|limit| limit.max_bytes), Some(24_000));
+}
+
+#[test]
+fn instructions_size_limit_prefers_a_positive_agent_value() {
+    let max_bytes = |command: &str, own: Option<u32>| {
+        size_limit(agent_with_max_bytes(command, own), None).map(|limit| limit.max_bytes)
+    };
+    assert_eq!(max_bytes("agy", Some(30_000)), Some(30_000));
+    assert_eq!(max_bytes("agy", Some(0)), Some(24_000));
+    assert_eq!(max_bytes("agy", None), Some(24_000));
+    for command in ["claude", "codex", "pi", "opencode", "my-custom-agent"] {
+        assert_eq!(max_bytes(command, None), None, "command={command:?}");
+    }
+    assert_eq!(max_bytes("claude", Some(5_000)), Some(5_000));
+}
+
+#[test]
+fn instructions_size_limit_without_a_registered_agent_uses_the_launched_kind() {
+    use crate::session::profile::CodingAgentKind;
+    let launched = Some(CodingAgentKind::Antigravity);
+    assert_eq!(
+        resolve_instructions_size_limit(None, &AppSettings::default(), launched),
+        Some(InstructionsSizeLimit {
+            agent_label: "agy".to_string(),
+            max_bytes: 24_000,
+        })
+    );
+}
+
 // Auto-create OPENCODE_CONFIG_DIR before spawn.

@@ -162,6 +162,13 @@ pub(crate) fn resolve_session_context_content_with_activation(
     Ok(Some(content))
 }
 
+/// Instructions file written for a launch: its path and its size in UTF-8 bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MaterializedContext {
+    pub(crate) path: String,
+    pub(crate) bytes: u64,
+}
+
 /// Delete stale agent-specific context files from a replica cwd and rewrite the
 /// current resolved context into the single configured filename required by the
 /// coding agent being launched. `extra_managed_filenames` are additional names
@@ -193,6 +200,7 @@ pub fn materialize_agent_context_file_with_filename(
         repo_mounts,
         None,
     )
+    .map(|written| written.map(|context| context.path))
 }
 
 /// Stage F: same as [`materialize_agent_context_file_with_filename`] but
@@ -208,7 +216,7 @@ pub(crate) fn materialize_agent_context_file_with_filename_activated(
     auto_self_clear: bool,
     repo_mounts: Option<&crate::pty::container_repos::RepoMountResolution>,
     activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<MaterializedContext>, String> {
     let content = match resolve_session_context_content_with_activation(
         cwd,
         is_coordinator,
@@ -228,7 +236,7 @@ pub(crate) fn materialize_resolved_context_file(
     target_filename: &str,
     extra_managed_filenames: &[String],
     content: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Option<MaterializedContext>, String> {
     // String-level guard (path escape): never write outside the root, even if a
     // direct `pub` caller bypassed settings validation. The on-disk link checks
     // below guard against state no string validation can detect.
@@ -318,7 +326,10 @@ pub(crate) fn materialize_resolved_context_file(
         target_path.display()
     );
 
-    Ok(Some(target_path.to_string_lossy().to_string()))
+    Ok(Some(MaterializedContext {
+        path: target_path.to_string_lossy().to_string(),
+        bytes: content.len() as u64,
+    }))
 }
 
 /// True iff `meta` is a symlink or (Windows) any reparse point (junction).

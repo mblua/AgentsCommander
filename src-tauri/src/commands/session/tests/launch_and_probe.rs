@@ -228,6 +228,7 @@ fn configured_pi_materialization_wires_auto_self_clear_to_agents_md() {
             envs: Vec::new(),
             isolated_home: false,
             instructions_filename: Some("AGENTS.md".to_string()),
+            instructions_max_bytes: None,
             config_seed: None,
             context_regex: None,
             blocking_menus: None,
@@ -288,6 +289,7 @@ pub(super) fn inert_pi_spawn() -> crate::config::agent_command::AgentSpawnComman
             envs: Vec::new(),
             isolated_home: false,
             instructions_filename: None,
+            instructions_max_bytes: None,
             config_seed: None,
             context_regex: None,
             blocking_menus: None,
@@ -297,6 +299,95 @@ pub(super) fn inert_pi_spawn() -> crate::config::agent_command::AgentSpawnComman
     };
     crate::config::agent_command::resolve_agent_spawn_command(&settings, "pi", None, None, false)
         .expect("Pi test spawn should resolve without filesystem preparation")
+}
+
+/// Real launch of the registered agent `agent_id` in `cwd`; returns its session info.
+async fn launch_registered_agent(
+    app: &tauri::App<tauri::test::MockRuntime>,
+    settings: &AppSettings,
+    agent_id: &str,
+    cwd: &str,
+) -> SessionInfo {
+    let spawn = super::super::build_configured_agent_spawn_for_cwd(settings, agent_id, cwd, None)
+        .expect("resolve the configured spawn")
+        .expect("the agent is registered");
+    let session_mgr = Arc::clone(&app.state::<Arc<tokio::sync::RwLock<SessionManager>>>());
+    let pty_mgr = Arc::clone(&app.state::<Arc<Mutex<crate::pty::manager::PtyManager>>>());
+    super::super::create_session_inner(
+        app.handle(),
+        &session_mgr,
+        &pty_mgr,
+        spawn.shell.clone(),
+        spawn.shell_args.clone(),
+        cwd.to_string(),
+        Some(agent_id.to_string()),
+        Some(agent_id.to_string()),
+        Some(spawn.trusted_agent_label.clone()),
+        true,
+        Vec::new(),
+        true,
+        Some(spawn),
+        None,
+        None,
+        CreateSelectionIntent::User,
+    )
+    .await
+    .expect("a size warning never blocks the launch")
+}
+
+/// A generated instructions file over the agent's limit warns once with its real size
+/// in bytes; under the limit nothing is said. Both sessions start.
+#[tokio::test]
+async fn launch_warns_when_generated_instructions_exceed_the_agent_limit() {
+    let (fixture, first, second) = super::support::strict_target_fixture();
+    let ac_root = fixture.path().join("project").join(".ac");
+    for matrix in ["_agent_dev-one", "_agent_dev-two"] {
+        std::fs::write(ac_root.join(matrix).join("Role.md"), "# Role\n\nññññ\n").unwrap();
+    }
+    let mut settings = test_settings();
+    for (agent, (id, max_bytes)) in settings
+        .agents
+        .iter_mut()
+        .zip([("agy-small", 1), ("agy-large", 10_000_000)])
+    {
+        agent.id = id.to_string();
+        agent.label = id.to_string();
+        agent.command = "agy".to_string();
+        agent.instructions_max_bytes = Some(max_bytes);
+    }
+
+    let session_mgr = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let backend = Arc::new(ScriptedSpawnBackend::default());
+    let pty_mgr = Arc::new(Mutex::new(crate::pty::manager::PtyManager::new_for_test(
+        backend.clone(),
+    )));
+    let app = session_test_app(settings.clone(), session_mgr, pty_mgr);
+    let drain_warnings = |session: &SessionInfo| {
+        app.state::<crate::session::warnings::SessionWarningState>()
+            .lock()
+            .unwrap()
+            .drain(Some(&session.id))
+    };
+
+    let small = launch_registered_agent(&app, &settings, "agy-small", &first).await;
+    let generated = std::path::Path::new(&first).join("AGENTS.md");
+    let bytes = std::fs::metadata(&generated).expect("AGENTS.md").len();
+    let text = std::fs::read_to_string(&generated).unwrap();
+    assert!(text.contains("ññññ"), "the origin Role.md is included");
+    assert!(bytes > text.chars().count() as u64);
+    let warnings = drain_warnings(&small);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].kind, "instructions-too-large");
+    assert_eq!(warnings[0].key, "AGENTS.md");
+    let expected = format!("AGENTS.md for agy-small is {bytes} bytes, ");
+    assert!(warnings[0].message.starts_with(&expected), "{warnings:?}");
+
+    let large = launch_registered_agent(&app, &settings, "agy-large", &second).await;
+    assert!(std::path::Path::new(&second).join("AGENTS.md").is_file());
+    let warnings = drain_warnings(&large);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(backend.spawn_count.load(Ordering::SeqCst), 2);
+    close_test_coordinator(&app).await;
 }
 
 fn probe_map() -> ContainerPathMap {
