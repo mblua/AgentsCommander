@@ -20,11 +20,13 @@ import { setSoundsEnabled } from "../../shared/sound";
 import { sessionsStore } from "../stores/sessions";
 import { projectStore } from "../stores/project";
 import { newAgentId, definitionToSeed } from "../../shared/agent-presets";
+import { isPositiveU32 } from "../../shared/coding-agents-transfer";
 import { codingAgentsStore } from "../stores/coding-agents";
 import TrashIcon from "./TrashIcon";
 import { reorderedIds } from "./settings/agentReorderDnd";
 import { createAgentDragReorder } from "./settings/agentDragReorder";
 import { GripIcon } from "./settings/GripIcon";
+import { InstructionsFields } from "./settings/InstructionsFields";
 import { PreflightFields } from "./settings/PreflightFields";
 import { PreflightTestPanel } from "./settings/PreflightTestPanel";
 import { CodingAgentsTransfer, type TransferImportHandler } from "./settings/CodingAgentsTransfer";
@@ -69,7 +71,7 @@ import {
 import {
   AC_MATRIX_ROOT_PLACEHOLDER, AC_REPLICA_ROOT_PLACEHOLDER,
   AC_WORKSPACE_ROOT_PLACEHOLDER, commandExecutableBasename,
-  defaultInstructionsFilename, defaultQuotaSourceForNewAgent,
+  defaultQuotaSourceForNewAgent,
   executableTokenBasename, hasAcPlaceholder,
   hasEnabledEnvKey, isCodexAgent,
   nextAvailableProfileLetter, parseArgvText,
@@ -2042,6 +2044,10 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     if (parsedCommand.error) {
       return `Agent "${agent.label || "Unnamed"}": ${parsedCommand.error}`;
     }
+    if (agent.instructionsMaxBytes !== undefined && !isPositiveU32(agent.instructionsMaxBytes)) {
+      return `Agent "${agent.label || "Unnamed"}": `
+        + "Maximum size must be a whole number from 1 to 4294967295.";
+    }
     return commandFlagError(`Agent "${agent.label || "Unnamed"}"`, parsedCommand.argv);
   };
 
@@ -3884,23 +3890,14 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                 </div>
               </Show>
             </Show>
-            <label class="settings-field">
-              <span class="settings-label">Instructions file</span>
-              <input
-                class="settings-input"
-                value={agent.instructionsFilename ?? ""}
-                onInput={(e) =>
-                  updateAgent(i(), "instructionsFilename", e.currentTarget.value)
-                }
-                placeholder={defaultInstructionsFilename(agent.command)}
-                data-ac-testid={`settings.agentRow.${i()}.instructionsFilename`}
-                data-ac-role="textbox"
-              />
-            </label>
-            <div class="settings-hint">
-              Filename AC writes into the agent root at launch (its AC context +
-              Role.md). Leave blank to use the default shown.
-            </div>
+            <InstructionsFields
+              command={agent.command}
+              filename={agent.instructionsFilename}
+              maxBytes={agent.instructionsMaxBytes}
+              onFilename={(value) => updateAgent(i(), "instructionsFilename", value)}
+              onMaxBytes={(value) => updateAgent(i(), "instructionsMaxBytes", value)}
+              testid={`settings.agentRow.${i()}`}
+            />
             <label class="settings-field">
               <span class="settings-label">Context badge pattern</span>
               <input

@@ -139,6 +139,78 @@ describe("SettingsModal validateAgents", () => {
   });
 });
 
+describe("SettingsModal maximum instructions size", () => {
+  let cleanupDom: (() => void) | null = null;
+
+  beforeEach(() => {
+    cleanupDom = installBrowserDomStubs();
+    resetUiStoresForTests();
+  });
+
+  afterEach(() => {
+    cleanupDom?.();
+    cleanupDom = null;
+    resetUiStoresForTests();
+    document.body.replaceChildren();
+  });
+
+  async function typeMaxBytes(root: HTMLElement, shown: string, text: string): Promise<void> {
+    await ready(root);
+    q<HTMLButtonElement>(root, "settings.agentRow.0.toggle")!.click();
+    const testId = "settings.agentRow.0.instructionsMaxBytes";
+    await waitFor(() => expect(q(root, testId)).toBeTruthy());
+    const input = q<HTMLInputElement>(root, testId)!;
+    expect(input.value).toBe(shown);
+    input.value = text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  async function savedAgent(fake: FakeTransport, root: HTMLElement) {
+    await expectFooterError(root, "");
+    q<HTMLButtonElement>(root, "settings.save")!.click();
+    await waitFor(() => expect(fake.callsFor("save_settings_draft")).toHaveLength(1));
+    const { draft } = fake.lastCall("save_settings_draft")!.args;
+    return JSON.parse(JSON.stringify(draft)).agents[0];
+  }
+
+  it("saves a typed limit", async () => {
+    const { fake, rendered } = render([agent("codex")]);
+    try {
+      await typeMaxBytes(rendered.root, "", "30000");
+      expect((await savedAgent(fake, rendered.root)).instructionsMaxBytes).toBe(30000);
+    } finally {
+      rendered.cleanup();
+    }
+  });
+
+  it("omits a cleared limit", async () => {
+    const { fake, rendered } = render([{ ...agent("codex"), instructionsMaxBytes: 30000 }]);
+    try {
+      await typeMaxBytes(rendered.root, "30000", "");
+      expect(await savedAgent(fake, rendered.root)).not.toHaveProperty("instructionsMaxBytes");
+    } finally {
+      rendered.cleanup();
+    }
+  });
+
+  it("rejects 0 and does not save", async () => {
+    const { fake, rendered } = render([agent("codex")]);
+    try {
+      await typeMaxBytes(rendered.root, "", "0");
+      await expectFooterError(
+        rendered.root,
+        'Agent "Codex": Maximum size must be a whole number from 1 to 4294967295.'
+      );
+      const save = q<HTMLButtonElement>(rendered.root, "settings.save")!;
+      expect(save.disabled).toBe(true);
+      save.click();
+      expect(fake.callsFor("save_settings_draft")).toHaveLength(0);
+    } finally {
+      rendered.cleanup();
+    }
+  });
+});
+
 // Base/profile labels and canonical keys on save after a mixed-key reload.
 describe("SettingsModal command field labels and writes", () => {
   let cleanupDom: (() => void) | null = null;

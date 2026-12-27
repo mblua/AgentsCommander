@@ -37,6 +37,8 @@ export interface AgentConfig {
   envs: CodingAgentEnv[];
   isolatedHome: boolean;
   instructionsFilename?: string;
+  /** Size in bytes above which a launch warns; omitted means the command's default. */
+  instructionsMaxBytes?: number;
   configSeed?: ConfigSeedConfig;
   contextRegex?: string;
   backend?: AgentBackendConfig;

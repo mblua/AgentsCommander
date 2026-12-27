@@ -452,6 +452,16 @@ export function defaultInstructionsFilename(command: string): string {
   return "AGENTS.md";
 }
 
+/** Copies `ANTIGRAVITY_PROFILE.instructions_max_bytes` from `src-tauri/src/session/profile.rs`;
+ *  InstructionsFields.test.tsx keeps them in sync. */
+export const ANTIGRAVITY_INSTRUCTIONS_MAX_BYTES = 24_000;
+
+/** The size limit AC applies when the agent sets none; `null` means no limit. */
+export function defaultInstructionsMaxBytes(command: string): number | null {
+  const stem = commandExecutableStem(command);
+  return stem === "agy" || stem === "antigravity" ? ANTIGRAVITY_INSTRUCTIONS_MAX_BYTES : null;
+}
+
 export const CLAUDE_CONTEXT_REGEX =
   String.raw`(?:^ {2}Context [░█]+|^.*?\[[^\]]+\] ctx|\| ctx) (\d{1,3})%|\| ctx --`;
 export const CODEX_CONTEXT_REGEX = String.raw`^ {2}(?:.*· )?Context (\d{1,3})% used`;
