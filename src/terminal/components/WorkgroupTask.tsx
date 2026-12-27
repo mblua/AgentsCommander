@@ -6,6 +6,7 @@ import { Portal } from "solid-js/web";
 import { terminalStore } from "../stores/terminal";
 import { TaskAPI } from "../../shared/ipc";
 import { pathHasEntityDirSegment } from "../../shared/entity-prefix";
+import { requestShowRoom } from "../../shared/show-room";
 import TaskCleanConfirmModal from "./TaskCleanConfirmModal";
 
 /** Clean rejects with { code, message }; older/other rejects stay plain values. */
@@ -101,7 +102,7 @@ function hasWorkgroupContext(cwd: string): boolean {
   return pathHasEntityDirSegment(cwd);
 }
 
-const WorkgroupTask: Component = () => {
+const WorkgroupTask: Component<{ detached?: boolean }> = (props) => {
   const [editing, setEditing] = createSignal(false);
   const [titleDraft, setTitleDraft] = createSignal("");
   const [confirmingClean, setConfirmingClean] = createSignal(false);
@@ -294,6 +295,14 @@ const WorkgroupTask: Component = () => {
     }
   };
 
+  const showRoom = () => {
+    setError(null);
+    requestShowRoom(cwd(), props.detached === true).catch((err: unknown) => {
+      console.error("[show-room] the main window did not answer:", err);
+      setError("The room could not be shown. Try again.");
+    });
+  };
+
   const onInputRef = (el: HTMLInputElement) => {
     requestAnimationFrame(() => {
       el.focus();
@@ -303,118 +312,138 @@ const WorkgroupTask: Component = () => {
 
 
   return (
-    <div data-ac-testid="workgroupTask.root" data-ac-role="surface" class="workgroup-task-panel">
-      <div class="workgroup-task-header">
-        <div class="workgroup-task-label">
-          TASK
-          <Show when={readable()}>
-            <span>: </span>
-            <span data-ac-testid="workgroupTask.title" data-ac-role="surface" ref={titleAnchor}
-              class="workgroup-task-title" tabIndex={0}
-              aria-describedby={tooltipStatus() !== null ? tooltipId : undefined}
-              onPointerEnter={() => enterTooltip("title")}
-              onPointerLeave={() => leaveTooltip("title")}
-              onFocus={tooltip.focus}
-              onBlur={tooltip.blur}
-              onKeyDown={tooltipKeyDown}>{taskTitle()}</span>
-          </Show>
+    <div class="workgroup-task-row">
+      <div data-ac-testid="workgroupTask.root" data-ac-role="surface" class="workgroup-task-panel">
+        <div class="workgroup-task-header">
+          <div class="workgroup-task-label">
+            TASK
+            <Show when={readable()}>
+              <span>: </span>
+              <span data-ac-testid="workgroupTask.title" data-ac-role="surface" ref={titleAnchor}
+                class="workgroup-task-title" tabIndex={0}
+                aria-describedby={tooltipStatus() !== null ? tooltipId : undefined}
+                onPointerEnter={() => enterTooltip("title")}
+                onPointerLeave={() => leaveTooltip("title")}
+                onFocus={tooltip.focus}
+                onBlur={tooltip.blur}
+                onKeyDown={tooltipKeyDown}>{taskTitle()}</span>
+            </Show>
+          </div>
+          <div class="workgroup-task-actions">
+            <button
+              class="workgroup-task-action"
+              onClick={startEditing}
+              disabled={editDisabled()}
+              data-ac-testid="workgroupTask.edit" data-ac-role="button"
+              title="Edit TASK title"
+              type="button"
+            >
+              &#x270E;
+            </button>
+            <button
+              class="workgroup-task-action"
+              onClick={requestClean}
+              disabled={cleanDisabled()}
+              data-ac-testid="workgroupTask.clean" data-ac-role="button"
+              title="Clean TASK (reset for new topic)"
+              type="button"
+            >
+              &#x1F9F9;
+            </button>
+          </div>
         </div>
-        <div class="workgroup-task-actions">
-          <button
-            class="workgroup-task-action"
-            onClick={startEditing}
-            disabled={editDisabled()}
-            data-ac-testid="workgroupTask.edit" data-ac-role="button"
-            title="Edit TASK title"
-            type="button"
-          >
-            &#x270E;
-          </button>
-          <button
-            class="workgroup-task-action"
-            onClick={requestClean}
-            disabled={cleanDisabled()}
-            data-ac-testid="workgroupTask.clean" data-ac-role="button"
-            title="Clean TASK (reset for new topic)"
-            type="button"
-          >
-            &#x1F9F9;
-          </button>
-        </div>
-      </div>
-      <Show when={readMessage()}>
-        <div data-ac-testid="workgroupTask.readMessage" data-ac-role="status"
-          class="workgroup-task-error"
-          classList={{
-            "workgroup-task-loading": terminalStore.taskReadState === "loading"
-              || terminalStore.taskReadState === "refreshing"
-              || (terminalStore.cleanPending && !terminalStore.cleanReadFailed)
-          }}>{readMessage()}</div>
-      </Show>
-      <Show when={readable()}><div data-ac-testid="workgroupTask.description" data-ac-role="surface"
-        class="workgroup-task-text">{snapshot()?.description}</div></Show>
-      <Show when={snapshot()?.tailIncomplete && readable()}><div
-        data-ac-testid="workgroupTask.historyIncomplete" data-ac-role="status"
-        class="workgroup-task-error">Task history is incomplete.</div></Show>
-      <Show when={tooltipStatus() !== null}>
-        <Portal><div data-ac-testid="workgroupTask.tooltip" data-ac-role="overlay" id={tooltipId}
-          ref={tooltipElement} role="tooltip" class="workgroup-task-tooltip"
-          style={{
-            display: tooltipOpen() && tooltipVisible() ? "block" : "none",
-            left: tooltipPosition().left + "px", top: tooltipPosition().top + "px",
-            "max-width": tooltipPosition().width + "px",
-            "max-height": tooltipPosition().height + "px"
-          }}
-          onPointerEnter={() => enterTooltip("tooltip")}
-          onPointerLeave={() => leaveTooltip("tooltip")}>{tooltipStatus()}</div></Portal>
-      </Show>
-      <Show when={editing()}>
-        <div class="workgroup-task-title-edit">
-          <input
-            data-ac-testid="workgroupTask.titleInput" data-ac-role="textbox"
-            ref={onInputRef}
-            class="workgroup-task-title-input"
-            value={titleDraft()}
-            onInput={(e) => setTitleDraft(e.currentTarget.value)}
-            onKeyDown={handleKeyDown}
-            placeholder="Title"
-            disabled={busy()}
-          />
-          <button
-            data-ac-testid="workgroupTask.save" data-ac-role="button"
-            class="workgroup-task-title-btn save"
-            onClick={saveTitle}
-            disabled={busy() || !titleDraft().trim()}
-            type="button"
-          >
-            Save
-          </button>
-          <button
-            data-ac-testid="workgroupTask.cancel" data-ac-role="button"
-            class="workgroup-task-title-btn cancel"
-            onClick={cancelEditing}
-            disabled={busy()}
-            type="button"
-          >
-            Cancel
-          </button>
-        </div>
-      </Show>
-      <Show when={error()}>
-        <div data-ac-testid="workgroupTask.mutationError" data-ac-role="status"
-          class="workgroup-task-error">{error()}</div>
-      </Show>
-      <Show when={confirmingClean()}>
-        <Portal>
-          <TaskCleanConfirmModal
-            onCancel={() => {
-              setConfirmingClean(false);
-              setCapturedSessionId(null);
+        <Show when={readMessage()}>
+          <div data-ac-testid="workgroupTask.readMessage" data-ac-role="status"
+            class="workgroup-task-error"
+            classList={{
+              "workgroup-task-loading": terminalStore.taskReadState === "loading"
+                || terminalStore.taskReadState === "refreshing"
+                || (terminalStore.cleanPending && !terminalStore.cleanReadFailed)
+            }}>{readMessage()}</div>
+        </Show>
+        <Show when={readable()}><div
+          data-ac-testid="workgroupTask.description" data-ac-role="surface"
+          class="workgroup-task-text">{snapshot()?.description}</div></Show>
+        <Show when={snapshot()?.tailIncomplete && readable()}><div
+          data-ac-testid="workgroupTask.historyIncomplete" data-ac-role="status"
+          class="workgroup-task-error">Task history is incomplete.</div></Show>
+        <Show when={tooltipStatus() !== null}>
+          <Portal><div data-ac-testid="workgroupTask.tooltip" data-ac-role="overlay" id={tooltipId}
+            ref={tooltipElement} role="tooltip" class="workgroup-task-tooltip"
+            style={{
+              display: tooltipOpen() && tooltipVisible() ? "block" : "none",
+              left: tooltipPosition().left + "px", top: tooltipPosition().top + "px",
+              "max-width": tooltipPosition().width + "px",
+              "max-height": tooltipPosition().height + "px"
             }}
-            onConfirm={performClean}
-          />
-        </Portal>
-      </Show>
+            onPointerEnter={() => enterTooltip("tooltip")}
+            onPointerLeave={() => leaveTooltip("tooltip")}>{tooltipStatus()}</div></Portal>
+        </Show>
+        <Show when={editing()}>
+          <div class="workgroup-task-title-edit">
+            <input
+              data-ac-testid="workgroupTask.titleInput" data-ac-role="textbox"
+              ref={onInputRef}
+              class="workgroup-task-title-input"
+              value={titleDraft()}
+              onInput={(e) => setTitleDraft(e.currentTarget.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="Title"
+              disabled={busy()}
+            />
+            <button
+              data-ac-testid="workgroupTask.save" data-ac-role="button"
+              class="workgroup-task-title-btn save"
+              onClick={saveTitle}
+              disabled={busy() || !titleDraft().trim()}
+              type="button"
+            >
+              Save
+            </button>
+            <button
+              data-ac-testid="workgroupTask.cancel" data-ac-role="button"
+              class="workgroup-task-title-btn cancel"
+              onClick={cancelEditing}
+              disabled={busy()}
+              type="button"
+            >
+              Cancel
+            </button>
+          </div>
+        </Show>
+        <Show when={error()}>
+          <div data-ac-testid="workgroupTask.mutationError" data-ac-role="status"
+            class="workgroup-task-error">{error()}</div>
+        </Show>
+        <Show when={confirmingClean()}>
+          <Portal>
+            <TaskCleanConfirmModal
+              onCancel={() => {
+                setConfirmingClean(false);
+                setCapturedSessionId(null);
+              }}
+              onConfirm={performClean}
+            />
+          </Portal>
+        </Show>
+      </div>
+      <div class="show-room-slot">
+        <button
+          type="button"
+          class="show-room-button"
+          data-ac-testid="workgroupTask.showRoom" data-ac-role="button"
+          title="Show Room"
+          aria-label="Show Room"
+          disabled={!cwd()}
+          onClick={showRoom}
+        >
+          <svg aria-hidden="true" viewBox="0 0 28 24">
+            <rect x="1" y="1" width="26" height="22" rx="4" />
+            <path d="M12 1v22M4.5 6h4M4.5 18h4" />
+            <rect class="show-room-mark" x="3.5" y="9.5" width="6" height="5" rx="1" />
+          </svg>
+        </button>
+      </div>
     </div>
   );
 };

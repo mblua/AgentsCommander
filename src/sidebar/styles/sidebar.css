@@ -6144,6 +6144,22 @@ html.light-theme[data-sidebar-style="card-sections"] .ac-wg-subgroup.working {
   outline-offset: -3px;
 }
 
+/* `Show Room` found this row. */
+.ac-row-key-proxy.room-revealed {
+  outline-offset: -3px;
+  animation: room-revealed 500ms ease-out 3;
+}
+
+@keyframes room-revealed {
+  0%, 100% { outline: 2px solid transparent; }
+  50% { outline: 2px solid var(--sidebar-accent); }
+}
+
+/* One steady outline, 1.5 s, instead of the blink. */
+@media (prefers-reduced-motion: reduce) {
+  .ac-row-key-proxy.room-revealed { animation: room-revealed 3s step-start; }
+}
+
 /* One stacking context, explicit order: activation 0 < toggle 1 < every lifted name 2.
    The lifted names sit ABOVE the toggle: it is a rail-width band that paints nothing, so
    anything it covered would be unreachable by mouse. The set is the census of what the

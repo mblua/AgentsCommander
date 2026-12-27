@@ -192,8 +192,9 @@ html.light-theme .titlebar-version {
 }
 
 /* Terminal Context Panels */
-.workgroup-task-panel,
+.workgroup-task-row,
 .last-prompt-row {
+  display: flex;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
 }
@@ -207,10 +208,6 @@ html.light-theme .titlebar-version {
   overflow-y: auto;
 }
 
-.last-prompt-row {
-  display: flex;
-}
-
 /* Keep the fixed alert below the titlebar even when the prompt extends past the viewport. */
 .last-prompt-row > .toast-error {
   top: 40px;
@@ -220,11 +217,13 @@ html.light-theme .titlebar-version {
   z-index: 2001; /* Above the persistent toast host if the window is very short. */
 }
 
+.workgroup-task-panel,
 .last-prompt-panel {
   flex: 1;
   min-width: 0;
 }
 
+.show-room-slot,
 .question-board-slot {
   display: flex;
   flex: none;
@@ -234,10 +233,12 @@ html.light-theme .titlebar-version {
   border-left: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-.browser-terminal .last-prompt-row:first-child .question-board-slot {
+.browser-terminal .show-room-slot,
+.browser-terminal .question-board-slot {
   padding-right: 42px;
 }
 
+.show-room-button,
 .question-board-button {
   display: flex;
   align-items: center;
@@ -253,15 +254,37 @@ html.light-theme .titlebar-version {
   cursor: pointer;
 }
 
+.show-room-button:hover:not(:disabled),
 .question-board-button:hover {
   background: var(--sidebar-hover);
   opacity: 1;
 }
 
+.show-room-button:focus-visible,
 .question-board-button:focus-visible {
   outline: 2px solid var(--focus-ring, #00d4ff);
   outline-offset: 1px;
   opacity: 1;
+}
+
+.show-room-button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.show-room-button svg {
+  width: 40px;
+  height: auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.show-room-button .show-room-mark {
+  fill: currentColor;
+  stroke: none;
 }
 
 .question-board-button svg {
@@ -538,8 +561,9 @@ html.light-theme .last-prompt-panel {
   background: rgba(0, 0, 0, 0.03);
 }
 
-html.light-theme .workgroup-task-panel,
+html.light-theme .workgroup-task-row,
 html.light-theme .last-prompt-row,
+html.light-theme .show-room-slot,
 html.light-theme .question-board-slot {
   border-color: rgba(0, 0, 0, 0.08);
 }
