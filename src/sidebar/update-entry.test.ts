@@ -14,7 +14,8 @@ import { replicaVolatileStore } from "./stores/replica-volatile";
 import type { StoppedRoom } from "./stores/room-stops";
 import { sessionsStore } from "./stores/sessions";
 import {
-  questionsOf, sortUpdates, updateText, type RoomQuestions, type UpdateSource,
+  orchestratorInFront, questionsOf, sortUpdates, updateText, type RoomQuestions,
+  type UpdateSource,
 } from "./update-entry";
 
 const NOW = Date.parse("2026-12-26T12:00:00.000Z");
@@ -108,7 +109,6 @@ describe("state of an update", () => {
     if (closed) replicaVolatileStore.setAutoClosedAt(COORDINATOR, isoMinutesAgo(closed));
     const loading = { entry: entry(flags), sessionsLoaded: false };
     expect(stateLine(loading)).toEqual({ state: "stopped", label: null, time: "Stopped 2h ago" });
-    expect(text(loading).terminalButton).toEqual({ text: "Open Orchestrator", showing: false });
     expect(stateLine({ ...loading, questions: QUESTIONS }).label).toBe("Needs your answer");
     expect(stateLine({ ...loading, sessionsLoaded: true }).state).toMatch(/^closed/);
   });
@@ -259,27 +259,6 @@ describe("title and buttons of an update", () => {
     expect(text({ entry: entry({ dismissed: true }) }).dismissButton).toBe("Restore");
   });
 
-  it("offers to reopen a room without live sessions, also while one is selected", () => {
-    const reopen = { text: "Reopen room", showing: false };
-    expect(text().terminalButton).toEqual(reopen);
-    exited();
-    sessionsStore.setVisibleActiveIdForTests("lead");
-    expect(text().terminalButton).toEqual(reopen);
-  });
-
-  it("says that the terminal is showing only while it is in front", () => {
-    const open = { text: "Open Orchestrator", showing: false };
-    live();
-    expect(text().terminalButton).toEqual(open);
-    sessionsStore.setVisibleActiveIdForTests("lead");
-    expect(text().terminalButton).toEqual({ text: "Showing Terminal", showing: true });
-    homeStore.show();
-    expect(text().terminalButton).toEqual(open);
-    homeStore.hide();
-    centralViewStore.showBrowser();
-    expect(text().terminalButton).toEqual(open);
-  });
-
   it("offers the question board only with open questions", () => {
     live();
     expect(text().boardButton).toBeNull();
@@ -297,6 +276,41 @@ describe("title and buttons of an update", () => {
       .toEqual({ text: "Showing QB Focused", showing: true });
     questionBoardViewStore.receive({ project: "Other", room: ROOM.name });
     expect(text({ questions: QUESTIONS }).boardButton?.showing).toBe(false);
+  });
+});
+
+describe("the room in front", () => {
+  const inFront = () => ({ front: text().front, orchestrator: orchestratorInFront(ROOM) });
+  const show = (agent: string, overrides: Partial<Session> = {}) => {
+    sessionsStore.setSessions([agentSession("dev", overrides), agentSession("lead", overrides)]);
+    sessionsStore.setVisibleActiveIdForTests(agent);
+  };
+  const NEITHER = { front: false, orchestrator: false };
+  const BOTH = { front: true, orchestrator: true };
+
+  it("tells the orchestrator from a worker of the room", () => {
+    show("lead");
+    expect(inFront()).toEqual(BOTH);
+    show("dev");
+    expect(inFront()).toEqual({ front: true, orchestrator: false });
+    sessionsStore.setVisibleActiveIdForTests(null);
+    expect(inFront()).toEqual(NEITHER);
+  });
+
+  it("is not in front behind Home or the browser", () => {
+    show("lead");
+    homeStore.show();
+    expect(inFront()).toEqual(NEITHER);
+    homeStore.hide();
+    expect(inFront()).toEqual(BOTH);
+    centralViewStore.showBrowser();
+    expect(inFront()).toEqual(NEITHER);
+  });
+
+  it("has no terminal to show once the selected session exited", () => {
+    show("lead", { status: { exited: 0 } });
+    expect(sessionsStore.activeId).toBe("lead");
+    expect(inFront()).toEqual(NEITHER);
   });
 });
 

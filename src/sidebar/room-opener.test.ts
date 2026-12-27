@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toastStore } from "../shared/stores/toasts";
 import type { AcWorkgroup } from "../shared/types";
-import { openingRoom, openRoom, registerRoomOpener } from "./room-opener";
+import {
+  openingRoom, openRoom, openRoomMenu, registerRoomMenu, registerRoomOpener,
+} from "./room-opener";
 
 const roomAt = (path: string): AcWorkgroup => ({ name: "room-1", path, task: null, agents: [] });
 const ROOM = roomAt("C:\\Project\\.ac\\room-1");
@@ -96,5 +98,44 @@ describe("room opener", () => {
     removeOlder();
     await openRoom("project", ROOM);
     expect(newer).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("room menu", () => {
+  const FOO = "C:/Foo";
+  const BAR = "C:/Bar";
+  const event = {} as MouseEvent;
+  const removers: (() => void)[] = [];
+  const register = (projectPath: string) => {
+    const open = vi.fn();
+    const remove = registerRoomMenu(projectPath, open);
+    removers.push(remove);
+    return { open, remove };
+  };
+  afterEach(() => removers.splice(0).forEach((remove) => remove()));
+
+  it("opens the menu of the requested project, before it returns", () => {
+    const foo = register(FOO);
+    const bar = register(BAR);
+    openRoomMenu(BAR, event, ROOM);
+    expect(bar.open).toHaveBeenCalledExactlyOnceWith(event, ROOM);
+    expect(foo.open).not.toHaveBeenCalled();
+  });
+
+  it("does nothing without a registered menu", () => {
+    const foo = register(FOO);
+    openRoomMenu(BAR, event, ROOM);
+    foo.remove();
+    openRoomMenu(FOO, event, ROOM);
+    expect(foo.open).not.toHaveBeenCalled();
+  });
+
+  it("keeps the newer menu when an older one is removed", () => {
+    const older = register(FOO);
+    const newer = register(FOO);
+    older.remove();
+    openRoomMenu(FOO, event, ROOM);
+    expect(newer.open).toHaveBeenCalledTimes(1);
+    expect(older.open).not.toHaveBeenCalled();
   });
 });

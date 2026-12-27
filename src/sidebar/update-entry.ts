@@ -45,7 +45,8 @@ export interface UpdateText {
   /** Where the room was left. */
   summary: string;
   dismissButton: "Dismiss" | "Restore";
-  terminalButton: UpdateButton;
+  /** The terminal of any live session of the room is in front. */
+  front: boolean;
   /** Null when the room has no open questions. */
   boardButton: UpdateButton | null;
 }
@@ -134,13 +135,17 @@ function summaryOf(source: UpdateSource): string {
   return prompt ? `Last prompt: ${prompt}` : "No status written";
 }
 
-// An exited session can stay selected, but it has no terminal to show.
-function terminalButtonOf(live: readonly Session[], sessionsLoaded: boolean): UpdateButton {
-  const showing = centralViewStore.view === "terminal" && !homeStore.visible &&
-    live.some((session) => session.id === sessionsStore.activeId);
-  if (showing) return { text: "Showing Terminal", showing };
-  const closed = live.length === 0 && sessionsLoaded;
-  return { text: closed ? "Reopen room" : "Open Orchestrator", showing };
+function sessionInFront(sessions: readonly Session[]): boolean {
+  return centralViewStore.view === "terminal" && !homeStore.visible &&
+    sessions.some((session) => session.id === sessionsStore.activeId);
+}
+
+/** False while a worker of the room is in front. */
+export function orchestratorInFront(room: AcWorkgroup): boolean {
+  const orchestrator = orchestratorOf(room);
+  const session = orchestrator && findReplicaSession(room, orchestrator, sessionsStore.sessions);
+  // An exited session can stay selected, but it has no terminal to show.
+  return isLive(session) && sessionInFront([session]);
 }
 
 function boardButtonOf({ projectName, room, questions }: UpdateSource): UpdateButton | null {
@@ -160,14 +165,14 @@ export function questionsOf(
 }
 
 export function updateText(source: UpdateSource): UpdateText {
-  const { room, entry, sessions, sessionsLoaded } = source;
+  const { room, entry, sessions } = source;
   const live = liveSessions(room, sessions);
   return {
     title: room.taskTitle?.trim() || room.name,
     ...stateOf(source, live.length > 0),
     summary: summaryOf(source),
     dismissButton: entry.dismissed ? "Restore" : "Dismiss",
-    terminalButton: terminalButtonOf(live, sessionsLoaded),
+    front: sessionInFront(live),
     boardButton: boardButtonOf(source),
   };
 }

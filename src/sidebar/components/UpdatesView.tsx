@@ -16,7 +16,7 @@ import { toastStore } from "../../shared/stores/toasts";
 import { TEMP_ROOMS_GROUPS_KEY } from "../../shared/temp-rooms";
 import type { UnlistenFn } from "../../shared/transport";
 import type { Session } from "../../shared/types";
-import { openingRoom, openRoom } from "../room-opener";
+import { openRoom, openRoomMenu } from "../room-opener";
 import { clockStore } from "../stores/clock";
 import { projectStore } from "../stores/project";
 import { normalizeProjectPathForCompare } from "../stores/project-refresh";
@@ -26,7 +26,7 @@ import {
 import { sessionsStore } from "../stores/sessions";
 import { sidebarViewStore } from "../stores/sidebar-view";
 import { TEMP_ROOMS_LABEL } from "../stores/temp-rooms";
-import { questionsOf, sortUpdates, updateText } from "../update-entry";
+import { orchestratorInFront, questionsOf, sortUpdates, updateText } from "../update-entry";
 import UpdateEntry from "./UpdateEntry";
 
 type Update = LoadedRoom & { stop: StoppedRoom; projectName: string };
@@ -206,10 +206,11 @@ const UpdatesView: Component<UpdatesViewProps> = (viewProps) => {
     }
     if (await markStop(stop.path, "dismissed")) showDismissNotice(stop.path);
   };
-  const openTerminal = (update: Update): void => {
+  const press = (update: Update): void => {
+    markOpened(update);
+    if (!viewProps.ready || orchestratorInFront(update.room)) return;
     const temporary = update.projectPath === TEMP_ROOMS_GROUPS_KEY;
     void openRoom(temporary ? "temporary" : "project", update.room);
-    markOpened(update);
   };
   const openBoard = async ({ projectName, room }: Update): Promise<void> => {
     try {
@@ -230,8 +231,6 @@ const UpdatesView: Component<UpdatesViewProps> = (viewProps) => {
       questions: questionsOf(props.update.room, questionCounts().rooms),
       nowMs: clockStore.nowMs,
     }));
-    const opening = () =>
-      openingRoom().includes(normalizeProjectPathForCompare(props.update.room.path));
     return (
       <UpdateEntry
         text={text()}
@@ -239,10 +238,9 @@ const UpdatesView: Component<UpdatesViewProps> = (viewProps) => {
         projectName={props.update.projectName}
         projectStyle={projectColorStyle(colorOf(props.update.projectPath))}
         roomName={props.update.room.name}
-        terminalBlocked={!viewProps.ready || opening()}
-        onPress={() => markOpened(props.update)}
+        onPress={() => press(props.update)}
+        onMenu={(event) => openRoomMenu(props.update.projectPath, event, props.update.room)}
         onDismissOrRestore={() => void dismissOrRestore(props.update)}
-        onOpenTerminal={() => openTerminal(props.update)}
         onOpenBoard={() => void openBoard(props.update)}
       />
     );
