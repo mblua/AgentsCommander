@@ -34,6 +34,12 @@ fn ensure_ac_root_gitignore_ignores_rtk_runtime_artifacts_narrowly() {
             .success()
     };
     assert_rtk_runtime_ignore_rules(ignored);
+    for folder in ["_agent_a", "replicas/__agent_b"] {
+        let rule = |name: &str| ignored(&format!(".ac/{folder}/.agents/rules/{name}"));
+        assert!(rule("agentscommander-part-02.md"));
+        assert!(!rule("mine.md"));
+        assert!(!rule("agentscommander-part-100.md"));
+    }
 
     // Part B: append path keeps the prefix and appends each new pattern once.
     let tmp = tempfile::tempdir().expect("tempdir");
