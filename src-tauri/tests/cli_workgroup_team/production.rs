@@ -40,7 +40,7 @@ fn session_rs_threads_production_tokens_for_config_seed_and_context() {
     let publication_start = "ifletSome(continuation)=owned_replacement.as_ref(){letactual";
     let context_call = concat!(
         "materialize_agent_context_file_with_filename_activated(&cwd,",
-        "&target_filename,&managed_filenames,is_coordinator,auto_self_clear,",
+        "&target,is_coordinator,auto_self_clear,",
         "container_repos.as_ref(),activation.as_ref()"
     );
     let seed_call = "perform_config_seed_recorded(&seed,&id.to_string(),activation.as_ref()";

@@ -386,7 +386,7 @@ There is no repair command that deletes or overwrites these files. An unsupporte
 
 ## Instructions file size limit
 
-Some coding agents read only the first part of a long instructions file. At launch, AC compares the size of the file it generates, in UTF-8 bytes, with the agent's limit. If the file is larger, AC shows a warning with the agent, the file size, the limit and the excess. The session starts anyway, and AC does not shorten the file.
+Some coding agents read only the first part of a long instructions file. At launch, AC compares the size of the file it generates, in UTF-8 bytes, with the agent's limit. If the file is larger, AC shows a warning with the agent, the file size, the limit and the excess. The session starts anyway, and AC never shortens the content. For Antigravity, AC splits it instead (see below).
 
 | Agent command | Default limit |
 |---|---|
@@ -396,6 +396,29 @@ Some coding agents read only the first part of a long instructions file. At laun
 To change the limit, open **Settings > Coding Agents** and set **Maximum size (bytes)** on the agent. You can set it for any agent, including one without a default. Leave it blank to go back to the default.
 
 The value is saved as `instructionsMaxBytes` on the registered agent (see [Settings](../reference/settings.md)). The defaults are part of AgentsCommander, not of the catalog, so they also apply to agents you registered before this setting existed. Do not put `instructionsMaxBytes` in `agents.40.project.json` or `agents.50.personal.no-git.json`: their `schemaVersion: 1` format does not recognize it, and an unknown field invalidates that whole layer.
+
+### Antigravity: long instructions are split
+
+When the instructions of an `agy` or `antigravity` agent are larger than its limit, AC writes them as several files that Antigravity loads together:
+
+- the instructions file (`AGENTS.md`, or the agent's own filename) holds part 1;
+- `.agents/rules/agentscommander-part-02.md`, `-03.md` and so on hold the rest.
+
+Every file starts with a short header ("part 2 of 3"). AC cuts only at line breaks. At each launch it removes the parts it wrote before, also when you launch a different coding agent, and it does not touch other files under `.agents/`. Do not edit the parts: they are replaced at the next launch. AC adds a rule to `.ac/.gitignore` so Git ignores them.
+
+AC keeps a single file, and shows the size warning, when it cannot split:
+
+- the limit is below 1024 bytes, or more than 99 parts would be needed;
+- the instructions are a single line;
+- `.agents` or `.agents/rules` is a link or is not a folder, or a file of yours already uses the name of a part;
+- the agent has a [config seed](../features/config-seed.md) whose destination is `.agents`, because the seed can replace that folder.
+
+A line longer than the limit is never cut. It goes alone in one part, and the warning names that file.
+
+AC also warns in two cases where Antigravity may not load everything:
+
+- **The generated files add up to more than 54000 bytes.** Antigravity gives all always-on and global rules one shared budget of 20,000 tokens. Above it, the largest files are shown only as paths. AC estimates this from the size: it does not count tokens or your global rules.
+- **The instructions contain `@[label](path)` includes.** Antigravity expands them after AC measures the files. In parts 2 and up, a relative path is looked up from `.agents/rules/`. Use absolute paths, or paste the content.
 
 ## Switching the coding agent per session
 

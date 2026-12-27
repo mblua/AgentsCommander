@@ -347,8 +347,86 @@ fn instructions_size_limit_without_a_registered_agent_uses_the_launched_kind() {
         Some(InstructionsSizeLimit {
             agent_label: "agy".to_string(),
             max_bytes: 24_000,
+            antigravity: true,
+            splits: true,
         })
     );
+}
+
+#[test]
+fn only_antigravity_splits_its_context() {
+    let split_bytes = |command: &str, own: Option<u32>| {
+        size_limit(agent_with_max_bytes(command, own), None).and_then(|limit| limit.split_bytes())
+    };
+    for command in ["agy", "/usr/bin/agy --model claude-x"] {
+        assert_eq!(split_bytes(command, None), Some(24_000), "{command}");
+        assert_eq!(
+            split_bytes(command, Some(30_000)),
+            Some(30_000),
+            "{command}"
+        );
+    }
+    for command in ["codex", "claude"] {
+        assert_eq!(split_bytes(command, Some(30_000)), None, "{command}");
+    }
+}
+
+/// An active seed into `.agents` may replace the folder that holds the parts.
+#[test]
+fn antigravity_keeps_one_file_when_a_seed_owns_the_agents_folder() {
+    let split_bytes = |enabled: bool, dest: &str| {
+        let mut seeded = agent("agy", "agy");
+        seeded.config_seed = Some(ConfigSeedConfig {
+            enabled,
+            dest: dest.to_string(),
+        });
+        size_limit(seeded, None)
+            .expect("agy has a verified limit")
+            .split_bytes()
+    };
+    assert_eq!(split_bytes(true, ".agents"), None);
+    assert_eq!(split_bytes(false, ".agents"), Some(24_000));
+    assert_eq!(split_bytes(true, ".gemini"), Some(24_000));
+}
+
+#[test]
+fn launch_notice_joins_everything_the_user_must_know() {
+    let agy = size_limit(agent("Agy", "agy"), None).expect("agy has a verified limit");
+    let label = agy.agent_label.clone();
+    let notice = |files: &[(&str, u64)]| agy.launch_notice(files, None, false);
+    let part_2 = ".agents/rules/agentscommander-part-02.md";
+    let part_3 = ".agents/rules/agentscommander-part-03.md";
+
+    assert_eq!(notice(&[("AGENTS.md", 24_000), (part_2, 24_000)]), None);
+    let full = [("AGENTS.md", 24_000), (part_2, 24_000), (part_3, 6_000)];
+    assert_eq!(notice(&full), None);
+    let over = [("AGENTS.md", 24_000), (part_2, 24_000), (part_3, 6_001)];
+    let budget = format!(
+        "The generated instructions for {label} add up to 54001 bytes. Antigravity gives all \
+         always-on and global rules one shared budget of 20000 tokens and shows the largest \
+         files only as paths when it is exceeded. Shorten its instructions."
+    );
+    assert_eq!(notice(&over), Some(budget));
+
+    let one_file = [("AGENTS.md", 24_001)];
+    let exceeded = agy.exceeded_message("AGENTS.md", 24_001).unwrap();
+    assert_eq!(
+        agy.launch_notice(&one_file, Some("it is a single line"), false),
+        Some(format!(
+            "{exceeded} AgentsCommander could not split it: it is a single line."
+        ))
+    );
+
+    let includes = "Its instructions contain `@[label](path)` includes. Antigravity expands \
+        them after AgentsCommander measures the files, and looks for relative paths from the \
+        folder of each file, so some content may be cut or missing.";
+    assert_eq!(
+        agy.launch_notice(&[("AGENTS.md", 100)], None, true),
+        Some(includes.to_string())
+    );
+
+    let claude = size_limit(agent_with_max_bytes("claude", Some(30_000)), None).unwrap();
+    assert_eq!(claude.launch_notice(&over, None, true), None);
 }
 
 // Auto-create OPENCODE_CONFIG_DIR before spawn.

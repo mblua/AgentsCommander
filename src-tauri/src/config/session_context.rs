@@ -1,5 +1,6 @@
 mod agent_template;
 mod builders;
+mod context_parts;
 mod default_context;
 mod default_context_values;
 mod legacy_detection;
@@ -56,7 +57,7 @@ pub use self::materialize::{
     sweep_context_cache_at_startup, sweep_context_cache_dir,
 };
 pub(crate) use self::materialize::{
-    materialize_agent_context_file_with_filename_activated, MaterializedContext,
+    materialize_agent_context_file_with_filename_activated, InstructionsTarget, MaterializedContext,
 };
 pub use self::repos::git_ceiling_directories_for_session_root;
 #[cfg(test)]
