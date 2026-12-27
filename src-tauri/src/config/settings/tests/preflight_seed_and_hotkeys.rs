@@ -255,6 +255,7 @@ pub(super) fn settings_with_agents(commands: &[(&str, &str)]) -> AppSettings {
                 envs: Vec::new(),
                 isolated_home: false,
                 instructions_filename: None,
+                instructions_max_bytes: None,
                 config_seed: None,
                 context_regex: None,
                 blocking_menus: None,
@@ -361,6 +362,7 @@ fn config_seed_serde_round_trips_camel_case_and_omits_when_absent() {
         envs: Vec::new(),
         isolated_home: false,
         instructions_filename: None,
+        instructions_max_bytes: None,
         config_seed: Some(super::super::ConfigSeedConfig {
             enabled: true,
             dest: ".claude".to_string(),

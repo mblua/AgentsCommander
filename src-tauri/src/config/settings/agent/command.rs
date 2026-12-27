@@ -304,6 +304,7 @@ pub(crate) fn known_agent_field(key: &str) -> bool {
             | "isolatedHome"
             | "isolateCodexHome"
             | "instructionsFilename"
+            | "instructionsMaxBytes"
             | "configSeed"
             | "contextRegex"
             | "blockingMenus"

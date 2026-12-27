@@ -479,6 +479,7 @@ fn precedence_is_local_then_remote_then_shipped() {
         envs: Vec::new(),
         isolated_home: false,
         instructions_filename: None,
+        instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
         blocking_menus: Some(vec![x.clone()]),

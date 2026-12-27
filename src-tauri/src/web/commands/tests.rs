@@ -69,6 +69,7 @@ fn test_agent(id: &str) -> crate::config::settings::AgentConfig {
         envs: Vec::new(),
         isolated_home: false,
         instructions_filename: None,
+        instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
         blocking_menus: None,
