@@ -25,9 +25,11 @@ use gtk::prelude::{
     BinExt, Cast, ContainerExt, GtkWindowExt, ObjectExt, OverlayExt, OverlaySignals, WidgetExt,
 };
 
+use crate::commands::window::open_external_url;
 use crate::commands::window::webview_data::InstanceDataDir;
 
-use crate::web::automation_page::AutomationPage;
+use crate::web::automation_page::{board_address, AutomationPage};
+use crate::web_server::{WebServerHandle, WebServerLifecycle};
 
 mod mailbox;
 
@@ -72,6 +74,8 @@ struct BrowserModel {
     visible: bool,
     bounds: Option<PaneBounds>,
     main_listener: bool,
+    /// Address of this app's question board while it is the committed page.
+    board: Option<SocketAddr>,
 }
 
 impl BrowserModel {
@@ -589,10 +593,27 @@ fn board_page_address(url: &Url) -> Option<SocketAddr> {
     ))
 }
 
+/// Address where this app is serving the question board now.
+fn served_board_address<R: Runtime>(app: &AppHandle<R>) -> Option<SocketAddr> {
+    let server = app.try_state::<WebServerHandle>()?.snapshot();
+    if server.lifecycle != WebServerLifecycle::Running {
+        return None;
+    }
+    let (bind, port) = server.endpoint?;
+    board_address(&bind, port)
+}
+
 fn record_page_load<R: Runtime>(app: &AppHandle<R>, url: &Url, event: PageLoadEvent) {
+    let started = matches!(event, PageLoadEvent::Started);
+    let served = served_board_address(app);
+    let board = board_page_address(url).filter(|address| served == Some(*address));
     state(app).with(|model| {
         model.url = Some(url.to_string());
-        model.loading = matches!(event, PageLoadEvent::Started);
+        model.loading = started;
+        // `Started` is the commit: before it the old page is still on screen.
+        if started {
+            model.board = board;
+        }
     });
     if let Some(page) = app.try_state::<AutomationPage>() {
         page.page_load(
@@ -606,6 +627,43 @@ fn record_page_load<R: Runtime>(app: &AppHandle<R>, url: &Url, event: PageLoadEv
 fn record_title<R: Runtime>(app: &AppHandle<R>, title: String) {
     state(app).with(|model| model.title = title);
     publish(app);
+}
+
+/// Where a link that asks for a new window opens.
+#[derive(Debug, PartialEq, Eq)]
+enum NewWindowTarget {
+    DefaultBrowser,
+    InPlace,
+    Refused,
+}
+
+/// Links of this app's question board leave the in-app browser, so the board stays loaded.
+/// On any other page they load in place: one browser, one page.
+fn new_window_target<R: Runtime>(
+    app: &AppHandle<R>,
+    url: &Url,
+    dev_url: Option<&Url>,
+) -> NewWindowTarget {
+    if state(app).with(|model| model.board.is_some()) {
+        return match url.scheme() {
+            "http" | "https" => NewWindowTarget::DefaultBrowser,
+            _ => NewWindowTarget::Refused,
+        };
+    }
+    if is_app_origin(url, dev_url) {
+        NewWindowTarget::Refused
+    } else {
+        NewWindowTarget::InPlace
+    }
+}
+
+/// Off the UI thread: the system launcher can take a moment to answer.
+fn open_in_default_browser(url: Url) {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(e) = open_external_url(url.into()) {
+            log::warn!("[web-browser] {e}");
+        }
+    });
 }
 
 fn create_window<R: Runtime>(app: &AppHandle<R>) -> Result<WebviewWindow<R>, String> {
@@ -635,14 +693,16 @@ fn create_window<R: Runtime>(app: &AppHandle<R>) -> Result<WebviewWindow<R>, Str
             .on_document_title_changed(move |_, title| record_title(&title_app, title))
             // Never load the app's own origin, whatever the page does.
             .on_navigation(move |url| !is_app_origin(url, nav_dev.as_ref()))
-            // Links that open a new window load in place: one browser, one page.
             .on_new_window(move |url, _| {
-                if is_app_origin(&url, dev.as_ref()) {
-                    log::warn!("[web-browser] refused window.open to {url}");
-                } else {
-                    let target = browser_window(&popup_app);
-                    if let Some(window) = target {
-                        let _ = window.navigate(url);
+                match new_window_target(&popup_app, &url, dev.as_ref()) {
+                    NewWindowTarget::DefaultBrowser => open_in_default_browser(url),
+                    NewWindowTarget::Refused => {
+                        log::warn!("[web-browser] refused window.open to {url}");
+                    }
+                    NewWindowTarget::InPlace => {
+                        if let Some(window) = browser_window(&popup_app) {
+                            let _ = window.navigate(url);
+                        }
                     }
                 }
                 NewWindowResponse::Deny

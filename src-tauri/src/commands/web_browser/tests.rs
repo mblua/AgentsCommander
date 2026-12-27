@@ -400,6 +400,140 @@ fn loads_update_optional_automation_page() {
     assert!(!page.is_live(ep));
 }
 
+const BOARD: &str = "http://127.0.0.1:4111/?window=questions&remoteToken=x";
+
+/// A running web server that publishes `bind:port` without opening a socket.
+async fn running_server(bind: &'static str, port: u16) -> WebServerHandle {
+    let server = WebServerHandle::default();
+    let lifecycle = server.clone();
+    let start = server.begin_start(
+        crate::shutdown::ShutdownSignal::new(),
+        |future| drop(tauri::async_runtime::spawn(future)),
+        move |generation, _admission, token| async move {
+            assert!(lifecycle.publish_effective_endpoint(generation, bind.into(), port));
+            Ok(Some(crate::web_server::ServerTask::from_native(
+                tauri::async_runtime::spawn(async move { token.cancelled().await }),
+            )))
+        },
+    );
+    assert_eq!(start.wait().await, Ok(true));
+    server
+}
+
+fn app_with_server(server: WebServerHandle) -> tauri::App<tauri::test::MockRuntime> {
+    let app = tauri::test::mock_app();
+    app.manage(server);
+    app
+}
+
+fn load(app: &tauri::App<tauri::test::MockRuntime>, url: &str, event: PageLoadEvent) {
+    record_page_load(app.handle(), &Url::parse(url).unwrap(), event);
+}
+
+/// Where a new-window link to `url` opens, with the dev server on `localhost:1420`.
+fn link_target(app: &tauri::App<tauri::test::MockRuntime>, url: &str) -> NewWindowTarget {
+    let dev = Url::parse("http://localhost:1420").unwrap();
+    new_window_target(app.handle(), &Url::parse(url).unwrap(), Some(&dev))
+}
+
+#[tokio::test]
+async fn board_links_open_in_the_default_browser() {
+    let app = app_with_server(running_server("127.0.0.1", 4111).await);
+    load(&app, BOARD, PageLoadEvent::Started);
+    for url in [
+        "https://example.com/",
+        "http://127.0.0.1:5361/es/",
+        "http://localhost:1420/",
+    ] {
+        assert_eq!(
+            link_target(&app, url),
+            NewWindowTarget::DefaultBrowser,
+            "{url}"
+        );
+    }
+    for url in [
+        "file:///etc/passwd",
+        "mailto:a@b.c",
+        "about:blank",
+        "tauri://localhost/",
+    ] {
+        assert_eq!(link_target(&app, url), NewWindowTarget::Refused, "{url}");
+    }
+}
+
+#[tokio::test]
+async fn a_wildcard_bind_serves_the_board_on_loopback() {
+    let app = app_with_server(running_server("0.0.0.0", 4111).await);
+    load(&app, BOARD, PageLoadEvent::Started);
+    assert_eq!(
+        link_target(&app, "https://example.com/"),
+        NewWindowTarget::DefaultBrowser
+    );
+}
+
+#[tokio::test]
+async fn links_of_other_pages_keep_loading_in_place() {
+    let app = app_with_server(running_server("127.0.0.1", 4111).await);
+    for page in [
+        "https://example.com/",
+        "http://127.0.0.1:4112/?window=questions",
+        "http://192.168.1.5:4111/?window=questions",
+        "http://127.0.0.1:4111/?window=browser",
+    ] {
+        load(&app, page, PageLoadEvent::Started);
+        assert_eq!(
+            link_target(&app, "https://example.org/"),
+            NewWindowTarget::InPlace,
+            "{page}"
+        );
+        assert_eq!(
+            link_target(&app, "http://tauri.localhost/"),
+            NewWindowTarget::Refused,
+            "{page}"
+        );
+    }
+}
+
+#[test]
+fn a_board_needs_a_running_server() {
+    for app in [
+        tauri::test::mock_app(),
+        app_with_server(WebServerHandle::default()),
+    ] {
+        load(&app, BOARD, PageLoadEvent::Started);
+        assert_eq!(
+            link_target(&app, "https://example.com/"),
+            NewWindowTarget::InPlace
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_a_committed_page_changes_who_opens_links() {
+    let away = "https://example.com/";
+    let server = running_server("127.0.0.1", 4111).await;
+    let app = app_with_server(server.clone());
+    let target = || link_target(&app, "https://example.org/");
+
+    load(&app, away, PageLoadEvent::Started);
+    navigate_to(app.handle(), BOARD).unwrap();
+    assert_eq!(target(), NewWindowTarget::InPlace, "board requested");
+    // WebKitGTK sends this when the board is requested while the old page still loads.
+    load(&app, BOARD, PageLoadEvent::Finished);
+    assert_eq!(target(), NewWindowTarget::InPlace, "finished, no commit");
+    load(&app, BOARD, PageLoadEvent::Started);
+    assert_eq!(target(), NewWindowTarget::DefaultBrowser, "board committed");
+
+    load(&app, BOARD, PageLoadEvent::Finished);
+    assert_eq!(target(), NewWindowTarget::DefaultBrowser, "board finished");
+    assert!(server.begin_stop().is_some());
+    assert_eq!(target(), NewWindowTarget::DefaultBrowser, "server stopped");
+    navigate_to(app.handle(), away).unwrap();
+    assert_eq!(target(), NewWindowTarget::DefaultBrowser, "away requested");
+    load(&app, away, PageLoadEvent::Started);
+    assert_eq!(target(), NewWindowTarget::InPlace, "away committed");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn embed_outcomes() {

@@ -857,6 +857,22 @@ describe("QuestionsApp", () => {
     expect(ids()).toEqual([4, 3, 2]);
     expect(window.scrollBy).toHaveBeenCalledWith(0, 120);
   });
+
+  it("keeps the same link elements when the board refreshes (#6180)", async () => {
+    const url = "http://a.es/";
+    const row = () => question(1, { question: url, level1: url, options: [url, "No"] });
+    await mount([row()]);
+    head(1).click();
+    const links = [...card(1).querySelectorAll("a")];
+    expect(links).toHaveLength(3);
+    links[1].focus();
+    await emitChange([{ ...row(), blocking: true }]);
+    expect(card(1).querySelector(".qb-chip-blocking")).not.toBeNull();
+    const after = [...card(1).querySelectorAll("a")];
+    expect(after).toHaveLength(3);
+    after.forEach((link, i) => expect(link).toBe(links[i]));
+    expect(document.activeElement).toBe(links[1]);
+  });
 });
 
 describe("Questions zoom", () => {

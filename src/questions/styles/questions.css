@@ -320,6 +320,11 @@ html[data-window="questions"] .qb-page .qb-action-label {
   white-space: pre-line;
 }
 
+.qb-link {
+  color: var(--sidebar-accent);
+  text-decoration: underline;
+}
+
 .qb-meta {
   display: flex;
   flex-wrap: wrap;
