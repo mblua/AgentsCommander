@@ -59,17 +59,7 @@ interface ReplicaActions {
   resolveReplicaAgentId: ReplicaLabel;
   resolveReplicaProfileBadge: ReplicaLabel;
   handleReplicaClick: (replica: AcAgentReplica, wg: AcWorkgroup) => void;
-  handleReplicaContextMenu: (
-    e: MouseEvent,
-    s: Session,
-    wg: AcWorkgroup,
-    replica: AcAgentReplica,
-  ) => void;
-  handleReplicaInactiveContextMenu: (
-    e: MouseEvent,
-    wg: AcWorkgroup,
-    replica: AcAgentReplica,
-  ) => void;
+  openReplicaMenu: (e: MouseEvent, wg: AcWorkgroup, replica: AcAgentReplica) => void;
   restartReplicaSession: (id: string) => void;
 }
 
@@ -79,8 +69,7 @@ export function createReplicaRenderer({
   resolveReplicaAgentId,
   resolveReplicaProfileBadge,
   handleReplicaClick,
-  handleReplicaContextMenu,
-  handleReplicaInactiveContextMenu,
+  openReplicaMenu,
   restartReplicaSession,
 }: ReplicaActions) {
   return function renderReplicaItem(
@@ -259,14 +248,7 @@ export function createReplicaRenderer({
         data-ac-testid={rowTestId()}
         onClick={() => handleReplicaClick(replica, wg)}
         onKeyDown={onRowKey(() => void handleReplicaClick(replica, wg))}
-        onContextMenu={(e) => {
-          const s = session();
-          if (s) {
-            handleReplicaContextMenu(e, s, wg, replica);
-          } else {
-            handleReplicaInactiveContextMenu(e, wg, replica);
-          }
-        }}
+        onContextMenu={(e) => openReplicaMenu(e, wg, replica)}
         title={replica.path}
       >
         <RowKeyProxy label={replica.name} />

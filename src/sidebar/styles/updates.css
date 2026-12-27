@@ -136,6 +136,7 @@ html.light-theme .updates-count.zero {
   display: flex;
   align-items: flex-start;
   border-bottom: 1px solid var(--sidebar-border);
+  cursor: pointer;
 }
 
 .update-entry-main {
@@ -304,11 +305,6 @@ html.light-theme .updates-count.zero {
   background: var(--sidebar-hover);
 }
 
-.update-action[aria-disabled="true"] {
-  opacity: 0.55;
-  cursor: progress;
-}
-
 .update-action.questions {
   border-color: var(--status-pending);
 }
@@ -317,7 +313,6 @@ html.light-theme .updates-count.zero {
   border-color: var(--sidebar-accent);
   background: var(--toolbar-btn-bg);
   color: var(--sidebar-accent);
-  opacity: 1;
   cursor: default;
 }
 

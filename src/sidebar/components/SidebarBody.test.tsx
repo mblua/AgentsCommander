@@ -180,57 +180,66 @@ describe("tabs of the sidebar", () => {
 
 describe("Updates while the interface starts", () => {
   const TEMP = "C:/config/temp-room-1";
-  it.each([
-    ["project", ROOMS[0].path, "room-1", ROOMS[0].agents[0].path, "room-1/coord"],
-    ["temporary", TEMP, "temp-room-1", TEMP, "temp-room-1"],
-  ])("never starts a second session of a live %s room", async (_kind, path, room, cwd, name) => {
-    const live = session({ id: "live", name, workingDirectory: cwd, status: "idle" });
-    const choice = { agentId: "codex", requestedProfile: null };
+  const CHOICE = { agentId: "codex", requestedProfile: null };
+
+  beforeEach(() => {
     fake.resolve("get_settings", {
       ...baseSettings({ agents: [{
         id: "codex", label: "Codex", command: "codex", color: "#d97706", envs: [],
         isolatedHome: false,
       }] }),
-      tempRoomAgent: choice,
+      tempRoomAgent: CHOICE,
     });
     fake.resolve("discover_project", discovery({ workgroups: ROOMS.map((wg) => ({
       ...wg, agents: wg.agents.map((agent) => ({ ...agent, currentCodingAgentId: "codex" })),
     })) }));
+    fake.onInvoke("room_stops_mark", () => contentOf({ opened: true }));
+    fake.resolve("switch_session", null);
+  });
+  const pressEntry = async (root: HTMLElement, room: string) => {
+    click(root.querySelector(`[data-ac-testid="updates.entry.${room}.main"]`)!);
+    await settled();
+    await settled();
+  };
+
+  it.each([
+    ["project", ROOMS[0].path, "room-1", ROOMS[0].agents[0].path, "room-1/coord"],
+    ["temporary", TEMP, "temp-room-1", TEMP, "temp-room-1"],
+  ])("never starts a second session of a live %s room", async (_kind, path, room, cwd, name) => {
+    const live = session({ id: "live", name, workingDirectory: cwd, status: "idle" });
     fake.resolve("list_temp_rooms", [{ name: "temp-room-1", path: TEMP, unleashed: false }]);
     fake.resolve("create_session", { ...live, id: "second" });
     const { entry } = contentOf({}).rooms[0];
-    fake.resolve("room_stops_list", {
+    const list = {
       revision: ++revision, rooms: [{ path, working: false, markedAt: 0, entry }],
-    });
+    };
+    fake.resolve("room_stops_list", list);
+    fake.resolve("room_stops_mark", list);
     const { root, updates, setReady } = await mount();
     await settingsStore.load();
     await tempRoomsStore.refresh();
     click(updates);
-    const terminal = () => root.querySelector(`[data-ac-testid="updates.entry.${room}.terminal"]`)!;
-    const press = async () => {
-      click(terminal());
-      await settled();
-      await settled();
-    };
-    await press();
+    await pressEntry(root, room);
     expect(fake.callsFor("create_session")).toEqual([]);
 
     sessionsStore.setSessions([live]);
     setReady(true);
-    expect(terminal().textContent).toBe("Open Orchestrator");
-    await press();
+    await pressEntry(root, room);
     expect(fake.callsFor("switch_session").map(({ args }) => args.id)).toEqual(["live"]);
     expect(fake.callsFor("create_session")).toEqual([]);
   });
 
   it("reopens a closed room once the sessions load", async () => {
     fake.resolve("room_stops_list", contentOf({}));
+    fake.resolve("create_session", session({ id: "created" }));
     const { root, updates, setReady } = await mount();
+    await settingsStore.load();
     click(updates);
-    const terminal = root.querySelector('[data-ac-testid="updates.entry.room-1.terminal"]')!;
-    const looks = () => [terminal.textContent, terminal.getAttribute("aria-disabled")];
-    expect(looks()).toEqual(["Open Orchestrator", "true"]);
+    await pressEntry(root, "room-1");
+    expect(fake.callsFor("create_session")).toEqual([]);
     setReady(true);
-    expect(looks()).toEqual(["Reopen room", "false"]);
+    await pressEntry(root, "room-1");
+    expect(fake.callsFor("create_session").map(({ args }) => args.cwd))
+      .toEqual([ROOMS[0].agents[0].path]);
   });
 });

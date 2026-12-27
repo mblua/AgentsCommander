@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { createSignal } from "solid-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { __resetCentralViewStoreForTests, centralViewStore } from "../../main/stores/centralView";
+import { __resetCentralViewStoreForTests } from "../../main/stores/centralView";
 import type { RoomStopEntry, RoomStopMark, RoomStopRecord } from "../../shared/room-stops";
 import { TOAST_EXIT_MS, toastStore } from "../../shared/stores/toasts";
 import { FakeTransport } from "../../shared/testing/fake-transport";
@@ -32,16 +32,20 @@ const ROOM_1_KEY = "439db738f9ae42e39c2a292e978450d0";
 
 const roomOf = (project: string, name: string, taskTitle: string): AcWorkgroup => ({
   name, path: `${project}/.ac/${name}`, task: null, taskTitle,
-  agents: [{
-    name: "lead", path: `${project}/.ac/${name}/__agent_lead`, repoPaths: [], isCoordinator: true,
-  }],
+  agents: ["dev", "lead"].map((agent) => ({
+    name: agent, path: `${project}/.ac/${name}/__agent_${agent}`, repoPaths: [],
+    isCoordinator: agent === "lead",
+  })),
 });
 const ROOM_1 = roomOf(FOO, "room-1-x", "Ship the release");
 const ROOM_2 = roomOf(FOO, "room-2-x", "Fix the cart");
 const ROOM_3 = roomOf(BAR, "room-3-y", "Translate the emails");
 const leadOf = (room: AcWorkgroup, overrides: Partial<Session> = {}): Session => session({
-  id: room.name, name: `${room.name}/lead`, workingDirectory: room.agents[0].path,
+  id: room.name, name: `${room.name}/lead`, workingDirectory: `${room.path}/__agent_lead`,
   status: "idle", ...overrides,
+});
+const WORKER = leadOf(ROOM_1, {
+  id: "worker", name: "room-1-x/dev", workingDirectory: `${ROOM_1.path}/__agent_dev`,
 });
 
 let fake: FakeTransport;
@@ -218,24 +222,99 @@ describe("what Updates shows", () => {
 });
 
 describe("actions of an entry", () => {
-  it("only marks the pressed entry as opened, and keeps the focus on it", async () => {
-    stop(ROOM_1.path, 3);
-    centralViewStore.showBrowser();
-    const open = vi.fn(async () => {});
+  /** Counts the rooms it is asked to open, and opens them at once. */
+  const countingOpener = () => {
+    const open = vi.fn(async (_room: AcWorkgroup) => {});
     cleanups.push(registerRoomOpener("project", open));
-    const { pressEntry, entry, text } = await mount();
+    return () => open.mock.calls.map(([room]) => room.path);
+  };
+  const OPENED = [{ path: ROOM_1.path, mark: "opened" }];
+
+  it.each([
+    ["opens a live room", [leadOf(ROOM_1)], null, true, [ROOM_1.path], false],
+    ["reopens a closed room", [], null, true, [ROOM_1.path], false],
+    ["leaves the orchestrator in front", [leadOf(ROOM_1)], ROOM_1.name, true, [], true],
+    [
+      "changes a worker in front for the orchestrator", [leadOf(ROOM_1), WORKER], WORKER.id, true,
+      [ROOM_1.path], true,
+    ],
+    ["opens nothing before the sessions load", [leadOf(ROOM_1)], null, false, [], false],
+  ])("%s, and marks the entry", async (_does, sessions, active, ready, opens, front) => {
+    stop(ROOM_1.path, 3);
+    stop(ROOM_2.path, 4);
+    const opened = countingOpener();
+    sessionsStore.setSessions(sessions);
+    sessionsStore.setVisibleActiveIdForTests(active);
+    const { pressEntry, entry, text } = await mount({ ready });
+    expect(entry(ROOM_1)!.classList.contains("front")).toBe(front);
+    await pressEntry(ROOM_1);
+    expect(opened()).toEqual(opens);
+    expect(marks()).toEqual(OPENED);
+    expect(text(ROOM_1, "opened-mark")).toBe("✓ Opened");
+    expect(text(ROOM_2, "opened-mark")).toBeNull();
+    expect(entry(ROOM_1)!.classList.contains("front")).toBe(front);
+  });
+
+  it("ignores a second press while the room opens, and marks once", async () => {
+    stop(ROOM_1.path, 3);
+    let finish = (): void => {};
+    const open = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    cleanups.push(registerRoomOpener("project", open));
+    const { pressEntry } = await mount();
+    await pressEntry(ROOM_1);
+    await pressEntry(ROOM_1);
+    expect(open).toHaveBeenCalledTimes(1);
+    finish();
+    await settled();
+    await pressEntry(ROOM_1);
+    expect(open).toHaveBeenCalledTimes(2);
+    finish();
+    await settled();
+    expect(marks()).toEqual(OPENED);
+  });
+
+  it("keeps the focus on the pressed entry", async () => {
+    stop(ROOM_1.path, 3);
+    countingOpener();
+    const { pressEntry, entry } = await mount();
     const main = entry(ROOM_1)!.querySelector<HTMLElement>(".update-entry-main")!;
     main.focus();
-    fake.clearCalls();
     await pressEntry(ROOM_1);
-    await pressEntry(ROOM_1);
-    expect(fake.calls).toEqual([
-      { cmd: "room_stops_mark", args: { path: ROOM_1.path, mark: "opened" } },
-    ]);
-    expect(open).not.toHaveBeenCalled();
-    expect(centralViewStore.view).toBe("browser");
-    expect(text(ROOM_1, "opened-mark")).toBe("✓ Opened");
     expect(document.activeElement).toBe(main);
+  });
+
+  it("opens and marks a dismissed entry without restoring it", async () => {
+    stop(ROOM_1.path, 3, { dismissed: true });
+    const opened = countingOpener();
+    const { press, pressEntry, entry, text, button } = await mount();
+    await press("Dismissed (1)");
+    await pressEntry(ROOM_1);
+    expect(opened()).toEqual([ROOM_1.path]);
+    expect(marks()).toEqual(OPENED);
+    expect(text(ROOM_1, "opened-mark")).toBe("✓ Opened");
+    expect(button("Restore", entry(ROOM_1))).toBeDefined();
+  });
+
+  it("keeps the mark when the room cannot open", async () => {
+    stop(ROOM_1.path, 3);
+    const fail = async () => { throw new Error("no PTY left"); };
+    cleanups.push(registerRoomOpener("project", fail));
+    const { pressEntry, text } = await mount();
+    await pressEntry(ROOM_1);
+    expect(toastStore.items.map(({ message }) => message)).toEqual(["no PTY left"]);
+    expect(text(ROOM_1, "opened-mark")).toBe("✓ Opened");
+  });
+
+  it("opens the room also when the mark fails", async () => {
+    stop(ROOM_1.path, 3);
+    const opened = countingOpener();
+    const { pressEntry, text } = await mount();
+    fake.reject("room_stops_mark", "disk full");
+    await pressEntry(ROOM_1);
+    expect(toastStore.items.map(({ message }) => message))
+      .toEqual(["Could not update the entry: disk full"]);
+    expect(opened()).toEqual([ROOM_1.path]);
+    expect(text(ROOM_1, "opened-mark")).toBeNull();
   });
 
   it("keeps the time and the mark through Dismiss, Undo and Restore", async () => {
@@ -318,53 +397,16 @@ describe("actions of an entry", () => {
     expect(toastStore.items.map(({ exiting }) => exiting)).toEqual([true]);
   });
 
-  it("reopens a closed room, marks it as opened and keeps its entry", async () => {
-    stop(ROOM_1.path, 3);
-    sessionsStore.setSessions([]);
-    let finish = (): void => {};
-    const open = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
-    cleanups.push(registerRoomOpener("project", open));
-    const { press, button, entry, text } = await mount();
-    await press("Reopen room", ROOM_1);
-    expect(open.mock.calls).toEqual([[expect.objectContaining({ path: ROOM_1.path })]]);
-    expect(marks()).toEqual([{ path: ROOM_1.path, mark: "opened" }]);
-    const terminal = () => button("Reopen room", entry(ROOM_1));
-    expect(terminal()?.getAttribute("aria-disabled")).toBe("true");
-    await press("Reopen room", ROOM_1);
-    expect(open).toHaveBeenCalledTimes(1);
-
-    finish();
-    await settled();
-    expect(terminal()?.getAttribute("aria-disabled")).toBe("false");
-    sessionsStore.setSessions([leadOf(ROOM_1)]);
-    expect(button("Open Orchestrator", entry(ROOM_1))).toBeDefined();
-    expect(text(ROOM_1, "opened-mark")).toBe("✓ Opened");
-  });
-
-  it("offers no terminal until the sessions load, then what each room needs", async () => {
+  it("calls no room closed until the sessions load", async () => {
     stop(ROOM_1.path, 3);
     stop(ROOM_2.path, 4, { closedWhileWorking: true });
     sessionsStore.setSessions([]);
-    const open = vi.fn(async () => {});
-    cleanups.push(registerRoomOpener("project", open));
-    const { root, entry, text, button, press, setLoaded } = await mount({ ready: false });
+    const { root, text, setLoaded } = await mount({ ready: false });
     expect([ROOM_1, ROOM_2].map((room) => text(room, "state")))
       .toEqual(["Stopped 3m ago", "Stopped 4m ago"]);
-    expect(root.textContent).not.toMatch(/closed|reopen/i);
-    expect(button("Open Orchestrator", entry(ROOM_1))?.getAttribute("aria-disabled")).toBe("true");
-    await press("Open Orchestrator", ROOM_1);
-    // An event can announce a session before the list arrives.
-    sessionsStore.addSession(leadOf(ROOM_2));
-    await press("Open Orchestrator", ROOM_2);
-    expect(open).not.toHaveBeenCalled();
-    expect(marks()).toEqual([]);
-
-    sessionsStore.setSessions([leadOf(ROOM_1)]);
+    expect(root.textContent).not.toMatch(/closed/i);
     setLoaded(true);
     expect(text(ROOM_2, "state")).toBe("Closed while working");
-    await press("Open Orchestrator", ROOM_1);
-    await press("Reopen room", ROOM_2);
-    expect(open).toHaveBeenCalledTimes(2);
   });
 
   it("opens a temporary room with its own opener, on a plain chip", async () => {
@@ -374,13 +416,14 @@ describe("actions of an entry", () => {
     for (const kind of ["project", "temporary"] as const) {
       cleanups.push(registerRoomOpener(kind, async () => { opened.push(kind); }));
     }
-    const { press, root } = await mount();
+    const { root } = await mount();
     await tempRoomsStore.refresh();
     const badge = root.querySelector<HTMLElement>(".ac-discovery-badge");
     expect(badge?.textContent).toBe("Temporary Rooms");
     expect(badge?.getAttribute("style")).toBeNull();
     expect(fake.callsFor("get_project_color")).toEqual([]);
-    await press("Reopen room");
+    click(root.querySelector(".update-entry-main")!);
+    await settled();
     expect(opened).toEqual(["temporary"]);
   });
 

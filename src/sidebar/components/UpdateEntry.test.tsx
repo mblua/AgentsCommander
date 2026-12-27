@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { projectColorStyle } from "../../shared/project-color";
-import { click, renderWithFakeTransport } from "../../shared/testing/ui-harness";
+import { click, contextMenu, renderWithFakeTransport } from "../../shared/testing/ui-harness";
 import type { UpdateText } from "../update-entry";
 import UpdateEntry from "./UpdateEntry";
 
@@ -12,10 +12,16 @@ const STOPPED: UpdateText = {
   time: "Stopped 3m ago",
   summary: "Build ready",
   dismissButton: "Dismiss",
-  terminalButton: { text: "Open Orchestrator", showing: false },
+  front: false,
   boardButton: null,
 };
-const FRONT: Partial<UpdateText> = { terminalButton: { text: "Showing Terminal", showing: true } };
+const FRONT: Partial<UpdateText> = { front: true };
+const OPEN_BOARD: Partial<UpdateText> = {
+  boardButton: { text: "Open QB Focused", showing: false },
+};
+const SHOWN_BOARD: Partial<UpdateText> = {
+  boardButton: { text: "Showing QB Focused", showing: true },
+};
 
 let cleanup: (() => void) | undefined;
 afterEach(() => cleanup?.());
@@ -23,12 +29,11 @@ afterEach(() => cleanup?.());
 function mount(
   text: Partial<UpdateText> = {},
   {
-    opened = false, dismissed = false, terminalBlocked = false, projectName = "Foo",
-    color = null as string | null,
+    opened = false, dismissed = false, projectName = "Foo", color = null as string | null,
   } = {},
 ) {
   const pressed = {
-    onPress: vi.fn(), onDismissOrRestore: vi.fn(), onOpenTerminal: vi.fn(), onOpenBoard: vi.fn(),
+    onPress: vi.fn(), onMenu: vi.fn(), onDismissOrRestore: vi.fn(), onOpenBoard: vi.fn(),
   };
   const rendered = renderWithFakeTransport(() => (
     <UpdateEntry
@@ -37,7 +42,6 @@ function mount(
       projectName={projectName}
       projectStyle={projectColorStyle(color)}
       roomName="room-1-x"
-      terminalBlocked={terminalBlocked}
       {...pressed}
     />
   ));
@@ -45,7 +49,14 @@ function mount(
   const get = (selector: string) => rendered.root.querySelector<HTMLElement>(selector)!;
   const button = (label: string) =>
     [...rendered.root.querySelectorAll("button")].find((b) => b.textContent === label)!;
-  return { pressed, get, button, root: rendered.root };
+  /** How many times each callback was called, without the ones that were not. */
+  const calls = () => Object.fromEntries(Object.entries(pressed)
+    .map(([name, callback]) => [name, callback.mock.calls.length] as const)
+    .filter(([, count]) => count > 0));
+  const labels = () =>
+    [...rendered.root.querySelectorAll("button:not(.update-entry-main)")]
+      .map((b) => b.textContent);
+  return { pressed, calls, labels, get, button, root: rendered.root };
 }
 
 describe("UpdateEntry", () => {
@@ -83,15 +94,9 @@ describe("UpdateEntry", () => {
     expect(opened.get(".update-entry").classList).toContain("dimmed");
     expect(opened.get(".update-opened-mark").textContent).toBe("✓ Opened");
     cleanup?.();
-    const board = { text: "Open QB Focused", showing: false };
-    const dismissed = mount(
-      { dismissButton: "Restore", boardButton: board }, { opened: true, dismissed: true },
-    );
+    const dismissed = mount({ dismissButton: "Restore" }, { opened: true, dismissed: true });
     expect(dismissed.get(".update-entry").classList).not.toContain("dimmed");
     expect(dismissed.get(".update-opened-mark").textContent).toBe("✓ Opened");
-    for (const label of ["Restore", "Open Orchestrator", "Open QB Focused"]) {
-      expect(dismissed.button(label)).toBeDefined();
-    }
   });
 
   it("marks the entry whose terminal is in front", () => {
@@ -107,41 +112,56 @@ describe("UpdateEntry", () => {
     expect(mount().get(".ac-discovery-badge").getAttribute("style")).toBeNull();
   });
 
-  it("reaches every button with the keyboard and reports each press", () => {
-    const { pressed, root } = mount({ boardButton: { text: "Open QB Focused", showing: false } });
+  it.each([
+    ["in the list", "Dismiss", {}, {}],
+    ["while in front", "Dismiss", FRONT, {}],
+    ["among the dismissed", "Restore", { dismissButton: "Restore" }, { dismissed: true }],
+  ] as const)("has only its own buttons, %s", (_where, dismiss, text, flags) => {
+    expect(mount(text, flags).labels()).toEqual([dismiss]);
+    cleanup?.();
+    const { labels, root } = mount({ ...text, ...OPEN_BOARD }, flags);
+    expect(labels()).toEqual([dismiss, "Open QB Focused"]);
+    expect(root.querySelectorAll(".update-entry-main")).toHaveLength(1);
+  });
+
+  it("reaches every button with the keyboard", () => {
+    const { root, get } = mount(OPEN_BOARD);
     const buttons = [...root.querySelectorAll("button")];
-    expect(buttons.map((b) => b.tabIndex)).toEqual([0, 0, 0, 0]);
+    expect(buttons.map((b) => b.tabIndex)).toEqual([0, 0, 0]);
     expect(buttons.some((b) => b.disabled)).toBe(false);
-    const reports = [
-      pressed.onPress, pressed.onDismissOrRestore, pressed.onOpenTerminal, pressed.onOpenBoard,
-    ];
-    buttons.forEach((b, index) => {
-      click(b);
-      expect(reports.map((report) => report.mock.calls.length))
-        .toEqual(reports.map((_, other) => (other <= index ? 1 : 0)));
-    });
+    // The browser turns Enter and Space on a button into a click; jsdom does not.
+    expect(get(".update-entry-main").tagName).toBe("BUTTON");
   });
 
-  it("ignores the buttons of what is already showing", () => {
-    const board = { text: "Showing QB Focused", showing: true };
-    const { pressed, button } = mount({ ...FRONT, boardButton: board });
-    for (const label of ["Showing Terminal", "Showing QB Focused"]) {
-      expect(button(label).getAttribute("aria-disabled")).toBe("true");
-      expect(button(label).classList).toContain("showing");
-      click(button(label));
-    }
-    expect(button("Showing QB Focused").title).toBe("The question board is showing this room");
-    expect(pressed.onOpenTerminal).not.toHaveBeenCalled();
-    expect(pressed.onOpenBoard).not.toHaveBeenCalled();
+  it.each([".update-entry-main", ".update-entry-title", ".update-entry-actions", ".update-entry"])(
+    "reports one press or one menu on %s", (place) => {
+      const { get, calls, pressed } = mount(OPEN_BOARD);
+      click(get(place));
+      expect(calls()).toEqual({ onPress: 1 });
+      contextMenu(get(place));
+      expect(calls()).toEqual({ onPress: 1, onMenu: 1 });
+      expect(pressed.onMenu.mock.calls[0][0]).toBeInstanceOf(MouseEvent);
+    },
+  );
+
+  it.each([
+    ["Dismiss", {}, { onDismissOrRestore: 1 }],
+    ["Restore", { dismissButton: "Restore" }, { onDismissOrRestore: 1 }],
+    ["Open QB Focused", OPEN_BOARD, { onOpenBoard: 1 }],
+    ["Showing QB Focused", SHOWN_BOARD, {}],
+  ] as const)("does only what %s says, and opens no menu on it", (label, text, expected) => {
+    const { button, calls } = mount(text);
+    contextMenu(button(label));
+    expect(calls()).toEqual({});
+    click(button(label));
+    expect(calls()).toEqual(expected);
   });
 
-  it("ignores the terminal button while the room opens", () => {
-    const reopen = { terminalButton: { text: "Reopen room", showing: false } };
-    const { pressed, button } = mount(reopen, { terminalBlocked: true });
-    expect(button("Reopen room").getAttribute("aria-disabled")).toBe("true");
-    expect(button("Reopen room").classList).not.toContain("showing");
-    click(button("Reopen room"));
-    expect(pressed.onOpenTerminal).not.toHaveBeenCalled();
+  it("says that the question board is already showing the room", () => {
+    const shown = mount(SHOWN_BOARD).button("Showing QB Focused");
+    expect(shown.getAttribute("aria-disabled")).toBe("true");
+    expect(shown.classList).toContain("showing");
+    expect(shown.title).toBe("The question board is showing this room");
   });
 
   it("writes names and texts with HTML as plain text", () => {
