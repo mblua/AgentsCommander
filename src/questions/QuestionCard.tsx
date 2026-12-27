@@ -2,6 +2,7 @@
 import { For, Show, type Component } from "solid-js";
 import type { QuestionMessage, QuestionView } from "../shared/question-board";
 import { localStamp, relativeTime } from "./board";
+import LinkedText from "./LinkedText";
 
 /** Per-card UI state; refreshes never touch it. */
 export interface CardUi {
@@ -56,9 +57,11 @@ const Message: Component<{ m: QuestionMessage; agent: string }> = (props) => (
       </div>
     </Show>
     <Show when={props.m.picked.length > 0}>
-      <div class="qb-msg-picked">{"Chosen: " + props.m.picked.join(" | ")}</div>
+      <div class="qb-msg-picked">
+        <LinkedText text={"Chosen: " + props.m.picked.join(" | ")} />
+      </div>
     </Show>
-    {props.m.text}
+    <LinkedText text={props.m.text} />
   </div>
 );
 
@@ -133,7 +136,7 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
     >
       <span class="qb-chevron">{props.ui.open ? "▾" : "▸"}</span>
       <div class="qb-head-text">
-        <div class="qb-title">{props.q.question}</div>
+        <div class="qb-title"><LinkedText text={props.q.question} /></div>
         <div class="qb-meta">
           <strong>#{props.q.id}</strong>
           <span>{props.q.project}</span>
@@ -209,7 +212,7 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
                 checked={props.ui.picks.includes(option)}
                 onClick={(e) => pick(option, e.currentTarget)}
               />
-              <span>{option}</span>
+              <span><LinkedText text={option} /></span>
             </label>
           )}
         </For>
@@ -264,7 +267,7 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
             <strong>Explanation (5 lines)</strong>
             <div
               data-ac-testid={`questions.card.${props.q.id}.level1.text`}
-              class="qb-level-text">{props.q.level1}</div>
+              class="qb-level-text"><LinkedText text={props.q.level1} /></div>
           </div>
           <div class="qb-level">
             <QuestionAction
@@ -278,7 +281,7 @@ const QuestionCard: Component<QuestionCardProps> = (props) => {
             <Show when={props.ui.level2}>
               <div
                 data-ac-testid={`questions.card.${props.q.id}.level2.text`}
-                class="qb-level-text">{props.q.level2}</div>
+                class="qb-level-text"><LinkedText text={props.q.level2} /></div>
             </Show>
           </div>
           <Show when={props.q.messages.length > 0}>
