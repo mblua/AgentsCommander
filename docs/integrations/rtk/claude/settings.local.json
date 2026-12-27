@@ -13,7 +13,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .claude/hooks/ac_rtk_claude_Bash.js"
+            "command": "node \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/ac_rtk_claude_Bash.js\""
           }
         ]
       },
@@ -22,7 +22,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .claude/hooks/ac_rtk_claude_PowerShell.js"
+            "command": "node \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/ac_rtk_claude_PowerShell.js\""
           }
         ]
       },
@@ -31,7 +31,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .claude/hooks/ac_rtk_claude_Tools.js"
+            "command": "node \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/ac_rtk_claude_Tools.js\""
           }
         ]
       }
@@ -42,7 +42,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node .claude/hooks/ac_rtk_claude_Tools.js"
+            "command": "node \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/ac_rtk_claude_Tools.js\""
           }
         ]
       }
