@@ -438,7 +438,7 @@ const TerminalApp: Component<TerminalAppProps> = (props) => {
         <Titlebar detached={props.detached} lockedSessionId={props.lockedSessionId} />
       </Show>
       <Show when={!terminalStore.activeIsRootAgent}>
-        <WorkgroupTask />
+        <WorkgroupTask detached={props.detached} />
       </Show>
       <LastPromptRow sessionId={props.lockedSessionId} />
       <div class="terminal-content-area">
