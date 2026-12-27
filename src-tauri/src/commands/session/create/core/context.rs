@@ -289,6 +289,11 @@ pub(crate) async fn prepare_instructions<'a: 'b, 'b, R: tauri::Runtime>(
             Ok(cfg) => cfg,
             Err(error) => return Err(rollback_context(ctx, input, error.to_string()).await),
         };
+        let size_limit = crate::config::agent_command::resolve_instructions_size_limit(
+            input.pending.agent_id.as_deref(),
+            &cfg,
+            input.pending.agent_kind,
+        );
         let managed = crate::config::agent_command::managed_instructions_filenames(&cfg);
         let target = crate::config::agent_command::resolve_target_filename(
             input.pending.agent_id.as_deref(),
@@ -298,18 +303,15 @@ pub(crate) async fn prepare_instructions<'a: 'b, 'b, R: tauri::Runtime>(
         .map(|filename| InstructionsTarget {
             filename,
             managed_filenames: managed,
-            split_limit: None,
+            split_limit: size_limit
+                .as_ref()
+                .and_then(InstructionsSizeLimit::split_bytes),
         });
         // Resolve under the same guard; no second lock is held across I/O.
         // Eligibility is an explicit direct-shell capability, independent of
         // CodingAgentKind provider tuning.
         let auto_self_clear =
             resolve_launch_auto_self_clear(&cfg, shell, cwd, input.pending.is_coordinator);
-        let size_limit = crate::config::agent_command::resolve_instructions_size_limit(
-            input.pending.agent_id.as_deref(),
-            &cfg,
-            input.pending.agent_kind,
-        );
         (target, auto_self_clear, size_limit)
     };
 
@@ -372,8 +374,8 @@ pub(crate) async fn prepare_instructions<'a: 'b, 'b, R: tauri::Runtime>(
     backend::spawn(ctx, input).await
 }
 
-/// Queues one session warning when any instructions file just written is over the
-/// agent's limit. Without a limit it does nothing; it never fails the launch.
+/// Queues one session warning when the agent may not read all of the instructions files
+/// just written. Without a limit it does nothing; it never fails the launch.
 fn warn_oversized_instructions(
     input: &mut ContextReady,
     size_limit: Option<InstructionsSizeLimit>,
@@ -381,16 +383,17 @@ fn warn_oversized_instructions(
     written: &MaterializedContext,
 ) {
     let Some(limit) = size_limit else { return };
-    let messages: Vec<String> = written
+    let files: Vec<(&str, u64)> = written
         .files
         .iter()
-        .filter_map(|file| limit.exceeded_message(&file.name, file.bytes))
+        .map(|file| (file.name.as_str(), file.bytes))
         .collect();
-    if !messages.is_empty() {
+    let reason = written.unsplit_reason.as_deref();
+    if let Some(message) = limit.launch_notice(&files, reason, written.has_includes) {
         input.session_env_warnings.push(ContainerEnvWarning {
             key: filename.to_string(),
             kind: WARNING_KIND_INSTRUCTIONS_TOO_LARGE,
-            message: messages.join(" "),
+            message,
         });
     }
 }

@@ -174,10 +174,14 @@ pub(crate) struct InstructionsTarget {
 
 /// Files written for a launch: the path of the instructions file, and every file with its
 /// size. `files[0]` is always the instructions file; the other parts follow in order.
+/// `unsplit_reason` says why a context over the split limit stayed in one file, and
+/// `has_includes` whether it has an Antigravity `@[label](path)` include.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MaterializedContext {
     pub(crate) path: String,
     pub(crate) files: Vec<GeneratedFile>,
+    pub(crate) unsplit_reason: Option<String>,
+    pub(crate) has_includes: bool,
 }
 
 /// Delete stale agent-specific context files from a replica cwd and rewrite the
@@ -329,10 +333,12 @@ pub(crate) fn materialize_resolved_context_file(
         }
         log::warn!("{error}");
     }
+    let mut unsplit_reason = None;
     let texts = match target.split_limit.map(|limit| limit as usize) {
         Some(limit) if content.len() > limit => context_parts::plan(cwd_path, content, limit)
             .unwrap_or_else(|reason| {
                 log::warn!("Context for {cwd} was not split: {reason}");
+                unsplit_reason = Some(reason);
                 Vec::new()
             }),
         _ => Vec::new(),
@@ -374,6 +380,8 @@ pub(crate) fn materialize_resolved_context_file(
     Ok(Some(MaterializedContext {
         path: target_path.to_string_lossy().to_string(),
         files,
+        unsplit_reason,
+        has_includes: context_parts::has_include(content),
     }))
 }
 

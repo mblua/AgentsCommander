@@ -68,6 +68,23 @@ fn long_text() -> String {
 }
 
 #[test]
+fn has_include_finds_only_whole_includes_in_one_line() {
+    for content in ["x @[a](b.md)", "@[a] @[b](c)"] {
+        assert!(has_include(content), "{content:?}");
+    }
+    for content in [
+        "@file",
+        "[a](b)",
+        "@[a]",
+        "@[a](b",
+        "@[a\n](b)",
+        "@[a]\n(b)",
+    ] {
+        assert!(!has_include(content), "{content:?}");
+    }
+}
+
+#[test]
 fn splits_only_when_the_content_is_over_the_limit() {
     let t = tempfile::tempdir().unwrap();
     let content = long_text();

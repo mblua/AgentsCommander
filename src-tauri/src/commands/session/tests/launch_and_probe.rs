@@ -335,6 +335,32 @@ async fn launch_registered_agent(
     .expect("a size warning never blocks the launch")
 }
 
+/// App with a scripted PTY backend that records each spawn.
+fn launch_test_app(
+    settings: &AppSettings,
+) -> (
+    tauri::App<tauri::test::MockRuntime>,
+    Arc<ScriptedSpawnBackend>,
+) {
+    let session_mgr = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let backend = Arc::new(ScriptedSpawnBackend::default());
+    let pty_mgr = Arc::new(Mutex::new(crate::pty::manager::PtyManager::new_for_test(
+        backend.clone(),
+    )));
+    let app = session_test_app(settings.clone(), session_mgr, pty_mgr);
+    (app, backend)
+}
+
+fn drain_warnings(
+    app: &tauri::App<tauri::test::MockRuntime>,
+    session: &SessionInfo,
+) -> Vec<crate::session::warnings::SessionWarning> {
+    app.state::<crate::session::warnings::SessionWarningState>()
+        .lock()
+        .unwrap()
+        .drain(Some(&session.id))
+}
+
 /// A generated instructions file over the agent's limit warns once with its real size
 /// in bytes; under the limit nothing is said. Both sessions start.
 #[tokio::test]
@@ -356,18 +382,7 @@ async fn launch_warns_when_generated_instructions_exceed_the_agent_limit() {
         agent.instructions_max_bytes = Some(max_bytes);
     }
 
-    let session_mgr = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
-    let backend = Arc::new(ScriptedSpawnBackend::default());
-    let pty_mgr = Arc::new(Mutex::new(crate::pty::manager::PtyManager::new_for_test(
-        backend.clone(),
-    )));
-    let app = session_test_app(settings.clone(), session_mgr, pty_mgr);
-    let drain_warnings = |session: &SessionInfo| {
-        app.state::<crate::session::warnings::SessionWarningState>()
-            .lock()
-            .unwrap()
-            .drain(Some(&session.id))
-    };
+    let (app, backend) = launch_test_app(&settings);
 
     let small = launch_registered_agent(&app, &settings, "agy-small", &first).await;
     let generated = std::path::Path::new(&first).join("AGENTS.md");
@@ -375,17 +390,86 @@ async fn launch_warns_when_generated_instructions_exceed_the_agent_limit() {
     let text = std::fs::read_to_string(&generated).unwrap();
     assert!(text.contains("ññññ"), "the origin Role.md is included");
     assert!(bytes > text.chars().count() as u64);
-    let warnings = drain_warnings(&small);
+    let warnings = drain_warnings(&app, &small);
     assert_eq!(warnings.len(), 1, "{warnings:?}");
     assert_eq!(warnings[0].kind, "instructions-too-large");
     assert_eq!(warnings[0].key, "AGENTS.md");
     let expected = format!("AGENTS.md for agy-small is {bytes} bytes, ");
     assert!(warnings[0].message.starts_with(&expected), "{warnings:?}");
+    let unsplit = "could not split it";
+    assert!(warnings[0].message.contains(unsplit), "{warnings:?}");
 
     let large = launch_registered_agent(&app, &settings, "agy-large", &second).await;
     assert!(std::path::Path::new(&second).join("AGENTS.md").is_file());
-    let warnings = drain_warnings(&large);
+    let warnings = drain_warnings(&app, &large);
     assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(backend.spawn_count.load(Ordering::SeqCst), 2);
+    close_test_coordinator(&app).await;
+}
+
+/// Antigravity gets a long context whole, in several files. Another agent launched where
+/// those files are gets one file, and only the generated parts are removed.
+#[tokio::test]
+async fn launch_splits_a_long_context_only_for_antigravity() {
+    const HEADER_END: &str = "do not edit them.\n\n";
+    const PART_2: &str = "agentscommander-part-02.md";
+    let (fixture, first, second) = super::support::strict_target_fixture();
+    let ac_root = fixture.path().join("project").join(".ac");
+    let lines = (0..800).map(|n| format!("- rule {n}: el ñandú corre por la pampa"));
+    let role = format!("# Role\n\n{}\n", lines.collect::<Vec<_>>().join("\n"));
+    assert!((30_000..40_000).contains(&role.len()), "{}", role.len());
+    for matrix in ["_agent_dev-one", "_agent_dev-two"] {
+        std::fs::write(ac_root.join(matrix).join("Role.md"), &role).unwrap();
+    }
+    let mut settings = test_settings();
+    for (agent, id) in settings.agents.iter_mut().zip(["agy", "codex"]) {
+        agent.id = id.to_string();
+        agent.label = id.to_string();
+        agent.command = id.to_string();
+        agent.instructions_max_bytes = None;
+    }
+    let (app, backend) = launch_test_app(&settings);
+
+    let agy = launch_registered_agent(&app, &settings, "agy", &first).await;
+    let first = std::path::Path::new(&first);
+    let rules = first.join(".agents").join("rules");
+    assert!(rules.join(PART_2).is_file());
+    let mut parts: Vec<_> = std::fs::read_dir(&rules)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    parts.sort();
+    let mut joined = String::new();
+    for path in std::iter::once(&first.join("AGENTS.md")).chain(&parts) {
+        let text = std::fs::read_to_string(path).unwrap();
+        assert!(text.len() <= 24_000, "{}", path.display());
+        joined.push_str(text.split_once(HEADER_END).expect("a part header").1);
+    }
+    assert!(
+        joined.contains(role.trim_end()),
+        "the whole Role.md is there"
+    );
+    let warnings = drain_warnings(&app, &agy);
+    assert!(warnings.is_empty(), "{warnings:?}");
+
+    let second = std::path::Path::new(&second);
+    let copied = second.join(".agents").join("rules");
+    std::fs::create_dir_all(&copied).unwrap();
+    for path in &parts {
+        std::fs::copy(path, copied.join(path.file_name().unwrap())).unwrap();
+    }
+    std::fs::write(copied.join("mine.md"), "user text").unwrap();
+    launch_registered_agent(&app, &settings, "codex", second.to_str().unwrap()).await;
+    let left: Vec<_> = std::fs::read_dir(&copied)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["mine.md"]);
+    let mine = std::fs::read_to_string(copied.join("mine.md")).unwrap();
+    assert_eq!(mine, "user text");
+    let whole = std::fs::read_to_string(second.join("AGENTS.md")).unwrap();
+    assert!(!whole.starts_with("> AgentsCommander context, part"));
+    assert!(whole.contains(role.trim_end()));
     assert_eq!(backend.spawn_count.load(Ordering::SeqCst), 2);
     close_test_coordinator(&app).await;
 }

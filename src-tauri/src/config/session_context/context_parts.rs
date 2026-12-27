@@ -44,6 +44,17 @@ fn header(number: usize, total: usize) -> String {
     format!("{PART_MARK}{number} of {total} of your context.\"\n---\n\n{notice}")
 }
 
+/// True when some line has an Antigravity `@[label](path)` include.
+pub(crate) fn has_include(content: &str) -> bool {
+    content.lines().any(|line| {
+        line.match_indices("@[").any(|(at, _)| {
+            line[at..]
+                .split_once("](")
+                .is_some_and(|(_, path)| path.contains(')'))
+        })
+    })
+}
+
 /// Cuts after the last line break that fits. A line over the limit gets a part of its own.
 fn cut(content: &str, limit: usize) -> Vec<&str> {
     let first = limit - header(1, MAX_PARTS).len();
