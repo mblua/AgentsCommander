@@ -1,8 +1,10 @@
 import { Component, Show, createEffect, onCleanup, onMount } from "solid-js";
 import { sidebarCompact } from "../../shared/sidebar-compact";
+import { onShowRoomRequested } from "../../shared/show-room";
 import { settingsStore } from "../../shared/stores/settings";
 import type { MainSidebarSide } from "../../shared/types";
 import { createRailReveal } from "../rail-reveal";
+import { revealRoom } from "../room-reveal";
 import type { ProjectState } from "../stores/project";
 import { railHeldBy } from "../stores/rail-hold";
 import { roomStopsStore } from "../stores/room-stops";
@@ -103,6 +105,7 @@ const ViewTabs: Component = () => {
 
 const SidebarBody: Component<SidebarBodyProps> = (props) => {
   onMount(() => onCleanup(roomStopsStore.start()));
+  onMount(() => onCleanup(onShowRoomRequested(revealRoom)));
   createEffect(() => {
     if (props.ready) onCleanup(startRoomStopsRecorder());
   });

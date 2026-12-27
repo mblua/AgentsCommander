@@ -564,9 +564,11 @@ pub fn open_external_url(url: String) -> Result<(), String> {
 pub async fn focus_main_window(app: AppHandle) -> Result<(), String> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
 
-    // Already exists — show (may be hidden) and focus.
+    // Already exists — restore (`set_focus` ignores a minimized window), show (may be
+    // hidden) and focus.
     if let Some(win) = app.get_webview_window("main") {
         main_window_diagnostics::show_request(&app);
+        win.unminimize().map_err(|e| e.to_string())?;
         win.show().map_err(|e| e.to_string())?;
         win.set_focus().map_err(|e| e.to_string())?;
         return Ok(());
