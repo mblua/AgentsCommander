@@ -993,3 +993,4 @@ wake_case!(issue_6041_expired, "waiting", false, "expired");
 wake_case!(issue_6041_worker_budget, "waiting", true, "slow");
 
 mod retained_create;
+mod selection_event;
