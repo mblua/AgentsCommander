@@ -6,12 +6,19 @@ use tauri::Listener;
 use tokio::sync::mpsc::error::TryRecvError;
 
 use crate::co_managed::CoManagedEvents;
+use crate::commands::ac_discovery::{emit_poll_task_updated, TaskUpdatedPayload};
 use crate::commands::session::{
     detach_response_close_telegram, emit_destroy_telegram_detached, emit_restart_telegram_detached,
     emit_seed_root_last_prompt, emit_session_renamed, emit_set_last_prompt,
 };
+use crate::commands::task::{emit_task_updated, TaskUpdateResult};
+use crate::loops::delivery::LoopPromptEvents;
+use crate::loops::events::{LoopChange, LoopEvents};
+use crate::phone::events::MailboxRequestEvents;
+use crate::phone::mailbox::refresh::ProjectRefreshEventPayload;
 use crate::pty::context_scrape::ContextUsagePayload;
 use crate::telegram::manager::{OutputSenderMap, TelegramBridgeManager, TelegramBridgeState};
+use crate::telegram::output::TelegramEvents;
 use crate::web::broadcast::WsOutMsg;
 use crate::web::event_broadcast::{broadcast_all, broadcast_all_r_result};
 use uuid::Uuid;
@@ -665,4 +672,289 @@ fn emit_seed_root_last_prompt_emits_desktop_without_ws() {
     emit_seed_root_last_prompt(app.handle(), session_id, text);
 
     assert_eq!(*desktop.lock().expect("desktop lock"), vec![expected]);
+}
+
+fn sample_poll_task_payload() -> TaskUpdatedPayload {
+    TaskUpdatedPayload {
+        workgroup_root: "C:/proj/.ac/room-1".into(),
+        source: "poll".into(),
+        task: Some("Ship mobile sync".into()),
+        task_title: None,
+        session_ids: vec!["77777777-8888-9999-aaaa-bbbbbbbbbbbb".into()],
+        status: Some("in progress".into()),
+        revision: "rev-42".into(),
+        tail_incomplete: false,
+    }
+}
+
+fn sample_task_update_result() -> TaskUpdateResult {
+    TaskUpdateResult {
+        workgroup_root: "C:/proj/.ac/room-2".into(),
+        task: Some("Clean room brief".into()),
+        task_title: Some("USER: Clean".into()),
+        status: None,
+        revision: "rev-43".into(),
+        tail_incomplete: true,
+    }
+}
+
+fn sample_project_refresh_payload() -> ProjectRefreshEventPayload {
+    ProjectRefreshEventPayload {
+        id: "refresh-1".into(),
+        project_path: "C:/proj".into(),
+        changed_path: Some("C:/proj/.ac/room-1".into()),
+        changed_name: Some("room-1".into()),
+        reason: "roomUpdated".into(),
+    }
+}
+
+#[test]
+fn emit_poll_task_updated_broadcasts_to_desktop_and_ws() {
+    let (app, mut receiver) = mock_app_with_ws();
+    let desktop = listen_desktop(&app, "workgroup_task_updated");
+    let payload = sample_poll_task_payload();
+    let expected = json!(&payload);
+
+    assert_eq!(emit_poll_task_updated(app.handle(), &payload), Ok(()));
+    assert_eq!(
+        *desktop.lock().expect("desktop lock"),
+        vec![expected.clone()]
+    );
+    assert_eq!(
+        receive(&mut receiver),
+        json!({ "event": "workgroup_task_updated", "payload": expected })
+    );
+    assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+}
+
+#[test]
+fn emit_poll_task_updated_emits_desktop_without_ws() {
+    let app = mock_app_without_ws();
+    let desktop = listen_desktop(&app, "workgroup_task_updated");
+    let payload = sample_poll_task_payload();
+
+    assert_eq!(emit_poll_task_updated(app.handle(), &payload), Ok(()));
+    assert_eq!(*desktop.lock().expect("desktop lock"), vec![json!(payload)]);
+}
+
+#[test]
+fn emit_task_updated_broadcasts_to_desktop_and_ws() {
+    let (app, mut receiver) = mock_app_with_ws();
+    let desktop = listen_desktop(&app, "workgroup_task_updated");
+    let result = sample_task_update_result();
+    let expected = json!({
+        "workgroupRoot": result.workgroup_root,
+        "source": "manual",
+        "task": result.task,
+        "taskTitle": result.task_title,
+        "status": result.status,
+        "revision": result.revision,
+        "tailIncomplete": result.tail_incomplete,
+    });
+
+    assert_eq!(emit_task_updated(app.handle(), &result), Ok(()));
+    assert_eq!(
+        *desktop.lock().expect("desktop lock"),
+        vec![expected.clone()]
+    );
+    assert_eq!(
+        receive(&mut receiver),
+        json!({ "event": "workgroup_task_updated", "payload": expected })
+    );
+    assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+}
+
+#[test]
+fn emit_task_updated_emits_desktop_without_ws() {
+    let app = mock_app_without_ws();
+    let desktop = listen_desktop(&app, "workgroup_task_updated");
+    let result = sample_task_update_result();
+    let expected = json!({
+        "workgroupRoot": result.workgroup_root,
+        "source": "manual",
+        "task": result.task,
+        "taskTitle": result.task_title,
+        "status": result.status,
+        "revision": result.revision,
+        "tailIncomplete": result.tail_incomplete,
+    });
+
+    assert_eq!(emit_task_updated(app.handle(), &result), Ok(()));
+    assert_eq!(*desktop.lock().expect("desktop lock"), vec![expected]);
+}
+
+#[test]
+fn telegram_events_last_prompt_broadcasts_to_desktop_and_ws() {
+    let (app, mut receiver) = mock_app_with_ws();
+    let desktop = listen_desktop(&app, "last_prompt");
+    let expected = json!({ "text": "[TG] status", "sessionId": "session-tg-1" });
+
+    TelegramEvents::last_prompt(app.handle(), "session-tg-1", "[TG] status");
+
+    assert_eq!(
+        *desktop.lock().expect("desktop lock"),
+        vec![expected.clone()]
+    );
+    assert_eq!(
+        receive(&mut receiver),
+        json!({ "event": "last_prompt", "payload": expected })
+    );
+    assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+}
+
+#[test]
+fn telegram_events_last_prompt_emits_desktop_without_ws() {
+    let app = mock_app_without_ws();
+    let desktop = listen_desktop(&app, "last_prompt");
+    let expected = json!({ "text": "[TG] status", "sessionId": "session-tg-1" });
+
+    TelegramEvents::last_prompt(app.handle(), "session-tg-1", "[TG] status");
+
+    assert_eq!(*desktop.lock().expect("desktop lock"), vec![expected]);
+}
+
+#[test]
+fn loop_events_loop_changed_broadcasts_refresh_to_desktop_and_ws() {
+    let (app, mut receiver) = mock_app_with_ws();
+    let desktop_loop = listen_desktop(&app, "loop_event");
+    let desktop_refresh = listen_desktop(&app, "ac_project_refresh_requested");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("missing-project");
+    let changed = tmp.path().join("missing-loop");
+
+    LoopEvents::loop_changed(
+        app.handle(),
+        LoopChange {
+            project_path: &project,
+            changed_path: &changed,
+            loop_id: "daily",
+            kind: "updated",
+            summary: None,
+            message: Some("Saved".into()),
+        },
+    );
+
+    assert_eq!(desktop_loop.lock().expect("loop lock").len(), 1);
+    let desktop_events = desktop_refresh.lock().expect("refresh lock").clone();
+    assert_eq!(desktop_events.len(), 1);
+    let expected_id = desktop_events[0]["id"].as_str().expect("refresh id");
+    Uuid::parse_str(expected_id).expect("valid uuid");
+    let expected = json!({
+        "id": expected_id,
+        "projectPath": project.to_string_lossy(),
+        "changedPath": changed.to_string_lossy(),
+        "changedName": "daily",
+        "reason": "loopUpdated",
+    });
+    assert_eq!(desktop_events[0], expected);
+    assert_eq!(
+        receive(&mut receiver),
+        json!({ "event": "ac_project_refresh_requested", "payload": expected })
+    );
+    assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+}
+
+#[test]
+fn loop_events_loop_changed_emits_desktop_without_ws() {
+    let app = mock_app_without_ws();
+    let desktop_loop = listen_desktop(&app, "loop_event");
+    let desktop_refresh = listen_desktop(&app, "ac_project_refresh_requested");
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("missing-project");
+    let changed = tmp.path().join("missing-loop");
+
+    LoopEvents::loop_changed(
+        app.handle(),
+        LoopChange {
+            project_path: &project,
+            changed_path: &changed,
+            loop_id: "daily",
+            kind: "updated",
+            summary: None,
+            message: None,
+        },
+    );
+
+    assert_eq!(desktop_loop.lock().expect("loop lock").len(), 1);
+    let desktop_events = desktop_refresh.lock().expect("refresh lock").clone();
+    assert_eq!(desktop_events.len(), 1);
+    let expected_id = desktop_events[0]["id"].as_str().expect("refresh id");
+    Uuid::parse_str(expected_id).expect("valid uuid");
+    assert_eq!(
+        desktop_events[0],
+        json!({
+            "id": expected_id,
+            "projectPath": project.to_string_lossy(),
+            "changedPath": changed.to_string_lossy(),
+            "changedName": "daily",
+            "reason": "loopUpdated",
+        })
+    );
+}
+
+#[test]
+fn loop_prompt_events_last_prompt_broadcasts_to_desktop_and_ws() {
+    let (app, mut receiver) = mock_app_with_ws();
+    let desktop = listen_desktop(&app, "last_prompt");
+    let session_id = Uuid::parse_str("88888888-9999-aaaa-bbbb-cccccccccccc").expect("uuid");
+    let expected = json!({ "sessionId": session_id.to_string(), "text": "loop report" });
+
+    LoopPromptEvents::last_prompt(app.handle(), session_id, "loop report");
+
+    assert_eq!(
+        *desktop.lock().expect("desktop lock"),
+        vec![expected.clone()]
+    );
+    assert_eq!(
+        receive(&mut receiver),
+        json!({ "event": "last_prompt", "payload": expected })
+    );
+    assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+}
+
+#[test]
+fn loop_prompt_events_last_prompt_emits_desktop_without_ws() {
+    let app = mock_app_without_ws();
+    let desktop = listen_desktop(&app, "last_prompt");
+    let session_id = Uuid::parse_str("88888888-9999-aaaa-bbbb-cccccccccccc").expect("uuid");
+    let expected = json!({ "sessionId": session_id.to_string(), "text": "loop report" });
+
+    LoopPromptEvents::last_prompt(app.handle(), session_id, "loop report");
+
+    assert_eq!(*desktop.lock().expect("desktop lock"), vec![expected]);
+}
+
+#[test]
+fn phone_project_refresh_broadcasts_to_desktop_and_ws() {
+    let (app, mut receiver) = mock_app_with_ws();
+    let desktop = listen_desktop(&app, "ac_project_refresh_requested");
+    let payload = sample_project_refresh_payload();
+    let expected = json!(&payload);
+
+    assert!(MailboxRequestEvents::project_refresh(
+        app.handle(),
+        &payload
+    ));
+    assert_eq!(
+        *desktop.lock().expect("desktop lock"),
+        vec![expected.clone()]
+    );
+    assert_eq!(
+        receive(&mut receiver),
+        json!({ "event": "ac_project_refresh_requested", "payload": expected })
+    );
+    assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+}
+
+#[test]
+fn phone_project_refresh_emits_desktop_without_ws() {
+    let app = mock_app_without_ws();
+    let desktop = listen_desktop(&app, "ac_project_refresh_requested");
+    let payload = sample_project_refresh_payload();
+
+    assert!(MailboxRequestEvents::project_refresh(
+        app.handle(),
+        &payload
+    ));
+    assert_eq!(*desktop.lock().expect("desktop lock"), vec![json!(payload)]);
 }

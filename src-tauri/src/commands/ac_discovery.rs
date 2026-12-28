@@ -41,6 +41,8 @@ use uuid::Uuid;
 pub use agent_discovery::{
     __cmd__discover_ac_agents, __tauri_command_name_discover_ac_agents, discover_ac_agents,
 };
+#[cfg(test)]
+pub(crate) use branch_watcher::emit_poll_task_updated;
 pub use branch_watcher::DiscoveryBranchWatcher;
 #[cfg(test)]
 use context_templates::overwrite_context_template_recorded;
@@ -116,6 +118,8 @@ use replica_read::{
     extract_task_first_line, origin_project_for_replica_identity, read_preferred_agent_id,
     read_preferred_agent_id_logged, read_replica_config_with_valid_identity,
 };
+#[cfg(test)]
+pub(crate) use task_snapshot::TaskUpdatedPayload;
 pub use task_snapshot::{
     __cmd__task_get_snapshot, __cmd__task_get_snapshot_at, __tauri_command_name_task_get_snapshot,
     __tauri_command_name_task_get_snapshot_at, task_get_snapshot, task_get_snapshot_at,

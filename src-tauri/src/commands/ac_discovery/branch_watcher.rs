@@ -587,21 +587,17 @@ impl DiscoveryBranchWatcher {
                 }
             };
         let shipped = deliver_poll_task(previous.as_ref(), next, |next| {
-            self.app_handle
-                .emit(
-                    "workgroup_task_updated",
-                    TaskUpdatedPayload {
-                        workgroup_root: projected_path_string(&wg_root),
-                        source: "poll".into(),
-                        task: next.task.clone(),
-                        task_title: next.task_title.clone(),
-                        session_ids: session_ids.iter().map(Uuid::to_string).collect(),
-                        status: next.status.clone(),
-                        revision: next.revision.clone(),
-                        tail_incomplete: next.tail_incomplete,
-                    },
-                )
-                .map_err(|error| error.to_string())
+            let payload = TaskUpdatedPayload {
+                workgroup_root: projected_path_string(&wg_root),
+                source: "poll".into(),
+                task: next.task.clone(),
+                task_title: next.task_title.clone(),
+                session_ids: session_ids.iter().map(Uuid::to_string).collect(),
+                status: next.status.clone(),
+                revision: next.revision.clone(),
+                tail_incomplete: next.tail_incomplete,
+            };
+            emit_poll_task_updated(&self.app_handle, &payload)
         });
         match shipped {
             Ok(next) => {
@@ -617,4 +613,15 @@ impl DiscoveryBranchWatcher {
             ),
         }
     }
+}
+
+pub(crate) fn emit_poll_task_updated<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    payload: &TaskUpdatedPayload,
+) -> Result<(), String> {
+    crate::web::event_broadcast::broadcast_all_r_result(
+        app,
+        "workgroup_task_updated",
+        &serde_json::json!(payload),
+    )
 }
