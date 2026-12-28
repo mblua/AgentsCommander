@@ -76,7 +76,7 @@
   "coordSortByActivity": false,
   "coordinatorAutoCloseEnabled": true,
   "coordinatorAutoCloseMinutes": 60,
-  "coordinatorAutoCloseSkipTelegramAssigned": false,
+  "coordinatorAutoCloseSkipTelegramAssigned": true,
   "coordinatorCascadeCloseEnabled": true,
   "coordinatorIdleBadgeRedMinutes": 60,
   "coordinatorIdleBadgeYellowMinutes": 30,

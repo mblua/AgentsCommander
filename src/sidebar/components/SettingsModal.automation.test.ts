@@ -2444,7 +2444,7 @@ describe("SettingsModal automation hooks", () => {
     expect(checkbox.closest("label")?.textContent).toContain(
       "Skip Telegram-assigned sessions during auto-close",
     );
-    expect(checkbox.checked).toBe(false);
+    expect(checkbox.checked).toBe(true);
     expect(checkbox.disabled).toBe(false);
 
     autoCloseEnabled.checked = false;
@@ -2457,7 +2457,7 @@ describe("SettingsModal automation hooks", () => {
     await settle();
     expect(checkbox.disabled).toBe(false);
 
-    checkbox.checked = true;
+    checkbox.checked = false;
     checkbox.dispatchEvent(new Event("change", { bubbles: true }));
     await settle();
 
@@ -2465,7 +2465,7 @@ describe("SettingsModal automation hooks", () => {
     await settle();
 
     const saved = vi.mocked(SettingsAPI.saveDraft).mock.calls[0]?.[0];
-    expect(saved?.coordinatorAutoCloseSkipTelegramAssigned).toBe(true);
+    expect(saved?.coordinatorAutoCloseSkipTelegramAssigned).toBe(false);
 
     dispose();
   });
