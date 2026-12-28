@@ -15,7 +15,7 @@ import type { RoomStopMark } from "../../shared/room-stops";
 import { toastStore } from "../../shared/stores/toasts";
 import { TEMP_ROOMS_GROUPS_KEY } from "../../shared/temp-rooms";
 import type { UnlistenFn } from "../../shared/transport";
-import type { Session } from "../../shared/types";
+import type { AcWorkgroup, Session } from "../../shared/types";
 import { openRoom, openRoomMenu } from "../room-opener";
 import { clockStore } from "../stores/clock";
 import { projectStore } from "../stores/project";
@@ -169,17 +169,30 @@ function projectNameOf(projectPath: string): string {
   return project?.folderName ?? TEMP_ROOMS_LABEL;
 }
 
-interface UpdatesViewProps {
+export interface UpdatesViewProps {
   /** The session list is loaded. Until then no room is known to be closed. */
   ready: boolean;
+  active?: boolean;
+  showHeaderBar?: boolean;
+  embedded?: boolean;
+  onOpenRoom?: (update: {
+    projectPath: string;
+    projectName: string;
+    room: AcWorkgroup;
+  }) => void;
+  onOpenBoard?: (view: { project: string; room: string }) => void;
 }
 
 const UpdatesView: Component<UpdatesViewProps> = (viewProps) => {
-  const chosen = createMemo(() => sidebarViewStore.view() === "updates");
+  const chosen = createMemo(() => viewProps.active ?? sidebarViewStore.view() === "updates");
   const [showDismissed, setShowDismissed] = createSignal(false);
   const questionCounts = useQuestionBoardCounts();
   const sessions = createCurrentSessions(chosen);
   const showDismissNotice = createDismissNotice();
+  const visibleStops = createMemo(() => roomStopsStore.visible());
+  const unopenedCount = createMemo(
+    () => visibleStops().filter(({ entry }) => !entry.opened).length,
+  );
 
   const updates = createMemo(() => {
     const rooms = loadedRooms();
@@ -208,11 +221,24 @@ const UpdatesView: Component<UpdatesViewProps> = (viewProps) => {
   };
   const press = (update: Update): void => {
     markOpened(update);
-    if (!viewProps.ready || orchestratorInFront(update.room)) return;
+    if (!viewProps.ready) return;
+    if (viewProps.onOpenRoom) {
+      viewProps.onOpenRoom({
+        projectPath: update.projectPath,
+        projectName: update.projectName,
+        room: update.room,
+      });
+      return;
+    }
+    if (orchestratorInFront(update.room)) return;
     const temporary = update.projectPath === TEMP_ROOMS_GROUPS_KEY;
     void openRoom(temporary ? "temporary" : "project", update.room);
   };
   const openBoard = async ({ projectName, room }: Update): Promise<void> => {
+    if (viewProps.onOpenBoard) {
+      viewProps.onOpenBoard({ project: projectName, room: room.name });
+      return;
+    }
     try {
       await QuestionBoardAPI.open({ project: projectName, room: room.name });
     } catch (error) {
@@ -230,6 +256,7 @@ const UpdatesView: Component<UpdatesViewProps> = (viewProps) => {
       sessionsLoaded: viewProps.ready,
       questions: questionsOf(props.update.room, questionCounts().rooms),
       nowMs: clockStore.nowMs,
+      embedded: viewProps.embedded,
     }));
     return (
       <UpdateEntry
@@ -261,6 +288,25 @@ const UpdatesView: Component<UpdatesViewProps> = (viewProps) => {
       hidden={!chosen()}
     >
       <Show when={chosen()}>
+        <Show when={viewProps.showHeaderBar}>
+          <div class="updates-mobile-header">
+            <span class="updates-mobile-summary">
+              {visibleStops().length} {visibleStops().length === 1 ? "update" : "updates"} ·{" "}
+              {unopenedCount()} unopened
+            </span>
+            <button
+              type="button"
+              class="updates-mobile-sort"
+              data-ac-testid="updates.mobileOrder"
+              aria-label={sidebarViewStore.newestFirst()
+                ? "Newest first. Show oldest first"
+                : "Oldest first. Show newest first"}
+              onClick={() => sidebarViewStore.toggleOrder()}
+            >
+              {sidebarViewStore.newestFirst() ? "Newest first ⇅" : "Oldest first ⇅"}
+            </button>
+          </div>
+        </Show>
         <Switch>
           <Match when={roomStopsStore.status() === "loading"}>
             <p class="updates-empty" role="status">Loading updates...</p>
