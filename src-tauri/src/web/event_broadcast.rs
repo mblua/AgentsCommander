@@ -21,6 +21,10 @@ pub trait DesktopBroadcastEvents: Send + Sync {
 
 pub trait ManagedBroadcastEvents: Send + Sync {
     fn managed_event(&self, event: &str, payload: &Value) -> bool;
+
+    fn managed_event_result(&self, event: &str, payload: &Value) -> Result<bool, String> {
+        Ok(self.managed_event(event, payload))
+    }
 }
 
 /// Emit to desktop first, then always to the supplied WebSocket broadcaster.
@@ -45,6 +49,15 @@ fn broadcast_all_to_managed<E: ManagedBroadcastEvents + ?Sized>(
 /// Emit event to both Tauri windows and managed WebSocket clients.
 pub fn broadcast_all_r<E: ManagedBroadcastEvents + ?Sized>(app: &E, event: &str, payload: &Value) {
     let _ = broadcast_all_to_managed(app, event, payload);
+}
+
+/// Emit event to both Tauri windows and managed WebSocket clients, preserving desktop error.
+pub fn broadcast_all_r_result<E: ManagedBroadcastEvents + ?Sized>(
+    app: &E,
+    event: &str,
+    payload: &Value,
+) -> Result<(), String> {
+    app.managed_event_result(event, payload).map(|_| ())
 }
 
 #[cfg(test)]

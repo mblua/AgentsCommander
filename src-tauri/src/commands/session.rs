@@ -132,7 +132,9 @@ pub use destroy::destroy_session_inner;
 #[cfg(test)]
 pub(crate) use destroy::destroy_sessions_with_source;
 #[cfg(test)]
-use destroy::detach_response_close_telegram;
+pub(crate) use destroy::detach_response_close_telegram;
+#[cfg(test)]
+pub(crate) use destroy::emit_destroy_telegram_detached;
 pub(crate) use destroy::execute_destroy_transaction;
 #[cfg(test)]
 use destroy::execute_destroy_transaction_common;
@@ -160,6 +162,8 @@ use restart::effective_create_skip_auto_resume;
 use restart::effective_restart_requested_profile;
 #[cfg(test)]
 use restart::effective_restart_skip_auto_resume;
+#[cfg(test)]
+pub(crate) use restart::emit_restart_telegram_detached;
 #[cfg(test)]
 pub(crate) use restart::matched_selection;
 #[cfg(test)]
@@ -627,6 +631,14 @@ pub async fn switch_session(
     Ok(())
 }
 
+pub(crate) fn emit_session_renamed<R: Runtime>(app: &AppHandle<R>, id: &str, name: &str) {
+    crate::web::event_broadcast::broadcast_all_r(
+        app,
+        "session_renamed",
+        &serde_json::json!({ "id": id, "name": name }),
+    );
+}
+
 #[tauri::command]
 pub async fn rename_session(
     app: AppHandle,
@@ -644,10 +656,7 @@ pub async fn rename_session(
     // Persist after rename
     persist_current_state(&mgr).await;
 
-    let _ = app.emit(
-        "session_renamed",
-        serde_json::json!({ "id": id, "name": name }),
-    );
+    emit_session_renamed(&app, &id, &name);
 
     Ok(())
 }
@@ -670,6 +679,14 @@ pub async fn list_sessions(
     Ok(infos)
 }
 
+pub(crate) fn emit_set_last_prompt<R: Runtime>(app: &AppHandle<R>, session_id: &str, text: &str) {
+    crate::web::event_broadcast::broadcast_all_r(
+        app,
+        "last_prompt",
+        &serde_json::json!({ "sessionId": session_id, "text": text }),
+    );
+}
+
 #[tauri::command]
 pub async fn set_last_prompt(
     app: AppHandle,
@@ -681,11 +698,20 @@ pub async fn set_last_prompt(
     let mgr = session_mgr.read().await;
     mgr.set_last_prompt(uuid, text.clone()).await;
     crate::config::sessions_persistence::persist_current_state(&mgr).await;
-    let _ = app.emit(
-        "last_prompt",
-        serde_json::json!({ "sessionId": id, "text": text }),
-    );
+    emit_set_last_prompt(&app, &id, &text);
     Ok(())
+}
+
+pub(crate) fn emit_seed_root_last_prompt<R: Runtime>(
+    app: &AppHandle<R>,
+    session_id: Uuid,
+    text: &str,
+) {
+    crate::web::event_broadcast::broadcast_all_r(
+        app,
+        "last_prompt",
+        &serde_json::json!({ "sessionId": session_id.to_string(), "text": text }),
+    );
 }
 
 /// A reused Root is already public: serialize the absent-only seed and event
@@ -730,10 +756,7 @@ pub(crate) async fn seed_root_last_prompt<R: tauri::Runtime>(
         .seed_if_absent_with_carrier_permit(&permit, id, &key, prompt.clone())
         .await;
     if changed {
-        let _ = app.emit(
-            "last_prompt",
-            serde_json::json!({ "sessionId": id.to_string(), "text": prompt }),
-        );
+        emit_seed_root_last_prompt(app, id, &prompt);
     }
     drop(permit);
     if changed {
