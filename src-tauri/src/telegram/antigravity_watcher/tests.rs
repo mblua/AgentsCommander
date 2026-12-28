@@ -113,8 +113,6 @@ fn message_permits(network: &OutboundNetwork) -> usize {
         .count()
 }
 
-const GLOBAL_DIAG_LOGS: [&str; 3] = ["telegram-bridge.log", "diag-raw.log", "diag-sent.log"];
-
 fn file_byte_len(path: &Path) -> u64 {
     fs::metadata(path).map_or(0, |m| m.len())
 }
@@ -936,11 +934,11 @@ async fn dest_none_watcher_never_truncates_global_diagnostic_logs() {
     assert!(state.logger.is_none() && state.diag.is_none() && state.buffer.is_empty());
 
     // End-to-end spawn_watch_task proof safe under concurrent threads and nextest
-    // processes: global logs must never shrink and our unique sid must not appear.
-    let config_dir = crate::config::config_dir();
-    let before_lens = config_dir
-        .as_ref()
-        .map(|d| GLOBAL_DIAG_LOGS.map(|name| file_byte_len(&d.join(name))));
+    // processes: assert only race-free invariants on append-only telegram-bridge.log
+    // (never read shared truncating diag-raw.log/diag-sent.log across processes;
+    // DiagLogger non-construction is proven deterministically above).
+    let bridge_path = crate::config::config_dir().map(|d| d.join("telegram-bridge.log"));
+    let bridge_before = bridge_path.as_deref().map(file_byte_len);
 
     let events = Arc::new(RecordingEvents::default());
     let network = OutboundNetwork::new_for_tests(1);
@@ -967,18 +965,14 @@ async fn dest_none_watcher_never_truncates_global_diagnostic_logs() {
         .expect("watcher joins");
 
     assert!(network.acquired_labels_for_tests().is_empty());
-    if let (Some(cfg_dir), Some(before)) = (config_dir, before_lens) {
-        for (name, before_len) in GLOBAL_DIAG_LOGS.into_iter().zip(before) {
-            let log_path = cfg_dir.join(name);
-            let after_len = file_byte_len(&log_path);
-            assert!(
-                after_len >= before_len,
-                "{} truncated while dest is None (before={before_len}, after={after_len})",
-                log_path.display()
-            );
-        }
-        let bridge_path = cfg_dir.join(GLOBAL_DIAG_LOGS[0]);
-        if let Ok(raw) = fs::read(&bridge_path) {
+    if let (Some(bridge_log), Some(before_len)) = (bridge_path, bridge_before) {
+        let after_len = file_byte_len(&bridge_log);
+        assert!(
+            after_len >= before_len,
+            "{} shrank while dest is None (before={before_len}, after={after_len})",
+            bridge_log.display()
+        );
+        if let Ok(raw) = fs::read(&bridge_log) {
             assert!(
                 !String::from_utf8_lossy(&raw).contains(&format!("sid={sid}")),
                 "dest=None watcher wrote BridgeLogger entry for {sid}"
