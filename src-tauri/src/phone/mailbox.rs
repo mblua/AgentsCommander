@@ -25,6 +25,7 @@ mod request_polling;
 pub(crate) mod response_observation;
 mod response_source;
 mod root_policy;
+mod root_wake;
 mod self_clear;
 mod self_handoff;
 mod self_switch;
