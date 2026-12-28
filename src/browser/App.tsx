@@ -1,4 +1,11 @@
-import { Component, createSignal, onCleanup, onMount, Show } from "solid-js";
+import {
+  Component,
+  createSignal,
+  onCleanup,
+  onMount,
+  Show,
+  type Accessor,
+} from "solid-js";
 import SidebarApp from "../sidebar/App";
 import TerminalApp from "../terminal/App";
 import type { UnlistenFn } from "../shared/transport";
@@ -9,6 +16,8 @@ import {
   registerCompactHost,
   sidebarCompact,
 } from "../shared/sidebar-compact";
+import MobileApp from "./mobile/MobileApp";
+import { createBrowserViewMode } from "./view-mode";
 import "../sidebar/styles/sidebar-all.css";
 import "../terminal/styles/terminal.css";
 import "./styles/browser.css";
@@ -18,9 +27,14 @@ const MAX_SIDEBAR_WIDTH = 600;
 const DEFAULT_SIDEBAR_SIDE: MainSidebarSide = "right";
 const SIDEBAR_ANIMATION_FALLBACK_MS = 400;
 
-const BrowserApp: Component = () => {
+interface DesktopBrowserViewProps {
+  sidebarSide: Accessor<MainSidebarSide>;
+  onToggleSidebarSide: () => void;
+  onSwitchToMobile: () => void;
+}
+
+const DesktopBrowserView: Component<DesktopBrowserViewProps> = (props) => {
   const [sidebarWidth, setSidebarWidth] = createSignal(300);
-  const [sidebarSide, setSidebarSide] = createSignal<MainSidebarSide>(DEFAULT_SIDEBAR_SIDE);
   const [dragging, setDragging] = createSignal(false);
   // Epic D22 — host-local on purpose: this host's clamp is [200, 600] while the
   // main host's is [400, 600] and both can mount in one document, so a shared
@@ -33,41 +47,9 @@ const BrowserApp: Component = () => {
   // teardown, so an ordinary mouseup could no longer remove the mouse pair.
   let endActiveBrowserMouseDrag: (() => void) | null = null;
   let endActiveBrowserTouchDrag: (() => void) | null = null;
-  let disposed = false;
-  let unlistenThemeChanged: UnlistenFn | null = null;
-
-  const applyTheme = (light: boolean) => {
-    document.documentElement.classList.toggle("light-theme", light);
-  };
 
   const clampWidth = (raw: number) =>
     Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, raw));
-
-  onMount(async () => {
-    const unlisten = await onThemeChanged(({ light }) => {
-      applyTheme(light);
-    });
-    if (disposed) {
-      unlisten();
-      return;
-    }
-    unlistenThemeChanged = unlisten;
-
-    try {
-      const settings = await SettingsAPI.get();
-      if (!disposed) {
-        applyTheme(settings.themeLight);
-        setSidebarSide(settings.mainSidebarSide === "left" ? "left" : DEFAULT_SIDEBAR_SIDE);
-      }
-    } catch (err) {
-      console.error("[browser] failed to load settings:", err);
-    }
-  });
-
-  onCleanup(() => {
-    disposed = true;
-    unlistenThemeChanged?.();
-  });
 
   const clearSidebarAnimationTimer = (): void => {
     if (sidebarAnimationTimer !== null) {
@@ -124,17 +106,6 @@ const BrowserApp: Component = () => {
   );
   onCleanup(() => endActiveBrowserDrag());
 
-  const toggleSide = async () => {
-    const next: MainSidebarSide = sidebarSide() === "right" ? "left" : "right";
-    setSidebarSide(next);
-    try {
-      const settings = await SettingsAPI.get();
-      await SettingsAPI.update({ ...settings, mainSidebarSide: next });
-    } catch (err) {
-      console.error("[browser] failed to persist sidebar side:", err);
-    }
-  };
-
   const onMouseDown = (e: MouseEvent) => {
     if (sidebarCompact()) return;
     // Same-modality re-entry: retire the pair already listening before this
@@ -142,10 +113,11 @@ const BrowserApp: Component = () => {
     endActiveBrowserMouseDrag?.();
     e.preventDefault();
     setDragging(true);
-    const side = sidebarSide();
+    const side = props.sidebarSide();
 
-    const onMouseMove = (e: MouseEvent) => {
-      const raw = side === "left" ? e.clientX : window.innerWidth - e.clientX;
+    const onMouseMove = (moveEvent: MouseEvent) => {
+      const raw =
+        side === "left" ? moveEvent.clientX : window.innerWidth - moveEvent.clientX;
       setSidebarWidth(clampWidth(raw));
     };
 
@@ -174,11 +146,11 @@ const BrowserApp: Component = () => {
     endActiveBrowserTouchDrag?.();
     e.preventDefault();
     setDragging(true);
-    const side = sidebarSide();
+    const side = props.sidebarSide();
 
-    const onTouchMove = (e: TouchEvent) => {
+    const onTouchMove = (moveEvent: TouchEvent) => {
       // touchmove always carries at least one active touch.
-      const touch = e.touches[0]!;
+      const touch = moveEvent.touches[0]!;
       const raw = side === "left" ? touch.clientX : window.innerWidth - touch.clientX;
       setSidebarWidth(clampWidth(raw));
     };
@@ -205,7 +177,7 @@ const BrowserApp: Component = () => {
       class="browser-layout"
       classList={{
         "browser-dragging": dragging(),
-        "browser-sidebar-right": sidebarSide() === "right",
+        "browser-sidebar-right": props.sidebarSide() === "right",
       }}
     >
       <div
@@ -218,7 +190,7 @@ const BrowserApp: Component = () => {
         }}
         onTransitionEnd={onSidebarPaneTransitionEnd}
       >
-        <SidebarApp embedded railSide={sidebarSide()} />
+        <SidebarApp embedded railSide={props.sidebarSide()} />
       </div>
       <div
         class="browser-divider"
@@ -230,39 +202,149 @@ const BrowserApp: Component = () => {
       </div>
       <div class="browser-terminal">
         {/* The web view has no desktop titlebar to host the Left/Right
-            preset, so expose a compact toggle here. Anchored to the terminal
-            pane's top-right corner because the sidebar's ActionBar spans its
-            full top edge — floating over the sidebar would cover those buttons. */}
-        <button
-          type="button"
-          class="browser-side-toggle"
-          title={`Sidebar on the ${sidebarSide()} — move it to the ${sidebarSide() === "right" ? "left" : "right"}`}
-          aria-label={`Move sidebar to the ${sidebarSide() === "right" ? "left" : "right"}`}
-          data-ac-testid="browser.sidebarSideToggle"
-          onClick={toggleSide}
-        >
-          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-            <rect
-              x="1.5"
-              y="2.5"
-              width="13"
-              height="11"
-              rx="2"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.3"
-            />
-            <Show
-              when={sidebarSide() === "right"}
-              fallback={<rect x="2.4" y="3.4" width="4.2" height="9.2" rx="1" fill="currentColor" />}
-            >
-              <rect x="9.4" y="3.4" width="4.2" height="9.2" rx="1" fill="currentColor" />
-            </Show>
-          </svg>
-        </button>
+            preset, so expose compact view and side controls here. Anchored to
+            the terminal pane's top-right corner so they never overlap the
+            sidebar's ActionBar. */}
+        <div class="browser-top-controls">
+          <button
+            type="button"
+            class="browser-view-toggle"
+            title="Switch to mobile view"
+            aria-label="Switch to mobile view"
+            data-ac-testid="browser.viewToggle"
+            onClick={() => props.onSwitchToMobile()}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <rect
+                x="4"
+                y="1.5"
+                width="8"
+                height="13"
+                rx="1.6"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.3"
+              />
+              <circle cx="8" cy="12" r="0.8" fill="currentColor" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            class="browser-side-toggle"
+            title={
+              `Sidebar on the ${props.sidebarSide()} — move it to the ` +
+              `${props.sidebarSide() === "right" ? "left" : "right"}`
+            }
+            aria-label={
+              `Move sidebar to the ${props.sidebarSide() === "right" ? "left" : "right"}`
+            }
+            data-ac-testid="browser.sidebarSideToggle"
+            onClick={() => props.onToggleSidebarSide()}
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <rect
+                x="1.5"
+                y="2.5"
+                width="13"
+                height="11"
+                rx="2"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.3"
+              />
+              <Show
+                when={props.sidebarSide() === "right"}
+                fallback={
+                  <rect
+                    x="2.4"
+                    y="3.4"
+                    width="4.2"
+                    height="9.2"
+                    rx="1"
+                    fill="currentColor"
+                  />
+                }
+              >
+                <rect
+                  x="9.4"
+                  y="3.4"
+                  width="4.2"
+                  height="9.2"
+                  rx="1"
+                  fill="currentColor"
+                />
+              </Show>
+            </svg>
+          </button>
+        </div>
         <TerminalApp embedded />
       </div>
     </div>
+  );
+};
+
+const BrowserApp: Component = () => {
+  const [sidebarSide, setSidebarSide] = createSignal<MainSidebarSide>(DEFAULT_SIDEBAR_SIDE);
+  const { viewMode, setOverride } = createBrowserViewMode();
+  let disposed = false;
+  let unlistenThemeChanged: UnlistenFn | null = null;
+
+  const applyTheme = (light: boolean) => {
+    document.documentElement.classList.toggle("light-theme", light);
+  };
+
+  onMount(async () => {
+    const unlisten = await onThemeChanged(({ light }) => {
+      applyTheme(light);
+    });
+    if (disposed) {
+      unlisten();
+      return;
+    }
+    unlistenThemeChanged = unlisten;
+
+    try {
+      const settings = await SettingsAPI.get();
+      if (!disposed) {
+        applyTheme(settings.themeLight);
+        setSidebarSide(
+          settings.mainSidebarSide === "left" ? "left" : DEFAULT_SIDEBAR_SIDE,
+        );
+      }
+    } catch (err) {
+      console.error("[browser] failed to load settings:", err);
+    }
+  });
+
+  onCleanup(() => {
+    disposed = true;
+    unlistenThemeChanged?.();
+  });
+
+  const toggleSide = async () => {
+    const next: MainSidebarSide = sidebarSide() === "right" ? "left" : "right";
+    setSidebarSide(next);
+    try {
+      const settings = await SettingsAPI.get();
+      await SettingsAPI.update({ ...settings, mainSidebarSide: next });
+    } catch (err) {
+      console.error("[browser] failed to persist sidebar side:", err);
+    }
+  };
+
+  return (
+    <Show
+      when={viewMode() === "mobile"}
+      fallback={
+        <DesktopBrowserView
+          sidebarSide={sidebarSide}
+          onToggleSidebarSide={() => void toggleSide()}
+          onSwitchToMobile={() => setOverride("mobile")}
+        />
+      }
+    >
+      <MobileApp onSwitchToDesktop={() => setOverride("desktop")} />
+    </Show>
   );
 };
 
