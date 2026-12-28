@@ -248,7 +248,7 @@ fn poll_transfer_response(
 ) -> PollOutcome {
     let delivered_path = outbox_delivered_receipt(outbox_dir, msg_id);
     let rejected_reason_path = outbox_rejected_reason(outbox_dir, msg_id);
-    let response_path = ac_dir.join("responses").join(format!("{request_id}.json"));
+    let response_path = outbox_message_file(&ac_dir.join("responses"), request_id);
     let start = Instant::now();
 
     loop {

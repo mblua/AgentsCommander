@@ -29,7 +29,7 @@ use crate::phone::mailbox::notice::{
     retain_unarchived_session_dirs, sender_name_for_session_cwd_with_root_flag,
 };
 use crate::phone::mailbox::poller::MailboxPoller;
-use crate::phone::types::OutboxMessage;
+use crate::phone::types::{outbox_message_file, OutboxMessage};
 use crate::pty_input::is_forbidden_pty_scalar;
 use crate::session::session::{SessionInfo, SessionStatus};
 use crate::telegram::transfer_contract::{
@@ -832,7 +832,7 @@ impl MailboxPoller {
             }
             for dir in dirs {
                 let _ = ensure_mailbox_archive_directory(&dir);
-                let _ = write_mailbox_response(&dir.join(format!("{rid}.json")), json.as_bytes());
+                let _ = write_mailbox_response(&outbox_message_file(&dir, rid), json.as_bytes());
             }
         }
         self.move_to_delivered(app, path, msg).await
