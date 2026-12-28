@@ -277,8 +277,8 @@ impl MailboxPoller {
                 path,
                 &msg,
                 origin,
-                is_app_outbox,
                 authentication.4,
+                outbox_project.as_deref(),
             )
             .await?
         {
@@ -627,9 +627,10 @@ impl MailboxPoller {
         path: &Path,
         msg: &OutboxMessage,
         origin: OutboxOrigin,
-        is_app_outbox: bool,
         saw_session_token: bool,
+        outbox_project: Option<&str>,
     ) -> OutboxStage {
+        let is_app_outbox = origin == OutboxOrigin::Master;
         // ── The Co-managed origin may express exactly one thing ──
         // A wake carrying a pointer. `action` and `command` are rejected here,
         // before the pre-routing dispatch below, because `purge-wg` and
@@ -698,6 +699,21 @@ impl MailboxPoller {
         if crate::phone::mailbox::question::is_question_action(msg.action.as_deref()) {
             return Ok(std::ops::ControlFlow::Break(
                 self.handle_question(app, path, msg, is_app_outbox).await,
+            ));
+        }
+        if crate::phone::mailbox::telegram_transfer::is_telegram_transfer_action(
+            msg.action.as_deref(),
+        ) {
+            return Ok(std::ops::ControlFlow::Break(
+                self.handle_telegram_transfer(
+                    app,
+                    path,
+                    msg,
+                    is_app_outbox,
+                    saw_session_token,
+                    outbox_project,
+                )
+                .await,
             ));
         }
 
