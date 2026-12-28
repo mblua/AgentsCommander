@@ -344,7 +344,7 @@ fn state_buffer_exact_payload_separation_utf8_and_none_guard() {
     assert!(!state.buffer.contains("user prompt"));
     assert!(!state.buffer.contains("tool stdout"));
 
-    // With bot_target == None, buffer stays empty across bind, read_current, and finish.
+    // With bot_target == None, buffer stays empty across fresh bind and read_current.
     let (mut no_target, _) = make_state(dir.path(), &ws_str, None, now, false);
     no_target.rescan();
     no_target.read_current();
@@ -728,6 +728,57 @@ fn fresh_large_file_reads_from_zero_and_resume_old_files_do_not_replay() {
 }
 
 #[test]
+fn rotate_resume_to_post_attach_conversation_older_than_8s_does_not_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("workspace");
+    fs::create_dir_all(&ws).unwrap();
+    let ws_str = ws.to_string_lossy().to_string();
+    let now = Utc::now();
+    let attach_time = now - chrono::Duration::seconds(60);
+
+    // Initial conversation bound after attach (`first_bind == true`).
+    let init_ts = attach_time + chrono::Duration::seconds(2);
+    let path_a = transcript_full_path(dir.path(), CID_A);
+    append_line(
+        &path_a,
+        &planner_line("initial-reply", &init_ts.to_rfc3339()),
+    );
+    set_mtime(&path_a, SystemTime::from(init_ts));
+    write_history_line(dir.path(), &ws_str, CID_A, init_ts.timestamp_millis());
+
+    let (mut state, _) = make_state(dir.path(), &ws_str, None, attach_time, true);
+    state.rescan();
+    assert_eq!(state.current_cid.as_deref(), Some(CID_A));
+    state.read_current();
+    state.buffer.clear();
+
+    // Unseen conversation started POST-attach (> attach_time) AND >8s ago (< now - 8s).
+    let post_attach_old = now - chrono::Duration::seconds(20);
+    assert!(post_attach_old > attach_time);
+    let path_b = transcript_full_path(dir.path(), CID_B);
+    append_line(
+        &path_b,
+        &planner_line("old-post-attach-reply", &post_attach_old.to_rfc3339()),
+    );
+    set_mtime(&path_b, SystemTime::from(now));
+    write_history_line(dir.path(), &ws_str, CID_B, now.timestamp_millis());
+
+    state.last_mtime_advance = Instant::now() - Duration::from_secs(ROTATION_STALE_SECS + 2);
+    state.rescan();
+    assert_eq!(state.current_cid.as_deref(), Some(CID_B));
+    assert!(state.file_offset > 0);
+    assert_eq!(state.file_offset, fs::metadata(&path_b).unwrap().len());
+    assert!(state.buffer.is_empty());
+
+    append_line(
+        &path_b,
+        &planner_line("live-after-post-attach-resume", &Utc::now().to_rfc3339()),
+    );
+    state.read_current();
+    assert_eq!(state.buffer, "live-after-post-attach-resume");
+}
+
+#[test]
 fn clear_resume_roundtrip_lru_cap_64_partial_rewind_and_h2_truncation() {
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().join("workspace");
@@ -772,18 +823,21 @@ fn clear_resume_roundtrip_lru_cap_64_partial_rewind_and_h2_truncation() {
     assert!(state.buffer.is_empty());
     assert_eq!(state.file_offset, truncated_line.len() as u64);
 
-    // Deterministic cap-64 LRU eviction: fill 64 entries, touch f_0, insert 65th -> evicts f_1.
+    // Deterministic cap-64 LRU: bind_file touches restored oldest entry before evicting f_1.
+    let saved_a = state.file_offset;
     state.seen_file_offsets.clear();
     state.seen_touch_seq = 0;
-    for i in 0..MAX_SEEN_FILES {
+    state.record_seen_offset(path_a.clone(), saved_a);
+    for i in 1..MAX_SEEN_FILES {
         state.record_seen_offset(PathBuf::from(format!("f_{i}")), i as u64);
     }
     assert_eq!(state.seen_file_offsets.len(), MAX_SEEN_FILES);
-    // Touch f_0 so f_1 becomes oldest unused.
-    state.record_seen_offset(PathBuf::from("f_0"), 1000);
-    state.record_seen_offset(PathBuf::from("f_64"), 64);
+    state.current_file = Some(PathBuf::from("f_64"));
+    state.file_offset = 64;
+    state.bind_file(&path_a, CID_A.to_string());
+    assert_eq!(state.file_offset, saved_a);
     assert_eq!(state.seen_file_offsets.len(), MAX_SEEN_FILES);
-    assert!(state.seen_file_offsets.contains_key(&PathBuf::from("f_0")));
+    assert!(state.seen_file_offsets.contains_key(&path_a));
     assert!(!state.seen_file_offsets.contains_key(&PathBuf::from("f_1")));
     assert!(state.seen_file_offsets.contains_key(&PathBuf::from("f_64")));
 }
