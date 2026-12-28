@@ -5,10 +5,6 @@
 //! `G1 -> G2 -> P -> Inner` lock ordering, two-step 409-safe rollback on attach
 //! or persistence failure, `ReaderConsumer::Room` preservation, live Sidebar
 //! events, and token-needle redaction for best-effort chat/agent notifications.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "P01 contract/engine consumed in P02")
-)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;

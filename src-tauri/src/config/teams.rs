@@ -154,6 +154,83 @@ fn unique_close_project(
     Ok(registered)
 }
 
+/// Returns the single registered project directory named `project`, deduplicated
+/// by canonical path. Rejects when zero or more than one distinct registered
+/// project shares that name.
+pub(crate) fn unique_registered_project_dir(
+    project: &str,
+    project_paths: &[String],
+) -> Result<PathBuf, String> {
+    use crate::filesystem::projects::canonical_project_path;
+    let mut identities = std::collections::HashSet::new();
+    let mut matched = None;
+    for (name, dir) in enumerate_project_dirs(project_paths) {
+        if name != project {
+            continue;
+        }
+        if let Ok(identity) = canonical_project_path(&dir) {
+            if identities.insert(identity) && matched.is_none() {
+                matched = Some(dir);
+            }
+        }
+    }
+    match identities.len() {
+        0 => Err(format!(
+            "Project '{project}' not found in registered projects"
+        )),
+        1 => matched.ok_or_else(|| format!("Project '{project}' not found in registered projects")),
+        _ => Err(format!(
+            "Project name '{project}' is ambiguous across registered projects"
+        )),
+    }
+}
+
+/// Resolves `<project>:<room>` to its verified room orchestrator FQN and
+/// on-disk replica directory within the uniquely registered `project`.
+pub(crate) fn resolve_room_orchestrator_target(
+    project: &str,
+    room: &str,
+    project_paths: &[String],
+) -> Result<(String, PathBuf), String> {
+    let project_dir = unique_registered_project_dir(project, project_paths)?;
+    let ac_root = crate::config::ac_root::existing_ac_root(&project_dir)
+        .ok_or_else(|| format!("Project '{project}' has no Project AC Root directory"))?;
+    let wg_dir = ac_root.join(room);
+    let resolved = resolve_wg_coordinator_replica(&ac_root, &wg_dir).ok_or_else(|| {
+        format!("No verified orchestrator replica found for room '{project}:{room}'")
+    })?;
+    Ok((
+        format!("{project}:{room}/{}", resolved.agent_name),
+        resolved.replica_dir,
+    ))
+}
+
+/// Resolves `<project>:<room>/<agent>` strictly within the uniquely registered
+/// `project`, returning `(canonical_fqn, replica_dir, is_orchestrator)`.
+pub(crate) fn resolve_room_replica_target(
+    project: &str,
+    room: &str,
+    agent: &str,
+    project_paths: &[String],
+) -> Result<(String, PathBuf, bool), String> {
+    let project_dir = unique_registered_project_dir(project, project_paths)?;
+    let ac_root = crate::config::ac_root::existing_ac_root(&project_dir)
+        .ok_or_else(|| format!("Project '{project}' has no Project AC Root directory"))?;
+    let fqn = format!("{project}:{room}/{agent}");
+    let scoped = [project_dir.to_string_lossy().into_owned()];
+    let canonical_fqn = resolve_agent_target(&fqn, &scoped).map_err(|err| err.to_string())?;
+    let wg_dir = ac_root.join(room);
+    let replica_dir = wg_dir.join(format!("__agent_{agent}"));
+    if !crate::filesystem::projects::project_path_is_dir(&replica_dir) {
+        return Err(format!(
+            "Replica directory for '{fqn}' not found under registered project '{project}'"
+        ));
+    }
+    let is_orchestrator =
+        resolve_wg_coordinator_replica(&ac_root, &wg_dir).is_some_and(|c| c.agent_name == agent);
+    Ok((canonical_fqn, replica_dir, is_orchestrator))
+}
+
 /// Maximum length (in Unicode chars) of `roleSummary`, **including any
 /// trailing ellipsis**. Any input longer than this limit is truncated to
 /// `ROLE_SUMMARY_MAX - 1` chars plus `…`, so the final string is always

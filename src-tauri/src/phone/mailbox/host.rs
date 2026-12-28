@@ -28,6 +28,9 @@ use crate::session::selection::{
 use crate::session::session::{SessionCommunication, SessionInfo, SessionRepo};
 use crate::session::warnings::SessionWarningEvents;
 use crate::shutdown::ShutdownSignal;
+use crate::telegram::transfer_contract::{
+    BridgeSummary, ConfiguredBotSummary, DetachSpec, TransferOutcome, TransferSpec,
+};
 use futures::future::BoxFuture;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
@@ -170,8 +173,26 @@ pub(crate) trait QuestionHost: MailboxHost {
     fn question_board_changed(&self, open_count: u64);
 }
 
+/// Telegram transfer and detach effects used by mailbox policy.
+pub(crate) trait TelegramTransferHost: MailboxHost {
+    fn list_telegram_bridges<'a>(
+        &'a self,
+    ) -> impl Future<Output = Result<Vec<BridgeSummary>, String>> + Send + 'a;
+    fn configured_telegram_bots<'a>(
+        &'a self,
+    ) -> impl Future<Output = Result<Vec<ConfiguredBotSummary>, String>> + Send + 'a;
+    fn execute_telegram_transfer<'a>(
+        &'a self,
+        spec: TransferSpec,
+    ) -> impl Future<Output = Result<TransferOutcome, String>> + Send + 'a;
+    fn execute_telegram_detach<'a>(
+        &'a self,
+        spec: DetachSpec,
+    ) -> impl Future<Output = Result<TransferOutcome, String>> + Send + 'a;
+}
+
 /// Synchronous browser effects used by mailbox policy.
-pub(crate) trait BrowserHost: MailboxHost + QuestionHost {
+pub(crate) trait BrowserHost: MailboxHost + QuestionHost + TelegramTransferHost {
     fn agent_navigate(&self, url: &str) -> Result<WebBrowserSnapshot, String>;
     fn reload(&self) -> Result<WebBrowserSnapshot, String>;
     fn snapshot(&self) -> WebBrowserSnapshot;

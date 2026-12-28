@@ -4,10 +4,6 @@
 //! This module is a pure leaf whose sole outbound crate dependency is
 //! `crate::pty_input::is_forbidden_pty_scalar`. It never touches Tauri, disk,
 //! network, or bot tokens.
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "P01 contract/engine consumed in P02")
-)]
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
