@@ -34,6 +34,7 @@ mod teardown;
 // Recovery tests drive the real mailbox discard
 #[cfg(test)]
 pub(crate) use teardown::{force_close, TeardownOutcome};
+pub(crate) mod telegram_transfer;
 mod temp_room_outbox;
 mod wake_delivery;
 mod wake_injection;
@@ -107,6 +108,8 @@ pub(crate) use handoff::{
 };
 #[cfg(all(test, target_os = "linux"))]
 use notice::canonical_cwd_owned_by_replica;
+#[cfg(test)]
+pub(crate) use notice::OutboxOrigin;
 #[cfg(test)]
 use notice::{
     container_body_override_for_delivery, derive_project_from_outbox_path, format_wake_content,

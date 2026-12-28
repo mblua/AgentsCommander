@@ -24,7 +24,7 @@ agentscommander send --token "$AGENTSCOMMANDER_TOKEN" --root "$AGENTSCOMMANDER_R
 
 If token validation keeps failing, restart or respawn the session — live token refresh is not supported.
 
-`list-peers`, `list-peers-lean`, `open-project`, `new-project`, `telegram-send-image`, and `telegram-send-message` read disk state directly and do not authorize per token at the CLI. `list-sessions` does not require a token at all. `coding-agent`, `loop`, and `injected-messages` also need no token: they mutate the user-local settings and agents files or config directory, which any local process can already write. `api-client` requires host authority: every subcommand takes the master/root token and rejects session UUIDs. `purge-room` requires the caller to be the identity-verified room orchestrator, and the master/root token does NOT bypass that check (a root token has no room).
+`list-peers`, `list-peers-lean`, `open-project`, `new-project`, `telegram-send-image`, and `telegram-send-message` read disk state directly and do not authorize per token at the CLI. `list-sessions` does not require a token at all. `coding-agent`, `loop`, and `injected-messages` also need no token: they mutate the user-local settings and agents files or config directory, which any local process can already write. `api-client` requires host authority: every subcommand takes the master/root token and rejects session UUIDs. `purge-room` requires the caller to be the identity-verified room orchestrator, and the master/root token does NOT bypass that check (a root token has no room). `telegram-transfer` likewise requires a live session token verified by the daemon mailbox; master/root tokens do NOT bypass session-token verification.
 
 `task-get` and `task-status-set` perform local task operations without a daemon mailbox identity check. They require explicit token/root flags and use the trusted local orchestrator/root-master checks described [below](#task-status-set).
 
@@ -36,7 +36,7 @@ All subcommands return:
 
 - `0` — success
 - `1` — error (auth, IO, routing, validation)
-- `2` — special: outcome unknown. Used by `close-session` when no response landed in the wait window (delivery confirmed or not), by `self-handoff-and-clear` / `self-handoff-and-switch` / `self-handoff-and-restart` when the daemon never acknowledged the request, by `raise-hand` when the response is malformed or missing within the timeout, and by `purge-room` when the response is unparseable.
+- `2` — special: outcome unknown. Used by `close-session` when no response landed in the wait window (delivery confirmed or not), by `self-handoff-and-clear` / `self-handoff-and-switch` / `self-handoff-and-restart` when the daemon never acknowledged the request, by `raise-hand` when the response is malformed or missing within the timeout, by `purge-room` when the response is unparseable, and by `telegram-transfer` when no response arrives within `--timeout` or the daemon response is malformed or has an unexpected status.
 - `2` also means `revision_conflict` for `task-status-set`: the status revision changed; reread and reconcile before submitting a new request.
 - `3` — `purge-room` only: gate rejected (one or more peers are busy)
 - `4` — `purge-room` only: a destroy failed after the gate passed
@@ -1215,6 +1215,91 @@ agentscommander telegram-send-image \
 Files ≤10 MB with extensions `jpg/jpeg/png/webp` use `sendPhoto`. Everything else (including GIF) falls back to `sendDocument`, capped at 50 MB.
 
 **No token required** — outbound HTTP from a process the user already controls does not cross AC's per-session authorization boundary.
+
+---
+
+## `telegram-transfer`
+
+Transfer, assign, or detach a live Telegram bot bridge between sessions through the daemon mailbox without exposing bot tokens.
+
+```bash
+# Transfer or assign a bot to an awake target session
+agentscommander telegram-transfer \
+  --token "$AGENTSCOMMANDER_TOKEN" \
+  --root "$AGENTSCOMMANDER_ROOT" \
+  --to "myproj:room-1-dev/dev-rust" \
+  --note "Handing off build diagnostics"
+
+# Detach the caller's own Telegram bot bridge
+agentscommander telegram-transfer \
+  --token "$AGENTSCOMMANDER_TOKEN" \
+  --root "$AGENTSCOMMANDER_ROOT" \
+  --detach
+
+# Root Agent: revoke another session's Telegram bot bridge
+agentscommander telegram-transfer \
+  --token "$AGENTSCOMMANDER_TOKEN" \
+  --root "$AGENTSCOMMANDER_ROOT" \
+  --detach \
+  --from "myproj:room-1-dev" \
+  --note "Reclaiming bot for incident room"
+```
+
+| Flag | Required | Description |
+|---|---|---|
+| `--token` | Yes | Live session token from `AGENTSCOMMANDER_TOKEN` (never echoed in errors). Master/root tokens do not bypass daemon session verification. |
+| `--root` | Yes | Caller's agent root directory (`AGENTSCOMMANDER_ROOT`). Must be non-empty. |
+| `--to` | * | Target session address to receive the Telegram bot. Conflicts with `--detach` and `--from`. Must not be empty. |
+| `--detach` | * | Detach or revoke a live Telegram bot bridge. Conflicts with `--to`. |
+| `--from` | No | Holder session address to revoke the Telegram bot from. Root Agent only; requires `--detach`, conflicts with `--to`. Must not be empty. |
+| `--bot-id` | No | Exact configured bot ID from settings. Conflicts with `--bot-label`. |
+| `--bot-label` | No | Exact, unique configured bot label from settings. Conflicts with `--bot-id`. |
+| `--note` | No | Optional brief handoff or detach note appended to both notices. Trimmed; max 280 characters, single-line, no control or forbidden terminal characters. |
+| `--timeout` | No | Seconds to wait for the daemon response. Default `30`. |
+
+\* Specify exactly one of `--to <TARGET>` or `--detach`.
+
+**Precondition (no implicit wake):** For `--to`, the target session must already be awake (non-exited) with a live terminal PTY. `telegram-transfer` never wakes, spawns, or respawns a session implicitly. Targets in archived projects, targets that already hold a Telegram bridge, and unsupported coding-agent backends are rejected.
+
+**Target formats and permissions:**
+
+- Accepted canonical target addresses: `agentscommander://root-agent`, `agentscommander://temp-room/trNN`, `<project>:<room>` (resolves to the room's orchestrator), and `<project>:<room>/<agent>` (a room replica, including `<project>:<room>/<orchestrator>`). Legacy `wg-<N>-<team>` room prefixes are accepted wherever `<room>` is accepted.
+- **Non-Root agent holding a Telegram bot:** may transfer its own bot (`--to`) to another awake agent in the same room (`<project>:<room>/<member>`, or `<project>:<room>` for its own room's orchestrator) or to `agentscommander://root-agent`, and may `--detach` its own bridge. `--from` is rejected for non-Root callers; if `--bot-id` or `--bot-label` is given, it must match the bot held by the caller.
+- **Root Agent:** may assign an idle configured bot (`status: "assigned"`) or transfer a bot currently attached to Root (`status: "transferred"`) to a room orchestrator (`<project>:<room>` or `<project>:<room>/<orchestrator>`), a Temporary Room (`agentscommander://temp-room/trNN`), or itself (`agentscommander://root-agent`, when assigning an idle bot). Root cannot transfer or assign directly to a non-orchestrator room specialist, and must revoke a bot already held by another session before reassigning it. With `--detach`, Root may detach its own bridge, revoke a target holder via `--from <TARGET>` (including room specialists), or revoke by `--bot-id` / `--bot-label` (if omitted, detaches Root's own bridge). When Root omits both `--bot-id` and `--bot-label` on `--to`, it uses Root's currently attached bot if present, otherwise the single configured bot (failing if multiple bots are configured).
+
+**Automatic notifications (failure-isolated):** After persisting the bridge change, the daemon automatically posts a notice to the Telegram chat (10-second timeout; bot tokens are redacted from any error string) and injects an internal PTY notice into the receiving session (when target differs from caller) or into the revoked session (on Root revoke, when the holder is awake with a live PTY; skipped on self-detach, Root self-assign, or non-awake revoked holders). Both notices include `--note` when provided. Notice failures are isolated: they never fail or roll back the completed operation and are reported under `notifications`.
+
+**JSON output (stdout on exit `0`):**
+
+```json
+{
+  "action": "telegram-transfer",
+  "status": "transferred",
+  "botId": "bot-1",
+  "botLabel": "Personal bot",
+  "from": "myproj:room-1-dev/tech-lead",
+  "fromSessionId": "00000000-0000-0000-0000-000000000001",
+  "to": "myproj:room-1-dev/dev-rust",
+  "toSessionId": "00000000-0000-0000-0000-000000000002",
+  "notifications": {
+    "telegramChat": { "sent": true, "error": null },
+    "agentNotice": { "sent": true, "skipped": false, "error": null }
+  }
+}
+```
+
+- `action`: `"telegram-transfer"` (`--to`) or `"telegram-detach"` (`--detach`).
+- `status`: `"transferred"`, `"assigned"`, or `"detached"`.
+- `from` / `fromSessionId`: source session label and UUID (`null` when `status` is `"assigned"`).
+- `to` / `toSessionId`: target session label and UUID (`null` when `status` is `"detached"`).
+
+**Exit codes:**
+
+- `0` — completed (`status` is `transferred`, `assigned`, or `detached`); JSON receipt printed to stdout.
+- `1` — local validation error, missing `--root`, invalid token, outbox IO error, or daemon rejection; error printed to stderr.
+- `2` — timeout (`--timeout` elapsed without a response, outcome unknown) or malformed/unexpected daemon response; error printed to stderr.
+
+**Live session token required:** requests route through the daemon mailbox, which verifies the caller's live non-exited session identity; master/root tokens do not bypass session-token verification, and bot tokens never leave the daemon.
 
 ---
 

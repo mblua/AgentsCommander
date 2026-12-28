@@ -10,8 +10,8 @@ use super::builders::{
     build_root_agent_context_with_auto, ensure_captured_context,
 };
 use super::context_parts::{self, GeneratedFile};
-use super::default_context::SELF_CLEAR_MANUAL_SECTION;
 use super::default_context::{strip_legacy_self_maintenance, SELF_MAINTENANCE_AUTO_SECTION};
+use super::default_context::{SELF_CLEAR_MANUAL_SECTION, TELEGRAM_TRANSFER_SECTION};
 use super::repos::{is_canonical_agent_matrix_dir, is_replica_agent_dir, root_context_candidate};
 use super::templates::defaults::{
     get_default_coordinator_template, COORDINATOR_CONTEXT_TEMPLATE_FILENAME,
@@ -138,13 +138,8 @@ pub(crate) fn resolve_session_context_content_with_activation(
         } else {
             ""
         };
-        return Ok(Some(parts.join(
-            temp,
-            pty,
-            SELF_CLEAR_MANUAL_SECTION,
-            auto,
-            &content,
-        )));
+        let manual = format!("{SELF_CLEAR_MANUAL_SECTION}{TELEGRAM_TRANSFER_SECTION}");
+        return Ok(Some(parts.join(temp, pty, &manual, auto, &content)));
     }
 
     // Single-source the self-maintenance directive. Strip any legacy block
@@ -154,6 +149,7 @@ pub(crate) fn resolve_session_context_content_with_activation(
     if !is_root {
         content = strip_legacy_self_maintenance(&content);
         content.push_str(SELF_CLEAR_MANUAL_SECTION);
+        content.push_str(TELEGRAM_TRANSFER_SECTION);
         // Temp rooms have no skills, so no `self-handoff` directive.
         if auto_self_clear && !crate::config::temp_rooms::is_temp_room_path(cwd) {
             content.push_str(SELF_MAINTENANCE_AUTO_SECTION);

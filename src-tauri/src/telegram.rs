@@ -12,6 +12,7 @@ pub mod manager;
 pub mod output;
 pub(crate) mod prefix;
 pub(crate) mod redact;
+pub(crate) mod transfer_contract;
 pub(crate) mod types;
 
 pub(crate) fn existing_codex_sessions_root(home: &std::path::Path) -> Option<std::path::PathBuf> {
