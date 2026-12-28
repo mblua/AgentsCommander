@@ -31,7 +31,12 @@ For the Root Agent the file is resolved from <root-agent-dir>/messaging/<filenam
 verified Room orchestrator replica names returned by list-peers-lean. \
 Orchestrator --to targets may include the Root Agent canonical name \
 `agentscommander://root-agent`; only identity-verified Room orchestrator \
-replicas may use it.\n\n\
+replicas may use it. Verified Room orchestrators may wake a dormant or stopped \
+Root Agent in the background with `--to agentscommander://root-agent --send <filename> \
+--mode wake` (Temporary Rooms deliver only when Root is already live). \
+`--command`, `--agent` (other than `auto`), `--profile`, `--get-output`, and \
+`--pty-input`/`--pty-input-stdin` are rejected when targeting \
+`agentscommander://root-agent`.\n\n\
 FILENAME FORMAT: YYYYMMDD-HHMMSS-<from>-to-<to>-<slug>[.N].md. \
 Use exactly 8/6 ASCII digits for date/time (UTC convention); calendar dates and time ranges \
 are not checked. from/to/slug use non-empty [a-z0-9]+ segments joined by hyphens. The literal \
