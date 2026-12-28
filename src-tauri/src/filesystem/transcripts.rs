@@ -224,6 +224,11 @@ pub(crate) fn transcript_metadata(path: &Path) -> std::io::Result<std::fs::Metad
     std::fs::metadata(path)
 }
 
+/// Canonicalize a transcript or workspace path, falling back to the original path on error.
+pub(crate) fn canonical_transcript_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 /// Read once, up to 64 KiB, and decode the first header line lossily.
 pub(crate) fn read_transcript_header(path: &Path) -> Option<String> {
     let mut f = std::fs::File::open(path).ok()?;
