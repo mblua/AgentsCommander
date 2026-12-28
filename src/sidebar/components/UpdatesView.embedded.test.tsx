@@ -283,11 +283,6 @@ describe("UpdatesView embedded mode", () => {
     const { entry } = await mountEmbedded({ onOpenRoom, onOpenBoard });
 
     expect(entry(ROOM_1)!.classList.contains("front")).toBe(false);
-    const boardBtn = entry(ROOM_1)!.querySelector<HTMLButtonElement>(
-      `[data-ac-testid="updates.entry.${ROOM_1.name}.board"]`,
-    )!;
-    expect(boardBtn.textContent?.trim()).toBe("Open QB Focused");
-    expect(boardBtn.classList.contains("showing")).toBe(false);
 
     // Clicking entry STILL invokes onOpenRoom even though desktop orchestratorInFront is true.
     click(entry(ROOM_1)!.querySelector(".update-entry-main")!);
@@ -299,6 +294,22 @@ describe("UpdatesView embedded mode", () => {
       room: ROOM_1,
     });
     expect(fake.callsFor("switch_session")).toEqual([]);
+
+    // Keep desktop browser active while embedded view is mounted so questionBoardViewStore
+    // truly reports showing=true; embedded button must stay active and invoke onOpenBoard.
+    centralViewStore.showBrowser();
+    expect(questionBoardViewStore.shows("Foo", ROOM_1.name)).toBe(true);
+    const boardBtn = entry(ROOM_1)!.querySelector<HTMLButtonElement>(
+      `[data-ac-testid="updates.entry.${ROOM_1.name}.board"]`,
+    )!;
+    expect(boardBtn.textContent?.trim()).toBe("Open QB Focused");
+    expect(boardBtn.classList.contains("showing")).toBe(false);
+    expect(boardBtn.getAttribute("aria-disabled")).toBe("false");
+    click(boardBtn);
+    await settled();
+    expect(onOpenBoard).toHaveBeenCalledTimes(1);
+    expect(onOpenBoard).toHaveBeenCalledWith({ project: "Foo", room: ROOM_1.name });
+    expect(fake.callsFor("question_board_open")).toEqual([]);
   });
 
   it(

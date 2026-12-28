@@ -178,6 +178,17 @@ describe("QuestionsApp embedded mode", () => {
       question(1, { project: "Foo", room: "room-1", roomKey: "rk-1" }),
       question(2, { project: "Bar", projectKey: "proj-bar-key", room: "room-9", roomKey: "rk-9" }),
     ];
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      const cards = [...root!.querySelectorAll("[data-question-id]")].map((el) =>
+        Number(el.getAttribute("data-question-id")),
+      );
+      const index = cards.indexOf(Number(this.getAttribute("data-question-id")));
+      const top = this.hasAttribute("data-question-id") ? 100 + index * 120 : 0;
+      const bottom = this.hasAttribute("data-question-id") ? top + 100 : 50;
+      return { top, bottom } as DOMRect;
+    });
     mountApp(() => ({ embedded: true }), rows);
     await flush();
 
@@ -185,6 +196,26 @@ describe("QuestionsApp embedded mode", () => {
     expect(fake.callsFor("get_settings")).toEqual([]);
     expect(fake.callsFor("question_board_view_changed")).toEqual([]);
     expect(visibleIds()).toEqual([2, 1]);
+
+    // Trigger an anchor-shifting refresh inserting a blocking card above card 2 (+120px shift);
+    // embedded mode must skip window.scrollBy.
+    fake.resolve("question_board_list", {
+      questions: [
+        ...rows,
+        question(99, {
+          project: "Bar",
+          projectKey: "proj-bar-key",
+          room: "room-9",
+          roomKey: "rk-9",
+          blocking: true,
+        }),
+      ],
+      hiddenRoomKeys: [],
+    });
+    fake.emitFromBackend("question_board_changed", { openCount: 3 });
+    await flush();
+    expect(visibleIds()).toEqual([99, 2, 1]);
+    expect(window.scrollBy).not.toHaveBeenCalled();
 
     byTestId<HTMLButtonElement>("filtersToggle")!.click();
     choose("project", "Foo");
@@ -197,10 +228,11 @@ describe("QuestionsApp embedded mode", () => {
     expect(window.scrollBy).not.toHaveBeenCalled();
 
     // Non-vacuous standalone control: DOES set data-window, mount zoom, touch localStorage,
-    // and keep .qb-room-hide as a direct child of .qb-room-row.
+    // scrollBy(0, 120) on anchor shift, and keep .qb-room-hide as a direct child of .qb-room-row.
     unmountApp();
     getItemSpy.mockClear();
     setItemSpy.mockClear();
+    vi.mocked(window.scrollBy).mockClear();
     window.history.replaceState(null, "", "/?window=questions");
     mountApp(() => ({}), rows);
     await flush();
@@ -211,6 +243,25 @@ describe("QuestionsApp embedded mode", () => {
     expect(getItemSpy.mock.calls.some(([key]) => key === FILTERS_KEY)).toBe(true);
     choose("state", "open");
     expect(setItemSpy.mock.calls.some(([key]) => key === FILTERS_KEY)).toBe(true);
+
+    // Matching anchor-shifting refresh in standalone mode (card 1 in Foo/room-1 shifts +120px).
+    fake.resolve("question_board_list", {
+      questions: [
+        ...rows,
+        question(98, {
+          project: "Foo",
+          room: "room-1",
+          roomKey: "rk-1",
+          blocking: true,
+          question: "Question 1 urgent?",
+        }),
+      ],
+      hiddenRoomKeys: [],
+    });
+    fake.emitFromBackend("question_board_changed", { openCount: 3 });
+    await flush();
+    expect(visibleIds()).toEqual([98, 1]);
+    expect(window.scrollBy).toHaveBeenCalledWith(0, 120);
 
     const hideButton = root!.querySelector<HTMLButtonElement>(".qb-room-hide")!;
     const roomButton = root!.querySelector<HTMLButtonElement>(".qb-room")!;
@@ -314,7 +365,12 @@ describe("QuestionsApp embedded mode", () => {
     async () => {
       const rows = [
         question(1, { project: "Foo", room: "room-1", roomKey: "rk-1" }),
-        question(2, { project: "Bar", projectKey: "proj-bar-key", room: "room-2", roomKey: "rk-2" }),
+        question(2, {
+          project: "Bar",
+          projectKey: "proj-bar-key",
+          room: "room-2",
+          roomKey: "rk-2",
+        }),
       ];
       type FocusedTarget = { project: string; room: string; nonce: number } | null;
       const [focused, setFocused] = createSignal<FocusedTarget>(null);
