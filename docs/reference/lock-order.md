@@ -33,6 +33,9 @@ Two separate pairs, not one chain:
 1. G1 -> Inner when both are held (Inner is released when the method returns; Inner can also be taken through a cloned `SessionManager` without G1).
 2. G1 -> PTY. PTY is a std mutex: never hold it across an await, never await G1 while holding it. A std guard is not Send, so the compiler rejects holding it across an await in spawned tasks and Tauri command futures; that is partial enforcement only.
 Sites: the live-members block in the session commands (G1, awaits `agent_team_members`, then PTY) and `find_root_session_candidate`. Inner is released before PTY at both. `destroy_one_legacy_session` takes PTY as a temporary without G1, then P.
+- Root Agent wake (#6223) preserves both pairs without new locks or cross-lock awaits:
+  - `find_root_session_candidate` scans all matching Root rows sorted live-first (`Active | Running`, `Idle`, `Exited`) under a single G1 -> PTY acquisition (`Inner` from `list_sessions` is released before `PTY` is locked, with zero awaits under `PTY`).
+  - `phone::mailbox::root_wake::deliver_root_wake_fallback` (via `collect_root_wake_project_paths`) reads G1 (read) -> Inner (`get_sessions_working_dirs`) alone, releases Inner on return, and drops G1 before invoking `ensure_root_agent_session_for_wake` (never acquiring G2, P, or PTY).
 
 ## How this is checked
 Review rule: a change that takes a lock named here in a new place, adds a lock while one of them is held, adds an await while one is held, or persists while holding P must update this file in the same PR and keep the order. The Rust reviewers (dev-rust-grinch, architect-grinch) check it.
