@@ -56,6 +56,24 @@ pub enum SessionReaderKind {
         cwd: String,
         attach_time: chrono::DateTime<chrono::Utc>,
     },
+    /// Watch Antigravity (`agy`) append-only `transcript_full.jsonl` files under
+    /// `<data_dir>/brain/<conversation_id>/.system_generated/logs/`.
+    Antigravity {
+        data_dir: PathBuf,
+        cwd: String,
+        conversation_id: Option<String>,
+        attach_time: chrono::DateTime<chrono::Utc>,
+    },
+}
+
+impl SessionReaderKind {
+    /// Whether this reader emits capture records into the co-managed capture slot.
+    pub fn supports_co_managed_capture(&self) -> bool {
+        match self {
+            Self::Claude { .. } | Self::Codex { .. } => true,
+            Self::Antigravity { .. } => false,
+        }
+    }
 }
 
 pub struct BridgeHandle {
@@ -95,6 +113,7 @@ pub struct ReaderTask {
 pub enum ReaderDestSender {
     Claude(tokio::sync::watch::Sender<Option<super::claude_watcher::BotTarget>>),
     Codex(tokio::sync::watch::Sender<Option<super::codex_watcher::BotTarget>>),
+    Antigravity(tokio::sync::watch::Sender<Option<super::antigravity_watcher::BotTarget>>),
 }
 
 impl ReaderDestSender {
@@ -107,6 +126,9 @@ impl ReaderDestSender {
             }
             Self::Codex(tx) => {
                 let _ = tx.send(dest.map(codex_bot_target));
+            }
+            Self::Antigravity(tx) => {
+                let _ = tx.send(dest.map(antigravity_bot_target));
             }
         }
     }
@@ -121,19 +143,39 @@ impl ReaderDestSender {
                 token: target.token,
                 chat_id: target.chat_id,
             }),
+            Self::Antigravity(tx) => tx.borrow().clone().map(|target| ReaderDest {
+                token: target.token,
+                chat_id: target.chat_id,
+            }),
         }
     }
 
     /// Test-only: observe future transitions through one uniform receiver.
     ///
-    /// The Codex tier forwards through a small watcher task so a test never
-    /// needs to name `codex_watcher::BotTarget`; production only sends and
-    /// reads the current value.
+    /// The Codex and Antigravity tiers forward through a small watcher task so
+    /// a test never needs to name each watcher's `BotTarget`; production only
+    /// sends and reads the current value.
     #[cfg(test)]
     pub(crate) fn subscribe(&self) -> tokio::sync::watch::Receiver<Option<ReaderDest>> {
         match self {
             Self::Claude(tx) => tx.subscribe(),
             Self::Codex(tx) => {
+                let (out_tx, out_rx) = tokio::sync::watch::channel(self.current());
+                let mut inner = tx.subscribe();
+                tokio::spawn(async move {
+                    while inner.changed().await.is_ok() {
+                        let next = inner.borrow_and_update().clone().map(|target| ReaderDest {
+                            token: target.token,
+                            chat_id: target.chat_id,
+                        });
+                        if out_tx.send(next).is_err() {
+                            break;
+                        }
+                    }
+                });
+                out_rx
+            }
+            Self::Antigravity(tx) => {
                 let (out_tx, out_rx) = tokio::sync::watch::channel(self.current());
                 let mut inner = tx.subscribe();
                 tokio::spawn(async move {
@@ -158,6 +200,15 @@ impl ReaderDestSender {
 /// keep the watchers from naming each other (section 10).
 fn codex_bot_target(dest: ReaderDest) -> super::codex_watcher::BotTarget {
     super::codex_watcher::BotTarget {
+        token: dest.token,
+        chat_id: dest.chat_id,
+    }
+}
+
+/// Convert the supervisor's destination into the Antigravity watcher's own
+/// target type, keeping watchers independent of each other.
+fn antigravity_bot_target(dest: ReaderDest) -> super::antigravity_watcher::BotTarget {
+    super::antigravity_watcher::BotTarget {
         token: dest.token,
         chat_id: dest.chat_id,
     }
@@ -216,11 +267,12 @@ pub fn spawn_reader(
     let cancel = CancellationToken::new();
     let frontier: Arc<Mutex<Option<Cut>>> = Arc::new(Mutex::new(None));
     let session_id_str = session_id.to_string();
+    let supports_capture = kind.supports_co_managed_capture();
 
     // Each watcher gets its own live destination `watch`, not a snapshot taken
     // at spawn: a bot attaching over a running reader must reach the task
-    // through the channel (section 4.1). Codex receives its own `BotTarget`
-    // flavour of the same value.
+    // through the channel (section 4.1). Codex and Antigravity receive their
+    // own `BotTarget` flavours of the same value.
     let (task, dest) = match kind {
         SessionReaderKind::Claude {
             project_dir,
@@ -258,19 +310,42 @@ pub fn spawn_reader(
             );
             (task, ReaderDestSender::Codex(dest_tx))
         }
+        SessionReaderKind::Antigravity {
+            data_dir,
+            cwd,
+            conversation_id,
+            attach_time,
+        } => {
+            let _ = sink;
+            let (dest_tx, dest_rx) = tokio::sync::watch::channel(dest.map(antigravity_bot_target));
+            let task = super::antigravity_watcher::spawn_watch_task(
+                data_dir,
+                cwd,
+                conversation_id,
+                attach_time,
+                network,
+                dest_rx,
+                session_id_str,
+                cancel.clone(),
+                event_port,
+            );
+            (task, ReaderDestSender::Antigravity(dest_tx))
+        }
     };
 
     let mut tasks = vec![task];
-    if let Some((slot, rx)) = capture {
-        // The cut is superseded at reader start, before the first record is
-        // processed (phase 3 section 7).
-        slot.supersede_cut_sequence();
-        tasks.push(spawn_capture_pump(
-            slot,
-            rx,
-            cancel.clone(),
-            Arc::clone(&frontier),
-        ));
+    if supports_capture {
+        if let Some((slot, rx)) = capture {
+            // The cut is superseded at reader start, before the first record is
+            // processed (phase 3 section 7).
+            slot.supersede_cut_sequence();
+            tasks.push(spawn_capture_pump(
+                slot,
+                rx,
+                cancel.clone(),
+                Arc::clone(&frontier),
+            ));
+        }
     }
 
     ReaderTask {

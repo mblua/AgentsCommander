@@ -239,22 +239,188 @@ fn derive_reader_resolves_the_projects_dir_from_shell_args_only() {
 }
 
 #[test]
-fn derive_reader_antigravity_uses_pty_fallback_for_all_backends() {
-    for backend in [
-        SessionBackendKind::LocalProcess,
-        SessionBackendKind::ContainerTransport,
-    ] {
+fn derive_reader_antigravity_local_uses_jsonl_reader_and_pins_conversation_id() {
+    assert!(
+        dirs::home_dir().is_some(),
+        "host home dir must resolve for LocalProcess Antigravity reader test"
+    );
+    let cwd = "/srv/work/repo";
+    let cid = "16045f91-7d59-4c75-acdb-11ebfcb9aa68";
+    let cases: &[(&str, Vec<String>, Option<&str>)] = &[
+        ("plain", vec!["-m".into(), "gpt-5".into()], None),
+        ("continue", vec!["--continue".into()], None),
+        ("short-continue", vec!["-c".into()], None),
+        (
+            "conversation-spaced",
+            vec!["--conversation".into(), cid.into()],
+            Some(cid),
+        ),
+        (
+            "conversation-eq",
+            vec![format!("--conversation={cid}")],
+            Some(cid),
+        ),
+        (
+            "resume-spaced",
+            vec!["--resume".into(), cid.into()],
+            Some(cid),
+        ),
+        ("short-r", vec!["-r".into(), cid.into()], Some(cid)),
+        (
+            "cmd-embedded",
+            vec![format!("cmd /K agy --conversation {cid}")],
+            Some(cid),
+        ),
+        (
+            "non-uuid",
+            vec!["--conversation".into(), "not-a-uuid".into()],
+            None,
+        ),
+    ];
+
+    for (label, args, expected_cid) in cases {
         let result = derive_reader(
             "agy",
-            &["-m".to_string(), "gpt-5".to_string()],
-            &["-m".to_string(), "gpt-5".to_string()],
-            r"C:\Users\Test\repo",
-            backend,
+            args,
+            args,
+            cwd,
+            SessionBackendKind::LocalProcess,
             Some(CodingAgentKind::Antigravity),
             None,
             None,
-        );
-        assert!(result.unwrap().is_none(), "backend={backend:?}");
+        )
+        .expect("LocalProcess Antigravity should succeed");
+        match result {
+            Some(SessionReaderKind::Antigravity {
+                data_dir,
+                cwd: got_cwd,
+                conversation_id,
+                ..
+            }) => {
+                assert!(
+                    data_dir.ends_with(Path::new(".gemini").join("antigravity-cli")),
+                    "case={label} data_dir={data_dir:?}"
+                );
+                assert_eq!(got_cwd, cwd, "case={label}");
+                assert_eq!(conversation_id.as_deref(), *expected_cid, "case={label}");
+            }
+            other => panic!("case={label}: unexpected reader: {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn derive_reader_antigravity_container_uses_pty_fallback() {
+    let args = vec!["--conversation".to_string(), MINTED_UUID.to_string()];
+    let result = derive_reader(
+        "agy",
+        &args,
+        &args,
+        "/srv/work/repo",
+        SessionBackendKind::ContainerTransport,
+        Some(CodingAgentKind::Antigravity),
+        None,
+        None,
+    )
+    .expect("ContainerTransport Antigravity should fall back cleanly");
+    assert!(result.is_none());
+}
+
+#[test]
+fn resolve_antigravity_data_dir_at_appends_gemini_antigravity_cli() {
+    let home = Path::new("/srv/test-home");
+    assert_eq!(
+        resolve_antigravity_data_dir_at(home),
+        home.join(".gemini").join("antigravity-cli")
+    );
+}
+
+#[tokio::test]
+async fn antigravity_reader_demand_blocks_cold_and_warm_room_and_stops_on_bot_release() {
+    assert!(
+        dirs::home_dir().is_some(),
+        "host home dir must resolve for LocalProcess Antigravity demand test"
+    );
+    let workdir = tempfile::tempdir().expect("tempdir");
+    let mgr = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let senders: crate::telegram::manager::OutputSenderMap =
+        Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let tg_state: TelegramBridgeState = Arc::new(tokio::sync::Mutex::new(
+        crate::telegram::manager::TelegramBridgeManager::new(senders),
+    ));
+    let app = tauri::test::mock_builder()
+        .manage(Arc::clone(&mgr))
+        .manage(Arc::clone(&tg_state))
+        .manage(OutboundNetwork::new_for_tests(1))
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("build test app");
+
+    let session_id = {
+        let guard = mgr.read().await;
+        let session = guard
+            .create_session(
+                "agy".to_string(),
+                Vec::new(),
+                workdir.path().to_string_lossy().to_string(),
+                None,
+                None,
+                Vec::new(),
+                false,
+                SessionBackendKind::LocalProcess,
+            )
+            .await
+            .expect("create antigravity session");
+        guard
+            .set_agent_kind(session.id, Some(CodingAgentKind::Antigravity))
+            .await;
+        session.id
+    };
+    let sid = session_id.to_string();
+    let only_bot = std::collections::BTreeSet::from([ReaderConsumer::Bot]);
+
+    // (a) Cold Room demand is blocked without starting a reader or opening capture.
+    assert!(!raise_reader_demand(app.handle(), session_id, ReaderConsumer::Room, None).await);
+    {
+        let tg = tg_state.lock().await;
+        assert!(!tg.reader_is_running(session_id));
+        assert!(tg.reader_demands(session_id).is_empty());
+        assert!(!tg.captures().is_open(&sid));
+    }
+
+    // (b) Bot demand starts the reader with dest = None (no diagnostic logs touched)
+    // and without opening a CaptureSlot.
+    assert!(raise_reader_demand(app.handle(), session_id, ReaderConsumer::Bot, None).await);
+    {
+        let tg = tg_state.lock().await;
+        assert!(tg.reader_is_running(session_id));
+        assert_eq!(tg.reader_demands(session_id), only_bot);
+        assert!(!tg.captures().is_open(&sid));
+    }
+
+    // (c) Warm Room demand while Bot reader is running is rejected and keeps {Bot}.
+    assert!(!raise_reader_demand(app.handle(), session_id, ReaderConsumer::Room, None).await);
+    {
+        let tg = tg_state.lock().await;
+        assert!(tg.reader_is_running(session_id));
+        assert_eq!(tg.reader_demands(session_id), only_bot);
+        assert!(!tg.captures().is_open(&sid));
+    }
+
+    // (d) Releasing Bot stops the reader cleanly with zero zombie tasks or open slots.
+    let shutdown = {
+        let mut tg = tg_state.lock().await;
+        tg.reader_demand_release(session_id, ReaderConsumer::Bot)
+    }
+    .expect("releasing sole Bot demand must return shutdown handle");
+    assert!(
+        shutdown.wait_until_stopped().await,
+        "antigravity reader must stop cleanly"
+    );
+    {
+        let tg = tg_state.lock().await;
+        assert!(!tg.reader_is_running(session_id));
+        assert!(tg.reader_demands(session_id).is_empty());
+        assert!(!tg.captures().is_open(&sid));
     }
 }
 

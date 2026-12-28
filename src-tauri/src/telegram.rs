@@ -1,6 +1,7 @@
 //! Telegram bridge: Bot API calls, attachments, the agent output watchers
-//! (Claude and Codex), redaction and the bridge manager.
+//! (Antigravity, Claude, and Codex), redaction and the bridge manager.
 
+mod antigravity_watcher;
 pub(crate) mod api;
 pub(crate) mod attachments;
 pub(crate) mod bridge;

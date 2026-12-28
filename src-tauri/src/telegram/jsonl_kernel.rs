@@ -45,6 +45,10 @@ pub(crate) fn transcript_metadata(path: &Path) -> std::io::Result<std::fs::Metad
     crate::filesystem::transcripts::transcript_metadata(path)
 }
 
+pub(crate) fn canonical_transcript_path(path: &Path) -> PathBuf {
+    crate::filesystem::transcripts::canonical_transcript_path(path)
+}
+
 pub(crate) fn read_transcript_header(path: &Path) -> Option<String> {
     crate::filesystem::transcripts::read_transcript_header(path)
 }
