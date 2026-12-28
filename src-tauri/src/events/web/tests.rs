@@ -5,8 +5,23 @@ use serde_json::json;
 use tauri::Listener;
 use tokio::sync::mpsc::error::TryRecvError;
 
+use crate::co_managed::CoManagedEvents;
+use crate::pty::context_scrape::ContextUsagePayload;
 use crate::web::broadcast::WsOutMsg;
 use crate::web::event_broadcast::broadcast_all;
+
+fn listen_desktop(
+    app: &tauri::App<tauri::test::MockRuntime>,
+    event: &'static str,
+) -> Arc<Mutex<Vec<Value>>> {
+    let desktop = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&desktop);
+    app.listen_any(event, move |ev| {
+        let payload = serde_json::from_str::<Value>(ev.payload()).expect("desktop JSON");
+        observed.lock().expect("desktop lock").push(payload);
+    });
+    desktop
+}
 
 fn receive(receiver: &mut tokio::sync::mpsc::Receiver<WsOutMsg>) -> Value {
     match receiver.try_recv().expect("WebSocket event") {
@@ -141,4 +156,181 @@ fn failed_desktop_emission_still_delivers_explicit_and_managed_websocket_events(
         explicit_receiver.try_recv(),
         Err(TryRecvError::Empty)
     ));
+}
+
+#[test]
+fn context_event_sink_broadcasts_session_context_and_preserves_null_percent() {
+    let broadcaster = WsBroadcaster::new();
+    let mut receiver = broadcaster.subscribe();
+    let app = tauri::test::mock_builder()
+        .manage(broadcaster)
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("build app");
+    let desktop = listen_desktop(&app, "session_context");
+    let session_id = "11111111-2222-3333-4444-555555555555".to_string();
+
+    crate::pty::context_scrape::ContextEventSink::emit(
+        app.handle(),
+        ContextUsagePayload {
+            session_id: session_id.clone(),
+            percent: Some(64),
+        },
+    );
+    crate::pty::context_scrape::ContextEventSink::emit(
+        app.handle(),
+        ContextUsagePayload {
+            session_id: session_id.clone(),
+            percent: None,
+        },
+    );
+
+    let expected_some = json!({ "sessionId": session_id, "percent": 64 });
+    let expected_none = json!({ "sessionId": session_id, "percent": null });
+    let desktop_events = desktop.lock().expect("desktop lock").clone();
+    assert_eq!(
+        desktop_events,
+        vec![expected_some.clone(), expected_none.clone()]
+    );
+    assert!(desktop_events[1]
+        .as_object()
+        .expect("desktop object")
+        .contains_key("percent"));
+
+    assert_eq!(
+        receive(&mut receiver),
+        json!({ "event": "session_context", "payload": expected_some })
+    );
+    let ws_null = receive(&mut receiver);
+    assert_eq!(
+        ws_null,
+        json!({ "event": "session_context", "payload": expected_none })
+    );
+    let ws_payload = ws_null["payload"].as_object().expect("ws payload object");
+    assert!(ws_payload.contains_key("percent"));
+    assert!(ws_payload["percent"].is_null());
+    assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+}
+
+#[test]
+fn context_event_sink_emits_desktop_without_managed_ws_broadcaster() {
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("build app");
+    let desktop = listen_desktop(&app, "session_context");
+    let session_id = "11111111-2222-3333-4444-555555555555".to_string();
+
+    crate::pty::context_scrape::ContextEventSink::emit(
+        app.handle(),
+        ContextUsagePayload {
+            session_id: session_id.clone(),
+            percent: Some(64),
+        },
+    );
+    crate::pty::context_scrape::ContextEventSink::emit(
+        app.handle(),
+        ContextUsagePayload {
+            session_id: session_id.clone(),
+            percent: None,
+        },
+    );
+
+    let desktop_events = desktop.lock().expect("desktop lock").clone();
+    assert_eq!(
+        desktop_events,
+        vec![
+            json!({ "sessionId": session_id, "percent": 64 }),
+            json!({ "sessionId": session_id, "percent": null }),
+        ]
+    );
+    assert!(desktop_events[1]
+        .as_object()
+        .expect("desktop object")
+        .contains_key("percent"));
+}
+
+#[test]
+fn co_managed_events_broadcast_idle_and_state_to_desktop_and_ws() {
+    let broadcaster = WsBroadcaster::new();
+    let mut receiver = broadcaster.subscribe();
+    let app = tauri::test::mock_builder()
+        .manage(broadcaster)
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("build app");
+    let desktop_idle = listen_desktop(&app, "session_idle");
+    let desktop_state = listen_desktop(&app, "session_comanaged_state");
+    let idle_payload = json!({
+        "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "comanaged": true,
+    });
+    let state_payload = json!({
+        "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "active": true,
+        "reason": "Ready",
+    });
+    let state_off = json!({
+        "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "active": false,
+        "reason": null,
+    });
+
+    CoManagedEvents::co_managed_event(app.handle(), "session_idle", idle_payload.clone());
+    CoManagedEvents::co_managed_event(
+        app.handle(),
+        "session_comanaged_state",
+        state_payload.clone(),
+    );
+    CoManagedEvents::co_managed_event(app.handle(), "session_comanaged_state", state_off.clone());
+
+    assert_eq!(
+        *desktop_idle.lock().expect("idle lock"),
+        vec![idle_payload.clone()]
+    );
+    assert_eq!(
+        *desktop_state.lock().expect("state lock"),
+        vec![state_payload.clone(), state_off.clone()]
+    );
+    assert_eq!(
+        receive(&mut receiver),
+        json!({ "event": "session_idle", "payload": idle_payload })
+    );
+    assert_eq!(
+        receive(&mut receiver),
+        json!({ "event": "session_comanaged_state", "payload": state_payload })
+    );
+    assert_eq!(
+        receive(&mut receiver),
+        json!({ "event": "session_comanaged_state", "payload": state_off })
+    );
+    assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+}
+
+#[test]
+fn co_managed_events_emit_desktop_without_managed_ws_broadcaster() {
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("build app");
+    let desktop_idle = listen_desktop(&app, "session_idle");
+    let desktop_state = listen_desktop(&app, "session_comanaged_state");
+    let idle_payload = json!({
+        "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "comanaged": false,
+    });
+    let state_payload = json!({
+        "id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        "active": false,
+        "reason": null,
+    });
+
+    CoManagedEvents::co_managed_event(app.handle(), "session_idle", idle_payload.clone());
+    CoManagedEvents::co_managed_event(
+        app.handle(),
+        "session_comanaged_state",
+        state_payload.clone(),
+    );
+
+    assert_eq!(*desktop_idle.lock().expect("idle lock"), vec![idle_payload]);
+    assert_eq!(
+        *desktop_state.lock().expect("state lock"),
+        vec![state_payload]
+    );
 }
