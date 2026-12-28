@@ -843,6 +843,8 @@ impl MailboxPoller {
                     Some("typing hold")
                 } else if crate::api::message_store::is_response_closing_deferred(&e) {
                     Some("response close")
+                } else if super::root_policy::is_root_wake_deferred_error(&e) {
+                    Some("root wake")
                 } else {
                     None
                 };
