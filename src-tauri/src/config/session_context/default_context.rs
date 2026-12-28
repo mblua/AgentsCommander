@@ -177,6 +177,20 @@ pub(crate) const SELF_CLEAR_MANUAL_SECTION: &str = "\n\n## Manual context clear\
     Acceptance acknowledges an attempt, not confirmed provider consumption or context erasure. \
     A timeout leaves the outcome unknown: do not replay the command automatically.";
 
+/// Concise `telegram-transfer` CLI usage and permissions for generated agent contexts.
+pub(crate) const TELEGRAM_TRANSFER_SECTION: &str = "\n\n## Telegram transfer\n\n\
+    Run `\"<AGENTSCOMMANDER_BINARY_PATH>\" telegram-transfer --token <AGENTSCOMMANDER_TOKEN> \
+    --root \"<AGENTSCOMMANDER_ROOT>\"`:\n\
+    - `--to \"<target>\" [--note \"<text>\"] [--bot-id <id> | --bot-label <label>]`: transfer/\
+    assign bot to an awake target (live PTY; no wake).\n\
+    - `--detach [--from \"<target>\"] [--bot-id <id> | --bot-label <label>] [--note \"<text>\"]`: \
+    detach/revoke bot.\n\n\
+    Non-Root: transfer own bot to awake same-room member (`<project>:<room>/<member>`) or \
+    `agentscommander://root-agent`, or `--detach` self. Root: transfer/assign to any awake room \
+    (`<project>:<room>`, `<project>:<room>/<orchestrator>`) or \
+    `agentscommander://temp-room/trNN`, or revoke (`--detach --from <target>` / `--bot-id` / \
+    `--bot-label`).";
+
 /// Auto self-handoff-and-clear directive. Appended to a coding-agent
 /// session's context ONLY when the resolved `auto_self_clear` flag is true.
 /// Single source for coordinator, root, and specialists (the per-template
