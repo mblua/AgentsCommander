@@ -243,14 +243,15 @@ impl SelectionCoordinator {
             executor,
         )
         .await
+        .map(|(info, _)| info)
     }
 
-    pub(crate) async fn root_lifecycle_with_host<C: SelectionContext>(
+    pub(crate) async fn root_lifecycle_with_disposition_and_host<C: SelectionContext>(
         &self,
         host: C::Host,
         request: RootJobRequest,
         executor: Option<Arc<dyn LifecycleExecutor<SelectionTransaction<C>>>>,
-    ) -> Result<SessionInfo, String> {
+    ) -> Result<(SessionInfo, bool), String> {
         let executor =
             executor.ok_or_else(|| SelectionCoordinatorError::Unavailable.to_string())?;
         self.submit_lifecycle_entry::<C>(
@@ -266,7 +267,7 @@ impl SelectionCoordinator {
         host: C::Host,
         descriptor: OwnedReplacementDescriptor,
         executor: Arc<dyn LifecycleExecutor<SelectionTransaction<C>>>,
-    ) -> Result<SessionInfo, String> {
+    ) -> Result<(SessionInfo, bool), String> {
         // Original real capacity probe precedes acceptance and validation.
         let (admission, slot) = self
             .try_reserve_envelope()
