@@ -190,7 +190,7 @@ pub(crate) use restart_resume::run_restart_resume;
 pub(crate) use restart_resume::RestartResumeTarget;
 #[cfg(test)]
 use root_agent::classify_existing_root;
-pub(crate) use root_agent::create_root_agent_inner;
+pub(crate) use root_agent::create_root_agent_inner_with_intent;
 pub(crate) use root_agent::execute_root_transaction;
 #[cfg(test)]
 use root_agent::ExistingRootAction;
@@ -335,6 +335,7 @@ pub async fn create_session(
     // or any caller that has no tile to measure, simply omits it and gets AC's 120x30.
     cols: Option<u16>,
     rows: Option<u16>,
+    activate_after: Option<bool>,
 ) -> Result<SessionInfo, String> {
     let cfg = settings
         .current_read()
@@ -406,7 +407,11 @@ pub async fn create_session(
             (Some(c), Some(r)) => Some(PtyViewport::from_fit(c, r)),
             _ => None,
         },
-        CreateSelectionIntent::User,
+        if activate_after == Some(false) {
+            CreateSelectionIntent::Suppress
+        } else {
+            CreateSelectionIntent::User
+        },
     )
     .await?;
 
@@ -582,9 +587,10 @@ pub async fn restart_session(
     agent_id: Option<String>,
     requested_profile: Option<String>,
     skip_auto_resume: Option<bool>,
+    activate_after: Option<bool>,
 ) -> Result<SessionInfo, String> {
     let uuid = Uuid::parse_str(&id).map_err(|e| e.to_string())?;
-    restart_session_inner(
+    restart_session_inner_with_activation(
         &app,
         session_mgr.inner(),
         pty_mgr.inner(),
@@ -593,6 +599,7 @@ pub async fn restart_session(
         agent_id,
         requested_profile,
         skip_auto_resume,
+        activate_after.unwrap_or(true),
     )
     .await
 }
@@ -772,6 +779,10 @@ pub async fn get_active_session(
 }
 
 /// Create, wake, or reuse a root agent session.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Tauri command: managed State plus optional agent, profile and activation IPC fields"
+)]
 #[tauri::command]
 pub async fn create_root_agent_session(
     app: AppHandle,
@@ -781,8 +792,9 @@ pub async fn create_root_agent_session(
     settings: State<'_, SettingsState>,
     agent_id: Option<String>,
     requested_profile: Option<String>,
+    activate_after: Option<bool>,
 ) -> Result<SessionInfo, String> {
-    create_root_agent_inner(
+    create_root_agent_inner_with_intent(
         &app,
         session_mgr.inner(),
         pty_mgr.inner(),
@@ -791,6 +803,8 @@ pub async fn create_root_agent_session(
         agent_id,
         requested_profile,
         true, // skip_auto_resume = true → fresh create, no `--continue` injection
+        crate::session::selection::TrustedCreateIntent::User,
+        activate_after.unwrap_or(true),
     )
     .await
 }

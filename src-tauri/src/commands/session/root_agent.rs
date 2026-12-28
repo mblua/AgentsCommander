@@ -55,35 +55,6 @@ pub(crate) use crate::session::selection::RootJobRequest;
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "root agent create takes each state handle plus agent and profile"
-)]
-pub(crate) async fn create_root_agent_inner(
-    app: &AppHandle,
-    session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>,
-    pty_mgr: &Arc<Mutex<PtyManager>>,
-    tg_mgr: &TelegramBridgeState,
-    settings: &SettingsState,
-    requested_agent_id: Option<String>,
-    requested_profile: Option<String>,
-    skip_auto_resume_for_new_session: bool,
-) -> Result<SessionInfo, String> {
-    create_root_agent_inner_with_intent(
-        app,
-        session_mgr,
-        pty_mgr,
-        tg_mgr,
-        settings,
-        requested_agent_id,
-        requested_profile,
-        skip_auto_resume_for_new_session,
-        TrustedCreateIntent::User,
-        true,
-    )
-    .await
-}
-
-#[allow(
-    clippy::too_many_arguments,
     reason = "adds trusted intent and select_after to the root agent inputs"
 )]
 pub(crate) async fn create_root_agent_inner_with_intent(
