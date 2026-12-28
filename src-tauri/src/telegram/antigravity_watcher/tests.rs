@@ -70,6 +70,13 @@ fn write_history_line(data_dir: &Path, workspace: &str, cid: &str, ts_ms: i64) {
     append_line(&data_dir.join("history.jsonl"), &line);
 }
 
+fn make_workspace() -> (tempfile::TempDir, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("workspace");
+    fs::create_dir_all(&ws).unwrap();
+    (dir, ws.to_string_lossy().to_string())
+}
+
 fn make_state(
     data_dir: &Path,
     cwd: &str,
@@ -106,18 +113,10 @@ fn message_permits(network: &OutboundNetwork) -> usize {
         .count()
 }
 
-fn global_log_sizes() -> Vec<(PathBuf, u64)> {
-    let Some(dir) = crate::config::config_dir() else {
-        return Vec::new();
-    };
-    ["telegram-bridge.log", "diag-raw.log", "diag-sent.log"]
-        .into_iter()
-        .map(|name| {
-            let path = dir.join(name);
-            let len = fs::metadata(&path).map_or(0, |m| m.len());
-            (path, len)
-        })
-        .collect()
+const GLOBAL_DIAG_LOGS: [&str; 3] = ["telegram-bridge.log", "diag-raw.log", "diag-sent.log"];
+
+fn file_byte_len(path: &Path) -> u64 {
+    fs::metadata(path).map_or(0, |m| m.len())
 }
 
 // ── 1. Sanitized agy 1.6.4 fixture extractor tests ──────────
@@ -304,10 +303,7 @@ fn differential_single_field_mutation_probe_on_production_extractor() {
 
 #[test]
 fn state_buffer_exact_payload_separation_utf8_and_none_guard() {
-    let dir = tempfile::tempdir().unwrap();
-    let ws = dir.path().join("workspace");
-    fs::create_dir_all(&ws).unwrap();
-    let ws_str = ws.to_string_lossy().to_string();
+    let (dir, ws_str) = make_workspace();
     let now = Utc::now();
     let ts = now.to_rfc3339();
 
@@ -353,10 +349,7 @@ fn state_buffer_exact_payload_separation_utf8_and_none_guard() {
 
 #[test]
 fn missing_history_waits_without_bridge_error_and_read_error_reports_event() {
-    let dir = tempfile::tempdir().unwrap();
-    let ws = dir.path().join("workspace");
-    fs::create_dir_all(&ws).unwrap();
-    let ws_str = ws.to_string_lossy().to_string();
+    let (dir, ws_str) = make_workspace();
     let now = Utc::now();
 
     let (mut state, events) = make_state(dir.path(), &ws_str, None, now, true);
@@ -388,10 +381,7 @@ fn missing_history_waits_without_bridge_error_and_read_error_reports_event() {
 #[tokio::test]
 async fn async_watch_task_sends_zero_permits_on_noise_and_sends_on_valid_reply() {
     let _logs = lock_global_diagnostic_files().await;
-    let dir = tempfile::tempdir().unwrap();
-    let ws = dir.path().join("workspace");
-    fs::create_dir_all(&ws).unwrap();
-    let ws_str = ws.to_string_lossy().to_string();
+    let (dir, ws_str) = make_workspace();
     let now = Utc::now();
     let ts = now.to_rfc3339();
 
@@ -613,10 +603,7 @@ fn pinned_anti_hijack_holds_across_polls_and_rotates_after_post_attach_write() {
 
 #[test]
 fn pinned_wait_deadline_falls_back_to_workspace_discovery() {
-    let dir = tempfile::tempdir().unwrap();
-    let ws = dir.path().join("workspace");
-    fs::create_dir_all(&ws).unwrap();
-    let ws_str = ws.to_string_lossy().to_string();
+    let (dir, ws_str) = make_workspace();
     let now = Utc::now();
 
     let fallback_path = transcript_full_path(dir.path(), CID_B);
@@ -638,10 +625,7 @@ fn pinned_wait_deadline_falls_back_to_workspace_discovery() {
 
 #[test]
 fn fresh_large_file_reads_from_zero_and_resume_old_files_do_not_replay() {
-    let dir = tempfile::tempdir().unwrap();
-    let ws = dir.path().join("workspace");
-    fs::create_dir_all(&ws).unwrap();
-    let ws_str = ws.to_string_lossy().to_string();
+    let (dir, ws_str) = make_workspace();
     let now = Utc::now();
     let ts_now = now.to_rfc3339();
 
@@ -729,10 +713,7 @@ fn fresh_large_file_reads_from_zero_and_resume_old_files_do_not_replay() {
 
 #[test]
 fn rotate_resume_to_post_attach_conversation_older_than_8s_does_not_replay() {
-    let dir = tempfile::tempdir().unwrap();
-    let ws = dir.path().join("workspace");
-    fs::create_dir_all(&ws).unwrap();
-    let ws_str = ws.to_string_lossy().to_string();
+    let (dir, ws_str) = make_workspace();
     let now = Utc::now();
     let attach_time = now - chrono::Duration::seconds(60);
 
@@ -932,11 +913,9 @@ async fn hot_attach_buffers_only_below_offset_and_detach_clears_buffer() {
 #[tokio::test]
 async fn dest_none_watcher_never_truncates_global_diagnostic_logs() {
     let _logs = lock_global_diagnostic_files().await;
-    let dir = tempfile::tempdir().unwrap();
-    let ws = dir.path().join("workspace");
-    fs::create_dir_all(&ws).unwrap();
-    let ws_str = ws.to_string_lossy().to_string();
+    let (dir, ws_str) = make_workspace();
     let now = Utc::now();
+    let sid = format!("dest-none-agy-{}", uuid::Uuid::new_v4());
 
     let path = transcript_full_path(dir.path(), CID_A);
     append_line(
@@ -944,13 +923,29 @@ async fn dest_none_watcher_never_truncates_global_diagnostic_logs() {
         &planner_line("unobserved without bot", &now.to_rfc3339()),
     );
     write_history_line(dir.path(), &ws_str, CID_A, now.timestamp_millis());
-    let before = global_log_sizes();
+
+    // Direct state proof: running the full poll/flush/detach/finish lifecycle
+    // with bot_target == None never constructs BridgeLogger or DiagLogger.
+    let (mut state, _) = make_state(dir.path(), &ws_str, None, now, false);
+    assert!(state.logger.is_none() && state.diag.is_none());
+    state.run_poll_cycle(Duration::ZERO).await;
+    assert_eq!(state.current_file.as_deref(), Some(path.as_path()));
+    assert!(state.file_offset > 0);
+    state.destination_changed(None);
+    state.finish().await;
+    assert!(state.logger.is_none() && state.diag.is_none() && state.buffer.is_empty());
+
+    // End-to-end spawn_watch_task proof safe under concurrent threads and nextest
+    // processes: global logs must never shrink and our unique sid must not appear.
+    let config_dir = crate::config::config_dir();
+    let before_lens = config_dir
+        .as_ref()
+        .map(|d| GLOBAL_DIAG_LOGS.map(|name| file_byte_len(&d.join(name))));
 
     let events = Arc::new(RecordingEvents::default());
     let network = OutboundNetwork::new_for_tests(1);
     let cancel = CancellationToken::new();
     let (dest_tx, dest_rx) = tokio::sync::watch::channel(None);
-
     let task = spawn_watch_task(
         dir.path().to_path_buf(),
         ws_str,
@@ -958,7 +953,7 @@ async fn dest_none_watcher_never_truncates_global_diagnostic_logs() {
         now,
         network.clone(),
         dest_rx,
-        "dest-none-agy".to_string(),
+        sid.clone(),
         cancel.clone(),
         events,
     );
@@ -972,13 +967,22 @@ async fn dest_none_watcher_never_truncates_global_diagnostic_logs() {
         .expect("watcher joins");
 
     assert!(network.acquired_labels_for_tests().is_empty());
-    for (log_path, len) in before {
-        let after = fs::metadata(&log_path).map_or(0, |m| m.len());
-        assert_eq!(
-            after,
-            len,
-            "{} must not be truncated when dest is None",
-            log_path.display()
-        );
+    if let (Some(cfg_dir), Some(before)) = (config_dir, before_lens) {
+        for (name, before_len) in GLOBAL_DIAG_LOGS.into_iter().zip(before) {
+            let log_path = cfg_dir.join(name);
+            let after_len = file_byte_len(&log_path);
+            assert!(
+                after_len >= before_len,
+                "{} truncated while dest is None (before={before_len}, after={after_len})",
+                log_path.display()
+            );
+        }
+        let bridge_path = cfg_dir.join(GLOBAL_DIAG_LOGS[0]);
+        if let Ok(raw) = fs::read(&bridge_path) {
+            assert!(
+                !String::from_utf8_lossy(&raw).contains(&format!("sid={sid}")),
+                "dest=None watcher wrote BridgeLogger entry for {sid}"
+            );
+        }
     }
 }

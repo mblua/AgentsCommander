@@ -39,44 +39,12 @@ pub struct BotTarget {
 
 impl std::fmt::Debug for BotTarget {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BotTarget")
-            .field("token", &"[REDACTED]")
-            .field("chat_id", &self.chat_id)
-            .finish()
-    }
-}
-
-/// Spawn the background Antigravity JSONL watcher task for one session.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "watch task owns data dir, cwd, pin, attach time, network, dest, cancel and events"
-)]
-pub fn spawn_watch_task(
-    data_dir: PathBuf,
-    expected_cwd: String,
-    pinned_conversation_id: Option<String>,
-    attach_time: DateTime<Utc>,
-    network: OutboundNetwork,
-    dest: tokio::sync::watch::Receiver<Option<BotTarget>>,
-    session_id: String,
-    cancel: CancellationToken,
-    event_port: Arc<dyn TelegramEvents>,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        watch_loop(
-            data_dir,
-            expected_cwd,
-            pinned_conversation_id,
-            attach_time,
-            network,
-            dest,
-            session_id.clone(),
-            cancel,
-            event_port,
+        write!(
+            f,
+            "BotTarget {{ token: \"[REDACTED]\", chat_id: {} }}",
+            self.chat_id
         )
-        .await;
-        log::info!("[AGY_EXIT] Watcher task ended for session {session_id}");
-    })
+    }
 }
 
 /// Extract user-facing assistant prose from one `transcript_full.jsonl` line.
@@ -127,31 +95,34 @@ fn read_preamble_with_starts(
     switch_time: DateTime<Utc>,
 ) -> std::io::Result<Vec<(u64, String)>> {
     let (buf, window_start) = jsonl_kernel::read_live_preamble_window(path, PREAMBLE_MAX_BYTES)?;
-
-    let (bytes, base): (&[u8], u64) = if window_start == 0 {
-        (&buf, 0)
+    let skip = if window_start > 0 {
+        let Some(nl) = buf.iter().position(|&b| b == b'\n') else {
+            return Ok(Vec::new());
+        };
+        nl + 1
     } else {
-        match buf.iter().position(|&b| b == b'\n') {
-            Some(i) => (&buf[i + 1..], window_start + i as u64 + 1),
-            None => return Ok(Vec::new()),
-        }
+        0
     };
-
     let cutoff = switch_time - chrono::Duration::seconds(RACE_GRACE_SECS);
-    let mut out = Vec::new();
-    let mut cursor: usize = 0;
-    for raw in bytes.split_inclusive(|&b| b == b'\n') {
-        let line_start = base + cursor as u64;
-        cursor += raw.len();
-        let decoded = String::from_utf8_lossy(raw);
-        let line = decoded.trim_end_matches('\n').trim_end_matches('\r');
-        if let Some((ts, _id, body)) = antigravity_preamble_extractor(line) {
-            if ts >= cutoff {
-                out.push((line_start, body));
-            }
-        }
-    }
-    Ok(out)
+    let mut next_offset = window_start + skip as u64;
+    Ok(buf[skip..]
+        .split_inclusive(|&b| b == b'\n')
+        .filter_map(|chunk| {
+            let start = next_offset;
+            next_offset += chunk.len() as u64;
+            let decoded = String::from_utf8_lossy(chunk);
+            let without_lf = decoded.strip_suffix('\n').unwrap_or(&decoded);
+            let line = without_lf.strip_suffix('\r').unwrap_or(without_lf);
+            let (ts, _, body) = antigravity_preamble_extractor(line)?;
+            (ts >= cutoff).then_some((start, body))
+        })
+        .collect())
+}
+
+fn file_mtime(path: &Path) -> Option<SystemTime> {
+    jsonl_kernel::transcript_metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
 }
 
 fn transcript_full_path(data_dir: &Path, conversation_id: &str) -> PathBuf {
@@ -274,6 +245,44 @@ struct AntigravityWatchState {
     search_warned: bool,
 }
 
+enum WatchAction {
+    Target(Option<BotTarget>),
+    Poll,
+}
+
+/// Spawn the background Antigravity JSONL watcher task for one session.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "watch task owns data dir, cwd, pin, attach time, network, dest, cancel and events"
+)]
+pub fn spawn_watch_task(
+    data_dir: PathBuf,
+    expected_cwd: String,
+    pinned_conversation_id: Option<String>,
+    attach_time: DateTime<Utc>,
+    network: OutboundNetwork,
+    dest: tokio::sync::watch::Receiver<Option<BotTarget>>,
+    session_id: String,
+    cancel: CancellationToken,
+    event_port: Arc<dyn TelegramEvents>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        watch_loop(
+            data_dir,
+            expected_cwd,
+            pinned_conversation_id,
+            attach_time,
+            network,
+            dest,
+            session_id.clone(),
+            cancel,
+            event_port,
+        )
+        .await;
+        log::info!("[AGY_EXIT] Watcher task ended for session {session_id}");
+    })
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "loop receives every input spawn_watch_task moves into it"
@@ -311,25 +320,22 @@ async fn watch_loop(
             state.pinned_conversation_id
         )
     );
+    let mut ticker = tokio::time::interval(Duration::from_millis(POLL_INTERVAL_MS));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let flush_delay = Duration::from_millis(FLUSH_DELAY_MS);
-    let mut poll_interval = tokio::time::interval(Duration::from_millis(POLL_INTERVAL_MS));
-    poll_interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        tokio::select! {
+        let action = tokio::select! {
             biased;
             () = cancel.cancelled() => break,
-            changed = dest_rx.changed() => {
-                if changed.is_err() {
-                    break;
-                }
-                let new_target = dest_rx.borrow_and_update().clone();
-                state.destination_changed(new_target);
-            }
-            _ = poll_interval.tick() => {
-                state.rescan();
-                state.read_current();
-                state.flush_due(flush_delay).await;
-            }
+            res = dest_rx.changed() => match res {
+                Ok(()) => WatchAction::Target(dest_rx.borrow_and_update().clone()),
+                Err(_) => break,
+            },
+            _ = ticker.tick() => WatchAction::Poll,
+        };
+        match action {
+            WatchAction::Target(target) => state.destination_changed(target),
+            WatchAction::Poll => state.run_poll_cycle(flush_delay).await,
         }
     }
     state.finish().await;
@@ -631,9 +637,7 @@ impl AntigravityWatchState {
                 return;
             }
             if let Some(ref cur) = self.current_file {
-                let fresh_mtime = jsonl_kernel::transcript_metadata(cur)
-                    .ok()
-                    .and_then(|m| m.modified().ok());
+                let fresh_mtime = file_mtime(cur);
                 if fresh_mtime != self.current_file_mtime {
                     self.current_file_mtime = fresh_mtime;
                     self.last_mtime_advance = Instant::now();
@@ -769,9 +773,7 @@ impl AntigravityWatchState {
 
         self.current_file = Some(found.to_path_buf());
         self.current_cid = Some(cid);
-        self.current_file_mtime = jsonl_kernel::transcript_metadata(found)
-            .ok()
-            .and_then(|m| m.modified().ok());
+        self.current_file_mtime = file_mtime(found);
         self.last_mtime_advance = Instant::now();
     }
 
@@ -786,82 +788,88 @@ impl AntigravityWatchState {
         self.last_buffer_add = Instant::now();
     }
 
+    fn ingest_transcript_lines(&mut self, lines: Vec<(u64, String)>) {
+        for (_start, line) in lines {
+            if let Some(body) = extract_assistant_content(&line) {
+                bridge_log!(self, "AGY_EXTRACT", &body);
+                self.push_buffered_reply(&body);
+            }
+        }
+    }
+
+    fn report_transcript_read_error(&mut self, e: &std::io::Error) {
+        let detail = format!("Antigravity JSONL read error: {e}");
+        bridge_log!(self, "AGY_ERR", &e.to_string());
+        log::error!(
+            "[AGY_ERR] Read error for session {}: {}",
+            self.session_id,
+            e
+        );
+        self.event_port
+            .bridge_error(&self.session_id, &detail, None);
+    }
+
+    async fn run_poll_cycle(&mut self, flush_delay: Duration) {
+        self.rescan();
+        self.read_current();
+        self.flush_due(flush_delay).await;
+    }
+
     fn read_current(&mut self) {
         let Some(path) = self.current_file.clone() else {
             return;
         };
-        match read_new_lines_with_starts(&path, &mut self.file_offset, &mut self.line_remainder) {
-            Ok(new_lines) => {
-                for (_start, line) in new_lines {
-                    if let Some(body) = extract_assistant_content(&line) {
-                        bridge_log!(self, "AGY_EXTRACT", &body);
-                        self.push_buffered_reply(&body);
-                    }
-                }
-                let new_mtime = jsonl_kernel::transcript_metadata(&path)
-                    .ok()
-                    .and_then(|m| m.modified().ok());
-                if new_mtime != self.current_file_mtime {
-                    self.last_mtime_advance = Instant::now();
-                }
-                self.current_file_mtime = new_mtime;
+        let new_lines = match read_new_lines_with_starts(
+            &path,
+            &mut self.file_offset,
+            &mut self.line_remainder,
+        ) {
+            Ok(lines) => lines,
+            Err(ref e) => {
+                self.report_transcript_read_error(e);
+                return;
             }
-            Err(e) => {
-                bridge_log!(self, "AGY_ERR", &e.to_string());
-                log::error!(
-                    "[AGY_ERR] Read error for session {}: {}",
-                    self.session_id,
-                    e
-                );
-                self.event_port.bridge_error(
-                    &self.session_id,
-                    &format!("Antigravity JSONL read error: {e}"),
-                    None,
-                );
-            }
+        };
+        self.ingest_transcript_lines(new_lines);
+        let observed_mtime = file_mtime(&path);
+        if observed_mtime != self.current_file_mtime {
+            self.current_file_mtime = observed_mtime;
+            self.last_mtime_advance = Instant::now();
         }
     }
 
     fn destination_changed(&mut self, new_target: Option<BotTarget>) {
-        let attaching = new_target.is_some();
-        if attaching {
-            if self.logger.is_none() {
-                self.logger = Some(BridgeLogger::new(&self.session_id));
-            }
-            if self.diag.is_none() {
-                self.diag = Some(DiagLogger::new());
-            }
-        } else {
+        self.buffer.clear();
+        let Some(target) = new_target else {
+            self.bot_target = None;
             self.logger = None;
             self.diag = None;
-        }
-        self.buffer.clear();
-        self.bot_target = new_target;
-        if attaching {
-            if let Some(path) = self.current_file.clone() {
-                match read_preamble_with_starts(&path, Utc::now()) {
-                    Ok(lines) => {
-                        for (start, body) in lines {
-                            if start < self.file_offset {
-                                bridge_log!(self, "AGY_PREAMBLE", &body);
-                                self.push_buffered_reply(&body);
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        log::warn!("[AGY_ERR] live-attach preamble read failed: {e}");
-                    }
+            return;
+        };
+        let sid = &self.session_id;
+        self.logger.get_or_insert_with(|| BridgeLogger::new(sid));
+        self.diag.get_or_insert_with(DiagLogger::new);
+        self.bot_target = Some(target);
+
+        let Some(path) = self.current_file.clone() else {
+            return;
+        };
+        let offset_limit = self.file_offset;
+        match read_preamble_with_starts(&path, Utc::now()) {
+            Ok(entries) => {
+                for (_, body) in entries.into_iter().filter(|(s, _)| *s < offset_limit) {
+                    bridge_log!(self, "AGY_PREAMBLE", &body);
+                    self.push_buffered_reply(&body);
                 }
             }
+            Err(e) => log::warn!("[AGY_ERR] live-attach preamble read failed: {e}"),
         }
     }
 
     async fn flush_due(&mut self, flush_delay: Duration) {
-        if self.buffer.is_empty() {
-            return;
-        }
-        let elapsed = self.last_buffer_add.elapsed();
-        if elapsed >= flush_delay || self.buffer.len() > FLUSH_BYTES {
+        let ready = !self.buffer.is_empty()
+            && (self.buffer.len() > FLUSH_BYTES || self.last_buffer_add.elapsed() >= flush_delay);
+        if ready {
             self.flush_now().await;
         }
     }
@@ -870,39 +878,37 @@ impl AntigravityWatchState {
         if self.buffer.is_empty() {
             return;
         }
-        if let (Some(target), Some(bridge_logger), Some(diag_logger)) = (
-            self.bot_target.as_ref(),
-            self.logger.as_mut(),
-            self.diag.as_mut(),
-        ) {
-            flush_buffer(
-                &mut self.buffer,
-                &self.network,
-                &target.token,
-                target.chat_id,
-                &self.session_id,
-                self.event_port.as_ref(),
-                bridge_logger,
-                diag_logger,
-                true,
-            )
-            .await;
-        } else {
+        let Some(target) = self.bot_target.as_ref() else {
             self.buffer.clear();
-        }
+            return;
+        };
+        let (Some(bridge_log_handle), Some(diag_handle)) =
+            (self.logger.as_mut(), self.diag.as_mut())
+        else {
+            self.buffer.clear();
+            return;
+        };
+        let (token, chat_id) = (target.token.as_str(), target.chat_id);
+        flush_buffer(
+            &mut self.buffer,
+            &self.network,
+            token,
+            chat_id,
+            &self.session_id,
+            self.event_port.as_ref(),
+            bridge_log_handle,
+            diag_handle,
+            true,
+        )
+        .await;
     }
 
     async fn finish(&mut self) {
         if let Some(path) = self.current_file.clone() {
-            if let Ok(new_lines) =
+            if let Ok(lines) =
                 read_new_lines_with_starts(&path, &mut self.file_offset, &mut self.line_remainder)
             {
-                for (_start, line) in new_lines {
-                    if let Some(body) = extract_assistant_content(&line) {
-                        bridge_log!(self, "AGY_EXTRACT", &body);
-                        self.push_buffered_reply(&body);
-                    }
-                }
+                self.ingest_transcript_lines(lines);
             }
         }
         self.flush_now().await;
