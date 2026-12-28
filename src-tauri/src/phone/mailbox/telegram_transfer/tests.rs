@@ -513,9 +513,7 @@ fn non_root_transfer_rejects_self_cross_room_spoofed_project_and_temp_room() {
     write_room_fixture(&proj_a, "dev", "room-2-dev", "lead", &["worker"]);
     write_room_fixture(&proj_b, "dev", "room-1-dev", "lead", &["worker"]);
 
-    let caller_id = Uuid::new_v4();
-    let peer_id = Uuid::new_v4();
-    let root_id = Uuid::new_v4();
+    let (caller_id, peer_id, root_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
     let caller = CallerIdentity {
         id: caller_id,
         working_directory: path_str(&proj_a.join(".ac/room-1-dev/__agent_lead")),
@@ -532,7 +530,6 @@ fn non_root_transfer_rejects_self_cross_room_spoofed_project_and_temp_room() {
         sessions: &[],
         live_pty_ids: &ptys,
     };
-
     let self_target = room_target(
         "proj-a",
         "room-1-dev",
@@ -540,15 +537,6 @@ fn non_root_transfer_rejects_self_cross_room_spoofed_project_and_temp_room() {
         proj_a.join(".ac/room-1-dev/__agent_lead"),
         true,
     );
-    assert!(authorize_transfer(
-        &caller,
-        &self_target,
-        caller_id,
-        &state,
-        &transfer_req("proj-a:room-1-dev/lead", None, None, None),
-    )
-    .is_err());
-
     let cross_room = room_target(
         "proj-a",
         "room-2-dev",
@@ -556,16 +544,6 @@ fn non_root_transfer_rejects_self_cross_room_spoofed_project_and_temp_room() {
         proj_a.join(".ac/room-2-dev/__agent_worker"),
         false,
     );
-    assert!(authorize_transfer(
-        &caller,
-        &cross_room,
-        peer_id,
-        &state,
-        &transfer_req("proj-a:room-2-dev/worker", None, None, None),
-    )
-    .unwrap_err()
-    .contains("Permission denied"));
-
     let spoofed = room_target(
         "proj-a",
         "room-1-dev",
@@ -573,25 +551,25 @@ fn non_root_transfer_rejects_self_cross_room_spoofed_project_and_temp_room() {
         proj_b.join(".ac/room-1-dev/__agent_worker"),
         false,
     );
-    assert!(authorize_transfer(
-        &caller,
-        &spoofed,
-        peer_id,
-        &state,
-        &transfer_req("proj-a:room-1-dev/worker", None, None, None),
-    )
-    .unwrap_err()
-    .contains("does not belong to caller's project"));
+    let tr_target = ResolvedTarget::TempRoom("agentscommander://temp-room/tr75".to_string());
+    let req = |to: &str| transfer_req(to, None, None, None);
 
-    assert!(authorize_transfer(
-        &caller,
-        &ResolvedTarget::TempRoom("agentscommander://temp-room/tr75".to_string()),
-        peer_id,
-        &state,
-        &transfer_req("agentscommander://temp-room/tr75", None, None, None),
-    )
-    .unwrap_err()
-    .contains("Permission denied"));
+    assert!(authorize_transfer(&caller, &self_target, caller_id, &state, &req("a")).is_err());
+    assert!(
+        authorize_transfer(&caller, &cross_room, peer_id, &state, &req("a"))
+            .unwrap_err()
+            .contains("Permission denied")
+    );
+    assert!(
+        authorize_transfer(&caller, &spoofed, peer_id, &state, &req("a"))
+            .unwrap_err()
+            .contains("does not belong to caller's project")
+    );
+    assert!(
+        authorize_transfer(&caller, &tr_target, peer_id, &state, &req("a"))
+            .unwrap_err()
+            .contains("Permission denied")
+    );
 
     let tr_caller = CallerIdentity {
         id: caller_id,
@@ -605,25 +583,20 @@ fn non_root_transfer_rejects_self_cross_room_spoofed_project_and_temp_room() {
         &ResolvedTarget::RootAgent,
         root_id,
         &state,
-        &transfer_req(ROOT_AGENT_SENDER, None, None, None),
+        &req("a")
     )
     .is_ok());
-    assert!(authorize_transfer(
-        &tr_caller,
-        &self_target,
-        peer_id,
-        &state,
-        &transfer_req("proj-a:room-1-dev/lead", None, None, None),
-    )
-    .is_err());
+    assert!(authorize_transfer(&tr_caller, &self_target, peer_id, &state, &req("a")).is_err());
 }
 
 #[test]
-fn root_transfer_and_multi_bot_permission_matrix() {
-    let root_id = Uuid::new_v4();
-    let orch_id = Uuid::new_v4();
-    let worker_id = Uuid::new_v4();
-    let tr_id = Uuid::new_v4();
+fn root_transfer_free_bot_assign_and_non_orchestrator_denial() {
+    let (root_id, orch_id, worker_id, tr_id) = (
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
+    );
     let root = CallerIdentity {
         id: root_id,
         working_directory: "/tmp/root".to_string(),
@@ -646,116 +619,99 @@ fn root_transfer_and_multi_bot_permission_matrix() {
         false,
     );
     let bots = vec![bot("b1", "OpsBot"), bot("b2", "DevBot")];
-    let sessions = vec![mock_session(
-        worker_id,
-        "/tmp/proj-a/.ac/room-1-dev/__agent_worker",
-        SessionStatus::Active,
-        false,
-    )];
     let ptys = HashSet::new();
-    let empty_bridges = Vec::new();
     let free = TransferAuthState {
         bots: &bots,
-        bridges: &empty_bridges,
-        sessions: &sessions,
+        bridges: &[],
+        sessions: &[],
         live_pty_ids: &ptys,
     };
 
-    assert!(authorize_transfer(
-        &root,
-        &worker,
-        worker_id,
-        &free,
-        &transfer_req("proj-a:room-1-dev/worker", Some("b1"), None, None),
-    )
-    .unwrap_err()
-    .contains("Permission denied"));
-    assert!(authorize_transfer(
-        &root,
-        &orch,
-        orch_id,
-        &free,
-        &transfer_req("proj-a:room-1-dev", None, None, None),
-    )
-    .unwrap_err()
-    .contains("Multiple Telegram bots"));
+    let worker_req = transfer_req("proj-a:room-1-dev/worker", Some("b1"), None, None);
+    assert!(
+        authorize_transfer(&root, &worker, worker_id, &free, &worker_req)
+            .unwrap_err()
+            .contains("Permission denied")
+    );
+    let bare_req = transfer_req("proj-a:room-1-dev", None, None, None);
+    assert!(authorize_transfer(&root, &orch, orch_id, &free, &bare_req)
+        .unwrap_err()
+        .contains("Multiple Telegram bots"));
 
-    let assign = authorize_transfer(
-        &root,
-        &orch,
-        orch_id,
-        &free,
-        &transfer_req("proj-a:room-1-dev", None, Some("DevBot"), Some("take over")),
-    )
-    .unwrap();
+    let label_req = transfer_req("proj-a:room-1-dev", None, Some("DevBot"), Some("take over"));
+    let assign = authorize_transfer(&root, &orch, orch_id, &free, &label_req).unwrap();
     assert_eq!(
         (assign.bot_id.as_str(), assign.source_session_id),
         ("b2", None)
     );
     assert_eq!(assign.notify_session_id, Some(orch_id));
 
-    let assign_tr = authorize_transfer(
-        &root,
-        &ResolvedTarget::TempRoom("agentscommander://temp-room/tr75".to_string()),
-        tr_id,
-        &free,
-        &transfer_req("agentscommander://temp-room/tr75", Some("b1"), None, None),
-    )
-    .unwrap();
+    let tr = ResolvedTarget::TempRoom("agentscommander://temp-room/tr75".to_string());
+    let tr_req = transfer_req("agentscommander://temp-room/tr75", Some("b1"), None, None);
+    let assign_tr = authorize_transfer(&root, &tr, tr_id, &free, &tr_req).unwrap();
     assert_eq!(assign_tr.notify_session_id, Some(tr_id));
 
-    let assign_self = authorize_transfer(
-        &root,
-        &ResolvedTarget::RootAgent,
-        root_id,
-        &free,
-        &transfer_req(ROOT_AGENT_SENDER, Some("b1"), None, None),
-    )
-    .unwrap();
+    let self_req = transfer_req(ROOT_AGENT_SENDER, Some("b1"), None, None);
+    let assign_self =
+        authorize_transfer(&root, &ResolvedTarget::RootAgent, root_id, &free, &self_req).unwrap();
     assert_eq!(
         (assign_self.source_session_id, assign_self.notify_session_id),
         (None, None)
     );
+}
 
-    let held_bridges = vec![
+#[test]
+fn root_transfer_held_bot_self_transfer_and_revoke_first_denial() {
+    let (root_id, orch_id, worker_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    let root = CallerIdentity {
+        id: root_id,
+        working_directory: "/tmp/root".to_string(),
+        label: ROOT_AGENT_SENDER.to_string(),
+        is_root: true,
+        outbox_project: None,
+    };
+    let orch = room_target(
+        "proj-a",
+        "room-1-dev",
+        "lead",
+        PathBuf::from("/tmp/proj-a/.ac/room-1-dev/__agent_lead"),
+        true,
+    );
+    let bots = vec![bot("b1", "OpsBot"), bot("b2", "DevBot")];
+    let sessions = vec![mock_session(
+        worker_id,
+        "/tmp/proj-a/.ac/room-1-dev/__agent_worker",
+        SessionStatus::Active,
+        false,
+    )];
+    let bridges = vec![
         bridge(root_id, "b1", "OpsBot"),
         bridge(worker_id, "b2", "DevBot"),
     ];
+    let ptys = HashSet::new();
     let held = TransferAuthState {
         bots: &bots,
-        bridges: &held_bridges,
+        bridges: &bridges,
         sessions: &sessions,
         live_pty_ids: &ptys,
     };
-    let root_move = authorize_transfer(
-        &root,
-        &orch,
-        orch_id,
-        &held,
-        &transfer_req("proj-a:room-1-dev", None, None, None),
-    )
-    .unwrap();
+
+    let move_req = transfer_req("proj-a:room-1-dev", None, None, None);
+    let root_move = authorize_transfer(&root, &orch, orch_id, &held, &move_req).unwrap();
     assert_eq!(
         (root_move.bot_id.as_str(), root_move.source_session_id),
         ("b1", Some(root_id))
     );
-    assert!(authorize_transfer(
-        &root,
-        &ResolvedTarget::RootAgent,
-        root_id,
-        &held,
-        &transfer_req(ROOT_AGENT_SENDER, None, None, None),
-    )
-    .unwrap_err()
-    .contains("already attached"));
-    let held_err = authorize_transfer(
-        &root,
-        &orch,
-        orch_id,
-        &held,
-        &transfer_req("proj-a:room-1-dev", Some("b2"), None, None),
-    )
-    .unwrap_err();
+
+    let self_req = transfer_req(ROOT_AGENT_SENDER, None, None, None);
+    assert!(
+        authorize_transfer(&root, &ResolvedTarget::RootAgent, root_id, &held, &self_req)
+            .unwrap_err()
+            .contains("already attached")
+    );
+
+    let b2_req = transfer_req("proj-a:room-1-dev", Some("b2"), None, None);
+    let held_err = authorize_transfer(&root, &orch, orch_id, &held, &b2_req).unwrap_err();
     assert!(held_err.contains("proj-a:room-1-dev/worker") && held_err.contains("revoke it first"));
 }
 
