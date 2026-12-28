@@ -818,9 +818,9 @@ pub struct AppSettings {
     pub coordinator_auto_close_enabled: bool,
     #[serde(default = "default_coord_auto_close_minutes")]
     pub coordinator_auto_close_minutes: u32,
-    /// #817 When true, auto-close skips sessions with a persisted Telegram bot
-    /// assignment. Default false preserves legacy auto-close behavior.
-    #[serde(default)]
+    /// #817/#6224 When true, auto-close skips sessions with a persisted Telegram
+    /// bot assignment. Default true; explicit false still disables protection.
+    #[serde(default = "default_true")]
     pub coordinator_auto_close_skip_telegram_assigned: bool,
     /// #588 When true, manually closing a coordinator also closes its team
     /// agents (cascade). When false, only the coordinator closes. Default true.

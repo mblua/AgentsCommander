@@ -436,7 +436,7 @@ Idle teams (orchestrators plus agent-owned sessions) close themselves after a ti
 |---|---|---|---|
 | `coordinatorAutoCloseEnabled` | bool | `true` | Master switch for auto-close. When false, idle teams are never closed (the idle badge still shows). |
 | `coordinatorAutoCloseMinutes` | u32 | `60` | Idle minutes before a team is auto-closed. `0` also disables auto-close. |
-| `coordinatorAutoCloseSkipTelegramAssigned` | bool | `false` | When true, auto-close skips sessions with Telegram assigned. Other sessions keep following the normal auto-close rules. |
+| `coordinatorAutoCloseSkipTelegramAssigned` | bool | `true` | When true, auto-close skips sessions with Telegram assigned. Other sessions keep following the normal auto-close rules. |
 | `coordinatorCascadeCloseEnabled` | bool | `true` | When true, manually closing an orchestrator also closes its team agents (cascade). When false, only the orchestrator closes. |
 | `coordinatorIdleBadgeYellowMinutes` | u32 | `30` | Idle minutes at which the orchestrator idle badge turns yellow. |
 | `coordinatorIdleBadgeRedMinutes` | u32 | `60` | Idle minutes at which the orchestrator idle badge turns red. |
