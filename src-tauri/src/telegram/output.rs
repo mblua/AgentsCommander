@@ -1,6 +1,9 @@
 //! Telegram output events and error kinds reported to the app.
 //! It does not poll for updates.
 
+use std::future::Future;
+use std::pin::Pin;
+
 use tokio::time::Duration;
 
 use crate::config::instance_artifacts::{
@@ -14,10 +17,18 @@ use crate::filesystem::telegram_logs::{
 use crate::network::OutboundNetwork;
 use crate::telegram::api;
 
+const MAX_TELEGRAM_CHUNK_UNITS: usize = 4000;
+
 pub(crate) trait TelegramEvents: Send + Sync {
     fn bridge_error(&self, session_id: &str, error: &str, kind: Option<&str>);
     fn incoming(&self, _session_id: &str, _text: &str, _from: &str) {}
     fn last_prompt(&self, _session_id: &str, _text: &str) {}
+    fn outbound_prefix<'a>(
+        &'a self,
+        _session_id: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>> {
+        Box::pin(async { None })
+    }
 }
 
 fn report_send_error(
@@ -195,6 +206,95 @@ impl DiagLogger {
 
 // ── Flush to Telegram ────────────────────────────────────────
 
+struct FlushContext<'a> {
+    token: &'a str,
+    session_id: &'a str,
+    event_port: &'a dyn TelegramEvents,
+    logger: &'a mut BridgeLogger,
+    diag: &'a mut DiagLogger,
+    skip_dedup: bool,
+    rate_limit: Duration,
+}
+
+fn prepare_outbound_text(raw: &str, skip_dedup: bool) -> String {
+    // Deduplicate consecutive identical lines (PTY mode only — screen redraws cause duplicates).
+    // JSONL mode skips dedup because content is clean and legitimate repeated lines are valid.
+    if skip_dedup {
+        return raw.trim().to_owned();
+    }
+    let mut lines: Vec<&str> = Vec::new();
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if lines.last().copied().map(str::trim) != Some(trimmed) {
+            lines.push(line);
+        }
+    }
+    lines.join("\n").trim().to_owned()
+}
+
+fn handle_send_error(ctx: &mut FlushContext<'_>, raw_err: &str) {
+    // Defense-in-depth scrub before `msg` reaches the
+    // `telegram_bridge_error` Tauri event payload (which bypasses
+    // the env_logger format closure that protects stderr/app.log).
+    // The reqwest error sites inside api.rs already wrap with
+    // `redact`, but body.description / future call sites could
+    // construct an `AppError::Telegram` carrying an unscrubbed
+    // URL. Idempotent on already-redacted strings; near-zero cost
+    // when no secret marker is present.
+    let msg = crate::telegram::redact::redact(raw_err);
+    let kind = TelegramErrKind::classify(&msg);
+    let pid = std::process::id();
+    // `token_prefix` is the numeric bot user id (e.g. "8336197840"),
+    // not the secret. Telegram bot user ids are public via
+    // @BotInfoBot — they're identifiers, useful for correlating
+    // multi-bot deployments. The secret is the `:AAGB…` tail.
+    let token_prefix = ctx.token.split(':').next().unwrap_or("?");
+    ctx.logger.log("SEND_ERR", ctx.session_id, &msg);
+    log::error!(
+        "[bridge] Telegram send failed — kind={} session_id={} pid={} bot_id={} err={}",
+        kind.as_str(),
+        ctx.session_id,
+        pid,
+        token_prefix,
+        msg
+    );
+    report_send_error(ctx.event_port, ctx.session_id, &msg, kind);
+}
+
+async fn flush_buffer_with_sender<F, Fut>(
+    buffer: &mut String,
+    mut ctx: FlushContext<'_>,
+    mut send_chunk: F,
+) where
+    F: FnMut(String) -> Fut,
+    Fut: Future<Output = Result<(), String>>,
+{
+    let raw = std::mem::take(buffer);
+    let prepared = prepare_outbound_text(&raw, ctx.skip_dedup);
+    if prepared.is_empty() {
+        return;
+    }
+
+    let prefix = ctx.event_port.outbound_prefix(ctx.session_id).await;
+    let chunks = format_prefixed_chunks(prefix.as_deref(), &prepared, MAX_TELEGRAM_CHUNK_UNITS);
+
+    for chunk in chunks {
+        ctx.logger.log("SEND_TG", ctx.session_id, &chunk);
+        ctx.diag.log_sent(&chunk);
+
+        if let Err(raw_err) = send_chunk(chunk).await {
+            handle_send_error(&mut ctx, &raw_err);
+        }
+        if !ctx.rate_limit.is_zero() {
+            // Rate limit: 35ms between sends in production.
+            tokio::time::sleep(ctx.rate_limit).await;
+        }
+    }
+}
+
 // Threads through the full bridge state on each flush; collapsing into a
 // struct would only move the fields, not reduce them.
 #[allow(
@@ -212,85 +312,104 @@ pub(crate) async fn flush_buffer(
     diag: &mut DiagLogger,
     skip_dedup: bool,
 ) {
-    let text = std::mem::take(buffer);
-    // Deduplicate consecutive identical lines (PTY mode only — screen redraws cause duplicates).
-    // JSONL mode skips dedup because content is clean and legitimate repeated lines are valid.
-    let text = if skip_dedup {
-        text
-    } else {
-        let mut lines: Vec<&str> = Vec::new();
-        for line in text.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            if lines.last().map(|l: &&str| l.trim()) != Some(trimmed) {
-                lines.push(line);
-            }
-        }
-        lines.join("\n")
+    let ctx = FlushContext {
+        token,
+        session_id,
+        event_port,
+        logger,
+        diag,
+        skip_dedup,
+        rate_limit: Duration::from_millis(35),
     };
-    let text = text.trim().to_string();
-    if text.is_empty() {
-        return;
-    }
+    flush_buffer_with_sender(buffer, ctx, |chunk| async move {
+        api::send_message(network, token, chat_id, &chunk)
+            .await
+            .map_err(|err| err.to_string())
+    })
+    .await;
+}
 
-    for chunk in chunk_text(&text, 4000) {
-        logger.log("SEND_TG", session_id, &chunk);
-        diag.log_sent(&chunk);
+fn utf16_len(s: &str) -> usize {
+    s.encode_utf16().count()
+}
 
-        if let Err(e) = api::send_message(network, token, chat_id, &chunk).await {
-            // Defense-in-depth scrub before `msg` reaches the
-            // `telegram_bridge_error` Tauri event payload (which bypasses
-            // the env_logger format closure that protects stderr/app.log).
-            // The reqwest error sites inside api.rs already wrap with
-            // `redact`, but body.description / future call sites could
-            // construct an `AppError::Telegram` carrying an unscrubbed
-            // URL. Idempotent on already-redacted strings; near-zero cost
-            // when no secret marker is present.
-            let msg = crate::telegram::redact::redact(&e.to_string());
-            let kind = TelegramErrKind::classify(&msg);
-            let pid = std::process::id();
-            // `token_prefix` is the numeric bot user id (e.g. "8336197840"),
-            // not the secret. Telegram bot user ids are public via
-            // @BotInfoBot — they're identifiers, useful for correlating
-            // multi-bot deployments. The secret is the `:AAGB…` tail.
-            let token_prefix = token.split(':').next().unwrap_or("?");
-            logger.log("SEND_ERR", session_id, &msg);
-            log::error!(
-                "[bridge] Telegram send failed — kind={} session_id={} pid={} bot_id={} err={}",
-                kind.as_str(),
-                session_id,
-                pid,
-                token_prefix,
-                msg
-            );
-            report_send_error(event_port, session_id, &msg, kind);
+fn take_utf16_prefix(s: &str, max_units: usize) -> &str {
+    let mut units = 0;
+    let mut end = 0;
+    for (idx, ch) in s.char_indices() {
+        let ch_units = ch.len_utf16();
+        if units + ch_units > max_units {
+            break;
         }
-        // Rate limit: 35ms between sends
-        tokio::time::sleep(Duration::from_millis(35)).await;
+        units += ch_units;
+        end = idx + ch.len_utf8();
     }
+    &s[..end]
+}
+
+fn slice_end_for_utf16(s: &str, max_units: usize) -> usize {
+    let mut units = 0;
+    let mut end = 0;
+    for (idx, ch) in s.char_indices() {
+        let ch_units = ch.len_utf16();
+        if units + ch_units > max_units {
+            if end == 0 {
+                return idx + ch.len_utf8();
+            }
+            break;
+        }
+        units += ch_units;
+        end = idx + ch.len_utf8();
+    }
+    end
+}
+
+fn clamp_prefix_for_chunk(prefix: &str, max_units: usize) -> String {
+    let max_prefix = max_units / 2;
+    if utf16_len(prefix) <= max_prefix {
+        return prefix.to_owned();
+    }
+    if let Some(ctx_pos) = prefix.rfind(" - CTX ") {
+        let tail = &prefix[ctx_pos..];
+        let tail_units = utf16_len(tail);
+        if tail_units + 3 < max_prefix {
+            let head_budget = max_prefix - tail_units - 3;
+            let head = take_utf16_prefix(&prefix[..ctx_pos], head_budget);
+            return format!("{head}...{tail}");
+        }
+    }
+    take_utf16_prefix(prefix, max_prefix).to_owned()
+}
+
+fn format_prefixed_chunks(prefix: Option<&str>, text: &str, max_len: usize) -> Vec<String> {
+    let Some(raw_prefix) = prefix.filter(|p| !p.is_empty()) else {
+        return chunk_text(text, max_len);
+    };
+    let effective = clamp_prefix_for_chunk(raw_prefix, max_len);
+    let body_budget = max_len.saturating_sub(utf16_len(&effective));
+    chunk_text(text, body_budget)
+        .into_iter()
+        .map(|body| format!("{effective}{body}"))
+        .collect()
 }
 
 fn chunk_text(text: &str, max_len: usize) -> Vec<String> {
-    if text.len() <= max_len {
-        return vec![text.to_string()];
+    if utf16_len(text) <= max_len {
+        return vec![text.to_owned()];
     }
 
     let mut chunks = Vec::new();
     let mut start = 0;
     while start < text.len() {
-        let mut end = (start + max_len).min(text.len());
-        // Snap backward to nearest char boundary to avoid UTF-8 slicing panic
-        while end > start && !text.is_char_boundary(end) {
-            end -= 1;
-        }
+        let rem = &text[start..];
+        let span = slice_end_for_utf16(rem, max_len);
+        let end = start + span;
         let actual_end = if end < text.len() {
             text[start..end].rfind('\n').map_or(end, |i| start + i + 1)
         } else {
             end
         };
-        chunks.push(text[start..actual_end].to_string());
+        chunks.push(text[start..actual_end].to_owned());
         start = actual_end;
     }
     chunks

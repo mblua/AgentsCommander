@@ -10,6 +10,7 @@ mod codex_watcher;
 mod jsonl_kernel;
 pub mod manager;
 pub mod output;
+pub(crate) mod prefix;
 pub(crate) mod redact;
 pub(crate) mod types;
 
