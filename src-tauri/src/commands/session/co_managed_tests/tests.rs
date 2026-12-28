@@ -189,6 +189,42 @@ async fn container_sessions_require_their_resolved_homes() {
 }
 
 #[tokio::test]
+async fn antigravity_orchestrator_remains_unsupported_provider_for_co_managed() {
+    assert!(
+        dirs::home_dir().is_some(),
+        "host home dir must resolve so derive_reader returns Antigravity"
+    );
+    let fixture = room_fixture();
+    configure_room(&fixture.room, true);
+    let manager = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let app = test_app(settings_with_key(), Arc::clone(&manager));
+
+    let id = add_session(
+        &manager,
+        &fixture.coordinator,
+        SessionBackendKind::LocalProcess,
+        CodingAgentKind::Antigravity,
+    )
+    .await;
+
+    assert_eq!(
+        effective(&app, &fixture.room, id).await,
+        CoManagedState::Off {
+            reason: OffReason::UnsupportedProvider {
+                agent: "antigravity".to_string()
+            }
+        }
+    );
+    let capturable = super::super::co_managed::co_managed_capturable_for_session(
+        app.handle(),
+        &fixture.room,
+        &id.to_string(),
+    )
+    .await;
+    assert_eq!(capturable, Ok(false));
+}
+
+#[tokio::test]
 async fn missing_session_is_an_error() {
     let fixture = room_fixture();
     let manager = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));

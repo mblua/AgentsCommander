@@ -58,13 +58,6 @@ pub enum SessionReaderKind {
     },
     /// Watch Antigravity (`agy`) append-only `transcript_full.jsonl` files under
     /// `<data_dir>/brain/<conversation_id>/.system_generated/logs/`.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "constructed by commands::telegram::derive_reader in P02"
-        )
-    )]
     Antigravity {
         data_dir: PathBuf,
         cwd: String,
