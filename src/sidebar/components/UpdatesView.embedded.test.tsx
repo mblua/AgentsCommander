@@ -9,9 +9,12 @@ import {
 } from "../../main/stores/question-board-view";
 import { __resetWebBrowserStoreForTests, webBrowserStore } from "../../main/stores/webBrowser";
 import { __setTransportForTests, SessionAPI } from "../../shared/ipc";
-import type { RoomStopEntry, RoomStopMark, RoomStopRecord } from "../../shared/room-stops";
 import { TOAST_EXIT_MS, toastStore } from "../../shared/stores/toasts";
 import { FakeTransport } from "../../shared/testing/fake-transport";
+import {
+  createRoomStopsFixture,
+  type RoomStopsFixture,
+} from "../../shared/testing/room-stops-fixture";
 import {
   click,
   discovery,
@@ -70,24 +73,10 @@ const leadOf = (room: AcWorkgroup, overrides: Partial<Session> = {}): Session =>
   });
 
 let fake: FakeTransport;
-let stops: Map<string, RoomStopRecord>;
-let revision: number;
+let roomStops: RoomStopsFixture;
 let cleanups: (() => void)[];
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
-const content = () => ({ revision, rooms: [...stops.values()] });
-
-function stop(path: string, minutes: number, overrides: Partial<RoomStopEntry> = {}): void {
-  const stoppedAt = clockStore.nowMs - minutes * 60_000;
-  const entry = {
-    stoppedAt,
-    opened: false,
-    dismissed: false,
-    closedWhileWorking: false,
-    ...overrides,
-  };
-  stops.set(path, { path, working: false, markedAt: 0, entry });
-}
 
 beforeEach(() => {
   resetUiStoresForTests();
@@ -97,24 +86,9 @@ beforeEach(() => {
   __resetQuestionBoardViewStoreForTests();
   vi.spyOn(console, "error").mockImplementation(() => {});
   cleanups = [];
-  stops = new Map();
-  revision = 1;
   fake = new FakeTransport();
-  fake.onInvoke("room_stops_list", content);
-  fake.onInvoke("room_stops_mark", ({ path, mark }) => {
-    const record = stops.get(path as string);
-    if (record?.entry) {
-      const flags: Record<RoomStopMark, Partial<RoomStopEntry>> = {
-        opened: { opened: true },
-        dismissed: { dismissed: true },
-        restored: { dismissed: false },
-      };
-      const entry = { ...record.entry, ...flags[mark as RoomStopMark] };
-      stops.set(record.path, { ...record, entry });
-      revision += 1;
-    }
-    return content();
-  });
+  roomStops = createRoomStopsFixture(() => clockStore.nowMs);
+  roomStops.attach(fake);
   fake.onInvoke("list_sessions", () => [...sessionsStore.sessions]);
   fake.resolve("get_project_color", null);
   fake.resolve("question_board_status", { openCount: 0, rooms: [] });
@@ -172,8 +146,8 @@ async function mountEmbedded(props: Partial<UpdatesViewProps> = {}) {
 
 describe("UpdatesView embedded mode", () => {
   it("renders summary bar and toggles order via sidebarViewStore.toggleOrder()", async () => {
-    stop(ROOM_1.path, 5, { opened: true });
-    stop(ROOM_2.path, 45, { opened: false });
+    roomStops.stop(ROOM_1.path, 5, { opened: true });
+    roomStops.stop(ROOM_2.path, 45, { opened: false });
     const { root, titles, setActive } = await mountEmbedded();
 
     expect(root.querySelector(".updates-mobile-header")).not.toBeNull();
@@ -214,11 +188,11 @@ describe("UpdatesView embedded mode", () => {
         communication: { kind: "blockedMenu", visible: true, updatedAt: "2026-12-28T11:00:00Z" },
       }),
     ]);
-    stop(ROOM_1.path, 2); // question
-    stop(ROOM_2.path, 10); // stopped
-    stop(ROOM_3.path, 20); // menu
-    stop(ROOM_4.path, 30); // closed
-    stop(ROOM_5.path, 40, { closedWhileWorking: true }); // closed-working
+    roomStops.stop(ROOM_1.path, 2); // question
+    roomStops.stop(ROOM_2.path, 10); // stopped
+    roomStops.stop(ROOM_3.path, 20); // menu
+    roomStops.stop(ROOM_4.path, 30); // closed
+    roomStops.stop(ROOM_5.path, 40, { closedWhileWorking: true }); // closed-working
 
     const { entry } = await mountEmbedded();
     expect(entry(ROOM_1)!.querySelector(".update-state.question")?.textContent).toBe(
@@ -239,7 +213,7 @@ describe("UpdatesView embedded mode", () => {
     async () => {
       const waiting = { roomKey: ROOM_1_KEY, count: 1, blocking: false, question: "Merge now?" };
       fake.resolve("question_board_status", { openCount: 1, rooms: [waiting] });
-      stop(ROOM_1.path, 3);
+      roomStops.stop(ROOM_1.path, 3);
 
       // Prime desktop stores as if ROOM_1's orchestrator is in front and browser shows its QB.
     sessionsStore.setVisibleActiveIdForTests(ROOM_1.name);
@@ -257,7 +231,7 @@ describe("UpdatesView embedded mode", () => {
     const desktopFront = updateText({
       projectName: "Foo",
       room: ROOM_1,
-      entry: stops.get(ROOM_1.path)!.entry!,
+      entry: roomStops.stops.get(ROOM_1.path)!.entry!,
       sessions: sessionsStore.sessions,
       sessionsLoaded: true,
       questions: waiting,
@@ -268,7 +242,7 @@ describe("UpdatesView embedded mode", () => {
     const desktopBoard = updateText({
       projectName: "Foo",
       room: ROOM_1,
-      entry: stops.get(ROOM_1.path)!.entry!,
+      entry: roomStops.stops.get(ROOM_1.path)!.entry!,
       sessions: sessionsStore.sessions,
       sessionsLoaded: true,
       questions: waiting,
@@ -317,7 +291,7 @@ describe("UpdatesView embedded mode", () => {
     async () => {
     const waiting = { roomKey: ROOM_1_KEY, count: 1, blocking: false, question: "Proceed?" };
     fake.resolve("question_board_status", { openCount: 1, rooms: [waiting] });
-    stop(ROOM_1.path, 3);
+    roomStops.stop(ROOM_1.path, 3);
 
     const onOpenRoom = vi.fn();
     const onOpenBoard = vi.fn();
@@ -365,7 +339,7 @@ describe("UpdatesView embedded mode", () => {
   });
 
   it("supports Dismiss, 8s Undo toast, Dismissed fold, and Restore", async () => {
-    stop(ROOM_1.path, 5);
+    roomStops.stop(ROOM_1.path, 5);
     const { root, entry } = await mountEmbedded();
     vi.useFakeTimers();
 
