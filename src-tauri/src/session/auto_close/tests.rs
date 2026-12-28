@@ -207,7 +207,7 @@ fn not_closeable_when_anchor_absent() {
 }
 
 #[test]
-fn telegram_protection_is_opt_in() {
+fn telegram_protection_does_not_skip_when_disabled() {
     assert!(!session_is_telegram_protected(false, true));
     assert!(!session_is_telegram_protected(false, false));
 }
