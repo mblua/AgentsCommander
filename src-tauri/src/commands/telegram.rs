@@ -991,3 +991,4 @@ pub async fn telegram_send_image(
 
 #[cfg(test)]
 mod tests;
+pub(crate) mod transfer;

@@ -2,9 +2,12 @@ use super::*;
 
 fn root_payload(content: &str) -> &str {
     assert_eq!(content.matches("## Manual context clear").count(), 1);
+    assert_eq!(content.matches("## Telegram transfer").count(), 1);
     content
+        .strip_suffix(super::super::default_context::TELEGRAM_TRANSFER_SECTION)
+        .expect("Root context must end with the complete telegram transfer section")
         .strip_suffix(super::super::default_context::SELF_CLEAR_MANUAL_SECTION)
-        .expect("Root context must end with the complete manual section")
+        .expect("Root context must include the manual clear section")
 }
 
 #[test]
@@ -554,6 +557,7 @@ fn issue_2832_skill_budget_overflow_is_data_only_and_non_root_keeps_instructions
             rendered.len()
                 <= SKILL_INDEX_TOTAL_MAX_BYTES
                     + super::super::default_context::SELF_CLEAR_MANUAL_SECTION.len()
+                    + super::super::default_context::TELEGRAM_TRANSFER_SECTION.len()
         );
         let rendered = root_payload(&rendered);
         assert!(rendered.len() <= SKILL_INDEX_TOTAL_MAX_BYTES);

@@ -3,8 +3,8 @@
 //! It does not choose which coding agent file name to write.
 
 use super::agent_template::{resolve_captured_context, SessionParts};
-use super::default_context::SELF_CLEAR_MANUAL_SECTION;
 use super::default_context::{restrictions_for, strip_legacy_self_maintenance};
+use super::default_context::{SELF_CLEAR_MANUAL_SECTION, TELEGRAM_TRANSFER_SECTION};
 use super::repos::{
     detect_git_branch, display_path, ensure_replica_shared_locations, is_replica_agent_dir,
     resolve_replica_matrix_root, resolved_paths_include_path, root_context_candidate, simple_hash,
@@ -654,6 +654,7 @@ pub(crate) fn build_root_agent_context_at(
         combined.push_str(&content);
     }
     combined.push_str(SELF_CLEAR_MANUAL_SECTION);
+    combined.push_str(TELEGRAM_TRANSFER_SECTION);
     write_root_context_cache(cwd, config_dir, &combined, "replica-context")
 }
 
