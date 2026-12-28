@@ -1,6 +1,7 @@
 /* Mobile 3-tab shell (P07). Uses dark and light tokens from variables.css. */
 
 .mob-shell {
+  --updates-line: color-mix(in srgb, var(--sidebar-fg) 16%, transparent);
   display: flex;
   flex-direction: column;
   width: 100%;
@@ -193,4 +194,11 @@ html.light-theme .mob-tab-badge.mob-tab-badge-zero {
 
 .mob-panel > .qb-page {
   flex: 0 0 auto;
+}
+
+.mob-panel > .qb-page,
+.mob-panel > .qb-page .qb-options label,
+.mob-panel > .qb-page .qb-action-label {
+  -webkit-user-select: text;
+  user-select: text;
 }

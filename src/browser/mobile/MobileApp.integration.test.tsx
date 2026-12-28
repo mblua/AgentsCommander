@@ -19,6 +19,7 @@ import {
 } from "../../shared/testing/ui-harness";
 import type { AcWorkgroup, Session } from "../../shared/types";
 import { roomKey } from "../../sidebar/components/ReplicaBadges";
+import { declValue, scanSheet, soleRuleBody } from "../../sidebar/styles/css-test-helpers";
 import { clockStore } from "../../sidebar/stores/clock";
 import { normalizeProjectPathForCompare } from "../../sidebar/stores/project-refresh";
 import { roomStopsStore } from "../../sidebar/stores/room-stops";
@@ -510,4 +511,52 @@ describe("MobileApp & BrowserApp viewport integration (P07)", () => {
       expect(fake.callsFor("restart_session").length).toBe(1);
     },
   );
+
+  it("pins mobile-shell.css cascade for Updates borders and Question Board selection", async () => {
+    const moduleUrl = import.meta.url;
+    const shellRules = scanSheet(new URL("./styles/mobile-shell.css", moduleUrl));
+
+    // B1: --updates-line is defined on .mob-shell so UpdatesView action borders render.
+    const shellBody = soleRuleBody(shellRules, ".mob-shell");
+    expect(declValue(shellBody, "--updates-line")).toBe(
+      "color-mix(in srgb, var(--sidebar-fg) 16%, transparent)",
+    );
+
+    // B2: embedded Question Board restores text selection under sidebar.css user-select: none.
+    const selectRules = shellRules.filter((rule) => rule.body.includes("user-select"));
+    expect(selectRules).toHaveLength(1);
+    const selectRule = selectRules[0]!;
+    expect(selectRule.selectors).toEqual([
+      ".mob-panel > .qb-page",
+      ".mob-panel > .qb-page .qb-options label",
+      ".mob-panel > .qb-page .qb-action-label",
+    ]);
+    expect(declValue(selectRule.body, "-webkit-user-select")).toBe("text");
+    expect(declValue(selectRule.body, "user-select")).toBe("text");
+
+    // Non-vacuous DOM binding: every pinned selector matches rendered mobile nodes.
+    setViewportWidth(375);
+    const { fake } = createMobileHarness();
+    const rendered = renderWithFakeTransport(() => <BrowserApp />, fake);
+    activeCleanup = rendered.cleanup;
+    const root = rendered.root;
+
+    click(root.querySelector('[data-ac-testid="mobile.tab.updates"]')!);
+    await waitFor(() => {
+      expect(
+        root.querySelector(".mob-shell .mob-panel .updates-view .update-action"),
+      ).not.toBeNull();
+    });
+
+    click(root.querySelector('[data-ac-testid="mobile.tab.questions"]')!);
+    await waitFor(() => {
+      expect(root.querySelector('[data-ac-testid="questions.card.101.header"]')).not.toBeNull();
+    });
+    click(root.querySelector('[data-ac-testid="questions.card.101.header"]')!);
+    await waitFor(() => {
+      for (const selector of selectRule.selectors) {
+        expect(root.querySelectorAll(selector).length, selector).toBeGreaterThan(0);
+      }
+    });
+  });
 });
