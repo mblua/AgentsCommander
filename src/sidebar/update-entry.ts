@@ -28,6 +28,8 @@ export interface UpdateSource {
   sessionsLoaded: boolean;
   questions: RoomQuestions | undefined;
   nowMs: number;
+  /** When true, ignore desktop active-session and question-board view highlights. */
+  embedded?: boolean;
 }
 
 export interface UpdateButton {
@@ -148,9 +150,14 @@ export function orchestratorInFront(room: AcWorkgroup): boolean {
   return isLive(session) && sessionInFront([session]);
 }
 
-function boardButtonOf({ projectName, room, questions }: UpdateSource): UpdateButton | null {
+function boardButtonOf({
+  projectName,
+  room,
+  questions,
+  embedded,
+}: UpdateSource): UpdateButton | null {
   if (!hasOpenQuestions(questions)) return null;
-  const showing = questionBoardViewStore.shows(projectName, room.name);
+  const showing = embedded ? false : questionBoardViewStore.shows(projectName, room.name);
   return { text: showing ? "Showing QB Focused" : "Open QB Focused", showing };
 }
 
@@ -165,14 +172,14 @@ export function questionsOf(
 }
 
 export function updateText(source: UpdateSource): UpdateText {
-  const { room, entry, sessions } = source;
+  const { room, entry, sessions, embedded } = source;
   const live = liveSessions(room, sessions);
   return {
     title: room.taskTitle?.trim() || room.name,
     ...stateOf(source, live.length > 0),
     summary: summaryOf(source),
     dismissButton: entry.dismissed ? "Restore" : "Dismiss",
-    front: sessionInFront(live),
+    front: embedded ? false : sessionInFront(live),
     boardButton: boardButtonOf(source),
   };
 }

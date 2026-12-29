@@ -1,4 +1,14 @@
 use super::*;
+use crate::config::settings::{new_settings_state, AppSettings};
+use crate::errors::AppError;
+use crate::pty::backend::{BackendSpawnSpec, PtyBackend};
+use crate::pty::context_scrape::ScreenRowsRead;
+use crate::pty::input_route::BackendWriteAuthority;
+use crate::pty::output::PtyScreenSnapshot;
+use crate::test_support::{case_child, case_done, run_case};
+use crate::web::broadcast::{WsBroadcaster, WsOutMsg};
+use tauri::Listener;
+use tokio::sync::mpsc::error::TryRecvError;
 
 #[test]
 fn derive_reader_container_claude_requires_memo() {
@@ -458,4 +468,240 @@ fn truncate_caption_emoji_surrogate() {
         !out.contains('\u{FFFD}'),
         "truncate_caption emitted U+FFFD: dangling surrogate not dropped"
     );
+}
+
+struct NoopPtyBackend;
+
+impl PtyBackend for NoopPtyBackend {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn spawn(
+        &self,
+        _spec: BackendSpawnSpec,
+    ) -> futures::future::BoxFuture<'_, Result<(), AppError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn write(
+        &self,
+        _authority: &BackendWriteAuthority,
+        _id: Uuid,
+        _data: &[u8],
+    ) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    fn resize(&self, _id: Uuid, _cols: u16, _rows: u16) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    fn kill(&self, _id: Uuid) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    fn has_session(&self, _id: Uuid) -> bool {
+        false
+    }
+
+    fn get_screen_snapshot(&self, _id: Uuid) -> Option<PtyScreenSnapshot> {
+        None
+    }
+
+    fn get_pty_size(&self, _id: Uuid) -> Option<(u16, u16)> {
+        None
+    }
+
+    fn get_screen_rows(&self, _id: Uuid) -> ScreenRowsRead {
+        ScreenRowsRead::Unavailable
+    }
+
+    fn register_response_watcher(&self, _id: Uuid, _req: String, _dir: PathBuf) {}
+
+    fn terminate_job_for_session(&self, _id: Uuid) -> bool {
+        false
+    }
+
+    fn kill_all_jobs(&self) -> (usize, usize) {
+        (0, 0)
+    }
+}
+
+fn recv_ws_json(rx: &mut tokio::sync::mpsc::Receiver<WsOutMsg>) -> serde_json::Value {
+    match rx.try_recv().expect("expected ws event") {
+        WsOutMsg::Text(text) => serde_json::from_str(&text).expect("valid ws json"),
+        other @ WsOutMsg::Binary(_) => panic!("expected text event, got {other:?}"),
+    }
+}
+
+fn listen_telegram_event(
+    app: &tauri::App<tauri::test::MockRuntime>,
+    event: &'static str,
+) -> Arc<Mutex<Vec<serde_json::Value>>> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&seen);
+    app.listen_any(event, move |ev| {
+        let payload = serde_json::from_str(ev.payload()).expect("valid desktop json");
+        observed.lock().expect("desktop lock").push(payload);
+    });
+    seen
+}
+
+async fn build_telegram_broadcast_app(
+    config_dir: &Path,
+    with_broadcaster: bool,
+) -> (
+    tauri::App<tauri::test::MockRuntime>,
+    Uuid,
+    Option<tokio::sync::mpsc::Receiver<WsOutMsg>>,
+) {
+    let session_mgr = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let pty_mgr = Arc::new(Mutex::new(PtyManager::new_for_test(Arc::new(
+        NoopPtyBackend,
+    ))));
+    let senders: crate::telegram::manager::OutputSenderMap =
+        Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let tg_state: TelegramBridgeState = Arc::new(tokio::sync::Mutex::new(
+        crate::telegram::manager::TelegramBridgeManager::new(senders),
+    ));
+    let mut app_settings = AppSettings::default();
+    app_settings.telegram_bots.push(TelegramBotConfig {
+        id: "bot-1".to_string(),
+        label: "bot-1".to_string(),
+        token: "test-token".to_string(),
+        chat_id: 42,
+        color: "#000000".to_string(),
+    });
+    let settings = new_settings_state(app_settings);
+
+    let session_id = {
+        let guard = session_mgr.read().await;
+        let session = guard
+            .create_session(
+                "pi".to_string(),
+                Vec::new(),
+                config_dir.to_string_lossy().to_string(),
+                None,
+                None,
+                Vec::new(),
+                false,
+                SessionBackendKind::LocalProcess,
+            )
+            .await
+            .expect("create pi session");
+        guard
+            .set_agent_kind(session.id, Some(CodingAgentKind::Pi))
+            .await;
+        session.id
+    };
+    tg_state
+        .lock()
+        .await
+        .insert_test_bridge(session_id, "bot-1");
+
+    let mut builder = tauri::test::mock_builder()
+        .manage(Arc::clone(&session_mgr))
+        .manage(Arc::clone(&pty_mgr))
+        .manage(Arc::clone(&tg_state))
+        .manage(settings)
+        .manage(OutboundNetwork::new_for_tests(1));
+    let ws_rx = if with_broadcaster {
+        let broadcaster = WsBroadcaster::new();
+        let rx = broadcaster.subscribe();
+        builder = builder.manage(broadcaster);
+        Some(rx)
+    } else {
+        None
+    };
+    let app = builder
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("build mock app");
+    (app, session_id, ws_rx)
+}
+
+fn run_telegram_broadcast_case(with_broadcaster: bool) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    rt.block_on(async move {
+        let config_dir = PathBuf::from(
+            std::env::var_os("AGENTSCOMMANDER_CONFIG_DIR").expect("isolated config dir"),
+        );
+        let (app, session_id, mut ws_rx) =
+            build_telegram_broadcast_app(&config_dir, with_broadcaster).await;
+        let desktop_attached = listen_telegram_event(&app, "telegram_bridge_attached");
+        let desktop_detached = listen_telegram_event(&app, "telegram_bridge_detached");
+
+        let info = attach_telegram_bot_by_id(app.handle(), session_id, "bot-1")
+            .await
+            .expect("idempotent attach");
+        assert_eq!(info.bot_id, "bot-1");
+        assert_eq!(info.session_id, session_id.to_string());
+        let expected_attach = serde_json::json!(info);
+        assert_eq!(
+            *desktop_attached.lock().expect("attached lock"),
+            vec![expected_attach.clone()]
+        );
+        if let Some(ref mut rx) = ws_rx {
+            assert_eq!(
+                recv_ws_json(rx),
+                serde_json::json!({
+                    "event": "telegram_bridge_attached",
+                    "payload": expected_attach,
+                })
+            );
+            assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+        }
+
+        detach_telegram_inner(app.handle(), session_id)
+            .await
+            .expect("detach bridge");
+        let expected_detach = serde_json::json!({ "sessionId": session_id.to_string() });
+        assert_eq!(
+            *desktop_detached.lock().expect("detached lock"),
+            vec![expected_detach.clone()]
+        );
+        if let Some(ref mut rx) = ws_rx {
+            assert_eq!(
+                recv_ws_json(rx),
+                serde_json::json!({
+                    "event": "telegram_bridge_detached",
+                    "payload": expected_detach,
+                })
+            );
+            assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+        }
+        assert!(
+            config_dir.join("sessions.json").exists(),
+            "persistence must write inside isolated temp config dir"
+        );
+    });
+}
+
+#[test]
+fn telegram_attach_and_detach_broadcast_to_desktop_and_ws() {
+    const NAME: &str = concat!(
+        module_path!(),
+        "::telegram_attach_and_detach_broadcast_to_desktop_and_ws"
+    );
+    let Some(scenario) = case_child(NAME, &["managed"]) else {
+        return run_case(NAME, "managed", Vec::new(), |_| {});
+    };
+    run_telegram_broadcast_case(true);
+    case_done(NAME, scenario);
+}
+
+#[test]
+fn telegram_attach_and_detach_emit_desktop_without_ws_broadcaster() {
+    const NAME: &str = concat!(
+        module_path!(),
+        "::telegram_attach_and_detach_emit_desktop_without_ws_broadcaster"
+    );
+    let Some(scenario) = case_child(NAME, &["unmanaged"]) else {
+        return run_case(NAME, "unmanaged", Vec::new(), |_| {});
+    };
+    run_telegram_broadcast_case(false);
+    case_done(NAME, scenario);
 }

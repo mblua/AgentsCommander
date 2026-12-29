@@ -862,6 +862,12 @@ fn registration_payload(path: &str) -> crate::phone::mailbox::refresh::ProjectRe
     }
 }
 
+fn assert_ws_event(rx: &mut tokio::sync::mpsc::Receiver<WsOutMsg>, event: &str, payload: Value) {
+    let msg = recv_ws_event(rx);
+    assert_eq!(msg["event"], event);
+    assert_eq!(msg["payload"], payload);
+}
+
 #[tokio::test]
 async fn project_refresh_snapshot_reopen_order_and_alias() {
     use crate::commands::config::settings_snapshot_helper;
@@ -905,9 +911,9 @@ async fn project_refresh_snapshot_reopen_order_and_alias() {
                 assert!(handle.project_refresh(&payload));
                 assert_eq!(original.try_recv().unwrap(), json!(payload));
                 assert_eq!(desktop.try_recv().unwrap(), json!({}));
-                let event = recv_ws_event(&mut rx);
-                assert_eq!(event["event"], "project_registry_changed");
-                assert_eq!(event["payload"], json!({}));
+                assert_ws_event(&mut rx, "project_registry_changed", json!({}));
+                assert_ws_event(&mut rx, "ac_project_refresh_requested", json!(payload));
+                assert!(rx.try_recv().is_err());
                 assert_eq!(rose_count(&state, &target).await, initial + 1);
                 if snapshot == 1 {
                     refresh().await;
@@ -942,6 +948,7 @@ async fn project_refresh_snapshot_reopen_order_and_alias() {
                 assert!(handle.project_refresh(&payload));
                 assert_eq!(original.try_recv().unwrap(), json!(payload));
                 assert_eq!(rose_count(&state, &target).await, initial + 1);
+                assert_ws_event(&mut rx, "ac_project_refresh_requested", json!(payload));
                 assert!(desktop.try_recv().is_err() && rx.try_recv().is_err());
                 if alias && snapshot == 2 {
                     project_registry::remove_with_event(

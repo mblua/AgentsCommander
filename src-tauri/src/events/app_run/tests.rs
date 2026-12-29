@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use tauri::test::MockRuntime;
 use tauri::Listener;
+use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::RwLock;
 
 use crate::commands::pty::{clear_control_write_mark, mark_successful_pty_write_busy};
@@ -14,6 +15,7 @@ use crate::config::instance_artifacts::ROOM_STOPS_FILE_NAME;
 use crate::config::room_stops::{load_in, recover_in, update_in, RoomStop, StopEntry};
 use crate::pty::input_activity::SubstantiveInputTracker;
 use crate::session::profile::IdleTuning;
+use crate::web::broadcast::{WsBroadcaster, WsOutMsg};
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const EXPIRED: Duration = Duration::from_millis(6500);
@@ -373,4 +375,74 @@ async fn without_a_store_folder_the_app_goes_on_without_marks() {
     RoomStopsHandle::start_for_app(app.handle(), None);
     assert!(app.try_state::<RoomStopsHandle>().is_none());
     note_room_edge(app.handle(), Uuid::new_v4(), true);
+}
+
+fn run_session_busy_edge(
+    with_broadcaster: bool,
+) -> (
+    Uuid,
+    Vec<serde_json::Value>,
+    Option<tokio::sync::mpsc::Receiver<WsOutMsg>>,
+) {
+    let id = Uuid::new_v4();
+    let slot = Arc::new(OnceLock::<AppHandle<MockRuntime>>::new());
+    let busy_slot = Arc::clone(&slot);
+    let detector = IdleDetector::new(
+        |_| {},
+        move |busy_id| emit_session_busy(busy_slot.get().expect("app"), busy_id),
+    );
+    detector.register_session(id, IdleTuning::DEFAULT);
+    detector.set_pty_input_ready_for_test(id);
+
+    let mut builder = tauri::test::mock_builder();
+    let receiver = if with_broadcaster {
+        let broadcaster = WsBroadcaster::new();
+        let rx = broadcaster.subscribe();
+        builder = builder.manage(broadcaster);
+        Some(rx)
+    } else {
+        None
+    };
+    let app = builder
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("build mock app");
+    slot.set(app.handle().clone()).expect("store app handle");
+
+    let desktop = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&desktop);
+    app.listen_any("session_busy", move |event| {
+        let payload = serde_json::from_str(event.payload()).expect("session_busy json");
+        observed.lock().expect("desktop lock").push(payload);
+    });
+
+    detector.record_activity(id);
+
+    let seen = desktop.lock().expect("desktop lock").clone();
+    (id, seen, receiver)
+}
+
+#[test]
+fn idle_detector_busy_edge_broadcasts_session_busy_to_desktop_and_ws() {
+    let (id, desktop, receiver) = run_session_busy_edge(true);
+    let mut rx = receiver.expect("ws receiver");
+    let expected = serde_json::json!({ "id": id.to_string() });
+
+    assert_eq!(desktop, vec![expected.clone()]);
+    let ws_msg = match rx.try_recv().expect("ws session_busy") {
+        WsOutMsg::Text(text) => serde_json::from_str::<serde_json::Value>(&text).expect("ws json"),
+        other @ WsOutMsg::Binary(_) => panic!("expected text event, got {other:?}"),
+    };
+    assert_eq!(
+        ws_msg,
+        serde_json::json!({ "event": "session_busy", "payload": expected })
+    );
+    assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+}
+
+#[test]
+fn idle_detector_busy_edge_emits_desktop_without_managed_ws_broadcaster() {
+    let (id, desktop, receiver) = run_session_busy_edge(false);
+
+    assert!(receiver.is_none());
+    assert_eq!(desktop, vec![serde_json::json!({ "id": id.to_string() })]);
 }

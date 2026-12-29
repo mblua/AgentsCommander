@@ -25,7 +25,12 @@ impl<R: Runtime> MailboxRequestEvents for AppHandle<R> {
                 &serde_json::json!({}),
             );
         }
-        self.emit("ac_project_refresh_requested", payload).is_ok()
+        crate::web::event_broadcast::broadcast_all_r_result(
+            self,
+            "ac_project_refresh_requested",
+            &serde_json::json!(payload),
+        )
+        .is_ok()
     }
 
     fn coding_agent_settings_updated(&self, payload: &serde_json::Value) -> bool {

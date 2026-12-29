@@ -664,7 +664,11 @@ pub(crate) async fn attach_telegram_bot_by_id<R: tauri::Runtime>(
         .await;
     }
 
-    let _ = app.emit("telegram_bridge_attached", info.clone());
+    crate::web::event_broadcast::broadcast_all_r(
+        app,
+        "telegram_bridge_attached",
+        &serde_json::json!(info),
+    );
     Ok(info)
 }
 
@@ -747,9 +751,10 @@ pub(crate) async fn detach_telegram_inner<R: tauri::Runtime>(
         return Err(err_msg);
     }
 
-    let _ = app.emit(
+    crate::web::event_broadcast::broadcast_all_r(
+        app,
         "telegram_bridge_detached",
-        serde_json::json!({ "sessionId": session_id }),
+        &serde_json::json!({ "sessionId": session_id }),
     );
 
     Ok(())

@@ -108,6 +108,43 @@ html.light-theme .updates-count.zero {
   line-height: 1.35;
 }
 
+.updates-mobile-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--sidebar-border);
+  background: var(--sidebar-bg);
+}
+
+.updates-mobile-summary {
+  color: var(--sidebar-fg-dim);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.updates-mobile-sort {
+  padding: 4px 8px;
+  border: 1px solid var(--sidebar-border);
+  border-radius: 5px;
+  background: var(--sidebar-surface);
+  color: var(--sidebar-fg);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.updates-mobile-sort:hover {
+  background: var(--sidebar-hover);
+}
+
+.updates-mobile-sort:focus-visible {
+  outline: 2px solid var(--sidebar-accent);
+  outline-offset: -1px;
+}
+
 .updates-empty {
   padding: 26px 18px;
   text-align: center;

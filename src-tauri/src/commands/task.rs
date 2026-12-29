@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 use uuid::Uuid;
 
 use crate::cli::task_ops::{self, TaskOp};
@@ -237,10 +237,14 @@ fn task_result_from_snapshot(snapshot: task_ops::TaskSnapshot) -> TaskUpdateResu
     }
 }
 
-fn emit_task_updated(app: &AppHandle, result: &TaskUpdateResult) -> Result<(), String> {
-    app.emit(
+pub(crate) fn emit_task_updated<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    result: &TaskUpdateResult,
+) -> Result<(), String> {
+    crate::web::event_broadcast::broadcast_all_r_result(
+        app,
         "workgroup_task_updated",
-        serde_json::json!({
+        &serde_json::json!({
             "workgroupRoot": result.workgroup_root,
             "source": "manual",
             "task": result.task,
@@ -250,7 +254,6 @@ fn emit_task_updated(app: &AppHandle, result: &TaskUpdateResult) -> Result<(), S
             "tailIncomplete": result.tail_incomplete,
         }),
     )
-    .map_err(|error| error.to_string())
 }
 
 async fn read_committed_task_snapshot(

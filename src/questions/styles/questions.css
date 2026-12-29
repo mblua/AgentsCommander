@@ -23,6 +23,61 @@ html[data-window="questions"] body {
   padding: 0 16px 48px;
 }
 
+.qb-embedded {
+  padding: 0 12px 24px;
+}
+
+.qb-bar-collapsed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.qb-bar-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.qb-filter-pill {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border: 1px solid var(--sidebar-border);
+  border-radius: 12px;
+  background: var(--sidebar-surface);
+  color: var(--sidebar-fg);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.qb-bar-toggle,
+.qb-clear-filters {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border: 1px solid var(--sidebar-border);
+  border-radius: 6px;
+  background: var(--sidebar-surface);
+  color: var(--sidebar-fg);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.qb-bar-toggle:hover,
+.qb-clear-filters:hover {
+  background: var(--sidebar-hover);
+}
+
+.qb-bar-toggle:focus-visible,
+.qb-clear-filters:focus-visible {
+  outline: 2px solid var(--sidebar-accent);
+  outline-offset: -1px;
+}
+
 html[data-window="questions"] .qb-page,
 html[data-window="questions"] .qb-page .qb-options label,
 html[data-window="questions"] .qb-page .qb-action-label {
@@ -185,6 +240,35 @@ html[data-window="questions"] .qb-page .qb-action-label {
 .qb-page .qb-room-hide {
   margin: 6px 8px 6px auto;
   max-width: calc(100% - 16px);
+}
+
+.qb-room-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 8px 6px auto;
+  max-width: calc(100% - 16px);
+}
+
+.qb-page .qb-room-actions .qb-room-hide {
+  margin: 0;
+  max-width: 100%;
+}
+
+.qb-room-terminal {
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--toolbar-btn-bg);
+  color: var(--toolbar-btn-fg);
+  border: 1px solid var(--sidebar-accent);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.qb-room-terminal:hover {
+  background: var(--toolbar-btn-hover);
 }
 
 .qb-project-label {

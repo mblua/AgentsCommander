@@ -263,7 +263,7 @@ fn issue_3950_co_idle_error() {
 }
 
 #[test]
-fn issue_3950_co_state_native_only() {
+fn issue_3950_co_state_dual_transport() {
     let app = app();
     let broadcaster = crate::web::broadcast::WsBroadcaster::new();
     let mut ws = broadcaster.subscribe();
@@ -299,10 +299,22 @@ fn issue_3950_co_state_native_only() {
     let expected = json!({"id": id.to_string(), "active": true, "reason": "Ready"});
     assert_eq!(
         actual,
-        vec![("detached", expected.clone()), ("main", expected)]
+        vec![("detached", expected.clone()), ("main", expected.clone())]
     );
-    assert!(ws.try_recv().is_err(), "co-managed event stays native only");
-    println!("\nISSUE3950_CONTROL_OK case=issue_3950_co_state_native_only");
+    let ws_frame = match ws.try_recv().expect("co-managed WS broadcast") {
+        crate::web::broadcast::WsOutMsg::Text(text) => {
+            serde_json::from_str::<Value>(&text).unwrap()
+        }
+        other @ crate::web::broadcast::WsOutMsg::Binary(_) => {
+            panic!("expected text WS event, got {other:?}")
+        }
+    };
+    assert_eq!(
+        ws_frame,
+        json!({"event": "session_comanaged_state", "payload": expected})
+    );
+    assert!(ws.try_recv().is_err(), "no duplicate WS co-managed event");
+    println!("\nISSUE3950_CONTROL_OK case=issue_3950_co_state_dual_transport");
 }
 
 #[tokio::test]

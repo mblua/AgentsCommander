@@ -1,15 +1,13 @@
 // Question board page (#5886): data, filters bar, list and live updates.
 import {
-  For, Show, batch, createEffect, createMemo, createSignal, onCleanup, onMount,
+  For, Show, batch, createEffect, createMemo, createSignal, onCleanup, onMount, untrack,
 } from "solid-js";
 import type { Component } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { QuestionBoardAPI, type QuestionView } from "../shared/question-board";
 import { onProjectColorUpdated, projectColorStyle } from "../shared/project-color";
 import { onTransportConnectionState } from "../shared/ipc";
-import {
-  getZoomState, initZoom, onZoomChange, setUiZoom, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP,
-} from "../shared/zoom";
+import { getZoomState, initZoom, onZoomChange, setUiZoom, ZOOM_STEP } from "../shared/zoom";
 import type { UnlistenFn } from "../shared/transport";
 import {
   DEFAULT_FILTERS,
@@ -21,12 +19,18 @@ import {
   reconcileFilters,
   sortedIds,
   type BoardFilters,
-  type StateFilter,
 } from "./board";
 import { createDrafts } from "./drafts";
+import FilterBar from "./FilterBar";
 import { parsePageView } from "./view";
 import QuestionCard, { emptyCardUi, type CardUi } from "./QuestionCard";
 import "./styles/questions.css";
+
+export interface QuestionsAppProps {
+  embedded?: boolean;
+  focusedRoom?: { project: string; room: string; nonce: number } | null;
+  onOpenRoomTerminal?: (target: { project: string; room: string; roomKey?: string }) => void;
+}
 
 const errorText = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -37,6 +41,8 @@ const distinct = (values: (string | null)[]): string[] =>
 const revealLabel = "Reveal hidden questions in this project";
 const hideLabel = "Hide this room's questions for later";
 const unhideLabel = "Unhide this room's questions";
+const embeddedHideLabel = "Hide room";
+const embeddedUnhideLabel = "Unhide room";
 
 const filtersKey = "agentscommander.questions.filters.v1";
 
@@ -48,12 +54,16 @@ function readFilters() {
   }
 }
 
-const QuestionsApp: Component = () => {
-  const pageView = parsePageView(window.location.search);
-  // An opening focused on a room neither reads nor writes the saved filters.
-  const saved = pageView.focused
-    ? { filters: { ...DEFAULT_FILTERS, ...pageView.focused }, focus: false }
-    : readFilters();
+const QuestionsApp: Component<QuestionsAppProps> = (props) => {
+  const pageView = props.embedded
+    ? { focused: null, inApp: false }
+    : parsePageView(window.location.search);
+  // An opening focused on a room or embedded in mobile neither reads nor writes saved filters.
+  const saved = props.embedded
+    ? { filters: { ...DEFAULT_FILTERS }, focus: false }
+    : pageView.focused
+      ? { filters: { ...DEFAULT_FILTERS, ...pageView.focused }, focus: false }
+      : readFilters();
   const drafts = createDrafts();
   const [data, setData] = createStore<{ list: QuestionView[] }>({ list: [] });
   const [ui, setUi] = createStore<Record<number, CardUi | undefined>>({});
@@ -67,14 +77,14 @@ const QuestionsApp: Component = () => {
     const { project } = filters();
     return distinct(data.list.filter((q) => !project || q.project === project).map((q) => q.room));
   });
-  let projectSelect!: HTMLSelectElement;
-  let roomSelect!: HTMLSelectElement;
-  // Run after Solid inserts the options, even if the saved value itself hasn't changed.
-  createEffect(() => {
-    const { project, room } = filters();
-    projectSelect.value = projects().includes(project) ? project : "";
-    roomSelect.value = rooms().includes(room) ? room : "";
-  });
+  let pendingFocusedRoom: { project: string; room: string } | null = null;
+  let pinnedFocusRoom: { project: string; room: string } | null = null;
+  let lastFocusedNonce: number | undefined;
+  const isPinnedFocus = (f: BoardFilters): boolean =>
+    !!props.embedded &&
+    pinnedFocusRoom !== null &&
+    f.project === pinnedFocusRoom.project &&
+    f.room === pinnedFocusRoom.room;
   const [hiddenKeys, setHiddenKeys] = createSignal(new Set<string>());
   const [revealed, setRevealed] = createSignal(new Set<string>());
   const [pendingRooms, setPendingRooms] = createStore<Record<string, boolean>>({});
@@ -92,7 +102,7 @@ const QuestionsApp: Component = () => {
   // With a room chosen, Focus waits: the page works as if it were off and keeps its value.
   const focusOn = () => focus() && !filters().room;
   const saveFilters = () => {
-    if (pageView.focused) return;
+    if (props.embedded || pageView.focused) return;
     try {
       localStorage.setItem(filtersKey, JSON.stringify({ ...filters(), focus: focus() }));
     } catch {
@@ -174,8 +184,24 @@ const QuestionsApp: Component = () => {
     setUi(id, p);
     if ("picks" in p || "draft" in p) drafts.save(q, uiOf(id), pendingSends.get(id));
   };
+  const expandMatchingRoom = (
+    target: { project: string; room: string },
+    questions: readonly QuestionView[],
+  ) => {
+    const next = new Set(collapsed());
+    let changed = false;
+    for (const q of questions) {
+      if (q.project !== target.project || q.room !== target.room) continue;
+      const keys = groupKeys(q);
+      if (next.delete(keys.project)) changed = true;
+      if (next.delete(keys.room)) changed = true;
+    }
+    if (changed) setCollapsed(next);
+  };
   const resort = () => setOrder(sortedIds(data.list, filters()));
   const setFilter = (p: Partial<BoardFilters>) => {
+    pendingFocusedRoom = null;
+    pinnedFocusRoom = null;
     const next = { ...filters(), ...p };
     const wasFocusOn = focusOn();
     setFilters(p.project === undefined ? next : reconcileFilters(next, data.list));
@@ -183,6 +209,29 @@ const QuestionsApp: Component = () => {
     resort();
     if (!wasFocusOn && focusOn()) enterFocus();
   };
+
+  createEffect(() => {
+    const target = props.focusedRoom;
+    if (!target) return;
+    const { project, room, nonce } = target;
+    if (nonce === lastFocusedNonce) return;
+    lastFocusedNonce = nonce;
+    untrack(() => {
+      const focused = { project, room };
+      pinnedFocusRoom = focused;
+      batch(() => {
+        setFilters({ text: "", project, room, state: "open" });
+        setFocus(false);
+        if (!loaded()) {
+          pendingFocusedRoom = focused;
+          return;
+        }
+        pendingFocusedRoom = null;
+        resort();
+        expandMatchingRoom(focused, data.list);
+      });
+    });
+  });
 
   /** First card whose bottom is below the bar's bottom, with its current top. */
   const readAnchor = (): { el: Element; top: number } | null => {
@@ -207,7 +256,7 @@ const QuestionsApp: Component = () => {
       if (document.activeElement !== field) field.focus({ preventScroll: true });
       field.setSelectionRange(start, end, direction);
     }
-    if (anchor?.el.isConnected && !anchor.el.hasAttribute("hidden")) {
+    if (!props.embedded && anchor?.el.isConnected && !anchor.el.hasAttribute("hidden")) {
       const delta = anchor.el.getBoundingClientRect().top - anchor.top;
       if (delta !== 0) window.scrollBy(0, delta);
     }
@@ -225,9 +274,17 @@ const QuestionsApp: Component = () => {
       }
       setRevealed(keep);
     }
+    const pending = pendingFocusedRoom;
+    pendingFocusedRoom = null;
+    if (pending) {
+      pinnedFocusRoom = pending;
+      setFilters({ text: "", project: pending.project, room: pending.room, state: "open" });
+      setFocus(false);
+      expandMatchingRoom(pending, next);
+    }
     const wasFocusOn = loaded() && focusOn();
     const current = filters();
-    const valid = reconcileFilters(current, next);
+    const valid = isPinnedFocus(current) ? current : reconcileFilters(current, next);
     if (valid !== current) {
       setFilters(valid);
       saveFilters();
@@ -398,8 +455,7 @@ const QuestionsApp: Component = () => {
   };
 
   onMount(() => {
-    document.documentElement.dataset.window = "questions";
-    const unsubscribeZoom = onZoomChange((state) => setZoom(state.zoom));
+    let unsubscribeZoom: (() => void) | undefined;
     let stopZoom: (() => void) | undefined;
     // The shared shortcut handler deliberately skips Shift, needed for + on many layouts.
     const shiftedPlus = (e: KeyboardEvent) => {
@@ -408,12 +464,16 @@ const QuestionsApp: Component = () => {
       e.preventDefault();
       changeZoom(getZoomState().zoom + ZOOM_STEP);
     };
-    void initZoom("main").then((stop) => {
-      if (disposed) return stop();
-      stopZoom = stop;
-      document.addEventListener("keydown", shiftedPlus);
-      setZoomReady(true);
-    }).catch((error) => console.error("Failed to initialize zoom:", error));
+    if (!props.embedded) {
+      document.documentElement.dataset.window = "questions";
+      unsubscribeZoom = onZoomChange((state) => setZoom(state.zoom));
+      void initZoom("main").then((stop) => {
+        if (disposed) return stop();
+        stopZoom = stop;
+        document.addEventListener("keydown", shiftedPlus);
+        setZoomReady(true);
+      }).catch((error) => console.error("Failed to initialize zoom:", error));
+    }
     const unlistens: Promise<UnlistenFn>[] = [
       QuestionBoardAPI.onChanged(() => void refresh()),
       QuestionBoardAPI.onArchive(() => {
@@ -501,8 +561,9 @@ const QuestionsApp: Component = () => {
     document.addEventListener("click", closeMenus);
     let observer: ResizeObserver | undefined;
     if (typeof ResizeObserver !== "undefined") {
+      const barHost = props.embedded ? page : document.documentElement;
       observer = new ResizeObserver(() => {
-        document.documentElement.style.setProperty("--qb-bar-h", `${bar.offsetHeight}px`);
+        barHost.style.setProperty("--qb-bar-h", `${bar.offsetHeight}px`);
       });
       observer.observe(bar);
     }
@@ -513,8 +574,10 @@ const QuestionsApp: Component = () => {
       window.removeEventListener("blur", flush);
       window.removeEventListener("pagehide", flush);
       document.removeEventListener("visibilitychange", onVisibility);
-      unsubscribeZoom();
-      document.removeEventListener("keydown", shiftedPlus);
+      unsubscribeZoom?.();
+      if (!props.embedded) {
+        document.removeEventListener("keydown", shiftedPlus);
+      }
       stopZoom?.();
       document.removeEventListener("pointerdown", pointerDown, true);
       document.removeEventListener("pointermove", pointerMove, true);
@@ -544,75 +607,26 @@ const QuestionsApp: Component = () => {
   );
 
   return (
-    <div class="qb-page" data-ac-testid="questions.root" ref={page}>
-      <div class="qb-bar" ref={bar}>
-        <input
-          type="search"
-          data-ac-testid="questions.search"
-          placeholder="Search text..."
-          aria-label="Search text"
-          value={filters().text}
-          onInput={(e) => setFilter({ text: e.currentTarget.value })}
-        />
-        <select
-          aria-label="Project"
-          data-ac-testid="questions.filter.project"
-          ref={projectSelect}
-          onChange={(e) => setFilter({ project: e.currentTarget.value })}
-        >
-          <option value="">All projects</option>
-          <For each={projects()}>{(p) => <option value={p}>{p}</option>}</For>
-        </select>
-        <select
-          aria-label="Room"
-          data-ac-testid="questions.filter.room"
-          ref={roomSelect}
-          onChange={(e) => setFilter({ room: e.currentTarget.value })}
-        >
-          <option value="">All rooms</option>
-          <For each={rooms()}>{(r) => <option value={r}>{r}</option>}</For>
-        </select>
-        <select
-          aria-label="State"
-          data-ac-testid="questions.filter.state"
-          value={filters().state}
-          onChange={(e) => setFilter({ state: e.currentTarget.value as StateFilter })}
-        >
-          <option value="open">Open</option>
-          <option value="closed">Closed</option>
-          <option value="all">All</option>
-        </select>
-        <label class="qb-group" style={{ display: filters().room ? "none" : undefined }}>
-          <input
-            type="checkbox"
-            data-ac-testid="questions.focus"
-            checked={focus()}
-            onChange={(e) => preservePosition(() => changeFocus(e.currentTarget.checked))}
-          />
-          Focus: one room at a time
-        </label>
-        <div class="qb-zoom">
-          <button
-            type="button"
-            aria-label="Zoom out"
-            disabled={!zoomReady() || zoom() <= ZOOM_MIN}
-            onClick={() => changeZoom(zoom() - ZOOM_STEP)}
-          >−</button>
-          <button
-            type="button"
-            title="Reset zoom to 100%"
-            aria-label={`Zoom ${Math.round(zoom() * 100)}%, reset to 100%`}
-            disabled={!zoomReady()}
-            onClick={() => changeZoom(1)}
-          >{Math.round(zoom() * 100)}%</button>
-          <button
-            type="button"
-            aria-label="Zoom in"
-            disabled={!zoomReady() || zoom() >= ZOOM_MAX}
-            onClick={() => changeZoom(zoom() + ZOOM_STEP)}
-          >+</button>
-        </div>
-      </div>
+    <div
+      class="qb-page"
+      classList={{ "qb-embedded": !!props.embedded }}
+      data-ac-testid="questions.root"
+      ref={page}
+    >
+      <FilterBar
+        barRef={(el) => { bar = el; }}
+        filters={filters()}
+        projects={projects()}
+        rooms={rooms()}
+        focus={focus()}
+        collapsible={Boolean(props.embedded)}
+        zoom={zoom()}
+        zoomReady={zoomReady()}
+        onFilterChange={setFilter}
+        onFocusChange={(enabled) => preservePosition(() => changeFocus(enabled))}
+        onClearFilters={() => setFilter(DEFAULT_FILTERS)}
+        onZoomChange={changeZoom}
+      />
       <Show when={roomError()}>
         <div class="qb-refresh-error" role="alert">{roomError()}</div>
       </Show>
@@ -675,7 +689,39 @@ const QuestionsApp: Component = () => {
               const current = room();
               return !current || collapsed().has(current.project) || suppressed(id);
             };
-            const label = () => room()?.hidden ? unhideLabel : hideLabel;
+            const label = () => {
+              const isHidden = !!room()?.hidden;
+              if (props.embedded) return isHidden ? embeddedUnhideLabel : embeddedHideLabel;
+              return isHidden ? unhideLabel : hideLabel;
+            };
+            const firstQ = () => {
+              const firstId = room()?.ids[0];
+              return firstId === undefined ? undefined : byId().get(firstId);
+            };
+            const openTerminal = () => {
+              const current = room();
+              const q = firstQ();
+              if (!current || !q || q.room == null || !props.onOpenRoomTerminal) return;
+              props.onOpenRoomTerminal({
+                project: groups().projects.get(current.project)?.name ?? q.project,
+                room: q.room,
+                roomKey: current.actionKey ?? q.roomKey ?? undefined,
+              });
+            };
+            const renderHideButton = () => (
+              <Show when={room()?.actionKey}>
+                {(key) => (
+                  <button
+                    type="button"
+                    class="qb-room-hide"
+                    title={label()}
+                    aria-label={label()}
+                    disabled={pendingRooms[key()]}
+                    onClick={() => void changeRoom(key(), !room()?.hidden)}
+                  >{label()}</button>
+                )}
+              </Show>
+            );
             return (
               <div
                 class="qb-room-box"
@@ -700,17 +746,20 @@ const QuestionsApp: Component = () => {
                       </span>
                     </span>
                   </button>
-                  <Show when={room()?.actionKey}>
-                    {(key) => (
-                      <button
-                        type="button"
-                        class="qb-room-hide"
-                        title={label()}
-                        aria-label={label()}
-                        disabled={pendingRooms[key()]}
-                        onClick={() => void changeRoom(key(), !room()?.hidden)}
-                      >{label()}</button>
-                    )}
+                  <Show when={props.onOpenRoomTerminal} fallback={renderHideButton()}>
+                    <Show when={firstQ()?.room != null || room()?.actionKey}>
+                      <div class="qb-room-actions">
+                        <Show when={firstQ()?.room != null}>
+                          <button
+                            type="button"
+                            class="qb-room-terminal"
+                            data-ac-testid={`questions.room.${encoded}.terminal`}
+                            onClick={openTerminal}
+                          >&gt;_ Terminal</button>
+                        </Show>
+                        {renderHideButton()}
+                      </div>
+                    </Show>
                   </Show>
                 </div>
                 <div class="qb-room-cards" hidden={!roomOpen(id)}>

@@ -23,7 +23,6 @@ use crate::telegram::manager::TelegramBridgeState;
 use std::sync::Arc;
 use std::sync::Mutex;
 use tauri::AppHandle;
-use tauri::Emitter;
 use tauri::Manager;
 use uuid::Uuid;
 mod response_close;
@@ -275,6 +274,17 @@ pub(crate) fn log_discard_veto<R: tauri::Runtime>(
     }
 }
 
+pub(crate) fn emit_destroy_telegram_detached<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    session_id: Uuid,
+) -> Result<(), String> {
+    crate::web::event_broadcast::broadcast_all_r_result(
+        app,
+        "telegram_bridge_detached",
+        &serde_json::json!({ "sessionId": session_id.to_string() }),
+    )
+}
+
 pub(crate) async fn teardown_legacy_destroy_runtime<R: tauri::Runtime>(
     transaction: &SelectionTransaction<R>,
     session_id: uuid::Uuid,
@@ -303,10 +313,7 @@ pub(crate) async fn teardown_legacy_destroy_runtime<R: tauri::Runtime>(
             .await
             .set_telegram_bot_id(session_id, None)
             .await;
-        if let Err(error) = transaction.app().emit(
-            "telegram_bridge_detached",
-            serde_json::json!({ "sessionId": session_id.to_string() }),
-        ) {
+        if let Err(error) = emit_destroy_telegram_detached(transaction.app(), session_id) {
             log::warn!(
                 "[session] telegram detach publication failed session={session_id} \
                  source={source:?}: {error}"

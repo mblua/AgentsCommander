@@ -32,9 +32,10 @@ impl<R: tauri::Runtime> TelegramEvents for tauri::AppHandle<R> {
     }
 
     fn last_prompt(&self, session_id: &str, text: &str) {
-        let _ = self.emit(
+        crate::web::event_broadcast::broadcast_all_r(
+            self,
             "last_prompt",
-            serde_json::json!({ "text": text, "sessionId": session_id }),
+            &serde_json::json!({ "text": text, "sessionId": session_id }),
         );
     }
 
