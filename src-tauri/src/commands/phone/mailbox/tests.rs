@@ -987,3 +987,5 @@ async fn p02_e2e_negative_master_token_exited_no_pty_and_cross_room_rejected() {
 
     fx.teardown().await;
 }
+
+mod root_wake;

@@ -133,6 +133,7 @@ type Row = (&'static str, usize, usize, &'static [(Reason, usize)]);
 // #4843 adds one AppEnvProbe site to the process.rs row (gst-inspect-1.0 probe).
 // #5174 P02 adds one TestOnly row (test_support.rs `#[cfg(test)]` run_case child).
 // #5275 adds one TestOnly row (signal_exit/tests.rs child re-exec).
+// #6223 adds two TestOnly rows (cli/send enqueue & commands root_wake child).
 const FAKE_SHELL_RS: &str = "src-tauri/src/process/host/login/fake_shell.rs";
 const PROFILE_TESTS_RS: &str = "src-tauri/src/config/profile/tests.rs";
 const LOCK_TESTS_RS: &str = "src-tauri/src/filesystem/single_instance_lock/tests.rs";
@@ -720,6 +721,18 @@ const INVENTORY: &[Row] = &[
     ),
     (
         "src-tauri/src/web/commands/tests/room_idle.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
+    ),
+    (
+        "src-tauri/src/cli/send/tests/enqueue.rs",
+        2,
+        0,
+        &[(TestOnly, 2)],
+    ),
+    (
+        "src-tauri/src/commands/phone/mailbox/tests/root_wake.rs",
         1,
         0,
         &[(TestOnly, 1)],

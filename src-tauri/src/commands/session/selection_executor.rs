@@ -128,14 +128,26 @@ impl SelectionCoordinator {
             .await
     }
 
+    pub(crate) async fn root_lifecycle_with_disposition_and_executor<R: Runtime>(
+        &self,
+        app: AppHandle<R>,
+        request: RootJobRequest,
+        executor: Option<Arc<dyn LifecycleExecutor<SelectionTransaction<R>>>>,
+    ) -> Result<(crate::session::session::SessionInfo, bool), String> {
+        self.root_lifecycle_with_disposition_and_host::<R>(app, request, executor)
+            .await
+    }
+
+    #[cfg(test)]
     pub(crate) async fn root_lifecycle_with_executor<R: Runtime>(
         &self,
         app: AppHandle<R>,
         request: RootJobRequest,
         executor: Option<Arc<dyn LifecycleExecutor<SelectionTransaction<R>>>>,
     ) -> Result<crate::session::session::SessionInfo, String> {
-        self.root_lifecycle_with_host::<R>(app, request, executor)
+        self.root_lifecycle_with_disposition_and_executor(app, request, executor)
             .await
+            .map(|(info, _)| info)
     }
 
     #[cfg(test)]
