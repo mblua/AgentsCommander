@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { TEMP_ROOMS_GROUPS_KEY, type TempRoomInfo } from "../../shared/temp-rooms";
 import { session } from "../../shared/testing/ui-harness";
