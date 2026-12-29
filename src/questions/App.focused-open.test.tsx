@@ -109,10 +109,13 @@ afterEach(() => {
 });
 
 describe("parsePageView", () => {
-  it("focuses only when both names come, decoded", () => {
+  it("focuses on a project, with or without a room, decoded", () => {
     const view = { project: "Diseño & Añil", room: "room-1-x=y #ó+%26" };
     expect(parsePageView(`?${new URLSearchParams(view)}`)).toEqual({ focused: view, inApp: false });
-    for (const query of ["", "?project=p", "?room=r", "?project=p&room=", "?project=&room=r"]) {
+    for (const query of ["?project=p", "?project=p&room="]) {
+      expect(parsePageView(query).focused, query).toEqual({ project: "p", room: "" });
+    }
+    for (const query of ["", "?room=r", "?project=&room=r"]) {
       expect(parsePageView(query).focused, query).toBeNull();
     }
     expect(parsePageView("?view=app").inApp).toBe(true);
@@ -147,6 +150,18 @@ describe("focused opening", () => {
     close();
     expect(read.mock.calls.filter(([key]) => key === FILTERS_KEY)).toEqual([]);
     expect(write.mock.calls.filter(([key]) => key === FILTERS_KEY)).toEqual([]);
+    expect(localStorage.getItem(FILTERS_KEY)).toBe(RAW);
+  });
+
+  it("starts on a whole project and leaves the saved filters untouched", async () => {
+    localStorage.setItem(FILTERS_KEY, RAW);
+    await open("/?window=questions&project=p&view=app");
+    expect(controls()).toEqual({ text: "", project: "p", room: "", state: "open", focus: false });
+    expect(shown()).toEqual([2, 1]);
+    expect(reports()).toEqual([{ project: "p", room: "" }]);
+    choose("room", "room-1");
+    expect(shown()).toEqual([1]);
+    close();
     expect(localStorage.getItem(FILTERS_KEY)).toBe(RAW);
   });
 
