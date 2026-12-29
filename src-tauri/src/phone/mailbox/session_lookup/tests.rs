@@ -459,3 +459,103 @@ async fn restore_wait_reprobes_after_cleared_flag_without_touching_routes() {
     assert!(ids.is_empty());
     assert_eq!(state.accesses(), ["sessions", "sessions"]);
 }
+
+#[tokio::test]
+async fn root_lookup_skips_preceding_exited_root_and_returns_none_without_pty() {
+    let state = LookupState::new(true, false);
+    let _anchor = state.row("anchor", false, false, true).await;
+    let exited_root = state.row("root-exited", false, true, false).await;
+    state
+        .sessions
+        .read()
+        .await
+        .mark_exited(exited_root, 0)
+        .await;
+    let idle_root = state.row("root-idle", false, true, true).await;
+    state.sessions.read().await.mark_idle(idle_root).await;
+    assert_eq!(
+        state
+            .sessions
+            .read()
+            .await
+            .get_session(idle_root)
+            .await
+            .unwrap()
+            .status,
+        SessionStatus::Idle
+    );
+
+    let poller = MailboxPoller::delivery_only_for_tests();
+    let found = tokio::time::timeout(
+        Duration::from_secs(5),
+        poller.find_root_session_candidate(&state),
+    )
+    .await
+    .unwrap();
+    assert_eq!(found, Some((idle_root, SessionStatus::Idle)));
+    assert_eq!(state.accesses(), ["sessions", "routes"]);
+
+    // Positive control: removing the live Root's PTY yields None without destroying records.
+    state.backend.live.lock().unwrap().remove(&idle_root);
+    assert_eq!(poller.find_root_session_candidate(&state).await, None);
+    let mgr = state.sessions.read().await;
+    assert!(mgr.get_session(exited_root).await.is_some());
+    assert!(mgr.get_session(idle_root).await.is_some());
+}
+
+#[tokio::test]
+async fn root_lookup_skips_preceding_ghost_root_without_pty() {
+    let state = LookupState::new(true, false);
+    let _anchor = state.row("anchor", false, false, true).await;
+    let _ghost = state.row("root-ghost", false, true, false).await;
+    let live_root = state.row("root-live", false, true, true).await;
+
+    let found = tokio::time::timeout(
+        Duration::from_secs(5),
+        MailboxPoller::delivery_only_for_tests().find_root_session_candidate(&state),
+    )
+    .await
+    .unwrap();
+    assert_eq!(found, Some((live_root, SessionStatus::Running)));
+    assert_eq!(state.accesses(), ["sessions", "routes"]);
+}
+
+#[tokio::test]
+async fn root_lookup_prefers_running_root_over_idle_root() {
+    let state = LookupState::new(true, false);
+    let _anchor = state.row("anchor", false, false, true).await;
+    let idle_root = state.row("root-idle", false, true, true).await;
+    state.sessions.read().await.mark_idle(idle_root).await;
+    let running_root = state.row("root-running", false, true, true).await;
+    assert_eq!(
+        state
+            .sessions
+            .read()
+            .await
+            .get_session(idle_root)
+            .await
+            .unwrap()
+            .status,
+        SessionStatus::Idle
+    );
+    assert_eq!(
+        state
+            .sessions
+            .read()
+            .await
+            .get_session(running_root)
+            .await
+            .unwrap()
+            .status,
+        SessionStatus::Running
+    );
+
+    let found = tokio::time::timeout(
+        Duration::from_secs(5),
+        MailboxPoller::delivery_only_for_tests().find_root_session_candidate(&state),
+    )
+    .await
+    .unwrap();
+    assert_eq!(found, Some((running_root, SessionStatus::Running)));
+    assert_eq!(state.accesses(), ["sessions", "routes"]);
+}

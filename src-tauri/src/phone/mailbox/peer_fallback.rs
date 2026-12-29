@@ -817,10 +817,10 @@ impl MailboxPoller {
         // record then still holds the restored hand and must be cleared once
         // the replacement spawn succeeds (single-carrier rule, 5d).
         let mut pending_exited_orphan_to_clear: Option<Uuid> = None;
-        // No viable Inject candidate succeeded, so the fallback would spawn a
-        // persistent session. Root Agent remains user-launched only.
+        // No viable Inject candidate succeeded, so the fallback handles Temp
+        // Room rejection, verified Root wake, or persistent peer spawn.
         log::info!(
-            "[mailbox] wake: no active session for '{}', spawning persistent session",
+            "[mailbox] wake: no active session for '{}', running wake fallback",
             msg.to
         );
         if crate::config::temp_rooms::is_temp_room_address(&msg.to) {
@@ -830,23 +830,9 @@ impl MailboxPoller {
             ));
         }
         if crate::config::root_agent::is_root_agent_target(&msg.to) {
-            let restoring = app
-                .restore_required()
-                .0
-                .load(std::sync::atomic::Ordering::SeqCst);
-            return if restoring {
-                Err(format!(
-                    "Root Agent session not yet restored for '{}'; daemon restart in progress — \
-                    will retry.",
-                    msg.to
-                ))
-            } else {
-                Err(format!(
-                    "No live Root Agent session for '{}'. The Root Agent must be running locally \
-                    to receive messages — ask the user to launch it.",
-                    msg.to
-                ))
-            };
+            return self
+                .deliver_root_wake_fallback(app, msg, delivery, response)
+                .await;
         }
 
         // A logical action must be mapped against the exact carried spawn shell

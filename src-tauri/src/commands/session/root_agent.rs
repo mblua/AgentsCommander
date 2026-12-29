@@ -465,15 +465,25 @@ async fn create_new_root_transaction<R: tauri::Runtime>(
 }
 
 impl SelectionCoordinator {
+    pub(crate) async fn root_lifecycle_with_disposition<R: tauri::Runtime>(
+        &self,
+        app: AppHandle<R>,
+        request: RootJobRequest,
+    ) -> Result<(SessionInfo, bool), String> {
+        let executor = app
+            .try_state::<LifecycleExecutorState<SelectionTransaction<R>>>()
+            .map(|state| Arc::clone(state.get()));
+        self.root_lifecycle_with_disposition_and_executor(app, request, executor)
+            .await
+    }
+
     pub(crate) async fn root_lifecycle<R: tauri::Runtime>(
         &self,
         app: AppHandle<R>,
         request: RootJobRequest,
     ) -> Result<SessionInfo, String> {
-        let executor = app
-            .try_state::<LifecycleExecutorState<SelectionTransaction<R>>>()
-            .map(|state| Arc::clone(state.get()));
-        self.root_lifecycle_with_executor(app, request, executor)
+        self.root_lifecycle_with_disposition(app, request)
             .await
+            .map(|(info, _)| info)
     }
 }

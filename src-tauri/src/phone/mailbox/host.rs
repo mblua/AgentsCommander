@@ -44,6 +44,12 @@ pub(crate) trait CoordinatorTicket {
     fn failed(self);
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RootWakeOutcome {
+    ReusedLive(Uuid),
+    Started(Uuid),
+}
+
 pub(crate) struct MailboxSessionCreate<'a> {
     pub(crate) session_mgr: &'a Arc<RwLock<SessionManager>>,
     pub(crate) pty_mgr: &'a Arc<Mutex<PtyManager>>,
@@ -163,6 +169,10 @@ pub(crate) trait MailboxHost:
         &'a self,
         session_id: Uuid,
     ) -> impl Future<Output = BoundaryMetadataOutcome> + Send + 'a;
+
+    fn ensure_root_agent_session_for_wake<'a>(
+        &'a self,
+    ) -> impl Future<Output = Result<RootWakeOutcome, String>> + Send + 'a;
 
     fn spawn_background(&self, future: BoxFuture<'static, ()>);
 }

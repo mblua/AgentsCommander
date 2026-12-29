@@ -619,12 +619,25 @@ impl SelectionCoordinator {
         }
     }
 
+    fn lifecycle_reused_live(
+        state: &ReplacementState,
+        executor_nonce: Uuid,
+        result: &Result<SessionInfo, String>,
+    ) -> bool {
+        result.is_ok()
+            && state.executor_nonce == executor_nonce
+            && state
+                .reuse_live_result
+                .as_ref()
+                .is_some_and(|recorded| Self::lifecycle_results_match(recorded, result))
+    }
+
     pub(super) async fn finish_lifecycle_entry(
         &self,
         owner: &Arc<ReplacementOwner>,
         executor_nonce: Uuid,
         (result, never_sent): (Result<SessionInfo, String>, bool),
-        publication: oneshot::Sender<Result<SessionInfo, String>>,
+        publication: oneshot::Sender<Result<(SessionInfo, bool), String>>,
     ) {
         let manager = self.inner.manager.read().await.clone();
         let binding = owner.state.lock().ok().and_then(|state| {
@@ -650,13 +663,16 @@ impl SelectionCoordinator {
             }
             _ => false,
         };
-        if let Ok(mut state) = owner.state.lock() {
+        let reused_live = if let Ok(mut state) = owner.state.lock() {
             state.claim_released = !state.claim_reached || state.sidecar_released;
             state.completion = Some(result.clone());
             state.envelope_released = true;
-        }
+            Self::lifecycle_reused_live(&state, executor_nonce, &result)
+        } else {
+            false
+        };
         let terminal_result = result.clone();
-        let _ = publication.send(result);
+        let _ = publication.send(result.map(|info| (info, reused_live)));
         let removable = match owner.state.lock() {
             Ok(mut state) if state.executor_nonce == executor_nonce => {
                 state.publication_observed = true;

@@ -149,6 +149,16 @@ printf '%s' "$PROMPT" | agentscommander send \
 
 Logical values and missing mappings are validated after authorization/routing but before recipient actuation. Unknown values and unsupported mappings are terminal first-poll rejections. A supported action against a busy session remains retriable. Exact-stem matching is lexical trusted configuration, not binary attestation or a runtime version/semantic-success probe. See [Inter-agent messaging](../agents/inter-agent-messaging.md) for the full mapping and trust boundary.
 
+### Messaging the Root Agent (`agentscommander://root-agent`)
+
+Identity-verified local-host Room orchestrators (with or without an attached Telegram bot) may send file notifications to `agentscommander://root-agent` via `send --to agentscommander://root-agent --send <filename> --mode wake` (no new flags).
+
+When the Root Agent is dormant (`Exited`) or not yet started, the daemon wakes it in the background without stealing UI focus or taking an attached Telegram bot from another session: dormant Root sessions resume (`WakeDormant`), while a cold start with no prior Root session starts a fresh conversation.
+
+Temporary Rooms (`agentscommander://temp-room/trNN`) and Co-managed notifications remain live-only: they deliver when Root is already live and never wake or spawn Root. Non-orchestrator Room workers and origin agents remain rejected. Containerized orchestrators via the HTTP API are out of scope in v1.
+
+Messaging the Root Agent is file-based and requires a live session token (master/root tokens are rejected). `--command`, non-default `--agent` (`!= auto`), `--profile`, `--get-output`, and `--pty-input` / `--pty-input-stdin` are rejected fail-closed.
+
 ### Privileged exact PTY input
 
 PTY input writes validated text to one already trusted coding-agent PTY. It is not an ordinary message and never passes the accepted value to a host or container shell evaluator, command line, environment variable, or path.
