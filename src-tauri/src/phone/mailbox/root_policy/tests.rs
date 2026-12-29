@@ -9,36 +9,33 @@ use crate::phone::types::{PtyInputEnterMode, PtyInputWirePayload, PTY_INPUT_VERS
 
 const SAMPLE_NOTICE_PATH: &str = "/abs/room/messaging/20261228-120000-r5-lead-to-root-hi.md";
 
+pub(crate) fn root_wake_test_message(
+    id: &str,
+    token: &str,
+    from: &str,
+    body: String,
+) -> OutboxMessage {
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "token": token,
+        "from": from,
+        "to": ROOT_AGENT_SENDER,
+        "body": body,
+        "mode": "wake",
+        "preferredAgent": "auto",
+        "priority": "normal",
+        "timestamp": "2026-12-28T22:00:00Z",
+    }))
+    .expect("deserialize root wake test OutboxMessage")
+}
+
 fn positive_root_outbox_message() -> OutboxMessage {
-    OutboxMessage {
-        id: "msg-root-001".to_string(),
-        token: Some("session-token-1".to_string()),
-        from: "proj-a:room-5-dev/lead".to_string(),
-        to: ROOT_AGENT_SENDER.to_string(),
-        body: format_file_notification(SAMPLE_NOTICE_PATH),
-        mode: "wake".to_string(),
-        get_output: false,
-        request_id: None,
-        sender_agent: None,
-        preferred_agent: "auto".to_string(),
-        requested_profile: None,
-        effective_agent_id: None,
-        effective_profile: None,
-        profile_fallback_applied: false,
-        dispatch_not_applied: None,
-        priority: "normal".to_string(),
-        timestamp: "2026-12-28T12:00:00Z".to_string(),
-        command: None,
-        action: None,
-        target: None,
-        force: None,
-        timeout_secs: None,
-        switch_coding_agent: None,
-        switch_profile: None,
-        dry_run: None,
-        quiet_period_ms: None,
-        pty_input: None,
-    }
+    root_wake_test_message(
+        "msg-root-001",
+        "session-token-1",
+        "proj-a:room-5-dev/lead",
+        format_file_notification(SAMPLE_NOTICE_PATH),
+    )
 }
 
 fn minimal_pty_input_wire_payload() -> PtyInputWirePayload {
@@ -84,6 +81,14 @@ fn root_recipient_auth_accepts_only_live_replica_session_token() {
 #[test]
 fn root_recipient_payload_accepts_positive_controls_and_rejects_single_field_mutations() {
     let base = positive_root_outbox_message();
+    assert_eq!(base.to, ROOT_AGENT_SENDER);
+    assert_eq!(base.mode, "wake");
+    assert_eq!(base.preferred_agent, "auto");
+    assert!(!base.get_output);
+    assert!(base.command.is_none());
+    assert!(base.action.is_none());
+    assert!(base.requested_profile.is_none());
+    assert!(base.pty_input.is_none());
     assert_eq!(validate_root_recipient_flags(&base), Ok(()));
     assert_eq!(validate_root_recipient_payload(&base), Ok(()));
 

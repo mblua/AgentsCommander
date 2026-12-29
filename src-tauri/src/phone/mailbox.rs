@@ -143,6 +143,8 @@ use pty_claim::{
     InternalSystemBookkeeping, MailboxSpawnCall, MailboxTestEvent, MailboxTestHooks,
     PtyClaimRefresh, PtyReacquireGoal, ResponseWakeWork,
 };
+#[cfg(test)]
+pub(crate) use root_wake::RecordingRootWakePtyBackend;
 pub(crate) use self_clear::PLAIN_SELF_CLEAR_ACTION;
 pub(crate) use settle::is_deferred_internal_delivery_error;
 #[cfg(test)]

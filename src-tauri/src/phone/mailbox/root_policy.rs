@@ -89,4 +89,6 @@ pub(crate) fn is_permanent_root_wake_error(error: &str) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) use tests::root_wake_test_message;
+#[cfg(test)]
 mod tests;

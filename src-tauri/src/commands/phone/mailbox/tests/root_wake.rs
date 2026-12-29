@@ -6,12 +6,11 @@ use crate::capture::registry::CaptureRegistry;
 use crate::config::settings::{new_settings_state, AgentConfig, AppSettings, SettingsState};
 use crate::network::OutboundNetwork;
 use crate::phone::mailbox::host::{MailboxHost, RootWakeOutcome};
-use crate::pty::backend::{BackendSpawnSpec, PtyBackend, SessionBackendKind};
-use crate::pty::context_scrape::ScreenRowsRead;
+use crate::phone::mailbox::RecordingRootWakePtyBackend;
+use crate::pty::backend::SessionBackendKind;
 use crate::pty::idle_detector::IdleDetector;
-use crate::pty::manager::{BackendWriteAuthority, PtyManager};
+use crate::pty::manager::PtyManager;
 use crate::pty::menu_guard::MenuGuard;
-use crate::pty::output::PtyScreenSnapshot;
 use crate::resource_monitor::ResourceMonitorState;
 use crate::session::maintenance::PendingSelfClear;
 use crate::session::manager::SessionManager;
@@ -21,8 +20,7 @@ use crate::session::warnings::new_session_warning_state;
 use crate::shutdown::ShutdownSignal;
 use crate::telegram::manager::{TelegramBridgeManager, TelegramBridgeState};
 use crate::telegram::types::TelegramBotConfig;
-use futures::future::BoxFuture;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
@@ -32,99 +30,6 @@ use uuid::Uuid;
 
 const CHILD_ENV: &str = "AC_ROOT_WAKE_ADAPTER_SUBPROCESS_CHILD";
 const BOT_ID: &str = "bot-1";
-
-#[derive(Default)]
-struct CapturingRootPtyBackend {
-    live: Mutex<HashSet<Uuid>>,
-    spawns: Mutex<Vec<(Uuid, String, Vec<String>)>>,
-    writes: Mutex<Vec<(Uuid, Vec<u8>)>>,
-}
-
-impl CapturingRootPtyBackend {
-    fn mark_live(&self, id: Uuid) {
-        self.live.lock().unwrap().insert(id);
-    }
-
-    fn spawn_count(&self) -> usize {
-        self.spawns.lock().unwrap().len()
-    }
-
-    fn spawn_args_for(&self, id: Uuid) -> Vec<String> {
-        self.spawns
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|(sid, _, _)| *sid == id)
-            .map(|(_, _, args)| args.clone())
-            .expect("captured BackendSpawnSpec for session")
-    }
-}
-
-impl PtyBackend for CapturingRootPtyBackend {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-
-    fn spawn(&self, spec: BackendSpawnSpec) -> BoxFuture<'_, Result<(), crate::errors::AppError>> {
-        self.live.lock().unwrap().insert(spec.id);
-        self.spawns
-            .lock()
-            .unwrap()
-            .push((spec.id, spec.cmd, spec.args));
-        Box::pin(async { Ok(()) })
-    }
-
-    fn write(
-        &self,
-        _authority: &BackendWriteAuthority,
-        id: Uuid,
-        data: &[u8],
-    ) -> Result<(), crate::errors::AppError> {
-        self.writes.lock().unwrap().push((id, data.to_vec()));
-        Ok(())
-    }
-
-    fn resize(&self, _id: Uuid, _cols: u16, _rows: u16) -> Result<(), crate::errors::AppError> {
-        Ok(())
-    }
-
-    fn kill(&self, id: Uuid) -> Result<(), crate::errors::AppError> {
-        self.live.lock().unwrap().remove(&id);
-        Ok(())
-    }
-
-    fn has_session(&self, id: Uuid) -> bool {
-        self.live.lock().unwrap().contains(&id)
-    }
-
-    fn get_screen_snapshot(&self, _id: Uuid) -> Option<PtyScreenSnapshot> {
-        None
-    }
-
-    fn get_pty_size(&self, _id: Uuid) -> Option<(u16, u16)> {
-        None
-    }
-
-    fn get_screen_rows(&self, _id: Uuid) -> ScreenRowsRead {
-        ScreenRowsRead::SessionOver
-    }
-
-    fn register_response_watcher(
-        &self,
-        _session_id: Uuid,
-        _request_id: String,
-        _response_dir: PathBuf,
-    ) {
-    }
-
-    fn terminate_job_for_session(&self, _id: Uuid) -> bool {
-        false
-    }
-
-    fn kill_all_jobs(&self) -> (usize, usize) {
-        (0, 0)
-    }
-}
 
 #[tokio::test]
 async fn ensure_root_agent_session_for_wake_without_coordinator_returns_unavailable() {
@@ -169,33 +74,22 @@ struct IsolatedAdapterHarness {
     coordinator: SelectionCoordinator,
     session_mgr: Arc<RwLock<SessionManager>>,
     pty_mgr: Arc<Mutex<PtyManager>>,
-    backend: Arc<CapturingRootPtyBackend>,
+    backend: Arc<RecordingRootWakePtyBackend>,
     settings: SettingsState,
     tg_mgr: TelegramBridgeState,
 }
 
 fn pi_agent_settings(project_dir: &std::path::Path) -> AppSettings {
+    let pi: AgentConfig = serde_json::from_value(serde_json::json!({
+        "id": "pi",
+        "label": "Pi",
+        "baseCommand": "pi",
+        "color": "#38bdf8",
+    }))
+    .expect("deserialize pi AgentConfig");
     AppSettings {
         project_paths: vec![project_dir.to_string_lossy().into_owned()],
-        agents: vec![AgentConfig {
-            preflight: None,
-            preflight_timeout_seconds: None,
-            id: "pi".to_string(),
-            id_hash: None,
-            id_hash_debug: None,
-            label: "Pi".to_string(),
-            command: "pi".to_string(),
-            color: "#38bdf8".to_string(),
-            order: None,
-            envs: Vec::new(),
-            isolated_home: false,
-            instructions_filename: None,
-            instructions_max_bytes: None,
-            config_seed: None,
-            context_regex: None,
-            blocking_menus: None,
-            backend: Default::default(),
-        }],
+        agents: vec![pi],
         telegram_bots: vec![TelegramBotConfig {
             id: BOT_ID.to_string(),
             label: "OpsBot".to_string(),
@@ -223,7 +117,7 @@ async fn build_isolated_adapter_harness() -> IsolatedAdapterHarness {
     let session_mgr = Arc::new(RwLock::new(SessionManager::with_activity_coalescer(
         owners.activity.clone(),
     )));
-    let backend = Arc::new(CapturingRootPtyBackend::default());
+    let backend = Arc::new(RecordingRootWakePtyBackend::default());
     let pty_mgr = Arc::new(Mutex::new(PtyManager::new_for_test(backend.clone())));
     let settings = new_settings_state(pi_agent_settings(&project_dir));
     let shutdown = ShutdownSignal::new();

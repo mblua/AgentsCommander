@@ -2,7 +2,6 @@ use super::*;
 use crate::api::message_store::PtyInputTargetOwnership;
 use crate::app_state::{AppOutbox, MasterToken, RestoreInProgress};
 use crate::config::coordinator_clocks::CoordinatorClocksState;
-use crate::config::root_agent::ROOT_AGENT_SENDER;
 use crate::config::sessions_persistence::CreationGateEnforcement;
 use crate::config::settings::{new_settings_state, AppSettings, SettingsState};
 use crate::phone::events::{MailboxDeliveryEvents, MailboxRequestEvents, PtyInputEvents};
@@ -62,36 +61,55 @@ type WakeScript =
     Arc<dyn Fn() -> BoxFuture<'static, Result<RootWakeOutcome, String>> + Send + Sync>;
 
 #[derive(Default)]
-struct LocalRootWakePtyBackend {
+pub(crate) struct RecordingRootWakePtyBackend {
     live: Mutex<HashSet<Uuid>>,
+    spawns: Mutex<Vec<(Uuid, Vec<String>)>>,
     writes: Mutex<Vec<(Uuid, Vec<u8>)>>,
 }
 
-impl LocalRootWakePtyBackend {
-    fn mark_live(&self, id: Uuid) {
+impl RecordingRootWakePtyBackend {
+    pub(crate) fn mark_live(&self, id: Uuid) {
         self.live.lock().unwrap().insert(id);
     }
 
-    fn written_text(&self, id: Uuid) -> String {
-        self.writes
+    pub(crate) fn spawn_count(&self) -> usize {
+        self.spawns.lock().unwrap().len()
+    }
+
+    pub(crate) fn spawn_args_for(&self, id: Uuid) -> Vec<String> {
+        self.spawns
             .lock()
             .unwrap()
             .iter()
-            .filter(|(sid, _)| *sid == id)
-            .map(|(_, bytes)| String::from_utf8_lossy(bytes).into_owned())
-            .collect::<Vec<_>>()
-            .join("")
+            .find(|(sid, _)| *sid == id)
+            .map(|(_, args)| args.clone())
+            .expect("captured BackendSpawnSpec for session")
+    }
+
+    pub(crate) fn written_text(&self, id: Uuid) -> String {
+        let mut out = String::new();
+        for (sid, bytes) in self.writes.lock().unwrap().iter() {
+            if *sid == id {
+                out.push_str(&String::from_utf8_lossy(bytes));
+            }
+        }
+        out
     }
 }
 
-impl PtyBackend for LocalRootWakePtyBackend {
+impl PtyBackend for RecordingRootWakePtyBackend {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
 
     fn spawn(&self, spec: BackendSpawnSpec) -> BoxFuture<'_, Result<(), crate::errors::AppError>> {
         self.live.lock().unwrap().insert(spec.id);
+        self.spawns.lock().unwrap().push((spec.id, spec.args));
         Box::pin(async { Ok(()) })
+    }
+
+    fn has_session(&self, id: Uuid) -> bool {
+        self.live.lock().unwrap().contains(&id)
     }
 
     fn write(
@@ -104,17 +122,21 @@ impl PtyBackend for LocalRootWakePtyBackend {
         Ok(())
     }
 
-    fn resize(&self, _id: Uuid, _cols: u16, _rows: u16) -> Result<(), crate::errors::AppError> {
-        Ok(())
-    }
-
     fn kill(&self, id: Uuid) -> Result<(), crate::errors::AppError> {
         self.live.lock().unwrap().remove(&id);
         Ok(())
     }
 
-    fn has_session(&self, id: Uuid) -> bool {
-        self.live.lock().unwrap().contains(&id)
+    fn terminate_job_for_session(&self, id: Uuid) -> bool {
+        self.live.lock().unwrap().remove(&id)
+    }
+
+    fn kill_all_jobs(&self) -> (usize, usize) {
+        (std::mem::take(&mut *self.live.lock().unwrap()).len(), 0)
+    }
+
+    fn resize(&self, _id: Uuid, _cols: u16, _rows: u16) -> Result<(), crate::errors::AppError> {
+        Ok(())
     }
 
     fn get_screen_snapshot(&self, _id: Uuid) -> Option<PtyScreenSnapshot> {
@@ -135,14 +157,6 @@ impl PtyBackend for LocalRootWakePtyBackend {
         _request_id: String,
         _response_dir: PathBuf,
     ) {
-    }
-
-    fn terminate_job_for_session(&self, _id: Uuid) -> bool {
-        false
-    }
-
-    fn kill_all_jobs(&self) -> (usize, usize) {
-        (0, 0)
     }
 }
 
@@ -176,7 +190,7 @@ impl CoordinatorTicket for LocalCoordinatorTicket {
 struct FakeRootWakeState {
     session_mgr: Arc<RwLock<SessionManager>>,
     pty_mgr: Arc<Mutex<PtyManager>>,
-    pty_backend: Arc<LocalRootWakePtyBackend>,
+    pty_backend: Arc<RecordingRootWakePtyBackend>,
     settings: SettingsState,
     idle: Arc<IdleDetector>,
     restore: Arc<RestoreInProgress>,
@@ -195,7 +209,7 @@ struct FakeRootWakeHost(Arc<FakeRootWakeState>);
 impl FakeRootWakeHost {
     fn new(project_paths: Vec<String>, outbox_dir: PathBuf) -> Self {
         let session_mgr = Arc::new(RwLock::new(SessionManager::new()));
-        let pty_backend = Arc::new(LocalRootWakePtyBackend::default());
+        let pty_backend = Arc::new(RecordingRootWakePtyBackend::default());
         let pty_mgr = Arc::new(Mutex::new(PtyManager::new_for_test(pty_backend.clone())));
         let settings = new_settings_state(AppSettings {
             project_paths,
@@ -585,35 +599,12 @@ impl CoreRootWakeFixture {
 }
 
 fn root_wake_message(from: &str, body: String) -> OutboxMessage {
-    OutboxMessage {
-        id: Uuid::new_v4().to_string(),
-        token: Some("live-session-token".to_string()),
-        from: from.to_string(),
-        to: ROOT_AGENT_SENDER.to_string(),
+    crate::phone::mailbox::root_policy::root_wake_test_message(
+        &Uuid::new_v4().to_string(),
+        "live-session-token",
+        from,
         body,
-        mode: "wake".to_string(),
-        get_output: false,
-        request_id: None,
-        sender_agent: None,
-        preferred_agent: "auto".to_string(),
-        requested_profile: None,
-        effective_agent_id: None,
-        effective_profile: None,
-        profile_fallback_applied: false,
-        dispatch_not_applied: None,
-        priority: "normal".to_string(),
-        timestamp: "2026-12-28T22:00:00Z".to_string(),
-        command: None,
-        action: None,
-        target: None,
-        force: None,
-        timeout_secs: None,
-        switch_coding_agent: None,
-        switch_profile: None,
-        dry_run: None,
-        quiet_period_ms: None,
-        pty_input: None,
-    }
+    )
 }
 
 fn write_outbox_message(outbox_dir: &Path, msg: &OutboxMessage) -> PathBuf {

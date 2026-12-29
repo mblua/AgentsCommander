@@ -130,4 +130,6 @@ impl MailboxPoller {
 }
 
 #[cfg(test)]
+pub(crate) use tests::RecordingRootWakePtyBackend;
+#[cfg(test)]
 mod tests;
