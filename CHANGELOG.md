@@ -6,6 +6,8 @@ This file follows a lightweight [Keep a Changelog](https://keepachangelog.com/en
 
 ## Unreleased
 
+## 0.52.0
+
 ### Added
 
 - **Mobile web page.** On screens up to 768 px wide, the embedded web server serves a page with three tabs, **Question Board**, **Rooms** and **Updates**, and a separate terminal screen. Its selection never changes the one on the desktop, and a stopped session starts only after you press **Wake**. `?view=mobile` and `?view=desktop` force one layout. (#6219, #6222)
