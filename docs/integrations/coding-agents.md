@@ -254,7 +254,7 @@ Windows AC keeps its inherited process PATH: an installer changing User PATH can
 
 `<project>/.ac/coding-agents/agents.10.default.json` is the file AgentsCommander manages; `<project>/.ac/coding-agents/agents.50.personal.no-git.json` is yours. Startup and every project registration initialize or refresh the managed base. Ordinary reads and **Reload catalog** never write. The embedded catalog is seed material only. With no registered project, startup initializes or refreshes the instance managed base at `<config_dir>/coding-agents/agents.10.default.json` and, on initialization, creates the `agents.50.personal.no-git.json` stub beside it; it never rewrites a legacy or edited instance file. Registering a project later gives that project its own managed base.
 
-**Existing registrations are snapshots.** `agents.30.instance.no-git.json` stores registered snapshots and profiles separately; it is not a catalog input layer. This catalog contract does not specify collection for every agent or profile (tracked separately in #2432/#2436). Adding an agent from the catalog copies `label`, `command`, `color`, `envs`, `isolatedHome`, and, when present, `instructionsFilename` and `configSeed` into `settings.agents[]` (the CLI's `add --from-catalog` does the same). Later catalog changes do not rewrite registered agents. `installCommands`, `updateCommands`, `autoUpdate` and `idleBurst` are catalog-only and are never copied into `settings.agents[]`.
+**Existing registrations are snapshots.** `agents.30.instance.no-git.json` stores registered snapshots and profiles separately; it is not a catalog input layer. This catalog contract does not specify collection for every agent or profile (tracked separately in #2432/#2436). Adding an agent from the catalog copies `label`, `command`, `color`, `envs`, `isolatedHome`, and, when present, `instructionsFilename` and `configSeed` into `settings.agents[]` (the CLI's `add --from-catalog` does the same). Later catalog changes do not rewrite registered agents. `installCommands`, `updateCommands`, `autoUpdate` and `idleBurst` are catalog-only and are never copied into `settings.agents[]`. `instructionsMaxBytes` is the opposite: it exists only on the registered agent and is never copied from the catalog (see [Instructions file size limit](#instructions-file-size-limit)).
 
 ### The optional project patch
 
@@ -383,6 +383,42 @@ If migration cannot resume, reconcile it by hand:
 6. Restart AC: it initializes a fresh managed base and preserves your reconciled local file.
 
 There is no repair command that deletes or overwrites these files. An unsupported lock or hard-link filesystem stops migration safely instead of publishing a partial local file; move the project to a supported local filesystem or reconcile by hand.
+
+## Instructions file size limit
+
+Some coding agents read only the first part of a long instructions file. At launch, AC compares the size of the file it generates, in UTF-8 bytes, with the agent's limit. If the file is larger, AC shows a warning with the agent, the file size, the limit and the excess. The session starts anyway, and AC never shortens the content. For Antigravity, AC splits it instead (see below).
+
+| Agent command | Default limit |
+|---|---|
+| `agy`, `antigravity` | 24000 bytes ([Antigravity documentation](https://antigravity.google/docs/rules.md)) |
+| Any other | None, so no warning unless you set a limit: AC has no verified one |
+
+To change the limit, open **Settings > Coding Agents** and set **Maximum size (bytes)** on the agent. You can set it for any agent, including one without a default. Leave it blank to go back to the default.
+
+The value is saved as `instructionsMaxBytes` on the registered agent (see [Settings](../reference/settings.md)). The defaults are part of AgentsCommander, not of the catalog, so they also apply to agents you registered before this setting existed. Do not put `instructionsMaxBytes` in `agents.40.project.json` or `agents.50.personal.no-git.json`: their `schemaVersion: 1` format does not recognize it, and an unknown field invalidates that whole layer.
+
+### Antigravity: long instructions are split
+
+When the instructions of an `agy` or `antigravity` agent are larger than its limit, AC writes them as several files that Antigravity loads together:
+
+- the instructions file (`AGENTS.md`, or the agent's own filename) holds part 1;
+- `.agents/rules/agentscommander-part-02.md`, `-03.md` and so on hold the rest.
+
+Every file starts with a short header ("part 2 of 3"). AC cuts only at line breaks. At each launch it removes the parts it wrote before, also when you launch a different coding agent, and it does not touch other files under `.agents/`. Do not edit the parts: they are replaced at the next launch. AC adds a rule to `.ac/.gitignore` so Git ignores them.
+
+AC keeps a single file, and shows the size warning, when it cannot split:
+
+- the limit is below 1024 bytes, or more than 99 parts would be needed;
+- the instructions are a single line;
+- `.agents` or `.agents/rules` is a link or is not a folder, or a file of yours already uses the name of a part;
+- the agent has a [config seed](../features/config-seed.md) whose destination is `.agents`, because the seed can replace that folder.
+
+A line longer than the limit is never cut. It goes alone in one part, and the warning names that file.
+
+AC also warns in two cases where Antigravity may not load everything:
+
+- **The generated files add up to more than 54000 bytes.** Antigravity gives all always-on and global rules one shared budget of 20,000 tokens. Above it, the largest files are shown only as paths. AC estimates this from the size: it does not count tokens or your global rules.
+- **The instructions contain `@[label](path)` includes.** Antigravity expands them after AC measures the files. In parts 2 and up, a relative path is looked up from `.agents/rules/`. Use absolute paths, or paste the content.
 
 ## Switching the coding agent per session
 

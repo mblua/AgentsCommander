@@ -76,8 +76,25 @@ pub(crate) struct WebSessionCreate {
     pub(crate) session_name: Option<String>,
     pub(crate) agent_id: Option<String>,
     pub(crate) agent_label: Option<String>,
+    pub(crate) git_repos: Vec<crate::session::session::SessionRepo>,
+    pub(crate) skip_auto_resume: bool,
     pub(crate) resolved_spawn: Option<crate::config::agent_command::AgentSpawnCommand>,
     pub(crate) resolved_agent_host_shell: Option<crate::pty::backend::ResolvedAgentHostShell>,
+    pub(crate) selection_intent: crate::commands::session::CreateSelectionIntent,
+}
+
+pub(crate) struct WebSessionRestart {
+    pub(crate) uuid: Uuid,
+    pub(crate) agent_id: Option<String>,
+    pub(crate) requested_profile: Option<String>,
+    pub(crate) skip_auto_resume: Option<bool>,
+    pub(crate) activate_after: bool,
+}
+
+pub(crate) struct WebRootAgentCreate {
+    pub(crate) agent_id: Option<String>,
+    pub(crate) requested_profile: Option<String>,
+    pub(crate) activate_after: bool,
 }
 
 pub(crate) use agent_update_dispatch::AgentUpdateOperations;
@@ -164,6 +181,37 @@ pub(crate) trait WebOperations:
     fn agency_update<'a>(
         &'a self,
     ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
+    fn list_temp_rooms<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>> {
+        Box::pin(async { Err("list_temp_rooms unavailable".into()) })
+    }
+    fn get_session_context(&self, _uuid: Uuid) -> Result<Option<u8>, String> {
+        Err("get_session_context unavailable".into())
+    }
+    fn telegram_list_bridges<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>> {
+        Box::pin(async { Err("telegram_list_bridges unavailable".into()) })
+    }
+    fn restart_session<'a>(
+        &'a self,
+        _session_mgr: &'a Arc<tokio::sync::RwLock<SessionManager>>,
+        _pty_mgr: &'a Arc<Mutex<PtyManager>>,
+        _settings: &'a SettingsState,
+        _request: WebSessionRestart,
+    ) -> Pin<Box<dyn Future<Output = Result<SessionInfo, String>> + Send + 'a>> {
+        Box::pin(async { Err("restart_session unavailable".into()) })
+    }
+    fn create_root_agent_session<'a>(
+        &'a self,
+        _session_mgr: &'a Arc<tokio::sync::RwLock<SessionManager>>,
+        _pty_mgr: &'a Arc<Mutex<PtyManager>>,
+        _settings: &'a SettingsState,
+        _request: WebRootAgentCreate,
+    ) -> Pin<Box<dyn Future<Output = Result<SessionInfo, String>> + Send + 'a>> {
+        Box::pin(async { Err("create_root_agent_session unavailable".into()) })
+    }
 }
 
 pub(crate) struct WebCommandsDispatcher {
@@ -299,6 +347,9 @@ async fn dispatch_with_target(
     if let Some(result) = dispatch_configuration_command(state, cmd, args).await {
         return result;
     }
+    if let Some(result) = session_dispatch::dispatch_session_command(state, cmd, args).await {
+        return result;
+    }
 
     match cmd {
         "get_project_color_palette" | "edit_project_color_palette" => {
@@ -315,20 +366,6 @@ async fn dispatch_with_target(
                 Some(&root),
             )
             .await
-        }
-        // --- Session commands ---
-        "list_sessions"
-        | "get_active_session"
-        | "drain_session_warnings"
-        | "create_session"
-        | "destroy_session"
-        | "switch_session"
-        | "rename_session"
-        | "set_last_prompt"
-        | "pty_resize"
-        | "subscribe_session"
-        | "get_pty_size" => {
-            session_dispatch::dispatch_session_command(state, cmd, args).await
         }
 
         // --- PTY commands ---

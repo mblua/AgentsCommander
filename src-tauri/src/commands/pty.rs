@@ -657,6 +657,14 @@ pub(crate) fn detach_terminal_output<R: tauri::Runtime>(
     Ok(())
 }
 
+pub(crate) fn session_context_for_app<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    uuid: Uuid,
+) -> Option<u8> {
+    let scraper = app.try_state::<Arc<crate::pty::context_scrape::ContextScraper>>()?;
+    scraper.last_reading(uuid)
+}
+
 /// The last context reading for a session, for a frontend that just mounted and
 /// missed the `session_context` event.
 ///
@@ -665,10 +673,7 @@ pub(crate) fn detach_terminal_output<R: tauri::Runtime>(
 #[tauri::command]
 pub fn get_session_context(app: AppHandle, session_id: String) -> Result<Option<u8>, String> {
     let uuid = Uuid::parse_str(&session_id).map_err(|e| e.to_string())?;
-    let Some(scraper) = app.try_state::<Arc<crate::pty::context_scrape::ContextScraper>>() else {
-        return Ok(None);
-    };
-    Ok(scraper.last_reading(uuid))
+    Ok(session_context_for_app(&app, uuid))
 }
 
 /// Every published weekly-quota reading, keyed by AGENT id, for a frontend that just

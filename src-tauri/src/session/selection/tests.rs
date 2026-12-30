@@ -843,3 +843,147 @@ fn issue_3950_native_compatibility() {
     );
     println!("\nISSUE3950_CONTROL_OK case=issue_3950_native_compatibility");
 }
+
+type MockRt = tauri::test::MockRuntime;
+type MockTx = SelectionTransaction<MockRt>;
+type Lf<'a, T> = LifecycleFuture<'a, T>;
+type Res<T> = Result<T, String>;
+type Lease = LifecycleLease;
+type Outcome = LifecycleEntryOutcome;
+
+struct FakeRootExec {
+    result: Res<SessionInfo>,
+    reuse_live: bool,
+}
+
+impl LifecycleExecutor<MockTx> for FakeRootExec {
+    fn prepare<'a>(
+        &'a self,
+        _: &'a MockTx,
+        _: Uuid,
+        _: Option<Uuid>,
+        _: bool,
+        _: Option<&'a str>,
+    ) -> Lf<'a, Res<LifecycleAdmission>> {
+        Box::pin(async {
+            let receipt = Arc::new(std::sync::atomic::AtomicU8::new(1));
+            Ok(LifecycleAdmission::Ready(Lease::new(Box::new(()), receipt)))
+        })
+    }
+    fn validate<'a>(&'a self, _: &'a MockTx, _: &'a mut Lease) -> Lf<'a, bool> {
+        Box::pin(async { true })
+    }
+    fn has_claim(&self, _: &Lease) -> bool {
+        false
+    }
+    fn release(&self, _: Lease) -> bool {
+        true
+    }
+    fn ensure_root_directory(&self, effect: LifecycleEffectGuard) -> Res<String> {
+        effect.complete(Ok(Some("/tmp/root".into())));
+        Ok("/tmp/root".into())
+    }
+    fn destroy<'a>(&'a self, _: &'a MockTx, _: DestroyRequest) -> Lf<'a, Res<DestroyOutcome>> {
+        panic!("unused")
+    }
+    fn restart<'a>(&'a self, _: &'a MockTx, _: RestartJobRequest, _: &'a Lease) -> Lf<'a, Outcome> {
+        panic!("unused")
+    }
+    fn root<'a>(&'a self, tx: &'a MockTx, _: RootJobRequest, _: &'a Lease) -> Lf<'a, Outcome> {
+        Box::pin(async move {
+            if self.reuse_live {
+                let effect = tx
+                    .start_lifecycle_effect(LifecycleEffectSlot::Publication)
+                    .expect("publication effect");
+                effect.complete(Ok(None));
+                tx.observe_reuse_live_result(&self.result);
+            }
+            Outcome::Returned(self.result.clone())
+        })
+    }
+    fn conditional_close<'a>(
+        &'a self,
+        _: &'a MockTx,
+        _: crate::pty::manager::ResponseCloseTicket,
+    ) -> Lf<'a, Res<()>> {
+        panic!("unused")
+    }
+    fn reconcile<'a>(&'a self, _: &'a MockTx) -> Lf<'a, ()> {
+        panic!("unused")
+    }
+    fn complete_retirement<'a>(&'a self, _: &'a MockTx, _: Uuid) -> Lf<'a, ()> {
+        panic!("unused")
+    }
+    fn execute_fixture<'a>(
+        &'a self,
+        _: &'a MockTx,
+        _: OpaqueFixtureInput,
+    ) -> Lf<'a, OpaqueFixtureOutput> {
+        panic!("unused")
+    }
+}
+
+async fn run_root_disposition_case(mode: FakeRootExec) -> Res<(SessionInfo, bool)> {
+    let manager = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let coordinator = SelectionCoordinator::new(manager.clone(), CancellationToken::new());
+    let app = tauri::test::mock_builder()
+        .manage(manager)
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let executor: Arc<dyn LifecycleExecutor<MockTx>> = Arc::new(mode);
+    coordinator
+        .start_with_host::<MockRt>(app.handle().clone(), Some(executor.clone()))
+        .unwrap();
+    coordinator.submit_restore_first().await.unwrap().finish();
+    let request = RootJobRequest {
+        requested_agent_id: None,
+        requested_profile: None,
+        skip_auto_resume_for_new_session: false,
+        intent: TrustedCreateIntent::Background,
+        select_after: false,
+    };
+    let outcome = coordinator
+        .root_lifecycle_with_disposition_and_host::<MockRt>(
+            app.handle().clone(),
+            request,
+            Some(executor),
+        )
+        .await;
+    coordinator.close_and_join().await;
+    outcome
+}
+
+#[tokio::test]
+async fn root_lifecycle_with_disposition_reports_reuse_started_and_err() {
+    use crate::pty::backend::SessionBackendKind::LocalProcess;
+    let seed = SessionManager::new()
+        .create_session(
+            "shell".into(),
+            vec![],
+            "/tmp/root".into(),
+            None,
+            None,
+            vec![],
+            false,
+            LocalProcess,
+        )
+        .await
+        .unwrap();
+    let info = SessionInfo::from(&seed);
+    for (reuse_live, expected_reused) in [(true, true), (false, false)] {
+        let mode = FakeRootExec {
+            result: Ok(info.clone()),
+            reuse_live,
+        };
+        let (got, reused) = run_root_disposition_case(mode).await.unwrap();
+        assert_eq!((got.id, reused), (info.id.clone(), expected_reused));
+    }
+    let err_mode = FakeRootExec {
+        result: Err("boom".into()),
+        reuse_live: false,
+    };
+    assert_eq!(
+        run_root_disposition_case(err_mode).await.unwrap_err(),
+        "boom"
+    );
+}

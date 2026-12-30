@@ -203,6 +203,7 @@ pub(crate) struct BoardStatus {
     open_count: u64,
     has_blocking: bool,
     rooms: Vec<RoomCount>,
+    projects: Vec<ProjectCount>,
 }
 
 #[derive(serde::Serialize)]
@@ -215,6 +216,15 @@ pub(crate) struct RoomCount {
     question: String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     hidden: bool,
+}
+
+/// The questions of one project that `open_count` includes.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ProjectCount {
+    project_key: String,
+    count: u64,
+    blocking: bool,
 }
 
 fn normalized_path(root: &str, depth: usize) -> Option<(String, bool)> {
@@ -897,6 +907,7 @@ impl QuestionStore {
         let mut open_count = 0;
         let mut has_blocking = false;
         let mut rooms = BTreeMap::new();
+        let mut projects = BTreeMap::new();
         for (root, room, blocking, question) in pending {
             if archived.excludes(&root) {
                 continue;
@@ -918,11 +929,24 @@ impl QuestionStore {
             }
             open_count += 1;
             has_blocking |= blocking;
+            if let Some((_, path, _)) = owner_project(&root) {
+                let project =
+                    projects
+                        .entry(hash_path(&path))
+                        .or_insert_with_key(|key| ProjectCount {
+                            project_key: key.clone(),
+                            count: 0,
+                            blocking: false,
+                        });
+                project.count += 1;
+                project.blocking |= blocking;
+            }
         }
         Ok(BoardStatus {
             open_count,
             has_blocking,
             rooms: rooms.into_values().collect(),
+            projects: projects.into_values().collect(),
         })
     }
 

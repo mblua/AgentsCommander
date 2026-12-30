@@ -15,12 +15,16 @@ pub(crate) fn validate_temp_room_sender_route(
     is_master: bool,
     saw_session_token: bool,
 ) -> Result<(), &'static str> {
+    if root_agent::is_root_agent_target(to) {
+        if !saw_session_token || is_master {
+            return Err("Temporary Room sender requires its live session token");
+        }
+        return Ok(());
+    }
     if !is_master && !saw_session_token {
         return Err("Temporary Room sender requires its live session token");
     }
-    if root_agent::is_root_agent_target(to)
-        || teams::verified_wg_coordinator_target(to, project_paths).is_some()
-    {
+    if teams::verified_wg_coordinator_target(to, project_paths).is_some() {
         return Ok(());
     }
     Err("Temporary Rooms can only message the Root Agent and verified Room orchestrator replicas")
@@ -99,9 +103,9 @@ impl MailboxPoller {
         path: &Path,
         msg: &OutboxMessage,
         outbox_project: &Option<String>,
-        authentication: (bool, bool),
+        authentication: (super::notice::OutboxOrigin, bool, bool),
     ) -> OutboxStage {
-        let (is_master, saw_session_token) = authentication;
+        let (origin, is_master, saw_session_token) = authentication;
         let paths = outbox_route_project_paths(app, outbox_project).await;
         if let Err(reason) =
             validate_temp_room_sender_route(&msg.to, &paths, is_master, saw_session_token)
@@ -109,6 +113,19 @@ impl MailboxPoller {
             return Ok(std::ops::ControlFlow::Break(
                 self.reject_message(path, msg, reason).await,
             ));
+        }
+        if root_agent::is_root_agent_target(&msg.to) {
+            let check = super::root_policy::validate_root_recipient_auth(
+                origin,
+                is_master,
+                saw_session_token,
+            )
+            .and_then(|()| super::root_policy::validate_root_recipient_flags(msg));
+            if let Err(reason) = check {
+                return Ok(std::ops::ControlFlow::Break(
+                    self.reject_message(path, msg, reason).await,
+                ));
+            }
         }
         let payload = match crate::config::config_dir() {
             Some(base) => validate_temp_room_sender_payload(msg, &base),

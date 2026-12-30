@@ -1,8 +1,10 @@
 import { Component, Show, createEffect, onCleanup, onMount } from "solid-js";
 import { sidebarCompact } from "../../shared/sidebar-compact";
+import { onShowRoomRequested } from "../../shared/show-room";
 import { settingsStore } from "../../shared/stores/settings";
 import type { MainSidebarSide } from "../../shared/types";
 import { createRailReveal } from "../rail-reveal";
+import { revealRoom } from "../room-reveal";
 import type { ProjectState } from "../stores/project";
 import { railHeldBy } from "../stores/rail-hold";
 import { roomStopsStore } from "../stores/room-stops";
@@ -20,6 +22,16 @@ interface SidebarBodyProps {
   scrollRef: (element: HTMLDivElement) => void;
   /** The first session list is applied; before that, rooms look as if they had no sessions. */
   ready: boolean;
+}
+
+const MENUS = ".session-context-menu, .session-context-flyout";
+
+/** Every menu of the sidebar closes on a `click` in `window`, but the right click that
+ * opens another one never gets there. */
+function closeOpenMenus({ target }: MouseEvent): void {
+  if (!document.querySelector(MENUS)) return;
+  if (target instanceof Element && target.closest(MENUS)) return;
+  window.dispatchEvent(new Event("click"));
 }
 
 /** `Rooms` and `Updates`. The order button is not a tab, so it stays out of the `tablist`. */
@@ -103,6 +115,11 @@ const ViewTabs: Component = () => {
 
 const SidebarBody: Component<SidebarBodyProps> = (props) => {
   onMount(() => onCleanup(roomStopsStore.start()));
+  onMount(() => {
+    window.addEventListener("contextmenu", closeOpenMenus, true);
+    onCleanup(() => window.removeEventListener("contextmenu", closeOpenMenus, true));
+  });
+  onMount(() => onCleanup(onShowRoomRequested(revealRoom)));
   createEffect(() => {
     if (props.ready) onCleanup(startRoomStopsRecorder());
   });

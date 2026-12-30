@@ -30,8 +30,12 @@ use crate::commands::session::resume_probe::effective_codex_home_for_backend;
 use crate::commands::session::resume_probe::injected_claude_config_dir_for_copy;
 use crate::commands::session::resume_probe::should_inject_continue;
 use crate::commands::session::resume_probe::should_inject_fresh_session_id;
+use crate::config::agent_command::InstructionsSizeLimit;
+use crate::config::session_context::InstructionsTarget;
+use crate::config::session_context::MaterializedContext;
 use crate::config::settings::SettingsState;
 use crate::pty::backend::SessionBackendKind;
+use crate::pty::container_paths::ContainerEnvWarning;
 use crate::pty::container_paths::CLAUDE_CONFIG_DIR_KEY;
 use crate::resource_monitor::ResourceMonitorState;
 use crate::session::manager::SessionManager;
@@ -42,6 +46,8 @@ use crate::session::session::SessionStatus;
 use std::sync::Arc;
 use tauri::Manager;
 use uuid::Uuid;
+
+pub const WARNING_KIND_INSTRUCTIONS_TOO_LARGE: &str = "instructions-too-large";
 
 pub(crate) async fn prepare<'a: 'b, 'b, R: tauri::Runtime>(
     ctx: &'b CreateBodyContext<'a, R>,
@@ -277,27 +283,39 @@ pub(crate) async fn prepare_instructions<'a: 'b, 'b, R: tauri::Runtime>(
     // configured agent's filename for cleanup. Computed under a single settings
     // read guard that is dropped before any filesystem I/O (no guard across the
     // materialize call).
-    let (target_filename, managed_filenames, auto_self_clear) = {
+    let (target, auto_self_clear, size_limit) = {
         let settings_state = app.state::<SettingsState>();
         let cfg = match settings_state.current_read().await {
             Ok(cfg) => cfg,
             Err(error) => return Err(rollback_context(ctx, input, error.to_string()).await),
         };
+        let size_limit = crate::config::agent_command::resolve_instructions_size_limit(
+            input.pending.agent_id.as_deref(),
+            &cfg,
+            input.pending.agent_kind,
+        );
         let managed = crate::config::agent_command::managed_instructions_filenames(&cfg);
         let target = crate::config::agent_command::resolve_target_filename(
             input.pending.agent_id.as_deref(),
             &cfg,
             input.pending.context_target,
-        );
+        )
+        .map(|filename| InstructionsTarget {
+            filename,
+            managed_filenames: managed,
+            split_limit: size_limit
+                .as_ref()
+                .and_then(InstructionsSizeLimit::split_bytes),
+        });
         // Resolve under the same guard; no second lock is held across I/O.
         // Eligibility is an explicit direct-shell capability, independent of
         // CodingAgentKind provider tuning.
         let auto_self_clear =
             resolve_launch_auto_self_clear(&cfg, shell, cwd, input.pending.is_coordinator);
-        (target, managed, auto_self_clear)
+        (target, auto_self_clear, size_limit)
     };
 
-    if let Some(ref target_filename) = target_filename {
+    if let Some(ref target) = target {
         if owned_replacement.is_some() {
             revalidate_owned_create_effect(
                 create_owner,
@@ -325,8 +343,7 @@ pub(crate) async fn prepare_instructions<'a: 'b, 'b, R: tauri::Runtime>(
         let context_result = run_context_work(
             ctx,
             ContextWorkInput {
-                target_filename,
-                managed_filenames: &managed_filenames,
+                target,
                 container_repos: &input.pending.container_repos,
                 skip_auto_resume: input.pending.skip_auto_resume,
                 is_coordinator: input.pending.is_coordinator,
@@ -343,7 +360,10 @@ pub(crate) async fn prepare_instructions<'a: 'b, 'b, R: tauri::Runtime>(
             }
         };
         match context_result {
-            Ok(_) => {}
+            Ok(Some(written)) => {
+                warn_oversized_instructions(&mut input, size_limit, &target.filename, &written);
+            }
+            Ok(None) => {}
             Err(e) => {
                 notify_replica_context_failure(app, owned_replacement, &e);
                 return Err(rollback_context(ctx, input, e).await);
@@ -352,6 +372,30 @@ pub(crate) async fn prepare_instructions<'a: 'b, 'b, R: tauri::Runtime>(
     }
 
     backend::spawn(ctx, input).await
+}
+
+/// Queues one session warning when the agent may not read all of the instructions files
+/// just written. Without a limit it does nothing; it never fails the launch.
+fn warn_oversized_instructions(
+    input: &mut ContextReady,
+    size_limit: Option<InstructionsSizeLimit>,
+    filename: &str,
+    written: &MaterializedContext,
+) {
+    let Some(limit) = size_limit else { return };
+    let files: Vec<(&str, u64)> = written
+        .files
+        .iter()
+        .map(|file| (file.name.as_str(), file.bytes))
+        .collect();
+    let reason = written.unsplit_reason.as_deref();
+    if let Some(message) = limit.launch_notice(&files, reason, written.has_includes) {
+        input.session_env_warnings.push(ContainerEnvWarning {
+            key: filename.to_string(),
+            kind: WARNING_KIND_INSTRUCTIONS_TOO_LARGE,
+            message,
+        });
+    }
 }
 
 /// Releases the launch permit, drops the manager and rolls back the pre-created
@@ -499,8 +543,7 @@ fn inject_other_provider_resume_args(
 }
 
 struct ContextWorkInput<'a> {
-    target_filename: &'a str,
-    managed_filenames: &'a [String],
+    target: &'a InstructionsTarget,
     container_repos: &'a Option<crate::pty::container_repos::RepoMountResolution>,
     skip_auto_resume: bool,
     is_coordinator: bool,
@@ -511,10 +554,9 @@ struct ContextWorkInput<'a> {
 async fn run_context_work<R: tauri::Runtime>(
     ctx: &CreateBodyContext<'_, R>,
     input: ContextWorkInput<'_>,
-) -> Result<Result<Option<String>, String>, impl std::fmt::Display + use<R>> {
+) -> Result<Result<Option<MaterializedContext>, String>, impl std::fmt::Display + use<R>> {
     let ContextWorkInput {
-        target_filename,
-        managed_filenames,
+        target,
         container_repos,
         skip_auto_resume,
         is_coordinator,
@@ -538,8 +580,7 @@ async fn run_context_work<R: tauri::Runtime>(
         // at :1470, ~500 lines above, so the value read here is final. `true` means AC
         // is deliberately NOT resuming: a fresh conversation begins.
         let start_fresh = skip_auto_resume;
-        let target_filename = target_filename.to_owned();
-        let managed_filenames = managed_filenames.to_vec();
+        let target = target.clone();
         let container_repos = container_repos.clone();
         move || {
             #[cfg(test)]
@@ -560,8 +601,7 @@ async fn run_context_work<R: tauri::Runtime>(
             use crate::config::session_context as ctx_file;
             let context_result = ctx_file::materialize_agent_context_file_with_filename_activated(
                 &cwd,
-                &target_filename,
-                &managed_filenames,
+                &target,
                 is_coordinator,
                 auto_self_clear,
                 container_repos.as_ref(),

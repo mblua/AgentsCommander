@@ -107,6 +107,14 @@ fn note_room_edge<R: Runtime>(app: &AppHandle<R>, id: Uuid, busy: bool) {
     });
 }
 
+fn emit_session_busy<R: Runtime>(app: &AppHandle<R>, id: Uuid) {
+    crate::web::event_broadcast::broadcast_all_r(
+        app,
+        "session_busy",
+        &serde_json::json!({ "id": id.to_string() }),
+    );
+}
+
 impl IdleDetector {
     pub(crate) fn for_app_run(
         owners: &crate::AppOwners,
@@ -178,11 +186,7 @@ impl IdleDetector {
                 response_close_for_busy.observe_detector(id, true, std::time::Instant::now());
                 log::debug!("[idle] >>> EMIT session_busy for {}", &id.to_string()[..8]);
                 if let Some(app) = handle_for_busy.get() {
-                    let _ = tauri::Emitter::emit(
-                        app,
-                        "session_busy",
-                        serde_json::json!({ "id": id.to_string() }),
-                    );
+                    emit_session_busy(app, id);
                     note_room_edge(app, id, true);
                     let session_mgr = app.state::<Arc<tokio::sync::RwLock<SessionManager>>>();
                     let mgr_clone = session_mgr.inner().clone();

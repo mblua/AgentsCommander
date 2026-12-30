@@ -35,7 +35,7 @@ impl PageSlot {
     }
 }
 
-fn board_address(bind: &str, port: u16) -> Option<SocketAddr> {
+pub(crate) fn board_address(bind: &str, port: u16) -> Option<SocketAddr> {
     let ip = match bind.parse().ok()? {
         IpAddr::V4(Ipv4Addr::UNSPECIFIED) => Ipv4Addr::LOCALHOST.into(),
         IpAddr::V6(Ipv6Addr::UNSPECIFIED) => Ipv6Addr::LOCALHOST.into(),

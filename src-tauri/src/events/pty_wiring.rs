@@ -12,7 +12,11 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 
 impl<R: Runtime> ContextEventSink for AppHandle<R> {
     fn emit(&self, payload: ContextUsagePayload) {
-        let _ = tauri::Emitter::emit(self, "session_context", payload);
+        crate::web::event_broadcast::broadcast_all_r(
+            self,
+            "session_context",
+            &serde_json::json!(payload),
+        );
     }
 }
 

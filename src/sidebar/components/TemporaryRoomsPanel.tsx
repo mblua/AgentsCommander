@@ -22,7 +22,7 @@ import {
 import type { AcWorkgroup, Session, TelegramBotConfig } from "../../shared/types";
 import { launchErrorMessage } from "../../shared/launch-errors";
 import { toastStore } from "../../shared/stores/toasts";
-import { registerRoomOpener } from "../room-opener";
+import { registerRoomMenu, registerRoomOpener } from "../room-opener";
 import { sessionsStore } from "../stores/sessions";
 import { tempRoomsStore, tempRoomWorkgroup } from "../stores/temp-rooms";
 import {
@@ -318,14 +318,31 @@ const TemporaryRoomsPanel: Component = () => {
     }
   };
 
+  const listedRoom = (wg: AcWorkgroup): TempRoomInfo | undefined => {
+    const path = normalizeProjectPathForCompare(wg.path);
+    return rooms().find((r) => normalizeProjectPathForCompare(r.path) === path);
+  };
+
   // The row's click, except that a failed switch reaches the opener, which shows it.
   const openTempRoom = async (wg: AcWorkgroup) => {
-    const path = normalizeProjectPathForCompare(wg.path);
-    const room = rooms().find((r) => normalizeProjectPathForCompare(r.path) === path);
+    const room = listedRoom(wg);
     if (!room) throw new Error(`${wg.name} is no longer in the list.`);
     await showOrRestart(room);
   };
   onCleanup(registerRoomOpener("temporary", openTempRoom));
+
+  const openAgentMenu = (e: MouseEvent, room: TempRoomInfo) => {
+    e.preventDefault();
+    e.stopPropagation();
+    closeMenus();
+    setMenuBots(null);
+    setAgentMenu({ x: e.clientX, y: e.clientY, room });
+  };
+  onCleanup(registerRoomMenu(KEY, (event, wg) => {
+    const room = listedRoom(wg);
+    if (room) openAgentMenu(event, room);
+  }));
+
   // An unanswered picker counts as cancelled, or its room would stay opening.
   onCleanup(() => picker()?.resolve(null));
 
@@ -697,13 +714,7 @@ const TemporaryRoomsPanel: Component = () => {
                   data-ac-testid={`tempRoom.${room.name}.row`}
                   onClick={() => void rowClick(room)}
                   onKeyDown={onRowKey(() => void rowClick(room))}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    closeMenus();
-                    setMenuBots(null);
-                    setAgentMenu({ x: e.clientX, y: e.clientY, room });
-                  }}
+                  onContextMenu={(e) => openAgentMenu(e, room)}
                 >
                   <RowKeyProxy label={room.name} />
                   <div class={`session-item-status ${sessionDotClass(session())}`} />

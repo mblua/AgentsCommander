@@ -34,21 +34,21 @@ AC seeds `.ac/default.claude/` into each room replica when it creates the replic
   "PreToolUse": [
     {
       "matcher": "Bash",
-      "hooks": [{ "type": "command", "command": "node .claude/hooks/ac_rtk_claude_Bash.js" }]
+      "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/ac_rtk_claude_Bash.js\"" }]
     },
     {
       "matcher": "PowerShell",
-      "hooks": [{ "type": "command", "command": "node .claude/hooks/ac_rtk_claude_PowerShell.js" }]
+      "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/ac_rtk_claude_PowerShell.js\"" }]
     },
     {
       "matcher": "Read|Grep|Glob|Edit|Write|NotebookEdit",
-      "hooks": [{ "type": "command", "command": "node .claude/hooks/ac_rtk_claude_Tools.js" }]
+      "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/ac_rtk_claude_Tools.js\"" }]
     }
   ],
   "PostToolUse": [
     {
       "matcher": "Read|Grep|Glob|Edit|Write|NotebookEdit",
-      "hooks": [{ "type": "command", "command": "node .claude/hooks/ac_rtk_claude_Tools.js" }]
+      "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/ac_rtk_claude_Tools.js\"" }]
     }
   ]
 }
@@ -103,7 +103,7 @@ RTK ships its own Claude Code hook, and [RTK usage and per-agent statistics](../
 
 | | AC hooks | RTK hook |
 |---|---|---|
-| Command | `node .claude/hooks/ac_rtk_claude_Bash.js`, `node .claude/hooks/ac_rtk_claude_PowerShell.js` and `node .claude/hooks/ac_rtk_claude_Tools.js` | `rtk hook claude` |
+| Command | `node "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/ac_rtk_claude_Bash.js"`, `node "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/ac_rtk_claude_PowerShell.js"` and `node "${CLAUDE_PROJECT_DIR:-.}/.claude/hooks/ac_rtk_claude_Tools.js"` | `rtk hook claude` |
 | Installed by | AgentsCommander, when it seeds a replica | You, by running `rtk init` |
 | Registered in | the replica's `.claude/settings.local.json` | the Claude Code settings you point `rtk init` at |
 | Matchers registered | `Bash` and `PowerShell` on `PreToolUse`, plus `Read\|Grep\|Glob\|Edit\|Write\|NotebookEdit` on both `PreToolUse` and `PostToolUse` | `Bash` only |

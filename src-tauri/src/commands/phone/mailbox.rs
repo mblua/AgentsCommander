@@ -5,7 +5,10 @@ use crate::config::coordinator_clocks::CoordinatorClocksState;
 use crate::config::sessions_persistence::CreationGateEnforcement;
 use crate::config::settings::SettingsState;
 use crate::phone::mailbox::browser::snapshot::WebBrowserSnapshot;
-use crate::phone::mailbox::host::{BrowserHost, MailboxHost, MailboxSessionCreate, QuestionHost};
+use crate::phone::mailbox::host::{
+    BrowserHost, MailboxHost, MailboxSessionCreate, QuestionHost, RootWakeOutcome,
+    TelegramTransferHost,
+};
 use crate::pty::manager::PtyManager;
 use crate::question_board::store::{QuestionBoardState, QuestionStore};
 use crate::question_board::QUESTION_BOARD_CHANGED_EVENT;
@@ -16,10 +19,14 @@ use crate::session::maintenance::PendingSelfClear;
 use crate::session::manager::SessionManager;
 use crate::session::purge_guard::PurgeGuard;
 use crate::session::selection::{
-    OwnedReplacementContinuation, SelectionCoordinator, TrustedRestartIntent,
+    OwnedReplacementContinuation, RootJobRequest, SelectionCoordinator, SelectionCoordinatorError,
+    TrustedCreateIntent, TrustedRestartIntent,
 };
 use crate::session::session::{SessionCommunication, SessionInfo};
 use crate::shutdown::ShutdownSignal;
+use crate::telegram::transfer_contract::{
+    BridgeSummary, ConfiguredBotSummary, DetachSpec, TransferOutcome, TransferSpec,
+};
 use crate::{AppOutbox, MasterToken};
 use futures::future::BoxFuture;
 use std::sync::{Arc, Mutex};
@@ -181,6 +188,34 @@ impl<R: tauri::Runtime> MailboxHost for tauri::AppHandle<R> {
         crate::commands::pty::note_post_boundary_content_to_session(self, session_id).await
     }
 
+    async fn ensure_root_agent_session_for_wake(&self) -> Result<RootWakeOutcome, String> {
+        let Some(coordinator) = self
+            .try_state::<SelectionCoordinator>()
+            .map(|state| state.inner().clone())
+        else {
+            return Err(SelectionCoordinatorError::Unavailable.to_string());
+        };
+        let (info, reused_live) = coordinator
+            .root_lifecycle_with_disposition(
+                self.clone(),
+                RootJobRequest {
+                    requested_agent_id: None,
+                    requested_profile: None,
+                    skip_auto_resume_for_new_session: true,
+                    intent: TrustedCreateIntent::Background,
+                    select_after: false,
+                },
+            )
+            .await?;
+        let session_id = Uuid::parse_str(&info.id)
+            .map_err(|error| format!("Failed to parse Root Agent session id: {error}"))?;
+        Ok(if reused_live {
+            RootWakeOutcome::ReusedLive(session_id)
+        } else {
+            RootWakeOutcome::Started(session_id)
+        })
+    }
+
     fn spawn_background(&self, future: BoxFuture<'static, ()>) {
         drop(tauri::async_runtime::spawn(future));
     }
@@ -213,6 +248,27 @@ impl<R: tauri::Runtime> QuestionHost for tauri::AppHandle<R> {
             QUESTION_BOARD_CHANGED_EVENT,
             &serde_json::json!({ "openCount": open_count }),
         );
+    }
+}
+
+impl<R: tauri::Runtime> TelegramTransferHost for tauri::AppHandle<R> {
+    async fn list_telegram_bridges(&self) -> Result<Vec<BridgeSummary>, String> {
+        crate::commands::telegram::transfer::list_active_bridges(self).await
+    }
+
+    async fn configured_telegram_bots(&self) -> Result<Vec<ConfiguredBotSummary>, String> {
+        crate::commands::telegram::transfer::configured_bots(self).await
+    }
+
+    async fn execute_telegram_transfer(
+        &self,
+        spec: TransferSpec,
+    ) -> Result<TransferOutcome, String> {
+        crate::commands::telegram::transfer::execute_transfer(self, spec).await
+    }
+
+    async fn execute_telegram_detach(&self, spec: DetachSpec) -> Result<TransferOutcome, String> {
+        crate::commands::telegram::transfer::execute_detach(self, spec).await
     }
 }
 

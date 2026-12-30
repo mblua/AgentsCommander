@@ -197,3 +197,200 @@ async fn runtime_prompt_finds_state_registered_during_incoming_and_releases_guar
         ]
     );
 }
+
+async fn create_test_session(manager: &SessionManager, working_directory: &str) -> Uuid {
+    manager
+        .create_session(
+            "shell".into(),
+            Vec::new(),
+            working_directory.into(),
+            None,
+            None,
+            Vec::new(),
+            false,
+            crate::pty::backend::SessionBackendKind::LocalProcess,
+        )
+        .await
+        .expect("create test session")
+        .id
+}
+
+#[tokio::test]
+async fn outbound_prefix_formats_all_five_session_kinds_and_legacy_wg() {
+    let manager = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let cfg_dir = crate::config::config_dir().expect("config_dir");
+    let temp_room_cwd = cfg_dir
+        .join("temp-room-tr07")
+        .to_string_lossy()
+        .into_owned();
+
+    let (root_id, temp_id, room_id, wg_id, proj_custom_id, plain_id) = {
+        let mgr = manager.read().await.clone();
+        let root_id = create_test_session(&mgr, "/repos/P/.ac/room-1-team").await;
+        mgr.set_is_root_agent(root_id, true).await;
+        mgr.set_context_percent(root_id, Some(42)).await;
+
+        let temp_id = create_test_session(&mgr, &temp_room_cwd).await;
+        mgr.set_context_percent(temp_id, Some(15)).await;
+
+        let room_id = create_test_session(
+            &mgr,
+            "/repos/AgentsCommander_iac/.ac/room-28-ac-dev-team/__agent_coord",
+        )
+        .await;
+        mgr.set_context_percent(room_id, Some(42)).await;
+
+        let wg_id =
+            create_test_session(&mgr, "/repos/AgentsCommander_iac/.ac/wg-5-legacy/__agent_a").await;
+
+        let proj_custom_id =
+            create_test_session(&mgr, "/repos/AgentsCommander_iac/.ac/plans").await;
+        mgr.rename_session(proj_custom_id, "Planner".into())
+            .await
+            .expect("rename proj custom");
+        mgr.set_context_percent(proj_custom_id, Some(8)).await;
+
+        let plain_id = create_test_session(&mgr, "/tmp/custom-work").await;
+        mgr.rename_session(plain_id, "Scratch Shell".into())
+            .await
+            .expect("rename plain");
+
+        (root_id, temp_id, room_id, wg_id, proj_custom_id, plain_id)
+    };
+
+    let app = tauri::test::mock_builder()
+        .manage(Arc::clone(&manager))
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("build app");
+    let handle = app.handle();
+
+    assert_eq!(
+        handle
+            .outbound_prefix(&root_id.to_string())
+            .await
+            .as_deref(),
+        Some("Root Agent - CTX 42%: ")
+    );
+    assert_eq!(
+        handle
+            .outbound_prefix(&temp_id.to_string())
+            .await
+            .as_deref(),
+        Some("tr07 - CTX 15%: ")
+    );
+    assert_eq!(
+        handle
+            .outbound_prefix(&room_id.to_string())
+            .await
+            .as_deref(),
+        Some("AgentsCommander_iac - room-28 - CTX 42%: ")
+    );
+    assert_eq!(
+        handle.outbound_prefix(&wg_id.to_string()).await.as_deref(),
+        Some("AgentsCommander_iac - wg-5 - CTX --%: ")
+    );
+    assert_eq!(
+        handle
+            .outbound_prefix(&proj_custom_id.to_string())
+            .await
+            .as_deref(),
+        Some("AgentsCommander_iac - Planner - CTX 8%: ")
+    );
+    assert_eq!(
+        handle
+            .outbound_prefix(&plain_id.to_string())
+            .await
+            .as_deref(),
+        Some("Scratch Shell - CTX --%: ")
+    );
+}
+
+#[tokio::test]
+async fn outbound_prefix_tracks_live_context_and_rename_and_releases_g1() {
+    let manager = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let id = {
+        let mgr = manager.read().await.clone();
+        let id = create_test_session(&mgr, "/tmp/live-work").await;
+        mgr.rename_session(id, "Initial Name".into())
+            .await
+            .expect("initial rename");
+        id
+    };
+
+    let app = tauri::test::mock_builder()
+        .manage(Arc::clone(&manager))
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("build app");
+    let handle = app.handle();
+    let sid = id.to_string();
+
+    assert_eq!(
+        handle.outbound_prefix(&sid).await.as_deref(),
+        Some("Initial Name - CTX --%: ")
+    );
+    // Confirm G1 read guard is released immediately after outbound_prefix completes.
+    drop(
+        manager
+            .try_write()
+            .expect("G1 must be released after outbound_prefix"),
+    );
+
+    let mgr = manager.read().await.clone();
+    mgr.set_context_percent(id, Some(42)).await;
+    assert_eq!(
+        handle.outbound_prefix(&sid).await.as_deref(),
+        Some("Initial Name - CTX 42%: ")
+    );
+
+    mgr.set_context_percent(id, Some(67)).await;
+    mgr.rename_session(id, "Renamed Live".into())
+        .await
+        .expect("live rename");
+    assert_eq!(
+        handle.outbound_prefix(&sid).await.as_deref(),
+        Some("Renamed Live - CTX 67%: ")
+    );
+
+    mgr.set_context_percent(id, None).await;
+    assert_eq!(
+        handle.outbound_prefix(&sid).await.as_deref(),
+        Some("Renamed Live - CTX --%: ")
+    );
+    drop(
+        manager
+            .try_write()
+            .expect("G1 must stay released after repeated outbound_prefix calls"),
+    );
+}
+
+#[tokio::test]
+async fn outbound_prefix_returns_none_for_invalid_uuid_pending_create_or_missing_manager() {
+    let app_without_manager = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("build app without manager");
+    let valid_uuid = Uuid::new_v4().to_string();
+    assert_eq!(
+        app_without_manager
+            .handle()
+            .outbound_prefix(&valid_uuid)
+            .await,
+        None
+    );
+
+    let manager = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let pending_id = manager
+        .read()
+        .await
+        .insert_pending_session_for_test("/repos/Proj/.ac/room-1-team".into())
+        .await;
+
+    let app = tauri::test::mock_builder()
+        .manage(Arc::clone(&manager))
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("build app with manager");
+    let handle = app.handle();
+
+    assert_eq!(handle.outbound_prefix("not-a-uuid").await, None);
+    assert_eq!(handle.outbound_prefix(&pending_id.to_string()).await, None);
+    assert_eq!(handle.outbound_prefix(&valid_uuid).await, None);
+}

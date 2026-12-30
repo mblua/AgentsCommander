@@ -54,22 +54,12 @@ import {
 type ReplicaLabel = (session: Session | undefined, replica: AcAgentReplica) => string | null;
 
 interface ReplicaActions {
-  proj: { path: string };
+  proj: { path: string; folderName: string };
   resolveReplicaAgentLabel: ReplicaLabel;
   resolveReplicaAgentId: ReplicaLabel;
   resolveReplicaProfileBadge: ReplicaLabel;
   handleReplicaClick: (replica: AcAgentReplica, wg: AcWorkgroup) => void;
-  handleReplicaContextMenu: (
-    e: MouseEvent,
-    s: Session,
-    wg: AcWorkgroup,
-    replica: AcAgentReplica,
-  ) => void;
-  handleReplicaInactiveContextMenu: (
-    e: MouseEvent,
-    wg: AcWorkgroup,
-    replica: AcAgentReplica,
-  ) => void;
+  openReplicaMenu: (e: MouseEvent, wg: AcWorkgroup, replica: AcAgentReplica) => void;
   restartReplicaSession: (id: string) => void;
 }
 
@@ -79,8 +69,7 @@ export function createReplicaRenderer({
   resolveReplicaAgentId,
   resolveReplicaProfileBadge,
   handleReplicaClick,
-  handleReplicaContextMenu,
-  handleReplicaInactiveContextMenu,
+  openReplicaMenu,
   restartReplicaSession,
 }: ReplicaActions) {
   return function renderReplicaItem(
@@ -257,20 +246,20 @@ export function createReplicaRenderer({
           unleashed: unleashedReplicasStore.isUnleashed(replica),
         }}
         data-ac-testid={rowTestId()}
-        onClick={() => handleReplicaClick(replica, wg)}
-        onKeyDown={onRowKey(() => void handleReplicaClick(replica, wg))}
-        onContextMenu={(e) => {
-          const s = session();
-          if (s) {
-            handleReplicaContextMenu(e, s, wg, replica);
-          } else {
-            handleReplicaInactiveContextMenu(e, wg, replica);
-          }
+        onClick={(event) => {
+          if (!event.defaultPrevented) handleReplicaClick(replica, wg);
         }}
+        onKeyDown={onRowKey(() => void handleReplicaClick(replica, wg))}
+        onContextMenu={(e) => openReplicaMenu(e, wg, replica)}
         title={replica.path}
       >
         <RowKeyProxy label={replica.name} />
-        <RoomQuestions path={replica.path} coord={isCoord()} />
+        <RoomQuestions
+          path={replica.path}
+          coord={isCoord()}
+          target={{ project: proj.folderName, room: wg.name }}
+          testId={`replica.questions.${rowKey()}`}
+        />
         <div
           class={`session-item-status ${dotClass()}${isComanaged() ? " comanaged" : ""}`}
           data-ac-comanaged={isComanaged() ? "true" : "false"}

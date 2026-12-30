@@ -238,6 +238,7 @@ pub(crate) fn agent_file_decode(
                 envs: agent.envs,
                 isolated_home: agent.isolated_home,
                 instructions_filename: agent.instructions_filename,
+                instructions_max_bytes: None,
                 config_seed: agent.config_seed,
                 preflight: None,
                 preflight_timeout_seconds: None,

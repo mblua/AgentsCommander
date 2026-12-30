@@ -277,8 +277,8 @@ impl MailboxPoller {
                 path,
                 &msg,
                 origin,
-                is_app_outbox,
                 authentication.4,
+                outbox_project.as_deref(),
             )
             .await?
         {
@@ -627,9 +627,10 @@ impl MailboxPoller {
         path: &Path,
         msg: &OutboxMessage,
         origin: OutboxOrigin,
-        is_app_outbox: bool,
         saw_session_token: bool,
+        outbox_project: Option<&str>,
     ) -> OutboxStage {
+        let is_app_outbox = origin == OutboxOrigin::Master;
         // ── The Co-managed origin may express exactly one thing ──
         // A wake carrying a pointer. `action` and `command` are rejected here,
         // before the pre-routing dispatch below, because `purge-wg` and
@@ -700,6 +701,21 @@ impl MailboxPoller {
                 self.handle_question(app, path, msg, is_app_outbox).await,
             ));
         }
+        if crate::phone::mailbox::telegram_transfer::is_telegram_transfer_action(
+            msg.action.as_deref(),
+        ) {
+            return Ok(std::ops::ControlFlow::Break(
+                self.handle_telegram_transfer(
+                    app,
+                    path,
+                    msg,
+                    is_app_outbox,
+                    saw_session_token,
+                    outbox_project,
+                )
+                .await,
+            ));
+        }
 
         // (F-7) `purge-wg` dispatches pre-routing, after the anti-spoof block.
         // `msg.from` is anti-spoof-verified ONLY inside the `if !is_master` block
@@ -763,7 +779,9 @@ impl MailboxPoller {
         }
 
         if root_agent_recipient {
-            if let Err(reason) = validate_coordinator_to_root_route(&msg.from, &paths) {
+            let check = validate_coordinator_to_root_route(&msg.from, &paths)
+                .and_then(|()| super::root_policy::validate_root_recipient_flags(msg));
+            if let Err(reason) = check {
                 return Ok(std::ops::ControlFlow::Break(
                     self.reject_message(path, msg, reason).await,
                 ));
@@ -831,19 +849,15 @@ impl MailboxPoller {
         path: &Path,
         msg: &OutboxMessage,
         outbox_project: &Option<String>,
+        auth: (OutboxOrigin, bool, bool),
     ) -> OutboxStage {
-        // Coordinator → root recipient.
-        //
-        // Build the same effective_project_paths slice the root-sender
-        // branch uses (settings + the outbox file's WG-replica project
-        // walk-up) so verified_wg_coordinator_target sees the project
-        // where the outbox lives.
+        let (origin, is_master, saw_session_token) = auth;
         let paths = outbox_route_project_paths(app, outbox_project).await;
-
-        // Master/root token does NOT bypass the verified-coordinator check
-        // for root-recipient: the URI is meaningful only when paired with
-        // a real coordinator identity, and the verified check is cheap.
-        if let Err(reason) = validate_coordinator_to_root_route(&msg.from, &paths) {
+        let check =
+            super::root_policy::validate_root_recipient_auth(origin, is_master, saw_session_token)
+                .and_then(|()| validate_coordinator_to_root_route(&msg.from, &paths))
+                .and_then(|()| super::root_policy::validate_root_recipient_payload(msg));
+        if let Err(reason) = check {
             return Ok(std::ops::ControlFlow::Break(
                 self.reject_message(path, msg, reason).await,
             ));
@@ -901,12 +915,18 @@ impl MailboxPoller {
                     path,
                     msg,
                     outbox_project,
-                    (is_master, saw_session_token),
+                    (origin, is_master, saw_session_token),
                 )
                 .await;
         } else if root_agent_recipient {
             return self
-                .authorize_root_recipient_outbox(app, path, msg, outbox_project)
+                .authorize_root_recipient_outbox(
+                    app,
+                    path,
+                    msg,
+                    outbox_project,
+                    (origin, is_master, saw_session_token),
+                )
                 .await;
         } else if is_temp_room_address(&msg.to) {
             return self

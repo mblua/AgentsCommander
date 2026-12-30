@@ -153,11 +153,18 @@ import { createTempRoomAPI } from "./temp-rooms";
 import { createAudioSinkAPI } from "./audio-sink";
 import { createCodingAgentsTransferAPI } from "./coding-agents-transfer";
 import { decodeSessionSelection } from "./session-selection";
+import type {
+  CreateRootAgentOptions,
+  CreateSessionOptions,
+  RestartSessionOptions,
+} from "./session-ipc-types";
+export type {
+  CreateRootAgentOptions,
+  CreateSessionOptions,
+  RestartSessionOptions,
+  SessionRepoInput,
+} from "./session-ipc-types";
 export type { UiTerminalOperation } from "./terminal-viewport";
-export interface SessionRepoInput {
-  label: string;
-  sourcePath: string;
-}
 function createDefaultTransport(): Transport {
   return isTauri ? TauriTransport.create() : new WsTransport();
 }
@@ -197,28 +204,6 @@ export const transport: Pick<Transport, "invoke" | "listen" | "emit"> = {
   emit: <T>(event: string, payload: T) =>
     currentTransport().emit<T>(event, payload),
 };
-
-export interface CreateSessionOptions {
-  shell?: string;
-  shellArgs?: string[];
-  cwd?: string;
-  sessionName?: string;
-  agentId?: string;
-  requestedProfile?: string | null;
-  gitRepos?: SessionRepoInput[];
-  skipAutoResume?: boolean;
-}
-
-export interface RestartSessionOptions {
-  agentId?: string;
-  requestedProfile?: string | null;
-  skipAutoResume?: boolean;
-}
-
-export interface CreateRootAgentOptions {
-  agentId?: string;
-  requestedProfile?: string | null;
-}
 
 /** @deprecated v1 compatibility: the legacy per-agent default/instance
  *  scope. Superseded by {@link ProfileAssignmentScope}. */
@@ -265,6 +250,7 @@ export const SessionAPI = {
       skipAutoResume: opts?.skipAutoResume ?? null,
       cols: viewport?.cols ?? null,
       rows: viewport?.rows ?? null,
+      ...(opts?.activateAfter !== undefined ? { activateAfter: opts.activateAfter } : {}),
     });
 
     if (viewport) {
@@ -285,6 +271,7 @@ export const SessionAPI = {
       agentId: opts?.agentId ?? null,
       requestedProfile: opts?.requestedProfile ?? null,
       skipAutoResume: opts?.skipAutoResume ?? null,
+      ...(opts?.activateAfter !== undefined ? { activateAfter: opts.activateAfter } : {}),
     }),
 
   switch: (id: string) => transport.invoke<void>("switch_session", { id }),
@@ -311,6 +298,7 @@ export const SessionAPI = {
     transport.invoke<Session>("create_root_agent_session", {
       agentId: opts?.agentId ?? null,
       requestedProfile: opts?.requestedProfile ?? null,
+      ...(opts?.activateAfter !== undefined ? { activateAfter: opts.activateAfter } : {}),
     }),
 };
 

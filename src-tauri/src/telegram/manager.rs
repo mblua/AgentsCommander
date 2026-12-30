@@ -1,7 +1,7 @@
 //! Telegram reader manager: tracks running session readers and who needs
 //! them. It does not talk to the Telegram API.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -78,9 +78,19 @@ impl ReaderEntry {
     }
 }
 
+#[cfg(test)]
+type QueuedBridgeTaskFactory = Box<dyn FnOnce(CancellationToken) -> JoinHandle<()> + Send>;
+
+#[cfg(test)]
+type OnAttachProbe = Box<dyn FnMut(Uuid) + Send>;
+
 pub struct TelegramBridgeManager {
     bridges: HashMap<Uuid, BridgeHandle>,
     bot_assignments: HashMap<String, Uuid>,
+    /// Bots currently draining a detached bridge before re-attach or final
+    /// detach completion. Checked under the same manager lock as
+    /// `bot_assignments` to prevent concurrent hijack during the drain window.
+    draining_bots: HashSet<String>,
     output_senders: OutputSenderMap,
     /// The per-session readers and their demands. Separate from
     /// `bridges`, because a reader outlives every bot attached to it.
@@ -94,6 +104,10 @@ pub struct TelegramBridgeManager {
     demand_epochs: HashMap<(Uuid, ReaderConsumer), u64>,
     #[cfg(test)]
     detach_counts: HashMap<Uuid, usize>,
+    #[cfg(test)]
+    queued_test_bridge_tasks: HashMap<Uuid, QueuedBridgeTaskFactory>,
+    #[cfg(test)]
+    on_attach_probe: Option<OnAttachProbe>,
 }
 
 pub type TelegramBridgeState = Arc<tokio::sync::Mutex<TelegramBridgeManager>>;
@@ -192,6 +206,7 @@ impl TelegramBridgeManager {
         Self {
             bridges: HashMap::new(),
             bot_assignments: HashMap::new(),
+            draining_bots: HashSet::new(),
             output_senders,
             readers: HashMap::new(),
             next_reader_id: 1,
@@ -199,6 +214,10 @@ impl TelegramBridgeManager {
             demand_epochs: HashMap::new(),
             #[cfg(test)]
             detach_counts: HashMap::new(),
+            #[cfg(test)]
+            queued_test_bridge_tasks: HashMap::new(),
+            #[cfg(test)]
+            on_attach_probe: None,
         }
     }
 
@@ -404,6 +423,13 @@ impl TelegramBridgeManager {
             )));
         }
 
+        if self.draining_bots.contains(&bot.id) {
+            return Err(AppError::Telegram(format!(
+                "Bot '{}' is currently transferring or detaching; retry shortly",
+                bot.label
+            )));
+        }
+
         let info = BridgeInfo {
             bot_id: bot.id.clone(),
             bot_label: bot.label.clone(),
@@ -411,6 +437,11 @@ impl TelegramBridgeManager {
             status: BridgeStatus::Active,
             color: bot.color.clone(),
         };
+
+        #[cfg(test)]
+        if let Some(probe) = self.on_attach_probe.as_mut() {
+            probe(session_id);
+        }
 
         let handle = bridge::spawn_bridge(
             bot.token.clone(),
@@ -424,6 +455,8 @@ impl TelegramBridgeManager {
             reader_mode,
             agent_kind,
         );
+        #[cfg(test)]
+        let handle = self.apply_queued_test_bridge_task(session_id, handle);
 
         // Only register output sender for PTY mode.
         // In reader mode, the watcher reads directly from file — no PTY byte feed needed.
@@ -472,6 +505,80 @@ impl TelegramBridgeManager {
 
     pub fn has_bridge(&self, session_id: Uuid) -> bool {
         self.bridges.contains_key(&session_id)
+    }
+
+    pub fn session_for_bot(&self, bot_id: &str) -> Option<Uuid> {
+        self.bot_assignments.get(bot_id).copied()
+    }
+
+    pub fn is_bot_draining(&self, bot_id: &str) -> bool {
+        self.draining_bots.contains(bot_id)
+    }
+
+    pub fn is_bot_busy(&self, bot_id: &str) -> bool {
+        self.bot_assignments.contains_key(bot_id) || self.draining_bots.contains(bot_id)
+    }
+
+    pub fn detach_and_reserve_bot(
+        &mut self,
+        session_id: Uuid,
+        expected_bot_id: &str,
+    ) -> Result<BridgeShutdown, AppError> {
+        if !self
+            .bridges
+            .get(&session_id)
+            .is_some_and(|handle| handle.info.bot_id == expected_bot_id)
+        {
+            return Err(AppError::Telegram(format!(
+                "Session {session_id} does not have bot '{expected_bot_id}' attached"
+            )));
+        }
+        let shutdown = self.detach(session_id)?;
+        self.draining_bots.insert(expected_bot_id.to_string());
+        Ok(shutdown)
+    }
+
+    pub fn reserve_draining_bot(&mut self, bot_id: &str) {
+        self.draining_bots.insert(bot_id.to_string());
+    }
+
+    pub fn release_draining_bot(&mut self, bot_id: &str) {
+        self.draining_bots.remove(bot_id);
+    }
+
+    #[cfg(test)]
+    fn apply_queued_test_bridge_task(
+        &mut self,
+        session_id: Uuid,
+        mut handle: BridgeHandle,
+    ) -> BridgeHandle {
+        if let Some(factory) = self.queued_test_bridge_tasks.remove(&session_id) {
+            for task in handle.tasks.drain(..) {
+                task.abort();
+            }
+            handle.tasks = vec![factory(handle.cancel.clone())];
+        }
+        handle
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_bridge_cancel_token(&self, session_id: Uuid) -> Option<CancellationToken> {
+        self.bridges.get(&session_id).map(|h| h.cancel.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn queue_test_bridge_task_on_attach(
+        &mut self,
+        session_id: Uuid,
+        factory: impl FnOnce(CancellationToken) -> JoinHandle<()> + Send + 'static,
+    ) {
+        self.queued_test_bridge_tasks
+            .insert(session_id, Box::new(factory));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_on_attach_probe(&mut self, f: impl FnMut(Uuid) + Send + 'static) {
+        self.on_attach_probe = Some(Box::new(f));
     }
 
     #[cfg(test)]
@@ -531,6 +638,7 @@ impl TelegramBridgeManager {
             senders.clear();
         }
         self.bot_assignments.clear();
+        self.draining_bots.clear();
         // Phase 4 section 5: shutdown releases **both** demands, so every
         // reader is cancelled and its capture entry dropped.
         for (session_id, entry) in self.readers.drain() {

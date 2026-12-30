@@ -1,4 +1,5 @@
 //! The per-room part of `status`: which rooms it lists and the question text each one carries.
+//! Also its totals per project.
 
 use super::*;
 
@@ -132,5 +133,70 @@ fn a_hidden_room_also_carries_the_blocking_question() {
         serde_json::json!([{
             "roomKey": key, "count": 2, "blocking": false, "question": "blocking", "hidden": true
         }])
+    );
+}
+
+/// The `projects` of `status` when the projects in `archived` are archived.
+fn projects(store: &QuestionStore, archived: &[String]) -> serde_json::Value {
+    let status = store.status(archived, &[]).unwrap();
+    serde_json::to_value(status).unwrap()["projects"].clone()
+}
+
+fn project(path: &str, count: u64, blocking: bool) -> serde_json::Value {
+    let key = path_key(path).unwrap();
+    serde_json::json!({"projectKey": key, "count": count, "blocking": blocking})
+}
+
+#[test]
+fn a_project_counts_every_owner_that_waits_for_the_user() {
+    let (_dir, store) = fixture();
+    assert_eq!(projects(&store, &[]), serde_json::json!([]));
+    let id = ask(&store, "blocking", true);
+    for (fqn, root) in [
+        ("Foo:room-2-y/b", "/a/Foo/.ac/room-2-y/__agent_b"),
+        ("Foo/origin", "/a/Foo/.ac/_agent_origin"),
+        // On Unix this room gives no key, because its case differs from the folder's.
+        ("Foo:room-3-z/c", "/a/Foo/.ac/room-3-Z/__agent_c"),
+    ] {
+        post_at(&store, fqn, root, false);
+    }
+    let total = |count, blocking| {
+        let expected = project("/a/Foo", count, blocking);
+        assert_eq!(projects(&store, &[]), serde_json::json!([expected]));
+    };
+    total(4, true);
+    store.user_answer(id, &[], "ok", now()).unwrap();
+    total(3, false);
+    store.agent_reply(id, ROOM_AGENT, "again", now()).unwrap();
+    total(4, true);
+    store.user_close(id, now()).unwrap();
+    total(3, false);
+    store.reopen(id).unwrap();
+    total(4, true);
+}
+
+#[test]
+fn a_project_leaves_out_hidden_rooms_and_same_named_projects() {
+    let (_dir, store) = fixture();
+    ask(&store, "hidden", true);
+    let key = room_key(ROOM_ROOT, "room-1-x").unwrap();
+    store.set_room_hidden(&key, true).unwrap();
+    assert_eq!(projects(&store, &[]), serde_json::json!([]));
+    let second = "/a/Foo/.ac/room-2-y/__agent_b";
+    post_at(&store, "Foo:room-2-y/b", second, false);
+    assert_eq!(
+        projects(&store, &[]),
+        serde_json::json!([project("/a/Foo", 1, false)])
+    );
+    store.set_room_hidden(&key, false).unwrap();
+    let windows = r"C:\Work\Foo\.ac\room-1-x\__agent_a";
+    post_at(&store, ROOM_AGENT, windows, false);
+    let other = project("c:/work/foo", 1, false);
+    let mut both = [project("/a/Foo", 2, true), other.clone()];
+    both.sort_by_key(|p| p["projectKey"].as_str().unwrap().to_owned());
+    assert_eq!(projects(&store, &[]), serde_json::json!(both));
+    assert_eq!(
+        projects(&store, &["/a/Foo".into()]),
+        serde_json::json!([other])
     );
 }

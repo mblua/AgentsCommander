@@ -409,31 +409,36 @@ fn coordinator_clock_settings_default_when_keys_absent() {
     obj.remove("coordinatorIdleBadgeRedMinutes");
     obj.remove("coordinatorAutoCloseEnabled");
     obj.remove("coordinatorAutoCloseMinutes");
-    obj.remove("coordinatorAutoCloseSkipTelegramAssigned");
+    assert_eq!(
+        obj.remove("coordinatorAutoCloseSkipTelegramAssigned"),
+        Some(serde_json::Value::Bool(true))
+    );
 
     let back: AppSettings = serde_json::from_value(value).expect("deserialize without keys");
     assert!(back.coordinator_auto_close_enabled);
     assert_eq!(back.coordinator_auto_close_minutes, 60);
-    assert!(!back.coordinator_auto_close_skip_telegram_assigned);
+    assert!(back.coordinator_auto_close_skip_telegram_assigned);
     assert_eq!(back.coordinator_idle_badge_yellow_minutes, 30);
     assert_eq!(back.coordinator_idle_badge_red_minutes, 60);
 }
 
 #[test]
 fn coordinator_auto_close_skip_telegram_assigned_round_trips() {
-    let s = AppSettings {
-        coordinator_auto_close_skip_telegram_assigned: true,
-        ..AppSettings::default()
-    };
+    for expected in [false, true] {
+        let s = AppSettings {
+            coordinator_auto_close_skip_telegram_assigned: expected,
+            ..AppSettings::default()
+        };
 
-    let json = serde_json::to_value(&s).expect("serialize settings");
-    assert_eq!(
-        json.get("coordinatorAutoCloseSkipTelegramAssigned"),
-        Some(&serde_json::Value::Bool(true))
-    );
+        let json = serde_json::to_value(&s).expect("serialize settings");
+        assert_eq!(
+            json.get("coordinatorAutoCloseSkipTelegramAssigned"),
+            Some(&serde_json::Value::Bool(expected))
+        );
 
-    let back: AppSettings = serde_json::from_value(json).expect("deserialize settings");
-    assert!(back.coordinator_auto_close_skip_telegram_assigned);
+        let back: AppSettings = serde_json::from_value(json).expect("deserialize settings");
+        assert_eq!(back.coordinator_auto_close_skip_telegram_assigned, expected);
+    }
 }
 
 #[test]

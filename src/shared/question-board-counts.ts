@@ -2,12 +2,19 @@ import { createSignal, onCleanup, onMount } from "solid-js";
 import { QuestionBoardAPI, type QuestionBoardStatus } from "./question-board";
 
 type Room = QuestionBoardStatus["rooms"][number];
+type Project = NonNullable<QuestionBoardStatus["projects"]>[number];
 type Counts = {
   openCount: number;
   hasBlocking: boolean;
   rooms: ReadonlyMap<string, Room>;
+  projects: ReadonlyMap<string, Project>;
 };
-const empty: Counts = { openCount: 0, hasBlocking: false, rooms: new Map<string, Room>() };
+const empty: Counts = {
+  openCount: 0,
+  hasBlocking: false,
+  rooms: new Map<string, Room>(),
+  projects: new Map<string, Project>(),
+};
 const [counts, setCounts] = createSignal(empty);
 let consumers = 0;
 let stop: (() => void) | undefined;
@@ -29,13 +36,14 @@ function start() {
     do {
       pending = false;
       try {
-        const { openCount, hasBlocking, rooms } = await QuestionBoardAPI.status();
+        const { openCount, hasBlocking, rooms, projects = [] } = await QuestionBoardAPI.status();
         if (disposed || pending) continue;
         if (!Array.isArray(rooms)) throw new Error("Missing room counts");
         setCounts({
           openCount,
           hasBlocking: hasBlocking === true,
           rooms: new Map(rooms.map((room) => [room.roomKey, room])),
+          projects: new Map(projects.map((project) => [project.projectKey, project])),
         });
       } catch (error) {
         if (!disposed) console.warn("[question-board] status failed:", error);

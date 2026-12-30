@@ -122,6 +122,7 @@ The catalog entry's own `autoUpdate` field is inert: only `agentAutoUpdateByComm
 | `envs` | `CodingAgentEnv[]` | `[]` | Environment rows applied at spawn. See below. |
 | `isolatedHome` | bool | `false` | Provide an isolated `CODEX_HOME` at spawn (Codex). |
 | `instructionsFilename` | string \| null | `null` | Bare `.md` filename AC writes into the agent root at launch. |
+| `instructionsMaxBytes` | number \| absent | absent | Maximum size, in UTF-8 bytes, of the generated instructions file. When the file is larger, AC warns at launch and the session starts anyway. For Antigravity, AC splits the content into files of at most this size. Absent or unusable (`0`, negative, fractional, not a number, or above 4294967295) uses the agent's default. See [Instructions file size limit](../integrations/coding-agents.md#instructions-file-size-limit). |
 | `contextRegex` | string \| null | `null` | Regex pattern for the per-agent context scraper reading. Absent or blank disables the reading; the value is used byte-for-byte (never trimmed). |
 | `blockingMenus` | `BlockingMenuEntry[]` \| absent | absent | Legacy. Moved to `blocking-menus.50.personal.no-git.json` on the first start after upgrade and then absent, unless the migration could not run (see [Menu guard](#menu-guard)); while present it applies as before. |
 | `backend` | `AgentBackendConfig` | `{ "kind": "local" }` | Runtime backend. See below. |
@@ -435,7 +436,7 @@ Idle teams (orchestrators plus agent-owned sessions) close themselves after a ti
 |---|---|---|---|
 | `coordinatorAutoCloseEnabled` | bool | `true` | Master switch for auto-close. When false, idle teams are never closed (the idle badge still shows). |
 | `coordinatorAutoCloseMinutes` | u32 | `60` | Idle minutes before a team is auto-closed. `0` also disables auto-close. |
-| `coordinatorAutoCloseSkipTelegramAssigned` | bool | `false` | When true, auto-close skips sessions with Telegram assigned. Other sessions keep following the normal auto-close rules. |
+| `coordinatorAutoCloseSkipTelegramAssigned` | bool | `true` | When true, auto-close skips sessions with Telegram assigned. Other sessions keep following the normal auto-close rules. |
 | `coordinatorCascadeCloseEnabled` | bool | `true` | When true, manually closing an orchestrator also closes its team agents (cascade). When false, only the orchestrator closes. |
 | `coordinatorIdleBadgeYellowMinutes` | u32 | `30` | Idle minutes at which the orchestrator idle badge turns yellow. |
 | `coordinatorIdleBadgeRedMinutes` | u32 | `60` | Idle minutes at which the orchestrator idle badge turns red. |

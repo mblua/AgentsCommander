@@ -35,7 +35,8 @@ use crate::web::automation_page::AutomationPage;
 use crate::web::broadcast::WsClient;
 use crate::web::commands::{
     AgentUpdateOperations, QuestionBoardOperations, QuestionBoardResult, RoomStopsOperations,
-    RoomStopsResult, UiAutomationPageOperations, WebOperations, WebSessionCreate,
+    RoomStopsResult, UiAutomationPageOperations, WebOperations, WebRootAgentCreate,
+    WebSessionCreate, WebSessionRestart,
 };
 
 mod question_notice;
@@ -426,12 +427,12 @@ impl WebOperations for tauri::AppHandle {
                 request.agent_id,
                 request.agent_label,
                 false,
-                Vec::new(),
-                true,
+                request.git_repos,
+                request.skip_auto_resume,
                 request.resolved_spawn,
                 request.resolved_agent_host_shell,
                 None,
-                crate::commands::session::CreateSelectionIntent::User,
+                request.selection_intent,
             )
             .await
         })
@@ -589,6 +590,82 @@ impl WebOperations for tauri::AppHandle {
             .await
             .map_err(|e| format!("Agency template update task failed: {e}"))??;
             serde_json::to_value(result).map_err(|e| e.to_string())
+        })
+    }
+
+    fn list_temp_rooms<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>> {
+        Box::pin(async move {
+            let rooms = crate::commands::temp_rooms::list_temp_rooms().await?;
+            serde_json::to_value(rooms).map_err(|e| e.to_string())
+        })
+    }
+
+    fn get_session_context(&self, uuid: Uuid) -> Result<Option<u8>, String> {
+        Ok(crate::commands::pty::session_context_for_app(self, uuid))
+    }
+
+    fn telegram_list_bridges<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>> {
+        Box::pin(async move {
+            match self.try_state::<crate::telegram::manager::TelegramBridgeState>() {
+                Some(tg) => {
+                    serde_json::to_value(tg.lock().await.list_bridges()).map_err(|e| e.to_string())
+                }
+                None => Ok(json!([])),
+            }
+        })
+    }
+
+    fn restart_session<'a>(
+        &'a self,
+        session_mgr: &'a Arc<tokio::sync::RwLock<SessionManager>>,
+        pty_mgr: &'a Arc<Mutex<PtyManager>>,
+        settings: &'a SettingsState,
+        request: WebSessionRestart,
+    ) -> Pin<Box<dyn Future<Output = Result<SessionInfo, String>> + Send + 'a>> {
+        Box::pin(async move {
+            crate::commands::session::restart_session_inner_with_activation(
+                self,
+                session_mgr,
+                pty_mgr,
+                settings,
+                request.uuid,
+                request.agent_id,
+                request.requested_profile,
+                request.skip_auto_resume,
+                request.activate_after,
+            )
+            .await
+        })
+    }
+
+    fn create_root_agent_session<'a>(
+        &'a self,
+        session_mgr: &'a Arc<tokio::sync::RwLock<SessionManager>>,
+        pty_mgr: &'a Arc<Mutex<PtyManager>>,
+        settings: &'a SettingsState,
+        request: WebRootAgentCreate,
+    ) -> Pin<Box<dyn Future<Output = Result<SessionInfo, String>> + Send + 'a>> {
+        Box::pin(async move {
+            let tg = self
+                .try_state::<crate::telegram::manager::TelegramBridgeState>()
+                .ok_or_else(|| "telegramBridgeUnavailable".to_string())?;
+            crate::commands::session::create_root_agent_inner_with_intent(
+                self,
+                session_mgr,
+                pty_mgr,
+                tg.inner(),
+                settings,
+                request.agent_id,
+                request.requested_profile,
+                true,
+                crate::session::selection::TrustedCreateIntent::User,
+                request.activate_after,
+            )
+            .await
         })
     }
 }

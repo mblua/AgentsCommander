@@ -16,7 +16,6 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cairo-rs",
- "chrono",
  "clap",
  "cli-test-fixture",
  "croner",
@@ -62,6 +61,7 @@ dependencies = [
  "ts-rs",
  "uuid",
  "vt100",
+ "wall-clock",
  "webkit2gtk",
  "which",
  "windows-sys 0.59.0",
@@ -771,12 +771,7 @@ version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
- "iana-time-zone",
- "js-sys",
  "num-traits",
- "serde",
- "wasm-bindgen",
- "windows-link 0.2.1",
 ]
 
 [[package]]
@@ -5346,7 +5341,6 @@ name = "terminal-snapshot-renderer"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
- "chrono",
  "crc32fast",
  "fontdue",
  "png",
@@ -5355,6 +5349,7 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
  "uuid",
+ "wall-clock",
 ]
 
 [[package]]
@@ -5997,6 +5992,18 @@ checksum = "29790946404f91d9c5d06f9874efddea1dc06c5efe94541a7d6863108e3a5e4b"
 dependencies = [
  "same-file",
  "winapi-util",
+]
+
+[[package]]
+name = "wall-clock"
+version = "0.1.0"
+dependencies = [
+ "croner",
+ "iana-time-zone",
+ "jiff",
+ "serde",
+ "serde_json",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]

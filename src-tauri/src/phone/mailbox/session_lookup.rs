@@ -181,17 +181,16 @@ impl MailboxPoller {
 
     /// Locate the live Root Agent session for routing `msg.to == ROOT_AGENT_SENDER`.
     ///
-    /// Returns the first match by `SessionManager` iteration order. Persistence
-    /// dedup (`config/sessions_persistence.rs:242-329`) converges to a single
-    /// root session at steady state, but multiple records may exist transiently
-    /// during concurrent spawns — a defensive log fires when more than one
-    /// matches so future code does not silently rely on "exactly one" as a
-    /// structural invariant.
+    /// Scans all Root records live-first (`Active | Running`, then `Idle`, then
+    /// `Exited`) under a single `G1 -> PTY` lock so an `Exited` or ghost record
+    /// never hides a live Root session with PTY. Persistence dedup
+    /// (`config/sessions_persistence.rs:242-329`) converges to a single root
+    /// session at steady state, and a warning logs whenever more than one
+    /// record matches.
     ///
     /// Filters via `is_viable_root_recipient` (stricter than
-    /// `is_viable_wake_candidate`) — Exited records are returned as `None` so
-    /// the caller's no-spawn guard sees `(empty, false)` instead of triggering
-    /// the destroy-and-respawn path on a user-launched session.
+    /// `is_viable_wake_candidate`) — Exited records are never viable so callers
+    /// never schedule `pending_exited_destroy` or `owned_replacement` on Root.
     pub(crate) async fn find_root_session_candidate<S: PtyAuthorityState + ?Sized>(
         &self,
         app: &S,
@@ -202,17 +201,20 @@ impl MailboxPoller {
         let mgr = session_mgr.read().await;
         let sessions = mgr.list_sessions().await;
 
-        let matches: Vec<_> = sessions
+        let mut matches: Vec<_> = sessions
             .iter()
             .filter(|s| {
                 s.is_root_agent
                     || crate::config::root_agent::is_root_agent_path(&s.working_directory)
             })
             .collect();
+        if matches.is_empty() {
+            return None;
+        }
         if matches.len() > 1 {
             log::warn!(
-                "[mailbox] root recipient: {} root sessions found ({}); routing to first. \
-                Persistence dedup should converge.",
+                "[mailbox] root recipient: {} root sessions found ({}); scanning live-first. \
+                 Persistence dedup should converge.",
                 matches.len(),
                 matches
                     .iter()
@@ -221,27 +223,38 @@ impl MailboxPoller {
                     .join(",")
             );
         }
-        let candidate = matches.into_iter().next()?;
+        matches.sort_by_key(|s| match s.status {
+            SessionStatus::Active | SessionStatus::Running => 0u8,
+            SessionStatus::Idle => 1u8,
+            SessionStatus::Exited(_) => 2u8,
+        });
 
-        let id = Uuid::parse_str(&candidate.id).ok()?;
         let pty = pty_mgr
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let has_pty = pty.has_session(id);
+        for candidate in &matches {
+            let Ok(id) = Uuid::parse_str(&candidate.id) else {
+                continue;
+            };
+            let has_pty = pty.has_session(id);
+            if is_viable_root_recipient(&candidate.status, has_pty) {
+                drop(pty);
+                return Some((id, candidate.status.clone()));
+            }
+        }
         drop(pty);
 
-        if !is_viable_root_recipient(&candidate.status, has_pty) {
-            log::warn!(
-                "[mailbox] root recipient: not viable (id={} status={:?} has_pty={}); preserving \
-                record, no destroy",
-                id,
-                candidate.status,
-                has_pty
-            );
-            return None;
-        }
-
-        Some((id, candidate.status.clone()))
+        log::warn!(
+            "[mailbox] root recipient: no viable live root among {} record(s) ({}); \
+             preserving record, no destroy",
+            matches.len(),
+            matches
+                .iter()
+                .map(|s| format!("{}:{:?}", s.id, s.status))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        None
     }
 
     /// Live session of the temp room at `address`. Same viability rule as

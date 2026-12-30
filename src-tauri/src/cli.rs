@@ -39,6 +39,7 @@ pub(crate) mod task_ops;
 mod task_set_title;
 pub(crate) mod team;
 mod telegram_send_image;
+mod telegram_transfer;
 pub(crate) mod terminal_snapshot;
 mod web_browser;
 #[cfg(target_os = "windows")]
@@ -199,6 +200,9 @@ pub enum Commands {
     TelegramSendImage(telegram_send_image::TelegramSendImageArgs),
     /// Send plain text to a configured Telegram bot (no GUI required)
     TelegramSendMessage(telegram_send_image::TelegramSendMessageArgs),
+    /// Transfer, assign, or detach a live Telegram bot bridge between sessions
+    #[command(name = "telegram-transfer")]
+    TelegramTransfer(telegram_transfer::TelegramTransferArgs),
     /// Manage rooms in an AC project
     #[command(name = "room", alias = "workgroup")]
     Workgroup(workgroup::WorkgroupArgs),
@@ -485,6 +489,7 @@ pub fn handle_cli(
         Commands::NewProject(args) => new_project::execute(args),
         Commands::TelegramSendImage(args) => telegram_send_image::execute(args),
         Commands::TelegramSendMessage(args) => telegram_send_image::execute_message(args),
+        Commands::TelegramTransfer(args) => telegram_transfer::execute(args),
         Commands::Workgroup(args) => workgroup::execute(args),
         Commands::Team(args) => team::execute(args),
         Commands::Loop(args) => loop_cmd::execute(args),

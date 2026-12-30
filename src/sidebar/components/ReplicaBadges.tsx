@@ -1,5 +1,7 @@
 import { createMemo, Show } from "solid-js";
+import type { QuestionBoardTarget } from "../../shared/question-board";
 import { useQuestionBoardCounts } from "../../shared/question-board-counts";
+import { openQuestionBoard } from "../question-board-opener";
 
 export function idleTitle(autoClose: boolean) {
   return (
@@ -9,8 +11,8 @@ export function idleTitle(autoClose: boolean) {
   );
 }
 
-// Mirror question_board/store.rs room_key, independent of the web client's OS.
-export function roomKey(root: string) {
+// Mirror question_board/store.rs normalized_path, independent of the web client's OS.
+function pathParts(root: string, depth: number) {
   const drive = /^[a-zA-Z]:[\\/]/;
   const windows = drive.test(root) || root.startsWith("//") || root.startsWith("\\\\");
   let path = root;
@@ -28,18 +30,79 @@ export function roomKey(root: string) {
     return;
   }
   const parts = path.split("/").filter(Boolean);
-  if (parts.length < (windows ? 5 : 4)) return;
-  const agent = parts.pop();
-  if (!agent?.startsWith("__agent_") || agent === "__agent_") return;
+  return parts.length < (windows ? 2 : 1) + depth ? undefined : { prefix, parts };
+}
 
+function hashPath(path: string) {
   let hash = 0x6c62272e07bb014262b821756295c58dn;
-  for (const byte of new TextEncoder().encode(prefix + parts.join("/"))) {
+  for (const byte of new TextEncoder().encode(path)) {
     hash = BigInt.asUintN(128, (hash ^ BigInt(byte)) * 0x1000000000000000000013bn);
   }
   return hash.toString(16).padStart(32, "0");
 }
 
-function RoomCount(props: { path: string }) {
+/** Mirrors question_board/store.rs room_key. */
+export function roomKey(root: string) {
+  const path = pathParts(root, 3);
+  const agent = path?.parts.pop();
+  if (!path || !agent?.startsWith("__agent_") || agent === "__agent_") return;
+  return hashPath(path.prefix + path.parts.join("/"));
+}
+
+/** Mirrors question_board/store.rs path_key. */
+export function projectKey(root: string) {
+  const path = pathParts(root, 0);
+  return path && hashPath(path.prefix + path.parts.join("/"));
+}
+
+/** Pending questions of a room or project; a click opens the board on them. */
+export function QuestionCount(props: {
+  scope: "room" | "project";
+  count: number;
+  blocking: boolean;
+  hidden?: boolean;
+  target: QuestionBoardTarget;
+  testId: string;
+  lastIndicator?: boolean;
+}) {
+  const title = () => {
+    const text = props.count === 1
+      ? `1 question in this ${props.scope} needs your answer`
+      : `${props.count} questions in this ${props.scope} need your answer`;
+    const state = props.hidden ? " (hidden)" : props.blocking ? " (blocking)" : "";
+    return `${text}${state}. Open the question board`;
+  };
+  return (
+    <button
+      type="button"
+      class="question-board-count"
+      classList={{
+        "room-question-count": props.scope === "room",
+        "room-hidden-count": props.hidden,
+        blocking: !props.hidden && props.blocking,
+        "project-header-indicator--last": props.lastIndicator,
+      }}
+      title={title()}
+      aria-label={title()}
+      data-ac-testid={props.testId}
+      onClick={(event) => {
+        // The row skips a prevented click; it must still reach window to close an open menu.
+        event.preventDefault();
+        void openQuestionBoard(props.target);
+      }}
+    >
+      {props.count}
+    </button>
+  );
+}
+
+interface RoomProps {
+  path: string;
+  target: QuestionBoardTarget;
+  testId: string;
+}
+
+function RoomCount(props: RoomProps) {
   const counts = useQuestionBoardCounts();
   const key = createMemo(() => roomKey(props.path));
   const room = createMemo(() => {
@@ -49,37 +112,24 @@ function RoomCount(props: { path: string }) {
   });
   return (
     <Show when={room()}>
-      {(current) => {
-        const title = () => {
-          const { count, blocking, hidden } = current();
-          const text = count === 1
-            ? "1 question in this room needs your answer"
-            : count + " questions in this room need your answer";
-          if (hidden) return text + " (hidden)";
-          return text + (blocking ? " (blocking)" : "");
-        };
-        return (
-          <span
-            class="question-board-count room-question-count"
-            classList={{
-              "room-hidden-count": current().hidden,
-              blocking: !current().hidden && current().blocking,
-            }}
-            title={title()}
-            aria-label={title()}
-          >
-            {current().count}
-          </span>
-        );
-      }}
+      {(current) => (
+        <QuestionCount
+          scope="room"
+          count={current().count}
+          blocking={current().blocking}
+          hidden={current().hidden}
+          target={props.target}
+          testId={props.testId}
+        />
+      )}
     </Show>
   );
 }
 
-export function RoomQuestions(props: { path: string; coord: boolean }) {
+export function RoomQuestions(props: RoomProps & { coord: boolean }) {
   return (
     <Show when={props.coord}>
-      <RoomCount path={props.path} />
+      <RoomCount path={props.path} target={props.target} testId={props.testId} />
     </Show>
   );
 }

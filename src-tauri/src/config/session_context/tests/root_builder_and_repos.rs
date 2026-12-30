@@ -170,7 +170,11 @@ fn root_context_builder_emits_the_prologue_without_any_config() {
     let content = std::fs::read_to_string(&built).expect("read built context");
     assert_eq!(
         content,
-        super::super::default_context::SELF_CLEAR_MANUAL_SECTION
+        format!(
+            "{}{}",
+            super::super::default_context::SELF_CLEAR_MANUAL_SECTION,
+            super::super::default_context::TELEGRAM_TRANSFER_SECTION,
+        )
     );
 }
 

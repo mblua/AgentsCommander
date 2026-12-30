@@ -131,6 +131,14 @@
         "enabled": true,
         "capturedAgainst": "grok 1.0.92 / Linux"
       }
+    ],
+    "agy": [
+      {
+        "pattern": "^\\s*Do you trust the contents of this project\\?",
+        "notification": "agy is waiting for you to answer the folder-trust menu in this terminal",
+        "enabled": true,
+        "capturedAgainst": "agy 1.6.4 / Linux"
+      }
     ]
   },
   "byAgent": {}

@@ -279,22 +279,8 @@ async fn run_startup_updates_emits_started_nodes_command_events_finished_post_pr
     let settings = AppSettings {
         project_paths: vec![dir.path().to_string_lossy().to_string()],
         agents: vec![AgentConfig {
-            preflight: None,
-            preflight_timeout_seconds: None,
-            id: "agent-0".to_string(),
-            id_hash: None,
-            id_hash_debug: None,
             label: "Bob".to_string(),
-            command: "bob-1551-missing".to_string(),
-            color: "#000000".to_string(),
-            order: None,
-            envs: Vec::new(),
-            isolated_home: false,
-            instructions_filename: None,
-            config_seed: None,
-            context_regex: None,
-            blocking_menus: None,
-            backend: Default::default(),
+            ..mise_pass_agent("agent-0", "bob-1551-missing")
         }],
         agent_auto_update_by_command: BTreeMap::from([("bob-1551-missing".to_string(), true)]),
         ..AppSettings::default()
@@ -396,6 +382,7 @@ async fn run_startup_updates_unavailable_catalog_spawns_nothing_and_finishes_the
             envs: Vec::new(),
             isolated_home: false,
             instructions_filename: None,
+            instructions_max_bytes: None,
             config_seed: None,
             context_regex: None,
             blocking_menus: None,
@@ -442,7 +429,6 @@ async fn run_startup_updates_unavailable_catalog_spawns_nothing_and_finishes_the
 // Mise-managed agents in the startup pass
 // ---------------------------------------------------------------------
 
-#[cfg(unix)]
 fn mise_pass_agent(id: &str, command: &str) -> AgentConfig {
     AgentConfig {
         preflight: None,
@@ -457,6 +443,7 @@ fn mise_pass_agent(id: &str, command: &str) -> AgentConfig {
         envs: Vec::new(),
         isolated_home: false,
         instructions_filename: None,
+        instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
         blocking_menus: None,

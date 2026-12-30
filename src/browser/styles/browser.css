@@ -90,15 +90,48 @@
   position: relative;
 }
 
-/* Compact control to move the sidebar left/right in the web view
-   (no desktop titlebar here to host the existing preset). Pinned to the
-   terminal pane's top-right corner so it never overlaps the sidebar ActionBar,
-   which spans the sidebar's full top edge. */
-.browser-side-toggle {
+/* Compact top-right controls in the web view (no desktop titlebar here to
+   host presets). Pinned to the terminal pane's top-right corner so they never
+   overlap the sidebar ActionBar, which spans the sidebar's full top edge. */
+.browser-top-controls {
   position: absolute;
   top: 8px;
   right: 8px;
   z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.browser-view-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--sidebar-fg-muted, rgba(255, 255, 255, 0.5));
+  opacity: 0.55;
+  cursor: pointer;
+  transition: opacity 150ms ease-out, background 150ms ease-out, color 150ms ease-out;
+}
+
+.browser-view-toggle:hover {
+  opacity: 1;
+  background: rgba(0, 212, 255, 0.15);
+  color: var(--sidebar-fg);
+}
+
+.browser-view-toggle:focus-visible {
+  opacity: 1;
+  outline: 1px solid rgba(0, 212, 255, 0.6);
+  outline-offset: 1px;
+}
+
+.browser-side-toggle {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -167,46 +200,6 @@
   padding: 2px 0 0 4px;
 }
 
-/* Mobile: stack vertically with horizontal divider */
-@media (max-width: 600px) {
-  /* The side preference is a horizontal concept; on narrow screens both
-     sides collapse to the same vertical stack (sidebar on top). Listing the
-     higher-specificity right-side selector here keeps row-reverse from leaking
-     into the stacked layout. */
-  .browser-layout,
-  .browser-layout.browser-sidebar-right {
-    flex-direction: column;
-  }
-
-  .browser-sidebar {
-    width: 100% !important;
-    height: 40%;
-    min-height: 180px;
-  }
-
-  .browser-divider {
-    width: 100%;
-    height: 6px;
-    cursor: row-resize;
-  }
-
-  .browser-divider-handle {
-    width: 40px;
-    height: 2px;
-  }
-
-  .browser-divider:hover .browser-divider-handle,
-  .browser-dragging .browser-divider-handle {
-    width: 60px;
-    height: 2px;
-  }
-
-  .browser-terminal {
-    flex: 1;
-    height: auto;
-  }
-}
-
 /* These two read --text-muted and --text-primary, undefined and left
    undefined because spec-board.css reads both with no fallback at all. */
 html.light-theme .browser-side-toggle {
@@ -215,4 +208,8 @@ html.light-theme .browser-side-toggle {
 
 html.light-theme .browser-side-toggle:hover {
   color: #1a1a2e;
+}
+
+html.light-theme .browser-view-toggle {
+  background: rgba(0, 0, 0, 0.06);
 }

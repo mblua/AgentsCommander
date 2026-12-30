@@ -11,35 +11,40 @@ interface UpdateEntryProps {
   /** Undefined draws the project as a plain chip. */
   projectStyle: ReturnType<typeof projectColorStyle>;
   roomName: string;
-  /** The terminal button does nothing: the room is opening or the sessions are not loaded. */
-  terminalBlocked: boolean;
+  /** A click on the entry, except on its action buttons. */
   onPress: () => void;
+  /** A right click on the entry, except on its action buttons. */
+  onMenu: (event: MouseEvent) => void;
   onDismissOrRestore: () => void;
-  onOpenTerminal: () => void;
   onOpenBoard: () => void;
 }
 
+const onActionButton = ({ target }: MouseEvent): boolean =>
+  target instanceof Element && target.closest(".update-action") !== null;
+
 const UpdateEntry: Component<UpdateEntryProps> = (props) => {
-  const front = () => props.text.terminalButton.showing;
-  const terminalDisabled = () => front() || props.terminalBlocked;
   const dot = () => {
     if (props.text.state === "closed" || props.text.state === "closed-working") return "offline";
-    return props.entry.opened || front() ? "waiting" : "pending";
+    return props.entry.opened || props.text.front ? "waiting" : "pending";
   };
 
   return (
     <div
       class="update-entry"
-      classList={{ front: front(), dimmed: props.entry.opened && !props.entry.dismissed }}
+      classList={{
+        front: props.text.front, dimmed: props.entry.opened && !props.entry.dismissed,
+      }}
       role="group"
       aria-label={props.text.title}
       data-ac-testid={`updates.entry.${props.roomName}`}
+      onClick={(event) => { if (!onActionButton(event)) props.onPress(); }}
+      onContextMenu={(event) => { if (!onActionButton(event)) props.onMenu(event); }}
     >
+      {/* Without `onClick`: Enter and Space also become a click, which reaches the entry. */}
       <button
         type="button"
         class="update-entry-main"
         data-ac-testid={`updates.entry.${props.roomName}.main`}
-        onClick={() => props.onPress()}
       >
         <span class={`session-item-status ${dot()}`} aria-hidden="true" />
         <span class="update-entry-info">
@@ -77,16 +82,6 @@ const UpdateEntry: Component<UpdateEntryProps> = (props) => {
           onClick={() => props.onDismissOrRestore()}
         >
           {props.text.dismissButton}
-        </button>
-        <button
-          type="button"
-          class="update-action"
-          classList={{ showing: front() }}
-          aria-disabled={terminalDisabled()}
-          data-ac-testid={`updates.entry.${props.roomName}.terminal`}
-          onClick={() => { if (!terminalDisabled()) props.onOpenTerminal(); }}
-        >
-          {props.text.terminalButton.text}
         </button>
         <Show when={props.text.boardButton}>
           {(board) => (

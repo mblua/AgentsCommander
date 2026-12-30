@@ -569,3 +569,294 @@ fn outbox_guard_rejects_the_co_managed_queue() {
         "the `..` alias with present components must be rejected through execute"
     );
 }
+
+const ROOT_TARGET_MSG_FILE: &str = "20261228-230000-wg1-tech-lead-to-root-wake-check.md";
+const ROOT_SESSION_UUID: &str = "11111111-1111-4111-8111-111111111111";
+const MASTER_TOKEN_CHILD_ENV: &str = "AC_TEST_P04_ROOT_MASTER_TOKEN_CHILD";
+const MASTER_TOKEN_ROOT_ENV: &str = "AC_TEST_P04_ROOT_MASTER_TOKEN_ROOT";
+const MASTER_TOKEN_OUTBOX_ENV: &str = "AC_TEST_P04_ROOT_MASTER_TOKEN_OUTBOX";
+const MASTER_TOKEN_VALUE: &str = "p04-seeded-master-token-value";
+const PTY_INPUT_CHILD_ENV: &str = "AC_TEST_P04_ROOT_PTY_INPUT_CHILD";
+const PTY_INPUT_ROOT_ENV: &str = "AC_TEST_P04_ROOT_PTY_INPUT_ROOT";
+
+fn root_target_send_fixture() -> (tempfile::TempDir, PathBuf, tempfile::TempDir) {
+    let (temp, _paths) = make_verified_coordinator_fixture();
+    let wg_root = temp.path().join("proj-a").join(".ac").join("wg-1-dev-team");
+    let messaging = wg_root.join("messaging");
+    std::fs::create_dir_all(&messaging).unwrap();
+    std::fs::write(
+        messaging.join(ROOT_TARGET_MSG_FILE),
+        "# Wake Root Agent\n\nBody.",
+    )
+    .unwrap();
+    let lead_dir = wg_root.join("__agent_tech-lead");
+    let outbox = tempfile::TempDir::new().unwrap();
+    (temp, lead_dir, outbox)
+}
+
+fn parse_send_argv(argv: Vec<&str>) -> SendArgs {
+    use clap::Parser;
+    let parsed = crate::cli::Cli::try_parse_from(argv).expect("clap should accept send args");
+    match parsed.command.expect("subcommand present") {
+        crate::cli::Commands::Send(args) => args,
+        _ => panic!("expected Send subcommand"),
+    }
+}
+
+fn outbox_json_count(dir: &Path) -> usize {
+    if !dir.exists() {
+        return 0;
+    }
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().and_then(std::ffi::OsStr::to_str) == Some("json"))
+        .count()
+}
+
+#[test]
+fn root_recipient_execute_positive_control_enqueues_valid_wake() {
+    let (_temp, lead_dir, outbox) = root_target_send_fixture();
+    let args = parse_send_argv(vec![
+        "agentscommander",
+        "send",
+        "--token",
+        ROOT_SESSION_UUID,
+        "--root",
+        lead_dir.to_str().unwrap(),
+        "--to",
+        crate::config::root_agent::ROOT_AGENT_SENDER,
+        "--send",
+        ROOT_TARGET_MSG_FILE,
+        "--mode",
+        "wake",
+        "--outbox",
+        outbox.path().to_str().unwrap(),
+    ]);
+    let watcher = confirm_delivery_watcher(outbox.path().to_path_buf());
+    let code = execute(args);
+    let _ = watcher.join();
+
+    assert_eq!(code, 0, "valid orchestrator wake to Root Agent must exit 0");
+    let message: OutboxMessage = serde_json::from_value(outbox_json(&outbox)).unwrap();
+    assert_eq!(message.to, crate::config::root_agent::ROOT_AGENT_SENDER);
+    assert_eq!(message.command, None);
+    assert_eq!(message.preferred_agent, "auto");
+    assert_eq!(message.requested_profile, None);
+    assert!(!message.get_output);
+}
+
+#[test]
+fn root_recipient_execute_rejects_disallowed_flags_before_outbox_write() {
+    // Probe 1: --command clear replaces --send per Clap send_payload group.
+    let (temp, lead_dir, outbox) = root_target_send_fixture();
+    let command_args = parse_send_argv(vec![
+        "agentscommander",
+        "send",
+        "--token",
+        ROOT_SESSION_UUID,
+        "--root",
+        lead_dir.to_str().unwrap(),
+        "--to",
+        crate::config::root_agent::ROOT_AGENT_SENDER,
+        "--command",
+        "clear",
+        "--mode",
+        "wake",
+        "--outbox",
+        outbox.path().to_str().unwrap(),
+    ]);
+    assert_eq!(execute(command_args), 1);
+    assert_eq!(outbox_json_count(outbox.path()), 0);
+    assert!(!temp.path().join("proj-a/.ac/message-archive").exists());
+
+    // Probes 2..4: single-flag mutations keeping --send and --outbox.
+    let probes: [&[&str]; 4] = [
+        &["--agent", "codex"],
+        &["--agent", ""],
+        &["--profile", "B"],
+        &["--get-output"],
+    ];
+    for extra in probes {
+        let (temp, lead_dir, outbox) = root_target_send_fixture();
+        let mut argv = vec![
+            "agentscommander",
+            "send",
+            "--token",
+            ROOT_SESSION_UUID,
+            "--root",
+            lead_dir.to_str().unwrap(),
+            "--to",
+            crate::config::root_agent::ROOT_AGENT_SENDER,
+            "--send",
+            ROOT_TARGET_MSG_FILE,
+            "--mode",
+            "wake",
+            "--outbox",
+            outbox.path().to_str().unwrap(),
+        ];
+        argv.extend_from_slice(extra);
+        let code = execute(parse_send_argv(argv));
+        assert_eq!(code, 1, "probe {extra:?} must exit 1");
+        assert_eq!(
+            outbox_json_count(outbox.path()),
+            0,
+            "probe {extra:?} must write 0 outbox files"
+        );
+        assert!(
+            !temp.path().join("proj-a/.ac/message-archive").exists(),
+            "probe {extra:?} must not archive before rejection"
+        );
+    }
+}
+
+#[test]
+fn root_recipient_master_token_probe_child() {
+    if std::env::var_os(MASTER_TOKEN_CHILD_ENV).is_none() {
+        return;
+    }
+    let lead_dir = std::env::var(MASTER_TOKEN_ROOT_ENV).expect("lead_dir env");
+    let outbox = std::env::var(MASTER_TOKEN_OUTBOX_ENV).expect("outbox env");
+    let args = parse_send_argv(vec![
+        "agentscommander",
+        "send",
+        "--token",
+        MASTER_TOKEN_VALUE,
+        "--root",
+        &lead_dir,
+        "--to",
+        crate::config::root_agent::ROOT_AGENT_SENDER,
+        "--send",
+        ROOT_TARGET_MSG_FILE,
+        "--mode",
+        "wake",
+        "--outbox",
+        &outbox,
+    ]);
+    assert_eq!(execute(args), 1, "master token to Root Agent must exit 1");
+}
+
+#[test]
+fn root_recipient_execute_rejects_master_token_in_isolated_subprocess() {
+    let (temp, lead_dir, outbox) = root_target_send_fixture();
+    let temp_cfg = tempfile::TempDir::new().unwrap();
+    std::fs::write(temp_cfg.path().join("master-token.txt"), MASTER_TOKEN_VALUE).unwrap();
+    let settings = serde_json::json!({
+        "projectPaths": [temp.path().to_string_lossy()],
+    });
+    std::fs::write(
+        temp_cfg.path().join("settings.json"),
+        serde_json::to_string(&settings).unwrap(),
+    )
+    .unwrap();
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "cli::send::tests::enqueue::root_recipient_master_token_probe_child",
+            "--nocapture",
+        ])
+        .env_remove("AGENTSCOMMANDER_CONFIG_DIR")
+        .env("AGENTSCOMMANDER_TEST_CONFIG_DIR", temp_cfg.path())
+        .env(MASTER_TOKEN_CHILD_ENV, "1")
+        .env(MASTER_TOKEN_ROOT_ENV, &lead_dir)
+        .env(MASTER_TOKEN_OUTBOX_ENV, outbox.path())
+        .output()
+        .expect("spawn master-token probe child");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "child test failed: stdout={stdout}\nstderr={stderr}"
+    );
+    assert!(
+        stdout.contains("1 passed"),
+        "child test did not execute: stdout={stdout}\nstderr={stderr}"
+    );
+    assert!(
+        stderr.contains("not a master/root token"),
+        "missing master/root token rejection: stderr={stderr}"
+    );
+    assert!(
+        !stderr.contains("invalid token supplied"),
+        "master token was not recognized by validate_cli_token: stderr={stderr}"
+    );
+    assert_eq!(outbox_json_count(outbox.path()), 0);
+    assert!(!temp.path().join("proj-a/.ac/message-archive").exists());
+}
+
+#[test]
+fn root_recipient_pty_input_probe_child() {
+    if std::env::var_os(PTY_INPUT_CHILD_ENV).is_none() {
+        return;
+    }
+    let lead_dir = std::env::var(PTY_INPUT_ROOT_ENV).expect("lead_dir env");
+    let args = parse_send_argv(vec![
+        "agentscommander",
+        "send",
+        "--token",
+        ROOT_SESSION_UUID,
+        "--root",
+        &lead_dir,
+        "--to",
+        crate::config::root_agent::ROOT_AGENT_SENDER,
+        "--pty-input",
+        "raw text",
+    ]);
+    assert_eq!(execute(args), 1, "--pty-input to Root Agent must exit 1");
+}
+
+#[test]
+fn root_recipient_execute_rejects_pty_input_in_isolated_subprocess() {
+    let (temp, lead_dir, _outbox) = root_target_send_fixture();
+    let temp_cfg = tempfile::TempDir::new().unwrap();
+    let settings = serde_json::json!({
+        "projectPaths": [temp.path().to_string_lossy()],
+    });
+    std::fs::write(
+        temp_cfg.path().join("settings.json"),
+        serde_json::to_string(&settings).unwrap(),
+    )
+    .unwrap();
+
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "cli::send::tests::enqueue::root_recipient_pty_input_probe_child",
+            "--nocapture",
+        ])
+        .env_remove("AGENTSCOMMANDER_CONFIG_DIR")
+        .env("AGENTSCOMMANDER_TEST_CONFIG_DIR", temp_cfg.path())
+        .env(PTY_INPUT_CHILD_ENV, "1")
+        .env(PTY_INPUT_ROOT_ENV, &lead_dir)
+        .output()
+        .expect("spawn pty-input probe child");
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "child test failed: stdout={stdout}\nstderr={stderr}"
+    );
+    assert!(
+        stdout.contains("1 passed"),
+        "child test did not execute: stdout={stdout}\nstderr={stderr}"
+    );
+    assert!(
+        stderr.contains("Error: invalid_target"),
+        "missing invalid_target rejection: stderr={stderr}"
+    );
+    assert!(
+        !stderr.contains("invalid token supplied"),
+        "unexpected token error: stderr={stderr}"
+    );
+    assert!(
+        !stderr.contains("sender_identity_invalid"),
+        "unexpected sender identity error: stderr={stderr}"
+    );
+    let default_outbox = lead_dir
+        .join(crate::config::agent_local_dir_name())
+        .join("outbox");
+    assert_eq!(outbox_json_count(&default_outbox), 0);
+}

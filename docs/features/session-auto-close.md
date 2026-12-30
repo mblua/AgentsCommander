@@ -79,12 +79,12 @@ These keys live in `settings.30.instance.no-git.json` (see the [settings referen
 |---|---|---|---|
 | `coordinatorAutoCloseEnabled` | bool | `true` | Master switch. When false, AC never auto-closes a team (the badge still shows). |
 | `coordinatorAutoCloseMinutes` | number | `60` | Idle minutes before a team is closed. `0` also disables auto-close. |
-| `coordinatorAutoCloseSkipTelegramAssigned` | bool | `false` | When true, auto-close skips sessions with Telegram assigned. Other sessions keep following the normal auto-close rules. |
+| `coordinatorAutoCloseSkipTelegramAssigned` | bool | `true` | When true, auto-close skips sessions with Telegram assigned. Other sessions keep following the normal auto-close rules. |
 | `coordinatorCascadeCloseEnabled` | bool | `true` | When true, closing an orchestrator yourself also closes its team's live member sessions. When false, only the orchestrator closes. It does not affect auto-close. |
 | `coordinatorIdleBadgeYellowMinutes` | number | `30` | Idle minutes at which the badge turns yellow. Badge color only. |
 | `coordinatorIdleBadgeRedMinutes` | number | `60` | Idle minutes at which the badge turns red. Badge color only. |
 
-Out of the box (`coordinatorAutoCloseEnabled` true, `coordinatorAutoCloseMinutes` 60), a team that sits idle for more than an hour is closed automatically.
+Out of the box (`coordinatorAutoCloseEnabled` true, `coordinatorAutoCloseMinutes` 60, `coordinatorAutoCloseSkipTelegramAssigned` true), a team that sits idle for more than an hour is closed automatically, except for sessions with a Telegram bot assigned.
 
 ### Turning auto-close off
 
@@ -108,15 +108,15 @@ Either one stops every close. The idle badge keeps counting, so you still see id
 
 ### Keeping Telegram-assigned sessions alive
 
-Set:
+`coordinatorAutoCloseSkipTelegramAssigned` is `true` by default, so auto-close skips sessions with Telegram assigned unless you turn it off. To include Telegram-assigned sessions in auto-close, set:
 
 ```json
 {
-  "coordinatorAutoCloseSkipTelegramAssigned": true
+  "coordinatorAutoCloseSkipTelegramAssigned": false
 }
 ```
 
-When enabled, auto-close skips only sessions with Telegram assigned. Non-Telegram sessions in the same team still follow the configured timeout. A Telegram-protected member may remain as an orphan after a non-Telegram orchestrator is auto-closed, while the setting stays enabled and Telegram remains assigned.
+While enabled, auto-close skips only sessions with Telegram assigned. Non-Telegram sessions in the same team still follow the configured timeout. A Telegram-protected member may remain as an orphan after a non-Telegram orchestrator is auto-closed, while the setting stays enabled and Telegram remains assigned.
 
 ## How idle is measured
 
@@ -156,7 +156,7 @@ The frontend computes `Nm` from that timestamp. The clocks themselves persist pe
 
 **"My ad-hoc shell got closed."** It should not have. Auto-close only targets orchestrators and agent-owned sessions; a plain shell with no coding agent is never a candidate. If you saw a shell close, it was not auto-close. Check the row tooltip for the real exit reason.
 
-**"My team did not close after the timeout."** Confirm `coordinatorAutoCloseEnabled` is true and `coordinatorAutoCloseMinutes` is non-zero. Then remember the team must be established (a member alive 30 seconds or more) and have a live PTY, and the close happens on the next 60-second tick. Reopening does not refresh the persisted anchor. A previously idle team can qualify after the 30-second wake grace, then close on a later tick unless qualifying activity updates the anchor.
+**"My team did not close after the timeout."** Confirm `coordinatorAutoCloseEnabled` is true and `coordinatorAutoCloseMinutes` is non-zero. Also check whether the session has a Telegram bot assigned: `coordinatorAutoCloseSkipTelegramAssigned` is `true` by default, so Telegram-assigned sessions are skipped unless you set it to `false`. Then remember the team must be established (a member alive 30 seconds or more) and have a live PTY, and the close happens on the next 60-second tick. Reopening does not refresh the persisted anchor. A previously idle team can qualify after the 30-second wake grace, then close on a later tick unless qualifying activity updates the anchor.
 
 **"The idle badge never reaches red."** Something is resetting the anchor. Genuine PTY output after the 10-second repaint grace, or actual input, counts as activity. Passive viewing and focus do not. Watch the `Nm` value: if it keeps dropping back to a low number, the team is not actually idle.
 

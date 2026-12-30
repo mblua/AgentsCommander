@@ -193,6 +193,9 @@ pub struct AgentConfig {
     /// `instructionsFilename`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions_filename: Option<String>,
+    /// #6205 - size limit in bytes for this agent's instructions file; `None` uses the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions_max_bytes: Option<u32>,
     /// #598 - optional config-folder seed (e.g. `.claude`) copied from a
     /// convention-chosen template into the replica at spawn. `None`/inactive
     /// means no seeding. Serialized as `configSeed`.
@@ -277,6 +280,8 @@ pub(crate) struct AgentConfigWire {
     pub isolated_home: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions_filename: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_agent_order")]
+    pub instructions_max_bytes: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub config_seed: Option<ConfigSeedConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -317,6 +322,7 @@ impl<'de> Deserialize<'de> for AgentConfig {
             envs: wire.envs,
             isolated_home: wire.isolated_home,
             instructions_filename: wire.instructions_filename,
+            instructions_max_bytes: wire.instructions_max_bytes,
             config_seed: wire.config_seed,
             context_regex: wire.context_regex,
             blocking_menus: wire.blocking_menus,
@@ -326,7 +332,8 @@ impl<'de> Deserialize<'de> for AgentConfig {
     }
 }
 
-/// #2306 P1 - tolerant decode for [`AgentConfig::order`].
+/// #2306 P1 - tolerant decode for [`AgentConfig::order`], also used by
+/// [`AgentConfig::instructions_max_bytes`] (#6205).
 ///
 /// Only a nonnegative integer that fits `u32` decodes as `Some`. `null`,
 /// negative, fractional, string and overflowing values become `None` so one

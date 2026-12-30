@@ -791,6 +791,7 @@ fn telegram_send_message_local_rejections_and_missing_config() {
 }
 
 mod public_commands;
+mod telegram_transfer;
 
 fn copy_binary_into(tmp: &Path) -> PathBuf {
     let src = Path::new(env!("CARGO_BIN_EXE_agentscommander"));

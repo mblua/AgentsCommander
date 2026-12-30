@@ -64,13 +64,15 @@ describe("createQuestionBoardAPI", () => {
     ]);
   });
 
-  it("open(view) names the room and reportView sends what the page shows", async () => {
+  it("open(target) names its filters and reportView sends what the page shows", async () => {
     const fake = fakeTransport();
     const api = createQuestionBoardAPI(fake.transport);
     await api.open({ project: "Foo", room: "room-1-x" });
+    await api.open({ project: "Foo" });
     await api.reportView("Foo", "");
     expect(fake.calls).toEqual([
       { cmd: "question_board_open", args: { project: "Foo", room: "room-1-x" } },
+      { cmd: "question_board_open", args: { project: "Foo", room: undefined } },
       { cmd: "question_board_view_changed", args: { project: "Foo", room: "" } },
     ]);
   });
@@ -114,6 +116,18 @@ describe("createQuestionBoardAPI", () => {
     const url = new URL(String(open.mock.calls[0][0]), "http://localhost");
     expect(Object.fromEntries(url.searchParams)).toEqual({
       window: "questions", remoteToken: "", ...view,
+    });
+    expect(fake.calls).toEqual([]);
+  });
+
+  it("open(project) in browser mode leaves the room out of the new tab", async () => {
+    platform.isTauri = false;
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    const fake = fakeTransport();
+    await createQuestionBoardAPI(fake.transport).open({ project: "Diseño & Añil" });
+    const url = new URL(String(open.mock.calls[0][0]), "http://localhost");
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      window: "questions", remoteToken: "", project: "Diseño & Añil",
     });
     expect(fake.calls).toEqual([]);
   });

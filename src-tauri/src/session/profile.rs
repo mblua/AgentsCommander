@@ -275,6 +275,8 @@ pub struct CodingAgentProfile {
     /// Whether generated auto-self-clear instructions are supported for this
     /// provider. This capability is an absolute outer gate on user settings.
     pub auto_self_clear_supported: bool,
+    /// Verified limit, in bytes, of the instructions file; `None` = not verified.
+    pub instructions_max_bytes: Option<u32>,
 }
 
 // All five agents use `IdleTuning::AGENT_DEFAULT`: the earlier
@@ -306,6 +308,7 @@ const CLAUDE_PROFILE: CodingAgentProfile = CodingAgentProfile {
         }),
     }),
     auto_self_clear_supported: true,
+    instructions_max_bytes: None,
 };
 const CODEX_PROFILE: CodingAgentProfile = CodingAgentProfile {
     kind: CodingAgentKind::Codex,
@@ -320,6 +323,7 @@ const CODEX_PROFILE: CodingAgentProfile = CodingAgentProfile {
     //     file: "auth.json", container_dir: ".codex" })
     container_credential: None,
     auto_self_clear_supported: true,
+    instructions_max_bytes: None,
 };
 const ANTIGRAVITY_PROFILE: CodingAgentProfile = CodingAgentProfile {
     kind: CodingAgentKind::Antigravity,
@@ -328,6 +332,8 @@ const ANTIGRAVITY_PROFILE: CodingAgentProfile = CodingAgentProfile {
     // No established container credential-file flow for Antigravity.
     container_credential: None,
     auto_self_clear_supported: true,
+    // https://antigravity.google/docs/rules.md
+    instructions_max_bytes: Some(24_000),
 };
 const PI_PROFILE: CodingAgentProfile = CodingAgentProfile {
     kind: CodingAgentKind::Pi,
@@ -335,6 +341,7 @@ const PI_PROFILE: CodingAgentProfile = CodingAgentProfile {
     resume_tokens: &["--continue"],
     container_credential: None,
     auto_self_clear_supported: false,
+    instructions_max_bytes: None,
 };
 // Muse Code. Workspace-latest resume (`muse resume --last`) is injected
 // only by the trusted empty-argv local macOS/Linux seam in `commands::session`;
@@ -345,6 +352,7 @@ const MUSE_PROFILE: CodingAgentProfile = CodingAgentProfile {
     resume_tokens: &["resume", "--last"],
     container_credential: None,
     auto_self_clear_supported: false,
+    instructions_max_bytes: None,
 };
 
 /// Idle-detector tuning for a session, given its (optional) agent kind.

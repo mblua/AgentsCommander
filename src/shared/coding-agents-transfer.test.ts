@@ -88,6 +88,15 @@ describe("coding agents transfer format", () => {
     expect(parseTransferFile("﻿" + text)).toEqual(built);
   });
 
+  it("round-trips instructionsMaxBytes and accepts a file without it", () => {
+    const limited = { ...agent("a1", "Claude"), instructionsMaxBytes: 30000 };
+    const text = JSON.stringify(buildTransferFile([limited], profiles(), NOW));
+    const merged = mergeTransferFile([], profiles(), parseTransferFile(text), () => "new1");
+    expect(merged.added[0].instructionsMaxBytes).toBe(30000);
+    const without = parseTransferFile(JSON.stringify(validFile()));
+    expect(without.agents[0].agent).not.toHaveProperty("instructionsMaxBytes");
+  });
+
   it.each([
     ["not json", "not valid JSON"],
     [JSON.stringify({ ...validFile(), format: "x" }), "format is not"],
@@ -99,6 +108,8 @@ describe("coding agents transfer format", () => {
     [withAgent({ preflightTimeoutSeconds: 1.5 }), "preflightTimeoutSeconds"],
     [withAgent({ preflightTimeoutSeconds: 0 }), "preflightTimeoutSeconds"],
     [withAgent({ preflightTimeoutSeconds: 4294967296 }), "preflightTimeoutSeconds"],
+    [withAgent({ instructionsMaxBytes: 0 }), "instructionsMaxBytes"],
+    [withAgent({ instructionsMaxBytes: 1.5 }), "instructionsMaxBytes"],
     [JSON.stringify({ ...validFile(), profileSlots: [] }), "profileSlots is missing"],
     [JSON.stringify({ ...validFile(), profileSlots: { 1: { label: "" } } }), "profileSlots.1."],
     [JSON.stringify({ ...validFile(), profileSlots: { C: 7 } }), "profileSlots.C."],
