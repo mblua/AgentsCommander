@@ -4,12 +4,13 @@ use super::{
     child_fixture, close_child, run_child, set_mock_pty_write_failure, wake_message_to_target,
     ChildFixture, CHILD, WAIT,
 };
+use crate::phone::mailbox::tests::support_core::record_app_events;
+use crate::phone::terminal_snapshot::TerminalSnapshotHost;
 use crate::session::manager::SessionManager;
 use crate::session::selection::{SelectionRequest, SessionSelection};
 use serde_json::Value;
 use std::path::Path;
-use std::sync::{mpsc, Arc};
-use tauri::{Listener, Manager};
+use std::sync::mpsc;
 use uuid::Uuid;
 
 type Event = (&'static str, Value);
@@ -20,19 +21,6 @@ const EVENTS: [&str; 4] = [
     "session_switched",
     "session_view_requested",
 ];
-
-/// One receiver for all four events, so it also keeps their relative order.
-fn record_events(child: &ChildFixture) -> mpsc::Receiver<Event> {
-    let (sender, receiver) = mpsc::channel();
-    for name in EVENTS {
-        let sender = sender.clone();
-        child.fixture.app.listen_any(name, move |event| {
-            let payload = serde_json::from_str(event.payload()).unwrap();
-            let _ = sender.send((name, payload));
-        });
-    }
-    receiver
-}
 
 fn drain(receiver: &mpsc::Receiver<Event>) -> Vec<Event> {
     receiver.try_iter().collect()
@@ -47,7 +35,9 @@ async fn manager(child: &ChildFixture) -> SessionManager {
     child
         .fixture
         .app
-        .state::<Arc<tokio::sync::RwLock<SessionManager>>>()
+        .handle()
+        .session_manager_opt()
+        .expect("managed session manager")
         .read()
         .await
         .clone()
@@ -101,7 +91,7 @@ async fn issue_6181_wake_keeps_user_selection_silent() {
     let child = child_fixture(None).await;
     let sender = session_at(&child, &child.fixture.sender_cwd).await;
     let target = session_at(&child, &child.fixture.target_cwd).await;
-    let receiver = record_events(&child);
+    let receiver = record_app_events(&child.fixture.app, &EVENTS);
 
     // Positive control: real clicks reach this receiver.
     click(&child, target).await;
@@ -151,7 +141,7 @@ async fn issue_6181_wake_of_selected_session_publishes_cleared_selection() {
     }
     let child = child_fixture(None).await;
     let target = session_at(&child, &child.fixture.target_cwd).await;
-    let receiver = record_events(&child);
+    let receiver = record_app_events(&child.fixture.app, &EVENTS);
 
     click(&child, target).await;
     let before = selection(&child).await;
