@@ -139,7 +139,7 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - fastrand 2.5.0 — Apache-2.0 OR MIT — texts: T14, T3
 - fax 0.2.7 — MIT — texts: T94
 - fdeflate 0.3.7 — MIT OR Apache-2.0 — texts: T12, T95
-- field-offset 0.3.6 — MIT OR Apache-2.0 — texts: T96, T97
+- field-offset 0.3.8 — MIT OR Apache-2.0 — texts: T96, T97
 - filedescriptor 0.8.3 — MIT — texts: T98
 - fixedbitset 0.5.9 — MIT OR Apache-2.0 — texts: T14, T99
 - flate2 1.1.11 — MIT OR Apache-2.0 — texts: T14, T100
@@ -504,7 +504,7 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - xcb 1.7.1 — MIT — texts: T364
 - xkeysym 0.2.1 — MIT OR Apache-2.0 OR Zlib — texts: T365, T366, T367
 - yoke 0.8.4 — Unicode-3.0 — texts: T140
-- zbus 5.19.0 — MIT — texts: T368
+- zbus 5.19.2 — MIT — texts: T368
 - zbus_names 4.3.5 — MIT — texts: T368
 - zcheapstr 1.2.0 — MIT — texts: T369
 - zerocopy 0.8.63 — BSD-2-Clause OR Apache-2.0 OR MIT — texts: T370, T371, T372
@@ -516,8 +516,8 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - zmij 1.0.23 — MIT — texts: T3
 - zune-core 0.5.3 — MIT OR Apache-2.0 OR Zlib — texts: T291, T375, T376
 - zune-jpeg 0.5.15 — MIT OR Apache-2.0 OR Zlib — texts: T291, T375, T376
-- zvariant 5.15.1 — MIT — texts: T368
-- zvariant_utils 4.2.0 — MIT — texts: T3
+- zvariant 5.15.2 — MIT — texts: T368
+- zvariant_utils 4.2.1 — MIT — texts: T3
 
 ## npm packages
 
