@@ -2,8 +2,10 @@ import { Accessor, createEffect, createMemo, createSignal, on, onCleanup, Show }
 import { Portal } from "solid-js/web";
 import type { AcWorkgroup } from "../../../../shared/types";
 import { WindowAPI } from "../../../../shared/ipc";
+import { useQuestionBoardCounts } from "../../../../shared/question-board-counts";
 import BlockedMenuIcon from "../../BlockedMenuIcon";
 import { projectStore } from "../../../stores/project";
+import { projectKey, QuestionCount } from "../../ReplicaBadges";
 import { roomHasBlockedMenu } from "../../room-session";
 import {
   getProjectColor,
@@ -67,6 +69,9 @@ export function renderProjectHeader({
   const [color, setColor] = createSignal<Color | null>(null);
   const [failed, setFailed] = createSignal(false);
   const pending = createMemo(() => pendingProjectColor(proj.path));
+  const questionCounts = useQuestionBoardCounts();
+  const questionsKey = createMemo(() => projectKey(proj.path));
+  const questions = createMemo(() => questionCounts().projects.get(questionsKey() ?? ""));
 
   createEffect(on(() => proj.path, (path) => {
     let disposed = false;
@@ -182,7 +187,7 @@ export function renderProjectHeader({
         data-ac-testid={`project.header.${projectAutomationId()}`}
         classList={{
           "project-header--has-indicator":
-            fileDifference() !== 0 || proj.workgroups.some(roomHasBlockedMenu),
+            fileDifference() !== 0 || !!questions() || proj.workgroups.some(roomHasBlockedMenu),
         }}
         title={proj.path}
         onContextMenu={handleProjectContextMenu}
@@ -223,13 +228,27 @@ export function renderProjectHeader({
         <Show when={proj.workgroups.some(roomHasBlockedMenu)}>
           <span
             class="ac-wg-header-blocked-menu"
-            classList={{ "project-header-indicator--last": fileDifference() === 0 }}
+            classList={{
+              "project-header-indicator--last": fileDifference() === 0 && !questions(),
+            }}
             data-ac-testid={`project.header.${projectAutomationId()}.blockedMenu`}
             title="A session is waiting on an interactive menu"
             aria-label="A session is waiting on an interactive menu"
           >
             <BlockedMenuIcon class="ac-wg-header-blocked-menu-icon" />
           </span>
+        </Show>
+        <Show when={questions()}>
+          {(current) => (
+            <QuestionCount
+              scope="project"
+              count={current().count}
+              blocking={current().blocking}
+              target={{ project: proj.folderName }}
+              testId={`project.header.${projectAutomationId()}.questions`}
+              lastIndicator={fileDifference() === 0}
+            />
+          )}
         </Show>
         <Show when={fileDifference() !== 0}>
           <span

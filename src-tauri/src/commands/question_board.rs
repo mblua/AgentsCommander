@@ -119,29 +119,33 @@ fn could_not_open(error: String) -> String {
     format!("The question board could not open: {error}")
 }
 
-/// `url` opened on one room: adds `project`, `room` and `view=app`, which tells the page to
-/// report its filters. Without both names `url` is returned unchanged; with only one it fails.
+/// `url` filtered on one project, and on one of its rooms when `room` is given. Also adds
+/// `view=app`, which tells the page to report its filters. Without names `url` is unchanged;
+/// a room without its project fails.
 fn focused_board_url(
     url: &str,
     project: Option<&str>,
     room: Option<&str>,
 ) -> Result<String, String> {
-    let (project, room) = match (project, room) {
+    let project = match (project, room) {
         (None, None) => return Ok(url.to_string()),
-        (Some(project), Some(room)) => (project, room),
-        _ => return Err("a project and a room are needed together".into()),
+        (None, Some(_)) => return Err("a room needs its project".into()),
+        (Some(project), _) => project,
     };
     let mut url = tauri::Url::parse(url).map_err(|e| e.to_string())?;
-    url.query_pairs_mut()
-        .append_pair("project", project)
-        .append_pair("room", room)
-        .append_pair("view", "app");
+    let mut query = url.query_pairs_mut();
+    query.append_pair("project", project);
+    if let Some(room) = room {
+        query.append_pair("room", room);
+    }
+    query.append_pair("view", "app");
+    drop(query);
     Ok(url.into())
 }
 
-/// Shows the board page in the in-app browser, authorized with the web token, on one room when
-/// `project` and `room` are given. Starts the web server first when it is off and local-only.
-/// Every error is a text ready for the user.
+/// Shows the board page in the in-app browser, authorized with the web token, filtered on
+/// `project` and `room` when they are given. Starts the web server first when it is off and
+/// local-only. Every error is a text ready for the user.
 #[tauri::command]
 pub async fn question_board_open(
     app: tauri::AppHandle,

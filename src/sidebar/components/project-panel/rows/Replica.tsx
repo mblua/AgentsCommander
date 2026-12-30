@@ -54,7 +54,7 @@ import {
 type ReplicaLabel = (session: Session | undefined, replica: AcAgentReplica) => string | null;
 
 interface ReplicaActions {
-  proj: { path: string };
+  proj: { path: string; folderName: string };
   resolveReplicaAgentLabel: ReplicaLabel;
   resolveReplicaAgentId: ReplicaLabel;
   resolveReplicaProfileBadge: ReplicaLabel;
@@ -246,13 +246,20 @@ export function createReplicaRenderer({
           unleashed: unleashedReplicasStore.isUnleashed(replica),
         }}
         data-ac-testid={rowTestId()}
-        onClick={() => handleReplicaClick(replica, wg)}
+        onClick={(event) => {
+          if (!event.defaultPrevented) handleReplicaClick(replica, wg);
+        }}
         onKeyDown={onRowKey(() => void handleReplicaClick(replica, wg))}
         onContextMenu={(e) => openReplicaMenu(e, wg, replica)}
         title={replica.path}
       >
         <RowKeyProxy label={replica.name} />
-        <RoomQuestions path={replica.path} coord={isCoord()} />
+        <RoomQuestions
+          path={replica.path}
+          coord={isCoord()}
+          target={{ project: proj.folderName, room: wg.name }}
+          testId={`replica.questions.${rowKey()}`}
+        />
         <div
           class={`session-item-status ${dotClass()}${isComanaged() ? " comanaged" : ""}`}
           data-ac-comanaged={isComanaged() ? "true" : "false"}

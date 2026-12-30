@@ -209,11 +209,27 @@ fn a_focused_url_keeps_the_page_and_token_and_round_trips_the_names() {
 }
 
 #[test]
-fn a_url_without_names_is_unchanged_and_one_name_alone_is_an_error() {
+fn a_project_alone_is_a_filter_without_a_room() {
+    let project = "Diseño & Añil";
+    let url = focused_board_url(BOARD_URL, Some(project), None).unwrap();
+    assert!(url.starts_with(BOARD_URL), "{url}");
+    let expected = [
+        ("window", "questions"),
+        ("remoteToken", "a-b_c"),
+        ("project", project),
+        ("view", "app"),
+    ];
+    assert_eq!(
+        query_of(&url),
+        expected.map(|(key, value)| (key.to_string(), value.to_string()))
+    );
+}
+
+#[test]
+fn a_url_without_names_is_unchanged_and_a_room_alone_is_an_error() {
     assert_eq!(
         focused_board_url(BOARD_URL, None, None).as_deref(),
         Ok(BOARD_URL)
     );
-    assert!(focused_board_url(BOARD_URL, Some("p"), None).is_err());
     assert!(focused_board_url(BOARD_URL, None, Some("r")).is_err());
 }

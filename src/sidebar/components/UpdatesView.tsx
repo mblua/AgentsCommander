@@ -9,13 +9,13 @@ import { onLastPrompt, SessionAPI } from "../../shared/ipc";
 import {
   getProjectColor, onProjectColorUpdated, projectColorStyle, type ProjectColor,
 } from "../../shared/project-color";
-import { QuestionBoardAPI } from "../../shared/question-board";
 import { useQuestionBoardCounts } from "../../shared/question-board-counts";
 import type { RoomStopMark } from "../../shared/room-stops";
 import { toastStore } from "../../shared/stores/toasts";
 import { TEMP_ROOMS_GROUPS_KEY } from "../../shared/temp-rooms";
 import type { UnlistenFn } from "../../shared/transport";
 import type { AcWorkgroup, Session } from "../../shared/types";
+import { openQuestionBoard } from "../question-board-opener";
 import { openRoom, openRoomMenu } from "../room-opener";
 import { clockStore } from "../stores/clock";
 import { projectStore } from "../stores/project";
@@ -32,7 +32,6 @@ import UpdateEntry from "./UpdateEntry";
 type Update = LoadedRoom & { stop: StoppedRoom; projectName: string };
 
 const DISMISS_NOTICE_MS = 8_000;
-const BOARD_ERROR = "The question board could not open. Try again.";
 
 /** Resolves once the listener is on. It never rejects, so a first read can still follow. */
 async function listenWhileMounted(register: () => Promise<UnlistenFn>): Promise<void> {
@@ -239,12 +238,7 @@ const UpdatesView: Component<UpdatesViewProps> = (viewProps) => {
       viewProps.onOpenBoard({ project: projectName, room: room.name });
       return;
     }
-    try {
-      await QuestionBoardAPI.open({ project: projectName, room: room.name });
-    } catch (error) {
-      console.error("[updates] question_board_open failed:", error);
-      toastStore.error(typeof error === "string" ? error : BOARD_ERROR);
-    }
+    await openQuestionBoard({ project: projectName, room: room.name });
   };
 
   const Entry: Component<{ update: Update }> = (props) => {

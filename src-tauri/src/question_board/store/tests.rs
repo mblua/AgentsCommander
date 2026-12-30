@@ -430,6 +430,7 @@ fn rejected_answer_records_no_pending_notice() {
     assert_eq!(store.pending_notices(), Ok(Vec::new()));
 }
 
+/// `status` without `projects`, which `room_question` checks on its own.
 fn status_json(store: &QuestionStore) -> serde_json::Value {
     let status = store.status(&[], &[]).expect("status");
     let list = store.list().expect("list");
@@ -437,7 +438,9 @@ fn status_json(store: &QuestionStore) -> serde_json::Value {
     assert_eq!(store.open_count().unwrap(), open.clone().count() as u64);
     let pending = open.filter(|q| q.turn == Some(Turn::User)).count();
     assert_eq!(status.open_count, pending as u64);
-    serde_json::to_value(status).unwrap()
+    let mut json = serde_json::to_value(status).unwrap();
+    assert!(json.as_object_mut().unwrap().remove("projects").is_some());
+    json
 }
 
 fn post_at(store: &QuestionStore, fqn: &str, root: &str, blocking: bool) -> i64 {

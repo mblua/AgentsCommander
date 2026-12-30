@@ -51,11 +51,19 @@ export interface QuestionBoardStatus {
     question?: string;
     hidden?: boolean;
   }>;
+  /** What `openCount` includes, per project: no hidden rooms, no archived projects. */
+  projects?: Array<{ projectKey: string; count: number; blocking: boolean }>;
 }
 
 /** Legacy events count all open questions, regardless of whose turn it is. */
 export interface QuestionBoardChanged {
   openCount: number;
+}
+
+/** What an opening filters the board on: a project, or one of its rooms. */
+export interface QuestionBoardTarget {
+  project: string;
+  room?: string;
 }
 
 /** The project and room the board page is filtered on; "" means no filter. */
@@ -65,13 +73,12 @@ export interface QuestionBoardView {
 }
 
 /** Browser mode: open the board page in a new tab with the remote token. */
-async function openInNewTab(view?: QuestionBoardView): Promise<void> {
+async function openInNewTab(target?: QuestionBoardTarget): Promise<void> {
   const token = resolveRemoteToken(new URLSearchParams(window.location.search), sessionStorage);
-  const focused = view
-    ? `&project=${encodeURIComponent(view.project)}&room=${encodeURIComponent(view.room)}`
-    : "";
+  const project = target ? `&project=${encodeURIComponent(target.project)}` : "";
+  const room = target?.room ? `&room=${encodeURIComponent(target.room)}` : "";
   window.open(
-    "/?window=questions&remoteToken=" + encodeURIComponent(token) + focused,
+    "/?window=questions&remoteToken=" + encodeURIComponent(token) + project + room,
     "_blank",
     "noopener",
   );
@@ -81,11 +88,13 @@ async function openInNewTab(view?: QuestionBoardView): Promise<void> {
 export function createQuestionBoardAPI(transport: Pick<Transport, "invoke" | "listen">) {
   return {
     status: () => transport.invoke<QuestionBoardStatus>("question_board_status"),
-    /** Opens the board, on one room when it is given. */
-    open: (view?: QuestionBoardView) => {
-      if (!isTauri) return openInNewTab(view);
-      return view
-        ? transport.invoke<void>("question_board_open", { project: view.project, room: view.room })
+    /** Opens the board, on one project or room when it is given. */
+    open: (target?: QuestionBoardTarget) => {
+      if (!isTauri) return openInNewTab(target);
+      return target
+        ? transport.invoke<void>("question_board_open", {
+          project: target.project, room: target.room,
+        })
         : transport.invoke<void>("question_board_open");
     },
     /** From the page in the app's browser: tells the desktop windows what it shows. */

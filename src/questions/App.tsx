@@ -58,7 +58,7 @@ const QuestionsApp: Component<QuestionsAppProps> = (props) => {
   const pageView = props.embedded
     ? { focused: null, inApp: false }
     : parsePageView(window.location.search);
-  // An opening focused on a room or embedded in mobile neither reads nor writes saved filters.
+  // An opening on a project or room, or embedded in mobile, neither reads nor writes saved filters.
   const saved = props.embedded
     ? { filters: { ...DEFAULT_FILTERS }, focus: false }
     : pageView.focused
