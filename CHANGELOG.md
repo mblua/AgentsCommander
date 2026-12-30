@@ -47,6 +47,7 @@ This file follows a lightweight [Keep a Changelog](https://keepachangelog.com/en
 
 - Without a valid token, the embedded web server answers every path with an empty `404` that does not identify AgentsCommander. (#6063, #6065)
 - SQLite 3.54.1 fixes CVE-2026-119375 (RUSTSEC-2026-0459). (#6142, #6152)
+- On Linux, `zbus` 5.19.2 and `zvariant` 5.15.2 fix RUSTSEC-2026-0724, RUSTSEC-2026-0740 and RUSTSEC-2026-0741: another local program could cut the app off from D-Bus, use up its memory or make it panic. (#6204)
 - `glib` 0.22.11 fixes RUSTSEC-2024-0429 on Linux, and the unmaintained `chrono` crate is replaced by a small crate of this project. (#4497, #6166, #6164, #6190)
 
 ### Notes
