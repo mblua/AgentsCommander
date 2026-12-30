@@ -641,6 +641,7 @@ const INVENTORY: &[Row] = &[
     ),
     ("src-tauri/src/process/git/remote.rs", 1, 1, &[]),
     ("src-tauri/src/process/github.rs", 1, 1, &[]),
+    ("src-tauri/src/process/tailscale.rs", 1, 1, &[]),
     (
         "src-tauri/src/pty/terminal_snapshot/tests/acceptance/daemon_paths.rs",
         1,

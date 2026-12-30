@@ -217,5 +217,38 @@ pub async fn warm_login_shell_path() {
         .await;
 }
 
+/// Builds deduplicated Windows `ProgramFiles` search roots, falling back to
+/// `C:\Program Files` when both inputs are absent or empty. Pure.
+pub(crate) fn windows_program_files_dirs_from(
+    pf: Option<OsString>,
+    pf_x86: Option<OsString>,
+) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    for raw in [pf, pf_x86].into_iter().flatten() {
+        if raw.is_empty() {
+            continue;
+        }
+        let dir = PathBuf::from(raw);
+        if !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    if dirs.is_empty() {
+        dirs.push(PathBuf::from(r"C:\Program Files"));
+    }
+    dirs
+}
+
+/// Windows `ProgramFiles` directories from process environment; empty off Windows.
+pub(crate) fn windows_program_files_dirs() -> Vec<PathBuf> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    windows_program_files_dirs_from(
+        std::env::var_os("ProgramFiles"),
+        std::env::var_os("ProgramFiles(x86)"),
+    )
+}
+
 #[cfg(test)]
 mod tests;

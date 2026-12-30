@@ -15,6 +15,10 @@ pub(crate) fn agent_program_is_file(path: &Path) -> bool {
     path.is_file()
 }
 
+pub(crate) fn tailscale_cli_is_file(path: &Path) -> bool {
+    path.is_file()
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn agent_executable(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
