@@ -106,6 +106,22 @@ pub(super) struct MailboxFixture {
     pub(super) app: tauri::App<tauri::test::MockRuntime>,
 }
 
+/// One receiver for every named event, so it also keeps their relative order.
+pub(super) fn record_app_events(
+    app: &tauri::App<tauri::test::MockRuntime>,
+    names: &[&'static str],
+) -> std::sync::mpsc::Receiver<(&'static str, serde_json::Value)> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    for &name in names {
+        let sender = sender.clone();
+        app.listen_any(name, move |event| {
+            let payload = serde_json::from_str(event.payload()).unwrap();
+            let _ = sender.send((name, payload));
+        });
+    }
+    receiver
+}
+
 pub(super) fn make_mailbox_fixture() -> MailboxFixture {
     make_mailbox_fixture_in(tempfile::TempDir::new().unwrap())
 }
