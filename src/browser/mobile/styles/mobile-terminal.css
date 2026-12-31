@@ -178,6 +178,7 @@
   min-width: 0;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pinch-zoom;
   background: #0a0a0f;
 }
 
@@ -316,58 +317,6 @@ html.light-theme .mt-qb-btn {
 }
 
 .mt-qb-btn:focus-visible {
-  outline: 2px solid var(--sidebar-accent);
-  outline-offset: 1px;
-}
-
-.mt-composer {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-top: 1px solid var(--sidebar-border);
-  background: var(--titlebar-bg);
-}
-
-.mt-composer-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 36px;
-  padding: 6px 10px;
-  border: 1px solid var(--sidebar-border);
-  border-radius: 8px;
-  background: var(--sidebar-surface);
-  color: var(--sidebar-fg);
-  font-family: inherit;
-  font-size: 13px;
-}
-
-.mt-composer-input:focus-visible {
-  outline: 2px solid var(--sidebar-accent);
-  outline-offset: -1px;
-}
-
-.mt-send-btn {
-  flex-shrink: 0;
-  min-height: 36px;
-  padding: 6px 14px;
-  border: 1px solid var(--sidebar-accent);
-  border-radius: 8px;
-  background: var(--btn-primary-bg, rgba(0, 212, 255, 0.2));
-  color: var(--btn-primary-fg, #00d4ff);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.mt-send-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.mt-send-btn:focus-visible {
   outline: 2px solid var(--sidebar-accent);
   outline-offset: 1px;
 }

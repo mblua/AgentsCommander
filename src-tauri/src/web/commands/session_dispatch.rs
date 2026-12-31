@@ -40,6 +40,7 @@ async fn dispatch_mobile_session_command(
         "telegram_list_bridges" => Some(state.operations.telegram_list_bridges().await),
         "get_session_context" => Some(get_session_context_command(state, args)),
         "get_screen_snapshot" => Some(get_screen_snapshot_command(state, args)),
+        "get_replay_snapshot" => Some(get_replay_snapshot_command(state, args)),
         "restart_session" => Some(restart_session_command(state, args).await),
         "create_root_agent_session" => Some(create_root_agent_session_command(state, args).await),
         _ => None,
@@ -183,20 +184,35 @@ fn get_session_context_command(state: &WsState, args: &Value) -> Result<Value, S
     Ok(json!(percent))
 }
 
-fn get_screen_snapshot_command(state: &WsState, args: &Value) -> Result<Value, String> {
-    let session_id = require_str(args, "sessionId")?;
-    let uuid = Uuid::parse_str(&session_id).map_err(|e| e.to_string())?;
-    let snapshot = lock_pty_mgr(state).get_screen_snapshot(uuid);
+fn snapshot_to_json(
+    session_id: String,
+    snapshot: Option<crate::pty::manager::PtyScreenSnapshot>,
+) -> Value {
     match snapshot {
-        Some(snapshot) => Ok(json!({
+        Some(snapshot) => json!({
             "sessionId": session_id,
             "data": snapshot.data,
             "rows": snapshot.rows,
             "cols": snapshot.cols,
             "sequence": snapshot.sequence,
-        })),
-        None => Ok(json!(null)),
+        }),
+        None => json!(null),
     }
+}
+
+fn get_screen_snapshot_command(state: &WsState, args: &Value) -> Result<Value, String> {
+    let session_id = require_str(args, "sessionId")?;
+    let uuid = Uuid::parse_str(&session_id).map_err(|e| e.to_string())?;
+    let snapshot = lock_pty_mgr(state).get_screen_snapshot(uuid);
+    Ok(snapshot_to_json(session_id, snapshot))
+}
+
+fn get_replay_snapshot_command(state: &WsState, args: &Value) -> Result<Value, String> {
+    let session_id = require_str(args, "sessionId")?;
+    let uuid = Uuid::parse_str(&session_id).map_err(|e| e.to_string())?;
+    let route = { lock_pty_mgr(state).terminal_output_route(uuid).ok() };
+    let snapshot = route.and_then(|route| route.get_replay_snapshot());
+    Ok(snapshot_to_json(session_id, snapshot))
 }
 
 fn subscribe_session_command(state: &WsState, args: &Value) -> Result<Value, String> {

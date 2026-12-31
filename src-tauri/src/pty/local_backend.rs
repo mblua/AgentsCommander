@@ -882,6 +882,10 @@ impl PtyBackend for LocalProcessBackend {
         self.fanout.get_screen_snapshot(id)
     }
 
+    fn get_replay_snapshot(&self, id: Uuid) -> Option<PtyScreenSnapshot> {
+        self.fanout.get_replay_snapshot(id)
+    }
+
     fn has_rendered_visible_content(&self, id: Uuid) -> bool {
         self.fanout.has_rendered_visible_content(id)
     }

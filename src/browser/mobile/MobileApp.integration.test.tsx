@@ -36,11 +36,13 @@ vi.mock("../../terminal/App", () => ({
 }));
 vi.mock("@xterm/xterm", () => ({
   Terminal: class MockTerminal {
+    cols = 80; rows = 24;
+    buffer = { active: { type: "normal", baseY: 0, viewportY: 0, cursorY: 0, getLine: () => undefined } };
     open = vi.fn();
-    resize = vi.fn();
+    resize = vi.fn((c: number, r: number) => { this.cols = c; this.rows = r; });
     reset = vi.fn();
-    write = vi.fn();
-    dispose = vi.fn();
+    write = vi.fn((_d?: unknown, cb?: () => void) => { cb?.(); });
+    scrollToBottom = vi.fn(); scrollLines = vi.fn(); dispose = vi.fn();
     onData = () => ({ dispose: () => {} });
   },
 }));
@@ -203,7 +205,7 @@ function createMobileHarness(): MobileHarness {
     ],
   });
   fake.resolve("question_board_list", { questions, hiddenRoomKeys: [] });
-  fake.onInvoke("get_screen_snapshot", (args) => ({
+  fake.onInvoke("get_replay_snapshot", (args) => ({
     sessionId: String(args.sessionId),
     data: [79, 75],
     cols: 120,
@@ -409,8 +411,8 @@ describe("MobileApp & BrowserApp viewport integration (P07)", () => {
       click(byTestId("mobile.terminal.wake")!);
       await waitFor(() => {
         expect(byTestId("mobile.terminal.offline")).toBeNull();
-        expect(fake.callsFor("get_screen_snapshot")).toContainEqual({
-          cmd: "get_screen_snapshot",
+        expect(fake.callsFor("get_replay_snapshot")).toContainEqual({
+          cmd: "get_replay_snapshot",
           args: { sessionId: "sess-woken-2" },
         });
       });
@@ -507,7 +509,7 @@ describe("MobileApp & BrowserApp viewport integration (P07)", () => {
       expect(fake.callsFor("question_board_list").length).toBeGreaterThan(0);
       expect(fake.callsFor("room_stops_list").length).toBeGreaterThan(0);
       expect(fake.callsFor("room_stops_mark").length).toBeGreaterThan(0);
-      expect(fake.callsFor("get_screen_snapshot").length).toBeGreaterThan(0);
+      expect(fake.callsFor("get_replay_snapshot").length).toBeGreaterThan(0);
       expect(fake.callsFor("restart_session").length).toBe(1);
     },
   );
