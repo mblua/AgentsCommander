@@ -680,15 +680,15 @@ impl ResponseCloseState {
                      policy"
             )]
             let route = inner.routes.get_mut(&ticket.session_id).unwrap();
-            #[allow(
-                clippy::unwrap_used,
-                reason = "the guard above matched `route.policy` under the same `inner` borrow"
-            )]
-            let policy = route.policy.as_mut().unwrap();
             if !matches!(work, DetachedWork::Clear) {
+                #[allow(
+                    clippy::unwrap_used,
+                    reason = "the guard above matched `route.policy` under the same `inner` borrow"
+                )]
+                let policy = route.policy.as_mut().unwrap();
                 policy.work_veto_sequence = policy.work_veto_sequence.max(mark.sequence);
             }
-            if veto_commit_policy(policy, ticket.session_id, work, validated_busy) {
+            if route.veto_commit_work(ticket.session_id, work, validated_busy) {
                 return Err(ResponseCloseError::Unknown);
             }
             route.closing = Some(ticket.selection_nonce);
@@ -842,44 +842,6 @@ impl ResponseCloseState {
         })
         .map_err(|_| StaleOrInvalidSettlement)?
     }
-}
-
-fn veto_commit_policy(
-    policy: &mut ResponseClosePolicy,
-    session_id: Uuid,
-    work: DetachedWork,
-    validated_busy: &mut Option<DetachedWork>,
-) -> bool {
-    let (outcome, reason) = match work {
-        DetachedWork::Busy { .. } => {
-            *validated_busy = Some(work);
-            ("busy", None)
-        }
-        DetachedWork::Unknown { reason } => ("unknown", Some(reason)),
-        DetachedWork::Clear
-            if policy.work_veto_sequence > 0
-                && policy.success_sequence <= policy.work_veto_sequence =>
-        {
-            ("historical", None)
-        }
-        DetachedWork::Clear => return false,
-    };
-    policy.success_at = None;
-    policy.selected = None;
-    if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) {
-        log::debug!(
-            target: DIAG_TARGET,
-            "response_close_diag id=unknown site={} stage=work_veto source=commit \
-             outcome={} reason={} member={} veto_seq={} success_seq={}",
-            line!(),
-            outcome,
-            reason.unwrap_or("none"),
-            session_id,
-            policy.work_veto_sequence,
-            policy.success_sequence
-        );
-    }
-    true
 }
 
 fn finish_settlement_group_rejected(

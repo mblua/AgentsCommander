@@ -14,12 +14,19 @@ use std::sync::{Arc, Mutex};
 use uuid::Uuid;
 
 pub(crate) use self::host::InjectionHost;
+pub(crate) use self::preflight::{blocker_label_code, needs_explicit_enter, BlockedCloseTarget};
 
+use self::preflight::{
+    pty_injection_profile, shell_file_stem, validate_supported_agent_session, HoldPolicy,
+    PtyInjectionProfile,
+};
 use crate::pty::backend::PTY_INPUT_MAX_BYTES;
 use crate::pty::manager::{PtyInputPermit, PtyManager, PtyRouteWriteGuard};
 use crate::pty_input::is_forbidden_pty_scalar;
 use crate::session::manager::{CarrierSnapshot, SessionManager};
-use crate::session::session::{Session, SessionStatus};
+use crate::session::session::Session;
+#[cfg(test)]
+use crate::session::session::SessionStatus;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BoundaryMetadataOutcome {
@@ -105,47 +112,6 @@ pub fn validate_pty_input_text(text: &str) -> Result<(), PtyInputTextError> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PtyInjectionProfile {
-    Established,
-    Cursor,
-    Pi,
-    /// Exact-stem `hermes`, `opencode`, and `grok` CLIs: canonical delayed
-    /// submit sequence, but no clear/compact, maintenance, or handoff
-    /// capabilities.
-    ExplicitSubmit,
-    Unsupported,
-}
-
-fn shell_file_stem(shell: &str) -> String {
-    std::path::Path::new(shell.trim())
-        .file_stem()
-        .and_then(std::ffi::OsStr::to_str)
-        .unwrap_or(shell.trim())
-        .to_lowercase()
-}
-
-/// Classify a direct shell from its trimmed file stem. `claude*`/`codex*` use
-/// prefix matching; `agy`/`antigravity`, `agent`, `pi`, and the exact-stem
-/// `hermes`/`opencode`/`grok` use exact matching.
-fn pty_injection_profile(shell: &str) -> PtyInjectionProfile {
-    let stem = shell_file_stem(shell);
-    if stem.starts_with("claude")
-        || stem.starts_with("codex")
-        || matches!(stem.as_str(), "agy" | "antigravity")
-    {
-        PtyInjectionProfile::Established
-    } else if stem == "agent" {
-        PtyInjectionProfile::Cursor
-    } else if stem == "pi" {
-        PtyInjectionProfile::Pi
-    } else if matches!(stem.as_str(), "hermes" | "opencode" | "grok") {
-        PtyInjectionProfile::ExplicitSubmit
-    } else {
-        PtyInjectionProfile::Unsupported
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LogicalPtyCommand {
     Clear,
     Compact,
@@ -163,18 +129,6 @@ impl LogicalPtyCommand {
     pub(crate) fn creates_fresh_boundary(self) -> bool {
         matches!(self, Self::Clear)
     }
-}
-
-/// Returns true when the direct shell command uses the canonical delayed Enter
-/// sequence for pasted text blocks: Claude, Codex, Antigravity, Cursor `agent`,
-/// and the exact-stem `pi`, `hermes`, `opencode`, and `grok` CLIs.
-/// Classification is lexical: it uses only the trimmed shell file stem and does
-/// not inspect shell arguments or wrapper contents.
-pub(crate) fn needs_explicit_enter(shell: &str) -> bool {
-    !matches!(
-        pty_injection_profile(shell),
-        PtyInjectionProfile::Unsupported
-    )
 }
 
 /// Resolve a logical PTY action to provider text for a directly launched shell.
@@ -514,7 +468,7 @@ where
         // repeated clear is a no-op.
         app.clear_held_wake(session_id, message_id);
     }
-    result
+    result.map(|_partial| ())
 }
 
 pub(crate) async fn inject_text_into_session_with_pre_write_check<S, F>(
@@ -540,32 +494,7 @@ where
         },
     )
     .await
-}
-
-/// Canonical injector for trusted internal notices. This adds root, exited,
-/// agentless, and plain-shell rejection and gives the caller the resolved
-/// session snapshot for its final canonical-path and authorization check.
-fn validate_supported_agent_session(session: &Session, session_id: Uuid) -> Result<(), String> {
-    if session.is_root_agent {
-        return Err(format!(
-            "Session {session_id} is a root session, not a supported orchestrator agent"
-        ));
-    }
-    if matches!(session.status, SessionStatus::Exited(_)) {
-        return Err(format!("Session {session_id} exited before injection"));
-    }
-    if session.agent_id.is_none() {
-        return Err(format!(
-            "Session {session_id} has no configured coding-agent identity"
-        ));
-    }
-    if !needs_explicit_enter(&session.shell) {
-        return Err(format!(
-            "Session {} shell '{}' is not a supported coding-agent CLI",
-            session_id, session.shell
-        ));
-    }
-    Ok(())
+    .map(|_partial| ())
 }
 
 pub(crate) async fn inject_text_into_supported_agent_session_with_pre_write_check<S, F>(
@@ -594,12 +523,7 @@ where
         },
     )
     .await
-}
-
-enum HoldPolicy<'a> {
-    Exempt,
-    PeerWake(&'a str),
-    InternalNotice,
+    .map(|_partial| ())
 }
 
 /// Read-only preflight; the injector repeats this under the writer permit.
@@ -652,6 +576,39 @@ where
         },
     )
     .await
+    .map(|_partial| ())
+}
+
+pub(crate) async fn inject_blocker_notice<S: InjectionHost + ?Sized>(
+    app: &S,
+    target: BlockedCloseTarget,
+) {
+    let mut outcome = preflight::NoticeOutcomeGuard::new(&target);
+    let manager = app.sessions().read().await.clone();
+    let pty_manager = app.routes().clone();
+    let tracker = match preflight::precheck_blocked_close(&manager, &pty_manager, &target).await {
+        Ok(tracker) => tracker,
+        Err(code) => {
+            outcome.set_outcome(code);
+            return;
+        }
+    };
+    let text = preflight::format_blocked_close_notice(target.blocker, target.count);
+    let result = inject_text_into_session_impl(
+        app,
+        target.member.session_id,
+        &text,
+        HoldPolicy::BlockedClose(&target),
+        SettleReadiness::Unknown,
+        None,
+        |session, current| {
+            let current = current.ok_or_else(|| "missing_snapshot".to_string())?;
+            preflight::validate_blocked_close_session(session, current, &tracker, &target)
+                .map_err(str::to_owned)
+        },
+    )
+    .await;
+    outcome.finish(result);
 }
 
 async fn write_injected_text_checked<F>(
@@ -732,7 +689,10 @@ async fn check_injection_hold<S: InjectionHost + ?Sized>(
         }
     }
 
-    if matches!(hold_policy, HoldPolicy::InternalNotice) {
+    if matches!(
+        hold_policy,
+        HoldPolicy::InternalNotice | HoldPolicy::BlockedClose(_)
+    ) {
         if let Some(reason) = internal_notice_block_reason(app, session_id).await {
             return Err(reason);
         }
@@ -748,16 +708,17 @@ async fn inject_text_into_session_impl<S: InjectionHost + ?Sized, F>(
     settle: SettleReadiness,
     on_observation: Option<Box<dyn FnOnce() + Send>>,
     pre_write_check: F,
-) -> Result<(), String>
+) -> Result<bool, String>
 where
     F: FnOnce(Option<&Session>, Option<&CarrierSnapshot>) -> Result<(), String>,
 {
+    let silent = matches!(hold_policy, HoldPolicy::BlockedClose(_));
     // Resolve one public snapshot without retaining a manager guard across an await.
     let manager = {
         let session_mgr = app.sessions();
         session_mgr.read().await.clone()
     };
-    let (session, send_enter) = session_injection_mode(&manager, session_id).await;
+    let (session, send_enter) = session_injection_mode(&manager, session_id, silent).await;
 
     // Acquire the per-session input permit before running the pre-write closure,
     // so the closure and the first checked write happen together at the real
@@ -765,7 +726,8 @@ where
     // text-then-Enter seam, which gives legacy/logical injection writer
     // serialization (invariant 3) without changing its public byte sequence.
     let pty_manager = app.routes().clone();
-    let permit = PtyManager::acquire_input_writer(&pty_manager, session_id)
+    let permit = PtyManager::acquire_input_writer(&pty_manager, session_id);
+    let permit = preflight::resolve_injection_permit(permit, &pty_manager, &hold_policy)
         .await
         .map_err(|error| error.to_string())?;
 
@@ -803,15 +765,26 @@ where
         legacy_check,
     )
     .await;
-    finish_injected_text_write(written, session_id, text.len())?;
+    finish_injected_text_write(written, session_id, text.len(), silent)?;
     app.mark_successful_pty_write_busy(session_id, text.len())
         .await;
 
     // Supported interactive agent CLIs receive two staggered Enters. The
     // second is nonfatal because the first may already have submitted the text.
-    if send_enter {
-        submit_injected_enters(&permit, &pty_manager, session_id, settle, text, &mut watch).await?;
-    }
+    let partial = if send_enter {
+        submit_injected_enters(
+            &permit,
+            &pty_manager,
+            session_id,
+            settle,
+            text,
+            &mut watch,
+            silent,
+        )
+        .await?
+    } else {
+        false
+    };
 
     // An injected text block is a message to the agent, submitted on
     // every branch but R8, so it arms this session and the busy->idle edges
@@ -838,17 +811,20 @@ where
         watch.finish().await.into_result()?;
     }
 
-    Ok(())
+    Ok(partial)
 }
 
 async fn session_injection_mode(
     manager: &SessionManager,
     session_id: Uuid,
+    silent: bool,
 ) -> (Option<Session>, bool) {
     let session = manager.get_session(session_id).await;
     let shell = session.as_ref().map(|session| session.shell.clone());
     let send_enter = shell.as_deref().is_some_and(needs_explicit_enter);
-    log::info!("[inject] session={session_id} shell={shell:?} send_enter={send_enter}");
+    if !silent {
+        log::info!("[inject] session={session_id} shell={shell:?} send_enter={send_enter}");
+    }
 
     (session, send_enter)
 }
@@ -857,15 +833,21 @@ fn finish_injected_text_write(
     written: Result<(), String>,
     session_id: Uuid,
     text_bytes: usize,
+    silent: bool,
 ) -> Result<(), String> {
     written.map_err(|error| {
+        if silent {
+            return preflight::map_blocked_close_text_write_error(&error);
+        }
         if error == OWNED_WORK_SCOPE_WAIT {
             return error;
         }
         log::error!("[inject] PTY write FAILED session={session_id}: {error}");
         error
     })?;
-    log::info!("[inject] PTY write OK session={session_id} bytes={text_bytes}");
+    if !silent {
+        log::info!("[inject] PTY write OK session={session_id} bytes={text_bytes}");
+    }
     Ok(())
 }
 
@@ -876,28 +858,48 @@ async fn submit_injected_enters(
     settle: SettleReadiness,
     text: &str,
     watch: &mut Option<clear_watch::ClearWatch>,
-) -> Result<(), String> {
+    silent: bool,
+) -> Result<bool, String> {
     tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
-    observe_submit_seam(pty_manager, session_id, "T0", settle, text, watch)?;
-    log::info!("[inject] sending Enter (1/2) for session {session_id}");
-    PtyManager::write_with_permit(permit, b"\r")
-        .map_err(|error| format!("PTY Enter (1/2) write failed: {error}"))?;
+    if !silent {
+        observe_submit_seam(pty_manager, session_id, "T0", settle, text, watch)?;
+        log::info!("[inject] sending Enter (1/2) for session {session_id}");
+    }
+    PtyManager::write_with_permit(permit, b"\r").map_err(|error| {
+        if silent {
+            preflight::BLOCKED_CLOSE_ENTER_1_FAILED.to_string()
+        } else {
+            format!("PTY Enter (1/2) write failed: {error}")
+        }
+    })?;
 
     if let Some(watch) = watch {
         watch.submitted();
     }
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-    observe_submit_seam(pty_manager, session_id, "T1", settle, text, watch)?;
-    log::info!("[inject] sending Enter (2/2) for session {session_id}");
-    if let Err(error) = PtyManager::write_with_permit(permit, b"\r") {
-        log::warn!("[inject] Enter (2/2) failed for session {session_id} (non-fatal): {error}");
+    if !silent {
+        observe_submit_seam(pty_manager, session_id, "T1", settle, text, watch)?;
+        log::info!("[inject] sending Enter (2/2) for session {session_id}");
+    }
+    let enter_2_failed = match PtyManager::write_with_permit(permit, b"\r") {
+        Ok(()) => false,
+        Err(error) => {
+            if !silent {
+                log::warn!(
+                    "[inject] Enter (2/2) failed for session {session_id} (non-fatal): {error}"
+                );
+            }
+            true
+        }
+    };
+
+    if !silent {
+        // D2 - T2: one added wait after the second Enter, observation only.
+        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+        observe_submit_seam(pty_manager, session_id, "T2", settle, text, watch)?;
     }
 
-    // D2 - T2: one added wait after the second Enter, observation only.
-    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
-    observe_submit_seam(pty_manager, session_id, "T2", settle, text, watch)?;
-
-    Ok(())
+    Ok(enter_2_failed)
 }
 
 #[cfg(test)]

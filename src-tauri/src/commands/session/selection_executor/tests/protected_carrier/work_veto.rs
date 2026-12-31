@@ -974,8 +974,12 @@ async fn background_work_ending_after_idle_leaves_member_alive_to_receive_it() {
                 .unwrap();
         assert_eq!(live_row.id, source);
         assert!(!matches!(live_row.status, SessionStatus::Exited(_)));
+        let before = h.backend().written_bytes(source).len();
         assert!(h.f.native.backend.probe_live_input(source, b"ping").is_ok());
-        assert_eq!(h.backend().written_bytes(source), vec![b"ping".to_vec()]);
+        assert_eq!(
+            &h.backend().written_bytes(source)[before..],
+            &[b"ping".to_vec()]
+        );
         h.tracker.observe_raw_output(source, Instant::now());
         h.report("m2").await;
         h.restore_idle().await;

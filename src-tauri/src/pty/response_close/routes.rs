@@ -105,6 +105,8 @@ impl ResponseCloseState {
                     closing: None,
                     closing_target: None,
                     committed_binding: None,
+                    notified: Default::default(),
+                    notified_overflow: false,
                 },
             );
         });
@@ -378,6 +380,17 @@ impl ResponseCloseState {
             return Ok(None);
         };
         self.reserve_writer_inner(id, generation, false).map(Some)
+    }
+
+    pub(crate) fn notice_current(&self, member: &ResponseRouteIdentity) -> bool {
+        self.with_inner(|inner| {
+            inner.routes.get(&member.session_id).is_some_and(|route| {
+                route.generation == member.generation
+                    && route.facts.as_ref() == Some(member)
+                    && route.closing.is_none()
+            })
+        })
+        .unwrap_or(false)
     }
 }
 

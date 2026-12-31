@@ -3,7 +3,7 @@
 //! Runtime-only; it persists nothing and does not write to the PTY.
 
 use crate::pty::backend_kind::SessionBackendKind;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::sync::{Mutex, PoisonError, TryLockError};
@@ -15,6 +15,7 @@ mod returns;
 mod routes;
 
 const DIAG_TARGET: &str = "agentscommander_lib::response_close_diag";
+pub(in crate::pty) const MAX_NOTIFIED_BLOCKERS: usize = 4096;
 
 #[cfg_attr(
     not(target_os = "linux"),
@@ -200,6 +201,8 @@ pub(super) struct ResponseCloseRoute {
     pub(in crate::pty) closing_target: Option<String>,
     // Dormant until P05 integration; remove with real callers.
     pub(in crate::pty) committed_binding: Option<ResponseCloseCommittedBinding>,
+    pub(in crate::pty) notified: HashSet<(u32, u64)>,
+    pub(in crate::pty) notified_overflow: bool,
 }
 
 impl ResponseCloseRoute {
@@ -280,6 +283,63 @@ impl ResponseCloseRoute {
         } else {
             false
         }
+    }
+
+    pub(in crate::pty) fn veto_commit_work(
+        &mut self,
+        session_id: Uuid,
+        work: DetachedWork,
+        validated_busy: &mut Option<DetachedWork>,
+    ) -> bool {
+        let Some(policy) = self.policy.as_mut() else {
+            return true;
+        };
+        let (outcome, reason) = match work {
+            DetachedWork::Busy { first, .. } => {
+                *validated_busy = None;
+                let key = (first.pid, first.start);
+                if !self.notified.contains(&key) {
+                    if self.notified.len() < MAX_NOTIFIED_BLOCKERS {
+                        self.notified.insert(key);
+                        *validated_busy = Some(work);
+                    } else if !self.notified_overflow {
+                        self.notified_overflow = true;
+                        *validated_busy = Some(DetachedWork::Unknown {
+                            reason: "notice_cap",
+                        });
+                    }
+                }
+                ("busy", None)
+            }
+            DetachedWork::Unknown { reason } => ("unknown", Some(reason)),
+            DetachedWork::Clear => {
+                self.notified.clear();
+                self.notified_overflow = false;
+                if policy.work_veto_sequence > 0
+                    && policy.success_sequence <= policy.work_veto_sequence
+                {
+                    ("historical", None)
+                } else {
+                    return false;
+                }
+            }
+        };
+        policy.success_at = None;
+        policy.selected = None;
+        if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) {
+            log::debug!(
+                target: DIAG_TARGET,
+                "response_close_diag id=unknown site={} stage=work_veto source=commit \
+                 outcome={} reason={} member={} veto_seq={} success_seq={}",
+                line!(),
+                outcome,
+                reason.unwrap_or("none"),
+                session_id,
+                policy.work_veto_sequence,
+                policy.success_sequence
+            );
+        }
+        true
     }
 }
 
