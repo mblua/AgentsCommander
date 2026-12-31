@@ -1,11 +1,26 @@
-import { Component, For, Show, createEffect, createMemo, createSignal, onMount } from "solid-js";
+import {
+  Component,
+  For,
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+} from "solid-js";
 import { SettingsAPI } from "../../shared/ipc";
 import { settingsStore } from "../../shared/stores/settings";
+import {
+  WebRemoteAPI,
+  localBrowserUrl,
+  type WebRemoteAccessInfo,
+} from "../../shared/web-remote";
 import type {
   AppSettings,
   WebServerInterfaceInfo,
   WebServerOwnedStatus,
 } from "../../shared/types";
+import WebServerTailscaleHint from "./WebServerTailscaleHint";
 
 interface WebServerMenuProps {
   open: boolean;
@@ -16,27 +31,10 @@ const PORT_MIN = 1;
 const PORT_MAX = 65535;
 const RESTART_POLL_DELAY_MS = 100;
 const POST_INVOKE_POLL_ATTEMPTS = 15;
+const COPY_FEEDBACK_MS = 1500;
 
 const ALL_INTERFACES = "0.0.0.0";
 const LOCALHOST = "127.0.0.1";
-
-function browserUrlHost(bind: string): string {
-  if (bind === ALL_INTERFACES) {
-    return LOCALHOST;
-  }
-
-  if (bind.includes(":") && /^[0-9A-Fa-f:.]+$/.test(bind)) {
-    try {
-      if (new URL(`http://[${bind}]/`).hostname === "[::]") {
-        return "[::1]";
-      }
-    } catch {
-      // Preserve the existing fallback for invalid or non-IP values.
-    }
-  }
-
-  return bind.includes(":") ? `[${bind}]` : bind;
-}
 
 // Strict IPv4 shape (0-255 per octet), the same regex as the approved
 // prototype. It rejects leading zeros exactly like Rust's parser, so a string
@@ -104,17 +102,35 @@ const WebServerMenu: Component<WebServerMenuProps> = (props) => {
   // User override of the collapsed virtual group; null = untouched.
   const [virtualExpandedOverride, setVirtualExpandedOverride] =
     createSignal<boolean | null>(null);
+  const [accessInfo, setAccessInfo] = createSignal<WebRemoteAccessInfo | null>(null);
+  const [urlCopied, setUrlCopied] = createSignal(false);
   let busyDepth = 0;
   let webServerIntentRevision = 0;
+  let accessInfoSeq = 0;
+  let copyFeedbackTimer: number | undefined;
+  let menuDisposed = false;
   let webSettingsWriteTail: Promise<void> = Promise.resolve();
   const isCurrentWebServerIntent = (revision: number) => revision === webServerIntentRevision;
+  const clearCopyFeedback = () => {
+    if (copyFeedbackTimer !== undefined) {
+      window.clearTimeout(copyFeedbackTimer);
+      copyFeedbackTimer = undefined;
+    }
+    setUrlCopied(false);
+  };
 
+  const hasSettings = createMemo(() => settings() !== null);
   const configuredPort = createMemo(() => settings()?.webServerPort ?? 0);
   const configuredBind = createMemo(() => settings()?.webServerBind || "127.0.0.1");
   const webServerEnabled = createMemo(() => settings()?.webServerEnabled ?? false);
-  const baseUrl = createMemo(
-    () => `http://${browserUrlHost(configuredBind())}:${configuredPort()}`,
-  );
+  const baseUrl = createMemo(() => localBrowserUrl(configuredBind(), configuredPort()));
+  const matchingAccessInfo = createMemo(() => {
+    const info = accessInfo();
+    return info && info.bind === configuredBind() && info.port === configuredPort()
+      ? info
+      : null;
+  });
+  const displayedUrl = createMemo(() => matchingAccessInfo()?.displayUrl ?? baseUrl());
   const running = createMemo(() => status()?.listening ?? false);
   const ownedActive = createMemo(() => status()?.owned ?? false);
   const ownedRunning = createMemo(() => status()?.state === "ownedRunning");
@@ -277,6 +293,20 @@ const WebServerMenu: Component<WebServerMenuProps> = (props) => {
       if (isCurrentWebServerIntent(expectedRevision)) setInterfaces(nextInterfaces);
     } catch {
       if (isCurrentWebServerIntent(expectedRevision)) setInterfaces(null);
+    }
+  };
+
+  const loadAccessInfo = async (): Promise<void> => {
+    const seq = ++accessInfoSeq;
+    try {
+      const info = await WebRemoteAPI.getAccessInfo();
+      if (seq === accessInfoSeq && props.open && !menuDisposed) {
+        setAccessInfo(info);
+      }
+    } catch {
+      if (seq === accessInfoSeq && !menuDisposed) {
+        setAccessInfo(null);
+      }
     }
   };
 
@@ -516,12 +546,37 @@ const WebServerMenu: Component<WebServerMenuProps> = (props) => {
     });
   };
 
+  const handleCopyUrl = () => {
+    if (busy() || !canOpenBrowser()) return;
+    clearCopyFeedback();
+    runExclusive(async (revision) => {
+      if (!canOpenBrowser()) return;
+      await WebRemoteAPI.copyUrl();
+      if (menuDisposed || !props.open || !isCurrentWebServerIntent(revision)) {
+        return;
+      }
+      clearCopyFeedback();
+      setUrlCopied(true);
+      copyFeedbackTimer = window.setTimeout(() => {
+        copyFeedbackTimer = undefined;
+        setUrlCopied(false);
+      }, COPY_FEEDBACK_MS);
+    });
+  };
+
   onMount(() => {
     void refreshState();
   });
 
+  onCleanup(() => {
+    menuDisposed = true;
+    accessInfoSeq += 1;
+    clearCopyFeedback();
+  });
+
   createEffect(() => {
     if (!props.open) {
+      clearCopyFeedback();
       setEditingPort(false);
       setEditingAddr(false);
       // null, not false: false would freeze the group collapsed even when the
@@ -529,6 +584,17 @@ const WebServerMenu: Component<WebServerMenuProps> = (props) => {
       setVirtualExpandedOverride(null);
       setAddrDraft("");
     }
+  });
+
+  createEffect(() => {
+    if (!props.open) {
+      accessInfoSeq += 1;
+      return;
+    }
+    if (!hasSettings()) return;
+    void configuredBind();
+    void configuredPort();
+    void loadAccessInfo();
   });
 
   return (
@@ -572,7 +638,15 @@ const WebServerMenu: Component<WebServerMenuProps> = (props) => {
             <span class={`webserver-status-dot inline ${buttonState()}`} />
             <span>{statusLabel()}</span>
           </div>
-          <div class="webserver-url">{baseUrl()}</div>
+          <div class="webserver-url" title={displayedUrl()}>
+            {displayedUrl()}
+          </div>
+          <Show when={!showBindAlert() && !editingAddr() && !editingPort()}>
+            <WebServerTailscaleHint
+              info={matchingAccessInfo()}
+              showDiscreetTip={configuredBind() === LOCALHOST && !showBindAlert()}
+            />
+          </Show>
 
           <Show when={showBindAlert()}>
             <div class="webserver-alert" data-ac-testid="titlebar.webserver.bindAlert">
@@ -808,7 +882,13 @@ const WebServerMenu: Component<WebServerMenuProps> = (props) => {
           <Show
             when={ownedActive()}
             fallback={
-              <Show when={configuredBind() === LOCALHOST && !showBindAlert()}>
+              <Show
+                when={
+                  configuredBind() === LOCALHOST &&
+                  !showBindAlert() &&
+                  matchingAccessInfo()?.tailscaleState !== "serveActive"
+                }
+              >
                 <div class="webserver-bind-hint">
                   Localhost only. Not reachable from other devices.
                 </div>
@@ -859,6 +939,21 @@ const WebServerMenu: Component<WebServerMenuProps> = (props) => {
           >
             <span class="layout-option-icon">&#x2197;</span>Open in Browser
           </button>
+          <button
+            class="layout-option"
+            onClick={handleCopyUrl}
+            disabled={busy() || !canOpenBrowser()}
+            data-ac-testid="titlebar.webserver.copyUrl"
+          >
+            <span class="layout-option-icon">&#x29C9;</span>
+            {urlCopied() ? "Copied" : "Copy URL"}
+          </button>
+          <div
+            class="webserver-token-warning"
+            data-ac-testid="titlebar.webserver.tokenWarning"
+          >
+            Copied URL includes your access token — treat it like a password.
+          </div>
         </div>
       </Show>
     </div>
