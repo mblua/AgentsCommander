@@ -6,6 +6,58 @@ This file follows a lightweight [Keep a Changelog](https://keepachangelog.com/en
 
 ## Unreleased
 
+## 0.52.0
+
+### Added
+
+- **Mobile web page.** On screens up to 768 px wide, the embedded web server serves a page with three tabs, **Question Board**, **Rooms** and **Updates**, and a separate terminal screen. Its selection never changes the one on the desktop, and a stopped session starts only after you press **Wake**. `?view=mobile` and `?view=desktop` force one layout. (#6219, #6222)
+- **Updates view.** Beside **Rooms** in the sidebar, it lists the rooms that stopped and where each one was left, also after a restart. A click on an entry opens the terminal of its orchestrator and reopens the room if it is closed; a right click opens the orchestrator's menu. (#6158, #6159, #6182, #6192)
+- **Question board, organized by room.** Questions are grouped by project and room, with the room's task title, a focus mode and a color per project from an editable palette. The board keeps its filters, picked options and typed answers, leaves out archived projects, shows URLs as links, and can hide a room's questions for later. Each project header shows its pending questions; that badge and the orchestrator's badge open the board already filtered. (#5977, #5984, #6000, #6002, #6005, #6006, #6007, #6008, #6029, #6030, #6037, #6039, #6180, #6187, #6227, #6228)
+- `agentscommander telegram-transfer` moves a Telegram bot to another awake session, or detaches it, without showing its token. (#6217, #6218)
+- Messages sent through the Telegram bridge start with the project, the room or session, and the context usage, for example `MyProject - room-28 - CTX 42%:`. (#6220, #6221)
+- A room orchestrator can wake the Root Agent with `send --mode wake`, also when it is stopped or was never started. (#6223, #6225)
+- A **Show Room** button in the TASK panel opens the sidebar on the room of that session and highlights it. (#6179, #6185)
+- AgentsCommander warns at launch when the generated instructions file is larger than the coding agent can read. `agy` and `antigravity` have a default limit of 24000 bytes; **Settings > Coding Agents** has a **Maximum size (bytes)** field for each agent. (#6205, #6207)
+- Published blocking-menu patterns defer injections while Antigravity asks `Do you trust the contents of this project?`. (#6202, #6203)
+
+### Changed
+
+- **Loop schedules are checked by a stricter parser.** Some unusual cron expressions are no longer valid, such as `0, 9 * * *`, `0 9 * MON *` or `0 9 15W5 * *`. A saved Loop with one of them stops running and appears in the **Loops that cannot run** notice with the reason; correct its expression. Some Sunday expressions change meaning without a notice: `SUN-SUN` now means Sundays only, and `7L` or `7#L` now count next to another day. Runs on the nights of a clock change can also differ. Schedules built with the **Schedule** panel keep working. (#6162)
+- The room group rail hides by default and appears when the pointer reaches the window edge. Turn off **Auto-hide group rail** in Settings to keep it visible. (#6158, #6159)
+- Auto-close skips sessions with a Telegram bot assigned by default. A saved `"coordinatorAutoCloseSkipTelegramAssigned": false` is kept. (#6224, #6226)
+- The question board button moved from the sidebar to the right of LAST PROMPT. If the web server is off, a click starts it for the current session, only on a loopback address, and changes no setting. (#6090, #6092, #6109, #6114)
+- When the context history is available, its button and the Resource Monitor button are now one menu button. (#6020, #6025)
+- On Linux, AgentsCommander turns off auto-update for coding agents managed by pacman and shows one warning, instead of failing at each start. (#6009, #6024)
+- The generated agent context lists access limits first, and project and team skills before agent skills. The default orchestrator template no longer includes raise-hand guidance or screenshot folder paths; a template you edited is not touched. (#5991, #5994, #6076, #6078, #6087, #6096)
+- Tauri 2.13.1. On Windows with monitors of different scales, a window can reopen on the other monitor or with another size. This version was not tested by hand on Windows or macOS before the release. (#4497, #6166)
+
+### Removed
+
+- The Spec Board no longer previews Mermaid diagrams or opens `.mmd` and `.mermaid` files. It is now a text editor for Markdown files, and a refused Open or Save shows its reason. New snapshots go to `.ac/spec-board`; the old ones in `.ac/mermaids` are kept on disk but no longer read. (#6150, #6163)
+
+### Fixed
+
+- Antigravity agents get their complete instructions: a context over the limit is split into several files that Antigravity loads together. (#6206, #6210)
+- The Telegram bridge sends only the assistant's replies for Antigravity sessions, not fragments of the terminal screen. (#6213, #6214)
+- An agent no longer stays unreachable until AgentsCommander restarts in two cases where waking it failed, before and after its coding agent started. Waiting for a busy replacement no longer uses CPU in a loop. (#6041, #6061, #6094, #6098, #6153, #6157)
+- Waking a stopped agent no longer takes you away from the question board, the Resource Monitor, the context history or Home. (#6181, #6191)
+- The embedded web page stays visible beside open menus and toasts, instead of being hidden or covering them. (#6048, #6060, #6139, #6149)
+- Canceling the close of the main window no longer detaches its terminal. (#5978, #5987)
+- The menu of the room group rail closes by itself 1.5 seconds after the pointer leaves it. (#6021, #6022)
+
+### Security
+
+- Without a valid token, the embedded web server answers every path with an empty `404` that does not identify AgentsCommander. (#6063, #6065)
+- SQLite 3.54.1 fixes CVE-2026-119375 (RUSTSEC-2026-0459). (#6142, #6152)
+- On Linux, `zbus` 5.19.2 and `zvariant` 5.15.2 fix RUSTSEC-2026-0724, RUSTSEC-2026-0740 and RUSTSEC-2026-0741: another local program could cut the app off from D-Bus, use up its memory or make it panic. (#6204)
+- `glib` 0.22.11 fixes RUSTSEC-2024-0429 on Linux, and the unmaintained `chrono` crate is replaced by a small crate of this project. (#4497, #6166, #6164, #6190)
+
+### Notes
+
+- `app.log` records more about how the main window closes or disappears, and about the work that stops the final save at shutdown. (#5978, #5987, #5995, #6001, #6045, #6050)
+- Building from source needs Node 26. The npm package still supports Node 18 and later. (#6154, #6156)
+- About 170 refactor, test and CI PRs that keep behavior: Rust module cycles reduced to one group of 22 modules, long lines folded in the frontend, and large test files split. Dependency updates in Cargo and npm. (#4483, #6116, #6120, #6138, #6140, #6141, #6145)
+
 ## 0.51.0
 
 ### Added

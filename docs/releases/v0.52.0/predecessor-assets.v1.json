@@ -1,0 +1,130 @@
+{
+  "assetCount": 17,
+  "assets": [
+    {
+      "id": 887267744,
+      "name": "Agents.Commander-0.51.0-1.x86_64.rpm",
+      "sha256": "5d2a9cc86b99f1b9ab0f8153ca1ed47d02be358f82f36becfb9b2e981d84719a",
+      "size": 35763101,
+      "state": "uploaded"
+    },
+    {
+      "id": 887295198,
+      "name": "Agents.Commander_0.51.0_aarch64.dmg",
+      "sha256": "df644f00e43d5ce13a8ea4baedfcd8fe09ef8dc549a2a5124a3588fd520be66f",
+      "size": 34240280,
+      "state": "uploaded"
+    },
+    {
+      "id": 887267994,
+      "name": "Agents.Commander_0.51.0_amd64.AppImage",
+      "sha256": "f5ca32ae3d8e8614284b6b1041385d89edb0404b3e4f257f1bdb31282b8025f6",
+      "size": 112626168,
+      "state": "uploaded"
+    },
+    {
+      "id": 887268473,
+      "name": "Agents.Commander_0.51.0_amd64.deb",
+      "sha256": "831d1e85057e3900f810ab15f1bd6e673c66b65819c1c183fca6de5e63176e75",
+      "size": 35760350,
+      "state": "uploaded"
+    },
+    {
+      "id": 887277041,
+      "name": "Agents.Commander_0.51.0_x64-setup.exe",
+      "sha256": "a6ff82d171933733ae1f9dfc85a2f0ba766eedcdad81d10f8430fa9cc3598dbf",
+      "size": 21033745,
+      "state": "uploaded"
+    },
+    {
+      "id": 887311028,
+      "name": "Agents.Commander_0.51.0_x64.dmg",
+      "sha256": "7e7853f29ed7cc8c4f75f97c7ab8f7d68aba5b9f9f334ac1bfeadb811b169264",
+      "size": 34943456,
+      "state": "uploaded"
+    },
+    {
+      "id": 887295665,
+      "name": "Agents.Commander_aarch64.app.tar.gz",
+      "sha256": "5b39d89bc2d3e6ec43aa2652b559772f67ccb4b4bf70370e7ab65bce0309385e",
+      "size": 31966080,
+      "state": "uploaded"
+    },
+    {
+      "id": 887311595,
+      "name": "Agents.Commander_x64.app.tar.gz",
+      "sha256": "10adfd5b3aa6334ab335c3fe27c0737296476677ce0a7f3ecdc3d179df7dbdd9",
+      "size": 32731648,
+      "state": "uploaded"
+    },
+    {
+      "id": 887318486,
+      "name": "SHASUMS256.txt",
+      "sha256": "b99dd295531101aa964e1477217daeb4c6095af74d5ab375f443f5a4d246d637",
+      "size": 1632,
+      "state": "uploaded"
+    },
+    {
+      "id": 887277382,
+      "name": "agentscommander-0.51.0-windows-x86_64-portable.zip",
+      "sha256": "616e86e17c3d6655fcd664130347c0360c17ab4be79edf95c89fc47d8b98c606",
+      "size": 30408180,
+      "state": "uploaded"
+    },
+    {
+      "id": 887268773,
+      "name": "agentscommander-linux-x86_64",
+      "sha256": "0252930af6486c2f7247eef5a0d5e2af8f8dab801396d9fa3bb286324da0eecf",
+      "size": 101644304,
+      "state": "uploaded"
+    },
+    {
+      "id": 887296112,
+      "name": "agentscommander-mac-aarch64",
+      "sha256": "a279a184630636ba20cce8dc3f716b25a929662b7fbe02702ef044417e1c25a5",
+      "size": 78362704,
+      "state": "uploaded"
+    },
+    {
+      "id": 887296689,
+      "name": "agentscommander-mac-aarch64.app.tar.gz",
+      "sha256": "5b39d89bc2d3e6ec43aa2652b559772f67ccb4b4bf70370e7ab65bce0309385e",
+      "size": 31966080,
+      "state": "uploaded"
+    },
+    {
+      "id": 887312057,
+      "name": "agentscommander-mac-x86_64",
+      "sha256": "c0d561cfad4f402c2608707efbd46eed62c21575350ec5afa0406748e142fe0d",
+      "size": 81756176,
+      "state": "uploaded"
+    },
+    {
+      "id": 887312559,
+      "name": "agentscommander-mac-x86_64.app.tar.gz",
+      "sha256": "10adfd5b3aa6334ab335c3fe27c0737296476677ce0a7f3ecdc3d179df7dbdd9",
+      "size": 32731648,
+      "state": "uploaded"
+    },
+    {
+      "id": 887277903,
+      "name": "agentscommander-testeable-windows-x86_64.exe",
+      "sha256": "3ee7750cfe7e89a32511eb5922d746cb2f59721a1e687c4475e701427c63ac60",
+      "size": 84310016,
+      "state": "uploaded"
+    },
+    {
+      "id": 887278365,
+      "name": "agentscommander-windows-x86_64.exe",
+      "sha256": "3ee7750cfe7e89a32511eb5922d746cb2f59721a1e687c4475e701427c63ac60",
+      "size": 84310016,
+      "state": "uploaded"
+    }
+  ],
+  "immutable": true,
+  "kind": "predecessor",
+  "releaseId": 483910209,
+  "repository": "mblua/AgentsCommander",
+  "schema": "prepare-agentscommander-release/asset-ledger/v1",
+  "tag": "v0.51.0"
+}
