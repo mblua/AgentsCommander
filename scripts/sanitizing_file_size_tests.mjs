@@ -44,13 +44,19 @@ test('02 mixed Rust and TS growth preserves separate file counts', t => {
   assert.ok(result.diagnostics.every(entry => entry.status === 'FAIL'));
 });
 
-test('01 continues ignoring TS and omits the TS file count', t => {
+test('01 TS/TSX long lines may stay or shrink, never grow', t => {
   const f = fixture(t);
-  f.write('a.ts', text(1, 101)); f.commit();
-  const result = lengthGate(f.snapshot());
-  assert.equal(result.exit, 0);
-  assert.equal(result.changedRustFiles, 0);
-  assert.equal(Object.hasOwn(result, 'changedTsFiles'), false);
+  for (const name of ['a.ts', 'a.tsx']) {
+    const result = sequence(f, lengthGate, name, text(2, 101), text(3, 101));
+    const diagnostic = result.diagnostics.find(entry => entry.path === name);
+    assert.deepEqual([diagnostic.rule, diagnostic.status, diagnostic.base, diagnostic.head],
+      ['long_lines', 'FAIL', 2, 3]);
+    assert.equal(result.changedTsFiles, 1);
+    sequence(f, lengthGate, name, text(2, 101), 'b\n' + text(2, 101), 0);
+    sequence(f, lengthGate, name, text(2, 101), text(1, 101), 0);
+  }
+  f.write('new.ts', text(1, 101)); f.commit();
+  assert.equal(lengthGate(f.snapshot(f.base)).exit, 1);
 });
 
 test('02 ignores new JS and MTS files above the limit', t => {
