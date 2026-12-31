@@ -364,7 +364,7 @@ impl MailboxPoller {
         ) {
             ReuseSource::Missing => {}
             ReuseSource::Conflict => return None,
-            ReuseSource::Reused(previous) => return Some(previous),
+            ReuseSource::Reused(previous) => return Some(*previous),
         }
         let key = format!("fs:{}:{}", path.to_string_lossy(), msg.id);
         let mut work = reserve_response_work(&state, msg, key, digest)?;
@@ -393,7 +393,7 @@ impl MailboxPoller {
             ReuseSource::Reused(previous) => {
                 drop(sources);
                 drop(lease);
-                return Some(previous);
+                return Some(*previous);
             }
         }
         if let Some((mut lease, member, coordinator)) = lease {
@@ -817,7 +817,7 @@ fn publish_pair_facts(
 enum ReuseSource {
     Missing,
     Conflict,
-    Reused(ResponseWakeWork),
+    Reused(Box<ResponseWakeWork>),
 }
 
 fn reuse_response_source(
@@ -837,7 +837,7 @@ fn reuse_response_source(
         return ReuseSource::Conflict;
     }
     response_diag_local!("admit_source", "replay_reused", msg_id);
-    ReuseSource::Reused(previous)
+    ReuseSource::Reused(Box::new(previous))
 }
 
 async fn admit_authenticated_return<S: ResponseAdmissionState + ?Sized>(
