@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::pty::context_scrape::{ContextSessionLiveness, ScreenRowsRead};
 use crate::pty::output::SessionIoFanout;
-use crate::pty::spawn_diagnostics::{ChildLiveness, SpawnRecord};
+use crate::pty::spawn_diagnostics::{self, ChildLiveness, SpawnRecord, SpawnRegistry};
 
 use super::instance::PtyInstance;
 
@@ -201,6 +201,37 @@ pub(super) fn reap_child_in_background(
     })
 }
 
+pub(super) fn kill_all_jobs_in(
+    ptys: &Mutex<HashMap<Uuid, PtyInstance>>,
+    spawn: &SpawnRegistry,
+) -> (usize, usize) {
+    let mut ptys = ptys
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut terminated = 0;
+    let mut jobless = 0;
+    for (id, instance) in ptys.iter_mut() {
+        // Shutdown stops every live session; tag them all as ours, with the
+        // same pre-stop witness every other stop path publishes. Lock order here is
+        // ptys -> diagnostics registry; nothing ever takes them the other way round
+        // (the monitor holds no registry lock while it probes under ptys).
+        let child_at_stop = match instance.child.as_mut() {
+            Some(child) => probe_child_contained(child),
+            None => ChildLiveness::Gone,
+        };
+        spawn_diagnostics::mark_ac_stop(*id, "app-shutdown", Some(child_at_stop), spawn);
+        match instance.job.as_ref() {
+            Some(job) => {
+                job.terminate();
+                terminated += 1;
+                log::info!("[pty] terminated job object for session {id} at shutdown");
+            }
+            None => jobless += 1,
+        }
+    }
+    (terminated, jobless)
+}
+
 #[cfg(target_os = "linux")]
 use crate::{
     filesystem::processes as procfs,
@@ -372,12 +403,16 @@ pub(super) fn detached_work_in(
     };
     match work {
         DetachedWork::Busy { count, .. } => {
-            log::debug!(target:"agentscommander_lib::response_close_diag",
- "response_close_diag stage=work_probe outcome=busy id={id} count={count}")
+            log::debug!(
+                target: "agentscommander_lib::response_close_diag",
+                "response_close_diag stage=work_probe outcome=busy id={id} count={count}"
+            );
         }
         DetachedWork::Unknown { reason } => {
-            log::debug!(target:"agentscommander_lib::response_close_diag",
- "response_close_diag stage=work_probe outcome=unknown id={id} reason={reason}")
+            log::debug!(
+                target: "agentscommander_lib::response_close_diag",
+                "response_close_diag stage=work_probe outcome=unknown id={id} reason={reason}"
+            );
         }
         DetachedWork::Clear => {}
     }

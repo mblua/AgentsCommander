@@ -58,7 +58,7 @@ fn until(seconds: u64, mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     while !ready() {
         assert!(Instant::now() < deadline, "deadline exceeded");
-        thread::sleep(Duration::from_millis(50))
+        thread::sleep(Duration::from_millis(50));
     }
 }
 struct Session {
@@ -70,7 +70,7 @@ impl Drop for Session {
     fn drop(&mut self) {
         let _ = fs::write(self.dir.path().join("release"), "");
         if let Err(e) = self.backend.kill(self.id) {
-            eprintln!("cleanup own PTY: {e:?}")
+            eprintln!("cleanup own PTY: {e:?}");
         }
     }
 }
@@ -89,13 +89,13 @@ impl Session {
         self.dir.path().join(name)
     }
     fn mark(&self, name: &str) {
-        fs::write(self.path(name), "").unwrap()
+        fs::write(self.path(name), "").unwrap();
     }
     fn marker(&self, name: &str) {
         until(5, || {
             assert!(!self.path("err").exists(), "python3 missing");
             self.path(name).exists()
-        })
+        });
     }
     fn pid(&self, name: &str) -> u32 {
         self.marker(name);
@@ -117,12 +117,12 @@ impl Session {
         until(seconds, || {
             assert!(!self.path("err").exists(), "setsid missing");
             matches!(self.probe(None), DetachedWork::Busy { .. })
-        })
+        });
     }
     fn stable(&self, q: Option<&WorkQuery>, busy: Option<u32>) {
         for i in 0..5 {
             if i != 0 {
-                thread::sleep(Duration::from_millis(100))
+                thread::sleep(Duration::from_millis(100));
             }
             let result = self.probe(q);
             match busy {
@@ -138,7 +138,7 @@ impl Session {
 #[test]
 fn same_session_background_work_is_busy() {
     supported();
-    Session::spawn("sh", "sleep 30 & wait", &[]).busy(5)
+    Session::spawn("sh", "sleep 30 & wait", &[]).busy(5);
 }
 #[test]
 fn other_session_work_is_busy_until_it_ends() {
@@ -146,12 +146,12 @@ fn other_session_work_is_busy_until_it_ends() {
     let s=Session::spawn("sh",
  "command -v setsid >/dev/null || { echo no-setsid > err; exit 0; }; setsid -w sleep 4 & wait",&[]);
     s.busy(3);
-    until(15, || s.probe(None) == DetachedWork::Clear)
+    until(15, || s.probe(None) == DetachedWork::Clear);
 }
 #[test]
 fn a_foreground_command_on_the_session_terminal_is_busy() {
     supported();
-    Session::spawn("sh", "sleep 30; :", &[]).busy(5)
+    Session::spawn("sh", "sleep 30; :", &[]).busy(5);
 }
 #[test]
 fn a_piped_worker_under_a_tool_process_is_busy() {
@@ -166,7 +166,7 @@ subprocess.Popen(["sleep","30"],stdin=subprocess.PIPE).wait()'; :"#,
     until(5, || {
         assert!(!s.path("err").exists(), "python3 missing");
         matches!(s.probe(None), DetachedWork::Busy { count: 2, .. })
-    })
+    });
 }
 #[test]
 fn direct_workers_and_released_fifo_are_busy() {
@@ -202,7 +202,7 @@ fn an_unknown_session_is_clear() {
     assert_eq!(
         test_backend().detached_work(Uuid::new_v4(), None),
         Some(DetachedWork::Clear)
-    )
+    );
 }
 #[test]
 fn pid_missing_is_unknown() {
@@ -212,7 +212,7 @@ fn pid_missing_is_unknown() {
         DetachedWork::Unknown {
             reason: "pid_missing"
         }
-    )
+    );
 }
 fn query() -> WorkQuery {
     WorkQuery {
@@ -247,7 +247,7 @@ fn sender_stand_in() {
         if here("worker") && extra.is_none() {
             let child = Command::new("sleep").arg("20").spawn().unwrap();
             fs::write("workerpid", child.id().to_string()).unwrap();
-            extra = Some(child)
+            extra = Some(child);
         }
         here("release")
     });
@@ -266,7 +266,7 @@ fn check_sender(pid: u32, exe: &Path) {
         executable(Path::new(&format!("{p}/exe"))),
         Some(executable(exe).unwrap())
     );
-    assert!(matches!(read_node(pid,None),NodeRead::Node(n) if !matches!(n.state,'Z'|'X')))
+    assert!(matches!(read_node(pid,None),NodeRead::Node(n) if !matches!(n.state,'Z'|'X')));
 }
 const LAUNCH: &str = r#"import os,sys,subprocess,time,shutil
 exe,case=sys.argv[1:3]
@@ -347,7 +347,7 @@ fn a_waiting_sender_alone_is_clear_and_parallel_work_is_busy() {
             "/tmp",
         ];
         if case.starts_with("--") {
-            args.push(case)
+            args.push(case);
         }
         let s = Session::spawn("python3", LAUNCH, &args);
         let pid = s.pid(if case == "fake" {
@@ -375,13 +375,13 @@ fn a_waiting_sender_alone_is_clear_and_parallel_work_is_busy() {
                 ));
                 s.mark("finish");
                 s.marker("done");
-                s.stable(Some(&q), None)
+                s.stable(Some(&q), None);
             }
             "direct" => s.stable(Some(&q), None),
             "wait" | "compute" | "fake" | "python" => {
                 let parent = s.pid("parent");
                 if case == "compute" {
-                    s.marker("computing")
+                    s.marker("computing");
                 }
                 for pass in 0..2 {
                     let NodeRead::Node(n) = read_node(parent, None) else {
@@ -389,10 +389,10 @@ fn a_waiting_sender_alone_is_clear_and_parallel_work_is_busy() {
                     };
                     assert_eq!(n.children, [pid]);
                     if case == "wait" {
-                        assert!(n.waiting, "expected S and do_wait")
+                        assert!(n.waiting, "expected S and do_wait");
                     }
                     if pass == 0 {
-                        s.stable(Some(&q), (case != "wait").then_some(parent))
+                        s.stable(Some(&q), (case != "wait").then_some(parent));
                     }
                 }
             }
@@ -401,7 +401,7 @@ fn a_waiting_sender_alone_is_clear_and_parallel_work_is_busy() {
         check_sender(pid, &exe);
         if case == "fake" {
             s.mark("parentdir/child/release");
-            s.mark("parentdir/release")
+            s.mark("parentdir/release");
         }
         s.mark("release");
         until(5, || !Path::new(&format!("/proc/{pid}")).exists());
@@ -458,7 +458,7 @@ fn strict_service_rules() {
     ] {
         let mut bad = allow.clone();
         bad[key] = json!(value);
-        assert!(!ok(json!([allow, bad])))
+        assert!(!ok(json!([allow, bad])));
     }
     for k in [
         "team",
@@ -482,12 +482,12 @@ fn strict_service_rules() {
         &raw.replacen('{', "{\"team\":\"qa\",", 1),
         &format!("{raw}{}", " ".repeat(65536)),
     ] {
-        assert!(!valid(bad))
+        assert!(!valid(bad));
     }
     assert!(!ok(Value::Array(vec![allow.clone(); 129])));
     let mut homonym = scope.clone();
     homonym.project = format!("/different{}", scope.project);
-    assert!(liveness::service_rules(Some(&raw), Some(&homonym)).is_empty())
+    assert!(liveness::service_rules(Some(&raw), Some(&homonym)).is_empty());
 }
 const SERVER: &str = r#"import subprocess,sys,socket,time,os
 a,b=socket.socketpair()
@@ -526,16 +526,16 @@ fn approved_services() {
                 "socket" => {
                     s.mark("disconnect");
                     s.marker("closed");
-                    s.stable(Some(&q), Some(pid))
+                    s.stable(Some(&q), Some(pid));
                 }
                 "pipe" => {
                     s.mark("worker");
-                    s.stable(Some(&q), Some(s.pid("workerpid")))
+                    s.stable(Some(&q), Some(s.pid("workerpid")));
                 }
                 _ => {
                     fs::rename(&path, dir.join("old")).unwrap();
                     fs::copy("/bin/true", &path).unwrap();
-                    s.stable(Some(&q), Some(pid))
+                    s.stable(Some(&q), Some(pid));
                 }
             }
             s.mark("release");
@@ -565,5 +565,5 @@ fn approved_services() {
     assert!(
         result.success(),
         "required socket peer or FIFO proof unavailable"
-    )
+    );
 }

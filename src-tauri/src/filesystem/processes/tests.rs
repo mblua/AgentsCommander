@@ -67,7 +67,7 @@ fn stat_fields() {
         &stat.replace("123", "x"),
         &stat.replace("S", "SS"),
     ] {
-        assert!(parse_stat_fields(s).is_none())
+        assert!(parse_stat_fields(s).is_none());
     }
 }
 #[test]
@@ -77,7 +77,7 @@ fn support_requires_positive_proc_evidence() {
     assert!(!support(missing(), || Ok(())).unwrap());
     assert!(support(missing(), missing).is_err());
     for e in [libc::EACCES, libc::EIO] {
-        assert!(support(Err(io::Error::from_raw_os_error(e)), || Ok(())).is_err())
+        assert!(support(Err(io::Error::from_raw_os_error(e)), || Ok(())).is_err());
     }
 }
 #[test]
@@ -87,7 +87,7 @@ fn services_require_approval_and_peer() {
         assert_eq!(scan(nodes.clone(), true, true, 10).work, 0);
         assert_eq!(scan(nodes.clone(), false, true, 10).work, 1);
         if matches!(stdin, Socket(_)) {
-            assert_eq!(scan(nodes, true, false, 10).work, 1)
+            assert_eq!(scan(nodes, true, false, 10).work, 1);
         }
     }
     assert!(socket_peer(7, Instant::now()).is_none());
@@ -108,7 +108,7 @@ fn services_require_approval_and_peer() {
         assert_eq!(peer_reply(&bad, 7), None);
     }
     for len in 0..40 {
-        assert_eq!(peer_reply(&reply[..len], 7), None)
+        assert_eq!(peer_reply(&reply[..len], 7), None);
     }
 }
 #[test]
@@ -125,7 +125,7 @@ fn a_fifo_the_root_does_not_hold_is_work() {
             )
         ]),
         1
-    )
+    );
 }
 #[test]
 fn a_direct_child_on_the_terminal_or_dev_null_is_work() {
@@ -136,7 +136,7 @@ fn a_direct_child_on_the_terminal_or_dev_null_is_work() {
         10,
     );
     assert_eq!(s.work, 2);
-    assert_eq!(s.first, Some((11, 100, None)))
+    assert_eq!(s.first, Some((11, 100, None)));
 }
 #[test]
 fn another_session_is_work_whatever_its_stdin() {
@@ -152,14 +152,14 @@ fn another_session_is_work_whatever_its_stdin() {
             )
         ]),
         1
-    )
+    );
 }
 #[test]
 fn a_piped_grandchild_in_the_session_is_work() {
     assert_eq!(
         work(vec![(10, node(&[11])), (11, node(&[21])), (21, pipe())]),
         2
-    )
+    );
 }
 #[test]
 fn work_under_a_helper_is_counted() {
@@ -189,7 +189,7 @@ fn work_under_a_helper_is_counted() {
             )
         ]),
         2
-    )
+    );
 }
 #[test]
 fn a_sender_and_its_exclusive_wrappers_are_not_work() {
@@ -220,7 +220,7 @@ fn a_sender_and_its_exclusive_wrappers_are_not_work() {
             _ => sender(),
         })
     });
-    assert_eq!(s.work, 1)
+    assert_eq!(s.work, 1);
 }
 #[test]
 fn a_wrapper_with_parallel_work_is_work() {
@@ -232,7 +232,7 @@ fn a_wrapper_with_parallel_work_is_work() {
             (22, node(&[]))
         ]),
         2
-    )
+    );
 }
 #[test]
 fn a_sender_child_is_work() {
@@ -249,11 +249,11 @@ fn a_sender_child_is_work() {
             (21, node(&[]))
         ]),
         1
-    )
+    );
 }
 #[test]
 fn a_childless_wrapper_is_work() {
-    assert_eq!(work(vec![(10, node(&[11])), (11, wrapper(&[]))]), 1)
+    assert_eq!(work(vec![(10, node(&[11])), (11, wrapper(&[]))]), 1);
 }
 #[test]
 fn zombies_are_ignored() {
@@ -279,21 +279,21 @@ fn zombies_are_ignored() {
     assert_eq!(
         work(vec![(10, node(&[11])), (11, wrapper(&[21])), (21, z)]),
         1
-    )
+    );
 }
 #[test]
 fn a_vanished_descendant_is_skipped() {
-    assert_eq!(work(vec![(10, node(&[11]))]), 0)
+    assert_eq!(work(vec![(10, node(&[11]))]), 0);
 }
 #[test]
 fn an_unreadable_descendant_is_uncertain_and_work_still_counts() {
     let s = scan(vec![(10, node(&[99, 12])), (12, node(&[]))], true, true, 10);
     assert_eq!(s.work, 1);
-    assert_eq!(s.uncertain, Some("stat"))
+    assert_eq!(s.uncertain, Some("stat"));
 }
 #[test]
 fn root_vanished_is_not_present() {
-    assert!(!scan(vec![], false, false, 10).root_present)
+    assert!(!scan(vec![], false, false, 10).root_present);
 }
 #[test]
 fn root_unreadable_is_uncertain() {
@@ -301,7 +301,7 @@ fn root_unreadable_is_uncertain() {
         NodeRead::Unreadable("stat")
     });
     assert!(s.root_present);
-    assert_eq!(s.uncertain, Some("stat"))
+    assert_eq!(s.uncertain, Some("stat"));
 }
 #[test]
 fn the_tree_limit_is_uncertain() {
@@ -311,11 +311,11 @@ fn the_tree_limit_is_uncertain() {
         true,
         3,
     );
-    assert_eq!(s.uncertain, Some("tree_limit"))
+    assert_eq!(s.uncertain, Some("tree_limit"));
 }
 #[test]
 fn child_loops_and_duplicates_terminate() {
-    assert_eq!(work(vec![(10, node(&[11, 11])), (11, node(&[10, 11]))]), 1)
+    assert_eq!(work(vec![(10, node(&[11, 11])), (11, node(&[10, 11]))]), 1);
 }
 #[test]
 fn sender_argv_rule() {
@@ -334,7 +334,7 @@ fn sender_argv_rule() {
         "ac send --token x --to C --send f",
         "ac send --token T --to x --send f",
     ] {
-        assert!(!check(bad))
+        assert!(!check(bad));
     }
     for suffix in [
         "--token T",
@@ -351,13 +351,13 @@ fn sender_argv_rule() {
         "--get-output=true",
         "--root",
     ] {
-        assert!(!check(&format!("{good} {suffix}")))
+        assert!(!check(&format!("{good} {suffix}")));
     }
     assert!(!is_sender_argv(
         b"ac\0send\0--token=T\0--to=C\0--send=\xff",
         "T",
         "C"
-    ))
+    ));
 }
 #[test]
 fn read_node_of_self_reports_its_session() {
@@ -370,5 +370,5 @@ fn read_node_of_self_reports_its_session() {
     };
     // SAFETY: zero requests the calling process's session, no pointers.
     assert_eq!(n.session, unsafe { libc::getsid(0) } as u32);
-    assert!(!n.sender)
+    assert!(!n.sender);
 }

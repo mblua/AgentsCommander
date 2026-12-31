@@ -103,7 +103,7 @@ fn is_sender_argv(bytes: &[u8], token: &str, to: &str) -> bool {
             && rest.next() == Some("--test-threads=1")
             && rest.next() == Some("--")
         {
-            args = rest
+            args = rest;
         }
     }
     let mut seen = HashSet::new();
@@ -236,7 +236,7 @@ pub(crate) fn read_node(pid: u32, sender: Option<&SenderMatch>) -> NodeRead {
             if id == 0 {
                 return Unreadable("children_parse");
             }
-            children.push(id)
+            children.push(id);
         }
     }
     let link = PathBuf::from(format!("/proc/{pid}/exe"));
@@ -432,7 +432,7 @@ pub(crate) fn scan_tree(
     let mut live = HashMap::new();
     let mut order = vec![];
     for child in root_node.children {
-        queue.push_back((child, root, 1))
+        queue.push_back((child, root, 1));
     }
     while let Some((pid, parent, depth)) = queue.pop_front() {
         if !seen.insert(pid) {
@@ -452,7 +452,7 @@ pub(crate) fn scan_tree(
             NodeRead::Node(n) => n,
         };
         for &child in &node.children {
-            queue.push_back((child, pid, depth + 1))
+            queue.push_back((child, pid, depth + 1));
         }
         live.insert(pid, (parent, node));
         order.push((pid, depth));
