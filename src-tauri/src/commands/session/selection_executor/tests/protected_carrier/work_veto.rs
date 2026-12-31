@@ -846,7 +846,7 @@ async fn test14_cancellation(log: &super::PollLog) {
     h.finish().await;
 }
 
-async fn test14_duplicate_race() {
+async fn test14_duplicate_race(deliver_first: bool) {
     let h = start().await;
     let (path, msg, content) = h.make_message("dup");
     let (entered1, release1) = h.backend().pause_probe(1);
@@ -872,13 +872,23 @@ async fn test14_duplicate_race() {
     release1.send(()).unwrap();
     assert!(task_a.await.unwrap().is_some());
     let removals_before = MailboxPoller::response_source_removals_for_test();
-    h.deliver(&path).await;
-    assert_eq!(
-        MailboxPoller::response_source_removals_for_test(),
-        removals_before + 1
-    );
-    release2.send(()).unwrap();
-    assert!(task_b.await.unwrap().is_none());
+    if deliver_first {
+        h.deliver(&path).await;
+        assert_eq!(
+            MailboxPoller::response_source_removals_for_test(),
+            removals_before + 1
+        );
+        release2.send(()).unwrap();
+        assert!(task_b.await.unwrap().is_none());
+    } else {
+        release2.send(()).unwrap();
+        assert!(task_b.await.unwrap().is_some());
+        assert_eq!(
+            MailboxPoller::response_source_removals_for_test(),
+            removals_before
+        );
+        h.deliver(&path).await;
+    }
     assert!(h.poller.response_sources_empty_for_test());
     assert_eq!(
         MailboxPoller::response_source_removals_for_test(),
@@ -917,14 +927,15 @@ async fn test14_commit_panic(log: &super::PollLog) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancellation_duplicate_race_and_panic_containment() {
     let name = format!("{PREFIX}cancellation_duplicate_race_and_panic_containment");
-    run_cases(&name, 3, |case| async move {
+    run_cases(&name, 4, |case| async move {
         match case {
             0 => {
                 let log = logger();
                 test14_cancellation(&log).await;
             }
-            1 => test14_duplicate_race().await,
-            2 => {
+            1 => test14_duplicate_race(false).await,
+            2 => test14_duplicate_race(true).await,
+            3 => {
                 let log = logger();
                 test14_commit_panic(&log).await;
             }
