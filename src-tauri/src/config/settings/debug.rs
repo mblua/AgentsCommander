@@ -76,6 +76,10 @@ fn fields_2(s: &AppSettings, d: &mut fmt::DebugStruct<'_, '_>) {
     d.field("web_server_enabled", &s.web_server_enabled);
     d.field("web_server_port", &s.web_server_port);
     d.field("web_server_bind", &s.web_server_bind);
+    d.field(
+        "web_server_send_url_to_telegram_on_start",
+        &s.web_server_send_url_to_telegram_on_start,
+    );
     d.field("api_server_enabled", &s.api_server_enabled);
     d.field("api_server_port", &s.api_server_port);
     d.field("api_server_bind", &s.api_server_bind);
@@ -179,7 +183,8 @@ fn all_fields_listed(s: &AppSettings) {
         main_zoom: _, guide_zoom: _, darkfactory_zoom: _, sidebar_geometry: _, terminal_geometry: _,
         main_geometry: _, main_window_display_state: _, main_sidebar_width: _, main_sidebar_side: _,
         main_always_on_top: _, main_resource_monitor_attached: _, web_server_enabled: _,
-        web_server_port: _, web_server_bind: _, api_server_enabled: _, api_server_port: _,
+        web_server_port: _, web_server_bind: _, web_server_send_url_to_telegram_on_start: _,
+        api_server_enabled: _, api_server_port: _,
         api_server_bind: _, terminal_snapshots_enabled: _, project_path: _, project_paths: _,
         archived_project_paths: _, project_path_state: _, project_paths_persistence_error: _,
         local_overlay_state: _, agents_layer: _, coding_agent_identity_physical: _,

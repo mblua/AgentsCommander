@@ -176,5 +176,6 @@
   "webBrowserEnabled": false,
   "webServerBind": "127.0.0.1",
   "webServerEnabled": false,
-  "webServerPort": 8123
+  "webServerPort": 8123,
+  "webServerSendUrlToTelegramOnStart": true
 }
