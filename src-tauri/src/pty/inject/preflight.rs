@@ -115,6 +115,64 @@ pub(crate) struct BlockedCloseTarget {
     pub(crate) count: usize,
 }
 
+#[cfg(test)]
+type PreProofBarrier = (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+#[cfg(test)]
+static PRE_PROOF_BARRIER: Mutex<Option<PreProofBarrier>> = Mutex::new(None);
+
+#[cfg(test)]
+static GUARDED_REJECTION: Mutex<Option<&'static str>> = Mutex::new(None);
+
+#[cfg(test)]
+impl BlockedCloseTarget {
+    pub(crate) fn arm_pre_proof_barrier_for_test(
+        entered: tokio::sync::oneshot::Sender<()>,
+        release: tokio::sync::oneshot::Receiver<()>,
+    ) {
+        let previous = PRE_PROOF_BARRIER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace((entered, release));
+        assert!(previous.is_none(), "pre-proof barrier already armed");
+    }
+
+    pub(crate) fn clear_pre_proof_barrier_for_test() {
+        let _ = PRE_PROOF_BARRIER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+    }
+
+    pub(crate) fn reset_guarded_rejection_for_test() {
+        *GUARDED_REJECTION
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    pub(crate) fn take_guarded_rejection_for_test() -> Option<&'static str> {
+        GUARDED_REJECTION
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+    }
+}
+
+#[cfg(test)]
+async fn pause_pre_proof_barrier() {
+    let barrier = PRE_PROOF_BARRIER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if let Some((entered, release)) = barrier {
+        let _ = entered.send(());
+        let _ = release.await;
+    }
+}
+
 pub(super) enum HoldPolicy<'a> {
     Exempt,
     PeerWake(&'a str),
@@ -193,7 +251,7 @@ impl Drop for NoticeOutcomeGuard {
     }
 }
 
-pub(super) fn validate_blocked_close_session(
+fn validate_blocked_close_inner(
     session: Option<&Session>,
     current: &CarrierSnapshot,
     tracker: &ResponseCloseState,
@@ -240,6 +298,22 @@ pub(super) fn validate_blocked_close_session(
     Ok(())
 }
 
+pub(super) fn validate_blocked_close_session(
+    session: Option<&Session>,
+    current: &CarrierSnapshot,
+    tracker: &ResponseCloseState,
+    target: &BlockedCloseTarget,
+) -> Result<(), &'static str> {
+    let result = validate_blocked_close_inner(session, current, tracker, target);
+    #[cfg(test)]
+    if let Err(code) = result {
+        *GUARDED_REJECTION
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(code);
+    }
+    result
+}
+
 pub(super) async fn precheck_blocked_close(
     manager: &SessionManager,
     pty_manager: &Arc<Mutex<PtyManager>>,
@@ -255,7 +329,7 @@ pub(super) async fn precheck_blocked_close(
                 .rows
                 .iter()
                 .find(|row| row.id == target.member.session_id);
-            validate_blocked_close_session(session, current, &tracker, target)
+            validate_blocked_close_inner(session, current, &tracker, target)
         })
         .await?;
     Ok(tracker)
@@ -281,6 +355,8 @@ async fn acquire_blocked_close_permit(
     pty_manager: &Arc<Mutex<PtyManager>>,
     target: &BlockedCloseTarget,
 ) -> Result<PtyInputPermit, AppError> {
+    #[cfg(test)]
+    pause_pre_proof_barrier().await;
     let response_close = pty_manager
         .lock()
         .map_err(|_error| AppError::PtyError("pty_manager_poisoned".to_string()))?

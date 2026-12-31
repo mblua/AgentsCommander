@@ -20,6 +20,28 @@ use uuid::Uuid;
 static ROUTE_REGISTRY_WOULD_BLOCK: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
+#[cfg(test)]
+type NoticeBarrier = (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+#[cfg(test)]
+static NOTICE_PRE_PREPARE_BARRIER: std::sync::Mutex<Option<NoticeBarrier>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+async fn pause_notice_pre_prepare_barrier() {
+    let barrier = NOTICE_PRE_PREPARE_BARRIER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if let Some((entered, release)) = barrier {
+        let _ = entered.send(());
+        let _ = release.await;
+    }
+}
+
 impl PtyAuthorityRouteProof {
     pub(crate) fn try_commit_observed(
         &self,
@@ -65,6 +87,8 @@ impl PtyAuthorityRouteProof {
         if self.route_generation != expected_generation {
             return Err(AppError::PtyError("stale_pty_route".to_string()));
         }
+        #[cfg(test)]
+        pause_notice_pre_prepare_barrier().await;
         let registry = RouteRegistry {
             state: Arc::clone(&self.route_registry),
         };
@@ -155,6 +179,26 @@ impl PtyAuthorityRouteProof {
     #[cfg(test)]
     pub(crate) fn take_route_registry_would_block_for_test() -> bool {
         ROUTE_REGISTRY_WOULD_BLOCK.swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn arm_notice_pre_prepare_barrier_for_test(
+        entered: tokio::sync::oneshot::Sender<()>,
+        release: tokio::sync::oneshot::Receiver<()>,
+    ) {
+        let previous = NOTICE_PRE_PREPARE_BARRIER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace((entered, release));
+        assert!(previous.is_none(), "notice pre-prepare barrier armed");
+    }
+
+    #[cfg(test)]
+    pub(crate) fn clear_notice_pre_prepare_barrier_for_test() {
+        let _ = NOTICE_PRE_PREPARE_BARRIER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
     }
 }
 

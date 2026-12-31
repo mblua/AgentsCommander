@@ -278,6 +278,20 @@ pub(crate) fn format_submit_seam_observation(
     out
 }
 
+#[cfg(test)]
+static SEAM_OBSERVATION_ENTRIES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(test)]
+pub(crate) fn reset_seam_observation_entry_count() {
+    SEAM_OBSERVATION_ENTRIES.store(0, std::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(test)]
+pub(crate) fn seam_observation_entry_count() -> usize {
+    SEAM_OBSERVATION_ENTRIES.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 /// D2 - one observation of the submit seam. The `PtyManager` mutex is
 /// taken and released inside this synchronous fn, so no guard crosses an
 /// await; a poisoned mutex answers `None`, never a panic or an error.
@@ -289,6 +303,8 @@ fn observe_submit_seam(
     written_payload: &str,
     watch: &mut Option<clear_watch::ClearWatch>,
 ) -> Result<(), String> {
+    #[cfg(test)]
+    SEAM_OBSERVATION_ENTRIES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let rows = if let Some(watch) = watch {
         watch.seam_sample(instant)?
     } else {

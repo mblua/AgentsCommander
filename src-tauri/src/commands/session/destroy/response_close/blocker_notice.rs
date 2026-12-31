@@ -15,6 +15,48 @@ use uuid::Uuid;
 
 const DIAG_TARGET: &str = "agentscommander_lib::response_close_diag";
 
+#[cfg(test)]
+type PostBusyBarrier = (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+#[cfg(test)]
+static POST_BUSY_BARRIER: std::sync::Mutex<Option<PostBusyBarrier>> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+async fn pause_post_busy_barrier() {
+    let barrier = POST_BUSY_BARRIER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if let Some((entered, release)) = barrier {
+        let _ = entered.send(());
+        let _ = release.await;
+    }
+}
+
+#[cfg(test)]
+impl ResponseEffectRegistry {
+    pub(crate) fn arm_post_busy_barrier_for_test(
+        entered: tokio::sync::oneshot::Sender<()>,
+        release: tokio::sync::oneshot::Receiver<()>,
+    ) {
+        let previous = POST_BUSY_BARRIER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace((entered, release));
+        assert!(previous.is_none(), "post-busy barrier already armed");
+    }
+
+    pub(crate) fn clear_post_busy_barrier_for_test() {
+        let _ = POST_BUSY_BARRIER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+    }
+}
+
 pub(super) struct BlockedCloseNotice {
     work: DetachedWork,
     member: ResponseRouteIdentity,
@@ -112,6 +154,8 @@ pub(super) async fn handle_rejected_close<R: tauri::Runtime>(
                 .map_err(|()| "response_effect_owner_poisoned".to_owned())
         }
         DetachedWork::Busy { first, count } => {
+            #[cfg(test)]
+            pause_post_busy_barrier().await;
             let label = blocker_label_code(first.label);
             log::info!(
                 target: DIAG_TARGET,
