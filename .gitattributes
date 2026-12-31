@@ -10,6 +10,5 @@
 *.rs      text eol=lf
 crates/terminal-snapshot-renderer/assets/LICENSE-DejaVu.txt binary
 crates/terminal-snapshot-renderer/tests/fixtures/*.png binary
-src-tauri/.rust-cycles-baseline.json text eol=lf
 docs/integrations/rtk/claude/hooks/*.js text eol=lf
 docs/releases/** text eol=lf
