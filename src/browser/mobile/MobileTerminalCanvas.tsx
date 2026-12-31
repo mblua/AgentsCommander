@@ -7,9 +7,10 @@ import {
   onTransportConnectionState,
   PtyAPI,
   SessionAPI,
+  transport,
 } from "../../shared/ipc";
 import type { UnlistenFn } from "../../shared/transport";
-import type { PtyOutputEvent } from "../../shared/types";
+import type { PtyOutputEvent, PtyScreenSnapshot } from "../../shared/types";
 import { updatePromptCapture } from "../../terminal/components/prompt-input-capture";
 import { createTerminalOptions } from "../../terminal/components/terminal-options";
 import "./styles/mobile-terminal.css";
@@ -22,14 +23,160 @@ const DEFAULT_COLS = 120;
 const DEFAULT_ROWS = 30;
 const MAX_BUFFER_BYTES = 2 * 1024 * 1024;
 const MOBILE_FONT_SIZE = 11;
+const DEFAULT_ROW_HEIGHT = 16;
+const PROMPT_FOOTER_SCAN_ROWS = 4;
+const TOUCH_SLOP_PX = 6;
 
 const encoder = new TextEncoder();
 
+const drainTerminalWrites = (term: Terminal): Promise<void> =>
+  new Promise<void>((resolve) => {
+    try { term.write("", resolve); } catch { resolve(); }
+  });
+
+function measureRowHeight(host: HTMLElement, rows: number) {
+  const screenEl = host.querySelector<HTMLElement>(".xterm-screen");
+  const h = screenEl?.getBoundingClientRect().height ?? 0;
+  return { rowHeight: h > 0 && rows > 0 ? h / rows : DEFAULT_ROW_HEIGHT, screenEl };
+}
+
+function positionViewportOnActivePrompt(
+  term: Terminal,
+  scrollEl: HTMLDivElement,
+  hostEl: HTMLDivElement,
+): void {
+  term.scrollToBottom();
+  const maxOuterScroll = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+  if (maxOuterScroll === 0) { scrollEl.scrollTop = 0; return; }
+  const active = term.buffer?.active;
+  if (!active || typeof active.cursorY !== "number" || !Number.isFinite(active.cursorY) || term.rows <= 0) {
+    scrollEl.scrollTop = maxOuterScroll;
+    return;
+  }
+  const { rowHeight, screenEl } = measureRowHeight(hostEl, term.rows);
+  const screenRect = screenEl?.getBoundingClientRect();
+  const contentTop = screenRect && screenRect.height > 0
+    ? Math.max(0, screenRect.top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop)
+    : 0;
+  const cursorRow = Math.min(Math.max(0, active.cursorY), term.rows - 1);
+  let anchorRow = cursorRow;
+  if (typeof active.getLine === "function") {
+    for (let r = Math.min(term.rows - 1, cursorRow + PROMPT_FOOTER_SCAN_ROWS); r >= cursorRow + 1; r -= 1) {
+      if (active.getLine(active.baseY + r)?.translateToString(true).length) { anchorRow = r; break; }
+    }
+  }
+  const targetBottom = contentTop + Math.min(term.rows, anchorRow + 2) * rowHeight;
+  const desired = Math.max(
+    Math.min(targetBottom - scrollEl.clientHeight, contentTop + cursorRow * rowHeight),
+    contentTop + (cursorRow + 1) * rowHeight - scrollEl.clientHeight,
+  );
+  scrollEl.scrollTop = Math.min(maxOuterScroll, Math.max(0, desired));
+}
+
+function attachTouchScrollBridge(
+  scrollEl: HTMLDivElement,
+  hostEl: HTMLDivElement,
+  getTerminal: () => Terminal | null,
+  isDisposed: () => boolean,
+): UnlistenFn {
+  let active = false, startX = 0, startY = 0, lastY = 0, pixelRemainder = 0;
+  let axis: "undecided" | "vertical" | "horizontal" = "undecided";
+  const resetGesture = (): void => { active = false; axis = "undecided"; pixelRemainder = 0; };
+
+  const applyVerticalDelta = (term: Terminal, deltaY: number): void => {
+    const activeBuf = term.buffer?.active;
+    const isAlternate = activeBuf?.type === "alternate";
+    const baseY = isAlternate ? 0 : (activeBuf?.baseY ?? 0);
+    const viewportY = isAlternate ? 0 : (activeBuf?.viewportY ?? 0);
+    const { rowHeight } = measureRowHeight(hostEl, term.rows);
+    const maxOuter = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+    const canScrollInner = !isAlternate && baseY > 0;
+
+    if (deltaY < 0) {
+      let remaining = -deltaY;
+      const outerStep = Math.min(scrollEl.scrollTop, remaining);
+      if (outerStep > 0) { scrollEl.scrollTop -= outerStep; remaining -= outerStep; }
+      if (remaining > 0 && canScrollInner && viewportY > 0) {
+        if (pixelRemainder > 0) pixelRemainder = 0;
+        pixelRemainder -= remaining;
+        const lines = Math.trunc(-pixelRemainder / rowHeight);
+        if (lines > 0) {
+          const clamped = Math.min(lines, viewportY);
+          term.scrollLines(-clamped);
+          pixelRemainder = clamped < lines ? 0 : pixelRemainder + clamped * rowHeight;
+        }
+      } else if (remaining > 0) { pixelRemainder = 0; }
+      return;
+    }
+
+    let remaining = deltaY;
+    if (canScrollInner && viewportY < baseY) {
+      if (pixelRemainder < 0) pixelRemainder = 0;
+      const maxInnerPx = (baseY - viewportY) * rowHeight;
+      if (pixelRemainder + remaining >= maxInnerPx) {
+        term.scrollLines(baseY - viewportY);
+        remaining -= Math.max(0, maxInnerPx - pixelRemainder);
+        pixelRemainder = 0;
+      } else {
+        pixelRemainder += remaining;
+        remaining = 0;
+        const lines = Math.trunc(pixelRemainder / rowHeight);
+        if (lines > 0) {
+          const clamped = Math.min(lines, baseY - viewportY);
+          term.scrollLines(clamped);
+          pixelRemainder -= clamped * rowHeight;
+        }
+      }
+    }
+    if (remaining > 0 && scrollEl.scrollTop < maxOuter) {
+      scrollEl.scrollTop = Math.min(maxOuter, scrollEl.scrollTop + remaining);
+    }
+  };
+
+  const onTouchStart = (e: TouchEvent): void => {
+    const touch = e.touches.length === 1 ? e.touches[0] : undefined;
+    if (!touch) { resetGesture(); return; }
+    active = true; axis = "undecided"; pixelRemainder = 0;
+    startX = touch.clientX; startY = touch.clientY; lastY = touch.clientY;
+  };
+
+  const onTouchMove = (e: TouchEvent): void => {
+    const term = getTerminal();
+    const touch = active && e.touches.length === 1 && term && !isDisposed() ? e.touches[0] : undefined;
+    if (!touch || !term) { resetGesture(); return; }
+    if (axis === "undecided") {
+      const dx = touch.clientX - startX, dy = touch.clientY - startY;
+      if (Math.abs(dx) < TOUCH_SLOP_PX && Math.abs(dy) < TOUCH_SLOP_PX) return;
+      if (Math.abs(dx) > Math.abs(dy)) { axis = "horizontal"; return; }
+      axis = "vertical";
+    }
+    if (axis === "horizontal") return;
+    if (e.cancelable) e.preventDefault();
+    const deltaY = lastY - touch.clientY;
+    lastY = touch.clientY;
+    if (deltaY !== 0) applyVerticalDelta(term, deltaY);
+  };
+
+  scrollEl.addEventListener("touchstart", onTouchStart, { passive: true });
+  scrollEl.addEventListener("touchmove", onTouchMove, { passive: false });
+  scrollEl.addEventListener("touchend", resetGesture, { passive: true });
+  scrollEl.addEventListener("touchcancel", resetGesture, { passive: true });
+  return () => {
+    scrollEl.removeEventListener("touchstart", onTouchStart);
+    scrollEl.removeEventListener("touchmove", onTouchMove);
+    scrollEl.removeEventListener("touchend", resetGesture);
+    scrollEl.removeEventListener("touchcancel", resetGesture);
+  };
+}
+
 /** Dedicated non-resizing xterm.js canvas for mobile browsers (P2: zero pty_resize). */
 const MobileTerminalCanvas: Component<MobileTerminalCanvasProps> = (props) => {
+  let scrollRef!: HTMLDivElement;
   let hostRef!: HTMLDivElement;
   let terminal: Terminal | null = null;
   let activeSessionId: string | null = null;
+  let hydratedSessionId: string | null = null;
+  let settleRafId: number | null = null;
   let attachGeneration = 0;
   let disposed = false;
   let buffering = false;
@@ -95,9 +242,42 @@ const MobileTerminalCanvas: Component<MobileTerminalCanvasProps> = (props) => {
     }
   };
 
-  const attachSession = async (sessionId: string): Promise<void> => {
+  const currentTerminal = (generation: number): Terminal | null =>
+    generation === attachGeneration && !disposed ? terminal : null;
+
+  const schedulePostHydrationScroll = (generation: number): void => {
+    if (settleRafId !== null) cancelAnimationFrame(settleRafId);
+    settleRafId = requestAnimationFrame(() => {
+      settleRafId = null;
+      const term = currentTerminal(generation);
+      if (term && scrollRef) positionViewportOnActivePrompt(term, scrollRef, hostRef);
+    });
+  };
+
+  const queuePostHydrationSettle = (term: Terminal, generation: number): void => {
+    term.write("", () => {
+      if (currentTerminal(generation)) schedulePostHydrationScroll(generation);
+    });
+  };
+
+  const resetSessionForHydration = async (
+    generation: number, sessionId: string, cols: number | null, rows: number | null,
+  ): Promise<Terminal | null> => {
+    const beforeDrain = currentTerminal(generation);
+    if (!beforeDrain) return null;
+    await drainTerminalWrites(beforeDrain);
+    const term = currentTerminal(generation);
+    if (!term) return null;
+    if (cols !== null && cols > 0 && rows !== null && rows > 0) term.resize(cols, rows);
+    term.reset();
+    hydratedSessionId = sessionId;
+    return term;
+  };
+
+  const attachSession = async (sessionId: string, reason: "session" | "reconnect"): Promise<void> => {
     if (disposed || !terminal) return;
     const generation = ++attachGeneration;
+    const isSameSessionReconnect = reason === "reconnect" && hydratedSessionId === sessionId;
     activeSessionId = sessionId;
     inputBuffer = "";
     buffering = true;
@@ -106,32 +286,39 @@ const MobileTerminalCanvas: Component<MobileTerminalCanvasProps> = (props) => {
     lastAppliedSequence = null;
 
     try {
-      const snap = await PtyAPI.getScreenSnapshot(sessionId);
-      if (generation !== attachGeneration || disposed || !terminal) return;
-
-      const size =
-        snap?.cols && snap?.rows
-          ? { cols: snap.cols, rows: snap.rows }
-          : (await PtyAPI.getPtySize(sessionId).catch(() => null)) ?? {
-              cols: DEFAULT_COLS,
-              rows: DEFAULT_ROWS,
-            };
-      if (generation !== attachGeneration || disposed || !terminal) return;
-
-      if (size.cols > 0 && size.rows > 0) {
-        terminal.resize(size.cols, size.rows);
+      const snap = await transport.invoke<PtyScreenSnapshot | null>("get_replay_snapshot", { sessionId });
+      if (!currentTerminal(generation)) return;
+      if (snap !== null) {
+        const term = await resetSessionForHydration(generation, sessionId, snap.cols, snap.rows);
+        if (!term) return;
+        if (snap.data.length > 0) term.write(new Uint8Array(snap.data));
+        flushBuffer(snap.sequence);
+        queuePostHydrationSettle(term, generation);
+        return;
       }
-      terminal.reset();
-      if (snap && snap.data.length > 0) {
-        terminal.write(new Uint8Array(snap.data));
+      if (isSameSessionReconnect) {
+        const q = await PtyAPI.getPtySize(sessionId).catch(() => null);
+        const term = currentTerminal(generation);
+        if (!term) return;
+        if (q && q.cols > 0 && q.rows > 0 && (q.cols !== term.cols || q.rows !== term.rows)) {
+          term.resize(q.cols, q.rows);
+        }
+        flushBuffer(null);
+        return;
       }
-      flushBuffer(snap ? snap.sequence : null);
+      const size = (await PtyAPI.getPtySize(sessionId).catch(() => null)) ?? {
+        cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
+      };
+      const term = await resetSessionForHydration(generation, sessionId, size.cols, size.rows);
+      if (!term) return;
+      flushBuffer(null);
+      queuePostHydrationSettle(term, generation);
     } catch (err) {
       console.warn("[mobile-terminal] snapshot hydration failed:", err);
-      if (generation === attachGeneration && !disposed && terminal) {
-        terminal.resize(DEFAULT_COLS, DEFAULT_ROWS);
-        flushBuffer(null);
-      }
+      if (!currentTerminal(generation)) return;
+      if (isSameSessionReconnect) { flushBuffer(null); return; }
+      const term = await resetSessionForHydration(generation, sessionId, DEFAULT_COLS, DEFAULT_ROWS);
+      if (term) flushBuffer(null);
     }
   };
 
@@ -174,7 +361,10 @@ const MobileTerminalCanvas: Component<MobileTerminalCanvasProps> = (props) => {
         });
       }
     });
-    unlisteners.push(() => dataDisposable.dispose());
+    unlisteners.push(
+      () => dataDisposable.dispose(),
+      attachTouchScrollBridge(scrollRef, hostRef, () => terminal, () => disposed),
+    );
 
     void Promise.all([
       registerListener(onPtyOutput(handlePtyOutput)),
@@ -185,7 +375,7 @@ const MobileTerminalCanvas: Component<MobileTerminalCanvasProps> = (props) => {
           if (connection.generation < lastConnectionGeneration) return;
           lastConnectionGeneration = connection.generation;
           if (connection.state === "connected" && activeSessionId) {
-            void attachSession(activeSessionId);
+            void attachSession(activeSessionId, "reconnect");
           }
         }),
       ),
@@ -199,13 +389,15 @@ const MobileTerminalCanvas: Component<MobileTerminalCanvasProps> = (props) => {
   createEffect(() => {
     const sid = props.sessionId;
     if (!listenersReady() || !sid) return;
-    void attachSession(sid);
+    void attachSession(sid, "session");
   });
 
   onCleanup(() => {
     disposed = true;
     attachGeneration += 1;
     activeSessionId = null;
+    hydratedSessionId = null;
+    if (settleRafId !== null) { cancelAnimationFrame(settleRafId); settleRafId = null; }
     buffering = false;
     bufferedEvents = [];
     bufferedBytes = 0;
@@ -216,7 +408,7 @@ const MobileTerminalCanvas: Component<MobileTerminalCanvasProps> = (props) => {
   });
 
   return (
-    <div class="mt-canvas-scroll" data-ac-testid="mobile.terminal.canvas">
+    <div class="mt-canvas-scroll" ref={scrollRef!} data-ac-testid="mobile.terminal.canvas">
       <div class="mt-canvas-host" ref={hostRef!} />
     </div>
   );
