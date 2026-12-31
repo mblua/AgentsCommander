@@ -30,14 +30,12 @@ pub(crate) enum TailscalePlatform {
     Other,
 }
 
-#[allow(dead_code, reason = "wired in P02 commands::config::web_remote")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TailscaleServeEntry {
     pub(crate) serve_port: u16,
     pub(crate) proxy: String,
 }
 
-#[allow(dead_code, reason = "wired in P02 commands::config::web_remote")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct TailscaleObservation {
     pub(crate) dns_name: String,
@@ -437,7 +435,6 @@ fn proxy_host_reaches_bind(
     }
 }
 
-#[allow(dead_code, reason = "wired in P02 commands::config::web_remote")]
 pub(crate) fn matching_serve_https_port(
     entries: &[TailscaleServeEntry],
     tailscale_ips: &[IpAddr],
@@ -523,7 +520,6 @@ pub(crate) async fn probe_tailscale_with_program(
     probe_tailscale_with_runner(program, timeout, run_spec).await
 }
 
-#[allow(dead_code, reason = "wired in P02 commands::config::web_remote")]
 pub(crate) async fn probe_tailscale() -> Option<TailscaleObservation> {
     let program = resolve_tailscale_program()?;
     probe_tailscale_with_program(&program, TAILSCALE_CLI_TIMEOUT).await

@@ -298,7 +298,7 @@ const INVENTORY: &[Row] = &[
         &[(TestOnly, 1)],
     ),
     (
-        "src-tauri/src/commands/config/web_server.rs",
+        "src-tauri/src/commands/config/web_remote.rs",
         1,
         0,
         &[(DesktopOpener, 1)],
