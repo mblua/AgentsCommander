@@ -8,6 +8,7 @@ mod conpty;
 mod context_gate;
 mod context_liveness;
 mod probe_containment;
+mod replay_snapshot;
 mod resize_dedup;
 mod startup_gate;
 // Pure adapter and closed configured-host grammar tests. Platform

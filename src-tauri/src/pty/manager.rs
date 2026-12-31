@@ -18,7 +18,7 @@ use crate::pty::docker_runtime::DockerRuntime;
 use crate::pty::git_watcher::GitWatcher;
 use crate::pty::idle_detector::IdleDetector;
 use crate::pty::local_backend::LocalProcessBackend;
-use crate::pty::output::PtyScreenSnapshot;
+pub(crate) use crate::pty::output::PtyScreenSnapshot;
 use crate::pty::output_senders::OutputSenderMap;
 
 pub(crate) use crate::pty::output::TerminalOutputAttachError;
@@ -98,6 +98,10 @@ impl PtyTerminalOutputRoute {
 
     pub(crate) fn detach_terminal_output(&self, label: &str) {
         self.backend.detach_terminal_output(self.session_id, label);
+    }
+
+    pub(crate) fn get_replay_snapshot(&self) -> Option<PtyScreenSnapshot> {
+        self.backend.get_replay_snapshot(self.session_id)
     }
 }
 

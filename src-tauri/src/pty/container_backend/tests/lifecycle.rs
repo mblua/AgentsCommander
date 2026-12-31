@@ -657,3 +657,48 @@ fn production_route_remover_healthy_path_is_terminal_once() {
     assert!(second.terminal, "retained={:?}", second.retained);
     assert_eq!(runtime.stopped(), vec![session_id]);
 }
+
+#[test]
+fn container_backend_get_replay_snapshot_replays_64k_history_while_screen_snapshot_stays_viewport()
+{
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("tokio runtime");
+    runtime.block_on(async {
+        let id = Uuid::new_v4();
+        let root = "C:/repo/.ac/wg-1/__agent_dev";
+        let (backend, ticket) = pending_backend(id, root).await;
+        backend
+            .consume_ticket(id, root, &ticket)
+            .expect("consume ticket");
+        let (sender, _receiver) = mpsc::channel(8);
+        backend.complete_hello(id, root, sender).expect("hello");
+        for index in 0..60 {
+            let line = format!("container-line-{index}\r\n");
+            backend
+                .handle_bridge_output(id, line.into_bytes())
+                .expect("bridge output");
+        }
+
+        // Positive control: `get_screen_snapshot` stays strictly viewport-only.
+        let viewport = PtyBackend::get_screen_snapshot(&backend, id).expect("viewport snapshot");
+        assert!(!viewport
+            .data
+            .starts_with(crate::pty::output::UI_HISTORY_REPLAY_PROLOGUE));
+        let viewport_text = String::from_utf8_lossy(&viewport.data);
+        assert!(!viewport_text.contains("container-line-0\r\n"));
+
+        // Mutation probe: deleting `ContainerTransportBackend::get_replay_snapshot` falls back
+        // to `get_screen_snapshot` and immediately fails the assertions below.
+        let replay = PtyBackend::get_replay_snapshot(&backend, id).expect("replay snapshot");
+        assert!(replay
+            .data
+            .starts_with(crate::pty::output::UI_HISTORY_REPLAY_PROLOGUE));
+        let replay_text = String::from_utf8_lossy(&replay.data);
+        assert!(replay_text.contains("container-line-0\r\n"));
+        assert!(replay_text.contains("container-line-59"));
+        assert_eq!((replay.rows, replay.cols, replay.sequence), (30, 120, 60));
+        assert!(backend.fanout.attached_labels_for_test(id).is_empty());
+    });
+}

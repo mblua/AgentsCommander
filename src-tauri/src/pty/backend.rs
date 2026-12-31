@@ -305,6 +305,17 @@ pub(crate) trait PtyBackend: Any + Send + Sync {
 
     fn get_screen_snapshot(&self, id: Uuid) -> Option<PtyScreenSnapshot>;
 
+    /// Non-attaching history-backed snapshot for mobile/browser replay after `terminal.reset()`.
+    /// Defaulted to `get_screen_snapshot` so test-only `PtyBackend` fakes stay source-compatible;
+    /// both production backends override it to read their fanout's 64 KiB raw history ring.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "wired by PtyManager in P02 (#6236)")
+    )]
+    fn get_replay_snapshot(&self, id: Uuid) -> Option<PtyScreenSnapshot> {
+        self.get_screen_snapshot(id)
+    }
+
     /// Does this session's screen currently show a cell a human would see?
     ///
     /// **Defaulted**, following `screen_rows_since` below: `true` reads as "no claim,

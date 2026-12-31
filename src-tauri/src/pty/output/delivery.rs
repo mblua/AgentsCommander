@@ -217,56 +217,86 @@ impl SessionIoFanout {
         {
             return Err(TerminalOutputAttachError::OutputTargetUnavailable);
         }
-        let mut reconcile_fault = false;
-        // Carried out of the parser lock exactly like `reconcile_fault`. `Some` only
-        // when the ring was flagged unaligned; the pair is (ring length, bytes kept).
-        let mut history_unaligned: Option<(usize, usize)> = None;
-        let snapshot = if state.parser_availability == ParserAvailability::Available {
-            let (parser_rows, parser_cols) = state.parser.screen().size();
-            if (parser_rows, parser_cols) == state.conpty_size {
-                copy_attach_snapshot(state, id, include_history, &mut history_unaligned)
-            } else {
-                // The parser grid diverged from the grid the ConPTY took
-                // (a skipped follow, or any path that resized one without the
-                // other). A seed rendered off this parser adopts the stale grid
-                // in the attaching window and replays other-grid bytes into it:
-                // the garbled re-attach. Converge the grid now, seed nothing;
-                // the frontend attaches live (the no-snapshot path), and the
-                // next attach after the child's next repaint seeds cleanly.
-                let (conpty_rows, conpty_cols) = state.conpty_size;
-                log::warn!(
-                    "[terminal-snapshot] stage=attach_grid_mismatch session={id} \
-                        parser={parser_cols}x{parser_rows} conpty={conpty_cols}x{conpty_rows} \
-                        (#1439)"
-                );
-                let resized = crate::logging::catch_payload_unwind(|| {
-                    state.parser.set_size(conpty_rows, conpty_cols);
-                });
-                if resized.is_err() {
-                    state.parser_availability = ParserAvailability::Unavailable;
-                    reconcile_fault = true;
-                }
-                None
-            }
-        } else {
-            None
-        };
+        let outcome = reconcile_and_copy_snapshot(
+            state,
+            include_history,
+            #[cfg(test)]
+            SnapshotFault::None,
+        );
         self.attachments.attach(id, label);
         drop(parsers);
-        if let Some((ring, kept)) = history_unaligned {
+        self.finalize_snapshot_outcome(id, &outcome);
+        Ok(outcome.snapshot)
+    }
+
+    /// Reads the 64 KiB history replay snapshot without attaching a window or touching
+    /// `ws_broadcaster`. Reconciles a diverged parser grid and flushes desktop attachments
+    /// outside `screen_parsers` if reconciliation or rendering faults.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "wired by PtyManager in P02 (#6236)")
+    )]
+    pub(crate) fn get_replay_snapshot(&self, id: Uuid) -> Option<PtyScreenSnapshot> {
+        self.get_replay_snapshot_inner(
+            id,
+            #[cfg(test)]
+            SnapshotFault::None,
+        )
+    }
+
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "wired by PtyManager in P02 (#6236)")
+    )]
+    fn get_replay_snapshot_inner(
+        &self,
+        id: Uuid,
+        #[cfg(test)] inject_fault: SnapshotFault,
+    ) -> Option<PtyScreenSnapshot> {
+        let Ok(mut parsers) = self.screen_parsers.lock() else {
+            return None;
+        };
+        let state = parsers.get_mut(&id)?;
+        let outcome = reconcile_and_copy_snapshot(
+            state,
+            true,
+            #[cfg(test)]
+            inject_fault,
+        );
+        drop(parsers);
+        self.finalize_snapshot_outcome(id, &outcome);
+        outcome.snapshot
+    }
+
+    fn finalize_snapshot_outcome(&self, id: Uuid, outcome: &SnapshotReadOutcome) {
+        if let Some(((p_rows, p_cols), (c_rows, c_cols))) = outcome.grid_mismatch {
             log::warn!(
-                "[terminal-snapshot] stage=attach_history_unaligned session={id} ring={ring} \
-                    kept={kept} (#1458)"
+                "[terminal-snapshot] stage=attach_grid_mismatch session={id} \
+                 parser={p_cols}x{p_rows} conpty={c_cols}x{c_rows} (#1439)"
             );
         }
-        if reconcile_fault {
-            log::error!("[terminal-snapshot] stage=parser_fault session={id}");
-            // R2: flush at the transition, OUTSIDE the parser lock. An
-            // emit under that lock stalls the PTY reader on its next chunk;
-            // both existing fault sites flush only after releasing the lock.
-            self.attachments.flush(id, false);
+        if let Some((ring, kept)) = outcome.history_unaligned {
+            log::warn!(
+                "[terminal-snapshot] stage=attach_history_unaligned session={id} \
+                 ring={ring} kept={kept} (#1458)"
+            );
         }
-        Ok(snapshot)
+        match outcome.fault {
+            SnapshotFault::None => {}
+            SnapshotFault::Reconcile => {
+                log::error!("[terminal-snapshot] stage=parser_fault session={id}");
+                // R2: flush at the transition, OUTSIDE the parser lock. An emit under
+                // that lock stalls the PTY reader on its next chunk.
+                self.attachments.flush(id, false);
+            }
+            SnapshotFault::Render => {
+                log::warn!(
+                    "[terminal-snapshot] stage=render_panic reason=payload_panic \
+                     session={id} (#1452)"
+                );
+                self.attachments.flush(id, false);
+            }
+        }
     }
 
     /// Releases `label`'s attachment. Detaching a session this window never attached, and
@@ -328,24 +358,100 @@ impl SessionIoFanout {
     pub(crate) fn pending_output_bytes_for_test(&self, id: Uuid) -> Option<usize> {
         self.attachments.pending_bytes_for_test(id)
     }
+
+    #[cfg(test)]
+    pub(crate) fn get_replay_snapshot_with_reconcile_panic_for_test(
+        &self,
+        id: Uuid,
+    ) -> Option<PtyScreenSnapshot> {
+        self.get_replay_snapshot_inner(id, SnapshotFault::Reconcile)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn get_replay_snapshot_with_render_panic_for_test(
+        &self,
+        id: Uuid,
+    ) -> Option<PtyScreenSnapshot> {
+        self.get_replay_snapshot_inner(id, SnapshotFault::Render)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SnapshotFault {
+    None,
+    Reconcile,
+    Render,
+}
+
+struct SnapshotReadOutcome {
+    snapshot: Option<PtyScreenSnapshot>,
+    grid_mismatch: Option<((u16, u16), (u16, u16))>,
+    history_unaligned: Option<(usize, usize)>,
+    fault: SnapshotFault,
+}
+
+fn reconcile_and_copy_snapshot(
+    state: &mut super::ScreenReplayState,
+    include_history: bool,
+    #[cfg(test)] inject_fault: SnapshotFault,
+) -> SnapshotReadOutcome {
+    if state.parser_availability != ParserAvailability::Available {
+        return SnapshotReadOutcome {
+            snapshot: None,
+            grid_mismatch: None,
+            history_unaligned: None,
+            fault: SnapshotFault::None,
+        };
+    }
+    let (parser_rows, parser_cols) = state.parser.screen().size();
+    if (parser_rows, parser_cols) == state.conpty_size {
+        return copy_attach_snapshot(
+            state,
+            include_history,
+            #[cfg(test)]
+            inject_fault,
+        );
+    }
+    // The parser grid diverged from the grid the ConPTY took (a skipped follow, or any
+    // path that resized one without the other). A seed rendered off this parser adopts
+    // the stale grid and replays other-grid bytes into it: the garbled re-attach.
+    // Converge the grid now and return nothing so the next read seeds cleanly.
+    let (conpty_rows, conpty_cols) = state.conpty_size;
+    let resized = crate::logging::catch_payload_unwind(|| {
+        #[cfg(test)]
+        if inject_fault == SnapshotFault::Reconcile {
+            panic!("injected reconcile fault");
+        }
+        state.parser.set_size(conpty_rows, conpty_cols);
+    });
+    let fault = if resized.is_err() {
+        state.parser_availability = ParserAvailability::Unavailable;
+        SnapshotFault::Reconcile
+    } else {
+        SnapshotFault::None
+    };
+    SnapshotReadOutcome {
+        snapshot: None,
+        grid_mismatch: Some(((parser_rows, parser_cols), state.conpty_size)),
+        history_unaligned: None,
+        fault,
+    }
 }
 
 fn copy_attach_snapshot(
     state: &mut super::ScreenReplayState,
-    id: Uuid,
     include_history: bool,
-    history_unaligned: &mut Option<(usize, usize)>,
-) -> Option<PtyScreenSnapshot> {
-    let copied = {
+    #[cfg(test)] inject_fault: SnapshotFault,
+) -> SnapshotReadOutcome {
+    let (history_unaligned, copied) = {
         let uses_history = include_history && !state.history.is_empty();
-        // `as_slices` keeps this a read: `make_contiguous` needs `&mut` and
-        // rotates the buffer during what is otherwise a copy out.
+        // `as_slices` keeps this a read: `make_contiguous` needs `&mut` and rotates the
+        // buffer during what is otherwise a copy out.
         let replay = if uses_history {
             let (front, back) = state.history.as_slices();
-            // The hot-path realignment is capped at 4 KiB and stays failed
-            // for as long as the front sits in a newline-free region, so it can
-            // leave the front inside an escape sequence. Attach is cold: pay the
-            // full scan here rather than seed a literal sequence tail.
+            // The hot-path realignment is capped at 4 KiB and stays failed for as long as the
+            // front sits in a newline-free region, so it can leave the front inside an escape
+            // sequence. Attach is cold: pay the full scan here rather than seed a tail.
             if state.history_aligned {
                 Some((front, back))
             } else {
@@ -354,13 +460,17 @@ fn copy_attach_snapshot(
         } else {
             None
         };
-        if uses_history && !state.history_aligned {
-            *history_unaligned = Some((
+        let history_unaligned = (uses_history && !state.history_aligned).then(|| {
+            (
                 state.history.len(),
                 replay.map_or(0, |(front, back)| front.len() + back.len()),
-            ));
-        }
-        crate::logging::catch_payload_unwind(|| {
+            )
+        });
+        let copied = crate::logging::catch_payload_unwind(|| {
+            #[cfg(test)]
+            if inject_fault == SnapshotFault::Render {
+                panic!("injected render fault");
+            }
             let screen = state.parser.screen();
             let (rows, cols) = screen.size();
             let cells = usize::from(rows).checked_mul(usize::from(cols)).ok_or(())?;
@@ -377,10 +487,9 @@ fn copy_attach_snapshot(
                     bytes.extend_from_slice(back);
                     bytes
                 }
-                // No line start with content behind it. The ring cannot be
-                // replayed from any offset, and in the observed incident it holds
-                // nothing but spinner frames anyway. The mirror is a consistent
-                // full repaint on a grid the branch above already validated.
+                // No line start with content behind it. The ring cannot be replayed from any
+                // offset, and in the observed incident it holds nothing but spinner frames
+                // anyway. The mirror is a consistent full repaint on the validated grid.
                 None => screen.contents_formatted(),
             };
             Ok::<PtyScreenSnapshot, ()>(PtyScreenSnapshot {
@@ -389,18 +498,21 @@ fn copy_attach_snapshot(
                 cols,
                 sequence: state.output_sequence,
             })
-        })
+        });
+        (history_unaligned, copied)
     };
-    match copied {
-        Ok(Ok(snapshot)) => Some(snapshot),
-        Ok(Err(())) => None,
+    let (snapshot, fault) = match copied {
+        Ok(Ok(snapshot)) => (Some(snapshot), SnapshotFault::None),
+        Ok(Err(())) => (None, SnapshotFault::None),
         Err(_) => {
-            log::warn!(
-                "[terminal-snapshot] stage=render_panic reason=payload_panic \
-                session={id} (#1452)"
-            );
             state.parser_availability = ParserAvailability::Unavailable;
-            None
+            (None, SnapshotFault::Render)
         }
+    };
+    SnapshotReadOutcome {
+        snapshot,
+        grid_mismatch: None,
+        history_unaligned,
+        fault,
     }
 }

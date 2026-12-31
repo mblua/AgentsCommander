@@ -251,9 +251,11 @@ impl TerminalOutputAttachments {
     /// reported back so the caller can run it after dropping that lock, because a `serde_json`
     /// emit under the parser mutex would stall every session's ingest.
     ///
-    /// `parser_fault` marks the `Available -> Unavailable` transition and flushes what is
-    /// already accumulated, so the unsequenced chunk that follows cannot share a batch with
-    /// sequenced bytes.
+    /// `parser_fault` marks an in-band `Available -> Unavailable` transition, and
+    /// `pending.sequence.is_some() && sequence.is_none()` catches an out-of-band transition
+    /// (such as a replay-snapshot fault racing `handle_output`). Either flushes what is
+    /// already accumulated, so an unsequenced chunk can never share a batch with sequenced
+    /// bytes.
     #[must_use]
     pub(super) fn accumulate(
         &self,
@@ -279,7 +281,7 @@ impl TerminalOutputAttachments {
         };
 
         let mut pending = Self::lock_accumulator(&accumulator);
-        if parser_fault {
+        if parser_fault || (pending.sequence.is_some() && sequence.is_none()) {
             pending.flush(&labels);
         }
         pending.data.extend_from_slice(data);
