@@ -278,3 +278,262 @@ fn activation_payload_ignores_history_when_not_requested() {
     assert_eq!(data, expected);
     assert!(!data.starts_with(UI_HISTORY_REPLAY_PROLOGUE));
 }
+
+type RecordedEmit = (Vec<String>, Vec<u8>, Option<u64>);
+
+fn session_with_emit_probe(
+    fanout: &SessionIoFanout,
+    assert_unlocked: bool,
+) -> (Uuid, Arc<Mutex<Vec<RecordedEmit>>>) {
+    let id = Uuid::new_v4();
+    let emits = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&emits);
+    let parsers = Arc::clone(&fanout.screen_parsers);
+    let target = PtyOutputTarget::new(
+        move |labels, payload| {
+            if assert_unlocked {
+                assert!(
+                    parsers.try_lock().is_ok(),
+                    "emit must run after screen_parsers is unlocked"
+                );
+            }
+            recorded.lock().expect("recorded emits").push((
+                labels.to_vec(),
+                payload.data,
+                payload.sequence,
+            ));
+            Ok(())
+        },
+        drop,
+    );
+    fanout
+        .register_session(id, IdleTuning::DEFAULT, 30, 120, target)
+        .expect("register probe session");
+    (id, emits)
+}
+
+fn saturate_spinner_ring(fanout: &SessionIoFanout, id: Uuid) {
+    let frame = b"\x1b[38;2;153;153;153m* Drizzling..\r";
+    for _ in 0..(UI_HISTORY_LIMIT_BYTES / frame.len() + 64) {
+        feed(fanout, id, &[frame]);
+    }
+}
+
+fn assert_replay_fault_flushes_outside_lock(desync_grid: bool) {
+    let fanout = fanout();
+    let (id, emits) = session_with_emit_probe(&fanout, true);
+    fanout
+        .activate_terminal_output(id, WINDOW, true)
+        .expect("attach");
+    feed(&fanout, id, &[b"before-fault"]);
+
+    // Positive control: pending bytes stay buffered until the fault triggers flush.
+    assert_eq!(fanout.pending_output_bytes_for_test(id), Some(12));
+    assert!(emits.lock().expect("emits").is_empty());
+
+    let snapshot = if desync_grid {
+        // Desync AFTER initial attach so attach does not reconcile the grid first.
+        fanout.desync_screen_size_for_test(id, 50, 132);
+        fanout.get_replay_snapshot_with_reconcile_panic_for_test(id)
+    } else {
+        fanout.get_replay_snapshot_with_render_panic_for_test(id)
+    };
+    assert!(snapshot.is_none());
+    {
+        let parsers = fanout.screen_parsers.lock().expect("parser state");
+        assert_eq!(
+            parsers
+                .get(&id)
+                .expect("registered session")
+                .parser_availability,
+            ParserAvailability::Unavailable
+        );
+    }
+    assert_eq!(fanout.attached_labels_for_test(id), vec![WINDOW]);
+
+    // Mutation probe: moving flush inside `screen_parsers` fails `try_lock()`,
+    // and omitting flush leaves `emits` empty.
+    assert_eq!(
+        *emits.lock().expect("emits"),
+        vec![(vec![WINDOW.to_string()], b"before-fault".to_vec(), Some(1))]
+    );
+
+    feed(&fanout, id, &[b"after-fault"]);
+    fanout.flush_terminal_output_for_test(id);
+    assert_eq!(
+        *emits.lock().expect("emits"),
+        vec![
+            (vec![WINDOW.to_string()], b"before-fault".to_vec(), Some(1)),
+            (vec![WINDOW.to_string()], b"after-fault".to_vec(), None),
+        ]
+    );
+}
+
+#[test]
+fn get_replay_snapshot_replays_history_without_attaching_while_screen_snapshot_stays_viewport_only()
+{
+    let fanout = fanout();
+    let id = session(&fanout);
+    for index in 0..200 {
+        let line = format!("history line {index}\r\n");
+        feed(&fanout, id, &[line.as_bytes()]);
+    }
+
+    // Positive control: `get_screen_snapshot` remains strictly viewport-only.
+    let viewport = fanout.get_screen_snapshot(id).expect("viewport snapshot");
+    assert!(!viewport.data.starts_with(UI_HISTORY_REPLAY_PROLOGUE));
+    let viewport_text = String::from_utf8_lossy(&viewport.data);
+    assert!(!viewport_text.contains("history line 0\r\n"));
+
+    // Mutation probe: `get_replay_snapshot` replays 64 KiB history without attaching.
+    let replay = fanout.get_replay_snapshot(id).expect("replay snapshot");
+    assert!(replay.data.starts_with(UI_HISTORY_REPLAY_PROLOGUE));
+    let replay_text = String::from_utf8_lossy(&replay.data);
+    assert!(replay_text.contains("history line 0\r\n"));
+    assert!(replay_text.contains("history line 199"));
+    assert_eq!((replay.rows, replay.cols, replay.sequence), (30, 120, 200));
+    assert!(fanout.attached_labels_for_test(id).is_empty());
+}
+
+#[test]
+fn get_replay_snapshot_handles_unaligned_ring_spinner_fallback_and_empty_history() {
+    // (a) Unaligned ring with later `\n` replays prologue + bytes after first `\n`.
+    let fanout_a = fanout();
+    let id_a = session(&fanout_a);
+    saturate_spinner_ring(&fanout_a, id_a);
+    for index in 0..40 {
+        let line = format!("\x1b[38;2;153;153;153mrecovered line {index:03}\n");
+        feed(&fanout_a, id_a, &[line.as_bytes()]);
+    }
+    let expected_a = {
+        let parsers = fanout_a.screen_parsers.lock().expect("parser state");
+        let state = parsers.get(&id_a).expect("registered session");
+        assert!(!state.history_aligned);
+        let (front, back) = state.history.as_slices();
+        let ring = [front, back].concat();
+        let nl = ring.iter().position(|b| *b == b'\n').expect("newline");
+        ring[nl + 1..].to_vec()
+    };
+    let replay_a = fanout_a.get_replay_snapshot(id_a).expect("replay");
+    assert!(replay_a.data.starts_with(UI_HISTORY_REPLAY_PROLOGUE));
+    assert_eq!(
+        &replay_a.data[UI_HISTORY_REPLAY_PROLOGUE.len()..],
+        expected_a.as_slice()
+    );
+    assert!(fanout_a.attached_labels_for_test(id_a).is_empty());
+
+    // (b) Newline-free `\r` spinner saturation falls back to mirrored screen.
+    let fanout_b = fanout();
+    let id_b = session(&fanout_b);
+    saturate_spinner_ring(&fanout_b, id_b);
+    let expected_b = mirrored_screen(&fanout_b, id_b);
+    let replay_b = fanout_b.get_replay_snapshot(id_b).expect("replay");
+    assert!(!replay_b.data.starts_with(UI_HISTORY_REPLAY_PROLOGUE));
+    assert_eq!(replay_b.data, expected_b);
+
+    // (c) Trailing-`\n`-only ring falls back to mirrored screen.
+    let fanout_c = fanout();
+    let id_c = session(&fanout_c);
+    saturate_spinner_ring(&fanout_c, id_c);
+    feed(&fanout_c, id_c, &[b"\x1b[38;2;153;153;153m* Drizzling..\n"]);
+    let expected_c = mirrored_screen(&fanout_c, id_c);
+    let replay_c = fanout_c.get_replay_snapshot(id_c).expect("replay");
+    assert!(!replay_c.data.starts_with(UI_HISTORY_REPLAY_PROLOGUE));
+    assert_eq!(replay_c.data, expected_c);
+
+    // (d) Empty ring falls back to mirrored screen.
+    let fanout_d = fanout();
+    let id_d = session(&fanout_d);
+    let expected_d = mirrored_screen(&fanout_d, id_d);
+    let replay_d = fanout_d.get_replay_snapshot(id_d).expect("replay");
+    assert!(!replay_d.data.starts_with(UI_HISTORY_REPLAY_PROLOGUE));
+    assert_eq!(replay_d.data, expected_d);
+}
+
+#[test]
+fn get_replay_snapshot_converges_diverged_grid_and_replays_on_next_read() {
+    let fanout = fanout();
+    let id = session(&fanout);
+    fanout.resize_screen_and_broadcast(id, 80, 24);
+    feed(&fanout, id, &[b"after-resize\r\n"]);
+    fanout.desync_screen_size_for_test(id, 50, 132);
+
+    assert!(fanout.get_replay_snapshot(id).is_none());
+    assert_eq!(fanout.get_pty_size(id), Some((24, 80)));
+
+    let replay = fanout
+        .get_replay_snapshot(id)
+        .expect("replay after converge");
+    assert_eq!((replay.rows, replay.cols), (24, 80));
+    assert!(replay.data.starts_with(UI_HISTORY_REPLAY_PROLOGUE));
+    assert!(String::from_utf8_lossy(&replay.data).contains("after-resize\r\n"));
+    assert!(fanout.attached_labels_for_test(id).is_empty());
+}
+
+#[test]
+fn get_replay_snapshot_fault_flushes_desktop_attachments_outside_lock_on_both_panic_paths() {
+    assert_replay_fault_flushes_outside_lock(true);
+    assert_replay_fault_flushes_outside_lock(false);
+}
+
+/// B1 TOCTOU race proof: `handle_output` after an out-of-band `Available -> Unavailable`
+/// transition never mixes unsequenced bytes with a pending sequenced batch.
+#[test]
+fn handle_output_after_unavailable_never_mixes_unsequenced_with_pending_sequenced_batch() {
+    let fanout = fanout();
+    let (id, emits) = session_with_emit_probe(&fanout, false);
+    fanout
+        .activate_terminal_output(id, WINDOW, true)
+        .expect("attach");
+    feed(&fanout, id, &[b"before-fault"]);
+    assert_eq!(fanout.pending_output_bytes_for_test(id), Some(12));
+    assert!(emits.lock().expect("emits").is_empty());
+
+    // Simulate the exact mid-window TOCTOU state before `finalize_snapshot_outcome` flushes.
+    {
+        let mut parsers = fanout.screen_parsers.lock().expect("parser state");
+        parsers
+            .get_mut(&id)
+            .expect("registered session")
+            .parser_availability = ParserAvailability::Unavailable;
+    }
+
+    feed(&fanout, id, &[b"after-fault"]);
+
+    // Mutation probe: removing `(pending.sequence.is_some() && sequence.is_none())`
+    // in `attachments.rs` leaves `emits` empty and mixes both chunks into one batch.
+    assert_eq!(
+        *emits.lock().expect("emits"),
+        vec![(vec![WINDOW.to_string()], b"before-fault".to_vec(), Some(1))]
+    );
+    assert_eq!(fanout.pending_output_bytes_for_test(id), Some(11));
+
+    fanout.flush_terminal_output_for_test(id);
+    assert_eq!(
+        *emits.lock().expect("emits"),
+        vec![
+            (vec![WINDOW.to_string()], b"before-fault".to_vec(), Some(1)),
+            (vec![WINDOW.to_string()], b"after-fault".to_vec(), None),
+        ]
+    );
+}
+
+#[test]
+fn get_replay_snapshot_returns_none_for_unknown_unavailable_and_poisoned_parser() {
+    let fanout = fanout();
+    assert!(fanout.get_replay_snapshot(Uuid::new_v4()).is_none());
+
+    let id = session(&fanout);
+    feed(&fanout, id, &[b"hello\r\n"]);
+    {
+        let mut parsers = fanout.screen_parsers.lock().expect("parser state");
+        parsers
+            .get_mut(&id)
+            .expect("registered session")
+            .parser_availability = ParserAvailability::Unavailable;
+    }
+    assert!(fanout.get_replay_snapshot(id).is_none());
+
+    fanout.poison_screen_parsers_for_test();
+    assert!(fanout.get_replay_snapshot(id).is_none());
+}

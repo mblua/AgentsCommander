@@ -18,6 +18,7 @@ import {
 const WS_ONLY_COMMANDS = [
   "broadcast_event",
   "get_pty_size",
+  "get_replay_snapshot",
   "subscribe_session",
   "question_board_list",
   "question_board_set_room_hidden",

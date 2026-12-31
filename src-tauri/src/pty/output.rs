@@ -89,7 +89,7 @@ const UI_HISTORY_LINE_SCAN_BYTES: usize = 4_096;
 /// Normalization prologue for a history replay: normal buffer, full scroll region, autowrap
 /// on, G0 back to ASCII, default attributes. Deliberately carries no erase sequence:
 /// `\x1b[2J`, `\x1b[3J` and RIS each wipe part or all of the history this replay restores.
-const UI_HISTORY_REPLAY_PROLOGUE: &[u8] = b"\x1b[?1049l\x1b[r\x1b[?7h\x1b(B\x1b[0m";
+pub(crate) const UI_HISTORY_REPLAY_PROLOGUE: &[u8] = b"\x1b[?1049l\x1b[r\x1b[?7h\x1b(B\x1b[0m";
 
 /// Appends a chunk to the bounded history ring. The order is mandatory: trim for space,
 /// trim to a line boundary, then append. Only the length bound is guaranteed; the line
