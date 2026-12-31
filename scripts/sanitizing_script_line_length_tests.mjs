@@ -82,15 +82,16 @@ test('cross-file compensation is rejected', () => {
   assert.equal(result.status, 'FAIL');
   assert.deepEqual(result.diagnostics.map(d => d.status), ['PASS', 'FAIL']);
 });
-test('script selection: suffixes, subdirectories, exclusions', () => {
+test('script selection: suffixes in any folder, exclusions', () => {
   for (const p of ['scripts/a.mjs', 'scripts/a.cjs', 'scripts/a.js', 'scripts/x/y/z.mjs',
-    'scripts/fixtures/f.js', 'scripts/a_tests.mjs']) assert.ok(isScriptPath(p), p);
-  for (const p of ['scriptsX/a.mjs', 'scripts/a.rs', 'src/a.js', 'x/scripts/a.js',
-    'Scripts/a.js', 'scripts/a.JS', 'scripts/a.ts']) assert.ok(!isScriptPath(p), p);
-  const head = { 'scriptsX/a.mjs': lines(1), 'scripts/a.rs': lines(1), 'src/a.js': lines(1) };
-  const result = runGate(fakeSnapshot({}, head));
-  assert.equal(result.status, 'PASS');
-  assert.equal(result.changedScriptFiles, 0);
+    'scripts/fixtures/f.js', 'scripts/a_tests.mjs', 'eslint.config.mjs', 'npm/run.js',
+    'docs/x/hook.js']) assert.ok(isScriptPath(p), p);
+  for (const p of ['scripts/a.rs', 'scripts/a.JS', 'scripts/a.ts', 'a.json', 'js'])
+    assert.ok(!isScriptPath(p), p);
+  const others = runGate(fakeSnapshot({}, { 'scripts/a.rs': lines(1), 'src/a.ts': lines(1) }));
+  assert.deepEqual([others.status, others.changedScriptFiles], ['PASS', 0]);
+  const outside = runGate(fakeSnapshot({}, { 'npm/run.js': lines(1) }));
+  assert.deepEqual([outside.status, outside.changedScriptFiles], ['FAIL', 1]);
 });
 test('comments and fixture scripts are counted', () => {
   const head = { 'scripts/fixtures/f.cjs': `// ${long()}\n` };
