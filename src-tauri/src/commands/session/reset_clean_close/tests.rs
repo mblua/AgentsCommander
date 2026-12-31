@@ -13,13 +13,12 @@ use crate::pty::{
     output::PtyScreenSnapshot,
 };
 use crate::session::session::SessionInfo;
+use crate::test_support::{case_child, case_done, run_case};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Mutex,
 };
-use std::time::{Duration, Instant};
 use tauri::Listener;
 
 const ROTATION_SENTINEL: &str = "remembered bytes";
@@ -664,104 +663,32 @@ async fn refusal_guards_make_zero_mutations() {
 }
 
 // 7b. Subprocess-isolated root_agent_path_requires_protection (absent root & missing cwd)
-struct ProtectionChild {
-    process: Child,
-    dir: Option<tempfile::TempDir>,
-    reaped: bool,
-}
-impl ProtectionChild {
-    fn fail(&mut self, reason: &str) -> ! {
-        let dir = self.dir.take().unwrap().keep();
-        let out = std::fs::read_to_string(dir.join("stdout.txt")).unwrap_or_default();
-        let err = std::fs::read_to_string(dir.join("stderr.txt")).unwrap_or_default();
-        panic!(
-            "{reason}; logs at {}\nSTDOUT:\n{out}\nSTDERR:\n{err}",
-            dir.display()
-        );
-    }
-}
-impl Drop for ProtectionChild {
-    fn drop(&mut self) {
-        if !self.reaped {
-            let _ = self.process.kill();
-            let _ = self.process.wait();
-        }
-    }
-}
-
-fn run_protection_child(name: &str, case: &str, root_absent: bool) {
-    let name = name.strip_prefix("agentscommander_lib::").unwrap_or(name);
-    let dir = tempfile::tempdir().unwrap();
-    let config = dir.path().join("config");
-    std::fs::create_dir(&config).unwrap();
-    let root = config.join(crate::config::ROOT_AGENT_DIR_NAME);
-    let mut cmd = Command::new(std::env::current_exe().unwrap());
-    cmd.args([name, "--exact", "--nocapture", "--test-threads=1"])
-        .stdin(Stdio::null())
-        .stdout(std::fs::File::create(dir.path().join("stdout.txt")).unwrap())
-        .stderr(std::fs::File::create(dir.path().join("stderr.txt")).unwrap())
-        .env("AGENTSCOMMANDER_CONFIG_DIR", &config)
-        .env("AGENTSCOMMANDER_TEST_CONFIG_DIR", &config)
-        .env("AC_6242_RCC_CHILD", case);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000);
-    }
-    let mut owner = ProtectionChild {
-        process: cmd.spawn().unwrap(),
-        dir: Some(dir),
-        reaped: false,
-    };
-    let started = Instant::now();
-    let status = loop {
-        match owner.process.try_wait() {
-            Ok(Some(s)) => {
-                owner.reaped = true;
-                break s;
-            }
-            Ok(None) if started.elapsed() < Duration::from_secs(120) => {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Ok(None) => owner.fail("child deadline"),
-            Err(_) => owner.fail("child poll failed"),
-        }
-    };
-    let stdout =
-        std::fs::read_to_string(owner.dir.as_ref().unwrap().path().join("stdout.txt")).unwrap();
-    if !status.success()
-        || !stdout.contains(&format!("AC_6242_RCC_DONE {case}"))
-        || !stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;")
-        || (root_absent && root.exists())
-    {
-        owner.fail("child protection assertion failed");
-    }
-}
-
 #[tokio::test]
 async fn refusal_guard_root_protection_subprocess_isolated() {
-    let Ok(case) = std::env::var("AC_6242_RCC_CHILD") else {
-        let path = concat!(
-            module_path!(),
-            "::refusal_guard_root_protection_subprocess_isolated"
-        );
-        for (case, root_absent) in [("missing-root", true), ("missing-cwd", false)] {
-            run_protection_child(path, case, root_absent);
+    const PATH: &str = concat!(
+        module_path!(),
+        "::refusal_guard_root_protection_subprocess_isolated"
+    );
+    let Some(scenario) = case_child(PATH, &["missing-root", "missing-cwd"]) else {
+        for scenario in ["missing-root", "missing-cwd"] {
+            run_case(PATH, scenario, Vec::new(), |_| {});
         }
         return;
     };
     let configured = std::env::var("AGENTSCOMMANDER_TEST_CONFIG_DIR").unwrap();
     assert_eq!(crate::config::config_dir().unwrap(), Path::new(&configured));
     let root = Path::new(&configured).join(crate::config::ROOT_AGENT_DIR_NAME);
-    if case == "missing-cwd" {
+    if scenario == "missing-cwd" {
         std::fs::create_dir(&root).unwrap();
     } else {
         assert!(!root.exists());
     }
     let f = RoomFixture::new(true, Arc::new(ScriptedSpawnBackend::default()), true);
     let coord_id = f.spawn_coord().await;
-    if case == "missing-cwd" {
+    if scenario == "missing-cwd" {
         vanish_dir(&f.coord_cwd);
+    } else {
+        assert!(!root.exists());
     }
     let task_before = f.task_bytes();
     let (res, save_calls) = f.run_counting(&coord_id.to_string(), true).await;
@@ -770,8 +697,14 @@ async fn refusal_guard_root_protection_subprocess_isolated() {
     assert_eq!(save_calls, 0);
     assert!(f.has_session(coord_id).await && f.task_bytes() == task_before);
     assert!(f.b.3.lock().unwrap().snapshot().is_empty());
+    if scenario == "missing-root" {
+        assert!(!root.exists());
+    }
     f.close().await;
-    println!("AC_6242_RCC_DONE {case}");
+    if scenario == "missing-root" {
+        assert!(!root.exists());
+    }
+    case_done(PATH, scenario);
 }
 
 // 8a. Pre-destroy save_clocks error rolls back only own transition
