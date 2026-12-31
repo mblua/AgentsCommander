@@ -351,7 +351,7 @@ impl MailboxPoller {
         )?
         .clone();
         let digest = crate::phone::types::sha256_hex(content.as_bytes());
-        if let Some(reused) = reuse_response_source(
+        match reuse_response_source(
             &self
                 .response_sources
                 .lock()
@@ -362,7 +362,9 @@ impl MailboxPoller {
             &digest,
             msg_id,
         ) {
-            return reused;
+            ReuseSource::Missing => {}
+            ReuseSource::Conflict => return None,
+            ReuseSource::Reused(previous) => return Some(previous),
         }
         let key = format!("fs:{}:{}", path.to_string_lossy(), msg.id);
         let mut work = reserve_response_work(&state, msg, key, digest)?;
@@ -381,12 +383,18 @@ impl MailboxPoller {
             .response_sources
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some(reused) =
-            reuse_response_source(&sources, path, &state, &msg.to, &work.digest, msg_id)
-        {
-            drop(sources);
-            drop(lease);
-            return reused;
+        match reuse_response_source(&sources, path, &state, &msg.to, &work.digest, msg_id) {
+            ReuseSource::Missing => {}
+            ReuseSource::Conflict => {
+                drop(sources);
+                drop(lease);
+                return None;
+            }
+            ReuseSource::Reused(previous) => {
+                drop(sources);
+                drop(lease);
+                return Some(previous);
+            }
         }
         if let Some((mut lease, member, coordinator)) = lease {
             match state.finish_return_lease(&mut lease) {
@@ -806,6 +814,12 @@ fn publish_pair_facts(
     );
 }
 
+enum ReuseSource {
+    Missing,
+    Conflict,
+    Reused(ResponseWakeWork),
+}
+
 fn reuse_response_source(
     sources: &HashMap<std::path::PathBuf, ResponseWakeWork>,
     path: &Path,
@@ -813,15 +827,17 @@ fn reuse_response_source(
     target: &str,
     digest: &str,
     msg_id: Option<Uuid>,
-) -> Option<Option<ResponseWakeWork>> {
-    let previous = sources.get(path)?.clone();
+) -> ReuseSource {
+    let Some(previous) = sources.get(path).cloned() else {
+        return ReuseSource::Missing;
+    };
     if previous.digest != digest || previous.target != target {
         state.fail_closed();
         response_diag_local!("admit_source", "replay_identity_conflict", msg_id);
-        return Some(None);
+        return ReuseSource::Conflict;
     }
     response_diag_local!("admit_source", "replay_reused", msg_id);
-    Some(Some(previous))
+    ReuseSource::Reused(previous)
 }
 
 async fn admit_authenticated_return<S: ResponseAdmissionState + ?Sized>(

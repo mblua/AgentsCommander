@@ -186,7 +186,8 @@ impl PortTestBackend {
             .unwrap()
             .writes
             .iter()
-            .filter_map(|(wid, bytes)| (*wid == id).then(|| bytes.clone()))
+            .filter(|(wid, _)| *wid == id)
+            .map(|(_, bytes)| bytes.clone())
             .collect()
     }
     #[allow(dead_code, reason = "shared with P04 blocker-notice tests")]
