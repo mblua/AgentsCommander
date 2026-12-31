@@ -3,6 +3,7 @@
 mod cleanup;
 mod closing;
 mod recovery;
+mod work_veto;
 
 use super::native_fixture::NativeFixture;
 use std::sync::Arc;
@@ -18,16 +19,31 @@ pub(crate) struct ProtectedFixture {
 }
 impl ProtectedFixture {
     pub(crate) async fn new(with_parent: bool) -> Self {
-        Self::new_with_monitor(
+        Self::new_inner(
             with_parent,
             Arc::new(crate::resource_monitor::ResourceMonitorState::new()),
+            false,
         )
         .await
     }
-
+    pub(crate) async fn new_codex() -> Self {
+        Self::new_inner(
+            false,
+            Arc::new(crate::resource_monitor::ResourceMonitorState::new()),
+            true,
+        )
+        .await
+    }
     pub(crate) async fn new_with_monitor(
         with_parent: bool,
         monitor: Arc<crate::resource_monitor::ResourceMonitorState>,
+    ) -> Self {
+        Self::new_inner(with_parent, monitor, false).await
+    }
+    async fn new_inner(
+        with_parent: bool,
+        monitor: Arc<crate::resource_monitor::ResourceMonitorState>,
+        codex_member: bool,
     ) -> Self {
         let name = std::env::var("AC_P17_CARRIER_CHILD").unwrap();
         isolated_identity(&name);
@@ -51,7 +67,11 @@ impl ProtectedFixture {
         f.coordinator.submit_restore_first().await.unwrap().finish();
         f.coordinator.snapshot().await.unwrap();
         let sender_id = f.create_source_at(&sender).await;
-        f.source = f.create_source_at(&target).await;
+        f.source = if codex_member {
+            f.create_codex_at(&target).await
+        } else {
+            f.create_source_at(&target).await
+        };
         let parent_source = if with_parent {
             Some(
                 tokio::time::timeout(
@@ -108,16 +128,32 @@ impl ProtectedFixture {
 }
 
 impl ProtectedFixture {
-    pub(crate) async fn retire(&self) {
+    pub(crate) async fn prepare_policy(
+        &self,
+        idle_seconds: u32,
+    ) -> (
+        crate::pty::manager::ResponseCloseState,
+        crate::pty::manager::ResponseRouteIdentity,
+        crate::pty::manager::ResponseRouteIdentity,
+        Instant,
+    ) {
         use crate::pty::manager::ResponseClosePublisher as P;
-        use std::time::Duration;
         let manager = self.native.manager.read().await.clone();
         let tracker = self.native.pty.lock().unwrap().response_close_state();
         let previous = self.native.source;
         let (member, leader) = self.route_identities(&manager, &tracker).await;
+        {
+            let settings = self
+                .native
+                .app
+                .state::<crate::config::settings::SettingsState>();
+            let mut cfg = settings.write().await;
+            cfg.response_close_enabled = true;
+            cfg.response_close_idle_seconds = idle_seconds;
+        }
         let key = reserve_prepare_work(&tracker, &member);
-        let past = std::time::Instant::now() - Duration::from_secs(120);
-        for publisher in [
+        let past = Instant::now() - Duration::from_secs(120);
+        for p in [
             P::Manager,
             P::Pty,
             P::RawOutput,
@@ -125,25 +161,25 @@ impl ProtectedFixture {
             P::Menu,
             P::Hold,
         ] {
-            tracker.bind_publisher(publisher);
+            tracker.bind_publisher(p);
         }
         tracker.mark_work_bootstrapped();
         tracker.try_enable_readiness().unwrap();
-        tracker.apply_settings(true, 60, past);
+        tracker.apply_settings(true, idle_seconds, past);
         // Re-publish the real route identities on the fake Instant timeline
         // before admitting this test's first policy. No retirement is forged.
-        for (identity, eligible) in [(&member, true), (&leader, false)] {
-            tracker.register_route(identity.session_id, identity.generation, past);
+        for (id, eligible) in [(&member, true), (&leader, false)] {
+            tracker.register_route(id.session_id, id.generation, past);
             tracker.publish_manager_row(
-                identity.session_id,
-                identity.token,
-                identity.generation,
-                identity.carrier_version,
+                id.session_id,
+                id.token,
+                id.generation,
+                id.carrier_version,
                 eligible,
                 false,
                 past,
             );
-            tracker.publish_manager_facts(identity.clone(), eligible, false, past);
+            tracker.publish_manager_facts(id.clone(), eligible, false, past);
         }
         tracker.observe_detector(previous, false, past);
         tracker.publish_menu(previous, Some(false), past);
@@ -183,6 +219,30 @@ impl ProtectedFixture {
             .await
             .expect("real current published request registration");
         drop(permit);
+        (tracker, member, leader, past)
+    }
+
+    pub(crate) fn remember_registration(
+        &self,
+        tracker: &crate::pty::manager::ResponseCloseState,
+        member: crate::pty::manager::ResponseRouteIdentity,
+        leader: crate::pty::manager::ResponseRouteIdentity,
+    ) {
+        assert!(
+            crate::session::selection::remember_response_close_registration(
+                crate::session::selection::ResponseCloseRegistration {
+                    diagnostic_last_poll_outcome: Arc::new(AtomicU64::new(0)),
+                    tracker: tracker.clone(),
+                    member,
+                    coordinator: leader,
+                    carrier: self.carrier.clone(),
+                },
+            )
+        );
+    }
+
+    pub(crate) async fn retire(&self) {
+        let (tracker, member, leader, past) = self.prepare_policy(60).await;
         let context = tracker
             .admit_return(
                 &member,
@@ -195,17 +255,7 @@ impl ProtectedFixture {
         tracker
             .observe_return_success(crate::pty::manager::ReturnDeliveryProof { context }, past)
             .unwrap();
-        assert!(
-            crate::session::selection::remember_response_close_registration(
-                crate::session::selection::ResponseCloseRegistration {
-                    diagnostic_last_poll_outcome: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-                    tracker: tracker.clone(),
-                    member,
-                    coordinator: leader,
-                    carrier: self.carrier.clone()
-                },
-            )
-        );
+        self.remember_registration(&tracker, member, leader);
         crate::commands::session::selection_executor::poll_response_close(self.native.app.handle())
             .await;
         self.native.coordinator.snapshot().await.unwrap();

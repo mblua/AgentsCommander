@@ -18,7 +18,8 @@ use super::response_observation::{ResponseAdmissionState, ResponseCompletionStat
 use crate::config::teams;
 use crate::phone::types::OutboxMessage;
 use crate::pty::backend::SessionBackendKind;
-use crate::pty::manager::{ResponseRouteIdentity, ReturnObservationContext};
+use crate::pty::manager::ResponseRouteIdentity;
+use crate::pty::response_close::{PendingReturnLease, ReturnLeasePublish};
 use crate::session::session::Session;
 use crate::session::session::SessionStatus;
 use crate::HashMap;
@@ -30,15 +31,38 @@ use uuid::Uuid;
 
 const HOST_PTY_CORE_LIMIT: usize = 8;
 
+#[cfg(test)]
+static RESPONSE_SOURCE_REMOVALS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 impl MailboxPoller {
-    pub(crate) fn settle_response_source(&self, path: &Path, _success: bool) {
+    fn take_response_source(&self, path: &Path) -> Option<ResponseWakeWork> {
         let origin = wake_claim_origin(path).unwrap_or_else(|| path.to_path_buf());
         let work = self
             .response_sources
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&origin);
-        if let Some(work) = work {
+        #[cfg(test)]
+        if work.is_some() {
+            RESPONSE_SOURCE_REMOVALS.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        }
+        work
+    }
+    #[cfg(test)]
+    pub(crate) fn response_sources_empty_for_test(&self) -> bool {
+        self.response_sources
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_empty()
+    }
+    #[cfg(test)]
+    pub(crate) fn response_source_removals_for_test() -> usize {
+        RESPONSE_SOURCE_REMOVALS.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) fn settle_response_source(&self, path: &Path, _success: bool) {
+        if let Some(work) = self.take_response_source(path) {
             let now = std::time::Instant::now();
             work.state.settle_terminal(&work.target, &work.key, now);
             if let Some(context) = work.return_context {
@@ -57,13 +81,10 @@ impl MailboxPoller {
         comanaged: bool,
         response: Option<&ResponseWakeWork>,
     ) -> Option<PreparedResponseRequest> {
-        response_diag_local!("prepare", "entry", Uuid::parse_str(&msg.id).ok());
-        let work = response_diag_option_local!(
-            response,
-            "prepare",
-            "response_work_missing",
-            Uuid::parse_str(&msg.id).ok()
-        )?;
+        let msg_id = Uuid::parse_str(&msg.id).ok();
+        response_diag_local!("prepare", "entry", msg_id);
+        let work =
+            response_diag_option_local!(response, "prepare", "response_work_missing", msg_id)?;
         if comanaged
             || msg.command.is_some()
             || msg.action.is_some()
@@ -72,31 +93,23 @@ impl MailboxPoller {
             || msg.from.rsplit_once('/').map(|(room, _)| room)
                 != msg.to.rsplit_once('/').map(|(room, _)| room)
         {
-            response_diag_local!(
-                "prepare",
-                "excluded_message_class_or_room",
-                Uuid::parse_str(&msg.id).ok()
-            );
+            response_diag_local!("prepare", "excluded_message_class_or_room", msg_id);
             return None;
         }
+        let raw_token =
+            response_diag_option_local!(msg.token.as_deref(), "prepare", "token_missing", msg_id)?;
         let token = response_diag_option_local!(
-            Uuid::parse_str(response_diag_option_local!(
-                msg.token.as_deref(),
-                "prepare",
-                "token_missing",
-                Uuid::parse_str(&msg.id).ok()
-            )?)
-            .ok(),
+            Uuid::parse_str(raw_token).ok(),
             "prepare",
             "token_invalid",
-            Uuid::parse_str(&msg.id).ok()
+            msg_id
         )?;
         let roots = app.pty_settings().read().await.project_paths.clone();
         response_diag_option_local!(
             teams::verified_wg_coordinator_target(&msg.from, &roots),
             "prepare",
             "configured_coordinator_rejected",
-            Uuid::parse_str(&msg.id).ok()
+            msg_id
         )?;
         let manager = app.pty_sessions().read().await.clone();
         let snapshot = manager.aggregate_snapshot().await;
@@ -104,41 +117,29 @@ impl MailboxPoller {
             snapshot.sessions.iter().find(|row| row.id == session_id),
             "prepare",
             "member_absent",
-            Uuid::parse_str(&msg.id).ok()
+            msg_id
         )?;
         if sender_name_for_session_cwd_with_root_flag(
             &member.working_directory,
             member.is_root_agent,
         ) != msg.to
         {
-            response_diag_local!(
-                "prepare",
-                "member_target_mismatch",
-                Uuid::parse_str(&msg.id).ok()
-            );
+            response_diag_local!("prepare", "member_target_mismatch", msg_id);
             return None;
         }
         let mut senders = snapshot
             .sessions
             .iter()
             .filter(|row| row.token == token && !matches!(row.status, SessionStatus::Exited(_)));
-        let coordinator = response_diag_option_local!(
-            senders.next(),
-            "prepare",
-            "sender_missing",
-            Uuid::parse_str(&msg.id).ok()
-        )?;
+        let coordinator =
+            response_diag_option_local!(senders.next(), "prepare", "sender_missing", msg_id)?;
         if senders.next().is_some()
             || sender_name_for_session_cwd_with_root_flag(
                 &coordinator.working_directory,
                 coordinator.is_root_agent,
             ) != msg.from
         {
-            response_diag_local!(
-                "prepare",
-                "sender_ambiguous_or_target_mismatch",
-                Uuid::parse_str(&msg.id).ok()
-            );
+            response_diag_local!("prepare", "sender_ambiguous_or_target_mismatch", msg_id);
             return None;
         }
         let coordinator_id = coordinator.id;
@@ -223,16 +224,12 @@ impl MailboxPoller {
                             settings.response_close_idle_seconds,
                             now,
                         );
-                        work.state.publish_manager_facts(
-                            candidate.member.clone(),
-                            true,
-                            crate::session::session::is_working(member),
-                            now,
-                        );
-                        work.state.publish_manager_facts(
-                            candidate.coordinator.clone(),
-                            false,
-                            crate::session::session::is_working(coordinator),
+                        publish_pair_facts(
+                            &work.state,
+                            &candidate.member,
+                            &candidate.coordinator,
+                            member,
+                            coordinator,
                             now,
                         );
                         register_response_carrier(
@@ -240,15 +237,12 @@ impl MailboxPoller {
                         );
                     },
                 );
-                response_diag_local!(
-                    "complete_request",
-                    if diagnostic_pair.is_some() {
-                        "verified_pair_callback_reached"
-                    } else {
-                        "verified_pair_rejected"
-                    },
-                    work.diagnostic_message_id
-                );
+                let tag = if diagnostic_pair.is_some() {
+                    "verified_pair_callback_reached"
+                } else {
+                    "verified_pair_rejected"
+                };
+                response_diag_local!("complete_request", tag, work.diagnostic_message_id);
             })
             .await;
     }
@@ -257,13 +251,7 @@ impl MailboxPoller {
     where
         S: ResponseCompletionState + Clone + Send + Sync + 'static,
     {
-        let origin = wake_claim_origin(path).unwrap_or_else(|| path.to_path_buf());
-        let work = self
-            .response_sources
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&origin);
-        let Some(work) = work else {
+        let Some(work) = self.take_response_source(path) else {
             response_diag!("complete_delivery", "source_work_absent", None::<Uuid>);
             return;
         };
@@ -271,33 +259,25 @@ impl MailboxPoller {
         crate::config::sessions_persistence::run_owned_persist_core(async move {
             Self::complete_response_request(&app, &work).await;
             let now = std::time::Instant::now();
+            let id = work.diagnostic_message_id;
             work.state.settle_terminal(&work.target, &work.key, now);
             response_diag!(
                 "complete_delivery",
                 "ordinary_terminal_settlement_invoked",
-                work.diagnostic_message_id
+                id
             );
             let Some(context) = work.return_context else {
-                response_diag!(
-                    "complete_delivery",
-                    "return_context_absent",
-                    work.diagnostic_message_id
-                );
+                response_diag!("complete_delivery", "return_context_absent", id);
                 return;
             };
             let Some((member, coordinator)) = work.return_routes else {
                 let _ = work.state.settle_return_terminal(&context, now);
-                response_diag!(
-                    "complete_delivery",
-                    "return_routes_absent",
-                    work.diagnostic_message_id
-                );
+                response_diag!("complete_delivery", "return_routes_absent", id);
                 return;
             };
             let manager = app.pty_sessions().read().await.clone();
             let pty = app.pty_routes().clone();
-            let settings = app.pty_settings();
-            let settings = settings.read().await;
+            let settings = app.pty_settings().read().await;
             work.state.apply_settings(
                 settings.response_close_enabled,
                 settings.response_close_idle_seconds,
@@ -305,7 +285,7 @@ impl MailboxPoller {
             );
             let success = manager
                 .with_response_close_facts(|current| {
-                    let diagnostic_pair = with_verified_response_pair(
+                    let pair = with_verified_response_pair(
                         current,
                         &pty,
                         &work.state,
@@ -313,41 +293,32 @@ impl MailboxPoller {
                         &coordinator,
                         |member_row, coordinator_row| {
                             let now = std::time::Instant::now();
-                            work.state.publish_manager_facts(
-                                member.clone(),
-                                true,
-                                crate::session::session::is_working(member_row),
+                            publish_pair_facts(
+                                &work.state,
+                                &member,
+                                &coordinator,
+                                member_row,
+                                coordinator_row,
                                 now,
                             );
-                            work.state.publish_manager_facts(
-                                coordinator.clone(),
-                                false,
-                                crate::session::session::is_working(coordinator_row),
-                                now,
-                            );
+                            let proof = crate::pty::manager::ReturnDeliveryProof {
+                                context: context.clone(),
+                            };
                             response_diag_result!(
-                                work.state.observe_return_success(
-                                    crate::pty::manager::ReturnDeliveryProof {
-                                        context: context.clone(),
-                                    },
-                                    now,
-                                ),
+                                work.state.observe_return_success(proof, now),
                                 "observe_return_success",
-                                work.diagnostic_message_id
+                                id
                             )
                             .is_ok()
                         },
                     );
-                    response_diag!(
-                        "complete_delivery",
-                        if diagnostic_pair.is_some() {
-                            "verified_pair_reached"
-                        } else {
-                            "verified_pair_rejected"
-                        },
-                        work.diagnostic_message_id
-                    );
-                    diagnostic_pair.unwrap_or(false)
+                    let tag = if pair.is_some() {
+                        "verified_pair_reached"
+                    } else {
+                        "verified_pair_rejected"
+                    };
+                    response_diag!("complete_delivery", tag, id);
+                    pair.unwrap_or(false)
                 })
                 .await;
             if !success {
@@ -365,73 +336,75 @@ impl MailboxPoller {
         authenticated: bool,
         content: &str,
     ) -> Option<ResponseWakeWork> {
-        response_diag_local!(
-            "admit_source",
-            if authenticated {
-                "entry_authenticated_input_true"
-            } else {
-                "entry_authenticated_input_false"
-            },
-            Uuid::parse_str(&msg.id).ok()
-        );
+        let msg_id = Uuid::parse_str(&msg.id).ok();
+        let entry_tag = if authenticated {
+            "entry_authenticated_input_true"
+        } else {
+            "entry_authenticated_input_false"
+        };
+        response_diag_local!("admit_source", entry_tag, msg_id);
         let state = response_diag_option_local!(
             app.response_tracker(),
             "admit_source",
             "tracker_missing",
-            Uuid::parse_str(&msg.id).ok()
+            msg_id
         )?
         .clone();
         let digest = crate::phone::types::sha256_hex(content.as_bytes());
-        if let Some(previous) = self
-            .response_sources
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(path)
-            .cloned()
-        {
-            if previous.digest != digest || previous.target != msg.to {
-                state.fail_closed();
-                response_diag_local!(
-                    "admit_source",
-                    "replay_identity_conflict",
-                    Uuid::parse_str(&msg.id).ok()
-                );
-                return None;
-            }
-            response_diag_local!(
-                "admit_source",
-                "replay_reused",
-                Uuid::parse_str(&msg.id).ok()
-            );
-            return Some(previous);
+        if let Some(reused) = reuse_response_source(
+            &self
+                .response_sources
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+            path,
+            &state,
+            &msg.to,
+            &digest,
+            msg_id,
+        ) {
+            return reused;
         }
         let key = format!("fs:{}:{}", path.to_string_lossy(), msg.id);
         let mut work = reserve_response_work(&state, msg, key, digest)?;
-        response_diag_local!(
-            "admit_source",
-            if authenticated {
-                "authenticated_input_true"
-            } else {
-                "authenticated_input_false"
-            },
-            Uuid::parse_str(&msg.id).ok()
-        );
-        if authenticated {
-            admit_authenticated_return(app, msg, &state, &mut work).await;
-        }
-        response_diag_local!(
-            "admit_source",
-            if work.return_context.is_some() {
-                "return_context_present"
-            } else {
-                "return_context_absent"
-            },
-            work.diagnostic_message_id
-        );
-        self.response_sources
+        let auth_tag = if authenticated {
+            "authenticated_input_true"
+        } else {
+            "authenticated_input_false"
+        };
+        response_diag_local!("admit_source", auth_tag, msg_id);
+        let lease = if authenticated {
+            admit_authenticated_return(app, msg, &state, &work).await
+        } else {
+            None
+        };
+        let mut sources = self
+            .response_sources
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(path.to_path_buf(), work.clone());
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(reused) =
+            reuse_response_source(&sources, path, &state, &msg.to, &work.digest, msg_id)
+        {
+            drop(sources);
+            drop(lease);
+            return reused;
+        }
+        if let Some((mut lease, member, coordinator)) = lease {
+            match state.finish_return_lease(&mut lease) {
+                ReturnLeasePublish::WithContext => {
+                    work.return_context = Some(lease.context().clone());
+                    work.return_routes = Some((member, coordinator));
+                }
+                ReturnLeasePublish::ContextFree => {}
+                ReturnLeasePublish::AlreadyPublished | ReturnLeasePublish::Denied => return None,
+            }
+        }
+        let ctx_tag = if work.return_context.is_some() {
+            "return_context_present"
+        } else {
+            "return_context_absent"
+        };
+        response_diag_local!("admit_source", ctx_tag, work.diagnostic_message_id);
+        sources.insert(path.to_path_buf(), work.clone());
         Some(work)
     }
 
@@ -800,19 +773,64 @@ fn reserve_response_work(
 }
 
 type ObservedResponseReturn = (
-    ReturnObservationContext,
+    PendingReturnLease,
+    Session,
     ResponseRouteIdentity,
     ResponseRouteIdentity,
 );
+type AdmittedReturnLease = (
+    PendingReturnLease,
+    ResponseRouteIdentity,
+    ResponseRouteIdentity,
+);
+
+fn publish_pair_facts(
+    state: &crate::pty::manager::ResponseCloseState,
+    member: &ResponseRouteIdentity,
+    coordinator: &ResponseRouteIdentity,
+    member_row: &Session,
+    coordinator_row: &Session,
+    now: std::time::Instant,
+) {
+    state.publish_manager_facts(
+        member.clone(),
+        true,
+        crate::session::session::is_working(member_row),
+        now,
+    );
+    state.publish_manager_facts(
+        coordinator.clone(),
+        false,
+        crate::session::session::is_working(coordinator_row),
+        now,
+    );
+}
+
+fn reuse_response_source(
+    sources: &HashMap<std::path::PathBuf, ResponseWakeWork>,
+    path: &Path,
+    state: &crate::pty::manager::ResponseCloseState,
+    target: &str,
+    digest: &str,
+    msg_id: Option<Uuid>,
+) -> Option<Option<ResponseWakeWork>> {
+    let previous = sources.get(path)?.clone();
+    if previous.digest != digest || previous.target != target {
+        state.fail_closed();
+        response_diag_local!("admit_source", "replay_identity_conflict", msg_id);
+        return Some(None);
+    }
+    response_diag_local!("admit_source", "replay_reused", msg_id);
+    Some(Some(previous))
+}
 
 async fn admit_authenticated_return<S: ResponseAdmissionState + ?Sized>(
     app: &S,
     msg: &OutboxMessage,
     state: &crate::pty::manager::ResponseCloseState,
-    work: &mut ResponseWakeWork,
-) {
-    let settings = app.pty_settings();
-    let settings = settings.read().await;
+    work: &ResponseWakeWork,
+) -> Option<AdmittedReturnLease> {
+    let settings = app.pty_settings().read().await;
     state.apply_settings(
         settings.response_close_enabled,
         settings.response_close_idle_seconds,
@@ -823,34 +841,34 @@ async fn admit_authenticated_return<S: ResponseAdmissionState + ?Sized>(
     let same_room = msg.from.rsplit_once('/').map(|(room, _)| room)
         == msg.to.rsplit_once('/').map(|(room, _)| room);
     response_diag_debug_only(|| {
+        let id = Uuid::parse_str(&msg.id).ok();
         if coordinator.is_none() {
-            response_diag_local!(
-                "admit_source",
-                "configured_coordinator_absent",
-                Uuid::parse_str(&msg.id).ok()
-            );
+            response_diag_local!("admit_source", "configured_coordinator_absent", id);
         }
         if !same_room {
-            response_diag_local!("admit_source", "cross_room", Uuid::parse_str(&msg.id).ok());
+            response_diag_local!("admit_source", "cross_room", id);
         }
     });
-    if coordinator.is_some() && same_room {
-        let managers = app.pty_sessions();
-        let manager = managers.read().await.clone();
-        let token = msg
-            .token
-            .as_deref()
-            .and_then(|token| Uuid::parse_str(token).ok());
-        let observed = manager
-            .with_response_close_facts(|snapshot| {
-                observe_response_return(app, msg, state, work, snapshot, token)
-            })
-            .await;
-        if let Some((context, member, coordinator)) = observed {
-            work.return_context = Some(context);
-            work.return_routes = Some((member, coordinator));
-        }
+    if coordinator.is_none() || !same_room {
+        return None;
     }
+    let manager = app.pty_sessions().read().await.clone();
+    let token = msg.token.as_deref().and_then(|t| Uuid::parse_str(t).ok());
+    let (lease, row, member, coordinator) = manager
+        .with_response_close_facts(|snap| {
+            observe_response_return(app, msg, state, work, snap, token)
+        })
+        .await?;
+    let backend = app
+        .pty_routes()
+        .lock()
+        .ok()
+        .map(|pty| pty.backend_for_kind(member.backend));
+    let observed =
+        crate::pty::backend::probe_detached_work(backend, member.clone(), coordinator.clone(), row)
+            .await;
+    let _ = state.note_detached_work(lease.work_mark(), observed, "admission");
+    Some((lease, member, coordinator))
 }
 
 fn observe_response_return<S: ResponseAdmissionState + ?Sized>(
@@ -861,6 +879,7 @@ fn observe_response_return<S: ResponseAdmissionState + ?Sized>(
     snapshot: &crate::session::manager::CarrierSnapshot,
     token: Option<Uuid>,
 ) -> Option<ObservedResponseReturn> {
+    let msg_id = Uuid::parse_str(&msg.id).ok();
     let (member, member_row) = route::response_return_route(snapshot, state, msg, &msg.from)?;
     let (coordinator, coordinator_row) =
         route::response_return_route(snapshot, state, msg, &msg.to)?;
@@ -872,15 +891,11 @@ fn observe_response_return<S: ResponseAdmissionState + ?Sized>(
         || !coordinator_row.is_coordinator
         || coordinator_row.is_root_agent
     {
-        response_diag_local!(
-            "admit_source",
-            "role_or_token_or_backend",
-            Uuid::parse_str(&msg.id).ok()
-        );
+        response_diag_local!("admit_source", "role_or_token_or_backend", msg_id);
         return None;
     }
     let pty = app.pty_routes().clone();
-    let diagnostic_pair = with_verified_response_pair(
+    let pair = with_verified_response_pair(
         snapshot,
         &pty,
         state,
@@ -888,20 +903,16 @@ fn observe_response_return<S: ResponseAdmissionState + ?Sized>(
         &coordinator,
         |member_row, coordinator_row| {
             let now = std::time::Instant::now();
-            state.publish_manager_facts(
-                member.clone(),
-                true,
-                crate::session::session::is_working(member_row),
+            publish_pair_facts(
+                state,
+                &member,
+                &coordinator,
+                member_row,
+                coordinator_row,
                 now,
             );
-            state.publish_manager_facts(
-                coordinator.clone(),
-                false,
-                crate::session::session::is_working(coordinator_row),
-                now,
-            );
-            response_diag_result_local!(
-                state.admit_return(
+            let lease = response_diag_result_local!(
+                state.admit_return_guarded(
                     &member,
                     &coordinator,
                     work.key.clone(),
@@ -909,23 +920,20 @@ fn observe_response_return<S: ResponseAdmissionState + ?Sized>(
                     now,
                 ),
                 "admit_return",
-                Uuid::parse_str(&msg.id).ok()
+                msg_id
             )
-            .ok()
+            .ok()?;
+            Some((lease, member_row.clone()))
         },
     );
-    response_diag_local!(
-        "admit_source",
-        if diagnostic_pair.is_some() {
-            "verified_pair_callback_reached"
-        } else {
-            "verified_pair_rejected"
-        },
-        Uuid::parse_str(&msg.id).ok()
-    );
-    diagnostic_pair
-        .flatten()
-        .map(|context| (context, member, coordinator))
+    let tag = if pair.is_some() {
+        "verified_pair_callback_reached"
+    } else {
+        "verified_pair_rejected"
+    };
+    response_diag_local!("admit_source", tag, msg_id);
+    pair.flatten()
+        .map(|(lease, row)| (lease, row, member, coordinator))
 }
 
 async fn publish_response_carrier<S: ResponseCompletionState + ?Sized>(

@@ -153,13 +153,12 @@ pub(crate) async fn commit_response_close<R: tauri::Runtime>(
     let member = &owner.registration().member;
     let coordinator = &owner.registration().coordinator;
     let pty = app.state::<Arc<Mutex<PtyManager>>>().inner().clone();
-    let Some((member_route, coordinator_route, member_authority, coordinator_authority)) =
-        response_close_route_proofs(&pty, member.session_id, coordinator.session_id)
+    let Some(proofs) = response_close_route_proofs(&pty, member.session_id, coordinator.session_id)
     else {
         return false;
     };
-    if member_route.backend_kind() != SessionBackendKind::LocalProcess
-        || coordinator_route.backend_kind() != coordinator.backend
+    if proofs.0.backend_kind() != SessionBackendKind::LocalProcess
+        || proofs.1.backend_kind() != coordinator.backend
     {
         return false;
     }
@@ -177,73 +176,121 @@ pub(crate) async fn commit_response_close<R: tauri::Runtime>(
         .inner()
         .clone();
     let permit = acquire_carrier_mutation_permit().await;
+    let (committed, observed_work, validated_busy) = manager
+        .with_current_carrier_snapshot(&permit, |current| {
+            commit_response_close_in_snapshot(owner, &tracker, &settings, &permit, current, &proofs)
+        })
+        .await;
+    drop(permit);
+    drop(settings);
+    if !committed {
+        if let Some((mark, work)) = observed_work {
+            let _ = tracker.note_detached_work(mark, work, "commit_post");
+        }
+    }
+    let _ = validated_busy;
+    committed
+}
+
+fn commit_response_close_in_snapshot(
+    owner: &ResponseEffectOwner,
+    tracker: &crate::pty::manager::ResponseCloseState,
+    settings: &crate::config::settings::AppSettings,
+    permit: &crate::session::manager::CarrierMutationPermit,
+    current: &crate::session::manager::CarrierSnapshot,
+    proofs: &ResponseCloseRouteProofs,
+) -> (
+    bool,
+    Option<(
+        crate::pty::response_close::WorkMark,
+        crate::pty::response_close::DetachedWork,
+    )>,
+    Option<crate::pty::response_close::DetachedWork>,
+) {
     use crate::config::sessions_persistence::{
         with_confirmed_carrier, CarrierCheckpointTransition,
     };
     use crate::config::settings::try_with_agents_layer_publication_state;
     use crate::path_identity::{same_object, verify_directory};
     use crate::session::session::is_working;
-    manager
-        .with_current_carrier_snapshot(&permit, |current| {
-            let Some((member_row, coordinator_row)) =
-                response_close_current_rows(current, owner.registration())
-            else {
-                return false;
-            };
-            let member_cwd = Path::new(&member_row.working_directory);
-            let coordinator_cwd = Path::new(&coordinator_row.working_directory);
-            if !verify_directory(member_cwd)
-                .is_ok_and(|actual| same_object(&actual, member_route.saved_cwd()))
-                || !verify_directory(coordinator_cwd)
-                    .is_ok_and(|actual| same_object(&actual, coordinator_route.saved_cwd()))
-            {
-                return false;
-            }
-            let now = std::time::Instant::now();
-            tracker.apply_settings(
-                settings.response_close_enabled,
-                settings.response_close_idle_seconds,
-                now,
-            );
-            tracker.publish_manager_facts(member.clone(), true, is_working(member_row), now);
-            tracker.publish_manager_facts(
-                coordinator.clone(),
-                false,
-                is_working(coordinator_row),
-                now,
-            );
-            let carrier = &owner.registration().carrier;
-            try_with_agents_layer_publication_state(&carrier.directory, |suppressed| {
-                if suppressed {
-                    return None;
-                }
-                let _coordinator_guard = coordinator_authority
-                    .lock_verified(
-                        coordinator.backend,
-                        coordinator_route.saved_cwd(),
-                        coordinator_route.saved_replica(),
+    let (member_route, coordinator_route, member_authority, coordinator_authority) = proofs;
+    let member = &owner.registration().member;
+    let coordinator = &owner.registration().coordinator;
+    let Some((member_row, coordinator_row)) =
+        response_close_current_rows(current, owner.registration())
+    else {
+        return (false, None, None);
+    };
+    let member_cwd = Path::new(&member_row.working_directory);
+    let coordinator_cwd = Path::new(&coordinator_row.working_directory);
+    if !verify_directory(member_cwd)
+        .is_ok_and(|actual| same_object(&actual, member_route.saved_cwd()))
+        || !verify_directory(coordinator_cwd)
+            .is_ok_and(|actual| same_object(&actual, coordinator_route.saved_cwd()))
+    {
+        return (false, None, None);
+    }
+    let now = std::time::Instant::now();
+    tracker.apply_settings(
+        settings.response_close_enabled,
+        settings.response_close_idle_seconds,
+        now,
+    );
+    tracker.publish_manager_facts(member.clone(), true, is_working(member_row), now);
+    tracker.publish_manager_facts(coordinator.clone(), false, is_working(coordinator_row), now);
+    let carrier = &owner.registration().carrier;
+    let mut observed_work = None;
+    let mut validated_busy = None;
+    let committed = try_with_agents_layer_publication_state(&carrier.directory, |suppressed| {
+        if suppressed {
+            return None;
+        }
+        let _coordinator_guard = coordinator_authority
+            .lock_verified(
+                coordinator.backend,
+                coordinator_route.saved_cwd(),
+                coordinator_route.saved_replica(),
+            )
+            .ok()?;
+        if tracker.generation(coordinator.session_id) != Some(coordinator.generation) {
+            return None;
+        }
+        with_confirmed_carrier(
+            permit,
+            carrier,
+            current,
+            CarrierCheckpointTransition::BeginClosing,
+            |_| {
+                let mark = tracker.ticket_work_mark(owner.ticket())?;
+                let work = crate::pty::backend::probe_detached_work_sync(
+                    owner.backend().as_ref(),
+                    member,
+                    coordinator,
+                    member_row,
+                );
+                let committed = member_authority
+                    .try_commit_observed(
+                        tracker,
+                        owner.ticket(),
+                        std::time::Instant::now(),
+                        work,
+                        mark,
+                        &mut validated_busy,
                     )
-                    .ok()?;
-                if tracker.generation(coordinator.session_id) != Some(coordinator.generation) {
-                    return None;
+                    .ok();
+                if committed.is_none()
+                    && !matches!(work, crate::pty::response_close::DetachedWork::Clear)
+                {
+                    observed_work = Some((mark, work));
                 }
-                with_confirmed_carrier(
-                    &permit,
-                    carrier,
-                    current,
-                    CarrierCheckpointTransition::BeginClosing,
-                    |_| {
-                        member_authority
-                            .try_commit_response_close(&tracker, owner.ticket(), now)
-                            .ok()
-                    },
-                )
-            })
-            .ok()
-            .flatten()
-            .is_some()
-        })
-        .await
+                committed
+            },
+        )
+    })
+    .ok()
+    .flatten()
+    .is_some();
+    (committed, observed_work, validated_busy)
 }
 
 pub(crate) async fn execute_response_close_core<R: tauri::Runtime>(

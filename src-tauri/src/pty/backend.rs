@@ -382,13 +382,6 @@ pub(crate) trait PtyBackend: Any + Send + Sync {
     /// backends with no local child (container transport).
     fn publish_stop_witness(&self, _id: Uuid, _source: &str) {}
 
-    #[cfg_attr(
-        not(all(test, target_os = "linux")),
-        expect(
-            dead_code,
-            reason = "#5912 P01: the first production reader lands in the next phase"
-        )
-    )]
     fn detached_work(
         &self,
         _id: Uuid,
@@ -448,6 +441,102 @@ pub(crate) fn raw_writer(
     backend: Arc<dyn PtyBackend>,
 ) -> Arc<dyn crate::pty::input_route::RawPtyWriter> {
     Arc::new(BackendRawWriter { backend })
+}
+
+fn verified_service_scope(
+    member: &crate::pty::response_close::ResponseRouteIdentity,
+    row: &crate::session::session::Session,
+) -> Option<crate::pty::response_close::ServiceScope> {
+    if row.id != member.session_id
+        || row.token != member.token
+        || row.backend_kind != SessionBackendKind::LocalProcess
+        || member.backend != SessionBackendKind::LocalProcess
+        || row.is_coordinator
+        || row.is_root_agent
+    {
+        return None;
+    }
+    let coding_agent = row
+        .agent_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())?
+        .to_owned();
+    let identity = crate::config::teams::verify_pty_input_replica_cwd(std::path::Path::new(
+        &row.working_directory,
+    ))
+    .ok()?;
+    if identity.canonical_fqn != member.target || identity.is_coordinator {
+        return None;
+    }
+    let project = identity
+        .project_identity
+        .canonical_path
+        .to_str()?
+        .to_owned();
+    let agent = identity.matrix_identity.canonical_path.to_str()?.to_owned();
+    let rest = identity
+        .workgroup
+        .strip_prefix("room-")
+        .or_else(|| identity.workgroup.strip_prefix("wg-"))?;
+    let (digits, team) = rest.split_once('-')?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) || team.is_empty() {
+        return None;
+    }
+    Some(crate::pty::response_close::ServiceScope {
+        project,
+        team: team.to_owned(),
+        agent,
+        coding_agent,
+    })
+}
+
+pub(crate) fn work_query(
+    member: &crate::pty::response_close::ResponseRouteIdentity,
+    coordinator: &crate::pty::response_close::ResponseRouteIdentity,
+    row: &crate::session::session::Session,
+) -> crate::pty::response_close::WorkQuery {
+    crate::pty::response_close::WorkQuery {
+        token: member.token,
+        to: coordinator.target.clone(),
+        scope: verified_service_scope(member, row),
+    }
+}
+
+pub(crate) fn probe_detached_work_sync(
+    backend: &dyn PtyBackend,
+    member: &crate::pty::response_close::ResponseRouteIdentity,
+    coordinator: &crate::pty::response_close::ResponseRouteIdentity,
+    row: &crate::session::session::Session,
+) -> crate::pty::response_close::DetachedWork {
+    let query = work_query(member, coordinator, row);
+    let session_id = member.session_id;
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        backend.detached_work(session_id, Some(&query))
+    })) {
+        Ok(Some(work)) => work,
+        Ok(None) => crate::pty::response_close::DetachedWork::Clear,
+        Err(_) => crate::pty::response_close::DetachedWork::Unknown { reason: "panic" },
+    }
+}
+
+pub(crate) async fn probe_detached_work(
+    backend: Option<Arc<dyn PtyBackend>>,
+    member: crate::pty::response_close::ResponseRouteIdentity,
+    coordinator: crate::pty::response_close::ResponseRouteIdentity,
+    row: crate::session::session::Session,
+) -> crate::pty::response_close::DetachedWork {
+    let Some(backend) = backend else {
+        return crate::pty::response_close::DetachedWork::Unknown {
+            reason: "pty_unavailable",
+        };
+    };
+    tokio::task::spawn_blocking(move || {
+        probe_detached_work_sync(backend.as_ref(), &member, &coordinator, &row)
+    })
+    .await
+    .unwrap_or(crate::pty::response_close::DetachedWork::Unknown {
+        reason: "probe_join_error",
+    })
 }
 
 #[cfg(test)]

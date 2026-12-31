@@ -3,6 +3,7 @@
 use crate::commands::session::lifecycle::LifecycleEntryAuthority;
 use crate::commands::session::selection_executor::NativeLifecycleLease;
 use crate::pty::manager::PtyManager;
+use crate::pty::response_close::{Blocker, DetachedWork, ServiceScope, WorkQuery};
 use crate::session::manager::SessionManager;
 use crate::session::selection::{
     DestroyOutcome, DestroyRequest, LifecycleAdmission, LifecycleEffectGuard,
@@ -10,7 +11,7 @@ use crate::session::selection::{
     LifecycleLease, OpaqueFixtureInput, OpaqueFixtureOutput, RestartJobRequest, RootJobRequest,
     SelectionCoordinator, SelectionTransaction, TrustedCreateIntent, TrustedRestartIntent,
 };
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,9 +20,65 @@ use tauri::Manager;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+pub(crate) fn test_busy(count: usize) -> DetachedWork {
+    DetachedWork::Busy {
+        count,
+        first: Blocker {
+            pid: 42,
+            start: 7,
+            label: "codebase-memory-mcp",
+        },
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct ProbeCall {
+    pub(crate) id: Uuid,
+    pub(crate) token: Option<Uuid>,
+    pub(crate) to: Option<String>,
+    pub(crate) scope: Option<ServiceScope>,
+}
+
+type ProbeHook = Box<dyn FnOnce(Option<&WorkQuery>) -> DetachedWork + Send>;
+type GatePair = (
+    tokio::sync::oneshot::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+);
+
+struct PauseGate<K> {
+    key: K,
+    entered: tokio::sync::oneshot::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+}
+
+fn pause_gate<K>(key: K) -> (PauseGate<K>, GatePair) {
+    let (entered, reached) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    (
+        PauseGate {
+            key,
+            entered,
+            release: wait,
+        },
+        (reached, release),
+    )
+}
+
+#[derive(Default)]
+struct ProbeState {
+    default: Option<DetachedWork>,
+    script: VecDeque<DetachedWork>,
+    calls: Vec<ProbeCall>,
+    exempt_token: Option<Uuid>,
+    pause: Option<PauseGate<usize>>,
+    hook: Option<(Option<usize>, ProbeHook)>,
+    writes: Vec<(Uuid, Vec<u8>)>,
+    fail_write_at: Option<usize>,
+}
+
 #[derive(Default)]
 pub(crate) struct PortTestBackend {
-    kill_pause: Mutex<Option<KillPause>>,
+    kill_pause: Mutex<Option<PauseGate<Uuid>>>,
     spawn_pause: Mutex<
         Option<(
             tokio::sync::oneshot::Sender<Uuid>,
@@ -32,6 +89,8 @@ pub(crate) struct PortTestBackend {
     live: Mutex<HashSet<Uuid>>,
     kills: Mutex<std::collections::HashMap<Uuid, usize>>,
     native_exits: Mutex<std::collections::HashMap<Uuid, NativeExitMode>>,
+    probes: Mutex<ProbeState>,
+    probes_done: AtomicUsize,
 }
 
 /// What the next `kill_observed` of a session proves about its native child.
@@ -41,39 +100,15 @@ pub(crate) enum NativeExitMode {
     ReapFails,
 }
 
-struct KillPause {
-    session: Uuid,
-    entered: tokio::sync::oneshot::Sender<()>,
-    release: std::sync::mpsc::Receiver<()>,
-}
-
 impl PortTestBackend {
     pub(crate) fn set_native_exit(&self, id: Uuid, mode: NativeExitMode) {
         self.native_exits.lock().unwrap().insert(id, mode);
     }
-
-    pub(crate) fn gate_kill(
-        &self,
-        session: Uuid,
-    ) -> (
-        tokio::sync::oneshot::Receiver<()>,
-        std::sync::mpsc::Sender<()>,
-    ) {
-        let (entered, reached) = tokio::sync::oneshot::channel();
-        let (release, wait) = std::sync::mpsc::channel();
-        assert!(self
-            .kill_pause
-            .lock()
-            .unwrap()
-            .replace(KillPause {
-                session,
-                entered,
-                release: wait,
-            })
-            .is_none());
-        (reached, release)
+    pub(crate) fn gate_kill(&self, session: Uuid) -> GatePair {
+        let (gate, pair) = pause_gate(session);
+        assert!(self.kill_pause.lock().unwrap().replace(gate).is_none());
+        pair
     }
-
     pub(crate) fn gate_spawn(
         &self,
     ) -> (
@@ -98,11 +133,9 @@ impl PortTestBackend {
             sessions.remove(&session_id);
         }
     }
-
     pub(crate) fn spawn_count(&self) -> usize {
         self.spawns.load(Ordering::Acquire)
     }
-
     pub(crate) fn kill_count(&self, session_id: Uuid) -> usize {
         self.kills
             .lock()
@@ -110,6 +143,67 @@ impl PortTestBackend {
             .get(&session_id)
             .copied()
             .unwrap_or_default()
+    }
+    pub(crate) fn set_work(&self, work: DetachedWork) {
+        self.probes.lock().unwrap().default = Some(work);
+    }
+    pub(crate) fn script_work(&self, items: impl IntoIterator<Item = DetachedWork>) {
+        self.probes.lock().unwrap().script.extend(items);
+    }
+    pub(crate) fn set_exempt_token(&self, token: Option<Uuid>) {
+        self.probes.lock().unwrap().exempt_token = token;
+    }
+    pub(crate) fn probe_calls(&self) -> Vec<ProbeCall> {
+        self.probes.lock().unwrap().calls.clone()
+    }
+    pub(crate) fn probe_count(&self) -> usize {
+        self.probes.lock().unwrap().calls.len()
+    }
+    pub(crate) fn probes_done(&self) -> usize {
+        self.probes_done.load(Ordering::Acquire)
+    }
+    pub(crate) fn pause_probe(&self, nth: usize) -> GatePair {
+        let (gate, pair) = pause_gate(nth);
+        assert!(self.probes.lock().unwrap().pause.replace(gate).is_none());
+        pair
+    }
+    pub(crate) fn hook_probe(
+        &self,
+        nth: Option<usize>,
+        hook: impl FnOnce(Option<&WorkQuery>) -> DetachedWork + Send + 'static,
+    ) {
+        assert!(self
+            .probes
+            .lock()
+            .unwrap()
+            .hook
+            .replace((nth, Box::new(hook)))
+            .is_none());
+    }
+    pub(crate) fn written_bytes(&self, id: Uuid) -> Vec<Vec<u8>> {
+        self.probes
+            .lock()
+            .unwrap()
+            .writes
+            .iter()
+            .filter_map(|(wid, bytes)| (*wid == id).then(|| bytes.clone()))
+            .collect()
+    }
+    #[allow(dead_code, reason = "shared with P04 blocker-notice tests")]
+    pub(crate) fn set_fail_write_at(&self, index: Option<usize>) {
+        self.probes.lock().unwrap().fail_write_at = index;
+    }
+    pub(crate) fn probe_live_input(
+        &self,
+        id: Uuid,
+        data: &[u8],
+    ) -> Result<(), crate::errors::AppError> {
+        use crate::pty::backend::PtyBackend;
+        self.write(
+            &crate::pty::manager::BackendWriteAuthority::for_backend_test(),
+            id,
+            data,
+        )
     }
 }
 
@@ -138,14 +232,22 @@ impl crate::pty::backend::PtyBackend for PortTestBackend {
         &self,
         _authority: &crate::pty::manager::BackendWriteAuthority,
         id: Uuid,
-        _data: &[u8],
+        data: &[u8],
     ) -> Result<(), crate::errors::AppError> {
-        self.live
-            .lock()
-            .unwrap()
-            .contains(&id)
-            .then_some(())
-            .ok_or_else(|| crate::errors::AppError::SessionNotFound(id.to_string()))
+        if !self.live.lock().unwrap().contains(&id) {
+            return Err(crate::errors::AppError::SessionNotFound(id.to_string()));
+        }
+        if !data.is_empty() {
+            let mut state = self.probes.lock().unwrap();
+            let index = state.writes.len();
+            if state.fail_write_at == Some(index) {
+                return Err(crate::errors::AppError::PtyError(
+                    "scripted_write_failure".to_string(),
+                ));
+            }
+            state.writes.push((id, data.to_vec()));
+        }
+        Ok(())
     }
 
     fn resize(&self, id: Uuid, _cols: u16, _rows: u16) -> Result<(), crate::errors::AppError> {
@@ -159,11 +261,7 @@ impl crate::pty::backend::PtyBackend for PortTestBackend {
     fn kill(&self, id: Uuid) -> Result<(), crate::errors::AppError> {
         let gate = {
             let mut pause = self.kill_pause.lock().unwrap();
-            if pause.as_ref().is_some_and(|gate| gate.session == id) {
-                pause.take()
-            } else {
-                None
-            }
+            pause.take_if(|gate| gate.key == id)
         };
         if let Some(gate) = gate {
             gate.entered
@@ -226,6 +324,47 @@ impl crate::pty::backend::PtyBackend for PortTestBackend {
 
     fn terminate_job_for_session(&self, _id: Uuid) -> bool {
         false
+    }
+
+    fn detached_work(&self, id: Uuid, query: Option<&WorkQuery>) -> Option<DetachedWork> {
+        let (hook, scripted, exempt, pause) = {
+            let mut state = self.probes.lock().unwrap();
+            state.calls.push(ProbeCall {
+                id,
+                token: query.map(|q| q.token),
+                to: query.map(|q| q.to.clone()),
+                scope: query.and_then(|q| q.scope.clone()),
+            });
+            let n = state.calls.len();
+            let hook = state
+                .hook
+                .take_if(|(nth, _)| nth.is_none_or(|k| k == n))
+                .map(|(_, h)| h);
+            let scripted = if hook.is_none() {
+                state
+                    .script
+                    .pop_front()
+                    .unwrap_or_else(|| state.default.unwrap_or(DetachedWork::Clear))
+            } else {
+                DetachedWork::Clear
+            };
+            let pause = state.pause.take_if(|g| g.key == n);
+            (hook, scripted, state.exempt_token, pause)
+        };
+        let mut result = hook.map_or(scripted, |hook| hook(query));
+        if exempt.is_some_and(|tok| {
+            matches!(result, DetachedWork::Clear) && query.map(|q| q.token) != Some(tok)
+        }) {
+            result = test_busy(1);
+        }
+        if let Some(pause) = pause {
+            let _ = pause.entered.send(());
+            let _ = pause
+                .release
+                .recv_timeout(std::time::Duration::from_secs(30));
+        }
+        self.probes_done.fetch_add(1, Ordering::AcqRel);
+        Some(result)
     }
 
     fn kill_all_jobs(&self) -> (usize, usize) {
@@ -723,15 +862,36 @@ impl NativeFixture {
         self.create_source_at(self.cwd.path()).await
     }
     pub(crate) async fn create_source_at(&self, cwd: &std::path::Path) -> Uuid {
+        self.create_session_at(cwd, "test-shell", None).await
+    }
+    pub(crate) async fn create_codex_at(&self, cwd: &std::path::Path) -> Uuid {
+        let settings = self.app.state::<crate::config::settings::SettingsState>();
+        let mut cfg = settings.write().await;
+        if !cfg.agents.iter().any(|agent| agent.id == "codex") {
+            let json = serde_json::json!({
+                "id": "codex", "label": "Codex", "command": "codex", "color": "#445566"
+            });
+            cfg.agents.push(serde_json::from_value(json).unwrap());
+        }
+        drop(cfg);
+        self.create_session_at(cwd, "codex", Some("codex".into()))
+            .await
+    }
+    async fn create_session_at(
+        &self,
+        cwd: &std::path::Path,
+        shell: &str,
+        agent_id: Option<String>,
+    ) -> Uuid {
         let info = crate::commands::session::create_session_inner(
             self.app.handle(),
             &self.manager,
             &self.pty,
-            "test-shell".into(),
+            shell.to_string(),
             Vec::new(),
             cwd.to_string_lossy().into_owned(),
             Some("native port source".into()),
-            None,
+            agent_id,
             None,
             true,
             Vec::new(),

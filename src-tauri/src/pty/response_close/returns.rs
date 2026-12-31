@@ -4,6 +4,9 @@
 //! facts routes are built from live in `routes.rs`; reservations live in `admission.rs`.
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+use crate::pty::response_close::DetachedWork;
+use crate::pty::response_close::PendingReturnEntry;
+use crate::pty::response_close::PendingReturnLease;
 use crate::pty::response_close::ResponseCloseError;
 use crate::pty::response_close::ResponseCloseInner;
 use crate::pty::response_close::ResponseClosePolicy;
@@ -16,10 +19,14 @@ use crate::pty::response_close::ResponseDeliveryContext;
 use crate::pty::response_close::ResponseDeliveryProof;
 use crate::pty::response_close::ResponseRouteIdentity;
 use crate::pty::response_close::ReturnDeliveryProof;
+use crate::pty::response_close::ReturnLeasePublish;
 use crate::pty::response_close::ReturnObservationContext;
 use crate::pty::response_close::StaleOrInvalidSettlement;
+use crate::pty::response_close::WorkMark;
 use crate::pty::response_close::DIAG_TARGET;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use uuid::Uuid;
 
 impl ResponseCloseState {
@@ -71,6 +78,8 @@ impl ResponseCloseState {
                 submitted: false,
                 registered_at: None,
                 success_at: None,
+                success_sequence: 0,
+                work_veto_sequence: 0,
                 returns: HashMap::new(),
                 selected: None,
             });
@@ -151,15 +160,15 @@ impl ResponseCloseState {
             Ok(())
         })?
     }
-    // Dormant until P05 integration; remove with real callers.
-    pub(crate) fn admit_return(
+    fn admit_return_inner(
         &self,
         member: &ResponseRouteIdentity,
         coordinator: &ResponseRouteIdentity,
         key: String,
         digest: String,
         now: std::time::Instant,
-    ) -> Result<ReturnObservationContext, ResponseCloseError> {
+        published_immediately: bool,
+    ) -> Result<(ReturnObservationContext, Arc<AtomicBool>), ResponseCloseError> {
         self.with_inner(|inner| {
             if !inner.ready || !inner.enabled {
                 return Err(ResponseCloseError::Unavailable);
@@ -195,11 +204,18 @@ impl ResponseCloseState {
             {
                 return Err(ResponseCloseError::Unknown);
             }
-            let sequence = if let Some((old, sequence)) = policy.returns.get(&key) {
-                if old != &digest {
+            let (sequence, published) = if let Some(entry) = policy.returns.get_mut(&key) {
+                if entry.digest != digest {
                     return Err(ResponseCloseError::Conflict);
                 }
-                *sequence
+                if !published_immediately {
+                    let Some(next) = entry.unpublished.checked_add(1) else {
+                        inner.failed = true;
+                        return Err(ResponseCloseError::Unavailable);
+                    };
+                    entry.unpublished = next;
+                }
+                (entry.sequence, Arc::clone(&entry.published))
             } else {
                 let Some(sequence) = inner.next_return_sequence.checked_add(1) else {
                     if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) && !inner.failed {
@@ -215,25 +231,242 @@ impl ResponseCloseState {
                     return Err(ResponseCloseError::Unavailable);
                 };
                 inner.next_return_sequence = sequence;
-                policy
-                    .returns
-                    .insert(key.clone(), (digest.clone(), sequence));
+                let published = Arc::new(AtomicBool::new(published_immediately));
+                policy.returns.insert(
+                    key.clone(),
+                    PendingReturnEntry {
+                        digest: digest.clone(),
+                        sequence,
+                        unpublished: usize::from(!published_immediately),
+                        published: Arc::clone(&published),
+                    },
+                );
                 policy.selected = None;
                 route.last_change = route.last_change.max(now);
-                sequence
+                (sequence, published)
             };
-            Ok(ReturnObservationContext {
+            Ok((
+                ReturnObservationContext {
+                    session_id: member.session_id,
+                    nonce: policy.nonce,
+                    key,
+                    digest,
+                    member: member.clone(),
+                    coordinator: coordinator.clone(),
+                    work_epoch: route.work_epoch,
+                    settings_epoch: inner.settings_epoch,
+                    sequence,
+                },
+                published,
+            ))
+        })?
+    }
+    pub(crate) fn admit_return_guarded(
+        &self,
+        member: &ResponseRouteIdentity,
+        coordinator: &ResponseRouteIdentity,
+        key: String,
+        digest: String,
+        now: std::time::Instant,
+    ) -> Result<PendingReturnLease, ResponseCloseError> {
+        let (context, published) =
+            self.admit_return_inner(member, coordinator, key, digest, now, false)?;
+        Ok(PendingReturnLease {
+            state: self.clone(),
+            context,
+            published,
+            armed: true,
+        })
+    }
+    pub(crate) fn finish_return_lease(&self, lease: &mut PendingReturnLease) -> ReturnLeasePublish {
+        lease.armed = false;
+        let Ok(outcome) = self.with_inner(|inner| {
+            let terminal_key = (
+                lease.context.member.clone(),
+                lease.context.coordinator.clone(),
+                lease.context.key.clone(),
+            );
+            if inner.terminal_returns.contains_key(&terminal_key)
+                || inner
+                    .work
+                    .get(&lease.context.coordinator.target)
+                    .is_some_and(|w| w.terminal.contains_key(&lease.context.key))
+            {
+                return ReturnLeasePublish::Denied;
+            }
+            if let Some(entry) = inner
+                .routes
+                .get_mut(&lease.context.session_id)
+                .filter(|r| r.closing.is_none() && r.work_epoch == lease.context.work_epoch)
+                .and_then(|r| r.policy.as_mut())
+                .filter(|p| {
+                    p.nonce == lease.context.nonce
+                        && p.work_epoch == lease.context.work_epoch
+                        && p.member == lease.context.member
+                        && p.coordinator == lease.context.coordinator
+                })
+                .and_then(|p| p.returns.get_mut(&lease.context.key))
+                .filter(|e| {
+                    e.digest == lease.context.digest && e.sequence == lease.context.sequence
+                })
+            {
+                entry.unpublished = entry.unpublished.saturating_sub(1);
+                return if lease
+                    .published
+                    .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                    .is_ok()
+                {
+                    ReturnLeasePublish::WithContext
+                } else {
+                    ReturnLeasePublish::AlreadyPublished
+                };
+            }
+            let still_pending = inner
+                .work
+                .get(&lease.context.coordinator.target)
+                .is_some_and(|w| w.pending.contains_key(&lease.context.key));
+            if !still_pending {
+                return ReturnLeasePublish::Denied;
+            }
+            if lease
+                .published
+                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+            {
+                ReturnLeasePublish::ContextFree
+            } else {
+                ReturnLeasePublish::AlreadyPublished
+            }
+        }) else {
+            return ReturnLeasePublish::Denied;
+        };
+        outcome
+    }
+    #[cfg(test)]
+    pub(crate) fn admit_return(
+        &self,
+        member: &ResponseRouteIdentity,
+        coordinator: &ResponseRouteIdentity,
+        key: String,
+        digest: String,
+        now: std::time::Instant,
+    ) -> Result<ReturnObservationContext, ResponseCloseError> {
+        self.admit_return_inner(member, coordinator, key, digest, now, true)
+            .map(|(context, _)| context)
+    }
+    #[cfg(test)]
+    pub(crate) fn pending_return_count(&self, id: Uuid) -> usize {
+        self.with_inner(|inner| {
+            inner
+                .routes
+                .get(&id)
+                .and_then(|r| r.policy.as_ref())
+                .map_or(0, |p| p.returns.len())
+        })
+        .unwrap_or(0)
+    }
+    pub(crate) fn sample_work_mark(
+        &self,
+        member: &ResponseRouteIdentity,
+        coordinator: &ResponseRouteIdentity,
+    ) -> Option<WorkMark> {
+        self.with_inner(|inner| {
+            if !inner.ready || !inner.enabled {
+                return None;
+            }
+            let route = inner.routes.get(&member.session_id)?;
+            if route.closing.is_some() || route.generation != member.generation {
+                return None;
+            }
+            let policy = route.policy.as_ref()?;
+            if policy.member != *member
+                || policy.coordinator != *coordinator
+                || policy.work_epoch != route.work_epoch
+                || (policy.returns.is_empty() && policy.success_at.is_none())
+            {
+                return None;
+            }
+            Some(WorkMark {
                 session_id: member.session_id,
                 nonce: policy.nonce,
-                key,
-                digest,
-                member: member.clone(),
-                coordinator: coordinator.clone(),
                 work_epoch: route.work_epoch,
-                settings_epoch: inner.settings_epoch,
-                sequence,
+                sequence: inner.next_return_sequence,
             })
-        })?
+        })
+        .ok()
+        .flatten()
+    }
+    pub(crate) fn ticket_work_mark(&self, ticket: &ResponseCloseTicket) -> Option<WorkMark> {
+        self.try_with_inner(|inner| {
+            let route = inner.routes.get(&ticket.session_id)?;
+            if route.closing.is_some()
+                || route.generation != ticket.generation
+                || route.work_epoch != ticket.work_epoch
+            {
+                return None;
+            }
+            let policy = route.policy.as_ref()?;
+            if policy.nonce != ticket.nonce
+                || policy.work_epoch != ticket.work_epoch
+                || policy.member != ticket.member
+            {
+                return None;
+            }
+            Some(WorkMark {
+                session_id: ticket.session_id,
+                nonce: ticket.nonce,
+                work_epoch: ticket.work_epoch,
+                sequence: inner.next_return_sequence,
+            })
+        })
+        .ok()
+        .flatten()
+    }
+    pub(crate) fn note_detached_work(
+        &self,
+        mark: WorkMark,
+        work: DetachedWork,
+        source: &'static str,
+    ) -> bool {
+        let outcome = match work {
+            DetachedWork::Clear => return false,
+            DetachedWork::Busy { .. } => "busy",
+            DetachedWork::Unknown { .. } => "unknown",
+        };
+        self.with_inner(|inner| {
+            let Some(route) = inner.routes.get_mut(&mark.session_id) else {
+                return false;
+            };
+            if route.closing.is_some() || route.work_epoch != mark.work_epoch {
+                return false;
+            }
+            let Some(policy) = route.policy.as_mut() else {
+                return false;
+            };
+            if policy.nonce != mark.nonce || policy.work_epoch != mark.work_epoch {
+                return false;
+            }
+            policy.work_veto_sequence = policy.work_veto_sequence.max(mark.sequence);
+            let active = policy.work_veto_sequence > 0
+                && policy.success_sequence <= policy.work_veto_sequence;
+            if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) {
+                log::debug!(
+                    target: DIAG_TARGET,
+                    "response_close_diag id=unknown site={} stage=work_veto source={} \
+                     outcome={} member={} mark_seq={} veto_seq={} success_seq={} active={}",
+                    line!(),
+                    source,
+                    outcome,
+                    mark.session_id,
+                    mark.sequence,
+                    policy.work_veto_sequence,
+                    policy.success_sequence,
+                    active
+                );
+            }
+            active
+        })
+        .unwrap_or(false)
     }
     // Dormant until P05 integration; remove with real callers.
     pub(crate) fn observe_return_success(
@@ -290,16 +523,17 @@ impl ResponseCloseState {
                         && p.work_epoch == context.work_epoch
                 })
                 .ok_or(ResponseCloseError::Unknown)?;
-            let (digest, sequence) = policy
+            let entry = policy
                 .returns
                 .get(&context.key)
                 .ok_or(ResponseCloseError::Unknown)?;
-            if digest != &context.digest || *sequence != context.sequence {
+            if entry.digest != context.digest || entry.sequence != context.sequence {
                 return Err(ResponseCloseError::Conflict);
             }
             policy.returns.remove(&context.key);
             if success && context.settings_epoch == inner.settings_epoch {
                 policy.success_at = Some(policy.success_at.map_or(now, |old| old.max(now)));
+                policy.success_sequence = policy.success_sequence.max(context.sequence);
             }
             policy.selected = None;
             route.last_change = route.last_change.max(now);
@@ -397,30 +631,35 @@ impl ResponseCloseState {
             })
         })?
     }
-    // Dormant until P05 integration; remove with real callers.
-    pub(in crate::pty) fn try_commit_response_close(
+    pub(in crate::pty) fn try_commit_observed(
         &self,
         ticket: &ResponseCloseTicket,
         now: std::time::Instant,
+        work: DetachedWork,
+        mark: WorkMark,
+        validated_busy: &mut Option<DetachedWork>,
     ) -> Result<Uuid, ResponseCloseError> {
-        self.with_inner(|inner| {
+        *validated_busy = None;
+        self.try_with_inner(|inner| {
             let route = inner
                 .routes
                 .get(&ticket.session_id)
                 .ok_or(ResponseCloseError::Unknown)?;
             let diagnostic_actual_safe = Self::safe(inner, route, now);
-            if !diagnostic_actual_safe
-                || route.generation != ticket.generation
-                || route.work_epoch != ticket.work_epoch
-                || route.activity_version != ticket.activity_version
-                || inner.settings_epoch != ticket.settings_epoch
-                || !route.policy.as_ref().is_some_and(|p| {
+            let identity_ok = route.generation == ticket.generation
+                && route.work_epoch == ticket.work_epoch
+                && route.activity_version == ticket.activity_version
+                && inner.settings_epoch == ticket.settings_epoch
+                && mark.session_id == ticket.session_id
+                && mark.nonce == ticket.nonce
+                && mark.work_epoch == ticket.work_epoch
+                && route.policy.as_ref().is_some_and(|p| {
                     p.nonce == ticket.nonce
                         && p.selected == Some(ticket.selection_nonce)
                         && p.member.carrier_version == ticket.carrier_version
                         && p.member == ticket.member
-                })
-            {
+                });
+            if !diagnostic_actual_safe || !identity_ok {
                 if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) {
                     log::debug!(
                         target: DIAG_TARGET,
@@ -441,6 +680,17 @@ impl ResponseCloseState {
                      policy"
             )]
             let route = inner.routes.get_mut(&ticket.session_id).unwrap();
+            #[allow(
+                clippy::unwrap_used,
+                reason = "the guard above matched `route.policy` under the same `inner` borrow"
+            )]
+            let policy = route.policy.as_mut().unwrap();
+            if !matches!(work, DetachedWork::Clear) {
+                policy.work_veto_sequence = policy.work_veto_sequence.max(mark.sequence);
+            }
+            if veto_commit_policy(policy, ticket.session_id, work, validated_busy) {
+                return Err(ResponseCloseError::Unknown);
+            }
             route.closing = Some(ticket.selection_nonce);
             route.closing_target = route
                 .policy
@@ -460,6 +710,21 @@ impl ResponseCloseState {
             }
             Ok(ticket.selection_nonce)
         })?
+    }
+    #[cfg(test)]
+    pub(in crate::pty) fn try_commit_response_close(
+        &self,
+        ticket: &ResponseCloseTicket,
+        now: std::time::Instant,
+    ) -> Result<Uuid, ResponseCloseError> {
+        let mut ignored = None;
+        let mark = WorkMark {
+            session_id: ticket.session_id,
+            nonce: ticket.nonce,
+            work_epoch: ticket.work_epoch,
+            sequence: 0,
+        };
+        self.try_commit_observed(ticket, now, DetachedWork::Clear, mark, &mut ignored)
     }
     // Dormant until P05 integration; remove with real callers.
     pub(crate) fn finish_response_close(
@@ -577,6 +842,44 @@ impl ResponseCloseState {
         })
         .map_err(|_| StaleOrInvalidSettlement)?
     }
+}
+
+fn veto_commit_policy(
+    policy: &mut ResponseClosePolicy,
+    session_id: Uuid,
+    work: DetachedWork,
+    validated_busy: &mut Option<DetachedWork>,
+) -> bool {
+    let (outcome, reason) = match work {
+        DetachedWork::Busy { .. } => {
+            *validated_busy = Some(work);
+            ("busy", None)
+        }
+        DetachedWork::Unknown { reason } => ("unknown", Some(reason)),
+        DetachedWork::Clear
+            if policy.work_veto_sequence > 0
+                && policy.success_sequence <= policy.work_veto_sequence =>
+        {
+            ("historical", None)
+        }
+        DetachedWork::Clear => return false,
+    };
+    policy.success_at = None;
+    policy.selected = None;
+    if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) {
+        log::debug!(
+            target: DIAG_TARGET,
+            "response_close_diag id=unknown site={} stage=work_veto source=commit \
+             outcome={} reason={} member={} veto_seq={} success_seq={}",
+            line!(),
+            outcome,
+            reason.unwrap_or("none"),
+            session_id,
+            policy.work_veto_sequence,
+            policy.success_sequence
+        );
+    }
+    true
 }
 
 fn finish_settlement_group_rejected(

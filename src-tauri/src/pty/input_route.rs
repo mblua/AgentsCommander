@@ -2,7 +2,8 @@
 use crate::errors::AppError;
 use crate::pty::backend_kind::SessionBackendKind;
 use crate::pty::response_close::{
-    ResponseCloseError, ResponseCloseState, ResponseCloseTicket, WriterAdmission,
+    DetachedWork, ResponseCloseError, ResponseCloseState, ResponseCloseTicket, WorkMark,
+    WriterAdmission,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, TryLockError};
@@ -628,30 +629,37 @@ fn acquire_route_lifecycle(
     }
 }
 
+#[cfg(test)]
+static ROUTE_REGISTRY_WOULD_BLOCK: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 impl PtyAuthorityRouteProof {
-    // Dormant until P05 integration; remove with real callers.
-    #[allow(
-        dead_code,
-        reason = "dormant until P05 integration; remove with real callers"
-    )]
-    pub(crate) fn try_commit_response_close(
+    pub(crate) fn try_commit_observed(
         &self,
         state: &ResponseCloseState,
         ticket: &ResponseCloseTicket,
         now: std::time::Instant,
+        work: DetachedWork,
+        mark: WorkMark,
+        validated_busy: &mut Option<DetachedWork>,
     ) -> Result<Uuid, ResponseCloseError> {
         let (session_id, generation, backend) = ticket.route_identity();
         if self.session_id != session_id || self.route_generation != generation {
             return Err(ResponseCloseError::Unknown);
         }
-        let _lifecycle = self
-            .route_lifecycle
-            .try_lock()
-            .map_err(|_| ResponseCloseError::Unavailable)?;
-        let registry = self
-            .route_registry
-            .lock()
-            .map_err(|_| ResponseCloseError::Unavailable)?;
+        let _lifecycle = match self.route_lifecycle.try_lock() {
+            Ok(guard) => guard,
+            Err(_error) => return Err(ResponseCloseError::Unavailable),
+        };
+        let registry = match self.route_registry.try_lock() {
+            Ok(registry) => registry,
+            Err(TryLockError::WouldBlock) => {
+                #[cfg(test)]
+                ROUTE_REGISTRY_WOULD_BLOCK.store(true, std::sync::atomic::Ordering::Release);
+                return Err(ResponseCloseError::Unavailable);
+            }
+            Err(TryLockError::Poisoned(_)) => return Err(ResponseCloseError::Unavailable),
+        };
         if !registry
             .routes
             .get(&self.session_id)
@@ -659,7 +667,50 @@ impl PtyAuthorityRouteProof {
         {
             return Err(ResponseCloseError::Unknown);
         }
-        state.try_commit_response_close(ticket, now)
+        state.try_commit_observed(ticket, now, work, mark, validated_busy)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn try_commit_response_close(
+        &self,
+        state: &ResponseCloseState,
+        ticket: &ResponseCloseTicket,
+        now: std::time::Instant,
+    ) -> Result<Uuid, ResponseCloseError> {
+        let mut ignored = None;
+        let mark = WorkMark {
+            session_id: ticket.session_id,
+            nonce: ticket.nonce,
+            work_epoch: ticket.work_epoch,
+            sequence: 0,
+        };
+        self.try_commit_observed(state, ticket, now, DetachedWork::Clear, mark, &mut ignored)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_route_registry_for_test(
+        &self,
+    ) -> (
+        std::sync::mpsc::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let registry = Arc::clone(&self.route_registry);
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _guard = registry
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _ = entered_tx.send(());
+            let _ = release_rx.recv_timeout(std::time::Duration::from_secs(30));
+        });
+        (entered_rx, release_tx, handle)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn take_route_registry_would_block_for_test() -> bool {
+        ROUTE_REGISTRY_WOULD_BLOCK.swap(false, std::sync::atomic::Ordering::AcqRel)
     }
 }
 

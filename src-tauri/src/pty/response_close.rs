@@ -4,8 +4,9 @@
 
 use crate::pty::backend_kind::SessionBackendKind;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, PoisonError, TryLockError};
 use uuid::Uuid;
 
 mod admission;
@@ -57,10 +58,36 @@ pub(crate) enum DetachedWork {
     Unknown { reason: &'static str },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WorkMark {
+    pub(in crate::pty) session_id: Uuid,
+    pub(in crate::pty) nonce: Uuid,
+    pub(in crate::pty) work_epoch: u64,
+    pub(in crate::pty) sequence: u64,
+}
+
+#[derive(Clone)]
+pub(super) struct PendingReturnEntry {
+    pub(in crate::pty) digest: String,
+    pub(in crate::pty) sequence: u64,
+    pub(in crate::pty) unpublished: usize,
+    pub(in crate::pty) published: Arc<AtomicBool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReturnLeasePublish {
+    WithContext,
+    ContextFree,
+    AlreadyPublished,
+    Denied,
+}
+
 // Runtime-only authority. No persisted lease, filesystem, settings or transport callouts.
 #[derive(Clone, Default)]
 pub(crate) struct ResponseCloseState {
     pub(in crate::pty) inner: Arc<Mutex<ResponseCloseInner>>,
+    #[cfg(test)]
+    pub(in crate::pty) try_lock_would_block: Arc<AtomicBool>,
 }
 
 #[derive(Clone, Copy)]
@@ -142,8 +169,10 @@ pub(super) struct ResponseClosePolicy {
     pub(in crate::pty) registered_at: Option<std::time::Instant>,
     // Dormant until P05 integration; remove with real callers.
     pub(in crate::pty) success_at: Option<std::time::Instant>,
+    pub(in crate::pty) success_sequence: u64,
+    pub(in crate::pty) work_veto_sequence: u64,
     // Dormant until P05 integration; remove with real callers.
-    pub(in crate::pty) returns: HashMap<String, (String, u64)>,
+    pub(in crate::pty) returns: HashMap<String, PendingReturnEntry>,
     pub(in crate::pty) selected: Option<Uuid>,
 }
 
@@ -358,6 +387,102 @@ pub(crate) struct ReturnObservationContext {
     pub(in crate::pty) member: ResponseRouteIdentity,
     pub(in crate::pty) coordinator: ResponseRouteIdentity,
     pub(in crate::pty) work_epoch: u64,
+}
+
+impl ReturnObservationContext {
+    pub(crate) fn work_mark(&self) -> WorkMark {
+        WorkMark {
+            session_id: self.session_id,
+            nonce: self.nonce,
+            work_epoch: self.work_epoch,
+            sequence: self.sequence,
+        }
+    }
+}
+
+pub(crate) struct PendingReturnLease {
+    pub(in crate::pty) state: ResponseCloseState,
+    pub(in crate::pty) context: ReturnObservationContext,
+    pub(in crate::pty) published: Arc<AtomicBool>,
+    pub(in crate::pty) armed: bool,
+}
+
+impl PendingReturnLease {
+    pub(crate) fn work_mark(&self) -> WorkMark {
+        self.context.work_mark()
+    }
+
+    pub(crate) fn context(&self) -> &ReturnObservationContext {
+        &self.context
+    }
+}
+
+impl Drop for PendingReturnLease {
+    fn drop(&mut self) {
+        if !self.armed || self.published.load(Ordering::Acquire) {
+            return;
+        }
+        let _ = self.state.with_inner(|inner| {
+            if self.published.load(Ordering::Acquire) {
+                return;
+            }
+            let terminal_key = (
+                self.context.member.clone(),
+                self.context.coordinator.clone(),
+                self.context.key.clone(),
+            );
+            if inner.terminal_returns.contains_key(&terminal_key) {
+                return;
+            }
+            let Some(route) = inner.routes.get_mut(&self.context.session_id) else {
+                return;
+            };
+            if route.closing.is_some() || route.work_epoch != self.context.work_epoch {
+                return;
+            }
+            let Some(policy) = route.policy.as_mut() else {
+                return;
+            };
+            if policy.nonce != self.context.nonce
+                || policy.work_epoch != self.context.work_epoch
+                || policy.member != self.context.member
+                || policy.coordinator != self.context.coordinator
+            {
+                return;
+            }
+            let remove = match policy.returns.get_mut(&self.context.key) {
+                Some(entry)
+                    if entry.digest == self.context.digest
+                        && entry.sequence == self.context.sequence =>
+                {
+                    if entry.published.load(Ordering::Acquire) {
+                        return;
+                    }
+                    entry.unpublished = entry.unpublished.saturating_sub(1);
+                    policy.work_veto_sequence =
+                        policy.work_veto_sequence.max(self.context.sequence);
+                    if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) {
+                        log::debug!(
+                            target: DIAG_TARGET,
+                            "response_close_diag id=unknown site={} stage=work_veto \
+                             source=admission_drop outcome=unknown member={} mark_seq={} \
+                             veto_seq={} success_seq={}",
+                            line!(),
+                            self.context.session_id,
+                            self.context.sequence,
+                            policy.work_veto_sequence,
+                            policy.success_sequence
+                        );
+                    }
+                    entry.unpublished == 0
+                }
+                _ => return,
+            };
+            if remove {
+                policy.returns.remove(&self.context.key);
+            }
+        });
+    }
 }
 
 // Dormant until P05 integration; remove with real callers.
@@ -641,6 +766,58 @@ impl ResponseCloseState {
             return Err(ResponseCloseError::Unavailable);
         }
         Ok(f(&mut inner))
+    }
+    pub(in crate::pty) fn try_with_inner<R>(
+        &self,
+        f: impl FnOnce(&mut ResponseCloseInner) -> R,
+    ) -> Result<R, ResponseCloseError> {
+        let mut inner = match self.inner.try_lock() {
+            Ok(inner) => inner,
+            Err(TryLockError::WouldBlock) => {
+                #[cfg(test)]
+                self.try_lock_would_block.store(true, Ordering::Release);
+                return Err(ResponseCloseError::Unavailable);
+            }
+            Err(TryLockError::Poisoned(poison)) => {
+                let mut inner = poison.into_inner();
+                if log::log_enabled!(target: DIAG_TARGET, log::Level::Debug) && !inner.failed {
+                    log::debug!(
+                        target: DIAG_TARGET,
+                        "response_close_diag outcome=observed stage=failed_transition \
+                         operation=try_with_inner site={} old_failed=false id=unknown",
+                        line!()
+                    );
+                }
+                inner.failed = true;
+                return Err(ResponseCloseError::Unavailable);
+            }
+        };
+        if inner.failed {
+            return Err(ResponseCloseError::Unavailable);
+        }
+        Ok(f(&mut inner))
+    }
+    #[cfg(test)]
+    pub(crate) fn hold_inner_lock_for_test(
+        &self,
+    ) -> (
+        std::sync::mpsc::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let inner = Arc::clone(&self.inner);
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || {
+            let _guard = inner.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = entered_tx.send(());
+            let _ = release_rx.recv_timeout(std::time::Duration::from_secs(30));
+        });
+        (entered_rx, release_tx, handle)
+    }
+    #[cfg(test)]
+    pub(crate) fn take_try_lock_would_block_for_test(&self) -> bool {
+        self.try_lock_would_block.swap(false, Ordering::AcqRel)
     }
     pub(crate) fn is_healthy(&self) -> bool {
         self.with_inner(|_| ()).is_ok()
