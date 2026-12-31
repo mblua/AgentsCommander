@@ -2,7 +2,7 @@
 
 use super::super::native_fixture::{test_busy, PortTestBackend};
 use super::closing::{exact, logger, owners, records};
-use super::{complete_isolated, run_isolated, ProtectedFixture};
+use super::{complete_isolated, run_isolated, run_isolated_case, ProtectedFixture};
 use crate::config::settings::SettingsState;
 use crate::errors::AppError;
 use crate::phone::mailbox::pty_observation::PtyAuthorityState;
@@ -223,6 +223,25 @@ impl VetoHarness {
     }
 }
 
+async fn run_cases<F, Fut>(name: &str, count: usize, mut case_fn: F)
+where
+    F: FnMut(usize) -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    if std::env::var("AC_P17_CARRIER_CHILD").is_ok() {
+        let case: usize = std::env::var("AC_WORK_VETO_CASE").unwrap().parse().unwrap();
+        run_isolated_case(name, Some(case), async {
+            case_fn(case).await;
+            complete_isolated(name);
+        })
+        .await;
+        return;
+    }
+    for case in 0..count {
+        run_isolated_case(name, Some(case), std::future::pending::<()>()).await;
+    }
+}
+
 async fn admission_veto_stays_open_until_clean_report(initial: DetachedWork) {
     let h = start().await;
     h.backend().set_work(initial);
@@ -283,28 +302,26 @@ async fn a_member_without_work_closes_like_today() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_send_alone_closes_and_parallel_work_is_kept() {
     let name = format!("{PREFIX}the_send_alone_closes_and_parallel_work_is_kept");
-    run_isolated(&name, async {
-        let h1 = start().await;
-        h1.backend().set_exempt_token(Some(h1.member.token));
-        h1.report("m1").await;
-        h1.poll().await;
-        h1.closed().await;
-        h1.finish().await;
-
-        let h2 = start().await;
-        h2.backend().set_exempt_token(Some(h2.member.token));
-        h2.backend().set_work(test_busy(2));
-        h2.report("m1").await;
-        h2.poll().await;
-        h2.open().await;
-        h2.poll().await;
-        h2.open().await;
-        h2.backend().set_work(DetachedWork::Clear);
-        h2.report("m2").await;
-        h2.poll().await;
-        h2.closed().await;
-        h2.finish().await;
-        complete_isolated(&name);
+    run_cases(&name, 2, |case| async move {
+        let h = start().await;
+        h.backend().set_exempt_token(Some(h.member.token));
+        if case == 0 {
+            h.report("m1").await;
+            h.poll().await;
+            h.closed().await;
+        } else {
+            h.backend().set_work(test_busy(2));
+            h.report("m1").await;
+            h.poll().await;
+            h.open().await;
+            h.poll().await;
+            h.open().await;
+            h.backend().set_work(DetachedWork::Clear);
+            h.report("m2").await;
+            h.poll().await;
+            h.closed().await;
+        }
+        h.finish().await;
     })
     .await;
 }
@@ -533,14 +550,18 @@ async fn commit_lock_order_d_reserve_saturation() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn commit_lock_and_order_proofs() {
     let name = format!("{PREFIX}commit_lock_and_order_proofs");
-    run_isolated(&name, async {
-        let log = logger();
-        commit_lock_order_a_leader_held().await;
-        commit_lock_order_b_precedence(&log).await;
-        commit_lock_order_c_would_block(true).await;
-        commit_lock_order_c_would_block(false).await;
-        commit_lock_order_d_reserve_saturation().await;
-        complete_isolated(&name);
+    run_cases(&name, 5, |case| async move {
+        match case {
+            0 => commit_lock_order_a_leader_held().await,
+            1 => {
+                let log = logger();
+                commit_lock_order_b_precedence(&log).await;
+            }
+            2 => commit_lock_order_c_would_block(true).await,
+            3 => commit_lock_order_c_would_block(false).await,
+            4 => commit_lock_order_d_reserve_saturation().await,
+            _ => unreachable!(),
+        }
     })
     .await;
 }
@@ -613,10 +634,8 @@ async fn reverse_settlement_case(veto_b: bool) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn reverse_settlement_cannot_rearm() {
     let name = format!("{PREFIX}reverse_settlement_cannot_rearm");
-    run_isolated(&name, async {
-        reverse_settlement_case(true).await;
-        reverse_settlement_case(false).await;
-        complete_isolated(&name);
+    run_cases(&name, 2, |case| async move {
+        reverse_settlement_case(case == 0).await;
     })
     .await;
 }
@@ -735,39 +754,41 @@ async fn codex_approved_and_query_selectors() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn real_codex_scope_and_policy_preservation() {
     let name = format!("{PREFIX}real_codex_scope_and_policy_preservation");
-    run_isolated(&name, async {
-        codex_approved_and_query_selectors().await;
-        for stage in 0..3 {
-            codex_stage_rejection_case(stage, true).await;
-            codex_stage_rejection_case(stage, false).await;
+    run_cases(&name, 10, |case| async move {
+        match case {
+            0 => codex_approved_and_query_selectors().await,
+            1..=4 => codex_stage_rejection_case(case - 1, true).await,
+            5..=7 => codex_stage_rejection_case(case - 5, false).await,
+            8 => {
+                // Historical-only refusal writes 0 bytes and closes directly on clean report.
+                let h = start_codex().await;
+                h.backend().set_work(test_busy(1));
+                let (p1, _) = h.admit("m1").await;
+                h.backend().set_work(DetachedWork::Clear);
+                h.deliver(&p1).await;
+                h.poll().await;
+                h.open().await;
+                assert!(h.backend().written_bytes(h.member.session_id).is_empty());
+                h.report("m2").await;
+                h.poll().await;
+                h.closed().await;
+                h.finish().await;
+            }
+            9 => {
+                // Commit-Busy keeps route.policy intact; restore_idle + clean report closes.
+                let h = start_codex().await;
+                h.report("m1").await;
+                h.backend().script_work([DetachedWork::Clear, test_busy(1)]);
+                h.poll().await;
+                h.open().await;
+                h.restore_idle().await;
+                h.report("m2").await;
+                h.poll().await;
+                h.closed().await;
+                h.finish().await;
+            }
+            _ => unreachable!(),
         }
-        codex_stage_rejection_case(3, true).await;
-        // Historical-only refusal writes 0 bytes and closes directly on clean report.
-        let h1 = start_codex().await;
-        h1.backend().set_work(test_busy(1));
-        let (p1, _) = h1.admit("m1").await;
-        h1.backend().set_work(DetachedWork::Clear);
-        h1.deliver(&p1).await;
-        h1.poll().await;
-        h1.open().await;
-        assert!(h1.backend().written_bytes(h1.member.session_id).is_empty());
-        h1.report("m2").await;
-        h1.poll().await;
-        h1.closed().await;
-        h1.finish().await;
-        // Commit-Busy keeps route.policy intact; restore_idle + clean report closes directly.
-        let h2 = start_codex().await;
-        h2.report("m1").await;
-        h2.backend()
-            .script_work([DetachedWork::Clear, test_busy(1)]);
-        h2.poll().await;
-        h2.open().await;
-        h2.restore_idle().await;
-        h2.report("m2").await;
-        h2.poll().await;
-        h2.closed().await;
-        h2.finish().await;
-        complete_isolated(&name);
     })
     .await;
 }
@@ -825,7 +846,7 @@ async fn test14_cancellation(log: &super::PollLog) {
     h.finish().await;
 }
 
-async fn test14_duplicate_race_and_panic(log: &super::PollLog) {
+async fn test14_duplicate_race() {
     let h = start().await;
     let (path, msg, content) = h.make_message("dup");
     let (entered1, release1) = h.backend().pause_probe(1);
@@ -866,7 +887,9 @@ async fn test14_duplicate_race_and_panic(log: &super::PollLog) {
     h.poll().await;
     h.closed().await;
     h.finish().await;
+}
 
+async fn test14_commit_panic(log: &super::PollLog) {
     let hp = start().await;
     hp.report("m1").await;
     let commit_nth = hp.backend().probe_count() + 2;
@@ -894,11 +917,19 @@ async fn test14_duplicate_race_and_panic(log: &super::PollLog) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cancellation_duplicate_race_and_panic_containment() {
     let name = format!("{PREFIX}cancellation_duplicate_race_and_panic_containment");
-    run_isolated(&name, async {
-        let log = logger();
-        test14_cancellation(&log).await;
-        test14_duplicate_race_and_panic(&log).await;
-        complete_isolated(&name);
+    run_cases(&name, 3, |case| async move {
+        match case {
+            0 => {
+                let log = logger();
+                test14_cancellation(&log).await;
+            }
+            1 => test14_duplicate_race().await,
+            2 => {
+                let log = logger();
+                test14_commit_panic(&log).await;
+            }
+            _ => unreachable!(),
+        }
     })
     .await;
 }

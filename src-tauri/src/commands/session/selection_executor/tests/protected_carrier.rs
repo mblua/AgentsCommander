@@ -6,6 +6,8 @@ mod recovery;
 mod work_veto;
 
 use super::native_fixture::NativeFixture;
+use crate::pty::manager::{ResponseCloseState, ResponseRouteIdentity};
+use crate::resource_monitor::ResourceMonitorState;
 use std::sync::Arc;
 use tauri::Manager;
 use uuid::Uuid;
@@ -19,30 +21,20 @@ pub(crate) struct ProtectedFixture {
 }
 impl ProtectedFixture {
     pub(crate) async fn new(with_parent: bool) -> Self {
-        Self::new_inner(
-            with_parent,
-            Arc::new(crate::resource_monitor::ResourceMonitorState::new()),
-            false,
-        )
-        .await
+        Self::new_inner(with_parent, Arc::new(ResourceMonitorState::new()), false).await
     }
     pub(crate) async fn new_codex() -> Self {
-        Self::new_inner(
-            false,
-            Arc::new(crate::resource_monitor::ResourceMonitorState::new()),
-            true,
-        )
-        .await
+        Self::new_inner(false, Arc::new(ResourceMonitorState::new()), true).await
     }
     pub(crate) async fn new_with_monitor(
         with_parent: bool,
-        monitor: Arc<crate::resource_monitor::ResourceMonitorState>,
+        monitor: Arc<ResourceMonitorState>,
     ) -> Self {
         Self::new_inner(with_parent, monitor, false).await
     }
     async fn new_inner(
         with_parent: bool,
-        monitor: Arc<crate::resource_monitor::ResourceMonitorState>,
+        monitor: Arc<ResourceMonitorState>,
         codex_member: bool,
     ) -> Self {
         let name = std::env::var("AC_P17_CARRIER_CHILD").unwrap();
@@ -132,9 +124,9 @@ impl ProtectedFixture {
         &self,
         idle_seconds: u32,
     ) -> (
-        crate::pty::manager::ResponseCloseState,
-        crate::pty::manager::ResponseRouteIdentity,
-        crate::pty::manager::ResponseRouteIdentity,
+        ResponseCloseState,
+        ResponseRouteIdentity,
+        ResponseRouteIdentity,
         Instant,
     ) {
         use crate::pty::manager::ResponseClosePublisher as P;
@@ -224,21 +216,18 @@ impl ProtectedFixture {
 
     pub(crate) fn remember_registration(
         &self,
-        tracker: &crate::pty::manager::ResponseCloseState,
-        member: crate::pty::manager::ResponseRouteIdentity,
-        leader: crate::pty::manager::ResponseRouteIdentity,
+        tracker: &ResponseCloseState,
+        member: ResponseRouteIdentity,
+        leader: ResponseRouteIdentity,
     ) {
-        assert!(
-            crate::session::selection::remember_response_close_registration(
-                crate::session::selection::ResponseCloseRegistration {
-                    diagnostic_last_poll_outcome: Arc::new(AtomicU64::new(0)),
-                    tracker: tracker.clone(),
-                    member,
-                    coordinator: leader,
-                    carrier: self.carrier.clone(),
-                },
-            )
-        );
+        let reg = crate::session::selection::ResponseCloseRegistration {
+            diagnostic_last_poll_outcome: Arc::new(AtomicU64::new(0)),
+            tracker: tracker.clone(),
+            member,
+            coordinator: leader,
+            carrier: self.carrier.clone(),
+        };
+        assert!(crate::session::selection::remember_response_close_registration(reg));
     }
 
     pub(crate) async fn retire(&self) {
@@ -264,11 +253,8 @@ impl ProtectedFixture {
     async fn route_identities(
         &self,
         manager: &crate::session::manager::SessionManager,
-        tracker: &crate::pty::manager::ResponseCloseState,
-    ) -> (
-        crate::pty::manager::ResponseRouteIdentity,
-        crate::pty::manager::ResponseRouteIdentity,
-    ) {
+        tracker: &ResponseCloseState,
+    ) -> (ResponseRouteIdentity, ResponseRouteIdentity) {
         use crate::pty::manager::ResponseRouteIdentity;
         let previous = self.native.source;
         let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
@@ -434,6 +420,14 @@ impl Drop for CarrierChild {
 }
 
 pub(crate) async fn run_isolated(name: &str, body: impl std::future::Future<Output = ()>) {
+    run_isolated_case(name, None, body).await;
+}
+
+pub(crate) async fn run_isolated_case(
+    name: &str,
+    case: Option<usize>,
+    body: impl std::future::Future<Output = ()>,
+) {
     if let Ok(marker) = std::env::var("AC_P17_CARRIER_CHILD") {
         assert_eq!(marker, name);
         let (_, receipt) = isolated_identity(name);
@@ -467,6 +461,9 @@ pub(crate) async fn run_isolated(name: &str, body: impl std::future::Future<Outp
         .env("TMPDIR", &temporary)
         .env("AC_P17_CARRIER_CHILD", name)
         .env("AC_P17_CARRIER_IDENTITY", &identity);
+    if let Some(case) = case {
+        command.env("AC_WORK_VETO_CASE", case.to_string());
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
