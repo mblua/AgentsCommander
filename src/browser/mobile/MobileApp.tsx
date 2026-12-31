@@ -33,6 +33,8 @@ import "./styles/mobile-shell.css";
 export type MobileTab = "questions" | "rooms" | "updates";
 
 export interface MobileAppProps {
+  light: boolean;
+  onToggleTheme: () => void;
   onSwitchToDesktop: () => void;
 }
 
@@ -97,6 +99,8 @@ function findLoadedRoomForQuestion(target: {
 const MobileApp: Component<MobileAppProps> = (props) => {
   const sync = useMobileSync();
   const questionCounts = useQuestionBoardCounts();
+
+  const themeLabel = () => `Switch to ${props.light ? "dark" : "light"} theme`;
 
   const [activeTab, setActiveTab] = createSignal<MobileTab>("rooms");
   const [roomsFilter, setRoomsFilter] = createSignal<MobileRoomsFilterState>({
@@ -241,6 +245,16 @@ const MobileApp: Component<MobileAppProps> = (props) => {
           <span class="mob-running-pill" data-ac-testid="mobile.runningPill">
             {`${runningCount()} running`}
           </span>
+          <button
+            type="button"
+            class="mob-view-toggle"
+            title={themeLabel()}
+            aria-label={themeLabel()}
+            data-ac-testid="mobile.themeToggle"
+            onClick={() => props.onToggleTheme()}
+          >
+            {props.light ? "\uD83C\uDF19" : "\u2600\uFE0F"}
+          </button>
           <button
             type="button"
             class="mob-view-toggle"

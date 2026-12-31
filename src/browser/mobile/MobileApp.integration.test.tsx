@@ -246,6 +246,7 @@ describe("MobileApp & BrowserApp viewport integration (P07)", () => {
     tempRoomsStore.resetForTests();
     __disposeSettingsSubscriptionsForTests();
     document.documentElement.classList.remove("light-theme");
+    localStorage.clear();
     window.history.replaceState(null, "", "/");
     setViewportWidth(1024);
   });
@@ -264,6 +265,7 @@ describe("MobileApp & BrowserApp viewport integration (P07)", () => {
     window.history.replaceState(null, "", "/");
     setViewportWidth(INITIAL_WIDTH);
     vi.restoreAllMocks();
+    localStorage.clear();
   });
 
   it(
@@ -513,6 +515,129 @@ describe("MobileApp & BrowserApp viewport integration (P07)", () => {
       expect(fake.callsFor("restart_session").length).toBe(1);
     },
   );
+
+  describe("mobile theme choice (#6244)", () => {
+    const THEME_KEY = "agentscommander.mobile.theme";
+    const pageIsLight = () => document.documentElement.classList.contains("light-theme");
+
+    /** Loads the page fresh, with `appLight` as the saved app theme once `settings` resolves. */
+    function openPage(appLight: boolean, settings?: Promise<void>) {
+      activeCleanup?.();
+      document.documentElement.classList.remove("light-theme");
+      setViewportWidth(375);
+      const { fake } = createMobileHarness();
+      const saved = baseSettings({ projectPaths: [], projectPath: null, themeLight: appLight });
+      fake.onInvoke("get_settings", async () => {
+        await settings;
+        return saved;
+      });
+      const { root, cleanup } = renderWithFakeTransport(() => <BrowserApp />, fake);
+      activeCleanup = cleanup;
+      const button = (id: string) =>
+        root.querySelector<HTMLButtonElement>(`[data-ac-testid="${id}"]`)!;
+      const settingsApplied = async () => {
+        await waitFor(() => expect(fake.callsFor("get_settings")).not.toEqual([]));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      };
+      return { fake, button, settingsApplied, toggle: () => button("mobile.themeToggle") };
+    }
+
+    it("follows the app theme until the first tap, then keeps the choice on reload", async () => {
+      let page = openPage(true);
+      await waitFor(() => expect(pageIsLight()).toBe(true));
+      expect(page.toggle().getAttribute("aria-label")).toBe("Switch to dark theme");
+
+      click(page.toggle());
+      expect(pageIsLight()).toBe(false);
+      expect(page.toggle().getAttribute("aria-label")).toBe("Switch to light theme");
+      expect(localStorage.getItem(THEME_KEY)).toBe("dark");
+      page.fake.emitFromBackend("theme_changed", { light: true });
+      expect(pageIsLight()).toBe(false);
+      // Let pending work settle first: a delayed app-wide call must be caught too.
+      await page.settingsApplied();
+      expect(page.fake.callsFor("set_theme_light")).toEqual([]);
+      expect(page.fake.callsFor("update_settings")).toEqual([]);
+      expect(page.fake.callsFor("broadcast_event")).toEqual([]);
+
+      page = openPage(true);
+      expect(page.toggle().getAttribute("aria-label")).toBe("Switch to light theme");
+      await page.settingsApplied();
+      expect(pageIsLight()).toBe(false);
+      click(page.toggle());
+      expect(pageIsLight()).toBe(true);
+      expect(localStorage.getItem(THEME_KEY)).toBe("light");
+    });
+
+    it("keeps a tap made before the settings load", async () => {
+      let release = () => {};
+      const page = openPage(true, new Promise((resolve) => { release = resolve; }));
+      await page.settingsApplied();
+      expect(pageIsLight()).toBe(false);
+      click(page.toggle());
+      click(page.toggle());
+      expect(pageIsLight()).toBe(false);
+      release();
+      await page.settingsApplied();
+      expect(pageIsLight()).toBe(false);
+      click(page.button("mobile.viewToggle"));
+      expect(pageIsLight()).toBe(true);
+    });
+
+    it("applies the app theme in the desktop layout and the choice in the mobile one", async () => {
+      localStorage.setItem(THEME_KEY, "light");
+      const { fake, button, settingsApplied } = openPage(false);
+      expect(pageIsLight()).toBe(true);
+      await settingsApplied();
+
+      click(button("mobile.viewToggle"));
+      expect(pageIsLight()).toBe(false);
+      fake.emitFromBackend("theme_changed", { light: true });
+      expect(pageIsLight()).toBe(true);
+      // ThemeButton writes the class itself; a repeated app theme must still win.
+      document.documentElement.classList.remove("light-theme");
+      fake.emitFromBackend("theme_changed", { light: true });
+      expect(pageIsLight()).toBe(true);
+      fake.emitFromBackend("theme_changed", { light: false });
+      expect(pageIsLight()).toBe(false);
+
+      click(button("browser.viewToggle"));
+      expect(pageIsLight()).toBe(true);
+    });
+
+    it("applies the choice again on an app theme event after an outside class change", async () => {
+      localStorage.setItem(THEME_KEY, "light");
+      const { fake, settingsApplied, toggle } = openPage(false);
+      await settingsApplied();
+      expect(pageIsLight()).toBe(true);
+
+      // A ThemeButton save that fails after the layout switch removes the class directly.
+      document.documentElement.classList.remove("light-theme");
+      fake.emitFromBackend("theme_changed", { light: false });
+      expect(pageIsLight()).toBe(true);
+      expect(toggle().getAttribute("aria-label")).toBe("Switch to dark theme");
+      click(toggle());
+      expect(pageIsLight()).toBe(false);
+      expect(localStorage.getItem(THEME_KEY)).toBe("dark");
+    });
+
+    it.each(["access", "quota", "invalid"])(
+      "falls back to the app theme and still switches with %s storage",
+      async (failure) => {
+        const deny = () => { throw new Error(failure); };
+        if (failure === "access") vi.spyOn(window, "localStorage", "get").mockImplementation(deny);
+        if (failure === "quota") vi.spyOn(Storage.prototype, "setItem").mockImplementation(deny);
+        if (failure === "invalid") localStorage.setItem(THEME_KEY, "LIGHT");
+        const { button, toggle } = openPage(true);
+        await waitFor(() => expect(pageIsLight()).toBe(true));
+        click(toggle());
+        expect(pageIsLight()).toBe(false);
+        click(button("mobile.viewToggle"));
+        expect(pageIsLight()).toBe(true);
+        click(button("browser.viewToggle"));
+        expect(pageIsLight()).toBe(false);
+      },
+    );
+  });
 
   it("pins mobile-shell.css cascade for Updates borders and Question Board selection", async () => {
     const moduleUrl = import.meta.url;
