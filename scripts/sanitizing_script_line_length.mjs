@@ -1,4 +1,4 @@
-// Script line-length debt ratchet: a changed script under scripts/ may keep or
+// Script line-length debt ratchet: a changed JavaScript file, in any folder, may keep or
 // reduce its count of lines over 100 Unicode characters, never grow it. Counts are per
 // file, so debt removed in one script never compensates debt added to another.
 import { gateCli, isMain } from './sanitizing_baseline.mjs';
@@ -10,7 +10,7 @@ const LIMIT = 100;
 const SUFFIXES = ['.mjs', '.cjs', '.js'];
 
 export function isScriptPath(path) {
-  return path.startsWith('scripts/') && SUFFIXES.some(suffix => path.endsWith(suffix));
+  return SUFFIXES.some(suffix => path.endsWith(suffix));
 }
 export function longLineNumbers(text) {
   return lineLengths(text).flatMap((n, i) => n > LIMIT ? [i + 1] : []);
