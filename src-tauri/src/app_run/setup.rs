@@ -905,6 +905,8 @@ pub(super) fn start_web_server(
     let web_settings = config::settings::load_settings();
     if web_settings.web_server_enabled {
         let ws_handle = app.state::<WebServerHandle>().inner().clone();
+        let telegram_settings = Arc::clone(&start.settings);
+        let telegram_web_token = Arc::clone(&start.web_token);
         let waiter = commands::config::begin_web_server_start(
             ws_handle.clone(),
             start.settings,
@@ -925,6 +927,17 @@ pub(super) fn start_web_server(
                         bind,
                         port,
                         web_access_token.value()
+                    );
+                }
+                if web_settings.web_server_send_url_to_telegram_on_start
+                    && !web_settings.telegram_bots.is_empty()
+                {
+                    commands::config::spawn_startup_web_url_telegram_send(
+                        app.handle().clone(),
+                        ws_handle,
+                        telegram_settings,
+                        telegram_web_token,
+                        shutdown.token().child_token(),
                     );
                 }
             }

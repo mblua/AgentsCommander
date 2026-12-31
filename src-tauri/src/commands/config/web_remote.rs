@@ -1,13 +1,20 @@
 //! Web remote browser URL resolution and desktop-only Tauri commands.
 
 use std::future::Future;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::Arc;
 
-use tauri::State;
+use tauri::{Manager, State};
 
-use super::web_server::{ensure_web_remote_open_allowed, local_browser_base_url, parse_bind_ip};
+use super::web_server::{
+    classify_virtual_interface, ensure_web_remote_open_allowed, enumerate_host_interface_addrs,
+    local_browser_base_url, parse_bind_ip,
+};
 use crate::config::settings::{load_settings, AppSettings, SettingsState};
+use crate::network::OutboundNetwork;
 use crate::process::tailscale::{matching_serve_https_port, probe_tailscale, TailscaleObservation};
+use crate::telegram::types::TelegramBotConfig;
+use crate::web::auth::WebAccessToken;
 use crate::web_server::WebServerHandle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -30,9 +37,25 @@ pub struct WebRemoteAccessInfo {
     pub port: u16,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebRemoteTelegramSendResult {
+    pub sent: usize,
+    pub failed: usize,
+    pub skipped: usize,
+}
+
 struct AuthorizedWebUrl {
     url: String,
     token: String,
+}
+
+struct TelegramDeliveryDeps<LoadSettings, ReadToken, Probe, ListIfaces, SendMessage> {
+    load_settings: LoadSettings,
+    read_token: ReadToken,
+    probe: Probe,
+    list_interfaces: ListIfaces,
+    send_message: SendMessage,
 }
 
 pub(crate) fn resolve_web_remote_access(
@@ -303,15 +326,429 @@ pub async fn copy_web_remote_url<R: tauri::Runtime>(
     .await
 }
 
+fn is_usable_wildcard_ipv4(ip: Ipv4Addr) -> bool {
+    !ip.is_loopback()
+        && !ip.is_link_local()
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && !ip.is_broadcast()
+}
+
+fn is_usable_wildcard_ipv6(ip: Ipv6Addr) -> bool {
+    !ip.is_loopback()
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && (ip.segments()[0] & 0xffc0) != 0xfe80
+        && ip.to_ipv4_mapped().is_none()
+}
+
+fn select_wildcard_lan_ip(bind_ip: IpAddr, ifaces: &[(String, IpAddr)]) -> Option<IpAddr> {
+    let mut candidates: Vec<(bool, &str, String, IpAddr)> = ifaces
+        .iter()
+        .filter_map(|(name, ip)| {
+            let usable = match (bind_ip, *ip) {
+                (IpAddr::V4(_), IpAddr::V4(v4)) => is_usable_wildcard_ipv4(v4),
+                (IpAddr::V6(_), IpAddr::V6(v6)) => is_usable_wildcard_ipv6(v6),
+                (IpAddr::V4(_), IpAddr::V6(_)) | (IpAddr::V6(_), IpAddr::V4(_)) => false,
+            };
+            usable.then(|| {
+                (
+                    classify_virtual_interface(name),
+                    name.as_str(),
+                    ip.to_string(),
+                    *ip,
+                )
+            })
+        })
+        .collect();
+    candidates.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
+    candidates.into_iter().next().map(|(_, _, _, ip)| ip)
+}
+
+fn resolve_telegram_web_base_url<ListIfaces>(
+    bind: &str,
+    port: u16,
+    observation: Option<&TailscaleObservation>,
+    list_interfaces: ListIfaces,
+) -> Result<String, String>
+where
+    ListIfaces: FnOnce() -> Vec<(String, IpAddr)>,
+{
+    let bind_ip = parse_bind_ip(bind)?;
+    let access = resolve_web_remote_access(bind, port, observation)?;
+
+    if matches!(
+        access.tailscale_state,
+        WebRemoteTailscaleState::ServeActive | WebRemoteTailscaleState::DirectReachable
+    ) || !bind_ip.is_unspecified()
+    {
+        return Ok(access.display_url);
+    }
+
+    let ifaces = list_interfaces();
+    if let Some(lan_ip) = select_wildcard_lan_ip(bind_ip, &ifaces) {
+        return Ok(format!("http://{}", SocketAddr::new(lan_ip, port)));
+    }
+
+    Ok(access.display_url)
+}
+
+fn incomplete_bot_reason(bot: &TelegramBotConfig) -> Option<&'static str> {
+    match (bot.token.trim().is_empty(), bot.chat_id == 0) {
+        (true, true) => Some("missing token and chat ID"),
+        (true, false) => Some("missing token"),
+        (false, true) => Some("missing chat ID"),
+        (false, false) => None,
+    }
+}
+
+fn partition_telegram_bots(
+    bots: &[TelegramBotConfig],
+    warn_incomplete: bool,
+) -> (Vec<TelegramBotConfig>, usize) {
+    let mut eligible = Vec::new();
+    let mut skipped = 0usize;
+    for bot in bots {
+        if let Some(reason) = incomplete_bot_reason(bot) {
+            skipped += 1;
+            if warn_incomplete {
+                log::warn!(
+                    "[web-remote] skipping incomplete Telegram bot id={} label={} ({reason})",
+                    bot.id,
+                    bot.label
+                );
+            }
+        } else {
+            eligible.push(bot.clone());
+        }
+    }
+    (eligible, skipped)
+}
+
+fn empty_eligible_result(
+    require_startup_flag: bool,
+    skipped: usize,
+) -> Result<WebRemoteTelegramSendResult, String> {
+    if require_startup_flag {
+        Ok(WebRemoteTelegramSendResult {
+            sent: 0,
+            failed: 0,
+            skipped,
+        })
+    } else {
+        Err("No complete Telegram bots configured (missing token or chat ID).".into())
+    }
+}
+
+fn precheck_telegram_bots(
+    bots: &[TelegramBotConfig],
+    require_startup_flag: bool,
+) -> Option<Result<WebRemoteTelegramSendResult, String>> {
+    if bots.is_empty() {
+        return Some(if require_startup_flag {
+            Ok(WebRemoteTelegramSendResult {
+                sent: 0,
+                failed: 0,
+                skipped: 0,
+            })
+        } else {
+            Err("No Telegram bots configured.".into())
+        });
+    }
+    let (eligible, _) = partition_telegram_bots(bots, false);
+    if eligible.is_empty() {
+        let (_, skipped) = partition_telegram_bots(bots, true);
+        return Some(empty_eligible_result(require_startup_flag, skipped));
+    }
+    None
+}
+
+fn redact_telegram_send_error(
+    detail: &str,
+    url: &str,
+    remote_token: &str,
+    bot_tokens: &[String],
+) -> String {
+    let mut needles = Vec::with_capacity(bot_tokens.len() + 2);
+    if !url.is_empty() {
+        needles.push(url.to_string());
+    }
+    if !remote_token.is_empty() {
+        needles.push(remote_token.to_string());
+    }
+    for token in bot_tokens {
+        let trimmed = token.trim();
+        if !trimmed.is_empty() {
+            needles.push(trimmed.to_string());
+        }
+    }
+    let first = crate::telegram::redact::redact_with_needles(detail, &needles);
+    redact_web_remote_error(&first, url, remote_token)
+}
+
+async fn send_telegram_url_to_bots<SendMessage, SendFut>(
+    eligible: &[TelegramBotConfig],
+    skipped: usize,
+    url: &str,
+    remote_token: &str,
+    bot_tokens: &[String],
+    send_message: &SendMessage,
+) -> Result<WebRemoteTelegramSendResult, String>
+where
+    SendMessage: Fn(String, i64, String) -> SendFut,
+    SendFut: Future<Output = Result<(), String>>,
+{
+    let message = format!("AgentsCommander web access:\n{url}");
+    let futures = eligible.iter().map(|bot| {
+        let token = bot.token.trim().to_string();
+        send_message(token, bot.chat_id, message.clone())
+    });
+    let outcomes = futures::future::join_all(futures).await;
+
+    let mut sent = 0usize;
+    let mut failed = 0usize;
+    let mut first_safe_error: Option<String> = None;
+
+    for (bot, outcome) in eligible.iter().zip(outcomes) {
+        match outcome {
+            Ok(()) => sent += 1,
+            Err(err) => {
+                failed += 1;
+                let safe_err = redact_telegram_send_error(&err, url, remote_token, bot_tokens);
+                log::warn!(
+                    "[web-remote] failed to send web URL to Telegram bot id={} label={}: \
+                     {safe_err}",
+                    bot.id,
+                    bot.label
+                );
+                if first_safe_error.is_none() {
+                    first_safe_error = Some(safe_err);
+                }
+            }
+        }
+    }
+
+    if sent > 0 {
+        log::info!(
+            "[web-remote] sent web access URL to {sent}/{} Telegram bot(s)",
+            sent + failed
+        );
+        return Ok(WebRemoteTelegramSendResult {
+            sent,
+            failed,
+            skipped,
+        });
+    }
+
+    let first_safe = first_safe_error.unwrap_or_else(|| "unknown error".to_string());
+    Err(format!(
+        "Failed to send URL to Telegram ({failed} bot(s) failed): {first_safe}"
+    ))
+}
+
+async fn deliver_web_remote_url_to_telegram_with<
+    LoadSettings,
+    LoadSettingsFut,
+    ReadToken,
+    Probe,
+    ProbeFut,
+    ListIfaces,
+    SendMessage,
+    SendFut,
+>(
+    ws_handle: &WebServerHandle,
+    require_startup_flag: bool,
+    mut deps: TelegramDeliveryDeps<LoadSettings, ReadToken, Probe, ListIfaces, SendMessage>,
+) -> Result<WebRemoteTelegramSendResult, String>
+where
+    LoadSettings: FnMut() -> LoadSettingsFut,
+    LoadSettingsFut: Future<Output = AppSettings>,
+    ReadToken: FnOnce() -> Result<String, String>,
+    Probe: FnOnce() -> ProbeFut,
+    ProbeFut: Future<Output = Option<TailscaleObservation>>,
+    ListIfaces: FnOnce() -> Vec<(String, IpAddr)>,
+    SendMessage: Fn(String, i64, String) -> SendFut,
+    SendFut: Future<Output = Result<(), String>>,
+{
+    let settings = (deps.load_settings)().await;
+    if require_startup_flag && !settings.web_server_send_url_to_telegram_on_start {
+        return Ok(WebRemoteTelegramSendResult {
+            sent: 0,
+            failed: 0,
+            skipped: 0,
+        });
+    }
+
+    let authorized = ensure_web_remote_open_allowed(&settings, ws_handle)?;
+    let (bind, port) = authorized
+        .endpoint
+        .as_ref()
+        .ok_or_else(|| "Web server is not owned by this app process".to_string())?;
+
+    if let Some(early) = precheck_telegram_bots(&settings.telegram_bots, require_startup_flag) {
+        return early;
+    }
+
+    let trimmed_token = (deps.read_token)()?.trim().to_string();
+    if trimmed_token.is_empty() {
+        return Err("Web access token is unavailable".into());
+    }
+
+    let observation = (deps.probe)().await;
+    let base =
+        resolve_telegram_web_base_url(bind, *port, observation.as_ref(), deps.list_interfaces)?;
+    let url = format!("{base}/?window=browser&remoteToken={trimmed_token}");
+
+    let current_settings = (deps.load_settings)().await;
+    if require_startup_flag && !current_settings.web_server_send_url_to_telegram_on_start {
+        return Ok(WebRemoteTelegramSendResult {
+            sent: 0,
+            failed: 0,
+            skipped: 0,
+        });
+    }
+    let revalidated = ensure_web_remote_open_allowed(&current_settings, ws_handle)?;
+    if revalidated != authorized {
+        return Err("Web server is not owned by this app process".into());
+    }
+
+    let (eligible, skipped) = partition_telegram_bots(&current_settings.telegram_bots, true);
+    if eligible.is_empty() {
+        return empty_eligible_result(require_startup_flag, skipped);
+    }
+
+    let bot_tokens: Vec<String> = current_settings
+        .telegram_bots
+        .iter()
+        .map(|bot| bot.token.trim().to_string())
+        .filter(|token| !token.is_empty())
+        .collect();
+    send_telegram_url_to_bots(
+        &eligible,
+        skipped,
+        &url,
+        &trimmed_token,
+        &bot_tokens,
+        &deps.send_message,
+    )
+    .await
+}
+
+async fn deliver_web_remote_url_production(
+    ws_handle: &WebServerHandle,
+    settings: &SettingsState,
+    web_token: &Arc<WebAccessToken>,
+    network: &OutboundNetwork,
+    require_startup_flag: bool,
+) -> Result<WebRemoteTelegramSendResult, String> {
+    let settings_for_load = Arc::clone(settings);
+    let token_for_read = Arc::clone(web_token);
+    let network_for_send = network.clone();
+    let deps = TelegramDeliveryDeps {
+        load_settings: move || {
+            let settings = Arc::clone(&settings_for_load);
+            async move { settings.read().await.clone() }
+        },
+        read_token: move || Ok(token_for_read.value().to_string()),
+        probe: probe_tailscale,
+        list_interfaces: || enumerate_host_interface_addrs().unwrap_or_default(),
+        send_message: move |token: String, chat_id: i64, text: String| {
+            let network = network_for_send.clone();
+            async move {
+                crate::telegram::api::send_message(&network, &token, chat_id, &text)
+                    .await
+                    .map_err(|err| err.to_string())
+            }
+        },
+    };
+    deliver_web_remote_url_to_telegram_with(ws_handle, require_startup_flag, deps).await
+}
+
+fn handle_startup_send_result(result: Result<WebRemoteTelegramSendResult, String>) {
+    if let Err(err) = result {
+        log::warn!("[web-remote] startup Telegram URL send aborted: {err}");
+    }
+}
+
+#[cfg(test)]
+async fn run_startup_send_with<
+    LoadSettings,
+    LoadSettingsFut,
+    ReadToken,
+    Probe,
+    ProbeFut,
+    ListIfaces,
+    SendMessage,
+    SendFut,
+>(
+    ws_handle: &WebServerHandle,
+    deps: TelegramDeliveryDeps<LoadSettings, ReadToken, Probe, ListIfaces, SendMessage>,
+) where
+    LoadSettings: FnMut() -> LoadSettingsFut,
+    LoadSettingsFut: Future<Output = AppSettings>,
+    ReadToken: FnOnce() -> Result<String, String>,
+    Probe: FnOnce() -> ProbeFut,
+    ProbeFut: Future<Output = Option<TailscaleObservation>>,
+    ListIfaces: FnOnce() -> Vec<(String, IpAddr)>,
+    SendMessage: Fn(String, i64, String) -> SendFut,
+    SendFut: Future<Output = Result<(), String>>,
+{
+    handle_startup_send_result(
+        deliver_web_remote_url_to_telegram_with(ws_handle, true, deps).await,
+    );
+}
+
+async fn run_startup_send(
+    ws_handle: WebServerHandle,
+    settings: SettingsState,
+    web_token: Arc<WebAccessToken>,
+    network: OutboundNetwork,
+) {
+    handle_startup_send_result(
+        deliver_web_remote_url_production(&ws_handle, &settings, &web_token, &network, true).await,
+    );
+}
+
+pub(crate) fn spawn_startup_web_url_telegram_send(
+    app_handle: tauri::AppHandle,
+    ws_handle: WebServerHandle,
+    settings: SettingsState,
+    web_token: Arc<WebAccessToken>,
+    cancel: tokio_util::sync::CancellationToken,
+) {
+    let network = app_handle.state::<OutboundNetwork>().inner().clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::select! {
+            () = cancel.cancelled() => {}
+            () = run_startup_send(ws_handle, settings, web_token, network) => {}
+        }
+    });
+}
+
+#[tauri::command]
+pub async fn send_web_remote_url_to_telegram(
+    ws_handle: State<'_, WebServerHandle>,
+    settings: State<'_, SettingsState>,
+    web_token: State<'_, Arc<WebAccessToken>>,
+    network: State<'_, OutboundNetwork>,
+) -> Result<WebRemoteTelegramSendResult, String> {
+    deliver_web_remote_url_production(&ws_handle, &settings, &web_token, &network, false).await
+}
+
 pub(crate) fn dispatch_web_remote<R, F>(invoke: tauri::ipc::Invoke<R>, fallback: &F) -> bool
 where
     R: tauri::Runtime,
     F: Fn(tauri::ipc::Invoke<R>) -> bool,
 {
-    let handler: fn(tauri::ipc::Invoke<R>) -> bool =
-        tauri::generate_handler![get_web_remote_access_info, copy_web_remote_url];
+    let handler: fn(tauri::ipc::Invoke<R>) -> bool = tauri::generate_handler![
+        get_web_remote_access_info,
+        copy_web_remote_url,
+        send_web_remote_url_to_telegram
+    ];
     match invoke.message.command() {
-        "get_web_remote_access_info" | "copy_web_remote_url" => handler(invoke),
+        "get_web_remote_access_info"
+        | "copy_web_remote_url"
+        | "send_web_remote_url_to_telegram" => handler(invoke),
         _ => fallback(invoke),
     }
 }

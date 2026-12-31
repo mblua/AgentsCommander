@@ -10,6 +10,9 @@ use super::*;
 use crate::process::tailscale::TailscaleServeEntry;
 use crate::web_server::{ServerTask, WebServerLifecycle};
 
+mod telegram;
+mod ws_bridge;
+
 const TEST_DNS: &str = "dev-box-1.tail0000.ts.net";
 const TEST_TOKEN: &str = "example-token-0000";
 const TEST_TOKEN_RAW: &str = "example-token-0000\n";
@@ -611,6 +614,7 @@ fn dispatch_web_remote_routes_new_commands_and_preserves_fallback() {
     for (cmd, expected_field) in [
         ("get_web_remote_access_info", "`settings`"),
         ("copy_web_remote_url", "`wsHandle`"),
+        ("send_web_remote_url_to_telegram", "`wsHandle`"),
     ] {
         let (response, calls) = crate::test_support::invoke_counting_fallback(
             tauri::test::mock_builder(),
@@ -632,6 +636,9 @@ fn dispatch_web_remote_routes_new_commands_and_preserves_fallback() {
         "Get_web_remote_access_info",
         "copy_web_remote_ur",
         "copy_web_remote_url_x",
+        "send_web_remote_url_to_telegra",
+        "Send_web_remote_url_to_telegram",
+        "send_web_remote_url_to_telegram_x",
     ] {
         let (response, calls) = crate::test_support::invoke_counting_fallback(
             tauri::test::mock_builder(),
