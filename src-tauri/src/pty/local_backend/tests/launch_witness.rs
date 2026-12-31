@@ -1,18 +1,12 @@
 use super::*;
 use crate::session::manager::SessionManager;
 
-fn test_backend() -> (LocalProcessBackend, tauri::App) {
+fn test_backend() -> LocalProcessBackend {
     let session_mgr = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
-    let app = crate::test_support::test_builder()
-        .build(tauri::test::mock_context(tauri::test::noop_assets()))
-        .expect("build launch-witness test app");
-    let git_watcher = GitWatcher::new(session_mgr, app.handle().clone());
+    let git_watcher = GitWatcher::new_headless_for_tests(session_mgr);
     let idle_detector = IdleDetector::new(|_| {}, |_| {});
     let output_senders: OutputSenderMap = Arc::new(Mutex::new(HashMap::new()));
-    (
-        LocalProcessBackend::new(output_senders, idle_detector, git_watcher, None),
-        app,
-    )
+    LocalProcessBackend::new(output_senders, idle_detector, git_watcher, None)
 }
 
 fn spawn_spec(cmd: &str, args: &[&str]) -> BackendSpawnSpec {
@@ -44,7 +38,7 @@ fn spawn_spec(cmd: &str, args: &[&str]) -> BackendSpawnSpec {
 
 #[test]
 fn local_spawn_witness_unset_when_spawn_command_fails() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
 
     // A `.exe` name is launched directly on every OS. Without it, Windows
     // wraps the command in `cmd.exe /C`, which does start (and so is
@@ -92,7 +86,7 @@ fn env_value<'a>(launch: &'a PreflightLaunch, key: &str) -> Option<&'a str> {
 
 #[test]
 fn full_env_has_configured_credential_and_term() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     let dir = tempfile::tempdir().expect("tempdir");
     let request = preflight_request(&dir.path().to_string_lossy());
     let launch = backend.prepare_preflight_launch(request).expect("launch");
@@ -105,7 +99,7 @@ fn full_env_has_configured_credential_and_term() {
 
 #[test]
 fn removed_key_is_absent() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     let dir = tempfile::tempdir().expect("tempdir");
     let mut request = preflight_request(&dir.path().to_string_lossy());
     request.env_remove_keys = vec!["AC_PF_ABSENT_3516".to_string()];
@@ -121,7 +115,7 @@ fn removed_key_is_absent() {
 
 #[test]
 fn cwd_is_normalized() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     let dir = tempfile::tempdir().expect("tempdir");
     let plain = dir.path().to_string_lossy().to_string();
     let input = if cfg!(windows) {
@@ -143,7 +137,7 @@ fn cwd_is_normalized() {
 
 #[test]
 fn argv_matches_cli_adapter() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     let dir = tempfile::tempdir().expect("tempdir");
     let mut request = preflight_request(&dir.path().to_string_lossy());
     request.args = vec!["a b".to_string()];
@@ -207,7 +201,7 @@ async fn run_script_in(
     dir_name: &str,
     host_shell: Option<crate::pty::backend::ResolvedAgentHostShell>,
 ) {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     let root = tempfile::tempdir().expect("tempdir");
     let request = script_request(root.path(), dir_name, host_shell);
     let launch = backend.prepare_preflight_launch(request).expect("launch");
@@ -256,7 +250,7 @@ async fn windows_cmd_adapter_matches_cli() {
             args: Vec::new(),
         })
     };
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     let root = tempfile::tempdir().expect("tempdir");
     let error = backend
         .prepare_preflight_launch(script_request(root.path(), "a b", cmd()))
@@ -269,7 +263,7 @@ async fn windows_cmd_adapter_matches_cli() {
 
 #[test]
 fn default_trait_method_refuses() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     let dir = tempfile::tempdir().expect("tempdir");
     let request = preflight_request(&dir.path().to_string_lossy());
     let error = crate::pty::manager::PtyManager::new_for_test(Arc::new(backend))
@@ -384,7 +378,7 @@ fn issue_3317_reaper_wait_error_is_ambiguous() {
 
 #[test]
 fn issue_3317_real_kill_observed_proves_child_exit() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     #[cfg(windows)]
     let spec = spawn_spec("cmd.exe", &["/C", "ping", "-n", "30", "127.0.0.1"]);
     #[cfg(not(windows))]
@@ -408,7 +402,7 @@ fn issue_3317_real_kill_observed_proves_child_exit() {
 
 #[test]
 fn issue_3317_real_kill_of_exited_child_is_observed() {
-    let (backend, _app) = test_backend();
+    let backend = test_backend();
     #[cfg(windows)]
     let spec = spawn_spec("cmd.exe", &["/C", "exit", "0"]);
     #[cfg(not(windows))]
@@ -427,4 +421,69 @@ fn issue_3317_real_kill_of_exited_child_is_observed() {
         backend.kill_observed(id),
         Ok(NativeExit::Observed)
     ));
+}
+
+/// Kills the session and polls its evidence until it settles.
+fn settle(backend: &LocalProcessBackend, id: Uuid) -> Result<(), &'static str> {
+    let mut evidence = backend.kill_with_evidence(id).expect("kill the session");
+    let mut settled = None;
+    wait_until("the kill evidence", || {
+        settled = evidence.settled();
+        settled.is_some()
+    });
+    settled.unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn issue_6153_settled_kill_leaves_no_process() {
+    let backend = test_backend();
+    let dir = tempfile::tempdir().expect("tempdir");
+    for (name, trap) in [("plain", ""), ("ignores-hup", "trap '' HUP; ")] {
+        let ready = dir.path().join(name);
+        let script = format!("{trap}: > '{}'; while :; do sleep 1; done", ready.display());
+        let spec = spawn_spec("/bin/sh", &["-c", &script]);
+        let id = spec.id;
+        backend.spawn_sync(spec).expect("spawn the shell");
+        wait_until("the shell", || ready.exists());
+        let pid = {
+            let ptys = backend.ptys.lock().unwrap();
+            ptys[&id].child.as_ref().unwrap().process_id().unwrap()
+        };
+        let alive = || {
+            // SAFETY: signal 0 only checks that the pid exists; no memory is involved.
+            unsafe { libc::kill(pid as libc::pid_t, 0) == 0 }
+        };
+        assert!(alive(), "{name}");
+        assert_eq!(settle(&backend, id), Ok(()), "{name}");
+        assert!(!alive(), "{name} is gone and reaped");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn issue_6153_settled_kill_empties_the_job() {
+    let backend = test_backend();
+    let spawn = || {
+        let spec = spawn_spec("cmd.exe", &["/C", "ping", "-n", "30", "127.0.0.1"]);
+        let id = spec.id;
+        backend.spawn_sync(spec).expect("spawn the wrapper");
+        id
+    };
+    let id = spawn();
+    wait_until("the grandchild", || {
+        let ptys = backend.ptys.lock().unwrap();
+        let job = ptys[&id].job.as_ref().expect("contained child");
+        job.active_processes().expect("job accounting") >= 2
+    });
+    // `Ok` already requires zero processes in the Job.
+    assert_eq!(settle(&backend, id), Ok(()));
+
+    let id = spawn();
+    let job = {
+        let mut ptys = backend.ptys.lock().unwrap();
+        ptys.get_mut(&id).unwrap().job.take()
+    };
+    drop(job);
+    assert_eq!(settle(&backend, id), Err("exit-uncontained"));
 }

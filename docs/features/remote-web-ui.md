@@ -24,13 +24,60 @@ The globe button in the sidebar titlebar carries a status dot and opens the web 
 | `Port <n> is in use` | Something is listening on that port, and it is not this instance. |
 | `Web server status unavailable` | AC could not read the status. |
 
-The menu repeats the state as `Running`, `Listening`, `Stopped`, `Stopped · bind failed`, `Port in use` or `Unknown`, shows the base URL it would serve (`http://<bind>:<port>`), and gives you the controls: a toggle that starts or stops the server, a restart, a BIND section holding an address chooser and the port editor, and an action that opens the served page in your browser.
+The menu repeats the state as `Running`, `Listening`, `Stopped`, `Stopped · bind failed`, `Port in use` or `Unknown`, shows the resolved browser URL without the token (the Tailscale HTTPS or MagicDNS URL when reachable, otherwise the local URL), and gives you the controls: `Start Server` / `Stop Server`, `Restart Server`, a BIND section holding an address chooser and the port editor, `Open in Browser`, and `Copy URL`. `Open in Browser` and `Copy URL` are also available under `Settings -> General -> Network & remote access -> Web Remote Access`.
 
 The toggle follows the running server rather than the setting. Starting writes `webServerEnabled: true` only once the server has actually started, so an attempt that fails in front of you does not leave the server enabled for every future launch; stopping writes `false` immediately. To change that setting without starting or stopping anything, use the `Enable web server` checkbox in Settings.
+
+The question board button also starts it, for the current session only. If the server is off and the configured address is loopback, such as the default `127.0.0.1`, the click starts it and opens the board. The click does not change `webServerEnabled`, so the next launch behaves as before, and it works the same when `settings.50.personal.no-git.json` sets that key to `false`. The server runs until you stop it from the menu or close AC. With any other address the click opens no listener and tells you to start the server from the web server menu. While the server runs with `webServerEnabled` off, the menu shows `Running` and keeps both `Open in Browser` and `Copy URL` disabled. To start the server at every launch, check `Enable web server` in Settings and save.
 
 The port editor validates before saving. A value outside 1 to 65535 is refused with `Port must be 1 to 65535`, and saving a new port restarts a running server so the change takes effect.
 
 **The bind address is edited from the menu**, in the BIND section's ADDR row: see [Bind address](#bind-address) below for what the chooser offers. Give the choice a moment's thought each time, because the bind address is what decides whether anything outside the machine can reach the listener.
+
+## Access over Tailscale (recommended)
+
+Use `tailscale serve` to reach AgentsCommander from another device on your tailnet without widening the bind address or adding firewall rules. AgentsCommander stays bound to `127.0.0.1` (`Localhost only`), Tailscale Serve terminates HTTPS with an automatic tailnet TLS certificate (for example `https://my-machine.tail1234.ts.net`), and AC's browser client automatically connects over `wss:`.
+
+**Prerequisites:**
+
+- Tailscale installed on both devices and signed in to the same tailnet.
+- MagicDNS and HTTPS certificates enabled on your tailnet (Tailscale Admin Console -> DNS). If HTTPS certificates are not yet enabled, `tailscale serve` prints a one-time web consent link to turn them on and notes that machine and tailnet names appear in public Certificate Transparency logs.
+
+**Setup:**
+
+1. Keep AC bound to `127.0.0.1` (`Localhost only`) and start the web server on its default or chosen port (for example `8765`).
+2. Run once on the host machine, substituting AC's configured web server port:
+
+   ```sh
+   tailscale serve --bg 8765
+   ```
+
+   `--bg` keeps the rule active across reboots until you turn it off. If HTTPS port `443` is already in use on this machine, pick another HTTPS port, for example `tailscale serve --bg --https=8443 8765`.
+   - **Linux:** if `tailscale serve` asks for root privileges, run `sudo tailscale set --operator=$USER` once so your account can manage `tailscale serve` without `sudo`.
+   - **macOS:** on the Mac App Store build, invoke `/Applications/Tailscale.app/Contents/MacOS/Tailscale`; on the Standalone build, you can install `/usr/local/bin/tailscale` from Tailscale Settings -> CLI integration.
+3. Reopen the web server menu (or `Settings -> General -> Network & remote access -> Web Remote Access`) and click **Copy URL** or **Open in Browser**.
+
+**How AgentsCommander chooses the URL:**
+
+- **Matching HTTPS Serve rule (`Via Tailscale Serve (HTTPS)`):** when Tailscale is running with MagicDNS enabled and an HTTPS root (`/`) `tailscale serve` proxy targets AC's bind and port, AC offers `https://<MagicDNS-name>` (port `443`) or `https://<MagicDNS-name>:<serve-port>`.
+- **Direct Tailscale bind (`Via Tailscale (HTTP)`):** when Tailscale is running with MagicDNS enabled, no matching Serve rule exists, and AC is bound to a Tailscale IP or `0.0.0.0` / `::`, AC offers `http://<MagicDNS-name>:<port>`.
+- **Fallback to local URL:** in every other case (Tailscale not installed, stopped, MagicDNS disabled, CLI error or timeout, or a loopback/LAN bind without Serve), AC keeps the local URL unchanged. When Tailscale is running with MagicDNS but cannot reach AC, the menu and Web Remote Access settings display `Reach over HTTPS on your tailnet:` with the exact `tailscale serve --bg <port>` command for your configured port (and, if the bind is not `127.0.0.1`, `Switch bind to Localhost only (127.0.0.1) first.`). When Tailscale is unavailable on a `127.0.0.1` bind, the menu shows a brief tip (`Tip: Tailscale Serve can share this port securely on your tailnet.`) instead.
+
+AC runs only read-only Tailscale status checks (`tailscale status --json --peers=false` and `tailscale serve status --json`). It never installs Tailscale, never modifies `tailscale serve`, and never configures `tailscale funnel` (public internet exposure is out of scope).
+
+**Undo safely:**
+
+Run `tailscale serve status` to list active rules and confirm which `--https` port AC uses. Turn off only AgentsCommander's rule:
+
+```sh
+tailscale serve --https=443 off
+```
+
+Replace `443` with your custom `--https` port if you chose one. Do not use `tailscale serve reset` unless you want to clear **every** `tailscale serve` entry on the machine, including rules belonging to other apps; use `off` to remove a single rule.
+
+**Token warning:**
+
+The URL displayed in the menu and Settings omits the token, while the URL copied by **Copy URL** includes `remoteToken`. Treat that copied URL as a password for your running AC sessions (full terminal view and input): the UI reminds you with `Copied URL includes your access token — treat it like a password.`. Share it only with your own trusted device, and never paste it into tickets, chat, logs, or screenshots.
 
 ## Connecting from another device
 
@@ -58,7 +105,7 @@ What is not there:
 
 The credential is the per-instance `web-token.txt` file in the [version-selected configuration directory](portable-instances.md#config-directory-rule). It is **separate** from the CLI `master-token.txt` and separate again from control-plane API client tokens; the three are not interchangeable.
 
-**Development builds skip token validation entirely.** Both `/ws` and `/api/sessions` check the token only in release builds, so a debug build reachable on the network has no credential in front of it.
+All builds (both development and release) enforce token validation unconditionally on static routes, `/ws`, and `/api/sessions`.
 
 Treat that token, and any URL or browser state carrying it, as a password: use it only with a trusted client, and never commit it or paste it into tickets, chat, logs or screenshots.
 
@@ -86,10 +133,9 @@ The titlebar Web Server popover exposes the bind address next to the port
 - **All interfaces (0.0.0.0)** - binds every adapter, so it survives DHCP address
   changes. It also means **any device on your network can reach this server**,
   which gives that device the same control over your sessions that the desktop UI
-  has, including sending input to terminals. Release builds protect the web UI
-  with a token that travels as a plain-text URL parameter over plain HTTP, so it
-  is observable on the network path; **development builds skip token validation
-  entirely and are not protected at all**. Prefer `Localhost only` unless you
+  has, including sending input to terminals. All builds require the web token,
+  and over plain HTTP that token travels in plain text as a URL parameter and is
+  observable on the network path. Prefer `Localhost only` unless you
   specifically need LAN access and trust every device on that network.
 - Every IPv4 address currently assigned to a network adapter, with its adapter
   name. Virtual and tunnel adapters (WSL, Tailscale, VPNs) are grouped and

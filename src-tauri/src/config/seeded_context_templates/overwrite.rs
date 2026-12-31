@@ -1,19 +1,20 @@
 //! User actions on a project context template update: dismiss it or overwrite with the default.
 //! Checks the expected file and default hashes, writes a unique `.bak` backup, then replaces
 //! the file and records the new state; also de-duplicates pending update entries.
-//! State loading and hash checks live in the parent `seeded_context_templates` module.
-//! The atomic replace lives in `crate::config::session_context`.
+//! State loading and hash checks live in `state` and `retire`.
+//! The atomic replace lives in `session_context::templates::publication`.
 
-use super::{
-    actionable_project_spec_by_filename, display_path, load_state, persist_state_strict,
-    read_validated_snapshot, sha256_hex, validate_expected_hashes, validate_project_ac_root,
+use super::retire::validate_expected_hashes;
+use super::specs::actionable_project_spec_by_filename;
+use super::state::{
+    display_path, load_state, persist_state_strict, read_validated_snapshot, sha256_hex,
     ContextPublication, ContextTemplateExecution, ContextTemplateOverwriteResult,
     ContextTemplateUpdate, LoadedState, SeededContextTemplateSpec, CONTEXT_TEMPLATE_CHANGED,
     CONTEXT_TEMPLATE_DEFAULT_CHANGED,
 };
-use crate::config::session_context::atomically_replace_context_template;
+use super::sync::{create_backup, validate_project_ac_root};
+use crate::config::session_context::templates::publication::atomically_replace_context_template;
 use std::collections::HashSet;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub fn dismiss_context_template_update(
@@ -174,78 +175,6 @@ where
         persist(ac_root, &loaded).map(|()| result),
         publication,
     )
-}
-
-pub(crate) fn create_backup(path: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
-    let parent = path.parent().ok_or_else(|| {
-        format!(
-            "Could not resolve parent directory for context template {}",
-            path.display()
-        )
-    })?;
-    let filename = path
-        .file_name()
-        .and_then(std::ffi::OsStr::to_str)
-        .ok_or_else(|| format!("Invalid context template filename {}", path.display()))?;
-    let timestamp = chrono::Utc::now().format("%Y%m%d-%H%M%SZ").to_string();
-
-    for index in 0..1000_u32 {
-        let backup_name = match index {
-            0 => format!("{filename}.bak"),
-            1 => format!("{filename}.{timestamp}.bak"),
-            n => format!("{filename}.{timestamp}.{n}.bak"),
-        };
-        let backup_path = parent.join(backup_name);
-        let mut file =
-            match crate::filesystem::context_templates::create_template_stage(&backup_path) {
-                Ok(file) => file,
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => {
-                    return Err(format!(
-                        "Failed to create backup context template {}: {}",
-                        backup_path.display(),
-                        e
-                    ))
-                }
-            };
-        if let Err(e) = file.write_all(bytes) {
-            return Err(format!(
-                "Failed to write backup context template {}: {}",
-                backup_path.display(),
-                e
-            ));
-        }
-        if let Err(e) = file.flush() {
-            return Err(format!(
-                "Failed to flush backup context template {}: {}",
-                backup_path.display(),
-                e
-            ));
-        }
-        if let Err(e) = file.sync_all() {
-            return Err(format!(
-                "Failed to sync backup context template {}: {}",
-                backup_path.display(),
-                e
-            ));
-        }
-        drop(file);
-        if let Ok(dir) = crate::filesystem::context_templates::open_template_directory(parent) {
-            if let Err(e) = dir.sync_all() {
-                log::warn!(
-                    "[context-templates] failed to sync backup directory {}: {}",
-                    parent.display(),
-                    e
-                );
-            }
-        }
-        return Ok(backup_path);
-    }
-
-    Err(format!(
-        "Failed to create a unique backup path for {}",
-        path.display()
-    ))
 }
 
 pub fn dedupe_context_template_updates(updates: &mut Vec<ContextTemplateUpdate>) {

@@ -263,7 +263,7 @@ async fn external_edit_during_reload_is_kept() {
     let edited = path.clone();
     let ctl = FakeHyprctl {
         on_reload: Some(Box::new(move || {
-            std::fs::write(&edited, "external\n").unwrap()
+            std::fs::write(&edited, "external\n").unwrap();
         })),
         ..FakeHyprctl::default()
     }

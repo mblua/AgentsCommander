@@ -15,9 +15,9 @@ use std::path::{Path, PathBuf};
 
 use crate::cli::workgroup::write_project_registration_refresh;
 use crate::config::projects::{register_existing_project, ProjectError};
+use crate::config::settings::instance::instance_settings_target;
 use crate::config::settings::{
-    instance_settings_target, load_settings_for_cli_strict, project_state_has_structural,
-    resync_project_state_from_runtime,
+    load_settings_for_cli_strict, project_state_has_structural, resync_project_state_from_runtime,
 };
 
 #[derive(Args)]

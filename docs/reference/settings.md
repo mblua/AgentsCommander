@@ -74,6 +74,7 @@ A minimal `settings.30.instance.no-git.json`:
   ],
   "telegramBots": [],
   "raiseTerminalOnClick": true,
+  "autoHideGroupRail": true,
   "voiceToTextEnabled": false,
   "geminiApiKey": "",
   "geminiModel": "gemini-2.5-flash",
@@ -121,6 +122,7 @@ The catalog entry's own `autoUpdate` field is inert: only `agentAutoUpdateByComm
 | `envs` | `CodingAgentEnv[]` | `[]` | Environment rows applied at spawn. See below. |
 | `isolatedHome` | bool | `false` | Provide an isolated `CODEX_HOME` at spawn (Codex). |
 | `instructionsFilename` | string \| null | `null` | Bare `.md` filename AC writes into the agent root at launch. |
+| `instructionsMaxBytes` | number \| absent | absent | Maximum size, in UTF-8 bytes, of the generated instructions file. When the file is larger, AC warns at launch and the session starts anyway. For Antigravity, AC splits the content into files of at most this size. Absent or unusable (`0`, negative, fractional, not a number, or above 4294967295) uses the agent's default. See [Instructions file size limit](../integrations/coding-agents.md#instructions-file-size-limit). |
 | `contextRegex` | string \| null | `null` | Regex pattern for the per-agent context scraper reading. Absent or blank disables the reading; the value is used byte-for-byte (never trimmed). |
 | `blockingMenus` | `BlockingMenuEntry[]` \| absent | absent | Legacy. Moved to `blocking-menus.50.personal.no-git.json` on the first start after upgrade and then absent, unless the migration could not run (see [Menu guard](#menu-guard)); while present it applies as before. |
 | `backend` | `AgentBackendConfig` | `{ "kind": "local" }` | Runtime backend. See below. |
@@ -378,6 +380,7 @@ installer behavior are unchanged.
 | `sidebarAlwaysOnTop` | bool | `false` | Pin sidebar above other windows. |
 | `mainAlwaysOnTop` | bool | `false` | Pin the unified main window. |
 | `raiseTerminalOnClick` | bool | `true` | Raise the terminal window when clicking a session. |
+| `autoHideGroupRail` | bool | `true` | Hide the group rail and show it over the sidebar when the pointer reaches the window edge. |
 | `mainSidebarWidth` | number | platform-default | Sidebar pane width inside the main window. Clamped to `[200, 600]`. |
 | `mainSidebarSide` | `"left" \| "right"` | `"right"` | Side of the main window where the sidebar lives. |
 | `mainZoom` / `terminalZoom` / `sidebarZoom` | number | `1.0` | Per-window zoom (1.0 = 100%). |
@@ -408,7 +411,7 @@ The main window's placement is the pair `mainGeometry` + `mainWindowDisplayState
 
 While the app runs, AC coalesces moves and resizes for 500 ms and then saves both keys. On every accepted quit route it awaits one flush of the latest placement for at most 2 seconds before quitting; a flush that times out or fails logs the failure and the quit continues, so the next start uses the placement already on disk.
 
-At startup AC converts the saved physical rectangle to logical pixels and restores it when it is still visible on a connected monitor (more than a 50 px overlap in both axes). An off-screen rectangle falls back to the centered default: no larger than 1400x900, centered on the primary monitor (with no monitor reported, AC assumes a 1920x1080 screen at the origin). A saved `"maximized"` state is requested after the window opens; if maximizing fails, AC logs a warning and leaves the window normal. On a testable build, a launch placement (`AC_TEST_WINDOW_PLACEMENT` or its CLI flags) overrides both saved keys for that launch. See [Windowing and multimonitor tests](../testing/10-windowing-and-multimonitor.md).
+At startup AC converts the saved physical rectangle to logical pixels and restores it when it is still visible on a connected monitor (more than a 50 px overlap in both axes). An off-screen rectangle falls back to the centered default: no larger than 1400x900, centered on the primary monitor (with no monitor reported, AC assumes a 1920x1080 screen at the origin). A saved `"maximized"` state is requested after the window opens; if maximizing fails, AC logs a warning and leaves the window normal. On a testable build, a launch placement (`AC_TEST_WINDOW_PLACEMENT` or its CLI flags) overrides both saved keys for that launch.
 
 Every writer that saves the whole settings object keeps a present, non-`null` on-disk value of each key, so unrelated settings saves do not clobber a hand-edited placement; a missing key or an explicit `null` counts as absent and can be filled from the caller's value. The narrow placement command is the only writer that changes the values deliberately. A window move or an accepted quit rewrites them, so edit these keys while AC is closed.
 
@@ -433,7 +436,7 @@ Idle teams (orchestrators plus agent-owned sessions) close themselves after a ti
 |---|---|---|---|
 | `coordinatorAutoCloseEnabled` | bool | `true` | Master switch for auto-close. When false, idle teams are never closed (the idle badge still shows). |
 | `coordinatorAutoCloseMinutes` | u32 | `60` | Idle minutes before a team is auto-closed. `0` also disables auto-close. |
-| `coordinatorAutoCloseSkipTelegramAssigned` | bool | `false` | When true, auto-close skips sessions with Telegram assigned. Other sessions keep following the normal auto-close rules. |
+| `coordinatorAutoCloseSkipTelegramAssigned` | bool | `true` | When true, auto-close skips sessions with Telegram assigned. Other sessions keep following the normal auto-close rules. |
 | `coordinatorCascadeCloseEnabled` | bool | `true` | When true, manually closing an orchestrator also closes its team agents (cascade). When false, only the orchestrator closes. |
 | `coordinatorIdleBadgeYellowMinutes` | u32 | `30` | Idle minutes at which the orchestrator idle badge turns yellow. |
 | `coordinatorIdleBadgeRedMinutes` | u32 | `60` | Idle minutes at which the orchestrator idle badge turns red. |
@@ -540,9 +543,10 @@ distributed agents. The API's IP/ADDRESS display and `apiServerEnabled`,
 `apiServerBind`, and `apiServerPort` do not configure the web listener.
 
 The safe defaults remain `webServerEnabled: false` and
-`webServerBind: "127.0.0.1"`. External access is an explicit opt-in, and it
-exposes live terminal content to every party that can reach and authenticate to
-the listener.
+`webServerBind: "127.0.0.1"`. The question board button can start the server for
+the current session, only on a loopback address and without changing these
+settings. External access is an explicit opt-in, and it exposes live terminal
+content to every party that can reach and authenticate to the listener.
 
 To configure Web Remote Access for a trusted LAN:
 

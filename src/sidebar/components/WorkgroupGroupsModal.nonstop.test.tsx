@@ -4,9 +4,21 @@ import { render } from "solid-js/web";
 import type { TelegramBotConfig, WorkgroupGroupsConfig } from "../../shared/types";
 import { __setTransportForTests } from "../../shared/ipc";
 import { FakeTransport } from "../../shared/testing/fake-transport";
-import { __disposeSettingsSubscriptionsForTests, settingsStore } from "../../shared/stores/settings";
-import { baseSettings, click, resetUiStoresForTests, waitFor } from "../../shared/testing/ui-harness";
-import { defaultGroupsConfig, defaultNonStop, workgroupGroupsStore } from "../stores/workgroup-groups";
+import {
+  __disposeSettingsSubscriptionsForTests,
+  settingsStore
+} from "../../shared/stores/settings";
+import {
+  baseSettings,
+  click,
+  resetUiStoresForTests,
+  waitFor
+} from "../../shared/testing/ui-harness";
+import {
+  defaultGroupsConfig,
+  defaultNonStop,
+  workgroupGroupsStore
+} from "../stores/workgroup-groups";
 import WorkgroupGroupsModal from "./WorkgroupGroupsModal";
 
 // Modal Non-stop section: the modal-local cloneConfig BLOCKER (dev-webpage-ui
@@ -31,7 +43,11 @@ function mountModal() {
   const root = document.createElement("div");
   document.body.appendChild(root);
   const dispose = render(
-    () => <WorkgroupGroupsModal projectPath={projectPath} projectName="Project" onClose={() => {}} />,
+    () => <WorkgroupGroupsModal
+      projectPath={projectPath}
+      projectName="Project"
+      onClose={() => {}}
+    />,
     root
   );
   return () => {
@@ -79,7 +95,8 @@ describe("WorkgroupGroupsModal Non-stop section", () => {
       // Save immediately, without touching the Non-stop section.
       click(target<HTMLButtonElement>("workgroupGroups.save")!);
       await waitFor(() => {
-        const sent = fake.lastCall("update_project_groups")?.args.config as WorkgroupGroupsConfig | undefined;
+        const sent = fake.lastCall("update_project_groups")?.args.config as
+          WorkgroupGroupsConfig | undefined;
         expect(sent?.nonStop).toMatchObject({
           show: true,
           name: "Watcher",
@@ -169,7 +186,9 @@ describe("WorkgroupGroupsModal Non-stop sound is platform-independent", () => {
       expect(target<HTMLInputElement>("workgroupGroups.nonstop.soundSeconds")!.disabled).toBe(true);
       click(target<HTMLInputElement>("workgroupGroups.nonstop.soundEnabled")!);
       await waitFor(() =>
-        expect(target<HTMLInputElement>("workgroupGroups.nonstop.soundSeconds")!.disabled).toBe(false)
+        expect(
+          target<HTMLInputElement>("workgroupGroups.nonstop.soundSeconds")!.disabled
+        ).toBe(false)
       );
     } finally {
       unmount();
@@ -197,10 +216,18 @@ describe("WorkgroupGroupsModal reads Telegram bots from settingsStore", () => {
 
   function botLabels(): string[] {
     const select = target<HTMLSelectElement>("workgroupGroups.nonstop.telegramBot");
-    return [...(select?.options ?? [])].filter((o) => o.value !== "").map((o) => o.textContent ?? "");
+    return [...(select?.options ?? [])]
+      .filter((o) => o.value !== "")
+      .map((o) => o.textContent ?? "");
   }
 
-  const bot = (id: string, label: string): TelegramBotConfig => ({ id, label, token: "t", chatId: 1, color: "#000" });
+  const bot = (id: string, label: string): TelegramBotConfig => ({
+    id,
+    label,
+    token: "t",
+    chatId: 1,
+    color: "#000"
+  });
 
   async function setUp(bots: TelegramBotConfig[]) {
     const fake = new FakeTransport();

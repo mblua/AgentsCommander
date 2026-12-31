@@ -20,6 +20,7 @@ import type {
   AgentUpdateResult,
   AgentUpdateResultWire,
   AgentUpdateStatus,
+  PacmanSkip,
   InstallState,
 } from "../shared/types";
 import { toastStore } from "../shared/stores/toasts";
@@ -92,12 +93,41 @@ export const BATCH_CANCEL_FAILED_TOAST = "Could not cancel coding agent updates.
  * event and snapshot paths; `resetAgentUpdateForTests` clears it.
  */
 const shownFailures = new Set<string>();
+const shownPacman = new Set<string>();
+const pacmanTag = "agent-update-pacman";
+let pacmanMessages: string[] = [];
+
+function showPacmanSkips(skips: PacmanSkip[] = []): void {
+  if (!skips.length) return;
+  if (!toastStore.items.some((item) => item.tag === pacmanTag && !item.exiting)) {
+    pacmanMessages = [];
+  }
+  const previous = pacmanMessages.length;
+  for (const { command, label, saved } of skips) {
+    if (shownPacman.has(command)) continue;
+    shownPacman.add(command);
+    const action = saved ? "turned off" : "skipped";
+    const failure = saved ? "" : " Could not save the setting.";
+    pacmanMessages.push(
+      `Auto-update ${action} for ${label} (${command}) because pacman manages it.${failure} ` +
+      `Update ${label} with your system (sudo pacman -Syu).`,
+    );
+  }
+  if (pacmanMessages.length > previous) {
+    toastStore.warning(pacmanMessages.join("\n"), {
+      tag: pacmanTag, durationMs: null, pinned: true,
+    });
+  }
+}
+
 
 /** Full store reset plus the failure-toast dedup set (tests only). */
 export function resetAgentUpdateForTests(): void {
   const [, setAgentUpdateState] = agentUpdateStore;
   setAgentUpdateState(agentUpdateInitialState());
   shownFailures.clear();
+  shownPacman.clear();
+  pacmanMessages = [];
 }
 
 /**
@@ -227,7 +257,10 @@ export function upsertNode(nodes: AgentUpdateNode[], node: AgentUpdateNode): Age
  * own is absent: nodes only shrink, so a snapshot can never resurrect a skipped
  * node, and a snapshot that predates a skip carries a superset the filter ignores.
  */
-export function mergeNodes(current: AgentUpdateNode[], incoming: AgentUpdateNode[]): AgentUpdateNode[] {
+export function mergeNodes(
+  current: AgentUpdateNode[],
+  incoming: AgentUpdateNode[]
+): AgentUpdateNode[] {
   if (current.length === 0) return incoming;
   return current
     .filter((node) => incoming.some((entry) => entry.command === node.command))
@@ -265,7 +298,10 @@ export function labelFor(state: AgentUpdateState, command: string): string {
  *  a snapshot's prompt is applied only when that prompt was not closed this boot.
  *  Results are normalized first, so every fold below classifies on the canonical shape;
  *  running/verifying/cancel arrays drop terminal rows; `cancelAllRequested` only ever ORs upward. */
-export function mergeSnapshot(current: AgentUpdateState, status: AgentUpdateStatus): AgentUpdateState {
+export function mergeSnapshot(
+  current: AgentUpdateState,
+  status: AgentUpdateStatus
+): AgentUpdateState {
   const results = mergeMissingResults(current.results, normalizeAgentUpdateResults(status.results));
   const cancelResponses = current.cancelResponses.filter((command) => !hasResult(results, command));
   // The batch latch is monotonic even across the finished boundary: a delayed `false`
@@ -282,7 +318,10 @@ export function mergeSnapshot(current: AgentUpdateState, status: AgentUpdateStat
     };
   }
   const running = withoutTerminal(unionRunning(current.running, status.running ?? []), results);
-  const verifying = withoutTerminal(unionRunning(current.verifying, status.verifying ?? []), results);
+  const verifying = withoutTerminal(
+    unionRunning(current.verifying, status.verifying ?? []),
+    results
+  );
   // A row that verifies is no longer running, whichever source reported it first.
   const runningWithoutVerifying = running.filter(
     (ref) => !verifying.some((entry) => entry.command === ref.command)
@@ -291,7 +330,9 @@ export function mergeSnapshot(current: AgentUpdateState, status: AgentUpdateStat
     unionRunning(current.cancelRequested, status.cancelRequested ?? []),
     results
   );
-  const prompt = status.prompt && !current.closedPrompts.includes(status.prompt.command) ? status.prompt : current.prompt;
+  const prompt = status.prompt && !current.closedPrompts.includes(status.prompt.command)
+    ? status.prompt
+    : current.prompt;
   const incomingNodes = status.nodes ?? [];
   // A snapshot computed BEFORE the pass started (inProgress false, nodes []) can be delivered
   // AFTER agent_updates_started on Tauri (§3.3): it carries no node information and must never shrink the store.
@@ -538,7 +579,8 @@ export async function wireAgentUpdateListeners(): Promise<UnlistenFn[]> {
         results: upsertResult(state.results, normalized),
       });
     }),
-    await onAgentUpdatesFinished(({ results }) => {
+    await onAgentUpdatesFinished(({ results, pacmanSkips }) => {
+      showPacmanSkips(pacmanSkips);
       // Authoritative. A surface that showed the pass with at least
       // one result enters the persistent summary and defers its failure toasts to
       // the close; every other surface keeps the immediate toasts.
@@ -568,6 +610,7 @@ export async function wireAgentUpdateListeners(): Promise<UnlistenFn[]> {
   AgentUpdateAPI.getStatus()
     .then((status) => {
       if (!status) return;
+      showPacmanSkips(status.pacmanSkips);
       setAgentUpdateState(mergeSnapshot(state, status));
       // Classify on the normalized results, never on the raw payload.
       if (!status.inProgress) {

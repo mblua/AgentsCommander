@@ -211,7 +211,7 @@ fn sanitized_child_env_removes_reserved_credentials_and_removed_keys() {
 }
 
 fn child_env_map() -> ContainerPathMap {
-    ContainerPathMap::new(r"C:\Users\maria\repo\.ac\wg-1\__agent_x", "/workspace").unwrap()
+    ContainerPathMap::new(r"C:\Users\tester\repo\.ac\wg-1\__agent_x", "/workspace").unwrap()
 }
 
 #[test]
@@ -220,9 +220,12 @@ fn container_child_env_translates_mappable_host_path_keys() {
         vec![
             (
                 CLAUDE_CONFIG_DIR_KEY.to_string(),
-                r"C:\Users\maria\repo\.ac\wg-1\__agent_x\.claude".to_string(),
+                r"C:\Users\tester\repo\.ac\wg-1\__agent_x\.claude".to_string(),
             ),
-            ("MY_VAR".to_string(), r"C:\Users\maria\.outside".to_string()),
+            (
+                "MY_VAR".to_string(),
+                r"C:\Users\tester\.outside".to_string(),
+            ),
         ],
         Vec::new(),
         &child_env_map(),
@@ -235,7 +238,10 @@ fn container_child_env_translates_mappable_host_path_keys() {
                 CLAUDE_CONFIG_DIR_KEY.to_string(),
                 "/workspace/.claude".to_string()
             ),
-            ("MY_VAR".to_string(), r"C:\Users\maria\.outside".to_string())
+            (
+                "MY_VAR".to_string(),
+                r"C:\Users\tester\.outside".to_string()
+            )
         ]
     );
     assert!(got.env_unset.is_empty());
@@ -248,7 +254,7 @@ fn container_child_env_unsets_unmappable_host_path_keys() {
         vec![
             (
                 CLAUDE_CONFIG_DIR_KEY.to_string(),
-                r"C:\Users\maria\.claude".to_string(),
+                r"C:\Users\tester\.claude".to_string(),
             ),
             (
                 crate::pty::container_paths::CODEX_HOME_KEY.to_string(),
@@ -290,7 +296,7 @@ fn container_child_env_removal_suppresses_unset_and_warning() {
     let got = container_child_env(
         vec![(
             CLAUDE_CONFIG_DIR_KEY.to_string(),
-            r"C:\Users\maria\.claude".to_string(),
+            r"C:\Users\tester\.claude".to_string(),
         )],
         vec![CLAUDE_CONFIG_DIR_KEY.to_string()],
         &child_env_map(),

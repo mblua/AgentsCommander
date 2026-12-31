@@ -85,7 +85,10 @@ describe("SettingsModal validateAgents", () => {
       agent("codex", [{ key: " ", value: "x", source: "user", enabled: true }]),
     ]);
     try {
-      await expectFooterError(rendered.root, 'Agent "Codex": Environment variable keys cannot be empty.');
+      await expectFooterError(
+        rendered.root,
+        'Agent "Codex": Environment variable keys cannot be empty.'
+      );
       expect(q<HTMLButtonElement>(rendered.root, "settings.save")!.disabled).toBe(true);
     } finally {
       rendered.cleanup();
@@ -136,6 +139,78 @@ describe("SettingsModal validateAgents", () => {
   });
 });
 
+describe("SettingsModal maximum instructions size", () => {
+  let cleanupDom: (() => void) | null = null;
+
+  beforeEach(() => {
+    cleanupDom = installBrowserDomStubs();
+    resetUiStoresForTests();
+  });
+
+  afterEach(() => {
+    cleanupDom?.();
+    cleanupDom = null;
+    resetUiStoresForTests();
+    document.body.replaceChildren();
+  });
+
+  async function typeMaxBytes(root: HTMLElement, shown: string, text: string): Promise<void> {
+    await ready(root);
+    q<HTMLButtonElement>(root, "settings.agentRow.0.toggle")!.click();
+    const testId = "settings.agentRow.0.instructionsMaxBytes";
+    await waitFor(() => expect(q(root, testId)).toBeTruthy());
+    const input = q<HTMLInputElement>(root, testId)!;
+    expect(input.value).toBe(shown);
+    input.value = text;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+
+  async function savedAgent(fake: FakeTransport, root: HTMLElement) {
+    await expectFooterError(root, "");
+    q<HTMLButtonElement>(root, "settings.save")!.click();
+    await waitFor(() => expect(fake.callsFor("save_settings_draft")).toHaveLength(1));
+    const { draft } = fake.lastCall("save_settings_draft")!.args;
+    return JSON.parse(JSON.stringify(draft)).agents[0];
+  }
+
+  it("saves a typed limit", async () => {
+    const { fake, rendered } = render([agent("codex")]);
+    try {
+      await typeMaxBytes(rendered.root, "", "30000");
+      expect((await savedAgent(fake, rendered.root)).instructionsMaxBytes).toBe(30000);
+    } finally {
+      rendered.cleanup();
+    }
+  });
+
+  it("omits a cleared limit", async () => {
+    const { fake, rendered } = render([{ ...agent("codex"), instructionsMaxBytes: 30000 }]);
+    try {
+      await typeMaxBytes(rendered.root, "30000", "");
+      expect(await savedAgent(fake, rendered.root)).not.toHaveProperty("instructionsMaxBytes");
+    } finally {
+      rendered.cleanup();
+    }
+  });
+
+  it("rejects 0 and does not save", async () => {
+    const { fake, rendered } = render([agent("codex")]);
+    try {
+      await typeMaxBytes(rendered.root, "", "0");
+      await expectFooterError(
+        rendered.root,
+        'Agent "Codex": Maximum size must be a whole number from 1 to 4294967295.'
+      );
+      const save = q<HTMLButtonElement>(rendered.root, "settings.save")!;
+      expect(save.disabled).toBe(true);
+      save.click();
+      expect(fake.callsFor("save_settings_draft")).toHaveLength(0);
+    } finally {
+      rendered.cleanup();
+    }
+  });
+});
+
 // Base/profile labels and canonical keys on save after a mixed-key reload.
 describe("SettingsModal command field labels and writes", () => {
   let cleanupDom: (() => void) | null = null;
@@ -164,7 +239,10 @@ describe("SettingsModal command field labels and writes", () => {
         ...base.codingAgentProfiles,
         profilesByAgent: { codex: {
           A: { enabled: true, env: {}, notes: "", additionalArguments: " ", command: "--legacy" },
-          B: { enabled: false, env: {}, notes: "", additionalArguments: "--new-off", command: "--old-off" },
+          B: {
+            enabled: false, env: {}, notes: "", additionalArguments: "--new-off",
+            command: "--old-off"
+          },
         } },
       },
     };
@@ -188,26 +266,31 @@ describe("SettingsModal command field labels and writes", () => {
     return q<HTMLInputElement>(root, "settings.agentRow.0.command")!;
   }
 
-  it("labels the base and profile fields and keeps the legacy fallback visible on reload", async () => {
-    const { rendered } = renderWire();
-    try {
-      await ready(rendered.root);
-      await waitFor(() => expect(q(rendered.root, `${CARD}.command`)).toBeTruthy());
-      const baseInput = await openBaseCommand(rendered.root);
-      expect(baseInput.closest("label")?.querySelector(".settings-label")?.textContent).toBe("Base command");
-      expect(baseInput.value).toBe('codex --profile "x y"');
-      const cardInput = q<HTMLTextAreaElement>(rendered.root, `${CARD}.command`)!;
-      expect(cardInput.value).toBe("--legacy");
-      const labels = Array.from(rendered.root.querySelectorAll(".settings-profile-field-label"))
-        .map((label) => label.textContent);
-      expect(labels).toContain("Additional arguments");
-      expect(labels).not.toContain("Command");
-      expect(q(rendered.root, `${CARD}.commandBase`)?.textContent)
-        .toContain("If left empty, a previously saved legacy value still applies.");
-    } finally {
-      rendered.cleanup();
+  it(
+    "labels the base and profile fields and keeps the legacy fallback visible on reload",
+    async () => {
+      const { rendered } = renderWire();
+      try {
+        await ready(rendered.root);
+        await waitFor(() => expect(q(rendered.root, `${CARD}.command`)).toBeTruthy());
+        const baseInput = await openBaseCommand(rendered.root);
+        expect(
+          baseInput.closest("label")?.querySelector(".settings-label")?.textContent
+        ).toBe("Base command");
+        expect(baseInput.value).toBe('codex --profile "x y"');
+        const cardInput = q<HTMLTextAreaElement>(rendered.root, `${CARD}.command`)!;
+        expect(cardInput.value).toBe("--legacy");
+        const labels = Array.from(rendered.root.querySelectorAll(".settings-profile-field-label"))
+          .map((label) => label.textContent);
+        expect(labels).toContain("Additional arguments");
+        expect(labels).not.toContain("Command");
+        expect(q(rendered.root, `${CARD}.commandBase`)?.textContent)
+          .toContain("If left empty, a previously saved legacy value still applies.");
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("saves edited base text and effective cells under canonical keys only", async () => {
     const { fake, rendered } = renderWire();
@@ -224,8 +307,12 @@ describe("SettingsModal command field labels and writes", () => {
       expect(draft.agents[0].baseCommand).toBe('wrapper "C:/Program Files/codex.exe" --fixed');
       expect(Object.keys(draft.agents[0])).not.toContain("command");
       const cells = draft.codingAgentProfiles.profilesByAgent.codex;
-      expect(cells.A).toEqual({ enabled: true, env: {}, notes: "", additionalArguments: "--legacy" });
-      expect(cells.B).toEqual({ enabled: false, env: {}, notes: "", additionalArguments: "--new-off" });
+      expect(cells.A).toEqual({
+        enabled: true, env: {}, notes: "", additionalArguments: "--legacy"
+      });
+      expect(cells.B).toEqual({
+        enabled: false, env: {}, notes: "", additionalArguments: "--new-off"
+      });
     } finally {
       rendered.cleanup();
     }

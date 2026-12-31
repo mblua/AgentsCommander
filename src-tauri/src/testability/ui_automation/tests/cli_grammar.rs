@@ -240,7 +240,8 @@ fn key_cli_request_carries_chord_verbatim() {
     assert_eq!(error["error"], "invalid_key_chord");
 }
 
-/// The Rust enum and the `UiAutomationAction` union in `src/shared/types.ts`
+/// The Rust enum and the `UiAutomationAction` union in
+/// `src/shared/types/ui-automation.ts` (public through `src/shared/types.ts`)
 /// are two closed lists that MUST agree. They are not generated from one another
 /// (no ts-rs / typeshare / specta in this crate), so nothing but this test stops
 /// them drifting.
@@ -258,13 +259,13 @@ fn ui_automation_action_wire_names_match_typescript_union() {
     // expands at COMPILE time to the absolute path of src-tauri, so the process cwd
     // is irrelevant, and CI checks out the full tree (no sparse-checkout).
     let types_ts = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/shared/types.ts"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../src/shared/types/ui-automation.ts"),
     )
-    .expect("read src/shared/types.ts");
+    .expect("read src/shared/types/ui-automation.ts");
 
     let start = types_ts
         .find("export type UiAutomationAction =")
-        .expect("UiAutomationAction union not found in types.ts");
+        .expect("UiAutomationAction union not found in types/ui-automation.ts");
 
     // Strip `//` comments FIRST, before anything else reads this text. Two hazards,
     // and the ORDER is what defuses them: a comment inside the union carrying a quote
@@ -304,6 +305,6 @@ fn ui_automation_action_wire_names_match_typescript_union() {
 
     assert_eq!(
         members, rust,
-        "UiAutomationAction is out of sync between src/shared/types.ts and ui_automation.rs"
+        "UiAutomationAction is out of sync between types/ui-automation.ts and ui_automation.rs"
     );
 }

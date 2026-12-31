@@ -125,93 +125,99 @@ describe("SettingsModal coding-agent quick-add row (catalog report)", () => {
     document.body.replaceChildren();
   });
 
-  it("renders one quick-add button per fetched definition, in order, and disables ones already added", async () => {
-    const fake = new FakeTransport();
-    // An agent whose command is `claude` already exists → the Claude quick-add
-    // must be disabled by hasAgentByCommand; codex/pi stay available.
-    fake.resolve("get_settings", baseSettings({ agents: [existingAgent("claude")] }));
-    fake.resolve("get_web_server_status", false);
-    fake.resolve(
-      REPORT_CMD,
-      report({
-        primaryProjectRoot: null,
-        catalog: [
-          def("claude", "Claude Code", "claude"),
-          def("codex", "Codex", "codex"),
-          def("pi", "Pi", "pi"),
-        ],
-      }),
-    );
+  it(
+    "renders one quick-add button per fetched definition, in order, and disables ones already added",
+    async () => {
+      const fake = new FakeTransport();
+      // An agent whose command is `claude` already exists → the Claude quick-add
+      // must be disabled by hasAgentByCommand; codex/pi stay available.
+      fake.resolve("get_settings", baseSettings({ agents: [existingAgent("claude")] }));
+      fake.resolve("get_web_server_status", false);
+      fake.resolve(
+        REPORT_CMD,
+        report({
+          primaryProjectRoot: null,
+          catalog: [
+            def("claude", "Claude Code", "claude"),
+            def("codex", "Codex", "codex"),
+            def("pi", "Pi", "pi"),
+          ],
+        }),
+      );
 
-    const rendered = renderWithFakeTransport(
-      () => <SettingsModal section="agents" onClose={() => {}} />,
-      fake,
-    );
-    try {
-      await waitFor(() => expect(presetBtn(rendered.root, "codex")).toBeTruthy());
+      const rendered = renderWithFakeTransport(
+        () => <SettingsModal section="agents" onClose={() => {}} />,
+        fake,
+      );
+      try {
+        await waitFor(() => expect(presetBtn(rendered.root, "codex")).toBeTruthy());
 
-      // Exactly the three fetched keys, in file order (custom stays separate).
-      const keys = presetButtons(rendered.root).map((el) => el.getAttribute("data-ac-testid"));
-      expect(keys).toEqual([
-        "settings.agentPreset.claude",
-        "settings.agentPreset.codex",
-        "settings.agentPreset.pi",
-      ]);
+        // Exactly the three fetched keys, in file order (custom stays separate).
+        const keys = presetButtons(rendered.root).map((el) => el.getAttribute("data-ac-testid"));
+        expect(keys).toEqual([
+          "settings.agentPreset.claude",
+          "settings.agentPreset.codex",
+          "settings.agentPreset.pi",
+        ]);
 
-      expect(presetBtn(rendered.root, "claude")!.disabled).toBe(true);
-      expect(presetBtn(rendered.root, "codex")!.disabled).toBe(false);
-      expect(presetBtn(rendered.root, "pi")!.disabled).toBe(false);
-      // The hardcoded Custom Agent button is still present, last.
-      expect(byTestId(rendered.root, "settings.agent.addCustom")).toBeTruthy();
-    } finally {
-      rendered.cleanup();
+        expect(presetBtn(rendered.root, "claude")!.disabled).toBe(true);
+        expect(presetBtn(rendered.root, "codex")!.disabled).toBe(false);
+        expect(presetBtn(rendered.root, "pi")!.disabled).toBe(false);
+        // The hardcoded Custom Agent button is still present, last.
+        expect(byTestId(rendered.root, "settings.agent.addCustom")).toBeTruthy();
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
-  it("shows an unavailable report's path/reason, no fallback presets, and a usable Custom Agent", async () => {
-    const fake = new FakeTransport();
-    fake.resolve("get_settings", baseSettings());
-    fake.resolve("get_web_server_status", false);
-    fake.resolve(
-      REPORT_CMD,
-      report({
-        primaryProjectRoot: "C:/repo/app",
-        sourcePath: "C:/repo/app/.ac/coding-agents/agents.json",
-        unavailable: warning(
-          "baseUnavailable",
+  it(
+    "shows an unavailable report's path/reason, no fallback presets, and a usable Custom Agent",
+    async () => {
+      const fake = new FakeTransport();
+      fake.resolve("get_settings", baseSettings());
+      fake.resolve("get_web_server_status", false);
+      fake.resolve(
+        REPORT_CMD,
+        report({
+          primaryProjectRoot: "C:/repo/app",
+          sourcePath: "C:/repo/app/.ac/coding-agents/agents.json",
+          unavailable: warning(
+            "baseUnavailable",
+            "C:/repo/app/.ac/coding-agents/agents.json",
+            "catalog bytes are corrupt",
+          ),
+        }),
+      );
+
+      const rendered = renderWithFakeTransport(
+        () => <SettingsModal section="agents" onClose={() => {}} />,
+        fake,
+      );
+      try {
+        await waitFor(() => expect(byTestId(rendered.root, "settings.catalog.error")).toBeTruthy());
+        const errorArea = byTestId(rendered.root, "settings.catalog.error")!;
+        expect(errorArea.textContent).toContain("Catalog unavailable");
+        expect(byTestId(rendered.root, "settings.catalog.error.path")!.textContent).toContain(
           "C:/repo/app/.ac/coding-agents/agents.json",
+        );
+        expect(byTestId(rendered.root, "settings.catalog.error.reason")!.textContent).toContain(
           "catalog bytes are corrupt",
-        ),
-      }),
-    );
+        );
 
-    const rendered = renderWithFakeTransport(
-      () => <SettingsModal section="agents" onClose={() => {}} />,
-      fake,
-    );
-    try {
-      await waitFor(() => expect(byTestId(rendered.root, "settings.catalog.error")).toBeTruthy());
-      const errorArea = byTestId(rendered.root, "settings.catalog.error")!;
-      expect(errorArea.textContent).toContain("Catalog unavailable");
-      expect(byTestId(rendered.root, "settings.catalog.error.path")!.textContent).toContain(
-        "C:/repo/app/.ac/coding-agents/agents.json",
-      );
-      expect(byTestId(rendered.root, "settings.catalog.error.reason")!.textContent).toContain(
-        "catalog bytes are corrupt",
-      );
+        // Never a silent built-in fallback, and no re-seed controls without a catalog.
+        expect(presetButtons(rendered.root)).toEqual([]);
+        expect(byTestId(rendered.root, "settings.agent.reseedDefault.claude")).toBeNull();
 
-      // Never a silent built-in fallback, and no re-seed controls without a catalog.
-      expect(presetButtons(rendered.root)).toEqual([]);
-      expect(byTestId(rendered.root, "settings.agent.reseedDefault.claude")).toBeNull();
-
-      // Manual creation stays available.
-      const custom = byTestId<HTMLButtonElement>(rendered.root, "settings.agent.addCustom")!;
-      custom.click();
-      await waitFor(() => expect(byTestId(rendered.root, "settings.agentRow.0")).toBeTruthy());
-    } finally {
-      rendered.cleanup();
+        // Manual creation stays available.
+        const custom = byTestId<HTMLButtonElement>(rendered.root, "settings.agent.addCustom")!;
+        custom.click();
+        await waitFor(() => expect(byTestId(rendered.root, "settings.agentRow.0")).toBeTruthy());
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("renders a warning's path/reason while the base rows stay selectable", async () => {
     const fake = new FakeTransport();
@@ -238,7 +244,9 @@ describe("SettingsModal coding-agent quick-add row (catalog report)", () => {
       fake,
     );
     try {
-      await waitFor(() => expect(byTestId(rendered.root, "settings.catalog.warning.0")).toBeTruthy());
+      await waitFor(() =>
+        expect(byTestId(rendered.root, "settings.catalog.warning.0")).toBeTruthy()
+      );
       expect(byTestId(rendered.root, "settings.catalog.warning.0.path")!.textContent).toContain(
         "agents.50.personal.no-git.json",
       );
@@ -365,36 +373,39 @@ describe("SettingsModal coding-agent quick-add row (catalog report)", () => {
     }
   });
 
-  it("the add handler revalidates generation and definition availability (defense-in-depth)", async () => {
-    const { rendered, button } = await mountAlphaCatalog();
-    try {
-      // A row captured in an older generation must not write. Ordinary clicks
-      // cannot reach this (the reload detaches the row first), so the store
-      // reads are pinned to exercise the guard directly.
-      const generation = codingAgentsStore.generation();
-      const generationSpy = vi
-        .spyOn(codingAgentsStore, "generation")
-        .mockReturnValue(generation + 1);
-      button.click();
-      await tick();
-      generationSpy.mockRestore();
-      expect(byTestId(rendered.root, "settings.agentRow.0")).toBeNull();
+  it(
+    "the add handler revalidates generation and definition availability (defense-in-depth)",
+    async () => {
+      const { rendered, button } = await mountAlphaCatalog();
+      try {
+        // A row captured in an older generation must not write. Ordinary clicks
+        // cannot reach this (the reload detaches the row first), so the store
+        // reads are pinned to exercise the guard directly.
+        const generation = codingAgentsStore.generation();
+        const generationSpy = vi
+          .spyOn(codingAgentsStore, "generation")
+          .mockReturnValue(generation + 1);
+        button.click();
+        await tick();
+        generationSpy.mockRestore();
+        expect(byTestId(rendered.root, "settings.agentRow.0")).toBeNull();
 
-      // Same generation, but the definition is no longer in the catalog.
-      const catalogSpy = vi.spyOn(codingAgentsStore, "catalog").mockReturnValue([]);
-      button.click();
-      await tick();
-      catalogSpy.mockRestore();
-      expect(byTestId(rendered.root, "settings.agentRow.0")).toBeNull();
+        // Same generation, but the definition is no longer in the catalog.
+        const catalogSpy = vi.spyOn(codingAgentsStore, "catalog").mockReturnValue([]);
+        button.click();
+        await tick();
+        catalogSpy.mockRestore();
+        expect(byTestId(rendered.root, "settings.agentRow.0")).toBeNull();
 
-      // Control: with the real store reads the same click registers, so the
-      // blocks above came from the guard and not from a dead button.
-      button.click();
-      await waitFor(() => expect(byTestId(rendered.root, "settings.agentRow.0")).toBeTruthy());
-    } finally {
-      rendered.cleanup();
+        // Control: with the real store reads the same click registers, so the
+        // blocks above came from the guard and not from a dead button.
+        button.click();
+        await waitFor(() => expect(byTestId(rendered.root, "settings.agentRow.0")).toBeTruthy());
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("shows the Auto-update error note while the catalog is unavailable", async () => {
     const fake = new FakeTransport();
@@ -489,7 +500,8 @@ describe("SettingsModal agent help", () => {
   async function placeholderFor(command: string): Promise<string | null> {
     const { rendered } = await mountAgentHelp([helpAgent("agent_x", "X", command)]);
     try {
-      return byTestId<HTMLTextAreaElement>(rendered.root, `${CARD}.command`)!.getAttribute("placeholder");
+      return byTestId<HTMLTextAreaElement>(rendered.root, `${CARD}.command`)!
+        .getAttribute("placeholder");
     } finally {
       rendered.cleanup();
     }
@@ -580,7 +592,8 @@ describe("SettingsModal agent help", () => {
   it("the Best Practices button opens the general window", async () => {
     const { rendered } = await mountAgentHelp([helpAgent("agent_c", "My Claude", "claude")]);
     try {
-      const button = byTestId<HTMLButtonElement>(rendered.root, "settings.agentHelp.bestPractices")!;
+      const button =
+        byTestId<HTMLButtonElement>(rendered.root, "settings.agentHelp.bestPractices")!;
       expect(button.textContent).toBe("Best Practices");
       button.click();
       await waitFor(() => expect(tipsWindow()).toBeTruthy());

@@ -3,7 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeTransport } from "../shared/testing/fake-transport";
 import { __setTransportForTests, DebugAPI } from "../shared/ipc";
 import { setLogLevel } from "../shared/console-capture";
-import { emitRailDiagnostic, railToken, railObjectId, railEntity, reconcileRailProjects, reconcileRailGroups, type RailFields } from "./rail-diagnostics";
+import {
+  emitRailDiagnostic, railToken, railObjectId, railEntity,
+  reconcileRailProjects, reconcileRailGroups,
+  type RailFields,
+} from "./rail-diagnostics";
 
 describe("rail diagnostics immediate private client", () => {
   let restore: () => void;
@@ -29,7 +33,9 @@ describe("rail diagnostics immediate private client", () => {
     expect(records[0].windowId).toMatch(/^[0-9a-f-]{36}$/i);
   });
 
-  it.each(["info", "warn", "error"] as const)("%s creates no token, serialization or IPC", level => {
+  it.each(["info", "warn", "error"] as const)(
+    "%s creates no token, serialization or IPC",
+    level => {
     setLogLevel(level);
     const stringify = vi.spyOn(JSON, "stringify");
     const uuid = vi.spyOn(crypto, "randomUUID");
@@ -55,7 +61,8 @@ describe("rail diagnostics immediate private client", () => {
   });
 
   it.each([
-    { projectId: 0 }, { projectId: Number.MAX_SAFE_INTEGER + 1 }, { count: -1 }, { durationMs: NaN },
+    { projectId: 0 }, { projectId: Number.MAX_SAFE_INTEGER + 1 },
+    { count: -1 }, { durationMs: NaN },
     { pointerId: 2147483648 }, { button: 6 }, { kind: "private-name" }, { trusted: 1 },
     { projectPath: "C:/private/secret" }, { targetTag: "private-tag" },
   ])("drops invalid fields without reflecting input: %j", fields => {
@@ -93,7 +100,9 @@ describe("rail diagnostics immediate private client", () => {
     expect(JSON.stringify(fake.calls)).not.toMatch(/PRIVATE|secret|private-group/);
   });
 
-  it("purges config at Info without allocating tokens and preserves hidden logical entities", () => {
+  it(
+    "purges config at Info without allocating tokens and preserves hidden logical entities",
+    () => {
     reconcileRailProjects(["private"]);
     reconcileRailGroups("private", ["secret"], true);
     const old = railEntity("private", "custom", "secret").groupId;
@@ -133,7 +142,10 @@ describe("real browser console capture compatibility", () => {
     setLogLevel("debug"); emitRailDiagnostic("store", "reload-start");
     const originalId = (originalFake.calls[0].args.record as { windowId: string }).windowId;
     restoreOriginal(); setLogLevel("info");
-    const methods = { log: console.log, info: console.info, warn: console.warn, error: console.error, debug: console.debug, trace: console.trace };
+    const methods = {
+      log: console.log, info: console.info, warn: console.warn,
+      error: console.error, debug: console.debug, trace: console.trace,
+    };
     vi.resetModules();
     const registrations = vi.spyOn(window, "addEventListener");
     let capture: typeof import("../shared/console-capture") | undefined;
@@ -149,7 +161,10 @@ describe("real browser console capture compatibility", () => {
         if (typeof callback === "function") callback.call(window, event);
         else callback.handleEvent(event);
       };
-      invoke(errors[0][1], new ErrorEvent("error", { message: "browser control", filename: "control.ts", lineno: 7, colno: 9 }));
+      invoke(errors[0][1], new ErrorEvent(
+        "error",
+        { message: "browser control", filename: "control.ts", lineno: 7, colno: 9 },
+      ));
       const rejection = new Event("unhandledrejection");
       Object.defineProperty(rejection, "reason", { value: "rejection control" });
       invoke(rejections[0][1], rejection);
@@ -172,7 +187,9 @@ describe("real browser console capture compatibility", () => {
     } finally {
       restoreFresh?.();
       for (const [type, callback, options] of registrations.mock.calls) {
-        if (type === "error" || type === "unhandledrejection") window.removeEventListener(type, callback, options);
+        if (type === "error" || type === "unhandledrejection") {
+          window.removeEventListener(type, callback, options);
+        }
       }
       capture?.setLogLevel("info");
       registrations.mockRestore();

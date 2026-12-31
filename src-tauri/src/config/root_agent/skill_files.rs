@@ -1,16 +1,142 @@
 //! Creates the default Root agent skill files on disk and repairs pristine
 //! copies of known-bad versions. It does not touch user-edited skills.
+//! Tracks repair warnings and test publication hooks by path.
 
-#[cfg(test)]
-use super::run_pre_publish_hook;
-use super::{
+use super::file_io::{
     atomic_replace_existing, cleanup_temp_role, create_default_skill_temp_file,
     normalize_role_text, publish_missing_default_skill_file, sync_role_dir,
     validate_default_skill_directory, validate_default_skill_file, validate_root_agent_root_path,
-    validate_root_agent_skills_root, MAX_DEFAULT_SKILL_TRIM_SLACK_BYTES, SKILL_REPAIR_WARNED,
+    validate_root_agent_skills_root,
 };
 use crate::filesystem::agent_files;
 use std::path::Path;
+
+#[cfg(test)]
+use std::collections::HashMap;
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex};
+
+/// Slack added to the cap in `max_migratable_len`, covering the leading and trailing
+/// whitespace that `normalize_role_text` trims away.
+const MAX_DEFAULT_SKILL_TRIM_SLACK_BYTES: u64 = 4096;
+
+/// One WARN per path per process; `debug!` thereafter.
+///
+/// We cannot enumerate the sticky failures. The `ReadOnly` classification catches the one we
+/// measured, but a parent directory that denies `FILE_DELETE_CHILD` alongside a deny-`Delete` DACL
+/// would fail `ReplaceFileW` forever and is invisible to the attribute check. So the memo lives at
+/// the swallow point, not only at the read-only branch, and it closes the whole class rather than
+/// one instance.
+///
+/// No information is lost: `discover_skill_index` keeps emitting its own per-build warning for any
+/// skill it still cannot parse (`session_context.rs:45-47`). The user always learns the skill was
+/// skipped; they learn our detailed cause once.
+///
+/// Keyed by path, not a global `AtomicBool`: `session_context.rs:38` gates on
+/// `is_root_agent_dir_name`, a BASENAME comparison, so one process can seed several distinct roots.
+///
+/// **Suppressible at exactly one runtime level, and not the one you would guess.** Measured against
+/// `LevelGateLogger` (`logging.rs:80-97`), which gates our own `agentscommander*` targets on
+/// `(record.level() as u8) <= runtime_level`:
+///
+/// | runtime level | this `warn!` is logged | the repair's `info!` is logged |
+/// |---|---|---|
+/// | Error | **no** | no |
+/// | Warn | yes | no |
+/// | Info or lower | yes | yes |
+///
+/// `max_filter_for` (`logging.rs:66`) clamps the global max level to at least Warn, so the `warn!`
+/// macro never short-circuits. That clamp exists to keep **third-party** warnings visible, and
+/// those
+/// take the `self.inner.enabled(..)` branch. Ours do not: at runtime level Error the gate rejects
+/// them. A user who has selected Error learns nothing from a failed repair, not even from
+/// `discover_skill_index`'s own per-build warning, which is a `warn!` on the same target and is
+/// suppressed identically.
+///
+/// **This set is append-only, and two tests depend on that.** `warn_once_for_path` is its only
+/// writer; there is no `remove`, `clear`, `drain`, or `retain` anywhere. That is what lets
+/// `migration_skips_non_utf8_file` and the healthy branch of
+/// `migration_skips_read_only_destination`
+/// assert `!warned_for_path(..)` *after* the act without also asserting it before: a passing
+/// post-condition implies the pre-condition only while the set never shrinks. Adding a
+/// `#[cfg(test)]`
+/// reset helper is a tempting and otherwise reasonable thing to want; it would silently weaken both
+/// assertions, and both would then need an explicit pre-assertion, as the positive sites already
+/// have.
+static SKILL_REPAIR_WARNED: LazyLock<Mutex<HashSet<PathBuf>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+#[cfg(test)]
+pub(crate) type PrePublishHook = Box<dyn Fn(&Path) -> Result<(), String> + Send>;
+
+/// A MAP keyed by path, not a single slot. `cargo test` runs tests as parallel threads in one
+/// process, so with one slot test B's arming overwrites test A's, A finds a path that does not
+/// match, skips its hook, and publishes. Intermittent red, and intermittent reds get silenced. The
+/// unique *path* never made the single *slot* safe.
+///
+/// `FAIL_ROOT_ROLE_WRITE_ONCE` is a global `AtomicBool` that is safe only because it is
+/// additionally content-gated by a marker inside the content string. That gate is the whole of its
+/// safety, and it does not generalize.
+///
+/// `Send` on `PrePublishHook` is mandatory: a `static` must be `Sync`, and `Mutex<T>: Sync`
+/// requires
+/// `T: Send`. Omitting it is E0277.
+#[cfg(test)]
+static PRE_PUBLISH_HOOKS: LazyLock<Mutex<HashMap<PathBuf, PrePublishHook>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[cfg(test)]
+fn run_pre_publish_hook(path: &Path) -> Result<(), String> {
+    // Take the closure OUT of the map before calling it, so a panicking hook cannot poison the lock
+    // for every later test and a re-entrant hook cannot deadlock.
+    let hook = {
+        let mut guard = PRE_PUBLISH_HOOKS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.remove(path)
+    };
+    match hook {
+        Some(hook) => hook(path),
+        None => Ok(()),
+    }
+}
+
+/// RAII: a panicking test must not leave a closure armed for whatever test reuses the path.
+#[cfg(test)]
+pub(crate) struct ArmedHook(PathBuf);
+
+#[cfg(test)]
+impl ArmedHook {
+    pub(crate) fn new(path: &Path, hook: PrePublishHook) -> Self {
+        PRE_PUBLISH_HOOKS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(path.to_path_buf(), hook);
+        ArmedHook(path.to_path_buf())
+    }
+}
+
+#[cfg(test)]
+impl Drop for ArmedHook {
+    fn drop(&mut self) {
+        PRE_PUBLISH_HOOKS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.0);
+    }
+}
+
+#[cfg(test)]
+/// `warn_once_for_path` inserts on both the WARN and the DEBUG branch, so membership means
+/// exactly "we logged something about this path". This is how the no-WARN assertions are made
+/// deterministic without installing a global logger under parallel tests.
+pub(crate) fn warned_for_path(path: &Path) -> bool {
+    SKILL_REPAIR_WARNED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(path)
+}
 
 /// Ensures the on-disk default skill file exists and, if it is a pristine copy of a defective
 /// version we shipped ourselves, repairs it in place.
@@ -106,7 +232,7 @@ pub(crate) fn ensure_default_skill_file(
     // Test seam (#5914): the create-only publication point, keyed by the destination `SKILL.md`,
     // like the repair path's call below.
     #[cfg(test)]
-    if let Err(e) = super::run_pre_publish_hook(path) {
+    if let Err(e) = run_pre_publish_hook(path) {
         cleanup_temp_role(&temp_path);
         return Err(e);
     }

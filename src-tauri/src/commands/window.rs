@@ -4,6 +4,9 @@
 //! owns `WatchersScopeState` (the watchers window scope). Detach/attach run through the
 //! `SelectionCoordinator`; settings persistence goes to `crate::config::settings`.
 
+pub(crate) mod main_window_diagnostics;
+#[cfg(target_os = "linux")]
+pub(crate) mod main_window_edge;
 pub(crate) mod webview_data;
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -500,7 +503,11 @@ pub(crate) async fn set_main_window_placement_inner(
         geometry,
         display_state,
         |current, geometry, display_state| {
-            crate::config::settings::set_main_window_placement(current, geometry, display_state)
+            crate::config::settings::instance::set_main_window_placement(
+                current,
+                geometry,
+                display_state,
+            )
         },
     )
     .await
@@ -557,8 +564,11 @@ pub fn open_external_url(url: String) -> Result<(), String> {
 pub async fn focus_main_window(app: AppHandle) -> Result<(), String> {
     use tauri::{WebviewUrl, WebviewWindowBuilder};
 
-    // Already exists — show (may be hidden) and focus.
+    // Already exists — restore (`set_focus` ignores a minimized window), show (may be
+    // hidden) and focus.
     if let Some(win) = app.get_webview_window("main") {
+        main_window_diagnostics::show_request(&app);
+        win.unminimize().map_err(|e| e.to_string())?;
         win.show().map_err(|e| e.to_string())?;
         win.set_focus().map_err(|e| e.to_string())?;
         return Ok(());
@@ -593,12 +603,15 @@ pub async fn focus_main_window(app: AppHandle) -> Result<(), String> {
     }
 
     let win = builder.build().map_err(|e| e.to_string())?;
+    main_window_diagnostics::attach(&win);
+    #[cfg(target_os = "linux")]
+    main_window_edge::attach(&win);
     win.set_focus().map_err(|e| e.to_string())?;
 
     Ok(())
 }
 
-/// Open the floating spec/Mermaid board window.
+/// Open the floating Spec Board window.
 /// If already open, just focus it.
 #[tauri::command]
 pub async fn open_spec_board_window(app: AppHandle) -> Result<(), String> {
@@ -674,7 +687,7 @@ impl crate::window::ResourceMonitorWindows for ResourceMonitorWindow<'_> {
         let icon = tauri::image::Image::from_bytes(include_bytes!("../../icons/icon.png"))
             .expect("Failed to load app icon");
 
-        WebviewWindowBuilder::new(
+        let window = WebviewWindowBuilder::new(
             self.0,
             RESOURCE_MONITOR_WINDOW_LABEL,
             WebviewUrl::App("index.html?window=resource-monitor".into()),
@@ -689,7 +702,18 @@ impl crate::window::ResourceMonitorWindows for ResourceMonitorWindow<'_> {
         .decorations(false)
         .zoom_hotkeys_enabled(false)
         .build()
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+        // #4497 With monitors of different scales, Windows can create the window on the wrong
+        // one. The final move would then change the size set before it: change monitor first.
+        if cfg!(windows) {
+            if let Some(main) = self.lookup(MAIN_WINDOW_LABEL) {
+                let area = self.work_area(&main)?;
+                if window.scale_factor().map_err(|e| e.to_string())? != area.scale_factor {
+                    self.set_position(&window, area.rect.x, area.rect.y)?;
+                }
+            }
+        }
+        Ok(window)
     }
 
     fn set_size(&self, window: &Self::Window, width: u32, height: u32) -> Result<(), String> {

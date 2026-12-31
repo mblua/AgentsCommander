@@ -121,7 +121,8 @@ async function openDeleteRoomModal(
   await waitFor(() => expect(document.body.textContent).toContain("This action cannot be undone"));
 }
 
-/** Fails the first delete with a valid BLOCKERS payload, waits for the blocker panel, then clicks Retry. */
+/** Fails the first delete with a valid BLOCKERS payload, waits for the blocker panel, then clicks
+    Retry. */
 async function retryAfterFirstBlockerFailure(
   rendered: ReturnType<typeof renderWithFakeTransport>,
   fake: FakeTransport
@@ -214,7 +215,9 @@ describe("ProjectPanel workgroup delete diagnostics workflow", () => {
       await openDeleteRoomModal(rendered);
       click(findButton("Delete"));
 
-      await waitFor(() => expect(document.body.textContent).toContain("repo has uncommitted changes"));
+      await waitFor(() =>
+        expect(document.body.textContent).toContain("repo has uncommitted changes")
+      );
 
       const confirmInput = document.body.querySelector(".new-agent-input");
       if (!(confirmInput instanceof HTMLInputElement)) {
@@ -314,80 +317,89 @@ describe("ProjectPanel workgroup delete diagnostics workflow", () => {
     }
   });
 
-  it("clears the blocker panel and shows the retry parse error for a malformed BLOCKERS payload", async () => {
-    const fake = new FakeTransport();
-    let deleteAttempts = 0;
-    fake.onInvoke("delete_workgroup", () => {
-      deleteAttempts += 1;
-      if (deleteAttempts === 1) {
-        throw `BLOCKERS:${JSON.stringify(blockerReport)}`;
+  it(
+    "clears the blocker panel and shows the retry parse error for a malformed BLOCKERS payload",
+    async () => {
+      const fake = new FakeTransport();
+      let deleteAttempts = 0;
+      fake.onInvoke("delete_workgroup", () => {
+        deleteAttempts += 1;
+        if (deleteAttempts === 1) {
+          throw `BLOCKERS:${JSON.stringify(blockerReport)}`;
+        }
+        throw "BLOCKERS:not-json";
+      });
+
+      const rendered = renderPanel(fake, initialDiscovery);
+      try {
+        await retryAfterFirstBlockerFailure(rendered, fake);
+
+        await waitFor(() =>
+          expect(document.body.textContent).toContain(
+            "Room is still locked, but the blocker report could not be parsed. Try again."
+          )
+        );
+        expect(document.body.textContent).not.toContain("Windows reported the room is locked.");
+        expect(document.body.textContent).not.toContain("Retrying");
+      } finally {
+        rendered.cleanup();
       }
-      throw "BLOCKERS:not-json";
-    });
-
-    const rendered = renderPanel(fake, initialDiscovery);
-    try {
-      await retryAfterFirstBlockerFailure(rendered, fake);
-
-      await waitFor(() =>
-        expect(document.body.textContent).toContain(
-          "Room is still locked, but the blocker report could not be parsed. Try again."
-        )
-      );
-      expect(document.body.textContent).not.toContain("Windows reported the room is locked.");
-      expect(document.body.textContent).not.toContain("Retrying");
-    } finally {
-      rendered.cleanup();
     }
-  });
+  );
 
-  it("clears the blocker panel and asks for dirty-repo confirmation when retry fails with DIRTY_REPOS", async () => {
-    const fake = new FakeTransport();
-    let deleteAttempts = 0;
-    fake.onInvoke("delete_workgroup", () => {
-      deleteAttempts += 1;
-      if (deleteAttempts === 1) {
-        throw `BLOCKERS:${JSON.stringify(blockerReport)}`;
+  it(
+    "clears the blocker panel and asks for dirty-repo confirmation when retry fails with DIRTY_REPOS",
+    async () => {
+      const fake = new FakeTransport();
+      let deleteAttempts = 0;
+      fake.onInvoke("delete_workgroup", () => {
+        deleteAttempts += 1;
+        if (deleteAttempts === 1) {
+          throw `BLOCKERS:${JSON.stringify(blockerReport)}`;
+        }
+        throw "DIRTY_REPOS:repo has uncommitted changes on retry";
+      });
+
+      const rendered = renderPanel(fake, initialDiscovery);
+      try {
+        await retryAfterFirstBlockerFailure(rendered, fake);
+
+        await waitFor(() =>
+          expect(document.body.textContent).toContain("repo has uncommitted changes on retry")
+        );
+        expect(document.querySelector(".new-agent-input")).not.toBeNull();
+        expect(document.body.textContent).not.toContain("Windows reported the room is locked.");
+        expect(document.body.textContent).not.toContain("Retrying");
+      } finally {
+        rendered.cleanup();
       }
-      throw "DIRTY_REPOS:repo has uncommitted changes on retry";
-    });
-
-    const rendered = renderPanel(fake, initialDiscovery);
-    try {
-      await retryAfterFirstBlockerFailure(rendered, fake);
-
-      await waitFor(() =>
-        expect(document.body.textContent).toContain("repo has uncommitted changes on retry")
-      );
-      expect(document.querySelector(".new-agent-input")).not.toBeNull();
-      expect(document.body.textContent).not.toContain("Windows reported the room is locked.");
-      expect(document.body.textContent).not.toContain("Retrying");
-    } finally {
-      rendered.cleanup();
     }
-  });
+  );
 
-  it("clears the blocker panel and shows the plain error when retry fails generically", async () => {
-    const fake = new FakeTransport();
-    let deleteAttempts = 0;
-    fake.onInvoke("delete_workgroup", () => {
-      deleteAttempts += 1;
-      if (deleteAttempts === 1) {
-        throw `BLOCKERS:${JSON.stringify(blockerReport)}`;
+  it(
+    "clears the blocker panel and shows the plain error when retry fails generically",
+    async () => {
+      const fake = new FakeTransport();
+      let deleteAttempts = 0;
+      fake.onInvoke("delete_workgroup", () => {
+        deleteAttempts += 1;
+        if (deleteAttempts === 1) {
+          throw `BLOCKERS:${JSON.stringify(blockerReport)}`;
+        }
+        throw new Error("retry exploded");
+      });
+
+      const rendered = renderPanel(fake, initialDiscovery);
+      try {
+        await retryAfterFirstBlockerFailure(rendered, fake);
+
+        await waitFor(() => expect(document.body.textContent).toContain("retry exploded"));
+        expect(document.body.textContent).not.toContain("Windows reported the room is locked.");
+        expect(document.body.textContent).not.toContain("Retrying");
+        expect(document.querySelector(".new-agent-input")).toBeNull();
+      } finally {
+        rendered.cleanup();
       }
-      throw new Error("retry exploded");
-    });
-
-    const rendered = renderPanel(fake, initialDiscovery);
-    try {
-      await retryAfterFirstBlockerFailure(rendered, fake);
-
-      await waitFor(() => expect(document.body.textContent).toContain("retry exploded"));
-      expect(document.body.textContent).not.toContain("Windows reported the room is locked.");
-      expect(document.body.textContent).not.toContain("Retrying");
-      expect(document.querySelector(".new-agent-input")).toBeNull();
-    } finally {
-      rendered.cleanup();
     }
-  });
+  );
 });

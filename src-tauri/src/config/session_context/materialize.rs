@@ -2,17 +2,26 @@
 //! file name the launched coding agent needs, removing stale copies.
 //! It does not build the context text itself.
 
-use super::default_context::SELF_CLEAR_MANUAL_SECTION;
-use super::{
-    build_direct_matrix_context, build_replica_context_with_activation,
-    build_root_agent_context_with_auto, ensure_session_context_with_config,
-    get_default_coordinator_template, is_canonical_agent_matrix_dir, is_replica_agent_dir,
-    read_context_local_override, read_or_create_context_recorded, root_context_candidate,
-    strip_legacy_self_maintenance, ManagedContextTarget, COORDINATOR_CONTEXT_TEMPLATE_FILENAME,
-    MANAGED_CONTEXT_FILENAMES, PTY_INPUT_COORDINATOR_CONTEXT, SELF_MAINTENANCE_AUTO_SECTION,
-    TEMP_ROOM_COORDINATOR_CONTEXT,
+use super::agent_template::{
+    SessionParts, PTY_INPUT_COORDINATOR_CONTEXT, TEMP_ROOM_COORDINATOR_CONTEXT,
 };
+use super::builders::{
+    build_direct_matrix_context, build_replica_context_with_activation,
+    build_root_agent_context_with_auto, ensure_captured_context,
+};
+use super::context_parts::{self, GeneratedFile};
+use super::default_context::{strip_legacy_self_maintenance, SELF_MAINTENANCE_AUTO_SECTION};
+use super::default_context::{SELF_CLEAR_MANUAL_SECTION, TELEGRAM_TRANSFER_SECTION};
+use super::repos::{is_canonical_agent_matrix_dir, is_replica_agent_dir, root_context_candidate};
+use super::templates::defaults::{
+    get_default_coordinator_template, COORDINATOR_CONTEXT_TEMPLATE_FILENAME,
+};
+use super::templates::publication::read_context_local_override;
+use super::templates::read_or_create_context_recorded;
+use crate::config::instructions_filename::ManagedContextTarget;
+
 use crate::config::instance_artifacts::CONTEXT_CACHE_DIR_NAME;
+use crate::config::instructions_filename::{AGENTS_MD_FILE_NAME, CLAUDE_MD_FILE_NAME};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -42,21 +51,28 @@ pub(crate) fn resolve_session_context_content_with_activation(
     activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
 ) -> Result<Option<String>, String> {
     let is_root = root_context_candidate(cwd);
+    let mut parts = SessionParts::default();
+    let mut ordered = false;
     let context_path = if is_root {
         // Identity validation precedes config/template reads, including aliases
         // whose raw name would otherwise select the replica branch.
         build_root_agent_context_with_auto(cwd, repo_mounts, auto_self_clear)?
     } else if is_replica_agent_dir(cwd) {
-        match build_replica_context_with_activation(cwd, repo_mounts, activation) {
+        ordered = true;
+        match build_replica_context_with_activation(cwd, repo_mounts, activation, Some(&mut parts))
+        {
             Ok(Some(combined_path)) => {
                 log::info!("Using replica combined context for agent session: {combined_path}");
                 combined_path
             }
-            Ok(None) => ensure_session_context_with_config(cwd, None, repo_mounts, activation)?,
+            Ok(None) => {
+                ensure_captured_context(cwd, None, repo_mounts, activation, Some(&mut parts))?
+            }
             Err(e) => return Err(e),
         }
     } else if is_canonical_agent_matrix_dir(cwd) {
-        build_direct_matrix_context(cwd, repo_mounts, activation)?
+        ordered = true;
+        build_direct_matrix_context(cwd, repo_mounts, activation, Some(&mut parts))?
     } else if crate::config::temp_rooms::is_temp_room_path(cwd) {
         crate::config::temp_rooms::context::build_temp_room_context(
             cwd,
@@ -76,6 +92,11 @@ pub(crate) fn resolve_session_context_content_with_activation(
     // `Context.coordinator.md`. `is_coordinator` is false for Root today
     // (`is_coordinator_for_cwd` derives an FQN from the cwd and checks team
     // membership, teams.rs:802-805); this guard makes a wrong caller flag harmless.
+    let mut pty = false;
+    let mut temp = false;
+    if ordered {
+        content.clear();
+    }
     if is_coordinator && !is_root {
         let coordinator_body = read_or_create_context_recorded(
             cwd,
@@ -90,18 +111,35 @@ pub(crate) fn resolve_session_context_content_with_activation(
         let coordinator_body =
             read_context_local_override(cwd, COORDINATOR_CONTEXT_TEMPLATE_FILENAME)
                 .unwrap_or(coordinator_body);
+        let coordinator_body = if ordered {
+            strip_legacy_self_maintenance(&coordinator_body)
+        } else {
+            coordinator_body
+        };
         if !coordinator_body.trim().is_empty() {
             content.push_str("\n\n---\n\n# Orchestrator Context\n\n");
             content.push_str(&coordinator_body);
         }
-        if crate::config::teams::verify_pty_input_coordinator_root(Path::new(cwd)).is_ok() {
+        pty = crate::config::teams::verify_pty_input_coordinator_root(Path::new(cwd)).is_ok();
+        temp = is_replica_agent_dir(cwd);
+        if pty && !ordered {
             content.push_str("\n\n");
             content.push_str(PTY_INPUT_COORDINATOR_CONTEXT);
         }
-        if is_replica_agent_dir(cwd) {
+        if temp && !ordered {
             content.push_str("\n\n");
             content.push_str(TEMP_ROOM_COORDINATOR_CONTEXT);
         }
+    }
+
+    if ordered {
+        let auto = if auto_self_clear && !crate::config::temp_rooms::is_temp_room_path(cwd) {
+            SELF_MAINTENANCE_AUTO_SECTION
+        } else {
+            ""
+        };
+        let manual = format!("{SELF_CLEAR_MANUAL_SECTION}{TELEGRAM_TRANSFER_SECTION}");
+        return Ok(Some(parts.join(temp, pty, &manual, auto, &content)));
     }
 
     // Single-source the self-maintenance directive. Strip any legacy block
@@ -111,6 +149,7 @@ pub(crate) fn resolve_session_context_content_with_activation(
     if !is_root {
         content = strip_legacy_self_maintenance(&content);
         content.push_str(SELF_CLEAR_MANUAL_SECTION);
+        content.push_str(TELEGRAM_TRANSFER_SECTION);
         // Temp rooms have no skills, so no `self-handoff` directive.
         if auto_self_clear && !crate::config::temp_rooms::is_temp_room_path(cwd) {
             content.push_str(SELF_MAINTENANCE_AUTO_SECTION);
@@ -118,6 +157,27 @@ pub(crate) fn resolve_session_context_content_with_activation(
     }
 
     Ok(Some(content))
+}
+
+/// Which instructions file a launch needs, which old names to clean up, and the byte
+/// limit above which the context is split (`None`: always one file).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InstructionsTarget {
+    pub(crate) filename: String,
+    pub(crate) managed_filenames: Vec<String>,
+    pub(crate) split_limit: Option<u32>,
+}
+
+/// Files written for a launch: the path of the instructions file, and every file with its
+/// size. `files[0]` is always the instructions file; the other parts follow in order.
+/// `unsplit_reason` says why a context over the split limit stayed in one file, and
+/// `has_includes` whether it has an Antigravity `@[label](path)` include.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MaterializedContext {
+    pub(crate) path: String,
+    pub(crate) files: Vec<GeneratedFile>,
+    pub(crate) unsplit_reason: Option<String>,
+    pub(crate) has_includes: bool,
 }
 
 /// Delete stale agent-specific context files from a replica cwd and rewrite the
@@ -144,13 +204,17 @@ pub fn materialize_agent_context_file_with_filename(
 ) -> Result<Option<String>, String> {
     materialize_agent_context_file_with_filename_activated(
         cwd,
-        target_filename,
-        extra_managed_filenames,
+        &InstructionsTarget {
+            filename: target_filename.to_string(),
+            managed_filenames: extra_managed_filenames.to_vec(),
+            split_limit: None,
+        },
         is_coordinator,
         auto_self_clear,
         repo_mounts,
         None,
     )
+    .map(|written| written.map(|context| context.path))
 }
 
 /// Stage F: same as [`materialize_agent_context_file_with_filename`] but
@@ -160,13 +224,12 @@ pub fn materialize_agent_context_file_with_filename(
 /// other caller passes `None` (unchanged, non-emitting).
 pub(crate) fn materialize_agent_context_file_with_filename_activated(
     cwd: &str,
-    target_filename: &str,
-    extra_managed_filenames: &[String],
+    target: &InstructionsTarget,
     is_coordinator: bool,
     auto_self_clear: bool,
     repo_mounts: Option<&crate::pty::container_repos::RepoMountResolution>,
     activation: Option<&crate::config::seed_manifest::ManifestActivationToken>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<MaterializedContext>, String> {
     let content = match resolve_session_context_content_with_activation(
         cwd,
         is_coordinator,
@@ -178,15 +241,60 @@ pub(crate) fn materialize_agent_context_file_with_filename_activated(
         None => return Ok(None),
     };
 
-    materialize_resolved_context_file(cwd, target_filename, extra_managed_filenames, &content)
+    materialize_resolved_context_file(cwd, target, &content)
+}
+
+/// Removes one managed instructions file, or the link at its path (never the link's target).
+/// A missing file is fine; a real directory is an error.
+fn remove_managed_file(path: &Path) -> Result<(), String> {
+    let meta = match crate::filesystem::session_context::inspect_context_source(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => {
+            return Err(format!(
+                "Failed to stat context file {}: {}",
+                path.display(),
+                e
+            ))
+        }
+    };
+    if is_link_or_reparse(&meta) {
+        // Remove the link/junction ENTRY itself (never its target): try file
+        // (file symlink) first, then dir (dir symlink / junction).
+        crate::filesystem::session_context::remove_context_entry(path)
+            .or_else(|_| crate::filesystem::session_context::remove_context_link_directory(path))
+            .map_err(|e| {
+                format!(
+                    "Failed to remove link at context path {}: {}",
+                    path.display(),
+                    e
+                )
+            })?;
+    } else if meta.is_dir() {
+        // A real directory named like a managed file is a genuine problem;
+        // refuse rather than delete a directory tree.
+        return Err(format!(
+            "Refusing to launch: managed context path {} is a real directory, not a file",
+            path.display()
+        ));
+    } else {
+        crate::filesystem::session_context::remove_context_entry(path).map_err(|e| {
+            format!(
+                "Failed to remove stale context file {}: {}",
+                path.display(),
+                e
+            )
+        })?;
+    }
+    Ok(())
 }
 
 pub(crate) fn materialize_resolved_context_file(
     cwd: &str,
-    target_filename: &str,
-    extra_managed_filenames: &[String],
+    target: &InstructionsTarget,
     content: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Option<MaterializedContext>, String> {
+    let target_filename = target.filename.as_str();
     // String-level guard (path escape): never write outside the root, even if a
     // direct `pub` caller bypassed settings validation. The on-disk link checks
     // below guard against state no string validation can detect.
@@ -202,7 +310,7 @@ pub(crate) fn materialize_resolved_context_file(
     // target (usually already present via managed_instructions_filenames) is not
     // stat'd twice.
     let mut cleanup: Vec<&str> = MANAGED_CONTEXT_FILENAMES.to_vec();
-    for f in extra_managed_filenames {
+    for f in &target.managed_filenames {
         if !cleanup.contains(&f.as_str()) {
             cleanup.push(f.as_str());
         }
@@ -212,49 +320,29 @@ pub(crate) fn materialize_resolved_context_file(
     }
 
     for filename in cleanup {
-        let path = cwd_path.join(filename);
-        let meta = match crate::filesystem::session_context::inspect_context_source(&path) {
-            Ok(m) => m,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => {
-                return Err(format!(
-                    "Failed to stat context file {}: {}",
-                    path.display(),
-                    e
-                ))
-            }
-        };
-        if is_link_or_reparse(&meta) {
-            // Remove the link/junction ENTRY itself (never its target): try file
-            // (file symlink) first, then dir (dir symlink / junction).
-            crate::filesystem::session_context::remove_context_entry(&path)
-                .or_else(|_| {
-                    crate::filesystem::session_context::remove_context_link_directory(&path)
-                })
-                .map_err(|e| {
-                    format!(
-                        "Failed to remove link at context path {}: {}",
-                        path.display(),
-                        e
-                    )
-                })?;
-        } else if meta.is_dir() {
-            // A real directory named like a managed file is a genuine problem;
-            // refuse rather than delete a directory tree.
-            return Err(format!(
-                "Refusing to launch: managed context path {} is a real directory, not a file",
-                path.display()
-            ));
-        } else {
-            crate::filesystem::session_context::remove_context_entry(&path).map_err(|e| {
-                format!(
-                    "Failed to remove stale context file {}: {}",
-                    path.display(),
-                    e
-                )
-            })?;
-        }
+        remove_managed_file(&cwd_path.join(filename))?;
     }
+    if let Err(error) = context_parts::remove_stale(cwd_path) {
+        // Antigravity would load an old part as current; other agents never read it.
+        if target.split_limit.is_some() {
+            return Err(error);
+        }
+        log::warn!("{error}");
+    }
+    let mut unsplit_reason = None;
+    let texts = match target.split_limit.map(|limit| limit as usize) {
+        Some(limit) if content.len() > limit => context_parts::plan(cwd_path, content, limit)
+            .unwrap_or_else(|reason| {
+                log::warn!("Context for {cwd} was not split: {reason}");
+                unsplit_reason = Some(reason);
+                Vec::new()
+            }),
+        _ => Vec::new(),
+    };
+    let (first, rest) = match texts.split_first() {
+        Some((first, rest)) => (first.as_str(), rest),
+        None => (content, texts.as_slice()),
+    };
 
     let target_path = cwd_path.join(target_filename);
     // Defensive: the target is always in `cleanup`, so a surviving link here is
@@ -267,8 +355,17 @@ pub(crate) fn materialize_resolved_context_file(
             ));
         }
     }
-    crate::filesystem::session_context::write_context_cache(&target_path, content)
-        .map_err(|e| format!("Failed to write {}: {}", target_path.display(), e))?;
+    let parts = context_parts::write(cwd_path, rest)?;
+    // Last: if the instructions file exists, its parts are complete.
+    if let Err(e) = crate::filesystem::session_context::write_context_cache(&target_path, first) {
+        context_parts::discard(cwd_path);
+        return Err(format!("Failed to write {}: {}", target_path.display(), e));
+    }
+    let mut files = vec![GeneratedFile {
+        name: target_filename.to_string(),
+        bytes: first.len() as u64,
+    }];
+    files.extend(parts);
 
     log::info!(
         "Materialized managed agent context file in {}: {}",
@@ -276,7 +373,12 @@ pub(crate) fn materialize_resolved_context_file(
         target_path.display()
     );
 
-    Ok(Some(target_path.to_string_lossy().to_string()))
+    Ok(Some(MaterializedContext {
+        path: target_path.to_string_lossy().to_string(),
+        files,
+        unsplit_reason,
+        has_includes: context_parts::has_include(content),
+    }))
 }
 
 /// True iff `meta` is a symlink or (Windows) any reparse point (junction).
@@ -401,11 +503,8 @@ pub(crate) fn is_generated_context_filename(name: &str) -> bool {
             || name.starts_with("matrix-context-"))
 }
 
-/// Simple deterministic hash for a string (for temp file naming).
-pub(crate) fn simple_hash(s: &str) -> u64 {
-    let mut hash: u64 = 5381;
-    for byte in s.bytes() {
-        hash = hash.wrapping_mul(33).wrapping_add(u64::from(byte));
-    }
-    hash
-}
+pub(crate) const MANAGED_CONTEXT_FILENAMES: &[&str] = &[
+    crate::config::instructions_filename::AC_CONTEXT_FILE_NAME,
+    CLAUDE_MD_FILE_NAME,
+    AGENTS_MD_FILE_NAME,
+];

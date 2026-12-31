@@ -187,7 +187,7 @@ fn verify_open_database(conn: &Connection, limits: StoreLimits) -> Result<(), St
 fn apply_page_cap(conn: &Connection, limits: StoreLimits) -> Result<(), StoreError> {
     let applied: i64 = conn
         .pragma_update_and_check(
-            Some(rusqlite::DatabaseName::Main),
+            Some("main"),
             "max_page_count",
             limits.max_page_count,
             |row| row.get(0),

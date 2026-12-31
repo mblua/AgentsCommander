@@ -45,7 +45,10 @@ describe("ArchivedProjectsModal", () => {
     const fake = new FakeTransport();
     fake.resolve("list_archived_projects", []);
 
-    const rendered = renderWithFakeTransport(() => <ArchivedProjectsModal onClose={vi.fn()} />, fake);
+    const rendered = renderWithFakeTransport(
+      () => <ArchivedProjectsModal onClose={vi.fn()} />,
+      fake
+    );
     try {
       await waitFor(() => expect(byTestId("archivedProjects.empty")).toBeTruthy());
       expect(byTestId("archivedProjects.empty").textContent).toContain("No archived projects");
@@ -63,7 +66,10 @@ describe("ArchivedProjectsModal", () => {
     fake.resolve("list_archived_projects", []);
     const onClose = vi.fn();
 
-    const rendered = renderWithFakeTransport(() => <ArchivedProjectsModal onClose={onClose} />, fake);
+    const rendered = renderWithFakeTransport(
+      () => <ArchivedProjectsModal onClose={onClose} />,
+      fake
+    );
     try {
       await waitFor(() => expect(byTestId("archivedProjects.empty")).toBeTruthy());
       const overlay = byTestId("archivedProjects.modal");
@@ -74,7 +80,8 @@ describe("ArchivedProjectsModal", () => {
       expect(dialog?.getAttribute("role")).toBe("dialog");
       expect(dialog?.getAttribute("aria-modal")).toBe("true");
       expect(dialog?.getAttribute("aria-labelledby")).toBe("archived-projects-title");
-      expect(document.getElementById("archived-projects-title")?.textContent).toBe("Archived projects");
+      expect(document.getElementById("archived-projects-title")?.textContent)
+        .toBe("Archived projects");
       await waitFor(() => expect(document.activeElement).toBe(closeButton));
 
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -93,7 +100,10 @@ describe("ArchivedProjectsModal", () => {
     const fake = new FakeTransport();
     fake.resolve("list_archived_projects", []);
 
-    const rendered = renderWithFakeTransport(() => <ArchivedProjectsModal onClose={vi.fn()} />, fake);
+    const rendered = renderWithFakeTransport(
+      () => <ArchivedProjectsModal onClose={vi.fn()} />,
+      fake
+    );
     try {
       await waitFor(() => expect(byTestId("archivedProjects.empty")).toBeTruthy());
       const modal = byTestId("archivedProjects.modal");
@@ -103,17 +113,23 @@ describe("ArchivedProjectsModal", () => {
       await waitFor(() => expect(document.activeElement).toBe(closeButton));
 
       footerButton.focus();
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })
+      );
       expect(document.activeElement).toBe(closeButton);
 
       closeButton.focus();
       document.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }),
+        new KeyboardEvent("keydown", {
+          key: "Tab", shiftKey: true, bubbles: true, cancelable: true
+        }),
       );
       expect(document.activeElement).toBe(footerButton);
 
       outside.focus();
-      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true })
+      );
       expect(document.activeElement).toBe(closeButton);
     } finally {
       rendered.cleanup();
@@ -130,7 +146,10 @@ describe("ArchivedProjectsModal", () => {
     });
     fake.resolve("discover_project", discovery());
 
-    const rendered = renderWithFakeTransport(() => <ArchivedProjectsModal onClose={vi.fn()} />, fake);
+    const rendered = renderWithFakeTransport(
+      () => <ArchivedProjectsModal onClose={vi.fn()} />,
+      fake
+    );
     try {
       const firstId = automationIdPart("C:\\Archive\\One");
       const secondId = automationIdPart("C:\\Archive\\Two");
@@ -140,7 +159,9 @@ describe("ArchivedProjectsModal", () => {
       click(byTestId(`archivedProjects.unarchive.${firstId}`));
 
       await waitFor(() =>
-        expect(document.querySelector(`[data-ac-testid="archivedProjects.row.${firstId}"]`)).toBeNull(),
+        expect(
+          document.querySelector(`[data-ac-testid="archivedProjects.row.${firstId}"]`)
+        ).toBeNull(),
       );
       expect(fake.callsFor("unarchive_project")[0].args.path).toBe("C:\\Archive\\One");
       expect(fake.callsFor("discover_project")[0].args.path).toBe("C:\\Archive\\One");
@@ -159,17 +180,26 @@ describe("ArchivedProjectsModal", () => {
       row(secondPath, { folderName: "Same" }),
     ]);
 
-    const rendered = renderWithFakeTransport(() => <ArchivedProjectsModal onClose={vi.fn()} />, fake);
+    const rendered = renderWithFakeTransport(
+      () => <ArchivedProjectsModal onClose={vi.fn()} />,
+      fake
+    );
     try {
-      await waitFor(() => expect(byTestId(`archivedProjects.row.${automationIdPart(firstPath)}`)).toBeTruthy());
+      await waitFor(() =>
+        expect(byTestId(`archivedProjects.row.${automationIdPart(firstPath)}`)).toBeTruthy()
+      );
       expect(byTestId(`archivedProjects.row.${automationIdPart(secondPath)}`)).toBeTruthy();
-      expect(document.querySelectorAll('[data-ac-testid^="archivedProjects.row."]')).toHaveLength(2);
+      expect(
+        document.querySelectorAll('[data-ac-testid^="archivedProjects.row."]')
+      ).toHaveLength(2);
     } finally {
       rendered.cleanup();
     }
   });
 
-  it("shows Remove from list for missing folders and routes it through remove_project", async () => {
+  it(
+    "shows Remove from list for missing folders and routes it through remove_project",
+    async () => {
     let rows = [row("C:\\Archive\\Missing", { exists: false })];
     const fake = new FakeTransport();
     fake.onInvoke("list_archived_projects", () => rows);
@@ -178,7 +208,10 @@ describe("ArchivedProjectsModal", () => {
       return undefined;
     });
 
-    const rendered = renderWithFakeTransport(() => <ArchivedProjectsModal onClose={vi.fn()} />, fake);
+    const rendered = renderWithFakeTransport(
+      () => <ArchivedProjectsModal onClose={vi.fn()} />,
+      fake
+    );
     try {
       const id = automationIdPart("C:\\Archive\\Missing");
       await waitFor(() => expect(byTestId(`archivedProjects.forget.${id}`)).toBeTruthy());
@@ -197,7 +230,10 @@ describe("ArchivedProjectsModal", () => {
     fake.resolve("list_archived_projects", [row("C:\\Archive\\Blocked")]);
     fake.reject("unarchive_project", "Workspace missing");
 
-    const rendered = renderWithFakeTransport(() => <ArchivedProjectsModal onClose={vi.fn()} />, fake);
+    const rendered = renderWithFakeTransport(
+      () => <ArchivedProjectsModal onClose={vi.fn()} />,
+      fake
+    );
     try {
       const id = automationIdPart("C:\\Archive\\Blocked");
       await waitFor(() => expect(byTestId(`archivedProjects.unarchive.${id}`)).toBeTruthy());
@@ -205,7 +241,8 @@ describe("ArchivedProjectsModal", () => {
       click(byTestId(`archivedProjects.unarchive.${id}`));
 
       await waitFor(() =>
-        expect(byTestId(`archivedProjects.rowError.${id}`).textContent).toContain("Workspace missing"),
+        expect(byTestId(`archivedProjects.rowError.${id}`).textContent)
+          .toContain("Workspace missing"),
       );
       expect(byTestId(`archivedProjects.row.${id}`)).toBeTruthy();
     } finally {
@@ -228,15 +265,22 @@ describe("ArchivedProjectsModal", () => {
     }));
     fake.resolve("discover_project", discovery());
 
-    const rendered = renderWithFakeTransport(() => <ArchivedProjectsModal onClose={vi.fn()} />, fake);
+    const rendered = renderWithFakeTransport(
+      () => <ArchivedProjectsModal onClose={vi.fn()} />,
+      fake
+    );
     try {
       const id = automationIdPart("C:\\Archive\\Refetch");
       await waitFor(() => expect(byTestId(`archivedProjects.unarchive.${id}`)).toBeTruthy());
 
       click(byTestId(`archivedProjects.unarchive.${id}`));
 
-      await waitFor(() => expect(byTestId("archivedProjects.error").textContent).toContain("refresh failed"));
-      expect(document.querySelector(`[data-ac-testid="archivedProjects.rowError.${id}"]`)).toBeNull();
+      await waitFor(() =>
+        expect(byTestId("archivedProjects.error").textContent).toContain("refresh failed")
+      );
+      expect(
+        document.querySelector(`[data-ac-testid="archivedProjects.rowError.${id}"]`)
+      ).toBeNull();
     } finally {
       rendered.cleanup();
     }
@@ -246,7 +290,10 @@ describe("ArchivedProjectsModal", () => {
     const fake = new FakeTransport();
     fake.reject("list_archived_projects", "settings locked");
 
-    const rendered = renderWithFakeTransport(() => <ArchivedProjectsModal onClose={vi.fn()} />, fake);
+    const rendered = renderWithFakeTransport(
+      () => <ArchivedProjectsModal onClose={vi.fn()} />,
+      fake
+    );
     try {
       await waitFor(() => expect(byTestId("archivedProjects.error")).toBeTruthy());
       expect(byTestId("archivedProjects.error").textContent).toContain("settings locked");

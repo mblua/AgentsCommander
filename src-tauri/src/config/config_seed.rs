@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 
 use crate::config::placeholders::{PlaceholderContext, PlaceholderRootKind};
+use crate::config::seed_destination::validate_config_seed_dest;
 use crate::config::seed_manifest::ResourceBoundKind;
-use crate::config::settings::{validate_config_seed_dest, ConfigSeedConfig};
 
 /// Files at or below this size are read so the 3 AC tokens can be substituted in
 /// their CONTENT. Larger files are streamed via `std::fs::copy` (M4), never read
@@ -176,7 +176,7 @@ pub(crate) enum ConfigSeedReport {
 /// Resolve the seed candidates + destination. Returns `None` (and warns/debug-
 /// logs) on any problem; NEVER returns an error that aborts the launch (M7).
 pub fn resolve_config_seed(
-    cfg: &ConfigSeedConfig,
+    dest: &str,
     effective_letter: &str,
     context: Option<&PlaceholderContext>,
     os_token: Option<&str>,
@@ -186,13 +186,13 @@ pub fn resolve_config_seed(
         log::debug!("[config-seed] launch root is not an AC replica/root-agent; skipping seed");
         return None;
     }
-    let dest_name = cfg.dest.trim();
+    let dest_name = dest.trim();
     if let Err(e) = validate_config_seed_dest(dest_name) {
         // M7: a settings.json that bypassed save-time validation can still carry
         // a bad dest. Fail soft rather than abort the launch.
         log::warn!(
             "[config-seed] invalid dest '{}', skipping seed: {}",
-            cfg.dest,
+            dest,
             e
         );
         return None;
@@ -267,14 +267,16 @@ pub fn resolve_config_seed(
     })
 }
 
-mod copy;
-mod perform;
+pub(crate) mod copy;
+pub(crate) mod perform;
 
+#[cfg(test)]
 pub(crate) use copy::copy_tree;
 #[cfg(test)]
 pub(crate) use copy::is_nonempty_seed_dir;
 #[cfg(test)]
 pub(crate) use perform::perform_config_seed;
+#[cfg(test)]
 pub(crate) use perform::perform_config_seed_recorded;
 
 #[cfg(test)]

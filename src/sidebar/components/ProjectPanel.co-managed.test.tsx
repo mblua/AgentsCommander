@@ -142,7 +142,8 @@ async function mountCoManagedPanel(options: MountOptions = {}) {
   fake.resolve("discover_project", coManagedDiscovery());
   const config = options.config ?? { enabled: false, catalogPath: null };
   fake.onInvoke("co_managed_get", (args) => options.get?.(args) ?? config);
-  const effective = options.effective ?? (() => ({ Off: { reason: "RoomFlagOff" } } as CoManagedState));
+  const effective = options.effective
+    ?? (() => ({ Off: { reason: "RoomFlagOff" } } as CoManagedState));
   fake.onInvoke("co_managed_effective_state", () => effective());
   if (options.rejectSetEnabled !== undefined) {
     fake.reject("co_managed_set_enabled", options.rejectSetEnabled);
@@ -210,76 +211,82 @@ describe("ProjectPanel Co-managed menu entry (phase 9)", () => {
     document.body.replaceChildren();
   });
 
-  it("1. the entry exists only in the orchestrator's active and inactive menus; the row has no control", async () => {
-    const active = await mountCoManagedPanel();
-    try {
-      // No in-row markup, before or after any menu opens.
-      expect(document.querySelector(REMOVED_ROW_CONTROL)).toBeNull();
-      expect(document.querySelector('[data-ac-testid^="replica.coManaged."]')).toBeNull();
+  it(
+    "1. the entry exists only in the orchestrator's active and inactive menus; the row has no control",
+    async () => {
+      const active = await mountCoManagedPanel();
+      try {
+        // No in-row markup, before or after any menu opens.
+        expect(document.querySelector(REMOVED_ROW_CONTROL)).toBeNull();
+        expect(document.querySelector('[data-ac-testid^="replica.coManaged."]')).toBeNull();
 
-      openMenu(WORKER);
-      await waitFor(() => expect(menuEl()).not.toBeNull());
-      await settle();
-      expect(menuEl()!.querySelector('[data-ac-testid^="replica.coManaged."]')).toBeNull();
-      expect(menuEl()!.textContent).not.toContain("Co-managed");
+        openMenu(WORKER);
+        await waitFor(() => expect(menuEl()).not.toBeNull());
+        await settle();
+        expect(menuEl()!.querySelector('[data-ac-testid^="replica.coManaged."]')).toBeNull();
+        expect(menuEl()!.textContent).not.toContain("Co-managed");
 
-      await openAndSettle("active");
-      expect(item("active").textContent).toContain("Co-managed");
-      expect(item("active").classList.contains("session-context-option")).toBe(true);
-      expect(byTestId(coManagedTestId("inactive"))).toBeNull();
-      expect(document.querySelector(REMOVED_ROW_CONTROL)).toBeNull();
-    } finally {
-      active.rendered.cleanup();
+        await openAndSettle("active");
+        expect(item("active").textContent).toContain("Co-managed");
+        expect(item("active").classList.contains("session-context-option")).toBe(true);
+        expect(byTestId(coManagedTestId("inactive"))).toBeNull();
+        expect(document.querySelector(REMOVED_ROW_CONTROL)).toBeNull();
+      } finally {
+        active.rendered.cleanup();
+      }
+      document.body.replaceChildren();
+      resetUiStoresForTests();
+
+      const inactive = await mountCoManagedPanel({ inactive: true });
+      try {
+        await openAndSettle("inactive");
+        expect(item("inactive").textContent).toContain("Co-managed");
+        expect(byTestId(coManagedTestId("active"))).toBeNull();
+      } finally {
+        inactive.rendered.cleanup();
+      }
     }
-    document.body.replaceChildren();
-    resetUiStoresForTests();
+  );
 
-    const inactive = await mountCoManagedPanel({ inactive: true });
-    try {
-      await openAndSettle("inactive");
-      expect(item("inactive").textContent).toContain("Co-managed");
-      expect(byTestId(coManagedTestId("active"))).toBeNull();
-    } finally {
-      inactive.rendered.cleanup();
+  it(
+    "2. the check reflects co_managed_get; one click sends the room root and the negated value",
+    async () => {
+      const setCalls: Array<Record<string, unknown>> = [];
+      const { fake, rendered } = await mountCoManagedPanel({
+        config: { enabled: true, catalogPath: null },
+        setEnabled: (args) => {
+          setCalls.push(args);
+          return { enabled: Boolean(args.enabled), catalogPath: null };
+        },
+      });
+      try {
+        await openAndSettle();
+        await waitFor(() => expect(checkOf(item())).toBe("\u2713"));
+        expect(item().getAttribute("aria-pressed")).toBe("true");
+
+        const afterRead = fake.callsFor("co_managed_effective_state").length;
+        item().click();
+        await waitFor(() => expect(setCalls).toHaveLength(1));
+        expect(setCalls[0]).toEqual({ roomRoot: workgroupPath, enabled: false });
+        await waitFor(() => expect(checkOf(item())).toBe(""));
+        expect(item().getAttribute("aria-pressed")).toBe("false");
+        await waitFor(() =>
+          expect(fake.callsFor("co_managed_effective_state")).toHaveLength(afterRead + 1)
+        );
+        // The menu stays open so the check updates in place.
+        expect(menuEl()).not.toBeNull();
+
+        await waitFor(() => expect(item().disabled).toBe(false));
+        item().click();
+        await waitFor(() => expect(setCalls).toHaveLength(2));
+        expect(setCalls[1]).toEqual({ roomRoot: workgroupPath, enabled: true });
+        await waitFor(() => expect(checkOf(item())).toBe("\u2713"));
+        expect(fake.callsFor("co_managed_set_enabled")).toHaveLength(2);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
-
-  it("2. the check reflects co_managed_get; one click sends the room root and the negated value", async () => {
-    const setCalls: Array<Record<string, unknown>> = [];
-    const { fake, rendered } = await mountCoManagedPanel({
-      config: { enabled: true, catalogPath: null },
-      setEnabled: (args) => {
-        setCalls.push(args);
-        return { enabled: Boolean(args.enabled), catalogPath: null };
-      },
-    });
-    try {
-      await openAndSettle();
-      await waitFor(() => expect(checkOf(item())).toBe("\u2713"));
-      expect(item().getAttribute("aria-pressed")).toBe("true");
-
-      const afterRead = fake.callsFor("co_managed_effective_state").length;
-      item().click();
-      await waitFor(() => expect(setCalls).toHaveLength(1));
-      expect(setCalls[0]).toEqual({ roomRoot: workgroupPath, enabled: false });
-      await waitFor(() => expect(checkOf(item())).toBe(""));
-      expect(item().getAttribute("aria-pressed")).toBe("false");
-      await waitFor(() =>
-        expect(fake.callsFor("co_managed_effective_state")).toHaveLength(afterRead + 1)
-      );
-      // The menu stays open so the check updates in place.
-      expect(menuEl()).not.toBeNull();
-
-      await waitFor(() => expect(item().disabled).toBe(false));
-      item().click();
-      await waitFor(() => expect(setCalls).toHaveLength(2));
-      expect(setCalls[1]).toEqual({ roomRoot: workgroupPath, enabled: true });
-      await waitFor(() => expect(checkOf(item())).toBe("\u2713"));
-      expect(fake.callsFor("co_managed_set_enabled")).toHaveLength(2);
-    } finally {
-      rendered.cleanup();
-    }
-  });
+  );
 
   it("3. rendering the panel and opening menus issue no write", async () => {
     const { fake, rendered } = await mountCoManagedPanel();
@@ -297,46 +304,52 @@ describe("ProjectPanel Co-managed menu entry (phase 9)", () => {
     }
   });
 
-  it("4. an inactive orchestrator reads the flag and toggles without any effective-state call", async () => {
-    const { fake, rendered } = await mountCoManagedPanel({
-      inactive: true,
-      config: { enabled: false, catalogPath: null },
-    });
-    try {
-      await openAndSettle("inactive");
-      expect(checkOf(item("inactive"))).toBe("");
-      expect(item("inactive").disabled).toBe(false);
-      item("inactive").click();
-      await waitFor(() => expect(checkOf(item("inactive"))).toBe("\u2713"));
-      expect(fake.callsFor("co_managed_set_enabled")).toHaveLength(1);
-      expect(fake.callsFor("co_managed_effective_state")).toHaveLength(0);
-    } finally {
-      rendered.cleanup();
+  it(
+    "4. an inactive orchestrator reads the flag and toggles without any effective-state call",
+    async () => {
+      const { fake, rendered } = await mountCoManagedPanel({
+        inactive: true,
+        config: { enabled: false, catalogPath: null },
+      });
+      try {
+        await openAndSettle("inactive");
+        expect(checkOf(item("inactive"))).toBe("");
+        expect(item("inactive").disabled).toBe(false);
+        item("inactive").click();
+        await waitFor(() => expect(checkOf(item("inactive"))).toBe("\u2713"));
+        expect(fake.callsFor("co_managed_set_enabled")).toHaveLength(1);
+        expect(fake.callsFor("co_managed_effective_state")).toHaveLength(0);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
-  it("5. a successful toggle re-queries effective_state exactly once and updates the note", async () => {
-    let state: CoManagedState = { Off: { reason: "RoomFlagOff" } };
-    const { fake, rendered } = await mountCoManagedPanel({
-      effective: () => state,
-      setEnabled: () => ({ enabled: true, catalogPath: null }),
-    });
-    try {
-      await openAndSettle();
-      expect(reasonLine()).toBeNull();
-      const before = fake.callsFor("co_managed_effective_state").length;
-      state = { Off: { reason: "NoApiKey" } };
+  it(
+    "5. a successful toggle re-queries effective_state exactly once and updates the note",
+    async () => {
+      let state: CoManagedState = { Off: { reason: "RoomFlagOff" } };
+      const { fake, rendered } = await mountCoManagedPanel({
+        effective: () => state,
+        setEnabled: () => ({ enabled: true, catalogPath: null }),
+      });
+      try {
+        await openAndSettle();
+        expect(reasonLine()).toBeNull();
+        const before = fake.callsFor("co_managed_effective_state").length;
+        state = { Off: { reason: "NoApiKey" } };
 
-      item().click();
-      await waitFor(() =>
-        expect(reasonLine()?.textContent).toBe("Add a Jev API key in Settings.")
-      );
-      expect(reasonLine()?.classList.contains("session-context-note")).toBe(true);
-      expect(fake.callsFor("co_managed_effective_state")).toHaveLength(before + 1);
-    } finally {
-      rendered.cleanup();
+        item().click();
+        await waitFor(() =>
+          expect(reasonLine()?.textContent).toBe("Add a Jev API key in Settings.")
+        );
+        expect(reasonLine()?.classList.contains("session-context-note")).toBe(true);
+        expect(fake.callsFor("co_managed_effective_state")).toHaveLength(before + 1);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("6. a failed write keeps the previous check and shows .session-context-error", async () => {
     const { rendered } = await mountCoManagedPanel({
@@ -431,7 +444,10 @@ describe("ProjectPanel Co-managed menu entry (phase 9)", () => {
   });
 
   it("8. an enabled but ineffective room can still be turned off, with its note", async () => {
-    const { fake, rendered } = await mountWithReason("NoApiKey", { enabled: true, catalogPath: null });
+    const { fake, rendered } = await mountWithReason(
+      "NoApiKey",
+      { enabled: true, catalogPath: null }
+    );
     try {
       expect(reasonLine()?.textContent).toBe("Add a Jev API key in Settings.");
       expect(item().disabled).toBe(false);
@@ -526,56 +542,82 @@ describe("ProjectPanel Co-managed menu entry (phase 9)", () => {
     }
   });
 
-  it("11. turning the flag on does not light the dot and does not touch comanagedBySessionId", async () => {
-    const { fake, rendered } = await mountCoManagedPanel({
-      config: { enabled: false, catalogPath: null },
-      setEnabled: () => ({ enabled: true, catalogPath: null }),
-    });
-    try {
-      const dot = row(ORCHESTRATOR).querySelector(".session-item-status")!;
-      expect(dot.classList.contains("comanaged")).toBe(false);
-      expect(dot.getAttribute("data-ac-comanaged")).toBe("false");
-
-      await openAndSettle();
-      item().click();
-      await waitFor(() => expect(checkOf(item())).toBe("\u2713"));
-      await settle();
-
-      // Only a real capture cycle lights the ring.
-      expect(dot.classList.contains("comanaged")).toBe(false);
-      expect(dot.getAttribute("data-ac-comanaged")).toBe("false");
-      expect(sessionsStore.comanagedBySessionId[ORCHESTRATOR_SESSION] ?? false).toBe(false);
-      expect(fake.callsFor("co_managed_set_enabled")).toHaveLength(1);
-    } finally {
-      rendered.cleanup();
-    }
-  });
-
-  const REASON_LINES: Array<{ name: string; reason: OffReason; line: string | null }> = [
-    { name: "GlobalSwitchOff", reason: "GlobalSwitchOff", line: 'Co-managed is off for the whole app while the feature is in development. Set "coManagedEnabled": true in settings.30.instance.no-git.json and restart.' },
-    { name: "NotAnOrchestrator", reason: "NotAnOrchestrator", line: "Only this room's orchestrator can be co-managed." },
-    { name: "UnsupportedProvider", reason: { UnsupportedProvider: { agent: "antigravity" } }, line: "antigravity has no transcript reader, so nothing can be captured." },
-    { name: "RoomFlagOff", reason: "RoomFlagOff", line: null },
-    { name: "NoApiKey", reason: "NoApiKey", line: "Add a Jev API key in Settings." },
-    { name: "NoCatalogFile", reason: "NoCatalogFile", line: "Set a category catalog file for this room." },
-    { name: "CatalogUnreadable", reason: "CatalogUnreadable", line: "The category catalog could not be read." },
-  ];
-
-  for (const { name, reason, line } of REASON_LINES) {
-    it(`12. Off ${name} renders ${line === null ? "no note" : "its .session-context-note"}`, async () => {
-      const { rendered } = await mountWithReason(reason, { enabled: true, catalogPath: null });
+  it(
+    "11. turning the flag on does not light the dot and does not touch comanagedBySessionId",
+    async () => {
+      const { fake, rendered } = await mountCoManagedPanel({
+        config: { enabled: false, catalogPath: null },
+        setEnabled: () => ({ enabled: true, catalogPath: null }),
+      });
       try {
-        if (line === null) {
-          expect(reasonLine()).toBeNull();
-          expect(item()).toBeTruthy();
-        } else {
-          expect(reasonLine()?.textContent).toBe(line);
-          expect(reasonLine()?.classList.contains("session-context-note")).toBe(true);
-        }
+        const dot = row(ORCHESTRATOR).querySelector(".session-item-status")!;
+        expect(dot.classList.contains("comanaged")).toBe(false);
+        expect(dot.getAttribute("data-ac-comanaged")).toBe("false");
+
+        await openAndSettle();
+        item().click();
+        await waitFor(() => expect(checkOf(item())).toBe("\u2713"));
+        await settle();
+
+        // Only a real capture cycle lights the ring.
+        expect(dot.classList.contains("comanaged")).toBe(false);
+        expect(dot.getAttribute("data-ac-comanaged")).toBe("false");
+        expect(sessionsStore.comanagedBySessionId[ORCHESTRATOR_SESSION] ?? false).toBe(false);
+        expect(fake.callsFor("co_managed_set_enabled")).toHaveLength(1);
       } finally {
         rendered.cleanup();
       }
-    });
+    }
+  );
+
+  const REASON_LINES: Array<{ name: string; reason: OffReason; line: string | null }> = [
+    {
+      name: "GlobalSwitchOff",
+      reason: "GlobalSwitchOff",
+      line: 'Co-managed is off for the whole app while the feature is in development. Set "coManagedEnabled": true in settings.30.instance.no-git.json and restart.'
+    },
+    {
+      name: "NotAnOrchestrator",
+      reason: "NotAnOrchestrator",
+      line: "Only this room's orchestrator can be co-managed."
+    },
+    {
+      name: "UnsupportedProvider",
+      reason: { UnsupportedProvider: { agent: "antigravity" } },
+      line: "antigravity has no transcript reader, so nothing can be captured."
+    },
+    { name: "RoomFlagOff", reason: "RoomFlagOff", line: null },
+    { name: "NoApiKey", reason: "NoApiKey", line: "Add a Jev API key in Settings." },
+    {
+      name: "NoCatalogFile",
+      reason: "NoCatalogFile",
+      line: "Set a category catalog file for this room."
+    },
+    {
+      name: "CatalogUnreadable",
+      reason: "CatalogUnreadable",
+      line: "The category catalog could not be read."
+    },
+  ];
+
+  for (const { name, reason, line } of REASON_LINES) {
+    it(
+      `12. Off ${name} renders ${line === null ? "no note" : "its .session-context-note"}`,
+      async () => {
+        const { rendered } = await mountWithReason(reason, { enabled: true, catalogPath: null });
+        try {
+          if (line === null) {
+            expect(reasonLine()).toBeNull();
+            expect(item()).toBeTruthy();
+          } else {
+            expect(reasonLine()?.textContent).toBe(line);
+            expect(reasonLine()?.classList.contains("session-context-note")).toBe(true);
+          }
+        } finally {
+          rendered.cleanup();
+        }
+      }
+    );
   }
 
   it("13. the three pinned serde literals decode through the wrapper and render", async () => {

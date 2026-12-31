@@ -62,15 +62,21 @@ const NEVER_OVERDUE = new Set([
   "quit_application",
 ]);
 
+interface PageEvents {
+  lastVisibilityAtMs?: number;
+  lastVisibilityVisible?: boolean;
+  pagehideAtMs?: number;
+  pagehideVisible?: boolean;
+}
+
 /**
- * Mirrors phase 1's `BlackBoxRecord` field for field, camelCase, 23 fields, and
- * nothing else.
+ * Mirrors the 23 fields of `BlackBoxRecord` plus optional main-window page events.
  *
  * `overdueTotal` is the uncapped count of currently-overdue calls, computed over
  * the whole `pending` map rather than over the capped array: with `pending`
  * capped at `MAX_PENDING_RECORDED` the count is not recoverable from the record.
  */
-export interface IpcBlackBoxRecord {
+export interface IpcBlackBoxRecord extends PageEvents {
   v: number; label: string; windowType: string;
   startedAtMs: number; writtenAtMs: number;
   tickSeq: number; rafSeq: number; lastRafAtMs: number; visible: boolean;
@@ -104,6 +110,8 @@ let startedAtMs = 0;
 let label = "web";
 let windowType = "main";
 let storageKey = "";
+let pageEvents: PageEvents = {};
+let lastSnapshot = "";
 
 let visible = false;        // seeded from document.visibilityState inside installIpcBlackBox()
 let closedCleanly = false;  // set true by the pagehide handler, which then writes at once
@@ -214,6 +222,7 @@ function buildRecord(now: number): IpcBlackBoxRecord {
     overdueTotal,
     pending: emitted,
     perCommand: Object.fromEntries(perCommand),
+    ...pageEvents,
   };
 }
 
@@ -234,8 +243,9 @@ const KNOWN_WINDOW_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The one writer. The heartbeat and the `pagehide` handler both call it, so the
- * record shape cannot drift between them.
+ * The heartbeat and pagehide write full snapshots. Visibility alone must never
+ * advance the heartbeat or change the evidence the backend uses to classify it.
+ * Cache bytes only after success: live per-command counters can mutate in place.
  *
  * The clock is read ONCE, into `now`, and that one value serves `writtenAtMs`
  * and every `ageMs`: phase 1 recovers a pending call's issue instant as
@@ -245,10 +255,15 @@ const KNOWN_WINDOW_TYPES: ReadonlySet<string> = new Set([
  * heartbeat, so the write is caught and swallowed - a window that can no longer
  * persist keeps ticking, quietly.
  */
-function writeRecord(): void {
-  if (!storageKey) return;
+function writeRecord(mode: "snapshot" | "patch" = "snapshot"): void {
+  if (!storageKey || (mode === "patch" && !lastSnapshot)) return;
   try {
-    localStorage.setItem(storageKey, JSON.stringify(buildRecord(Date.now())));
+    const record = mode === "patch"
+      ? { ...JSON.parse(lastSnapshot), ...pageEvents }
+      : buildRecord(Date.now());
+    const json = JSON.stringify(record);
+    localStorage.setItem(storageKey, json);
+    if (mode === "snapshot" && label === "main") lastSnapshot = json;
   } catch {
     /* quota or storage unavailable - never break the heartbeat */
   }
@@ -257,6 +272,12 @@ function writeRecord(): void {
 function tick(): void {
   tickSeq += 1;
   writeRecord();
+}
+
+function mainEventTime(): number | undefined {
+  if (label !== "main") return;
+  const now = Date.now();
+  return now > 0 && Number.isSafeInteger(now) ? now : undefined;
 }
 
 /**
@@ -273,6 +294,8 @@ export function installIpcBlackBox(readEnabled: () => Promise<boolean>): Promise
 }
 
 async function runInstall(readEnabled: () => Promise<boolean>): Promise<void> {
+  pageEvents = {};
+  lastSnapshot = "";
   startedAtMs = Date.now();
 
   let enabled = false;
@@ -298,7 +321,7 @@ async function runInstall(readEnabled: () => Promise<boolean>): Promise<void> {
 
   try {
     const raw = new URLSearchParams(window.location.search).get("window");
-    windowType = raw !== null && KNOWN_WINDOW_TYPES.has(raw) ? raw : "main";
+    windowType = Array.from(KNOWN_WINDOW_TYPES).find((type) => type === raw) ?? "main";
   } catch {
     windowType = "main";
   }
@@ -350,6 +373,11 @@ async function runInstall(readEnabled: () => Promise<boolean>): Promise<void> {
   try {
     const noteVisibility = () => {
       visible = document.visibilityState === "visible";
+      const now = mainEventTime();
+      if (now === undefined) return;
+      pageEvents.lastVisibilityAtMs = now;
+      pageEvents.lastVisibilityVisible = visible;
+      writeRecord("patch");
     };
     document.addEventListener("visibilitychange", noteVisibility, { passive: true });
     teardown.push(() => document.removeEventListener("visibilitychange", noteVisibility));
@@ -378,6 +406,15 @@ async function runInstall(readEnabled: () => Promise<boolean>): Promise<void> {
   // `removeItem`.
   try {
     const markClosed = () => {
+      const now = mainEventTime();
+      if (now !== undefined) {
+        try {
+          pageEvents.pagehideVisible = document.visibilityState === "visible";
+          pageEvents.pagehideAtMs = now;
+        } catch {
+          /* A missing document must not prevent the clean-close write. */
+        }
+      }
       closedCleanly = true;
       writeRecord();
     };
@@ -487,6 +524,8 @@ export function __resetIpcBlackBoxForTests(): void {
   label = "web";
   windowType = "main";
   storageKey = "";
+  pageEvents = {};
+  lastSnapshot = "";
   visible = false;
   closedCleanly = false;
   lastSentAtMs = 0;

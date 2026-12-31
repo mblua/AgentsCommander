@@ -1,6 +1,7 @@
 use super::*;
 use crate::spec_board::atomic_write_utf8;
 use std::sync::Arc;
+use tauri::Manager;
 use tempfile::TempDir;
 
 fn test_settings(paths: Vec<PathBuf>) -> AppSettings {
@@ -19,7 +20,7 @@ async fn test_state_with_doc(
     dirty: bool,
 ) -> (SpecBoardState, String, PathBuf) {
     let repo = tmp.path().join("repo-Example");
-    let path = repo.join("specs").join("mermaids").join("diagram.mmd");
+    let path = repo.join("specs").join("spec.md");
     tokio::fs::create_dir_all(path.parent().unwrap())
         .await
         .unwrap();
@@ -27,12 +28,12 @@ async fn test_state_with_doc(
     let doc_id = uuid::Uuid::new_v4().to_string();
     let snapshot_dir = repo
         .join(".ac")
-        .join("mermaids")
+        .join("spec-board")
         .join("snapshots")
         .join(&doc_id);
     let draft_dir = repo
         .join(".ac")
-        .join("mermaids")
+        .join("spec-board")
         .join("drafts")
         .join(&doc_id);
     tokio::fs::create_dir_all(&snapshot_dir).await.unwrap();
@@ -41,9 +42,7 @@ async fn test_state_with_doc(
         doc_id: doc_id.clone(),
         repo_root: path_to_string(&repo),
         path: Some(path_to_string(&path)),
-        file_kind: SpecBoardFileKind::Mermaid,
         content: content.to_string(),
-        diagram_source: content.to_string(),
         dirty,
         conflict: None,
         version_index: 0,
@@ -55,64 +54,34 @@ async fn test_state_with_doc(
     (Arc::new(tokio::sync::RwLock::new(manager)), doc_id, path)
 }
 
-#[test]
-fn mermaid_files_parse_as_full_source() {
-    let src = "flowchart TD\nA-->B\n";
-    assert_eq!(
-        extract_diagram_source(src, SpecBoardFileKind::Mermaid).unwrap(),
-        src
-    );
-}
-
-#[test]
-fn markdown_with_one_mermaid_block_parses() {
-    let src = "# Spec\n\n```mermaid title\nflowchart TD\nA-->B\n```\n";
-    assert_eq!(
-        extract_diagram_source(src, SpecBoardFileKind::Markdown).unwrap(),
-        "flowchart TD\nA-->B\n"
-    );
-}
-
-#[test]
-fn markdown_rejects_zero_or_multiple_mermaid_blocks() {
-    assert!(
-        extract_diagram_source("```rust\nmermaid\n```\n", SpecBoardFileKind::Markdown).is_err()
-    );
-    assert!(extract_diagram_source(
+#[tokio::test]
+async fn markdown_opens_and_updates_with_or_without_a_mermaid_block() {
+    let tmp = TempDir::new().unwrap();
+    let (state, doc_id, path) = test_state_with_doc(&tmp, "# Spec\n", false).await;
+    let app = tauri::test::mock_app();
+    app.manage(state);
+    for content in [
+        "# Plain\n",
+        "```mermaid\nA\n```\n",
         "```mermaid\nA\n```\n```mermaid\nB\n```\n",
-        SpecBoardFileKind::Markdown
-    )
-    .is_err());
-}
-
-#[test]
-fn markdown_supports_tilde_longer_uppercase_and_info() {
-    assert_eq!(
-        extract_diagram_source("~~~~MERMAID title\nA\n~~~~\n", SpecBoardFileKind::Markdown)
-            .unwrap(),
-        "A\n"
-    );
-    assert_eq!(
-        extract_diagram_source("````mermaid\nB\n````\n", SpecBoardFileKind::Markdown).unwrap(),
-        "B\n"
-    );
-}
-
-#[test]
-fn markdown_rejects_unterminated_fence() {
-    assert!(extract_diagram_source("```mermaid\nA\n", SpecBoardFileKind::Markdown).is_err());
+        "```rust\nunterminated\n",
+    ] {
+        let updated =
+            spec_board_update_content(app.state(), doc_id.clone(), content.to_string()).await;
+        assert_eq!(updated.unwrap().content, content);
+        save_spec_content(&path, content).await.unwrap();
+        assert_eq!(read_open_spec(&path).await.unwrap(), content);
+    }
 }
 
 #[tokio::test]
-async fn path_validation_accepts_repo_specs_mermaid() {
+async fn path_validation_accepts_repo_specs() {
     let tmp = TempDir::new().unwrap();
     let tmp_root = std::fs::canonicalize(tmp.path()).unwrap();
     let repo = tmp_root.join("repo-Example");
-    tokio::fs::create_dir_all(repo.join("specs").join("mermaids"))
-        .await
-        .unwrap();
+    tokio::fs::create_dir_all(repo.join("specs")).await.unwrap();
     let settings = test_settings(vec![tmp_root]);
-    let target = repo.join("specs").join("mermaids").join("diagram.mmd");
+    let target = repo.join("specs").join("spec.md");
     let validated = validate_new_or_existing_user_path(&target, &settings)
         .await
         .unwrap();
@@ -133,7 +102,7 @@ async fn path_validation_preserves_missing_intermediate_dirs() {
         .join("specs")
         .join("new-folder")
         .join("nested")
-        .join("diagram.mmd");
+        .join("diagram.md");
 
     let validated = validate_new_or_existing_user_path(&target, &settings)
         .await
@@ -164,7 +133,7 @@ async fn path_validation_rejects_ac_and_outside_paths() {
     .await
     .is_err());
     assert!(
-        validate_new_or_existing_user_path(&tmp.path().join("outside.mmd"), &settings)
+        validate_new_or_existing_user_path(&tmp.path().join("outside.md"), &settings)
             .await
             .is_err()
     );
@@ -181,8 +150,14 @@ async fn path_validation_rejects_extension_and_traversal() {
             .await
             .is_err()
     );
+    for name in ["old.mmd", "old.mermaid"] {
+        let error = validate_new_or_existing_user_path(&repo.join(name), &settings)
+            .await
+            .err();
+        assert_eq!(error.as_deref(), Some("Spec board supports only .md files"));
+    }
     assert!(
-        validate_new_or_existing_user_path(&repo.join("..").join("escape.mmd"), &settings)
+        validate_new_or_existing_user_path(&repo.join("..").join("escape.md"), &settings)
             .await
             .is_err()
     );
@@ -191,7 +166,7 @@ async fn path_validation_rejects_extension_and_traversal() {
 #[tokio::test]
 async fn atomic_write_utf8_replaces_existing_file() {
     let tmp = TempDir::new().unwrap();
-    let path = tmp.path().join("diagram.mmd");
+    let path = tmp.path().join("diagram.md");
     tokio::fs::write(&path, "flowchart TD\nA-->B\n")
         .await
         .unwrap();
@@ -219,8 +194,6 @@ async fn corrupt_snapshot_does_not_break_listing() {
         sequence: 1,
         source: SpecBoardSnapshotSource::Initial,
         content: "flowchart TD\nA-->B\n".into(),
-        diagram_source: "flowchart TD\nA-->B\n".into(),
-        file_kind: SpecBoardFileKind::Mermaid,
         path: None,
         hash: hash_str("flowchart TD\nA-->B\n"),
     };
@@ -241,8 +214,6 @@ async fn snapshot_collision_does_not_overwrite() {
         sequence: 1,
         source: SpecBoardSnapshotSource::Initial,
         content: "A".into(),
-        diagram_source: "A".into(),
-        file_kind: SpecBoardFileKind::Mermaid,
         path: None,
         hash: hash_str("A"),
     };
@@ -318,7 +289,6 @@ async fn checkout_snapshot_marks_document_dirty_without_disk_write() {
         let mut mgr = state.write().await;
         let doc = mgr.docs.get_mut(&doc_id).unwrap();
         doc.document.content = "flowchart TD\nA-->C\n".to_string();
-        doc.document.diagram_source = doc.document.content.clone();
     }
     create_snapshot_for_doc(state.clone(), &doc_id, SpecBoardSnapshotSource::Edit)
         .await
@@ -339,7 +309,6 @@ async fn checkout_snapshot_marks_document_dirty_without_disk_write() {
         let mut mgr = state.write().await;
         let doc = mgr.docs.get_mut(&doc_id).unwrap();
         doc.document.content = snapshot.content;
-        doc.document.diagram_source = snapshot.diagram_source;
         doc.document.dirty = doc
             .disk_hash
             .as_ref()
@@ -361,7 +330,6 @@ async fn oversized_snapshot_is_skipped_without_losing_edits() {
         let mut mgr = state.write().await;
         let doc = mgr.docs.get_mut(&doc_id).unwrap();
         doc.document.content = oversized.clone();
-        doc.document.diagram_source = oversized.clone();
     }
     create_snapshot_for_doc(state.clone(), &doc_id, SpecBoardSnapshotSource::Edit)
         .await
@@ -401,7 +369,6 @@ async fn concurrent_update_list_and_close_do_not_hang() {
             let mut mgr = update_state.write().await;
             let doc = mgr.docs.get_mut(&update_id).unwrap();
             doc.document.content = "flowchart TD\nA-->C\n".to_string();
-            doc.document.diagram_source = doc.document.content.clone();
         }
         create_snapshot_for_doc(update_state, &update_id, SpecBoardSnapshotSource::Edit).await
     });
@@ -425,6 +392,6 @@ async fn concurrent_update_list_and_close_do_not_hang() {
 fn path_is_under_uses_key_separator() {
     use crate::spec_board::paths::path_is_under;
     let root = Path::new("/a/repo-X");
-    assert!(path_is_under(Path::new("/a/repo-X/specs/f.mmd"), root));
-    assert!(!path_is_under(Path::new("/a/repo-Xy/f.mmd"), root));
+    assert!(path_is_under(Path::new("/a/repo-X/specs/f.md"), root));
+    assert!(!path_is_under(Path::new("/a/repo-Xy/f.md"), root));
 }

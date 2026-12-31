@@ -75,7 +75,6 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  border-right: 1px solid var(--border-color);
   background-color: var(--bg-primary);
 }
 
@@ -89,26 +88,6 @@
   font-size: 13px;
   resize: none;
   outline: none;
-}
-
-.spec-board-preview {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background-color: var(--bg-secondary);
-  overflow: hidden;
-  position: relative;
-  cursor: grab;
-}
-
-.spec-board-preview:active {
-  cursor: grabbing;
-}
-
-.spec-board-preview-inner {
-  transform-origin: 0 0;
-  transition: transform 0.05s linear;
 }
 
 .spec-board-footer {

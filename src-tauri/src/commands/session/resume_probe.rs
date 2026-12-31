@@ -26,12 +26,12 @@ use uuid::Uuid;
 ///
 /// ```bat
 /// @echo off
-/// set CLAUDE_CONFIG_DIR=C:\Users\maria\.claude-mb
+/// set CLAUDE_CONFIG_DIR=C:\Users\tester\.claude-demo
 /// claude %*
 /// ```
 ///
 /// Real Claude then writes project transcripts under
-/// `C:\Users\maria\.claude-mb\projects\<mangled-cwd>`, NOT
+/// `C:\Users\tester\.claude-demo\projects\<mangled-cwd>`, NOT
 /// `~/.claude/projects/<mangled-cwd>`. This helper finds the right base.
 ///
 /// Returns `Some(<base>/projects/<mangled-cwd>)` when a Claude-family token
@@ -545,6 +545,18 @@ pub(crate) fn transcript_id_from_args(args: &[String]) -> Option<String> {
     let tokens: Vec<&str> = args.iter().flat_map(|a| a.split_whitespace()).collect();
     identity_flag_value(&tokens, "--session-id")
         .or_else(|| identity_flag_value(&tokens, "--resume"))
+}
+
+/// The conversation id an Antigravity (`agy`) argv names, so the reader can
+/// pin its first attach to `<id>` instead of workspace discovery.
+///
+/// Rules, in order: `--conversation`, `--resume`, `-r` (spaced or `=` form).
+/// `--continue` and `-c` name no UUID and yield `None`; non-UUIDs yield `None`.
+pub(crate) fn antigravity_conversation_id_from_args(args: &[String]) -> Option<String> {
+    let tokens: Vec<&str> = args.iter().flat_map(|a| a.split_whitespace()).collect();
+    identity_flag_value(&tokens, "--conversation")
+        .or_else(|| identity_flag_value(&tokens, "--resume"))
+        .or_else(|| identity_flag_value(&tokens, "-r"))
 }
 
 /// The UUID value of the first `flag` in `tokens`, in either the spaced or the

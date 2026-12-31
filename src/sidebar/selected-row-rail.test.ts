@@ -216,7 +216,7 @@ const moduleUrl = import.meta.url;
 describe("cross-file pins", () => {
   it("the TS default still matches the Rust default", () => {
     const rust = readFileSync(
-      new URL("../../src-tauri/src/config/settings.rs", moduleUrl),
+      new URL("../../src-tauri/src/config/settings/field.rs", moduleUrl),
       "utf8"
     );
     const body = rust.match(/fn default_selected_row_rail_color\(\)[^{]*\{([^}]*)\}/);

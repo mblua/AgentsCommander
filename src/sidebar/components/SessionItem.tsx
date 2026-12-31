@@ -1,7 +1,9 @@
 import { Component, createSignal, Show, For, onCleanup, type JSX } from "solid-js";
 import { Portal } from "solid-js/web";
 import type { Session, TelegramBotConfig, RepoMatch } from "../../shared/types";
-import { SessionAPI, TelegramAPI, SettingsAPI, WindowAPI, emitOpenSettings } from "../../shared/ipc";
+import {
+  SessionAPI, TelegramAPI, SettingsAPI, WindowAPI, emitOpenSettings
+} from "../../shared/ipc";
 import { extractProjectName, trimTrailingSlashes } from "../../shared/path-extractors";
 import { isTauri } from "../../shared/platform";
 import { bridgesStore } from "../stores/bridges";
@@ -21,7 +23,9 @@ import { quotaChipAttrs } from "./agent-quota";
 import { TelegramIcon } from "./TelegramIcon";
 import DetachIcon from "./DetachIcon";
 import ReattachIcon from "./ReattachIcon";
-import { orphanNoticeKey, profileDisplayLabel, sessionOrphanNotice, sessionProfileBadge, sessionTierBadge } from "../../shared/profile-utils";
+import {
+  orphanNoticeKey, profileDisplayLabel, sessionOrphanNotice, sessionProfileBadge, sessionTierBadge
+} from "../../shared/profile-utils";
 import { sessionDotClass } from "./session-status";
 import { RowKeyProxy, onRowKey } from "./RowKeyProxy";
 
@@ -46,7 +50,9 @@ export function micButtonClass(
   micError: string | null,
   voiceEnabled: boolean,
 ): string {
-  return `session-item-mic ${recording ? "recording" : ""} ${processing ? "processing" : ""} ${micError ? "error" : ""} ${!voiceEnabled ? "disabled" : ""}`;
+  return `session-item-mic ${recording ? "recording" : ""} ${
+    processing ? "processing" : ""
+  } ${micError ? "error" : ""} ${!voiceEnabled ? "disabled" : ""}`;
 }
 
 /** Thunks keep the old ternary chain's lazy reads (and tracked deps). */
@@ -56,7 +62,8 @@ export function micButtonTitle(
   processing: () => boolean,
   micError: () => string | null,
 ): string {
-  if (!voiceEnabled) return "Enable voice-to-text in Settings and set a Gemini API key to use this.";
+  if (!voiceEnabled)
+    return "Enable voice-to-text in Settings and set a Gemini API key to use this.";
   if (recording()) return "Stop recording";
   if (processing()) return "Transcribing...";
   return micError() || "Voice to text";
@@ -150,7 +157,9 @@ const SessionItem: Component<{
   const sessionAgentLabel = () => {
     if (props.session.agentLabel) return props.session.agentLabel;
     if (!props.session.agentId) return null;
-    return settingsStore.current?.agents?.find((a) => a.id === props.session.agentId)?.label ?? null;
+    return settingsStore.current?.agents
+      ?.find((a) => a.id === props.session.agentId)
+      ?.label ?? null;
   };
   const profileBadge = () => sessionProfileBadge(props.session);
   const ctxVisible = () =>
@@ -170,7 +179,9 @@ const SessionItem: Component<{
     const cfg = settingsStore.current?.codingAgentProfiles;
     const letter = props.session.effectiveProfile || props.session.requestedProfile;
     if (!cfg || !letter) return `Profile ${badge}`;
-    return profileDisplayLabel(cfg, settingsStore.current?.agents ?? [], props.session.agentId, letter);
+    return profileDisplayLabel(
+      cfg, settingsStore.current?.agents ?? [], props.session.agentId, letter
+    );
   };
   const sessionHasLivePty = () => !isInactive() && typeof props.session.status === "string";
   const isRecording = () => voiceRecorder.recordingSessionId() === props.session.id;
@@ -413,7 +424,9 @@ const SessionItem: Component<{
 
   return (
     <div
-      class={`session-item session-item-enter ${props.isActive ? "active" : ""} ${isInactive() ? "inactive-member" : ""}`}
+      class={`session-item session-item-enter ${props.isActive ? "active" : ""} ${
+        isInactive() ? "inactive-member" : ""
+      }`}
       role="none"
       onClick={isInactive() ? undefined : handleClick}
       onKeyDown={onRowKey(() => { if (!isInactive()) void handleClick(); })}
@@ -426,7 +439,9 @@ const SessionItem: Component<{
         <RowKeyProxy label={displayName()} />
       </Show>
       <div
-        class={`session-item-status ${sessionDotClass(props.session, { inactive: isInactive() })}${isComanaged() ? " comanaged" : ""}`}
+        class={`session-item-status ${sessionDotClass(
+          props.session, { inactive: isInactive() }
+        )}${isComanaged() ? " comanaged" : ""}`}
         data-ac-comanaged={isComanaged() ? "true" : "false"}
         title={isComanaged() ? "Co-managed" : undefined}
       />
@@ -507,7 +522,11 @@ const SessionItem: Component<{
                 colorSessions={settingsStore.current?.contextHistoryColorSessions}
               />
             </Show>
-            <Show when={props.session.isCoordinator && !isInactive() && props.session.gitRepos.length > 0}>
+            <Show
+              when={
+                props.session.isCoordinator && !isInactive() && props.session.gitRepos.length > 0
+              }
+            >
               <div class="session-item-branches">
                 <For each={props.session.gitRepos}>{(repo) => (
                   <div class="session-item-branch" title={repoBranchLabel(repo)}>
@@ -655,7 +674,9 @@ const SessionItem: Component<{
             >
               Coding Agent
             </button>
-            <Show when={props.session.isCoordinator && !isInactive() && repoMenuEntries().length > 0}>
+            <Show
+              when={props.session.isCoordinator && !isInactive() && repoMenuEntries().length > 0}
+            >
               <div class="context-separator" />
               <For each={repoMenuEntries()}>
                 {(repo, index) => (

@@ -48,7 +48,9 @@ describe("rail scrollbars", () => {
     // global Noir rule in scrollbars.css.
     for (const s of SCROLLERS) {
       expect(
-        RULES.filter((r) => r.selectors.some((x) => x.startsWith(s) && x.includes("::-webkit-scrollbar"))),
+        RULES.filter((r) =>
+          r.selectors.some((x) => x.startsWith(s) && x.includes("::-webkit-scrollbar"))
+        ),
       ).toEqual([]);
     }
   });

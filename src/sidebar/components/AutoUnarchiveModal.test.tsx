@@ -43,7 +43,9 @@ describe("AutoUnarchiveModal", () => {
     document.body.replaceChildren();
   });
 
-  it("coalesces auto-unarchive events, dedupes by project path, and requires acknowledgement", async () => {
+  it(
+    "coalesces auto-unarchive events, dedupes by project path, and requires acknowledgement",
+    async () => {
     autoUnarchiveStore.push(event("C:\\ProjectA", "ProjectA"));
 
     await waitFor(() => expect(byTestId("autoUnarchive.modal")).toBeTruthy());

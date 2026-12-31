@@ -2,8 +2,8 @@
 //
 // Spec Board quit gate, consent modal and registration lock.
 //
-// The board is mounted for real; only the Tauri window API and the heavy
-// mermaid renderer are stubbed. jsdom does not implement `inert`, so this file
+// The board is mounted for real; only the Tauri window API is stubbed.
+// jsdom does not implement `inert`, so this file
 // asserts the lock STATE (attribute, disabled textarea, status) and containment
 // only - native pointer/keyboard refusal and unchanged docId/content/dirty need
 // the permitted real-webview pass.
@@ -37,13 +37,6 @@ vi.mock("@tauri-apps/api/window", () => ({
     minimize: () => undefined,
     toggleMaximize: () => undefined,
   }),
-}));
-
-vi.mock("mermaid", () => ({
-  default: {
-    initialize: () => undefined,
-    render: async () => ({ svg: "" }),
-  },
 }));
 
 vi.mock("../shared/platform", () => ({ isTauri: true, isBrowser: false }));
@@ -109,17 +102,13 @@ function resetSpecBoardStore(): void {
     docId: null,
     repoRoot: null,
     path: null,
-    fileKind: "mermaid",
     content: "",
-    diagramSource: "",
     dirty: false,
     conflict: null,
-    renderError: null,
+    actionError: null,
     snapshots: [],
     versionIndex: 0,
     versionCount: 0,
-    previewZoom: 1,
-    previewOffset: { x: 0, y: 0 },
     lastExternalUpdateAt: null,
     showAskAgent: false,
   });
@@ -220,13 +209,15 @@ describe("SpecBoardApp quit gate", () => {
     expect(board.querySelector(".spec-board-gate-status")).toBeNull();
   });
 
-  it("keeps the board inert while registration is unresolved and contains only the mutating controls", async () => {
+  it(
+    "keeps the board inert while registration is unresolved and contains only the mutating controls",
+    async () => {
     const gate = deferred<unknown>();
     fake.onInvoke("quit_gate_register", () => gate.promise);
     setSpecBoardStore({
       conflict: {} as never,
       showAskAgent: true,
-      renderError: "containment-check",
+      actionError: "containment-check",
     });
     const board = await mountBoard();
 
@@ -243,7 +234,6 @@ describe("SpecBoardApp quit gate", () => {
     expect(toolbarLabels).toContain("Open");
     expect(wrapper.contains(wrapper.querySelector(".spec-board-conflict-banner"))).toBe(true);
     expect(wrapper.contains(editor())).toBe(true);
-    expect(wrapper.contains(wrapper.querySelector(".spec-board-preview"))).toBe(true);
     expect(wrapper.contains(wrapper.querySelector(".spec-board-ask-agent"))).toBe(true);
     expect(wrapper.contains(wrapper.querySelector(".spec-board-error"))).toBe(true);
     expect(wrapper.contains(wrapper.querySelector(".spec-board-footer"))).toBe(true);
@@ -284,7 +274,9 @@ describe("SpecBoardApp quit gate", () => {
     expect(editor().disabled).toBe(false);
   });
 
-  it("shows the failed/retry state after a rejected registration and recovers on a bounded retry", async () => {
+  it(
+    "shows the failed/retry state after a rejected registration and recovers on a bounded retry",
+    async () => {
     let registrations = 0;
     fake.onInvoke("quit_gate_register", () => {
       registrations += 1;
@@ -307,7 +299,7 @@ describe("SpecBoardApp quit gate", () => {
   });
 
   it("resolves a clean board true without a modal", async () => {
-    setSpecBoardStore({ dirty: false, docId: "doc-1", path: "/tmp/a.mmd", content: "" });
+    setSpecBoardStore({ dirty: false, docId: "doc-1", path: "/tmp/a.md", content: "" });
     await mountBoard();
     requestQuit(9);
     await flush();
@@ -319,8 +311,10 @@ describe("SpecBoardApp quit gate", () => {
     expect(closeModal()).toBeNull();
   });
 
-  it("filters foreign labels and stale epochs, and a newer request replaces the epoch", async () => {
-    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.mmd", content: "x" });
+  it(
+    "filters foreign labels and stale epochs, and a newer request replaces the epoch",
+    async () => {
+    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.md", content: "x" });
     await mountBoard();
 
     requestQuit(5, "terminal-1");
@@ -352,9 +346,11 @@ describe("SpecBoardApp quit gate", () => {
     });
   });
 
-  it("saves, reports progress and consents without destroying the board during a round", async () => {
-    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.mmd", content: "x" });
-    fake.resolve("spec_board_save", { docId: "doc-1", path: "/tmp/a.mmd" });
+  it(
+    "saves, reports progress and consents without destroying the board during a round",
+    async () => {
+    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.md", content: "x" });
+    fake.resolve("spec_board_save", { docId: "doc-1", path: "/tmp/a.md" });
     await mountBoard();
     requestQuit(10);
     await flush();
@@ -378,7 +374,7 @@ describe("SpecBoardApp quit gate", () => {
   });
 
   it("keeps the board and modal open when Discard consent is rejected, then retries", async () => {
-    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.mmd", content: "x" });
+    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.md", content: "x" });
     let resolves = 0;
     fake.onInvoke("quit_gate_resolve", () => {
       resolves += 1;
@@ -405,8 +401,8 @@ describe("SpecBoardApp quit gate", () => {
   });
 
   it("keeps standalone titlebar X -> Save closing the board without a quit round", async () => {
-    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.mmd", content: "x" });
-    fake.resolve("spec_board_save", { docId: "doc-1", path: "/tmp/a.mmd" });
+    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.md", content: "x" });
+    fake.resolve("spec_board_save", { docId: "doc-1", path: "/tmp/a.md" });
     await mountBoard();
 
     const closeEvent = { preventDefault: vi.fn() };
@@ -422,7 +418,7 @@ describe("SpecBoardApp quit gate", () => {
   });
 
   it("keeps the modal on a save error and leaves a cancelled picker pending", async () => {
-    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.mmd", content: "x" });
+    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.md", content: "x" });
     fake.reject("spec_board_save", "disk full");
     await mountBoard();
     requestQuit(12);
@@ -438,7 +434,7 @@ describe("SpecBoardApp quit gate", () => {
       { epoch: 12, busy: false },
     ]);
 
-    setSpecBoardStore({ path: null, renderError: null });
+    setSpecBoardStore({ path: null, actionError: null });
     fake.resolve("spec_board_pick_save", null);
     clickByTestId("specBoard.saveBeforeClose.save");
     await flush();
@@ -447,7 +443,7 @@ describe("SpecBoardApp quit gate", () => {
   });
 
   it("closes the modal on a matching cancellation and ignores a late save consent", async () => {
-    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.mmd", content: "x" });
+    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.md", content: "x" });
     const save = deferred<unknown>();
     fake.onInvoke("spec_board_save", () => save.promise);
     await mountBoard();
@@ -460,7 +456,7 @@ describe("SpecBoardApp quit gate", () => {
     await flush();
     expect(closeModal()).toBeNull();
 
-    save.resolve({ docId: "doc-1", path: "/tmp/a.mmd" });
+    save.resolve({ docId: "doc-1", path: "/tmp/a.md" });
     await flush();
     expect(fake.callsFor("quit_gate_resolve")).toHaveLength(0);
     expect(tauri.destroyCalls).toBe(0);
@@ -468,7 +464,7 @@ describe("SpecBoardApp quit gate", () => {
   });
 
   it("does not let a stale round save close the replacement round's modal", async () => {
-    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.mmd", content: "x" });
+    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.md", content: "x" });
     const save = deferred<unknown>();
     fake.onInvoke("spec_board_save", () => save.promise);
     await mountBoard();
@@ -487,7 +483,7 @@ describe("SpecBoardApp quit gate", () => {
     expect(closeModal()).not.toBeNull();
 
     // The late save completion for 5 must leave round 7 answerable.
-    save.resolve({ docId: "doc-1", path: "/tmp/a.mmd" });
+    save.resolve({ docId: "doc-1", path: "/tmp/a.md" });
     await flush();
     expect(closeModal()).not.toBeNull();
     expect(fake.callsFor("quit_gate_resolve")).toHaveLength(0);
@@ -506,7 +502,7 @@ describe("SpecBoardApp quit gate", () => {
     [
       "Discard",
       "specBoard.saveBeforeClose.discard",
-      { dirty: true, docId: "doc-1", path: "/tmp/a.mmd", content: "x" },
+      { dirty: true, docId: "doc-1", path: "/tmp/a.md", content: "x" },
     ],
   ] as const)(
     "does not let a stale %s clear or destroy a replacement round",
@@ -544,7 +540,7 @@ describe("SpecBoardApp quit gate", () => {
   );
 
   it("keeps standalone Discard destroying the board without consent", async () => {
-    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.mmd", content: "x" });
+    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.md", content: "x" });
     await mountBoard();
     const closeEvent = { preventDefault: vi.fn() };
     await tauri.closeRequested!(closeEvent);
@@ -598,8 +594,10 @@ describe("SpecBoardApp quit gate", () => {
     expect(controls(board).hasAttribute("inert")).toBe(false);
   });
 
-  it("does not destroy a dirty board when the window close arrives during a pending round", async () => {
-    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.mmd", content: "x" });
+  it(
+    "does not destroy a dirty board when the window close arrives during a pending round",
+    async () => {
+    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.md", content: "x" });
     await mountBoard();
     requestQuit(14);
     await flush();
@@ -618,6 +616,108 @@ describe("SpecBoardApp quit gate", () => {
     cleanup = null;
     await flush();
     expect(fake.callsFor("quit_gate_unregister")).toHaveLength(1);
+  });
+
+  it.each([
+    ["toolbar", ".spec-board-toolbar"],
+    ["conflict banner", ".spec-board-conflict-banner"],
+  ])("shows a rejected Save As from the %s until the next edit", async (_label, area) => {
+    setSpecBoardStore({
+      dirty: true, docId: "doc-1", path: "/tmp/a.md", content: "x", conflict: {} as never,
+    });
+    fake.reject("spec_board_pick_save", "Spec board supports only .md files");
+    const board = await mountBoard();
+
+    Array.from(board.querySelectorAll<HTMLButtonElement>(`${area} button`))
+      .find((button) => button.textContent === "Save As")!
+      .click();
+    await flush();
+    expect(board.querySelector(".spec-board-error")!.textContent).toBe(
+      "Spec board supports only .md files",
+    );
+
+    editor().value = "y";
+    editor().dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await flush();
+    expect(board.querySelector(".spec-board-error")).toBeNull();
+  });
+
+  it.each([
+    ["New on an unedited new document", null, "New", "spec_board_new", "doc-2"],
+    ["Open of the same file", "/tmp/a.md", "Open", "spec_board_pick_open", "doc-2"],
+    ["Save As over the same file", "/tmp/a.md", "Save As", "spec_board_pick_save", "doc-1"],
+  ])("clears an old error after %s", async (_label, path, action, command, docId) => {
+    const doc = { path, content: "# Spec\n", dirty: false, conflict: null };
+    setSpecBoardStore({ ...doc, docId: "doc-1" });
+    fake.reject("spec_board_pick_open", "Spec board supports only .md files");
+    fake.resolve("spec_board_close", undefined);
+    const board = await mountBoard();
+    const click = async (label: string) => {
+      Array.from(board.querySelectorAll<HTMLButtonElement>(".spec-board-toolbar button"))
+        .find((button) => button.textContent === label)!
+        .click();
+      await flush();
+    };
+
+    await click("Open");
+    expect(board.querySelector(".spec-board-error")).not.toBeNull();
+    fake.resolve(command, { ...doc, docId });
+    await click(action);
+    expect(board.querySelector(".spec-board-error")).toBeNull();
+  });
+
+  it("clears a failed save in the close dialog when the retry works and the quit is aborted", async () => {
+    setSpecBoardStore({ dirty: true, docId: "doc-1", path: "/tmp/a.md", content: "x" });
+    fake.reject("spec_board_save", "disk full");
+    const board = await mountBoard();
+    requestQuit(15);
+    await flush();
+    clickByTestId("specBoard.saveBeforeClose.save");
+    await flush();
+    expect(board.querySelector(".spec-board-error")!.textContent).toBe("disk full");
+
+    const save = deferred<unknown>();
+    fake.onInvoke("spec_board_save", () => save.promise);
+    clickByTestId("specBoard.saveBeforeClose.save");
+    await flush();
+    fake.emitFromBackend("app_quit_cancelled", { epoch: 15, label: "spec-board" });
+    save.resolve({ docId: "doc-1", path: "/tmp/a.md" });
+    await flush();
+    expect(closeModal()).toBeNull();
+    expect(board.querySelector(".spec-board-error")).toBeNull();
+  });
+
+  it("asks the agent to edit the file without asking for a diagram", async () => {
+    setSpecBoardStore({ docId: "doc-1", path: "/tmp/a.md", content: "x", showAskAgent: true });
+    fake.resolve("list_sessions", [{ id: "s-1", name: "dev" }]);
+    fake.reject("pty_write", "session gone");
+    const board = await mountBoard();
+    const panel = board.querySelector(".spec-board-ask-agent")!;
+    const picker = panel.querySelector("select")!;
+    picker.value = "s-1";
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+    const instructions = panel.querySelector("textarea")!;
+    instructions.value = "Add a title";
+    instructions.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    const send = Array.from(panel.querySelectorAll("button"))
+      .find((button) => button.textContent === "Send")!;
+    send.click();
+    await flush();
+    expect(board.querySelector(".spec-board-error")!.textContent).toContain("session gone");
+    fake.resolve("pty_write", undefined);
+    send.click();
+    await flush();
+    expect(board.querySelector(".spec-board-error")).toBeNull();
+
+    const { sessionId, data } = fake.lastCall("pty_write")!.args as {
+      sessionId: string;
+      data: number[];
+    };
+    const prompt = new TextDecoder().decode(new Uint8Array(data));
+    expect(sessionId).toBe("s-1");
+    expect(prompt).toContain('"/tmp/a.md"');
+    expect(prompt).toContain("Add a title");
+    expect(prompt).not.toMatch(/mermaid|diagram/i);
   });
 
   it("keeps guard, gate and inert controls through a toolbar error", async () => {

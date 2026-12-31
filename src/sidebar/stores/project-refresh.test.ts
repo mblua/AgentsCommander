@@ -6,41 +6,41 @@ import {
 
 describe("project refresh path matching", () => {
   it("normalizes slashes case and trailing separators", () => {
-    expect(normalizeProjectPathForCompare("C:\\Users\\Maria\\Project\\")).toBe(
-      "c:/users/maria/project"
+    expect(normalizeProjectPathForCompare("C:\\Users\\Tester\\Project\\")).toBe(
+      "c:/users/tester/project"
     );
-    expect(normalizeProjectPathForCompare("C:/Users/Maria/Project///")).toBe(
-      "c:/users/maria/project"
+    expect(normalizeProjectPathForCompare("C:/Users/Tester/Project///")).toBe(
+      "c:/users/tester/project"
     );
   });
 
   it("normalizes Windows extended-length path prefixes", () => {
     expect(
-      normalizeProjectPathForCompare("\\\\?\\C:\\Users\\Maria\\Project\\")
-    ).toBe("c:/users/maria/project");
+      normalizeProjectPathForCompare("\\\\?\\C:\\Users\\Tester\\Project\\")
+    ).toBe("c:/users/tester/project");
     expect(
       normalizeProjectPathForCompare("\\\\?\\UNC\\Server\\Share\\Project\\")
     ).toBe("//server/share/project");
   });
 
   it("returns the loaded path for an equivalent incoming path", () => {
-    const loadedPath = "C:\\Users\\Maria\\Project";
+    const loadedPath = "C:\\Users\\Tester\\Project";
 
     expect(
       findLoadedProjectPathForRefresh(
         [{ path: loadedPath }],
-        "c:/users/maria/project/"
+        "c:/users/tester/project/"
       )
     ).toBe(loadedPath);
   });
 
   it("matches a loaded normal Windows path with an incoming extended path", () => {
-    const loadedPath = "C:\\Users\\Maria\\Project";
+    const loadedPath = "C:\\Users\\Tester\\Project";
 
     expect(
       findLoadedProjectPathForRefresh(
         [{ path: loadedPath }],
-        "\\\\?\\C:\\Users\\Maria\\Project"
+        "\\\\?\\C:\\Users\\Tester\\Project"
       )
     ).toBe(loadedPath);
   });
@@ -48,8 +48,8 @@ describe("project refresh path matching", () => {
   it("returns null for an unknown project path", () => {
     expect(
       findLoadedProjectPathForRefresh(
-        [{ path: "C:\\Users\\Maria\\Project" }],
-        "C:\\Users\\Maria\\Other"
+        [{ path: "C:\\Users\\Tester\\Project" }],
+        "C:\\Users\\Tester\\Other"
       )
     ).toBeNull();
   });

@@ -9,11 +9,14 @@ use tokio::sync::mpsc;
 
 use crate::config::remote_activity_cache::{PersistedCiState, PersistedRepoCi};
 
-use super::{
-    axis_label, ci_base_interval, failure_interval, Axis, CiCompletionDecision, CiCompletionState,
-    CiState, CompareAnswer, FailureKind, KeyOutcome, PathFacts, QueryKey, RemoteActivity,
-    RemoteSweeper, RemoteTransition, RoundCtx, StalenessState, SweeperState, TransitionKind,
-    TransitionMeta, CI_RUNNING_INTERVAL_SECS, DEFAULT_BRANCH_LABEL,
+use super::ci_parse::{CiCompletionDecision, CiCompletionState, CompareAnswer, QueryKey};
+use super::schedule::{
+    axis_label, ci_base_interval, failure_interval, Axis, CI_RUNNING_INTERVAL_SECS,
+};
+use super::seams::{CiState, FailureKind, StalenessState};
+use super::sweeper_state::{
+    KeyOutcome, PathFacts, RemoteActivity, RemoteSweeper, RemoteTransition, RoundCtx, SweeperState,
+    TransitionKind, TransitionMeta, DEFAULT_BRANCH_LABEL,
 };
 
 impl RemoteSweeper {

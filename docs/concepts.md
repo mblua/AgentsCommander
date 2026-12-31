@@ -82,7 +82,7 @@ A pattern AC matches against the terminal output of your agent sessions. Watcher
 
 ## Spec Board
 
-A separate window holding one Mermaid file: the source on one side, the rendered diagram on the other. It saves to a real file in your repository, snapshots your edits as you make them, and can hand the file to a running agent. See [Spec Board](features/spec-board.md).
+A separate window holding one Markdown file in a text editor. It saves to a real file in your repository, snapshots your edits as you make them, and can hand the file to a running agent. See [Spec Board](features/spec-board.md).
 
 ## Brief
 

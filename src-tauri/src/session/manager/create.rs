@@ -10,7 +10,7 @@ use crate::pty::backend::SessionBackendKind;
 use crate::session::selection::authority::{CommitCapability, CreateBindingTicket};
 use crate::session::selection::payload::{SelectionCause, SessionSelection};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
@@ -41,6 +41,7 @@ impl SessionManager {
             activity,
             response_close: crate::pty::response_close::ResponseCloseState::default(),
             prompt_initialization: Arc::new(tokio::sync::OnceCell::new()),
+            turn_observer: Arc::new(OnceLock::new()),
             state: Arc::new(RwLock::new(SessionManagerState {
                 retained_prompts: HashMap::new(),
                 prompt_keys: HashMap::new(),

@@ -502,7 +502,9 @@ describe("ContextHistoryApp", () => {
     expect(texts(must(view.root, "[data-agent-key='dev']"))).toEqual(expected);
     click(must(view.root, "[data-agent-key='dev']"));
     await waitFor(() => void must(view.root, '[data-ac-testid="contextHistory.detailTotals"]'));
-    expect(texts(must(view.root, '[data-ac-testid="contextHistory.detailTotals"]'))).toEqual(expected);
+    expect(
+      texts(must(view.root, '[data-ac-testid="contextHistory.detailTotals"]'))
+    ).toEqual(expected);
   });
 
   it("closes on Escape", async () => {

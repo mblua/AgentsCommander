@@ -826,7 +826,7 @@ fn e2432_p02_simulated_windows_lease_failure_invalidates_catalog_authority() {
         }
         assert_eq!(hits.get(), 1);
         drop(fault);
-        SETTINGS_OWNER_LEASE_VERIFY_FAULT.with(|slot| assert!(slot.borrow().is_none()));
+        assert!(SettingsOwnerLeaseVerifyFaultGuard::is_clear());
         assert_eq!(hits.get(), 1, "witness survives guard cleanup");
         let healthy = fixture();
         let committed = save(&healthy);

@@ -573,6 +573,7 @@ fn context_regex_round_trips_as_camel_case() {
     let cleared = super::super::AgentConfig {
         preflight: None,
         preflight_timeout_seconds: None,
+        instructions_max_bytes: None,
         context_regex: None,
         ..agent
     };
@@ -759,6 +760,7 @@ pub(super) fn agent_1757(
         envs: Vec::new(),
         isolated_home: false,
         instructions_filename: None,
+        instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
         blocking_menus,

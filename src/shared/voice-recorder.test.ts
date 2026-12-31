@@ -173,7 +173,10 @@ describe("voiceRecorder revocable leases", () => {
     setupTransport(fake);
     const typing = deferred<boolean>();
     fake.onInvoke("voice_had_typing", () => typing.promise);
-    fake.resolve("get_settings", baseSettings({ voiceAutoExecute: true, voiceAutoExecuteDelay: 1 }));
+    fake.resolve(
+      "get_settings",
+      baseSettings({ voiceAutoExecute: true, voiceAutoExecuteDelay: 1 })
+    );
     restoreTransport = __setTransportForTests(fake);
     const stream = new FakeStream();
     Object.defineProperty(navigator, "mediaDevices", {

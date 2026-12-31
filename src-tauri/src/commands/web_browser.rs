@@ -8,6 +8,7 @@
 //! bounds; this module positions the window, tracks the page URL and title,
 //! and serves the agent-facing mailbox actions (see `web_browser/mailbox.rs`).
 
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Mutex;
 
 use serde::Deserialize;
@@ -24,7 +25,11 @@ use gtk::prelude::{
     BinExt, Cast, ContainerExt, GtkWindowExt, ObjectExt, OverlayExt, OverlaySignals, WidgetExt,
 };
 
+use crate::commands::window::open_external_url;
 use crate::commands::window::webview_data::InstanceDataDir;
+
+use crate::web::automation_page::{board_address, AutomationPage};
+use crate::web_server::{WebServerHandle, WebServerLifecycle};
 
 mod mailbox;
 
@@ -69,6 +74,8 @@ struct BrowserModel {
     visible: bool,
     bounds: Option<PaneBounds>,
     main_listener: bool,
+    /// Address of this app's question board while it is the committed page.
+    board: Option<SocketAddr>,
 }
 
 impl BrowserModel {
@@ -245,21 +252,186 @@ pub(crate) fn logical_rect(bounds: PaneBounds, scale: f64) -> (i32, i32, i32, i3
     (x, y, width, height)
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy)]
+struct EmbedLog(&'static str);
+
+#[cfg(target_os = "linux")]
+enum Focus<T> {
+    Skip,
+    Missing,
+    Transfer(T),
+}
+
+#[cfg(target_os = "linux")]
+impl EmbedLog {
+    fn record(self, stage: &str, outcome: &str) {
+        let at = std::time::UNIX_EPOCH
+            .elapsed()
+            .unwrap_or_default()
+            .as_millis();
+        log::info!(
+            "[main-embed] label=main atMs={at} operation={} stage={stage} outcome={outcome}",
+            self.0
+        );
+    }
+
+    fn step<T>(self, stage: &str, action: impl FnOnce() -> T) -> T {
+        self.record(stage, "before");
+        let result = action();
+        self.record(stage, "done");
+        result
+    }
+
+    fn hide_page<T: FnOnce()>(
+        self,
+        attached: impl FnOnce() -> bool,
+        focus: impl FnOnce() -> Result<Focus<T>, String>,
+        hide: impl FnOnce(),
+    ) -> Result<(), String> {
+        self.record("gtk", "entry");
+        if !attached() {
+            self.record("page-hide", "skip");
+            return Ok(());
+        }
+        match focus()? {
+            Focus::Skip => self.record("focus-transfer", "skip"),
+            Focus::Missing => {
+                self.record("focus-transfer", "missing");
+                log::warn!("[web-browser] main webview not found for focus");
+            }
+            Focus::Transfer(action) => self.step("focus-transfer", action),
+        }
+        self.step("page-hide", hide);
+        Ok(())
+    }
+
+    fn overlay<T>(
+        self,
+        remove: impl FnOnce(),
+        wrap: impl FnOnce() -> T,
+        restore: Option<impl FnOnce()>,
+    ) -> T {
+        self.step("vbox-remove", remove);
+        let overlay = self.step("vbox-wrap", wrap);
+        if let Some(restore) = restore {
+            self.step("focus-restore", restore);
+        } else {
+            self.record("focus-restore", "skip");
+        }
+        overlay
+    }
+
+    fn attach(self, detach: Option<impl FnOnce()>, attach: impl FnOnce()) {
+        if let Some(detach) = detach {
+            self.step("page-detach", detach);
+        }
+        self.step("page-attach", attach);
+    }
+
+    fn enter(self, attached: bool, visible: bool) {
+        if !attached || !visible {
+            self.record("gtk", "entry");
+        }
+    }
+
+    fn show_page(self, attached: bool, visible: bool, show: impl FnOnce()) {
+        if attached && visible {
+            show();
+        } else {
+            self.step("page-show", show);
+        }
+    }
+
+    fn complete(self, result: Result<(), String>) -> Result<(), String> {
+        if result.is_err() {
+            self.record("gtk", "error");
+        }
+        result
+    }
+
+    fn scale(self, result: Result<f64, impl ToString>) -> Result<f64, String> {
+        result.map_err(|e| {
+            self.record("scale", "error");
+            e.to_string()
+        })
+    }
+
+    fn lookup<T>(self, main: Option<T>) -> Result<T, String> {
+        main.ok_or_else(|| {
+            self.record("lookup", "main-absent");
+            "Main window is not available".to_string()
+        })
+    }
+
+    fn dispatch<T>(self, result: Result<T, String>) -> Result<T, String> {
+        if result.is_err() {
+            self.record("dispatch", "error");
+        } else if self.0 == "hide" {
+            self.record("dispatch", "accepted");
+        }
+        result
+    }
+
+    fn hide<T>(
+        self,
+        page: Option<T>,
+        main: Option<T>,
+        send: impl FnOnce(T, T) -> Result<(), String>,
+    ) -> Result<(), String> {
+        match (page, main) {
+            (Some(page), Some(main)) => {
+                self.record("dispatch", "before");
+                return send(main, page);
+            }
+            (page, main) => {
+                if page.is_none() {
+                    self.record("lookup", "browser-absent");
+                }
+                if main.is_none() {
+                    self.record("lookup", "main-absent");
+                }
+                self.record("dispatch", "skip");
+            }
+        }
+        Ok(())
+    }
+
+    async fn finish(
+        self,
+        result: Result<Option<EmbedDone>, String>,
+        rollback: impl FnOnce(),
+    ) -> Result<(), String> {
+        let outcome = match result {
+            Ok(Some(done)) => done.await.unwrap_or_else(|_| {
+                self.record("await", "callback-dropped");
+                Err("embed callback dropped".into())
+            }),
+            Ok(None) => Ok(()),
+            Err(e) => Err(e),
+        };
+        if outcome.is_err() {
+            rollback();
+        }
+        outcome
+    }
+}
+
 /// Wayland cannot position a toplevel, so on Linux the page is laid over
 /// the pane inside `main`'s own `GtkWindow` (see `embed_in_main`).
 #[cfg(target_os = "linux")]
 fn place<R: Runtime>(
+    trace: EmbedLog,
     app: &AppHandle<R>,
     window: &WebviewWindow<R>,
 ) -> Result<Option<EmbedDone>, String> {
     let Some(bounds) = state(app).with(|model| model.bounds) else {
         return Ok(None);
     };
-    let main = app
-        .get_webview_window(MAIN_WINDOW_LABEL)
-        .ok_or_else(|| "Main window is not available".to_string())?;
-    let scale = main.scale_factor().map_err(|e| e.to_string())?;
+    let main = trace.lookup(app.get_webview_window(MAIN_WINDOW_LABEL))?;
+    let scale = trace.scale(main.scale_factor())?;
     Ok(Some(embed(
+        trace,
         &main,
         window,
         Some(logical_rect(bounds, scale)),
@@ -269,21 +441,24 @@ fn place<R: Runtime>(
 /// Runs `embed_in_main` on the GTK main thread; `rect` `None` hides the page.
 #[cfg(target_os = "linux")]
 fn embed<R: Runtime>(
+    trace: EmbedLog,
     main: &WebviewWindow<R>,
     window: &WebviewWindow<R>,
     rect: Option<(i32, i32, i32, i32)>,
 ) -> Result<EmbedDone, String> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     let main = main.clone();
-    window
-        .with_webview(move |platform| {
-            let result = embed_in_main(&main, &platform.inner(), rect);
-            if let Err(e) = &result {
-                log::warn!("[web-browser] embed failed: {e}");
-            }
-            let _ = tx.send(result);
-        })
-        .map_err(|e| e.to_string())?;
+    trace.dispatch(
+        window
+            .with_webview(move |platform| {
+                let result = trace.complete(embed_in_main(trace, &main, &platform.inner(), rect));
+                if let Err(e) = &result {
+                    log::warn!("[web-browser] embed failed: {e}");
+                }
+                let _ = tx.send(result);
+            })
+            .map_err(|e| e.to_string()),
+    )?;
     Ok(rx)
 }
 
@@ -292,68 +467,77 @@ fn embed<R: Runtime>(
 /// `get-child-position` signal.
 #[cfg(target_os = "linux")]
 fn embed_in_main<R: Runtime>(
+    trace: EmbedLog,
     main: &WebviewWindow<R>,
     page: &webkit2gtk::WebView,
     rect: Option<(i32, i32, i32, i32)>,
 ) -> Result<(), String> {
     let Some((x, y, width, height)) = rect else {
-        if !page.parent().is_some_and(|p| p.is::<gtk::Overlay>()) {
-            return Ok(());
-        }
-        let gw = main.gtk_window().map_err(|e| e.to_string())?;
-        if gw.focused_widget().as_ref() == Some(page.upcast_ref::<gtk::Widget>()) {
-            // Hiding the focused widget would leave the window without focus.
-            let main_view = main.default_vbox().ok().and_then(|vbox| {
-                vbox.children()
-                    .into_iter()
-                    .find_map(|child| child.downcast::<webkit2gtk::WebView>().ok())
-            });
-            match main_view {
-                Some(view) => view.grab_focus(),
-                None => log::warn!("[web-browser] main webview not found for focus"),
-            }
-        }
-        page.hide();
-        return Ok(());
+        return trace.hide_page(
+            || page.parent().is_some_and(|p| p.is::<gtk::Overlay>()),
+            || {
+                let gw = main.gtk_window().map_err(|e| e.to_string())?;
+                if gw.focused_widget().as_ref() != Some(page.upcast_ref::<gtk::Widget>()) {
+                    return Ok(Focus::Skip);
+                }
+                let view = main.default_vbox().ok().and_then(|vbox| {
+                    vbox.children()
+                        .into_iter()
+                        .find_map(|child| child.downcast::<webkit2gtk::WebView>().ok())
+                });
+                Ok(match view {
+                    Some(view) => Focus::Transfer(move || view.grab_focus()),
+                    None => Focus::Missing,
+                })
+            },
+            || page.hide(),
+        );
     };
     let gw = main.gtk_window().map_err(|e| e.to_string())?;
-    let overlay = match gw.child().and_then(|c| c.downcast::<gtk::Overlay>().ok()) {
+    let existing = gw.child().and_then(|c| c.downcast::<gtk::Overlay>().ok());
+    let attached = existing
+        .as_ref()
+        .is_some_and(|o| page.parent().as_ref() == Some(o.upcast_ref::<gtk::Widget>()));
+    let visible = page.is_visible();
+    trace.enter(attached, visible);
+    let overlay = match existing {
         Some(overlay) => overlay,
         None => {
             let saved = gw.focused_widget();
             let vbox = main.default_vbox().map_err(|e| e.to_string())?;
-            gw.remove(&vbox);
-            let overlay = gtk::Overlay::new();
-            overlay.add(&vbox);
-            // GTK keeps an overlay child's margins outside its window
-            // (gtkoverlay.c, gtk_overlay_compute_child_allocation), so the page
-            // lands at (margin_start, margin_top) with its size request.
-            overlay.connect_get_child_position(|_, child| {
-                if !child.is::<webkit2gtk::WebView>() {
-                    return None;
-                }
-                Some(gtk::gdk::Rectangle::new(
-                    0,
-                    0,
-                    child.margin_start().saturating_add(child.width_request()),
-                    child.margin_top().saturating_add(child.height_request()),
-                ))
-            });
-            gw.add(&overlay);
-            overlay.show();
-            if let Some(widget) = saved {
-                widget.grab_focus();
-            }
-            overlay
+            trace.overlay(
+                || gw.remove(&vbox),
+                || {
+                    let overlay = gtk::Overlay::new();
+                    overlay.add(&vbox);
+                    // GTK keeps an overlay child's margins outside its window
+                    // (gtkoverlay.c, gtk_overlay_compute_child_allocation), so the page
+                    // lands at (margin_start, margin_top) with its size request.
+                    overlay.connect_get_child_position(|_, child| {
+                        if !child.is::<webkit2gtk::WebView>() {
+                            return None;
+                        }
+                        Some(gtk::gdk::Rectangle::new(
+                            0,
+                            0,
+                            child.margin_start().saturating_add(child.width_request()),
+                            child.margin_top().saturating_add(child.height_request()),
+                        ))
+                    });
+                    gw.add(&overlay);
+                    overlay.show();
+                    overlay
+                },
+                saved.map(|widget| move || widget.grab_focus()),
+            )
         }
     };
     if page.parent().as_ref() != Some(overlay.upcast_ref::<gtk::Widget>()) {
-        if let Some(parent) = page.parent() {
-            if let Ok(container) = parent.downcast::<gtk::Container>() {
-                container.remove(page);
-            }
-        }
-        overlay.add_overlay(page);
+        let detach = page
+            .parent()
+            .and_then(|p| p.downcast::<gtk::Container>().ok())
+            .map(|parent| move || parent.remove(page));
+        trace.attach(detach, || overlay.add_overlay(page));
         page.set_halign(gtk::Align::Fill);
         page.set_valign(gtk::Align::Fill);
         page.set_no_show_all(true);
@@ -363,7 +547,7 @@ fn embed_in_main<R: Runtime>(
     page.set_margin_top(y);
     page.set_size_request(width, height);
     page.queue_resize();
-    page.show();
+    trace.show_page(attached, visible, || page.show());
     Ok(())
 }
 
@@ -384,24 +568,102 @@ fn follow_main<R: Runtime>(app: &AppHandle<R>, main: &WebviewWindow<R>) {
             return;
         }
         if let Some(window) = browser_window(&app) {
-            if let Err(e) = place(&app, &window) {
+            #[cfg(target_os = "linux")]
+            let result = place(EmbedLog("placement"), &app, &window);
+            #[cfg(not(target_os = "linux"))]
+            let result = place(&app, &window);
+            if let Err(e) = result {
                 log::warn!("[web-browser] reposition failed: {e}");
             }
         }
     });
 }
 
+fn board_page_address(url: &Url) -> Option<SocketAddr> {
+    if url.scheme() != "http"
+        || url.path() != "/"
+        || url.query_pairs().find(|(key, _)| key == "window")?.1 != "questions"
+    {
+        return None;
+    }
+    let host = url.host_str()?.trim_matches(['[', ']']);
+    Some(SocketAddr::new(
+        host.parse::<IpAddr>().ok()?,
+        url.port_or_known_default()?,
+    ))
+}
+
+/// Address where this app is serving the question board now.
+fn served_board_address<R: Runtime>(app: &AppHandle<R>) -> Option<SocketAddr> {
+    let server = app.try_state::<WebServerHandle>()?.snapshot();
+    if server.lifecycle != WebServerLifecycle::Running {
+        return None;
+    }
+    let (bind, port) = server.endpoint?;
+    board_address(&bind, port)
+}
+
 fn record_page_load<R: Runtime>(app: &AppHandle<R>, url: &Url, event: PageLoadEvent) {
+    let started = matches!(event, PageLoadEvent::Started);
+    let served = served_board_address(app);
+    let board = board_page_address(url).filter(|address| served == Some(*address));
     state(app).with(|model| {
         model.url = Some(url.to_string());
-        model.loading = matches!(event, PageLoadEvent::Started);
+        model.loading = started;
+        // `Started` is the commit: before it the old page is still on screen.
+        if started {
+            model.board = board;
+        }
     });
+    if let Some(page) = app.try_state::<AutomationPage>() {
+        page.page_load(
+            matches!(event, PageLoadEvent::Started),
+            board_page_address(url),
+        );
+    }
     publish(app);
 }
 
 fn record_title<R: Runtime>(app: &AppHandle<R>, title: String) {
     state(app).with(|model| model.title = title);
     publish(app);
+}
+
+/// Where a link that asks for a new window opens.
+#[derive(Debug, PartialEq, Eq)]
+enum NewWindowTarget {
+    DefaultBrowser,
+    InPlace,
+    Refused,
+}
+
+/// Links of this app's question board leave the in-app browser, so the board stays loaded.
+/// On any other page they load in place: one browser, one page.
+fn new_window_target<R: Runtime>(
+    app: &AppHandle<R>,
+    url: &Url,
+    dev_url: Option<&Url>,
+) -> NewWindowTarget {
+    if state(app).with(|model| model.board.is_some()) {
+        return match url.scheme() {
+            "http" | "https" => NewWindowTarget::DefaultBrowser,
+            _ => NewWindowTarget::Refused,
+        };
+    }
+    if is_app_origin(url, dev_url) {
+        NewWindowTarget::Refused
+    } else {
+        NewWindowTarget::InPlace
+    }
+}
+
+/// Off the UI thread: the system launcher can take a moment to answer.
+fn open_in_default_browser(url: Url) {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Err(e) = open_external_url(url.into()) {
+            log::warn!("[web-browser] {e}");
+        }
+    });
 }
 
 fn create_window<R: Runtime>(app: &AppHandle<R>) -> Result<WebviewWindow<R>, String> {
@@ -431,14 +693,16 @@ fn create_window<R: Runtime>(app: &AppHandle<R>) -> Result<WebviewWindow<R>, Str
             .on_document_title_changed(move |_, title| record_title(&title_app, title))
             // Never load the app's own origin, whatever the page does.
             .on_navigation(move |url| !is_app_origin(url, nav_dev.as_ref()))
-            // Links that open a new window load in place: one browser, one page.
             .on_new_window(move |url, _| {
-                if is_app_origin(&url, dev.as_ref()) {
-                    log::warn!("[web-browser] refused window.open to {url}");
-                } else {
-                    let target = browser_window(&popup_app);
-                    if let Some(window) = target {
-                        let _ = window.navigate(url);
+                match new_window_target(&popup_app, &url, dev.as_ref()) {
+                    NewWindowTarget::DefaultBrowser => open_in_default_browser(url),
+                    NewWindowTarget::Refused => {
+                        log::warn!("[web-browser] refused window.open to {url}");
+                    }
+                    NewWindowTarget::InPlace => {
+                        if let Some(window) = browser_window(&popup_app) {
+                            let _ = window.navigate(url);
+                        }
                     }
                 }
                 NewWindowResponse::Deny
@@ -510,18 +774,13 @@ pub async fn web_browser_show(
     #[cfg(target_os = "linux")]
     {
         let _ = was_visible; // Linux never shows the browser toplevel.
-        let outcome = match place(&app, &window) {
-            Ok(Some(done)) => done
-                .await
-                .unwrap_or_else(|_| Err("embed callback dropped".into())),
-            Ok(None) => Ok(()),
-            Err(e) => Err(e),
-        };
-        if let Err(e) = outcome {
-            state(&app).with(|model| model.visible = false);
-            publish(&app);
-            return Err(e);
-        }
+        let trace = EmbedLog("show");
+        trace
+            .finish(place(trace, &app, &window), || {
+                state(&app).with(|model| model.visible = false);
+                publish(&app);
+            })
+            .await?;
     }
     #[cfg(not(target_os = "linux"))]
     if !was_visible {
@@ -548,13 +807,11 @@ pub fn web_browser_hide(app: AppHandle) -> Result<WebBrowserSnapshot, String> {
         window.hide().map_err(|e| e.to_string())?;
     }
     #[cfg(target_os = "linux")]
-    if let (Some(window), Some(main)) = (
+    EmbedLog("hide").hide(
         browser_window(&app),
         app.get_webview_window(MAIN_WINDOW_LABEL),
-    ) {
-        // Not awaited: a failure is logged by `embed`.
-        drop(embed(&main, &window, None)?);
-    }
+        |main, window| embed(EmbedLog("hide"), &main, &window, None).map(drop),
+    )?;
     Ok(publish(&app))
 }
 

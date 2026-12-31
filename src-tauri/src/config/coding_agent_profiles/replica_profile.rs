@@ -4,12 +4,75 @@
 //! Protects a saved coding-agent + profile pair from being half cleared.
 //! Picking the effective profile lives in `resolve`; path checks live in `paths`.
 
-use super::paths::validate_profile_selection_agent_path;
-use serde_json::Value;
-
-use super::{read_tooling_string, write_tooling_string, ToolingSide};
+use crate::config::coding_agent_profiles::paths::validate_profile_selection_agent_path;
 use crate::config::settings::{normalize_profile_letter, AppSettings};
+use crate::filesystem::coding_agent_profiles::profile_path_symlink_metadata;
+use serde_json::Value;
 use std::path::Path;
+
+/// (C1) - through the shared loader, so a state key such as
+/// `profileContentHash` is served from the state file first.
+pub(crate) fn read_tooling_string(agent_dir: &Path, key: &str) -> Option<String> {
+    crate::config::agent_config::read_agent_local_config_json(agent_dir)
+        .ok()??
+        .get("tooling")?
+        .get(key)?
+        .as_str()
+        .map(str::to_string)
+}
+
+/// (C3) - which file of the config pair a `tooling` string lives in.
+#[derive(Clone, Copy)]
+enum ToolingSide {
+    Decisions,
+    State,
+}
+
+fn write_tooling_string(
+    agent_dir: &Path,
+    side: ToolingSide,
+    key: &str,
+    value: Option<&str>,
+) -> Result<(), String> {
+    let metadata = profile_path_symlink_metadata(agent_dir).map_err(|e| {
+        format!(
+            "Agent config dir '{}' is not readable: {}",
+            agent_dir.display(),
+            e
+        )
+    })?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(format!(
+            "Agent config dir '{}' is not a real directory",
+            agent_dir.display()
+        ));
+    }
+    let config_path = crate::config::config_file_path(agent_dir);
+    crate::config::agent_config::update_agent_config(&config_path, |decisions, state| {
+        let obj = match side {
+            ToolingSide::Decisions => decisions,
+            ToolingSide::State => state,
+        };
+        let tooling_value = obj
+            .entry("tooling".to_string())
+            .or_insert_with(|| serde_json::json!({}));
+        // A malformed `tooling` is never silently reset: the write fails
+        // with the stored bytes untouched (shape-based, like agent_config).
+        let tooling = tooling_value
+            .as_object_mut()
+            .ok_or_else(|| format!("tooling must be a JSON object at {}", config_path.display()))?;
+        match value {
+            Some(value) => {
+                tooling.insert(key.to_string(), Value::String(value.to_string()));
+            }
+            None => {
+                tooling.remove(key);
+            }
+        }
+        Ok(())
+    })?;
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplicaProfileRead {

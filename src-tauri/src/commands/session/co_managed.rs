@@ -117,7 +117,8 @@ pub(crate) async fn co_managed_inputs_for_session<R: Runtime>(
         session.resolved_claude_projects_dir.clone(),
         session.effective_codex_home.as_deref(),
     );
-    let capture_supported = matches!(reader, Ok(Some(_)));
+    let capture_supported =
+        matches!(reader, Ok(Some(ref kind)) if kind.supports_co_managed_capture());
 
     let (api_key, globally_enabled) = {
         let settings = app.state::<SettingsState>();

@@ -131,7 +131,9 @@ describe("RoomGroupRail compact autoexpansion", () => {
     const rendered = await mountRail();
     try {
       click(uiRailButton());
-      await waitFor(() => expect(workgroupGroupsStore.selection(projectPath)).toEqual(uiSelection()));
+      await waitFor(() =>
+        expect(workgroupGroupsStore.selection(projectPath)).toEqual(uiSelection())
+      );
 
       setSidebarCompactMode(true);
       expect(sidebarCompact()).toBe(true);

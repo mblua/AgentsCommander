@@ -12,6 +12,8 @@ pub(crate) enum BrowserProjectCommand {
     CheckProjectPath,
     DiscoverProject,
     GetProjectFileDifference,
+    GetProjectColor,
+    SetProjectColor,
     GetProjectGroups,
     UpdateProjectGroups,
     OpenProject,
@@ -78,6 +80,12 @@ pub(crate) fn route_web_command(cmd: &str) -> WebCommandRoute {
         }
         "get_project_file_difference" => {
             WebCommandRoute::BrowserProject(BrowserProjectCommand::GetProjectFileDifference)
+        }
+        "get_project_color" => {
+            WebCommandRoute::BrowserProject(BrowserProjectCommand::GetProjectColor)
+        }
+        "set_project_color" => {
+            WebCommandRoute::BrowserProject(BrowserProjectCommand::SetProjectColor)
         }
         "get_project_groups" => {
             WebCommandRoute::BrowserProject(BrowserProjectCommand::GetProjectGroups)

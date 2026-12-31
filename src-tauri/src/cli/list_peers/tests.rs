@@ -238,7 +238,7 @@ fn discovery_filters_entries_bootstraps_mailboxes_and_preserves_role_fallback() 
     std::fs::write(matrix.join("CLAUDE.md"), "## Role\nFallback role.\n").unwrap();
     let discover = || {
         let wg = detect_wg_replica(root.to_str().unwrap()).unwrap().unwrap();
-        discover_wg_peers(wg, &[])
+        discover_wg_peers::<PersistedPeerIndex>(wg, &[])
     };
     let peers = discover();
     assert_eq!(peers.len(), 1);
@@ -256,7 +256,7 @@ fn discovery_filters_entries_bootstraps_mailboxes_and_preserves_role_fallback() 
     assert!(detect_wg_replica(missing.to_str().unwrap())
         .unwrap()
         .is_none());
-    let peers = discover_wg_peers(
+    let peers = discover_wg_peers::<PersistedPeerIndex>(
         WgReplicaInfo {
             my_agent_name: "alice".to_string(),
             my_wg_name: "room-1-devs".to_string(),

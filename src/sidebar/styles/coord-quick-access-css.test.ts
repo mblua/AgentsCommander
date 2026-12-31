@@ -12,7 +12,13 @@ const CSS = readFileSync(new URL("./sidebar.css", import.meta.url), "utf8");
 // POSITION comes from the container's box. Revision 1 only checked the former, so the
 // section shipped 6px to the left of its siblings in the user's own sidebar style. The
 // left inset is pinned here, computed from the bytes on disk, for every enabling style.
-const ENABLING_STYLES = ["noir-minimal", "arctic-ops", "deep-space", "obsidian-mesh", "neon-circuit"];
+const ENABLING_STYLES = [
+  "noir-minimal",
+  "arctic-ops",
+  "deep-space",
+  "obsidian-mesh",
+  "neon-circuit"
+];
 
 function ruleBody(style: string, className: string): string {
   const re = new RegExp(`^\\[data-sidebar-style="${style}"\\] \\.${className} \\{([^}]*)\\}`, "m");

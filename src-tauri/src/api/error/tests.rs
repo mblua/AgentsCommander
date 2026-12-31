@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn scrub_redacts_windows_drive_path() {
-    let s = "failed to open C:\\Users\\maria\\repo\\messaging\\x.md now";
+    let s = "failed to open C:\\Users\\tester\\repo\\messaging\\x.md now";
     let scrubbed = scrub_host_paths(s);
     assert!(!scrubbed.contains("C:\\Users"));
     assert!(scrubbed.contains("<path>"));

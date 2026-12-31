@@ -30,5 +30,7 @@ export default defineConfig({
     includeTaskLocation: true,
     environment: 'node',
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+    // Node 25+ defines its own empty `localStorage`, and Vitest then leaves out jsdom's.
+    execArgv: ['--no-experimental-webstorage'],
   },
 });

@@ -1,10 +1,14 @@
-//! The existing instance-settings naming transaction, owned by settings.
+//! The instance settings file path and its existing naming transaction, owned by settings.
 
 use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::config::instance_artifacts as names;
 use crate::filesystem::naming_journal;
+
+pub(crate) fn settings_path() -> Option<PathBuf> {
+    crate::config::config_dir().map(|d| d.join(names::SETTINGS_FILE_NAME))
+}
 
 const INSTANCE_FAMILIES_SCOPE: &str = "instance-families";
 

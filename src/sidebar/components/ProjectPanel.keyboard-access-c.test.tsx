@@ -110,7 +110,9 @@ describe("ProjectPanel Phase C replica row keyboard access", () => {
     await Promise.resolve();
     expect(fake.callsFor("switch_session")).toHaveLength(0);
     contextMenu(row());
-    await waitFor(() => expect(document.body.querySelector(".session-context-option")).not.toBeNull());
+    await waitFor(() =>
+      expect(document.body.querySelector(".session-context-option")).not.toBeNull()
+    );
     expect(fake.callsFor("switch_session")).toHaveLength(0);
   });
 });

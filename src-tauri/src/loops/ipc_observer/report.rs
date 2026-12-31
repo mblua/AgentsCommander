@@ -209,3 +209,42 @@ pub(super) fn silence_block(
     );
     out
 }
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Visibility {
+    last_visibility_at_ms: u64,
+    last_visibility_visible: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Pagehide {
+    pagehide_at_ms: u64,
+    pagehide_visible: bool,
+}
+
+// Parse independently so a malformed or duplicate field loses only its own event.
+pub(super) fn page_event_lines(json: &str) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut append = |action: &str, at: u64, visible: bool| {
+        if (1..=9_007_199_254_740_991).contains(&at) {
+            let state = if visible { "visible" } else { "hidden" };
+            lines.push(format!(
+                "[main-page] source=previous-run label=main caller=MainPage \
+                 action={action} atMs={at} state={state}"
+            ));
+        }
+    };
+    if let Ok(v) = serde_json::from_str::<Visibility>(json) {
+        append(
+            "visibilitychange",
+            v.last_visibility_at_ms,
+            v.last_visibility_visible,
+        );
+    }
+    if let Ok(p) = serde_json::from_str::<Pagehide>(json) {
+        append("pagehide", p.pagehide_at_ms, p.pagehide_visible);
+    }
+    lines
+}

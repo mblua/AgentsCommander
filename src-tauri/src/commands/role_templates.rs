@@ -1,9 +1,11 @@
 //! IPC wrappers for the role-template picker.
 
 pub(crate) use crate::config::role_templates::copy_dir_recursive;
+#[allow(unused_imports, reason = "keeps command-module import path")]
+pub use crate::config::role_templates::AGENCY_TEMPLATES_DIR;
 pub use crate::config::role_templates::{
     collect_role_templates, ensure_default_templates_dir_at_config, resolve_role_template,
-    AgencyTemplatesStatus, ResolvedRoleTemplate, RoleTemplateMeta, AGENCY_TEMPLATES_DIR,
+    AgencyTemplatesStatus, ResolvedRoleTemplate, RoleTemplateMeta,
 };
 
 // ---------------------------------------------------------------------------

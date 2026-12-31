@@ -901,3 +901,92 @@ fn temp_room_archive_skipped_only_between_root_and_temp() {
     assert!(!archive_skipped(SenderKind::RootAgent, COORDINATOR));
     assert!(!archive_skipped(SenderKind::Agent, TEMP_ADDR));
 }
+
+#[test]
+fn validate_root_recipient_cli_args_rejects_disallowed_inputs() {
+    let root = crate::config::root_agent::ROOT_AGENT_SENDER;
+    let base = parse_send_args(&[]);
+    assert_eq!(validate_root_recipient_cli_args(&base, root, false), Ok(()));
+    assert_eq!(
+        validate_root_recipient_cli_args(&base, root, true),
+        Err(
+            "messaging the Root Agent requires a live Room orchestrator or Temporary Room \
+             session token, not a master/root token"
+        )
+    );
+    for cmd in ["clear", "compact"] {
+        let mut args = parse_send_args(&[]);
+        args.command = Some(cmd.to_string());
+        assert_eq!(
+            validate_root_recipient_cli_args(&args, root, false),
+            Err(
+                "messaging the Root Agent is file-based; use --send with a Markdown file, not \
+                 --command"
+            )
+        );
+    }
+    for agent in ["codex", ""] {
+        let mut args = parse_send_args(&[]);
+        args.agent = agent.to_string();
+        assert_eq!(
+            validate_root_recipient_cli_args(&args, root, false),
+            Err(
+                "--agent cannot be set when messaging the Root Agent; the Root Agent uses its \
+                 own configured coding agent"
+            )
+        );
+    }
+    let mut profile_args = parse_send_args(&[]);
+    profile_args.profile = Some("A".to_string());
+    assert_eq!(
+        validate_root_recipient_cli_args(&profile_args, root, false),
+        Err(
+            "--profile cannot be set when messaging the Root Agent; the Root Agent uses its \
+             own configured profile"
+        )
+    );
+    let mut output_args = parse_send_args(&[]);
+    output_args.get_output = true;
+    assert_eq!(
+        validate_root_recipient_cli_args(&output_args, root, false),
+        Err("--get-output is not supported when messaging the Root Agent")
+    );
+
+    let mut non_root = parse_send_args(&[]);
+    non_root.command = Some("clear".to_string());
+    non_root.agent = "codex".to_string();
+    non_root.profile = Some("A".to_string());
+    non_root.get_output = true;
+    assert_eq!(
+        validate_root_recipient_cli_args(&non_root, MEMBER, true),
+        Ok(())
+    );
+    non_root.agent.clear();
+    assert_eq!(
+        validate_root_recipient_cli_args(&non_root, MEMBER, false),
+        Ok(())
+    );
+}
+
+#[test]
+fn send_after_help_documents_root_agent_wake_and_restrictions() {
+    use clap::CommandFactory;
+    let cmd = crate::cli::Cli::command();
+    let send = cmd
+        .get_subcommands()
+        .find(|c| c.get_name() == "send")
+        .expect("send subcommand");
+    let after = send
+        .get_after_help()
+        .expect("after_help present")
+        .to_string();
+    for needle in [
+        "--to agentscommander://root-agent --send <filename> --mode wake",
+        "Temporary Rooms deliver only when Root is already live",
+        "`--command`, `--agent` (other than `auto`), `--profile`, `--get-output`, and \
+         `--pty-input`/`--pty-input-stdin` are rejected when targeting \
+         `agentscommander://root-agent`",
+    ] {
+        assert!(after.contains(needle), "after_help missing: {needle}");
+    }
+}

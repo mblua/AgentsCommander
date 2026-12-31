@@ -1,25 +1,24 @@
 //! Narrow settings operations that read or write disk truth under the settings lock.
 //! Owns the strict read-only readers for PTY input and terminal snapshots, the terminal
-//! snapshot gate compare-and-set, the main-window placement writer and project list refresh.
-//! Holds no state; the general project-aware writer lives in `save/value.rs`.
+//! snapshot gate compare-and-set and the main-window placement writer.
+//! Holds no state; the general project-aware writer lives in `save/value.rs` and the project
+//! list readers in `save.rs`.
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use super::super::{
     agents_instance_groups, agents_instance_path, apply_project_decode_to_value,
     apply_selected_project_state, coding_agent_identity_with_physical_overlay,
-    empty_project_transaction, ensure_project_paths_migrated_at_locked_path, finalize_agent_order,
-    merge_agents_instance_file, normalize_agent_order, production_instance_base,
-    read_agents_instance_file, refresh_agent_id_hashes, refresh_pair_id_hashes,
-    registered_profiles_for_read, repair_loaded_response_close_settings,
-    repair_loaded_room_idle_confirmation_settings, replace_project_projection,
-    restore_codex_home_carrier, select_project_source_at_locked_path,
-    select_project_source_at_locked_path_with_limit, select_project_source_locked,
-    selected_registered_profile_owner, set_agents_layer_state, settings_path, AppSettings,
-    MainWindowDisplayState, MainWindowPlacementWriteMode, ProjectWriteMode,
-    TerminalSnapshotGateWriteMode, WindowGeometry, FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS,
-    FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL, FIELD_TERMINAL_SNAPSHOTS_ENABLED,
-    OVERLAY_KEY_MAIN_DISPLAY_STATE, OVERLAY_KEY_MAIN_GEOMETRY,
+    ensure_project_paths_migrated_at_locked_path, finalize_agent_order, merge_agents_instance_file,
+    normalize_agent_order, production_instance_base, read_agents_instance_file,
+    refresh_agent_id_hashes, refresh_pair_id_hashes, registered_profiles_for_read,
+    repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
+    replace_project_projection, restore_codex_home_carrier, select_project_source_at_locked_path,
+    select_project_source_at_locked_path_with_limit, selected_registered_profile_owner,
+    set_agents_layer_state, settings_path, AppSettings, MainWindowDisplayState,
+    MainWindowPlacementWriteMode, ProjectWriteMode, TerminalSnapshotGateWriteMode, WindowGeometry,
+    FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,
+    FIELD_TERMINAL_SNAPSHOTS_ENABLED, OVERLAY_KEY_MAIN_DISPLAY_STATE, OVERLAY_KEY_MAIN_GEOMETRY,
 };
 use super::{
     read_disk_object_for_write_typed, report_settings_save_error, save_settings_value_locked,
@@ -27,16 +26,10 @@ use super::{
 };
 use crate::config::local_overlay::LocalSettingsOverlay;
 use crate::config::settings::project_path as projects;
+use crate::logging::payload_panic::{catch_payload_unwind, collapse_payload_task};
 use serde_json::{Map, Value};
 use std::path::Path;
 use std::sync::Arc;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DiskProjectLists {
-    pub project_paths: Vec<String>,
-    pub project_path: Option<String>,
-    pub archived_project_paths: Option<Vec<String>>,
-}
 
 /// Read-only privileged source capture. The shared settings lock covers both
 /// objects and their conflict evaluation; this reader never migrates or repairs.
@@ -230,10 +223,10 @@ pub(crate) fn read_terminal_snapshot_security_settings_strict_from_path(
 pub(crate) async fn read_terminal_snapshot_security_settings_strict_offloaded(
 ) -> Result<TerminalSnapshotSecuritySettings, String> {
     let joined = tokio::task::spawn_blocking(|| {
-        crate::logging::catch_payload_unwind(read_terminal_snapshot_security_settings_strict)
+        catch_payload_unwind(read_terminal_snapshot_security_settings_strict)
     })
     .await;
-    match crate::logging::collapse_payload_task(joined) {
+    match collapse_payload_task(joined) {
         Ok(result) => result,
         Err(_) => {
             log::error!("[terminal-snapshot] stage=gate_read_task code=internal");
@@ -303,42 +296,7 @@ pub(crate) fn compare_and_set_terminal_snapshots_enabled_at_path(
         return Err("terminal_snapshot_setting_conflict".to_string());
     }
 
-    // The disk-decoded candidate must carry the overlay VALUES, not just
-    // the overlay state, because the `disk_gate == enabled` early return below adopts
-    // it with no save and no re-decode. The `None` arm clones the live settings and
-    // already carries both.
-    let effective: Map<String, Value> = if current.local_overlay_state.is_empty() {
-        Map::new()
-    } else {
-        match serde_json::to_value(current) {
-            Ok(Value::Object(object)) => object,
-            _ => Map::new(),
-        }
-    };
-    let mut candidate = match disk {
-        Some(object) => decode_disk_settings_for_terminal_snapshot_cas(
-            object,
-            path,
-            &current.local_overlay_state,
-            &effective,
-        )
-        .map_err(|_| "terminal_snapshot_setting_save_failed".to_string())?,
-        None => {
-            let mut fresh = current.clone();
-            let projection = select_project_source_at_locked_path(path)
-                .map_err(|error| {
-                    report_settings_save_error(
-                        error,
-                        SettingsSaveReportSurface::TerminalSnapshotCompareAndSet,
-                    )
-                })?
-                .projection;
-            apply_selected_project_state(&mut fresh, &projection);
-            fresh.normalize_context_history_sessions();
-            fresh
-        }
-    };
-    candidate.local_overlay_state = current.local_overlay_state.clone();
+    let mut candidate = terminal_snapshot_candidate(current, path, disk)?;
     candidate.terminal_snapshots_enabled = enabled;
     if !disk_file_absent && disk_gate == enabled {
         return Ok(candidate);
@@ -373,6 +331,54 @@ pub(crate) fn compare_and_set_terminal_snapshots_enabled_at_path(
         return Err("terminal_snapshot_setting_save_failed".to_string());
     }
     Ok(written)
+}
+
+fn terminal_snapshot_candidate(
+    current: &AppSettings,
+    path: &Path,
+    disk: Option<Map<String, Value>>,
+) -> Result<AppSettings, String> {
+    // The disk-decoded candidate must carry the overlay VALUES, not just
+    // the overlay state, because the `disk_gate == enabled` early return in the caller adopts
+    // it with no save and no re-decode. The `None` arm clones the live settings and
+    // already carries both.
+    let effective: Map<String, Value> = if current.local_overlay_state.is_empty() {
+        Map::new()
+    } else {
+        match serde_json::to_value(current) {
+            Ok(Value::Object(object)) => object,
+            _ => Map::new(),
+        }
+    };
+    let mut candidate = match disk {
+        Some(object) => decode_disk_settings_for_terminal_snapshot_cas(
+            object,
+            path,
+            &current.local_overlay_state,
+            &effective,
+        )
+        .map_err(|_| "terminal_snapshot_setting_save_failed".to_string())?,
+        None => {
+            let mut fresh = current.clone();
+            let projection = select_project_source_at_locked_path(path)
+                .map_err(|error| {
+                    report_settings_save_error(
+                        error,
+                        SettingsSaveReportSurface::TerminalSnapshotCompareAndSet,
+                    )
+                })?
+                .projection;
+            apply_selected_project_state(&mut fresh, &projection);
+            fresh.normalize_context_history_sessions();
+            fresh
+        }
+    };
+    candidate.local_overlay_state = current.local_overlay_state.clone();
+    candidate
+        .pacman_disabled
+        .clone_from(&current.pacman_disabled);
+    candidate.agent_auto_update_edits.clear();
+    Ok(candidate)
 }
 
 #[allow(
@@ -504,120 +510,6 @@ pub(crate) fn set_main_window_placement_at_path(
     .map_err(|error| report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings))
 }
 
-pub(crate) fn read_project_paths_from_disk(
-    path: &Path,
-) -> Result<Option<DiskProjectLists>, String> {
-    let transaction =
-        empty_project_transaction(path, "read_project_paths_from_disk").map_err(|error| {
-            report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings)
-        })?;
-    let selected = select_project_source_locked(&transaction).map_err(|error| {
-        report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings)
-    })?;
-    if selected.legacy.is_none() && selected.destination.is_none() {
-        return Ok(None);
-    }
-    project_lists_from_projection(&selected.projection)
-}
-
-pub(crate) fn project_lists_from_projection(
-    projection: &Map<String, Value>,
-) -> Result<Option<DiskProjectLists>, String> {
-    let value = Value::Object(projection.clone());
-    let path = Path::new(crate::config::instance_artifacts::PROJECT_PATHS_FILE_NAME);
-    let project_paths = match value.get("projectPaths") {
-        None | Some(serde_json::Value::Null) => value
-            .get(FIELD_PROJECT_PATH)
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .into_iter()
-            .collect(),
-        // Non-string elements are dropped here, but rejected in the
-        // archivedProjectPaths arm below. Deliberate. `projectPaths` only feeds
-        // discovery; `archivedProjectPaths` feeds session retention, where a
-        // silently-emptied list deletes sessions. Tightening this one is
-        // a separate decision.
-        Some(serde_json::Value::Array(arr)) => arr
-            .iter()
-            .filter_map(|x| x.as_str().map(str::to_string))
-            .collect::<Vec<_>>(),
-        Some(other) => {
-            return Err(format!(
-                "{}: projectPaths is {}, not an array (aborting save)",
-                path.display(),
-                other
-            ));
-        }
-    };
-    let project_path = value
-        .get("projectPath")
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
-    let archived_project_paths = match value.get("archivedProjectPaths") {
-        None | Some(serde_json::Value::Null) => None,
-        Some(serde_json::Value::Array(arr)) => {
-            // R2-G5: a non-string element is corruption, not an entry to
-            // skip. The `projectPaths` arm above silently drops non-strings;
-            // do not copy that here. `[123]` would read as `Some(vec![])`,
-            // meaning disk authoritatively says nothing is archived.
-            let mut archived = Vec::with_capacity(arr.len());
-            for item in arr {
-                let Some(archived_path) = item.as_str() else {
-                    return Err(format!(
-                        "{}: archivedProjectPaths contains {}, not a string (aborting save)",
-                        path.display(),
-                        item
-                    ));
-                };
-                archived.push(archived_path.to_string());
-            }
-            Some(archived)
-        }
-        Some(other) => {
-            return Err(format!(
-                "{}: archivedProjectPaths is {}, not an array (aborting save)",
-                path.display(),
-                other
-            ));
-        }
-    };
-    Ok(Some(DiskProjectLists {
-        project_paths,
-        project_path,
-        archived_project_paths,
-    }))
-}
-
-/// Overwrite `settings`' in-memory project lists with the
-/// disk-authoritative ones. The deliberate list mutators
-/// (`open_project`/`new_project`/`remove_project`)
-/// call this under the `SettingsState` write lock BEFORE they add/remove, so a
-/// concurrent CLI append is reconciled into the list rather than clobbered by the
-/// following verbatim write. Aborts (propagates `Err`) on a non-`NotFound` read
-/// error per G2; a missing home dir is a no-op (the following save surfaces it).
-pub fn refresh_project_paths_from_disk(settings: &mut AppSettings) -> Result<(), String> {
-    let Some(path) = settings_path() else {
-        return Ok(());
-    };
-    refresh_project_paths_from_path(settings, &path)
-}
-
-pub(crate) fn refresh_project_paths_from_path(
-    settings: &mut AppSettings,
-    path: &Path,
-) -> Result<(), String> {
-    let lists = read_project_paths_from_disk(path).inspect_err(|error| {
-        settings.project_paths_persistence_error = Some(error.clone());
-    })?;
-    if let Some(lists) = lists {
-        settings.project_paths = lists.project_paths;
-        settings.project_path = lists.project_path;
-        settings.archived_project_paths = lists.archived_project_paths.unwrap_or_default();
-    }
-    settings.project_paths_persistence_error = None;
-    Ok(())
-}
-
 /// §4.3 step 2: fresh-read and fully re-decode the six disk fields (so a
 /// post-startup CLI write is authoritative), replacing the runtime lists with the
 /// SELECTED canonical paths and installing the fresh hidden pair state. Aborts
@@ -646,11 +538,4 @@ pub(crate) fn refresh_and_decode_project_paths_from_path(
     })?;
     apply_selected_project_state(settings, &projection);
     Ok(())
-}
-
-/// Whether the current hidden project state carries structural corruption, which
-/// must block any explicit project-list mutation (§4.2).
-pub(crate) fn project_state_has_structural(settings: &AppSettings) -> bool {
-    settings.project_paths_persistence_error.is_some()
-        || settings.project_path_state.has_structural()
 }

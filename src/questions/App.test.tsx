@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
 vi.mock("../shared/question-board", () => ({ QuestionBoardAPI: h.api }));
 vi.mock("../shared/ipc", () => ({
   SettingsAPI: h.settings,
+  transport: { listen: vi.fn(async () => () => undefined) },
   onTransportConnectionState: (cb: (s: { state: string; generation: number }) => void) => {
     h.conn.push(cb);
     return Promise.resolve(() => undefined);
@@ -56,9 +57,10 @@ const ids = () =>
   [...document.querySelectorAll("[data-question-id]")].map((e) =>
     Number(e.getAttribute("data-question-id")),
   );
-const groupToggle = () => root.querySelector<HTMLInputElement>(".qb-group input")!;
+const focusToggle = () => root.querySelector<HTMLInputElement>(".qb-group input")!;
 const headings = () => [...root.querySelectorAll<HTMLButtonElement>(".qb-project")];
-const counts = () => headings().map((button) => button.lastElementChild?.textContent);
+const counts = () =>
+  headings().map((button) => button.lastElementChild?.textContent);
 const filter = (name: string, value: string) => {
   const control = root.querySelector<HTMLSelectElement>('select[aria-label="' + name + '"]')!;
   control.value = value;
@@ -122,17 +124,31 @@ async function emitChange(questions: QuestionView[]) {
 let root: HTMLDivElement;
 let dispose: (() => void) | undefined;
 
-async function mount(questions: QuestionView[]) {
+const filtersKey = "agentscommander.questions.filters.v1";
+const stored = () => JSON.parse(localStorage.getItem(filtersKey)!);
+const searchBox = () => root.querySelector<HTMLInputElement>('input[type="search"]')!;
+const controls = () => {
+  const [project, room, state] = [...root.querySelectorAll("select")].map((el) => el.value);
+  return { text: searchBox().value, project, room, state, focus: focusToggle().checked };
+};
+
+async function startBoard() {
   root = document.createElement("div");
   root.id = "root";
   document.body.appendChild(root);
   dispose = render(() => <QuestionsApp />, root);
   await flush();
+}
+
+async function mount(questions: QuestionView[]) {
+  await startBoard();
   lastList().resolve({ questions });
   await flush();
 }
 
 beforeEach(() => {
+  localStorage.removeItem(filtersKey);
+  h.api.onArchive = vi.fn(async () => () => undefined);
   h.settings.get.mockReset().mockResolvedValue({ mainZoom: 1 });
   h.settings.update.mockReset().mockResolvedValue(undefined);
   h.lists.length = 0;
@@ -162,9 +178,98 @@ afterEach(() => {
   unmount();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  localStorage.clear();
 });
 
 describe("QuestionsApp", () => {
+  const saved = { text: "Question", project: "p", room: "room-1", state: "all", focus: true };
+
+  it("restores five controls after options arrive and stores only explicit edits", async () => {
+    const rows = [
+      question(1, { blocking: true }), question(2), question(3, { project: "other" }),
+      question(4, { room: "two" }), question(5, { state: "closed-by-user", turn: null }),
+      question(6, { question: "unrelated" }),
+    ];
+    await mount(rows);
+    expect(localStorage.getItem(filtersKey)).toBeNull();
+    type(searchBox(), saved.text);
+    filter("Project", saved.project);
+    filter("Room", saved.room);
+    filter("State", saved.state);
+    focusToggle().click();
+    expect(stored()).toEqual(saved);
+    head(1).click();
+    type(textarea(1), "private draft");
+    unmount();
+    expect(stored()).toEqual(saved);
+
+    await startBoard();
+    expect(focusToggle().checked).toBe(true);
+    expect(searchBox().value).toBe(saved.text);
+    const elsewhere = JSON.stringify({ text: "another tab" });
+    localStorage.setItem(filtersKey, elsewhere);
+    lastList().resolve({ questions: rows });
+    await flush();
+    expect(controls()).toEqual(saved);
+    expect(ids()).toEqual([1, 2, 5]);
+    expect(card(1).hidden).toBe(false);
+    expect(card(1).querySelector("textarea")).toBeNull();
+    h.api.onArchive.mock.calls[1][0]();
+    lastList().resolve({ questions: rows });
+    await flush();
+    unmount();
+    expect(localStorage.getItem(filtersKey)).toBe(elsewhere);
+  });
+
+  it("preserves selectors on failure and uses edits made during a retry", async () => {
+    localStorage.setItem(filtersKey, JSON.stringify(saved));
+    await startBoard();
+    lastList().reject(new Error("offline"));
+    await flush();
+    expect(stored()).toEqual(saved);
+    expect(root.textContent).toContain("offline");
+    h.api.onArchive.mock.calls[0][0]();
+    type(searchBox(), "Question 2");
+    focusToggle().click();
+    const edited = { ...saved, text: "Question 2", focus: false };
+    expect(stored()).toEqual(edited);
+    lastList().resolve({ questions: [question(1), question(2)] });
+    await flush();
+    expect(controls()).toEqual(edited);
+    expect(ids()).toEqual([2]);
+    expect(card(2).hidden).toBe(false);
+    await emitChange([question(2, { room: "two" })]);
+    expect(controls()).toEqual({ ...edited, room: "" });
+    expect(stored()).toEqual(controls());
+  });
+
+  it("limits room choices and repairs incompatible selections on project change", async () => {
+    await mount([question(1), question(2, { project: "other", room: "two" })]);
+    filter("Room", "room-1");
+    filter("Project", "other");
+    const room = root.querySelector<HTMLSelectElement>('[aria-label="Room"]')!;
+    const options = () => [...room.options].map((option) => option.value);
+    expect(options()).toEqual(["", "two"]);
+    expect(room.value).toBe("");
+    expect(stored()).toEqual(controls());
+    expect(ids()).toEqual([2]);
+    filter("Room", "two");
+    filter("Project", "");
+    expect(options()).toEqual(["", "room-1", "two"]);
+    expect(room.value).toBe("two");
+  });
+
+  it.each(["access", "quota"])("continues in memory after a storage %s error", async (failure) => {
+    const deny = () => { throw new Error(failure); };
+    if (failure === "access") vi.spyOn(window, "localStorage", "get").mockImplementation(deny);
+    else vi.spyOn(Storage.prototype, "setItem").mockImplementation(deny);
+    await mount([question(1), question(2)]);
+    type(searchBox(), "Question 1");
+    focusToggle().click();
+    expect(ids()).toEqual([1]);
+    expect(focusToggle().checked).toBe(true);
+  });
+
   it("renders list() in the mock's order", async () => {
     await mount([question(1, { turn: "agent" }), question(2), question(3, { blocking: true })]);
     expect(ids()).toEqual([3, 2, 1]);
@@ -184,11 +289,11 @@ describe("QuestionsApp", () => {
       question(12, { project: "A" }),
     ];
     await mount(base);
-    expect(ids()).toEqual([427, 91, 12]);
-    expect(headings()).toHaveLength(0);
-    const toggle = groupToggle();
+    expect(ids()).toEqual([427, 12, 91]);
+    expect(headings()).toHaveLength(2);
+    const toggle = focusToggle();
     expect(toggle.checked).toBe(false);
-    expect(toggle.labels?.[0].textContent).toBe("Group by project");
+    expect(toggle.labels?.[0].textContent).toBe("Focus: one room at a time");
     for (const q of base) {
       expect(head(q.id).textContent).toContain("#" + q.id);
       expect(head(q.id).textContent).not.toContain("#999");
@@ -204,7 +309,10 @@ describe("QuestionsApp", () => {
     toggle.focus();
     toggle.click();
     expect(document.activeElement).toBe(toggle);
-    expect(counts()).toEqual(["A (2)", "B (1)"]);
+    expect(card(91).hidden).toBe(true);
+    toggle.click();
+    root.querySelectorAll<HTMLButtonElement>(".qb-room")[1].click();
+    expect(counts()).toEqual([": A (2)", ": B (1)"]);
     expect(ids()).toEqual([427, 12, 91]);
     const [a, b] = headings();
     expect(a.getAttribute("aria-expanded")).toBe("true");
@@ -221,6 +329,9 @@ describe("QuestionsApp", () => {
     expect(card(427).hidden).toBe(false);
     expect(card(91).hidden).toBe(true);
     b.click();
+    const roomA = root.querySelector<HTMLButtonElement>(".qb-room")!;
+    roomA.click();
+    roomA.click();
     answer.focus();
     answer.setSelectionRange(2, 8, "backward");
     const checkAnswer = () => {
@@ -234,12 +345,12 @@ describe("QuestionsApp", () => {
       expect(card(427).textContent).toContain("Level two 427");
     };
     await emitChange([...base, question(500, { project: "B" })]);
-    expect(counts()).toEqual(["B (2)", "A (2)"]);
+    expect(counts()).toEqual([": B (2)", ": A (2)"]);
     expect(ids()).toEqual([500, 91, 427, 12]);
     checkAnswer();
     toggle.click();
-    expect(headings()).toHaveLength(0);
-    expect(ids()).toEqual([500, 427, 91, 12]);
+    expect(headings()).toHaveLength(2);
+    expect(ids()).toEqual([500, 91, 427, 12]);
     checkAnswer();
     toggle.click();
     expect(ids()).toEqual([500, 91, 427, 12]);
@@ -255,15 +366,15 @@ describe("QuestionsApp", () => {
     ]);
     head(2).click();
     type(textarea(2), "remember");
-    groupToggle().click();
+    focusToggle().click();
     filter("Project", "A");
     filter("Room", "room-1");
     filter("State", "all");
-    expect(counts()).toEqual(["A (2)"]);
+    expect(counts()).toEqual([": A (2)"]);
     const search = root.querySelector<HTMLInputElement>('input[type="search"]')!;
     search.focus();
     type(search, "Question 3");
-    expect(counts()).toEqual(["A (1)"]);
+    expect(counts()).toEqual([": A (1)"]);
     expect(ids()).toEqual([3]);
     expect(document.activeElement).toBe(search);
     type(search, "unknown");
@@ -275,8 +386,8 @@ describe("QuestionsApp", () => {
     clear.click();
     expect(search.value).toBe("");
     expect([...root.querySelectorAll("select")].map((el) => el.value)).toEqual(["", "", "open"]);
-    expect(groupToggle().checked).toBe(true);
-    expect(counts()).toEqual(["A (2)", "B (1)"]);
+    expect(focusToggle().checked).toBe(true);
+    expect(counts()).toEqual([": A (2)", ": B (1)"]);
     expect(ids()).toEqual([4, 2, 1]);
     expect(textarea(2).value).toBe("remember");
   });
@@ -372,7 +483,6 @@ describe("QuestionsApp", () => {
     const source = question(3, { project: "A" });
     const target = question(2, { project: "B" });
     await mount([source, target]);
-    groupToggle().click();
     head(2).click();
     type(textarea(2), "keep");
     head(3).click();
@@ -746,6 +856,22 @@ describe("QuestionsApp", () => {
     await emitChange([question(3), question(2), question(4, { blocking: true })]);
     expect(ids()).toEqual([4, 3, 2]);
     expect(window.scrollBy).toHaveBeenCalledWith(0, 120);
+  });
+
+  it("keeps the same link elements when the board refreshes (#6180)", async () => {
+    const url = "http://a.es/";
+    const row = () => question(1, { question: url, level1: url, options: [url, "No"] });
+    await mount([row()]);
+    head(1).click();
+    const links = [...card(1).querySelectorAll("a")];
+    expect(links).toHaveLength(3);
+    links[1].focus();
+    await emitChange([{ ...row(), blocking: true }]);
+    expect(card(1).querySelector(".qb-chip-blocking")).not.toBeNull();
+    const after = [...card(1).querySelectorAll("a")];
+    expect(after).toHaveLength(3);
+    after.forEach((link, i) => expect(link).toBe(links[i]));
+    expect(document.activeElement).toBe(links[1]);
   });
 });
 

@@ -158,7 +158,7 @@ where
                  bug, not a slow disk."
                 )
             })?;
-        let target = crate::config::settings::instance_settings_target()
+        let target = crate::config::settings::instance::instance_settings_target()
             .ok_or("Could not determine settings directory")?;
         if let Some(permission) = admit().await? {
             break (s, permission, target);

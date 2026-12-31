@@ -29,9 +29,13 @@ const find = (selector: string, match: (el: HTMLElement) => boolean): HTMLElemen
   if (!found) throw new Error(`Not found: ${selector}`);
   return found;
 };
-const byText = (selector: string, text: string) => find(selector, (el) => !!el.textContent?.includes(text));
+const byText = (selector: string, text: string) =>
+  find(selector, (el) => !!el.textContent?.includes(text));
 const header = (name: string) =>
-  find(".ac-wg-header--collapsible", (h) => h.querySelector(".ac-wg-name")?.textContent?.trim() === name);
+  find(
+    ".ac-wg-header--collapsible",
+    (h) => h.querySelector(".ac-wg-name")?.textContent?.trim() === name
+  );
 const teamHeader = () => byText(".ac-team-header", "frontend-team");
 const collapsed = (row: HTMLElement) =>
   row.querySelector(".ac-discovery-chevron")!.classList.contains("collapsed");
@@ -80,7 +84,11 @@ describe("ProjectPanel Phase B row keyboard access", () => {
   it("toggles Agents, Teams and the team header with Enter, Space and mouse click", async () => {
     const rendered = await mount();
     try {
-      const rows: Array<() => HTMLElement> = [() => header("Agents"), () => header("Teams"), teamHeader];
+      const rows: Array<() => HTMLElement> = [
+        () => header("Agents"),
+        () => header("Teams"),
+        teamHeader
+      ];
       for (const row of rows) {
         // Four toggles leave each header expanded, so the team header stays rendered.
         for (const act of [press("Enter"), press(" "), click, click]) {
@@ -94,41 +102,51 @@ describe("ProjectPanel Phase B row keyboard access", () => {
     }
   });
 
-  it("opens the loop editor with Enter, Space and click, and right-click still opens its menu", async () => {
-    const rendered = await mount();
-    const closeEditor = async () => {
-      document.querySelector(".modal-overlay")!
-        .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-      await waitFor(() => expect(loopEditor()).toBeNull());
-    };
-    try {
-      for (const act of [press("Enter"), press(" "), click]) {
-        expect(loopEditor()).toBeNull();
-        act(loopRow());
-        await waitFor(() => expect(loopEditor()).not.toBeNull());
-        expect(document.querySelectorAll('[data-ac-testid="loop.edit.name"]')).toHaveLength(1);
-        await closeEditor();
+  it(
+    "opens the loop editor with Enter, Space and click, and right-click still opens its menu",
+    async () => {
+      const rendered = await mount();
+      const closeEditor = async () => {
+        document.querySelector(".modal-overlay")!
+          .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await waitFor(() => expect(loopEditor()).toBeNull());
+      };
+      try {
+        for (const act of [press("Enter"), press(" "), click]) {
+          expect(loopEditor()).toBeNull();
+          act(loopRow());
+          await waitFor(() => expect(loopEditor()).not.toBeNull());
+          expect(document.querySelectorAll('[data-ac-testid="loop.edit.name"]')).toHaveLength(1);
+          await closeEditor();
+        }
+        contextMenu(loopRow());
+        await waitFor(() =>
+          expect(q(`[data-ac-testid="loop.action.toggle.${projectId}.${loopId}"]`)).not.toBeNull()
+        );
+      } finally {
+        rendered.cleanup();
       }
-      contextMenu(loopRow());
-      await waitFor(() => expect(q(`[data-ac-testid="loop.action.toggle.${projectId}.${loopId}"]`)).not.toBeNull());
-    } finally {
-      rendered.cleanup();
     }
-  });
+  );
 
-  it("opens the Agent Matrix notice from the offline agent row with Enter, Space and click", async () => {
-    const rendered = await mount();
-    try {
-      for (const act of [press("Enter"), press(" "), click]) {
-        expect(notice()).toBeNull();
-        act(agentRow());
-        await waitFor(() => expect(notice()).not.toBeNull());
-        expect(document.querySelectorAll('[data-ac-testid="agentMatrixNotice.modal"]')).toHaveLength(1);
-        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-        await waitFor(() => expect(notice()).toBeNull());
+  it(
+    "opens the Agent Matrix notice from the offline agent row with Enter, Space and click",
+    async () => {
+      const rendered = await mount();
+      try {
+        for (const act of [press("Enter"), press(" "), click]) {
+          expect(notice()).toBeNull();
+          act(agentRow());
+          await waitFor(() => expect(notice()).not.toBeNull());
+          expect(
+            document.querySelectorAll('[data-ac-testid="agentMatrixNotice.modal"]')
+          ).toHaveLength(1);
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          await waitFor(() => expect(notice()).toBeNull());
+        }
+      } finally {
+        rendered.cleanup();
       }
-    } finally {
-      rendered.cleanup();
     }
-  });
+  );
 });

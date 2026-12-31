@@ -16,12 +16,25 @@ function missing(seq: number, detail = "'codex' was not found on PATH"): Install
   return { status: "missing", detail, seq };
 }
 
-function row(key: string, command: string, install: InstallState = checking): AgentUpdateOverviewRow {
-  return { key, label: key, command, color: "#10b981", updateCommands: [`${command} update`], install };
+function row(
+  key: string,
+  command: string,
+  install: InstallState = checking
+): AgentUpdateOverviewRow {
+  return {
+    key,
+    label: key,
+    command,
+    color: "#10b981",
+    updateCommands: [`${command} update`],
+    install
+  };
 }
 
 function installOf(command: string): InstallState[] {
-  return (store.state.rows ?? []).filter((entry) => entry.command === command).map((entry) => entry.install);
+  return (store.state.rows ?? [])
+    .filter((entry) => entry.command === command)
+    .map((entry) => entry.install);
 }
 
 function deferred<T>() {
@@ -166,7 +179,9 @@ describe("agentUpdateOverviewStore", () => {
   });
 
   it("duplicate-command rows both update", async () => {
-    fake.onInvoke(CMD, () => Promise.resolve([row("pi", "pi"), row("pi-alt", "pi"), row("codex", "codex")]));
+    fake.onInvoke(CMD, () =>
+      Promise.resolve([row("pi", "pi"), row("pi-alt", "pi"), row("codex", "codex")])
+    );
     store.open();
     await store.refresh();
 
@@ -175,18 +190,21 @@ describe("agentUpdateOverviewStore", () => {
     expect(installOf("codex")).toEqual([checking]);
   });
 
-  it("a newer state replaces the row's install: keys the new state omits do not survive", async () => {
-    fake.onInvoke(CMD, () => Promise.resolve([row("codex", "codex")]));
-    store.open();
-    await store.refresh();
+  it(
+    "a newer state replaces the row's install: keys the new state omits do not survive",
+    async () => {
+      fake.onInvoke(CMD, () => Promise.resolve([row("codex", "codex")]));
+      store.open();
+      await store.refresh();
 
-    store.applyInstallState("codex", installed("1.0", 1));
-    store.applyInstallState("codex", missing(2));
-    const [install] = installOf("codex");
-    expect(install).toEqual(missing(2));
-    expect(install).not.toHaveProperty("version");
-    expect(install).not.toHaveProperty("path");
-  });
+      store.applyInstallState("codex", installed("1.0", 1));
+      store.applyInstallState("codex", missing(2));
+      const [install] = installOf("codex");
+      expect(install).toEqual(missing(2));
+      expect(install).not.toHaveProperty("version");
+      expect(install).not.toHaveProperty("path");
+    }
+  );
 
   it("re-polls after OVERVIEW_REPOLL_MS while a response contains checking, and not after an all-committed response", async () => {
     vi.useFakeTimers();

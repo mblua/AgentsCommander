@@ -1,12 +1,5 @@
 {
   "schemaVersion": 1,
   "issue": 4490,
-  "entries": [
-    {
-      "id": "GHSA-238p-pmpm-9mq7",
-      "package": "katex",
-      "severity": "low",
-      "reason": "Pre-gate (main 160c3e92); accepted by #4490 D1A; fix in D3 follow-up."
-    }
-  ]
+  "entries": []
 }

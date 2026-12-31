@@ -4,7 +4,6 @@
 //! Also provides hashing, path display, link checks and validated file snapshots.
 //! It does not decide what to seed or update; that lives in `sync.rs` and `overwrite.rs`.
 
-use super::{SEEDED_CONTEXT_TEMPLATE_STATE_FILENAME, STATE_SCHEMA_VERSION};
 use sha2::Digest;
 use sha2::Sha256;
 use std::collections::BTreeMap;
@@ -500,4 +499,115 @@ pub(crate) fn persist_state_strict(ac_root: &Path, loaded: &LoadedState) -> Resu
         persist_state(ac_root, &loaded.state)?;
     }
     Ok(())
+}
+
+pub const SEEDED_CONTEXT_TEMPLATE_STATE_FILENAME: &str =
+    crate::config::instance_artifacts::SEEDED_CONTEXT_TEMPLATE_STATE_FILENAME;
+
+pub(crate) const STATE_SCHEMA_VERSION: u32 = 1;
+pub(crate) const CONTEXT_TEMPLATE_CHANGED: &str =
+    "Context template changed on disk; reload the project before overwriting.";
+pub(crate) const CONTEXT_TEMPLATE_DEFAULT_CHANGED: &str =
+    "Context template default changed; reload the project before overwriting.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ContextPublication {
+    pub(crate) published_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ContextTemplateSkipReason {
+    CreationDisabled,
+    MissingAfterCreate,
+    AmbiguousWithoutState,
+    IgnoredByUser,
+    AcRootUnavailable,
+    TargetMissing,
+    /// A distribution-owned template differs from the current default on a
+    /// path that cannot report the replacement; the repair is left to the scan.
+    DistributionRepairDeferred,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TemplatePublication {
+    Published(ContextPublication),
+    AlreadyCurrent,
+    ChangedUnderUs,
+    Observed,
+    Skipped(ContextTemplateSkipReason),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ContextTemplateExecution<T> {
+    pub(crate) completion: Result<T, String>,
+    pub(crate) published: Option<ContextPublication>,
+}
+
+impl<T> ContextTemplateExecution<T> {
+    pub(crate) fn from_parts(
+        completion: Result<T, String>,
+        published: Option<ContextPublication>,
+    ) -> Self {
+        Self {
+            completion,
+            published,
+        }
+    }
+
+    pub(crate) fn completed(value: T) -> Self {
+        Self::from_parts(Ok(value), None)
+    }
+
+    pub(crate) fn failed(error: String) -> Self {
+        Self::from_parts(Err(error), None)
+    }
+
+    pub(crate) fn with_publication(
+        completion: Result<T, String>,
+        publication: ContextPublication,
+    ) -> Self {
+        Self::from_parts(completion, Some(publication))
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct TemplateSyncOutcome {
+    pub(crate) pending_update: Option<ContextTemplateUpdate>,
+    pub(crate) replacement: Option<ContextTemplateReplacement>,
+    pub(crate) target_outcome: TemplatePublication,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextTemplateUpdate {
+    pub project_path: String,
+    pub workspace_path: String,
+    pub file_path: String,
+    pub filename: String,
+    pub label: String,
+    pub current_file_sha256: String,
+    pub current_default_sha256: String,
+    pub current_default_version: u32,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextTemplateOverwriteResult {
+    pub file_path: String,
+    pub backup_path: String,
+    pub current_default_sha256: String,
+}
+
+/// Everything a caller needs to tell the user that `AgentsCommander` replaced
+/// the bytes they had on disk. Produced ONLY when the replaced bytes were not ours.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextTemplateReplacement {
+    pub project_path: String,
+    pub workspace_path: String,
+    pub file_path: String,
+    pub filename: String,
+    pub label: String,
+    pub backup_path: String,
+    pub local_override_path: String,
 }

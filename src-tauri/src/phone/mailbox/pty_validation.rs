@@ -83,7 +83,7 @@ impl MailboxPoller {
             settings.read().await.project_paths.clone()
         };
         let mut project_paths =
-            crate::config::settings::read_pty_input_project_paths_strict_offloaded()
+            crate::config::settings::instance::read_pty_input_project_paths_strict_offloaded()
                 .await
                 .map_err(|_| C::UnsafePath)?
                 .unwrap_or(in_memory_project_paths);
@@ -166,7 +166,9 @@ impl MailboxPoller {
             settings.read().await.project_paths.clone()
         };
         let mut paths =
-            match crate::config::settings::read_pty_input_project_paths_strict_offloaded().await {
+            match crate::config::settings::instance::read_pty_input_project_paths_strict_offloaded()
+                .await
+            {
                 Ok(paths) => paths.unwrap_or(in_memory_paths),
                 Err(_) => return None,
             };

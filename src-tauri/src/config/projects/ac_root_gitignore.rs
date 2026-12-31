@@ -122,6 +122,10 @@ pub(crate) fn ensure_ac_root_gitignore_with_names(
             "# AgentsCommander: exclude managed session context files inside replica agent \
                 folders.",
         ),
+        (
+            "**/.agents/rules/agentscommander-part-[0-9][0-9].md",
+            "# AgentsCommander: exclude generated context parts inside agent folders.",
+        ),
         project_settings_row,
         (
             "/.team-config-write.lock",

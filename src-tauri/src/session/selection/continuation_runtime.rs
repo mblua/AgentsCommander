@@ -14,10 +14,11 @@ use crate::pty::manager::PtyManager;
 use crate::session::manager::{CommitDecision, CommitResult, LifecycleMutations, SessionManager};
 use crate::session::session::SessionInfo;
 
+use super::envelope::OwnedReplacementContinuation;
 use super::payload::{SelectionCause, SessionSelection};
 use super::replacement::{
-    InitialFinalizationReceipt, LifecycleEffectSlot, OwnedReplacementContinuation,
-    OwnedReplacementDescriptor, ReplacementCleanupAuthority, ReplacementStage,
+    InitialFinalizationReceipt, LifecycleEffectSlot, OwnedReplacementDescriptor,
+    ReplacementCleanupAuthority, ReplacementStage,
 };
 use super::transaction::SelectionTransaction;
 use super::{SelectionContext, SelectionHost};
@@ -50,6 +51,8 @@ impl OwnedReplacementContinuation {
         {
             return None;
         }
+        #[cfg(test)]
+        self.arm_late("commit");
         let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
         let launch = self.pending_commit_launch()?;
         let authorized = manager
@@ -100,7 +103,8 @@ impl OwnedReplacementContinuation {
             let progress = state.replacement.as_mut()?;
             progress.cleanup = ReplacementCleanupAuthority::Disarmed;
             progress.committed = Some(committed);
-            state.stage = ReplacementStage::FinalizedCarry;
+            self.owner
+                .transition(&mut state, ReplacementStage::FinalizedCarry);
         }
         #[cfg(test)]
         {
@@ -152,7 +156,8 @@ impl OwnedReplacementContinuation {
                 progress.activity_completed = true;
             }
             if !baseline {
-                state.stage = ReplacementStage::Ambiguous;
+                self.owner
+                    .transition(&mut state, ReplacementStage::Ambiguous);
                 state.retained_reason =
                     Some("initial B receipt unavailable before releasing finalization U".into());
             }
@@ -355,13 +360,15 @@ impl OwnedReplacementContinuation {
         }
         {
             let mut state = self.owner.state.lock().ok()?;
-            state.stage = ReplacementStage::FinalizedRetire;
+            self.owner
+                .transition(&mut state, ReplacementStage::FinalizedRetire);
         }
         let reusable = self.retire_previous(transaction, &manager, &pty).await?;
         if !reusable {
             let carrier = {
                 let mut state = self.owner.state.lock().ok()?;
-                state.stage = ReplacementStage::FinalizedRecheckpoint;
+                self.owner
+                    .transition(&mut state, ReplacementStage::FinalizedRecheckpoint);
                 state.replacement.as_ref()?.current_checkpoint.clone()?
             };
             if !self
@@ -398,7 +405,8 @@ impl OwnedReplacementContinuation {
             let progress = state.replacement.as_mut()?;
             progress.preparing_released = true;
             progress.current_checkpoint = Some(current.2);
-            state.stage = ReplacementStage::FinalizedPublish;
+            self.owner
+                .transition(&mut state, ReplacementStage::FinalizedPublish);
         }
         drop(permit);
         Some((current.0, current.1))

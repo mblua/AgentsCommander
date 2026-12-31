@@ -3,49 +3,44 @@
 //! `write_value_atomic` does the unique-temp, fsync, rename and read-back check.
 //! `persist_loaded_settings_migrations` does the backup, write and adoption of the startup
 //! migration save that the loader asks for.
+//! `refresh_project_paths_from_disk` copies the project lists on disk into memory.
 //! Owns the save op-id counter. Errors live in `save/error.rs`, the file lock in
 //! `save/lock.rs`, narrow disk operations in `save/disk.rs`, the value builder in `save/value.rs`.
 
 use super::{
-    normalize_agent_order, write_pre_384_v1_backup, AppSettings, ProjectWriteMode, StartupAgentRows,
+    empty_project_transaction, normalize_agent_order, select_project_source_locked, settings_path,
+    validate_non_project_settings, write_pre_384_v1_backup, AppSettings, ProjectWriteMode,
+    StartupAgentRows, FIELD_PROJECT_PATH,
 };
 #[cfg(test)]
 use super::{project_migration_error, reconcile_project_state_to_path};
 use crate::config::instance_artifacts::SETTINGS_FILE_NAME;
 use crate::filesystem::settings_file;
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-mod disk;
+pub(crate) mod disk;
 mod error;
 mod lock;
 mod locked;
 mod value;
 
-pub use disk::refresh_project_paths_from_disk;
-pub(crate) use disk::{
-    compare_and_set_terminal_snapshots_enabled, project_lists_from_projection,
-    project_state_has_structural, read_pty_input_project_paths_strict,
-    read_pty_input_project_paths_strict_offloaded, read_terminal_snapshot_project_paths_strict,
-    read_terminal_snapshot_security_settings_strict,
-    read_terminal_snapshot_security_settings_strict_offloaded, set_main_window_placement,
-};
 #[cfg(test)]
 pub(crate) use disk::{
-    compare_and_set_terminal_snapshots_enabled_at_path, read_project_paths_from_disk,
+    compare_and_set_terminal_snapshots_enabled_at_path,
     read_pty_input_project_paths_strict_from_path,
     read_terminal_snapshot_security_settings_strict_from_path,
-    refresh_and_decode_project_paths_from_path, refresh_project_paths_from_path,
-    set_main_window_placement_at_path, TerminalSnapshotSecuritySettings,
+    read_terminal_snapshot_security_settings_strict_offloaded,
+    refresh_and_decode_project_paths_from_path, set_main_window_placement_at_path,
+    TerminalSnapshotSecuritySettings,
 };
 pub(crate) use error::{
-    io_error_kind_as_str, json_error_category_as_str,
-    read_disk_object_and_contents_for_write_typed, read_disk_object_for_write_typed,
-    report_settings_save_error, SettingsSaveCause, SettingsSaveError, SettingsSaveLegacyOutward,
-    SettingsSaveReason, SettingsSaveReportSurface, SettingsSaveStage,
+    io_error_kind_as_str, json_error_category_as_str, report_settings_save_error,
+    SettingsSaveCause, SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason,
+    SettingsSaveReportSurface, SettingsSaveStage,
 };
 #[cfg(test)]
 pub(crate) use error::{
@@ -530,6 +525,85 @@ pub(crate) fn persist_loaded_settings_migrations(
     }
 }
 
+pub(crate) fn read_disk_object_for_write_typed(
+    path: &Path,
+    stage: SettingsSaveStage,
+) -> Result<Option<Map<String, Value>>, SettingsSaveError> {
+    read_disk_object_and_contents_for_write_typed(path, stage).map(|disk| disk.map(|(map, _)| map))
+}
+
+/// Same read and gates as `read_disk_object_for_write_typed`, plus the raw file
+/// contents, so a Preserve save can back up a legacy-shaped file verbatim.
+#[allow(
+    clippy::type_complexity,
+    reason = "returns parsed object plus raw text; used once, alias not worth it"
+)]
+pub(crate) fn read_disk_object_and_contents_for_write_typed(
+    path: &Path,
+    stage: SettingsSaveStage,
+) -> Result<Option<(Map<String, Value>, String)>, SettingsSaveError> {
+    match settings_file::read_settings_text(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => {
+            let outward = format!(
+                "Failed to read {} for a project-preserving save (aborting to avoid dropping a \
+                    project): {source}",
+                path.display()
+            );
+            Err(SettingsSaveError::io(
+                stage,
+                path,
+                None,
+                source,
+                SettingsSaveLegacyOutward::DiskRead(outward),
+            ))
+        }
+        Ok(contents) => {
+            let value: Value = serde_json::from_str(&contents).map_err(|source| {
+                let outward = format!(
+                    "Refusing to overwrite {}: the existing settings file is not valid JSON \
+                        ({source})",
+                    path.display()
+                );
+                SettingsSaveError::json(
+                    stage,
+                    path,
+                    None,
+                    source,
+                    SettingsSaveLegacyOutward::DiskJson(outward),
+                )
+            })?;
+            match value {
+                Value::Object(map) => {
+                    if let Err(outward) = validate_non_project_settings(&map) {
+                        return Err(SettingsSaveError::semantic(
+                            stage,
+                            path,
+                            None,
+                            SettingsSaveReason::DiskSettingsValidationRejected,
+                            SettingsSaveLegacyOutward::DiskValidation(outward),
+                        ));
+                    }
+                    Ok(Some((map, contents)))
+                }
+                _ => {
+                    let outward = format!(
+                        "Refusing to overwrite {}: the existing settings root is not a JSON object",
+                        path.display()
+                    );
+                    Err(SettingsSaveError::semantic(
+                        stage,
+                        path,
+                        None,
+                        SettingsSaveReason::DiskJsonNotObject,
+                        SettingsSaveLegacyOutward::DiskJsonNotObject(outward),
+                    ))
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn save_settings_to_path(
     settings: &AppSettings,
@@ -546,4 +620,132 @@ pub(crate) fn save_settings_to_path(
         )
     })?;
     write_value_atomic(&value, path).map(|_| ())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DiskProjectLists {
+    pub project_paths: Vec<String>,
+    pub project_path: Option<String>,
+    pub archived_project_paths: Option<Vec<String>>,
+}
+
+pub(crate) fn read_project_paths_from_disk(
+    path: &Path,
+) -> Result<Option<DiskProjectLists>, String> {
+    let transaction =
+        empty_project_transaction(path, "read_project_paths_from_disk").map_err(|error| {
+            report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings)
+        })?;
+    let selected = select_project_source_locked(&transaction).map_err(|error| {
+        report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings)
+    })?;
+    if selected.legacy.is_none() && selected.destination.is_none() {
+        return Ok(None);
+    }
+    project_lists_from_projection(&selected.projection)
+}
+
+pub(crate) fn project_lists_from_projection(
+    projection: &Map<String, Value>,
+) -> Result<Option<DiskProjectLists>, String> {
+    let value = Value::Object(projection.clone());
+    let path = Path::new(crate::config::instance_artifacts::PROJECT_PATHS_FILE_NAME);
+    let project_paths = match value.get("projectPaths") {
+        None | Some(serde_json::Value::Null) => value
+            .get(FIELD_PROJECT_PATH)
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .into_iter()
+            .collect(),
+        // Non-string elements are dropped here, but rejected in the
+        // archivedProjectPaths arm below. Deliberate. `projectPaths` only feeds
+        // discovery; `archivedProjectPaths` feeds session retention, where a
+        // silently-emptied list deletes sessions. Tightening this one is
+        // a separate decision.
+        Some(serde_json::Value::Array(arr)) => arr
+            .iter()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect::<Vec<_>>(),
+        Some(other) => {
+            return Err(format!(
+                "{}: projectPaths is {}, not an array (aborting save)",
+                path.display(),
+                other
+            ));
+        }
+    };
+    let project_path = value
+        .get("projectPath")
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    let archived_project_paths = match value.get("archivedProjectPaths") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::Array(arr)) => {
+            // R2-G5: a non-string element is corruption, not an entry to
+            // skip. The `projectPaths` arm above silently drops non-strings;
+            // do not copy that here. `[123]` would read as `Some(vec![])`,
+            // meaning disk authoritatively says nothing is archived.
+            let mut archived = Vec::with_capacity(arr.len());
+            for item in arr {
+                let Some(archived_path) = item.as_str() else {
+                    return Err(format!(
+                        "{}: archivedProjectPaths contains {}, not a string (aborting save)",
+                        path.display(),
+                        item
+                    ));
+                };
+                archived.push(archived_path.to_string());
+            }
+            Some(archived)
+        }
+        Some(other) => {
+            return Err(format!(
+                "{}: archivedProjectPaths is {}, not an array (aborting save)",
+                path.display(),
+                other
+            ));
+        }
+    };
+    Ok(Some(DiskProjectLists {
+        project_paths,
+        project_path,
+        archived_project_paths,
+    }))
+}
+
+/// Overwrite `settings`' in-memory project lists with the
+/// disk-authoritative ones. The deliberate list mutators
+/// (`open_project`/`new_project`/`remove_project`)
+/// call this under the `SettingsState` write lock BEFORE they add/remove, so a
+/// concurrent CLI append is reconciled into the list rather than clobbered by the
+/// following verbatim write. Aborts (propagates `Err`) on a non-`NotFound` read
+/// error per G2; a missing home dir is a no-op (the following save surfaces it).
+pub fn refresh_project_paths_from_disk(settings: &mut AppSettings) -> Result<(), String> {
+    let Some(path) = settings_path() else {
+        return Ok(());
+    };
+    refresh_project_paths_from_path(settings, &path)
+}
+
+pub(crate) fn refresh_project_paths_from_path(
+    settings: &mut AppSettings,
+    path: &Path,
+) -> Result<(), String> {
+    let lists = read_project_paths_from_disk(path).inspect_err(|error| {
+        settings.project_paths_persistence_error = Some(error.clone());
+    })?;
+    if let Some(lists) = lists {
+        settings.project_paths = lists.project_paths;
+        settings.project_path = lists.project_path;
+        settings.archived_project_paths = lists.archived_project_paths.unwrap_or_default();
+    }
+    settings.project_paths_persistence_error = None;
+    Ok(())
+}
+
+/// Whether the current hidden project state carries structural corruption, which
+/// must block any explicit project-list mutation (§4.2).
+pub(crate) fn project_state_has_structural(settings: &AppSettings) -> bool {
+    settings.project_paths_persistence_error.is_some()
+        || settings.project_path_state.has_structural()
 }

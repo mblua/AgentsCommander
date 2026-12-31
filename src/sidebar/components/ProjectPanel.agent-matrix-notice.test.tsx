@@ -82,7 +82,9 @@ describe("ProjectPanel Agent Matrix row notice", () => {
     document.body.replaceChildren();
   });
 
-  it("left click on an Agent Matrix row shows the notice and never mounts the Coding Agent picker", async () => {
+  it(
+    "left click on an Agent Matrix row shows the notice and never mounts the Coding Agent picker",
+    async () => {
     const { fake, rendered } = await mount();
     try {
       click(agentRow(rendered.root));

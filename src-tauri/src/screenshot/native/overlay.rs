@@ -2,12 +2,9 @@
 
 use uuid::Uuid;
 
-use crate::screenshot::{
-    MonitorGeometry, OverlayPlacement, OverlayWindowSpec, PlacementFrame, ScreenshotHost,
-};
-
-use super::{
-    CapturedMonitor, ScreenshotCaptureLifecycle, ScreenshotCaptureState, ScreenshotOverlayState,
+use crate::screenshot::contract::{
+    CapturedMonitor, MonitorGeometry, OverlayPlacement, OverlayWindowSpec, PlacementFrame,
+    ScreenshotCaptureLifecycle, ScreenshotCaptureState, ScreenshotHost, ScreenshotOverlayState,
 };
 
 // ── Overlay windows ────────────────────────────────────────────────────────

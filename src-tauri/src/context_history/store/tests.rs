@@ -682,3 +682,32 @@ fn an_interrupted_transaction_is_recovered_on_retry_when_enabled() {
 fn an_interrupted_transaction_is_recovered_on_retry_when_disabled() {
     recover_hot_journal(false);
 }
+
+#[test]
+fn a_previous_engine_database_with_a_hot_journal_keeps_its_records() {
+    let database = include_bytes!("tests/fixtures/rusqlite-0.32.1/history.sqlite3");
+    let journal = include_bytes!("tests/fixtures/rusqlite-0.32.1/history.sqlite3-journal");
+    assert_eq!(database[96..100], 3_046_000_u32.to_be_bytes());
+    let (_control_tmp, control_root) = ac_root();
+    std::fs::create_dir(history_directory(&control_root)).expect("mkdir");
+    std::fs::write(history_database_path(&control_root), database).expect("database");
+    assert_eq!(row_count(&control_root), 0);
+
+    let (_tmp, ac_root) = ac_root();
+    std::fs::create_dir(history_directory(&ac_root)).expect("mkdir");
+    std::fs::write(history_database_path(&ac_root), database).expect("database");
+    std::fs::write(journal_path(&ac_root), journal).expect("journal");
+    let mut committed = [record(1, NOW), record(2, NOW + 1)];
+    committed[0].record_id = Uuid::from_u128(11);
+    committed[1].record_id = Uuid::from_u128(12);
+
+    assert!(matches!(
+        read_history(&ac_root, ReadAttempt::ReadOnly),
+        Err(StoreError::RecoveryRequired { .. })
+    ));
+    assert_eq!(
+        read_history(&ac_root, ReadAttempt::AllowRecovery),
+        Ok(committed.to_vec())
+    );
+    HistoryWriter::open(&ac_root, &enabled()).expect("open for writing");
+}

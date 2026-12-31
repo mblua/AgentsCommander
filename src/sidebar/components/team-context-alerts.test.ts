@@ -115,7 +115,9 @@ describe("team context alert draft validation", () => {
       } else {
         expect(result.rows[2]?.errorCodes).toContain("duplicate");
       }
-      expect(result.summaryMessages.every((message) => message.includes("already configured"))).toBe(true);
+      expect(
+        result.summaryMessages.every((message) => message.includes("already configured"))
+      ).toBe(true);
     }
   });
 
@@ -126,7 +128,9 @@ describe("team context alert draft validation", () => {
       expect(result.valid).toBe(false);
       expect(result.canonicalPercentages).toBeNull();
       expect(result.rows).toHaveLength(count);
-      expect(result.rows.slice(0, 3).every((row) => !row.errorCodes.includes("cardinality"))).toBe(true);
+      expect(
+        result.rows.slice(0, 3).every((row) => !row.errorCodes.includes("cardinality"))
+      ).toBe(true);
       expect(result.rows.slice(3).every((row) => row.errorCodes[0] === "cardinality")).toBe(true);
       expect(result.rows.slice(3).every(
         (row) => row.messages[0] === "Remove a threshold so no more than 3 remain.",

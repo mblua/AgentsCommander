@@ -29,7 +29,11 @@ function cloneConfig(config: WorkgroupGroupsConfig): WorkgroupGroupsConfig {
     // clone (not the store's), so it MUST deep-clone nonStop too, or opening the
     // modal drops a persisted nonStop and the first Save wipes it.
     nonStop: config.nonStop
-      ? { ...config.nonStop, telegram: { ...config.nonStop.telegram }, sound: { ...config.nonStop.sound } }
+      ? {
+          ...config.nonStop,
+          telegram: { ...config.nonStop.telegram },
+          sound: { ...config.nonStop.sound }
+        }
       : (config.nonStop ?? undefined),
   };
 }
@@ -180,7 +184,8 @@ const WorkgroupGroupsModal: Component<WorkgroupGroupsModalProps> = (props) => {
               <input
                 type="checkbox"
                 checked={draft().showUngrouped}
-                onChange={(e) => setToggle("showUngrouped", e.currentTarget.checked, e.currentTarget)}
+                onChange={(e) =>
+                  setToggle("showUngrouped", e.currentTarget.checked, e.currentTarget)}
                 data-ac-testid="workgroupGroups.toggle.showUngrouped"
               />
               <span>Show Ungrouped</span>
@@ -291,7 +296,10 @@ const WorkgroupGroupsModal: Component<WorkgroupGroupsModalProps> = (props) => {
                 (a keyed-list focus trap). Position-keyed rows keep the inputs stable. */}
             <Index each={draft().groups}>
               {(group) => (
-                <div class="workgroup-group-edit-row" data-ac-testid={`workgroupGroups.row.${group().id}`}>
+                <div
+                  class="workgroup-group-edit-row"
+                  data-ac-testid={`workgroupGroups.row.${group().id}`}
+                >
                   <input
                     class="workgroup-group-name-input"
                     ref={(el) => {
@@ -327,18 +335,30 @@ const WorkgroupGroupsModal: Component<WorkgroupGroupsModalProps> = (props) => {
             </Show>
           </div>
 
-          <button class="workgroup-group-add" onClick={addGroup} data-ac-testid="workgroupGroups.add">
+          <button
+            class="workgroup-group-add"
+            onClick={addGroup}
+            data-ac-testid="workgroupGroups.add"
+          >
             Add group
           </button>
 
           <Show when={validationErrors().length > 0}>
-            <div class="workgroup-groups-errors" role="alert" data-ac-testid="workgroupGroups.validation">
+            <div
+              class="workgroup-groups-errors"
+              role="alert"
+              data-ac-testid="workgroupGroups.validation"
+            >
               <For each={validationErrors()}>{(error) => <div>{error}</div>}</For>
             </div>
           </Show>
           <Show when={errorText()}>
             {(message) => (
-              <div class="workgroup-groups-errors" role="alert" data-ac-testid="workgroupGroups.error">
+              <div
+                class="workgroup-groups-errors"
+                role="alert"
+                data-ac-testid="workgroupGroups.error"
+              >
                 {message()}
               </div>
             )}

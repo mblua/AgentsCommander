@@ -7,28 +7,31 @@ use super::plan::{
     build_update_plan, mise_managed, probe_command_install_state_cancellable, production_probe,
     resolve_command_program, spawn_probe_task, AgentUpdatePlan, TargetProbeOutcome, UpdateTarget,
 };
+use super::plan::{emit_all, AgentUpdateState, AgentUpdateTasks};
+#[cfg(test)]
+use super::target::{AgentUpdateChange, AgentUpdateOutcome};
+use super::target::{AgentUpdateCommandRef, AgentUpdateNode, AgentUpdatePrompt, AgentUpdateResult};
 use super::target::{StepAdmission, TargetWork, TerminalPublish};
 use super::updater::{
     cancelled_update_result, failed_update_result, run_update_sequence_cancellable,
     successful_update_result, TargetOwnerSlot, UpdaterStepOutcome,
 };
-use super::{
-    emit_all, AgentUpdateCommandRef, AgentUpdateNode, AgentUpdatePrompt, AgentUpdateResult,
-    CANCELLATION_CLEANUP_ERROR, PROMPT_TIMEOUT, UPDATE_STEP_TIMEOUT,
-};
-#[cfg(test)]
-use super::{AgentUpdateChange, AgentUpdateOutcome};
-use super::{AgentUpdateState, AgentUpdateTasks, ManagedBroadcastEvents};
+use super::updater::{CANCELLATION_CLEANUP_ERROR, UPDATE_STEP_TIMEOUT};
 use crate::agent_version::{InstallState, Scheduling, INSTALL_CACHE_TTL};
 use crate::config::coding_agents_catalog::{
     load_catalog_for_settings, primary_project_root, CodingAgentDefinition,
 };
+use crate::web::event_broadcast::ManagedBroadcastEvents;
 use futures::FutureExt;
 use serde_json::json;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Per-prompt cap. On expiry nothing is persisted (the question is asked again
+/// next boot) and the command is skipped this boot.
+const PROMPT_TIMEOUT: Duration = Duration::from_secs(60);
 
 pub(crate) struct SettledPostProbe(pub(crate) InstallState);
 
@@ -497,6 +500,20 @@ fn drop_mise_managed(catalog: &[CodingAgentDefinition], registered_commands: &mu
     }
 }
 
+#[cfg(target_os = "linux")]
+struct PacmanProbe<'a> {
+    gate: &'a AgentUpdateGate,
+    command: &'a str,
+    epoch: u64,
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for PacmanProbe<'_> {
+    fn drop(&mut self) {
+        self.gate.finish_pacman_probe(self.command, self.epoch);
+    }
+}
+
 impl<E> PassSupervisor<E>
 where
     E: ManagedBroadcastEvents + AgentUpdateTasks + AgentUpdateState + Clone + 'static,
@@ -516,6 +533,64 @@ where
         TargetTerminalizer::new(self.app.clone(), Arc::clone(&self.gate), target.clone())
             .publish(cancelled_update_result(target, None))
             .await;
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) async fn skip_pacman(&self, target: &UpdateTarget) -> bool {
+        let Some(query) = super::plan::pacman_query(
+            target,
+            #[cfg(test)]
+            self.gate.pacman_fixture.as_ref(),
+        ) else {
+            return false;
+        };
+        let command = &target.command;
+        let work = TargetWork::PreProbe;
+        let Some((epoch, _)) = self.gate.begin_step(command, work) else {
+            return false;
+        };
+        #[cfg(test)]
+        self.gate.hold_after_step_begin_for_test(command).await;
+        let StepAdmission::Committed { cancel, .. } = self.gate.commit_step(command, work, epoch)
+        else {
+            return false;
+        };
+        let probe = PacmanProbe {
+            gate: &self.gate,
+            command,
+            epoch,
+        };
+        #[cfg(test)]
+        self.gate.hold_after_step_commit_for_test(command).await;
+        let managed = super::plan::pacman_managed(query, cancel).await;
+        drop(probe);
+        if !managed {
+            return false;
+        }
+
+        let _serial = self.gate.answer_serial.lock().await;
+        if self.gate.cancellation_reserved(command) {
+            return false;
+        }
+        let result = self.app.disable_auto_update(command).await;
+        if result != Ok(false) {
+            if result.is_err() {
+                log::warn!("[agent-update] failed to save pacman auto-update preference");
+            }
+            let skip = super::target::PacmanSkip {
+                command: command.clone(),
+                label: target.label.clone(),
+                saved: result.is_ok(),
+            };
+            self.gate
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .pacman_skips
+                .push(skip);
+        }
+        skip_prompted_target(&self.app, &self.gate, command);
+        true
     }
 
     pub(crate) async fn run_body(&self, runtime: &mut PassRuntime) {
@@ -576,6 +651,13 @@ where
 
         runtime.updated_targets = updates.clone();
         for target in updates {
+            #[cfg(target_os = "linux")]
+            if self.skip_pacman(&target).await {
+                runtime
+                    .updated_targets
+                    .retain(|item| item.command != target.command);
+                continue;
+            }
             if self.gate.cancellation_reserved(&target.command) {
                 self.terminalize_pending_cancel(&target).await;
                 continue;
@@ -710,8 +792,12 @@ where
 
     pub(crate) async fn finalize(&self, runtime: PassRuntime) {
         self.gate.wait_all_terminal_publications().await;
-        let results = self.gate.snapshot().results;
-        let announced = results.clone();
+        let status = self.gate.snapshot();
+        let results = status.results;
+        let mut announced = json!({ "results": results });
+        if !status.pacman_skips.is_empty() {
+            announced["pacmanSkips"] = json!(status.pacman_skips);
+        }
         let cache = self.app.install_cache();
         finish_pass(
             &self.gate,
@@ -724,11 +810,7 @@ where
                 },
                 emit: || {
                     if runtime.started {
-                        emit_all(
-                            &self.app,
-                            "agent_updates_finished",
-                            json!({ "results": announced }),
-                        );
+                        emit_all(&self.app, "agent_updates_finished", announced);
                     }
                 },
             },

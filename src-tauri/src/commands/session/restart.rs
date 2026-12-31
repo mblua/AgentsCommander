@@ -8,6 +8,8 @@ mod settlement;
 pub(crate) use context::LifecycleExecutionContext;
 pub(crate) use settlement::complete_owned_replacement_retirement;
 #[cfg(test)]
+pub(crate) use settlement::emit_restart_telegram_detached;
+#[cfg(test)]
 pub(crate) use settlement::teardown_old_for_restart;
 
 pub(crate) use super::agent_command::carry_communication_for_restart;

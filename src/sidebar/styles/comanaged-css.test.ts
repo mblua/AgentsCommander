@@ -190,13 +190,22 @@ describe("Co-managed ring CSS", () => {
     expect(declValue(dot, "height")).toBe("8px");
 
     const activity: Array<[string, string]> = [
-      [".session-item-status.active", "background: var(--status-active); box-shadow: 0 0 6px var(--status-active);"],
+      [
+        ".session-item-status.active",
+        "background: var(--status-active); box-shadow: 0 0 6px var(--status-active);"
+      ],
       [".session-item-status.running", "background: var(--status-running);"],
       [".session-item-status.idle", "background: var(--status-idle);"],
       [".session-item-status.exited", "background: var(--status-exited);"],
       [".session-item-status.offline", "background: var(--status-offline);"],
-      [".replica-item .session-item-status.pending", "background: var(--status-pending); box-shadow: 0 0 6px var(--status-pending);"],
-      [".replica-item .session-item-status.waiting", "background: var(--status-waiting); box-shadow: 0 0 6px var(--status-waiting);"],
+      [
+        ".replica-item .session-item-status.pending",
+        "background: var(--status-pending); box-shadow: 0 0 6px var(--status-pending);"
+      ],
+      [
+        ".replica-item .session-item-status.waiting",
+        "background: var(--status-waiting); box-shadow: 0 0 6px var(--status-waiting);"
+      ],
     ];
     for (const [selector, body] of activity) {
       expect(ruleFor(selector).body.trim(), selector).toBe(body);
@@ -233,7 +242,9 @@ describe("Co-managed ring contrast", () => {
     );
   });
 
-  it("measured default/noir-minimal/command-center surfaces: all 16 named ratios are >= 3:1", () => {
+  it(
+    "measured default/noir-minimal/command-center surfaces: all 16 named ratios are >= 3:1",
+    () => {
     const matrix = measuredMatrix();
     expect(matrix).toHaveLength(16);
     for (const { name, ratio } of matrix) {
@@ -262,14 +273,19 @@ describe("Co-managed ring contrast", () => {
       for (const rule of scoped) {
         for (const [prop, value] of declarations(rule.body)) {
           if (prop.startsWith("background")) {
-            expect(allowed.has(value), `${style}: ${rule.selectors.join(", ")} ${prop}: ${value}`).toBe(true);
+            expect(
+              allowed.has(value),
+              `${style}: ${rule.selectors.join(", ")} ${prop}: ${value}`
+            ).toBe(true);
           }
         }
       }
     }
   });
 
-  it("unmeasured by design: card-sections, deep-space, arctic-ops (translucent/gradient ancestors)", () => {
+  it(
+    "unmeasured by design: card-sections, deep-space, arctic-ops (translucent/gradient ancestors)",
+    () => {
     // The source-only compositor cannot model these paints, so no ratio is
     // manufactured for them; reviewer visual inspection covers them.
     for (const style of ["card-sections", "deep-space", "arctic-ops"]) {

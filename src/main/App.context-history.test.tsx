@@ -79,7 +79,11 @@ vi.mock("../sidebar/stores/workgroup-groups", async (original) => {
   const activeProjectPath = () => () => h.activeKey;
   return {
     ...real,
-    workgroupGroupsStore: override(real.workgroupGroupsStore, "activeProjectPath", activeProjectPath),
+    workgroupGroupsStore: override(
+      real.workgroupGroupsStore,
+      "activeProjectPath",
+      activeProjectPath
+    ),
   };
 });
 vi.mock("../context-history/App", async () => {

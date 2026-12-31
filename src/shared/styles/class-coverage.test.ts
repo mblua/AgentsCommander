@@ -113,7 +113,8 @@ function extractUsedClasses(files: SourceFile[]): Map<string, string[]> {
         const init = node.initializer;
         if (name === "class") {
           if (ts.isStringLiteral(init)) expressionTokens(init, found);
-          else if (ts.isJsxExpression(init) && init.expression) expressionTokens(init.expression, found);
+          else if (ts.isJsxExpression(init) && init.expression)
+            expressionTokens(init.expression, found);
         } else if (
           name === "classList" &&
           ts.isJsxExpression(init) &&
@@ -136,7 +137,8 @@ function extractUsedClasses(files: SourceFile[]): Map<string, string[]> {
         expressionTokens(node.right, found);
       } else if (ts.isCallExpression(node)) {
         const method = isClassListCall(node);
-        const args = method === "toggle" ? node.arguments.slice(0, 1) : method ? node.arguments : [];
+        const args =
+          method === "toggle" ? node.arguments.slice(0, 1) : method ? node.arguments : [];
         for (const arg of args) {
           if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) {
             for (const token of splitTokens(arg.text)) found.push({ token, node: arg });
@@ -206,21 +208,26 @@ function evaluate(
 
 function loadRealTree() {
   const readSources = SRC_PATHS.filter(isSourcePath).map((p) => ({ p, text: readRoot(p) }));
-  const sources = readSources.flatMap((r) => (r.text === undefined ? [] : [{ path: r.p, text: r.text }]));
+  const sources = readSources.flatMap((r) =>
+    (r.text === undefined ? [] : [{ path: r.p, text: r.text }])
+  );
   const bareImports = findBareCssImports(sources);
   const sheetPaths = [
     ...SRC_PATHS.filter((p) => p.endsWith(".css")),
     ...bareImports.map((spec) => `node_modules/${spec}`),
   ];
   const readSheets = sheetPaths.map((p) => ({ p, text: readRoot(p) }));
-  const missing = [...readSources, ...readSheets].filter((r) => r.text === undefined).map((r) => r.p);
+  const missing = [...readSources, ...readSheets]
+    .filter((r) => r.text === undefined)
+    .map((r) => r.p);
   const sheets = readSheets.flatMap((r) => (r.text === undefined ? [] : [r.text]));
   const allowlist = JSON.parse(readRoot(ALLOWLIST_PATH) ?? "null") as Allowlist;
   return { sources, bareImports, missing, sheets, allowlist };
 }
 
 const fx = (text: string, path = "fixture.tsx"): SourceFile[] => [{ path, text }];
-const usedIn = (text: string, path?: string) => [...extractUsedClasses(fx(text, path)).keys()].sort();
+const usedIn = (text: string, path?: string) =>
+  [...extractUsedClasses(fx(text, path)).keys()].sort();
 
 describe("class coverage guard", () => {
   it("self-test: positive control flags unstyled fixture classes", () => {
@@ -240,7 +247,9 @@ describe("class coverage guard", () => {
   it("self-test: each extraction site", () => {
     expect(usedIn('const A = () => <Comp class="a  b" />;')).toEqual(["a", "b"]);
     expect(usedIn('const A = () => <div class={cond ? "p" : "q"} />;')).toEqual(["p", "q"]);
-    expect(usedIn('const A = () => <div classList={{ k: x, "m n": y }} />;')).toEqual(["k", "m", "n"]);
+    expect(
+      usedIn('const A = () => <div classList={{ k: x, "m n": y }} />;')
+    ).toEqual(["k", "m", "n"]);
     expect(usedIn('el.className = "cn " + (on ? "cn-on" : "");', "f.ts")).toEqual(["cn", "cn-on"]);
     expect(
       usedIn('el.classList.add("ad", v); el.classList.remove("rm"); el.classList.replace("r1", "r2");', "f.ts"),

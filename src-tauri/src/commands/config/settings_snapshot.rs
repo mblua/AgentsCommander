@@ -14,10 +14,10 @@ use crate::config::projects::{
     display_canonical, IssueKind, ProjectPathPersistenceState, ProjectSource, RawJsonField,
     RawStringField, ResolvedPair, SideStatus, StructuralIssue,
 };
-use crate::config::settings::{
-    instance_settings_display_path, instance_settings_target, AppSettings, SettingsFileTarget,
-    SettingsState, OVERLAY_KEY_AGENTS,
+use crate::config::settings::instance::{
+    instance_settings_display_path, instance_settings_target, SettingsFileTarget,
 };
+use crate::config::settings::{AppSettings, SettingsState, OVERLAY_KEY_AGENTS};
 
 // ── SettingsSnapshot: the get_settings client response ────────────────
 

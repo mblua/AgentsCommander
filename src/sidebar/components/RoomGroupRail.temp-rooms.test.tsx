@@ -30,7 +30,11 @@ import {
 import RoomGroupRail from "./RoomGroupRail";
 
 const TEMP = "Temporary Rooms";
-const ROOM_1: TempRoomInfo = { name: "temp-room-tr01", path: "/cfg/temp-room-tr01", unleashed: false };
+const ROOM_1: TempRoomInfo = {
+  name: "temp-room-tr01",
+  path: "/cfg/temp-room-tr01",
+  unleashed: false
+};
 
 function tempConfig(overrides: Partial<WorkgroupGroupsConfig> = {}): WorkgroupGroupsConfig {
   return {
@@ -85,20 +89,25 @@ describe("RoomGroupRail - Temporary Rooms section", () => {
     vi.restoreAllMocks();
   });
 
-  it("renders the temp section after the project's, with All, its groups and Alert me!", async () => {
-    const { rendered } = await mount(tempConfig({ nonStop: { ...defaultNonStop(), show: true } }));
-    cleanup = rendered.cleanup;
-    await waitFor(() => expect(railButtonOf(TEMP, "scratch")).toBeTruthy());
-    const sections = Array.from(
-      document.querySelectorAll<HTMLElement>('[data-ac-testid^="workgroupGroups.rail."]'),
-    ).map((el) => el.dataset.acTestid);
-    const project = sections.indexOf("workgroupGroups.rail.Project");
-    const temp = sections.indexOf(`workgroupGroups.rail.${TEMP}`);
-    expect(project).toBeGreaterThanOrEqual(0);
-    expect(temp).toBeGreaterThan(project);
-    expect(railButtonOf(TEMP, "all")).toBeTruthy();
-    expect(railButtonOf(TEMP, "nonstop")).toBeTruthy();
-  });
+  it(
+    "renders the temp section after the project's, with All, its groups and Alert me!",
+    async () => {
+      const { rendered } = await mount(
+        tempConfig({ nonStop: { ...defaultNonStop(), show: true } })
+      );
+      cleanup = rendered.cleanup;
+      await waitFor(() => expect(railButtonOf(TEMP, "scratch")).toBeTruthy());
+      const sections = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-ac-testid^="workgroupGroups.rail."]'),
+      ).map((el) => el.dataset.acTestid);
+      const project = sections.indexOf("workgroupGroups.rail.Project");
+      const temp = sections.indexOf(`workgroupGroups.rail.${TEMP}`);
+      expect(project).toBeGreaterThanOrEqual(0);
+      expect(temp).toBeGreaterThan(project);
+      expect(railButtonOf(TEMP, "all")).toBeTruthy();
+      expect(railButtonOf(TEMP, "nonstop")).toBeTruthy();
+    }
+  );
 
   it("no temp rooms: no temp section", async () => {
     const { rendered } = await mount(tempConfig(), []);

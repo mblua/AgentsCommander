@@ -456,3 +456,94 @@ async fn dormant_root_command_resolution_failure_preserves_existing_session() {
     ));
     assert!(preserved.is_some_and(|s| s.is_root_agent));
 }
+
+async fn seed_root_record(session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>, cwd: &str) {
+    let mgr = session_mgr.read().await;
+    let session = mgr
+        .create_session(
+            "codex".to_string(),
+            Vec::new(),
+            cwd.to_string(),
+            Some("codex".to_string()),
+            Some("Codex".to_string()),
+            Vec::new(),
+            false,
+            SessionBackendKind::LocalProcess,
+        )
+        .await
+        .expect("seed root session");
+    mgr.set_is_root_agent(session.id, true).await;
+}
+
+#[tokio::test]
+async fn prepare_lifecycle_entry_authority_fails_fast_on_duplicate_root_records() {
+    let temp = tempfile::tempdir().unwrap();
+    let temp_str = temp.path().to_string_lossy().to_string();
+
+    // Negative probe: 2 non-pending Root records fail fast without hitting the 300s wait loop.
+    let session_mgr = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let backend = Arc::new(ScriptedSpawnBackend::default());
+    let pty_mgr = Arc::new(Mutex::new(crate::pty::manager::PtyManager::new_for_test(
+        backend,
+    )));
+    let app = session_test_app(
+        test_settings(),
+        Arc::clone(&session_mgr),
+        Arc::clone(&pty_mgr),
+    );
+    seed_root_record(&session_mgr, &temp_str).await;
+    seed_root_record(&session_mgr, &temp_str).await;
+
+    let err = match tokio::time::timeout(
+        Duration::from_secs(2),
+        super::super::prepare_lifecycle_entry_authority(
+            app.handle(),
+            Uuid::new_v4(),
+            None,
+            true,
+            Some(&temp_str),
+        ),
+    )
+    .await
+    .expect("duplicate root guard must fail fast")
+    {
+        Err(err) => err,
+        Ok(_) => panic!("duplicate non-pending roots must return Err"),
+    };
+    assert!(
+        err.starts_with("Multiple Root Agent session records (2)"),
+        "unexpected error: {err}"
+    );
+    close_test_coordinator(&app).await;
+
+    // Positive control: 1 non-pending Root record does not trigger the duplicate error.
+    let single_mgr = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let single_backend = Arc::new(ScriptedSpawnBackend::default());
+    let single_pty = Arc::new(Mutex::new(crate::pty::manager::PtyManager::new_for_test(
+        single_backend,
+    )));
+    let single_app = session_test_app(
+        test_settings(),
+        Arc::clone(&single_mgr),
+        Arc::clone(&single_pty),
+    );
+    seed_root_record(&single_mgr, &temp_str).await;
+
+    let admission = tokio::time::timeout(
+        Duration::from_secs(2),
+        super::super::prepare_lifecycle_entry_authority(
+            single_app.handle(),
+            Uuid::new_v4(),
+            None,
+            true,
+            Some(&temp_str),
+        ),
+    )
+    .await
+    .expect("single root authority check must not hang")
+    .expect("single non-pending root must not fail duplicate guard");
+    if let super::super::LifecycleAuthorityAdmission::Ready(authority) = admission {
+        assert!(authority.release());
+    }
+    close_test_coordinator(&single_app).await;
+}

@@ -23,6 +23,61 @@ html[data-window="questions"] body {
   padding: 0 16px 48px;
 }
 
+.qb-embedded {
+  padding: 0 12px 24px;
+}
+
+.qb-bar-collapsed {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.qb-bar-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.qb-filter-pill {
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border: 1px solid var(--sidebar-border);
+  border-radius: 12px;
+  background: var(--sidebar-surface);
+  color: var(--sidebar-fg);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.qb-bar-toggle,
+.qb-clear-filters {
+  flex: 0 0 auto;
+  padding: 5px 10px;
+  border: 1px solid var(--sidebar-border);
+  border-radius: 6px;
+  background: var(--sidebar-surface);
+  color: var(--sidebar-fg);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.qb-bar-toggle:hover,
+.qb-clear-filters:hover {
+  background: var(--sidebar-hover);
+}
+
+.qb-bar-toggle:focus-visible,
+.qb-clear-filters:focus-visible {
+  outline: 2px solid var(--sidebar-accent);
+  outline-offset: -1px;
+}
+
 html[data-window="questions"] .qb-page,
 html[data-window="questions"] .qb-page .qb-options label,
 html[data-window="questions"] .qb-page .qb-action-label {
@@ -58,7 +113,8 @@ html[data-window="questions"] .qb-page .qb-action-label {
 .qb-bar > *,
 .qb-meta > *,
 .qb-options span,
-.qb-project > span {
+.qb-project > span,
+.qb-room > span {
   min-width: 0;
   max-width: 100%;
 }
@@ -76,7 +132,6 @@ html[data-window="questions"] .qb-page .qb-action-label {
 }
 
 .qb-zoom button,
-.qb-project,
 .qb-empty button {
   background: var(--sidebar-surface);
   border: 1px solid var(--sidebar-border);
@@ -92,17 +147,168 @@ html[data-window="questions"] .qb-page .qb-action-label {
 
 .qb-zoom button:enabled:hover,
 .qb-empty button:hover,
-.qb-project:hover {
+.qb-room:hover {
   background: var(--sidebar-hover);
 }
 
-.qb-project {
+.qb-project,
+.qb-room:not([hidden]) {
   display: flex;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 8px;
   text-align: left;
-  font-weight: 600;
   scroll-margin-top: var(--qb-bar-h, 46px);
+}
+
+.qb-project-row,
+.qb-room-row {
+  display: flex;
+  align-items: center;
+}
+
+.qb-project-row {
+  border: 1px solid var(--sidebar-border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--qb-project-color, var(--sidebar-surface)) 14%,
+    var(--sidebar-surface));
+}
+
+.qb-page .qb-project {
+  min-width: 0;
+  flex: 1;
+  padding: 5px 9px;
+  font-weight: 600;
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+  cursor: pointer;
+}
+
+.qb-project-row:hover {
+  border-color: var(--sidebar-fg-dim);
+}
+
+.qb-page .qb-eye,
+.qb-page .qb-room-hide {
+  margin-right: 8px;
+  padding: 3px 7px;
+  font-size: 12px;
+  background: transparent;
+  border: 1px solid var(--sidebar-border);
+  border-radius: 5px;
+  cursor: pointer;
+  scroll-margin-top: var(--qb-bar-h, 46px);
+}
+
+.qb-page .qb-eye {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-color: transparent;
+}
+
+.qb-eye svg {
+  width: 16px;
+  height: 16px;
+}
+
+.qb-page .qb-eye[aria-pressed="true"] {
+  background: var(--sidebar-active);
+}
+
+.qb-page .qb-eye:hover,
+.qb-page .qb-room-hide:enabled:hover {
+  background: var(--sidebar-hover);
+}
+
+.qb-page .qb-room-hide:disabled {
+  cursor: wait;
+}
+
+.qb-project-row button:focus-visible,
+.qb-room-row button:focus-visible {
+  outline: 2px solid var(--sidebar-fg);
+  outline-offset: -2px;
+}
+
+.qb-room-row {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.qb-page .qb-room-hide {
+  margin: 6px 8px 6px auto;
+  max-width: calc(100% - 16px);
+}
+
+.qb-room-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 8px 6px auto;
+  max-width: calc(100% - 16px);
+}
+
+.qb-page .qb-room-actions .qb-room-hide {
+  margin: 0;
+  max-width: 100%;
+}
+
+.qb-room-terminal {
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--toolbar-btn-bg);
+  color: var(--toolbar-btn-fg);
+  border: 1px solid var(--sidebar-accent);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.qb-room-terminal:hover {
+  background: var(--toolbar-btn-hover);
+}
+
+.qb-project-label {
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.qb-room-box {
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--sidebar-fg) 16%, transparent);
+  border-radius: 10px;
+  background: var(--sidebar-surface);
+}
+
+.qb-room {
+  box-sizing: border-box;
+  min-width: 0;
+  flex: 1 1 220px;
+  border: 0;
+  border-radius: 10px 10px 0 0;
+  background: transparent;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.qb-room[aria-expanded="false"] {
+  border-radius: 10px;
+}
+
+.qb-room-cards:not([hidden]) {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 8px 8px 22px;
+}
+
+.qb-room-meta {
+  display: block;
+  font-size: 0.9em;
 }
 
 .qb-empty button {
@@ -155,7 +361,8 @@ html[data-window="questions"] .qb-page .qb-action-label {
   border-left: 3px solid var(--status-blocked);
 }
 
-.qb-card-waiting {
+.qb-room-box.is-hidden-room:not(:hover):not(:focus-within),
+.qb-room-box:not(.is-hidden-room) .qb-card-waiting {
   opacity: 0.5;
 }
 
@@ -195,6 +402,11 @@ html[data-window="questions"] .qb-page .qb-action-label {
 .qb-title {
   font-weight: 600;
   white-space: pre-line;
+}
+
+.qb-link {
+  color: var(--sidebar-accent);
+  text-decoration: underline;
 }
 
 .qb-meta {
@@ -459,13 +671,20 @@ html[data-window="questions"] .qb-page .qb-action-label {
 
 /* Container width also reflects zoom on #root, unlike viewport media queries. */
 @container (max-width: 760px) {
+  .qb-room-cards:not([hidden]) {
+    padding: 0 4px 6px 10px;
+  }
+
   .qb-bar,
   .qb-head-open {
     position: static;
   }
 
   .qb-card,
-  .qb-project {
+  .qb-page .qb-eye,
+  .qb-page .qb-room-hide,
+  .qb-project,
+  .qb-room {
     scroll-margin-top: 0;
   }
 
@@ -489,6 +708,10 @@ html[data-window="questions"] .qb-page .qb-action-label {
 }
 
 @container (max-width: 240px) {
+  .qb-room-cards:not([hidden]) {
+    padding: 0 2px 4px 6px;
+  }
+
   .qb-head,
   .qb-body,
   .qb-level-text,

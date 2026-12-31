@@ -194,7 +194,7 @@ gh workflow run pr-regression-gates.yml --repo mblua/AgentsCommander \
 A nonempty adoption dispatch runs only the native adoption matrix, with run-specific
 concurrency and without cancelling ordinary enforcement. Normal PR/full-tier runs
 remain enforced. Each native job uses one clean main source S, Rust 1.98.1,
-Node 22/npm 11.6.2, `npm ci --ignore-scripts` then `npm run build` on every platform.
+Node 26/npm 11.6.2, `npm ci --ignore-scripts` then `npm run build` on every platform.
 The adoption job's earlier Windows `npm ci` mirror is no longer in that job;
 the ordinary `rust-regression-windows` job uses `npm ci --ignore-scripts`.
 

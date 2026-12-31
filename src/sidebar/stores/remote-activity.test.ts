@@ -9,11 +9,11 @@ import { remoteActivityByPath, remoteActivityStore } from "./remote-activity";
 // ProjectPanel.remote-activity.test.tsx, whose listener test is the only one that
 // fails when nothing is registered.
 
-const REPO_A = "C:\\Users\\Maria\\Project\\.ac\\wg-1-team\\repo-AgentsCommander";
+const REPO_A = "C:\\Users\\Tester\\Project\\.ac\\wg-1-team\\repo-AgentsCommander";
 // The same directory as REPO_A would be after normalization: a distinct key by
 // design, because the chip looks up the exact string discovery handed it.
-const REPO_A_FORWARD = "c:/users/maria/project/.ac/wg-1-team/repo-agentscommander";
-const REPO_B = "C:\\Users\\Maria\\Project\\.ac\\wg-1-team\\repo-webpage";
+const REPO_A_FORWARD = "c:/users/tester/project/.ac/wg-1-team/repo-agentscommander";
+const REPO_B = "C:\\Users\\Tester\\Project\\.ac\\wg-1-team\\repo-webpage";
 
 function update(overrides: Partial<RemoteActivityUpdate> = {}): RemoteActivityUpdate {
   return {

@@ -1,4 +1,8 @@
 use super::*;
+use std::collections::HashMap;
+use std::sync::{mpsc, Mutex, TryLockError};
+use std::thread;
+use std::time::Duration;
 
 #[test]
 fn request_file_parses_ready_and_inflight_names() {
@@ -539,4 +543,401 @@ fn ui_automation_request_debug_redacts_token() {
     assert!(!out.contains("ui-req-secret-4637"));
     assert!(out.contains("[REDACTED]"));
     assert!(out.contains("req-4637"));
+}
+
+#[test]
+fn complete_from_another_window_leaves_the_request_pending() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = UiAutomationState::new(true, tmp.path().into());
+    state.initialize_files().unwrap();
+    let insert = |window: &str| {
+        let request_id = Uuid::new_v4().to_string();
+        let mut request = sample_request(request_id.clone(), "expected");
+        request.window = window.into();
+        let response_path = state.response_path(&request_id);
+        let inflight_path = state.inflight_path(&request_id);
+        fs::write(&inflight_path, "{}").unwrap();
+        state.inner.pending.lock().unwrap().insert(
+            request_id.clone(),
+            PendingRequest {
+                request,
+                response_path,
+                inflight_path,
+            },
+        );
+        UiAutomationResponse {
+            ok: true,
+            request_id,
+            window: window.into(),
+            action: UiAutomationAction::Query,
+            selector: "expected".into(),
+            target: Some(json!({"testId":"expected"})),
+            error: None,
+            message: None,
+            available: None,
+            diagnostics: None,
+            available_windows: None,
+            timeout_ms: None,
+            phase: None,
+        }
+    };
+    let main = insert("main");
+    let questions = insert("questions");
+    assert_eq!(
+        state.complete("questions", main.clone()).unwrap_err(),
+        "unknown_request_id"
+    );
+    assert!(state.is_pending(&main.request_id));
+    assert!(!state.response_path(&main.request_id).exists());
+    for (caller, response) in [("main", main), ("questions", questions)] {
+        let path = state.response_path(&response.request_id);
+        state.complete(caller, response).unwrap();
+        let written: UiAutomationResponse =
+            serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert!(written.ok);
+    }
+}
+
+#[test]
+fn questions_readiness_follows_the_live_snapshot() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = UiAutomationState::new(true, tmp.path().into());
+    state.initialize_files().unwrap();
+    for extra in [
+        None,
+        Some("questions"),
+        None,
+        Some("questions"),
+        Some("resource-monitor"),
+    ] {
+        let mut live = vec!["main".to_string()];
+        live.extend(extra.map(str::to_owned));
+        state.sync_live_window_labels(live.clone()).unwrap();
+        let raw = fs::read(&state.inner.session_path).unwrap();
+        let session: UiAutomationSession = serde_json::from_slice(&raw).unwrap();
+        assert_eq!(session.window_labels, live);
+        if extra == Some("questions") {
+            assert_eq!(session.ready_window_labels, ["questions"]);
+        } else {
+            assert!(session.ready_window_labels.is_empty());
+        }
+    }
+}
+
+const GATE_TIMEOUT: Duration = Duration::from_secs(10);
+
+struct Gate {
+    _hook: ReplaceHookGuard,
+    arrivals: mpsc::Receiver<String>,
+    releases: HashMap<String, mpsc::Sender<()>>,
+}
+
+impl Gate {
+    fn new(state: &UiAutomationState, paused: &[&str]) -> Self {
+        let (send, arrivals) = mpsc::channel();
+        let mut releases = HashMap::new();
+        let mut waits = HashMap::new();
+        for &name in paused {
+            let (release, wait) = mpsc::channel();
+            releases.insert(name.to_owned(), release);
+            waits.insert(name.to_owned(), wait);
+        }
+        let waits = Mutex::new(waits);
+        let path = state.inner.session_path.clone();
+        let hook = ReplaceHookGuard::install(path, move || {
+            let current = thread::current();
+            let name = current.name().unwrap();
+            send.send(name.to_owned()).unwrap();
+            let wait = waits.lock().unwrap().remove(name);
+            if let Some(wait) = wait {
+                wait.recv_timeout(GATE_TIMEOUT).unwrap();
+            }
+        });
+        Self {
+            _hook: hook,
+            arrivals,
+            releases,
+        }
+    }
+
+    fn release(&self, name: &str) {
+        self.releases[name].send(()).unwrap();
+    }
+}
+
+fn writer(state: &UiAutomationState, name: &'static str) -> thread::JoinHandle<()> {
+    let state = state.clone();
+    thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || match name {
+            "ready" => state.mark_frontend_ready("main", None).unwrap(),
+            "poll" => state
+                .sync_live_window_labels(vec!["main".into(), "questions".into()])
+                .unwrap(),
+            _ => unreachable!(),
+        })
+        .unwrap()
+}
+
+#[test]
+fn session_writer_holds_publication_lock_while_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = UiAutomationState::new(true, tmp.path().into());
+    state.initialize_files().unwrap();
+    let gate = Gate::new(&state, &["ready", "poll"]);
+    for name in ["ready", "poll"] {
+        let handle = writer(&state, name);
+        assert_eq!(gate.arrivals.recv_timeout(GATE_TIMEOUT).unwrap(), name);
+        let held = matches!(
+            state.inner.publication.try_lock(),
+            Err(TryLockError::WouldBlock)
+        );
+        gate.release(name);
+        handle.join().unwrap();
+        assert!(held, "{name} did not hold the publication lock");
+    }
+}
+
+fn read(state: &UiAutomationState) -> UiAutomationSession {
+    serde_json::from_slice(&fs::read(&state.inner.session_path).unwrap()).unwrap()
+}
+
+fn check_publication_order(first: &'static str, second: &'static str) {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = UiAutomationState::new(true, tmp.path().into());
+    state.initialize_files().unwrap();
+    if first == "ready" {
+        state.sync_live_window_labels(vec!["main".into()]).unwrap();
+    }
+    let gate = Gate::new(&state, &[first]);
+    let paused = writer(&state, first);
+    assert_eq!(gate.arrivals.recv_timeout(GATE_TIMEOUT).unwrap(), first);
+    let serialized = match state.inner.publication.try_lock() {
+        Ok(_) => false,
+        Err(TryLockError::WouldBlock) => true,
+        Err(TryLockError::Poisoned(_)) => panic!("publication lock poisoned"),
+    };
+    let other = writer(&state, second);
+    if serialized {
+        gate.release(first);
+        paused.join().unwrap();
+        other.join().unwrap();
+    } else {
+        // Negative control: make the older snapshot land last.
+        let arrived = gate
+            .arrivals
+            .recv_timeout(GATE_TIMEOUT)
+            .expect("inconclusive: second writer did not arrive; repeat");
+        assert_eq!(arrived, second);
+        other.join().unwrap();
+        gate.release(first);
+        paused.join().unwrap();
+    }
+    state
+        .sync_live_window_labels(vec!["main".into(), "questions".into()])
+        .unwrap();
+    let session = read(&state);
+    assert_eq!(session.window_labels, ["main", "questions"]);
+    assert_eq!(session.ready_window_labels, ["main", "questions"]);
+}
+
+#[test]
+fn stale_frontend_ready_cannot_overwrite_a_newer_poll() {
+    check_publication_order("ready", "poll");
+}
+
+#[test]
+fn stale_poll_cannot_overwrite_a_newer_frontend_ready() {
+    check_publication_order("poll", "ready");
+}
+
+use crate::web::automation_page::AutomationPage;
+use crate::web::broadcast::WsClient;
+
+#[derive(Clone)]
+struct PageHost {
+    page: Arc<AutomationPage>,
+}
+
+impl UiAutomationEvents for PageHost {
+    fn automation_request(&self, _: &str, request: &UiAutomationRequest) -> Result<(), String> {
+        self.page
+            .send_request(serde_json::to_value(request).unwrap())
+    }
+}
+
+impl UiAutomationHost for PageHost {
+    fn available_windows(&self) -> Vec<String> {
+        vec![]
+    }
+    fn spawn_background(&self, _: BoxFuture<'static, ()>) {}
+    fn backend_request<'a>(
+        &'a self,
+        _: &'a UiAutomationRequest,
+    ) -> BoxFuture<'a, UiAutomationResponse> {
+        Box::pin(async { unreachable!() })
+    }
+}
+
+fn board_state() -> (tempfile::TempDir, UiAutomationState, PageHost) {
+    let tmp = tempfile::tempdir().unwrap();
+    let state = UiAutomationState::new(true, tmp.path().into());
+    state.initialize_files().unwrap();
+    let page = Arc::new(AutomationPage::new(state.clone()));
+    (tmp, state, PageHost { page })
+}
+
+fn bind_page(page: &AutomationPage, a: &WsClient) {
+    page.page_load(false, Some("127.0.0.1:4111".parse().unwrap()));
+    page.ready(a, None).unwrap();
+    assert!(page.is_live(Some(("127.0.0.1", 4111))));
+}
+
+fn pending_for(state: &UiAutomationState, window: &str, expired: bool) -> UiAutomationRequest {
+    let id = Uuid::new_v4().to_string();
+    let mut request = sample_request(id.clone(), "expected");
+    request.window = window.into();
+    request.expires_at_unix_ms = expired.then(|| now_unix_ms() - 1);
+    let inflight_path = state.inflight_path(&id);
+    fs::write(&inflight_path, "{}").unwrap();
+    state.inner.pending.lock().unwrap().insert(
+        id.clone(),
+        PendingRequest {
+            request: request.clone(),
+            response_path: state.response_path(&id),
+            inflight_path,
+        },
+    );
+    request
+}
+
+fn matching(request: &UiAutomationRequest) -> UiAutomationResponse {
+    UiAutomationResponse {
+        ok: true,
+        request_id: request.request_id.clone(),
+        window: request.window.clone(),
+        action: UiAutomationAction::Query,
+        selector: request.selector.clone(),
+        target: Some(json!({"testId":"expected"})),
+        error: None,
+        message: None,
+        available: None,
+        diagnostics: None,
+        available_windows: None,
+        timeout_ms: None,
+        phase: None,
+    }
+}
+
+fn written(state: &UiAutomationState, request: &UiAutomationRequest) -> UiAutomationResponse {
+    serde_json::from_slice(&fs::read(state.response_path(&request.request_id)).unwrap()).unwrap()
+}
+
+fn finish_main(state: &UiAutomationState, main: &UiAutomationRequest) {
+    assert!(state.is_pending(&main.request_id));
+    assert!(!state.response_path(&main.request_id).exists());
+    state.complete("main", matching(main)).unwrap();
+    assert!(written(state, main).ok);
+}
+
+#[test]
+fn page_completes_only_requests_delivered_to_it() {
+    let (_tmp, state, host) = board_state();
+    let main = pending_for(&state, "main", false);
+    let q = pending_for(&state, "questions", false);
+    let (a, _rx) = WsBroadcaster::new().subscribe_client(true);
+    bind_page(&host.page, &a);
+    host.automation_request("questions", &q).unwrap();
+    assert_eq!(
+        host.page.complete(&a, json!(matching(&main))).unwrap_err(),
+        "questions_request_not_delivered"
+    );
+    assert!(state.is_pending(&main.request_id));
+    assert!(!state.response_path(&main.request_id).exists());
+    host.page.complete(&a, json!(matching(&q))).unwrap();
+    assert!(written(&state, &q).ok);
+    finish_main(&state, &main);
+}
+
+#[test]
+fn stale_completion_after_navigation_is_refused() {
+    let (_tmp, state, host) = board_state();
+    let q = pending_for(&state, "questions", false);
+    let (a, _rx) = WsBroadcaster::new().subscribe_client(true);
+    bind_page(&host.page, &a);
+    host.automation_request("questions", &q).unwrap();
+    host.page.page_load(true, None);
+    host.page
+        .page_load(false, Some("127.0.0.1:4111".parse().unwrap()));
+    host.page.ready(&a, None).unwrap();
+    assert_eq!(
+        host.page.complete(&a, json!(matching(&q))).unwrap_err(),
+        "questions_request_not_delivered"
+    );
+    assert!(state.is_pending(&q.request_id));
+    assert!(!state.response_path(&q.request_id).exists());
+}
+
+#[test]
+fn page_completion_is_checked_as_questions_not_as_its_window_field() {
+    let (_tmp, state, host) = board_state();
+    let main = pending_for(&state, "main", false);
+    let q = pending_for(&state, "questions", false);
+    let (a, _rx) = WsBroadcaster::new().subscribe_client(true);
+    bind_page(&host.page, &a);
+    host.automation_request("questions", &q).unwrap();
+    let mut result = matching(&q);
+    result.window = "main".into();
+    host.page.complete(&a, json!(result)).unwrap();
+    let response = written(&state, &q);
+    assert!(!response.ok);
+    assert_eq!(response.error.as_deref(), Some("completion_mismatch"));
+    finish_main(&state, &main);
+}
+
+#[test]
+fn delivered_record_is_pruned_after_repeated_timeouts() {
+    let (_tmp, state, host) = board_state();
+    let (a, _rx) = WsBroadcaster::new().subscribe_client(true);
+    bind_page(&host.page, &a);
+    for _ in 0..5 {
+        let q = pending_for(&state, "questions", true);
+        host.automation_request("questions", &q).unwrap();
+        state.expire_pending_requests();
+        assert_eq!(written(&state, &q).error.as_deref(), Some("timeout"));
+        assert!(host.page.delivered_len() <= 1);
+    }
+    let q = pending_for(&state, "questions", false);
+    host.automation_request("questions", &q).unwrap();
+    host.page.complete(&a, json!(matching(&q))).unwrap();
+    assert!(written(&state, &q).ok);
+}
+
+#[tokio::test]
+async fn questions_send_failure_writes_webview_unavailable_at_once() {
+    let (_tmp, state, host) = board_state();
+    let assert_failure = || {
+        let mut q = sample_request(Uuid::new_v4().to_string(), "expected");
+        q.window = "questions".into();
+        let path = state.inflight_path(&q.request_id);
+        fs::write(&path, "{}").unwrap();
+        state.emit_frontend_request(&host, q.clone(), path);
+        assert_eq!(
+            written(&state, &q).error.as_deref(),
+            Some("webview_unavailable")
+        );
+        assert!(!state.is_pending(&q.request_id));
+    };
+    assert_failure();
+    let ws = WsBroadcaster::new();
+    let (a, mut rx) = ws.subscribe_client(true);
+    bind_page(&host.page, &a);
+    for _ in 0..1024 {
+        ws.broadcast_event("fill", &json!(1));
+    }
+    assert_failure();
+    for _ in 0..1024 {
+        assert!(rx.try_recv().is_ok());
+    }
+    assert!(rx.recv().await.is_none());
 }

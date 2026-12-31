@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::settings::TelegramNetworkPollErrorLogging;
 
 #[test]
 fn poll_backoff_uses_plan_bounds_and_session_salt() {
@@ -202,7 +203,7 @@ fn agy_filter_keep_line_drops_logo_rows() {
     // Horizontal logo, frame 03:14:29.703 (all rows).
     let horizontal = [
         "▄▀▀▄        Antigravity CLI 1.1.19",
-        "     ▀▀▀▀▀▀       mariano.blua@gmail.com",
+        "     ▀▀▀▀▀▀       tester@example.com",
         "    ▀▀▀▀▀▀▀▀      Gemini 3.7 Flash (High)",
         "   ▄▀▀    ▀▀▄     \
         D:/0_repos/AgentsCommander_iac/.ac/wg-21-ac-dev-team-v3/__agent_ac-cli-tester-v3",
@@ -218,7 +219,7 @@ fn agy_filter_keep_line_drops_logo_rows() {
     // glyph, 2-space indent — dropped by patterns, not by glyph rules).
     let vertical = [
         "  Antigravity CLI 1.1.19",
-        "  mariano.blua@gmail.com (Google AI Pro)",
+        "  tester@example.com (Google AI Pro)",
         "  Gemini 3.7 Flash (High)",
     ];
     for line in vertical {
@@ -236,7 +237,7 @@ fn agy_filter_keep_line_pins_frame_031527_rows() {
     // The 4 exact rows of the vertical-logo response frame (L19-33),
     // with explicit outcomes.
     // DROPPED: account row by `Google AI Pro` pattern
-    assert!(!filter.keep_line("  mariano.blua@gmail.com (Google AI Pro)"));
+    assert!(!filter.keep_line("  tester@example.com (Google AI Pro)"));
     // DROPPED: model row by ` (High)` pattern
     assert!(!filter.keep_line("  Gemini 3.7 Flash (High)"));
     assert!(filter.keep_line(
@@ -470,6 +471,86 @@ async fn reader_keeps_capture_destination_and_cancellation_ownership() {
     assert_eq!(reader.dest.current(), Some(target));
     reader.dest.send(None);
     assert!(reader.dest.current().is_none());
+    reader.cancel.cancel();
+    for task in reader.tasks {
+        tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .expect("owned task cancels")
+            .expect("owned task joins");
+    }
+    assert!(events.errors.lock().unwrap().is_empty());
+    assert!(network.acquired_labels_for_tests().is_empty());
+}
+
+#[tokio::test]
+async fn antigravity_spawn_reader_skips_capture_and_redacts_dest_sender() {
+    let _logs = crate::telegram::codex_watcher::lock_global_diagnostic_files().await;
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().join("workspace");
+    std::fs::create_dir_all(&ws).unwrap();
+
+    let kind = SessionReaderKind::Antigravity {
+        data_dir: dir.path().to_path_buf(),
+        cwd: ws.to_string_lossy().to_string(),
+        conversation_id: None,
+        attach_time: chrono::Utc::now(),
+    };
+    assert!(!kind.supports_co_managed_capture());
+    assert!(SessionReaderKind::Claude {
+        project_dir: dir.path().to_path_buf(),
+        transcript_id: None,
+    }
+    .supports_co_managed_capture());
+    assert!(SessionReaderKind::Codex {
+        search_root: dir.path().to_path_buf(),
+        cwd: ws.to_string_lossy().to_string(),
+        attach_time: chrono::Utc::now(),
+    }
+    .supports_co_managed_capture());
+
+    let session_id = Uuid::new_v4();
+    let registry = crate::capture::registry::CaptureRegistry::new();
+    let (capture, rx) = registry.open(&session_id.to_string());
+    let events = Arc::new(ReaderEvents::default());
+    let network = OutboundNetwork::new_for_tests(1);
+
+    let reader = spawn_reader(
+        kind,
+        session_id,
+        None,
+        network.clone(),
+        events.clone(),
+        Some(capture.tx),
+        Some((capture.slot, rx.unwrap())),
+    );
+    assert_eq!(reader.tasks.len(), 1, "antigravity spawns no capture pump");
+    assert!(reader.dest.current().is_none());
+
+    let mut sub = reader.dest.subscribe();
+    let target = ReaderDest {
+        token: "55555:AGY_BRIDGE_SECRET_TOKEN".to_owned(),
+        chat_id: 88,
+    };
+    reader.dest.send(Some(target.clone()));
+    tokio::time::timeout(Duration::from_secs(5), sub.changed())
+        .await
+        .expect("subscribe receives attach")
+        .expect("watch stays open");
+    assert_eq!(sub.borrow_and_update().clone(), Some(target.clone()));
+    assert_eq!(reader.dest.current(), Some(target));
+
+    let dbg = format!("{:?}", reader.dest);
+    assert!(dbg.contains("[REDACTED]"));
+    assert!(!dbg.contains("AGY_BRIDGE_SECRET_TOKEN"));
+
+    reader.dest.send(None);
+    tokio::time::timeout(Duration::from_secs(5), sub.changed())
+        .await
+        .expect("subscribe receives detach")
+        .expect("watch stays open");
+    assert!(sub.borrow_and_update().is_none());
+    assert!(reader.dest.current().is_none());
+
     reader.cancel.cancel();
     for task in reader.tasks {
         tokio::time::timeout(Duration::from_secs(5), task)

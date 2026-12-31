@@ -9,7 +9,12 @@ export const QuotaRemaining: Component<{ agentId: string }> = (props) => {
   return (
     <Show when={quotaRemainingLabel(used())}>
       {(text) => (
-        <span class="agent-quota-remaining" title={agentQuotaTitle(used() as number)}>{text()}</span>
+        <span
+          class="agent-quota-remaining"
+          title={agentQuotaTitle(used() as number)}
+        >
+          {text()}
+        </span>
       )}
     </Show>
   );

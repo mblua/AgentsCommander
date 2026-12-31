@@ -528,7 +528,7 @@ fn secrets_are_scrubbed_before_the_text_is_escaped() {
     // holding a backslash, a quote, a control character or non-ASCII, because the
     // haystack has been rewritten and the needle has not. A redaction that fails
     // quietly is worse than none: the feature invites people to paste the log.
-    let windows_path = r"C:\Users\maria\.codex\auth.json";
+    let windows_path = r"C:\Users\tester\.codex\auth.json";
     let quoted = "a\"b\\c-secret-value";
     let control = "tok\tsecret\r\n1234";
     let unicode = "p\u{e4}ssw\u{f6}rd-\u{fc}-9876";

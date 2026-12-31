@@ -416,6 +416,31 @@ fn prepared_lifecycle_identity_matches(
     destination_matches && source.is_none_or(|source| physical_matches(&source.directory))
 }
 
+fn ensure_single_root_record(
+    snapshot: &crate::session::manager::CarrierSnapshot,
+    root_request: bool,
+) -> Result<(), String> {
+    if !root_request {
+        return Ok(());
+    }
+    let non_pending_roots = snapshot
+        .rows
+        .iter()
+        .filter(|row| {
+            !snapshot.pending_ids.contains(&row.id)
+                && (row.is_root_agent
+                    || crate::config::root_agent::is_root_agent_path(&row.working_directory))
+        })
+        .count();
+    if non_pending_roots > 1 {
+        return Err(format!(
+            "Multiple Root Agent session records ({non_pending_roots}) exist; \
+             cannot wake or start the Root Agent safely"
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) async fn prepare_lifecycle_entry_authority<R: tauri::Runtime>(
     app: &AppHandle<R>,
     operation: Uuid,
@@ -430,6 +455,7 @@ pub(crate) async fn prepare_lifecycle_entry_authority<R: tauri::Runtime>(
         .clone();
     let source_id = lifecycle_source_id(&manager, root_request, requested_source).await?;
     let snapshot = manager.with_response_close_facts(Clone::clone).await;
+    ensure_single_root_record(&snapshot, root_request)?;
     let source_row = source_id.and_then(|id| {
         snapshot
             .rows
@@ -751,7 +777,7 @@ pub(crate) async fn prepare_restore_lifecycle_authority<R: tauri::Runtime>(
         return Err(crate::session::selection::SelectionCoordinatorError::Unavailable.to_string());
     };
     let mut root_directory = if root_request {
-        Some(crate::config::root_agent::ensure_root_agent_dir()?)
+        Some(crate::config::root_agent::startup::ensure_root_agent_dir()?)
     } else {
         None
     };
@@ -788,7 +814,7 @@ pub(crate) async fn prepare_restore_lifecycle_authority<R: tauri::Runtime>(
                 return Ok((authority, root_directory));
             }
             LifecycleAuthorityAdmission::NeedsRootDirectory => {
-                root_directory = Some(crate::config::root_agent::ensure_root_agent_dir()?);
+                root_directory = Some(crate::config::root_agent::startup::ensure_root_agent_dir()?);
             }
             LifecycleAuthorityAdmission::Waiting => {
                 transaction.invalidate_restore_ownership();

@@ -1,4 +1,4 @@
-// Every interactive control in the three sidebar menu files carries a
+// Every interactive control in the three sidebar menus carries a
 // non-empty data-ac-testid. Parser-backed (TSX), so comments and strings are
 // never counted; the minimum scanned counts fail a wrong path or parse mode.
 import { readFileSync } from "node:fs";
@@ -7,9 +7,10 @@ import { describe, expect, it } from "vitest";
 
 const CONTROL_TAGS = new Set(["input", "button", "textarea", "select"]);
 
-const FILES: ReadonlyArray<{ path: string; minControls: number }> = [
+const panelRows = Object.keys(import.meta.glob("./project-panel/**/*.tsx")).sort();
+const FILES = [
   { path: "./context-menu/SessionRowMenu.tsx", minControls: 16 },
-  { path: "./ProjectPanel.tsx", minControls: 59 },
+  { path: "./ProjectPanel.tsx", children: panelRows, minControls: 59 },
   { path: "./TemporaryRoomsPanel.tsx", minControls: 5 },
 ];
 
@@ -55,9 +56,10 @@ function scan(path: string): { controls: number; missing: string[] } {
 describe("sidebar menu controls carry data-ac-testid", () => {
   for (const file of FILES) {
     it(`${file.path}: every control has a non-empty data-ac-testid`, () => {
-      const result = scan(file.path);
-      expect(result.controls).toBeGreaterThanOrEqual(file.minControls);
-      expect(result.missing).toEqual([]);
+      const scans = [file.path, ...(file.children ?? [])].map(scan);
+      const controls = scans.reduce((sum, scan) => sum + scan.controls, 0);
+      expect(controls).toBeGreaterThanOrEqual(file.minControls);
+      expect(scans.flatMap((scan) => scan.missing)).toEqual([]);
     });
   }
 });

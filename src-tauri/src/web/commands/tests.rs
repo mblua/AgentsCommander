@@ -55,6 +55,97 @@ fn ws_state_for_with_handle(
     (state, receiver, app_handle)
 }
 
+fn ws_state_for_mobile_wake(
+    settings: AppSettings,
+    backend: Arc<dyn crate::pty::backend::PtyBackend>,
+    manage_telegram: bool,
+    scraper: Option<Arc<crate::pty::context_scrape::ContextScraper>>,
+) -> (
+    WsState,
+    tokio::sync::mpsc::Receiver<WsOutMsg>,
+    crate::session::selection::SelectionCoordinator,
+    Option<crate::telegram::manager::TelegramBridgeState>,
+) {
+    let owners = crate::AppOwners::new();
+    let broadcaster = WsBroadcaster::new();
+    let receiver = broadcaster.subscribe();
+    let session_mgr = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let pty_mgr = Arc::new(Mutex::new(PtyManager::new_for_test(backend)));
+    let response_close = pty_mgr
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .response_close_state();
+    let shutdown = crate::shutdown::ShutdownSignal::new();
+    let coordinator = crate::session::selection::SelectionCoordinator::new(
+        Arc::clone(&session_mgr),
+        shutdown.token().clone(),
+    );
+    let settings = crate::config::settings::new_settings_state(settings);
+    let telegram = manage_telegram.then(|| {
+        Arc::new(tokio::sync::Mutex::new(
+            crate::telegram::manager::TelegramBridgeManager::new(Arc::new(Mutex::new(
+                HashMap::new(),
+            ))),
+        ))
+    });
+    let mut builder = crate::test_support::test_builder_with_owners(owners.clone())
+        .manage(settings.clone())
+        .manage(Arc::clone(&session_mgr))
+        .manage(Arc::clone(&pty_mgr))
+        .manage(response_close)
+        .manage(coordinator.clone())
+        .manage(Arc::new(
+            crate::resource_monitor::ResourceMonitorState::with_spawn_registry(
+                owners.spawn.clone(),
+            ),
+        ))
+        .manage(crate::ConfigSeedLockState::default())
+        .manage(crate::DetachedSessionsState::default())
+        .manage(crate::session::warnings::new_session_warning_state())
+        .manage(broadcaster.clone())
+        .manage(Arc::new(crate::RestoreInProgress(
+            std::sync::atomic::AtomicBool::new(false),
+        )))
+        .manage(shutdown);
+    if let Some(tg) = telegram.as_ref() {
+        builder = builder.manage(Arc::clone(tg));
+    }
+    if let Some(scraper) = scraper {
+        builder = builder.manage(scraper);
+    }
+    let app = builder
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .expect("build mobile wake test app");
+    let handle = app.handle().clone();
+    coordinator
+        .start(handle.clone())
+        .expect("start selection coordinator");
+    let bootstrap = coordinator.clone();
+    std::thread::spawn(move || {
+        tauri::async_runtime::block_on(async move {
+            bootstrap
+                .submit_restore_first()
+                .await
+                .expect("open selection coordinator")
+                .finish();
+        });
+    })
+    .join()
+    .expect("join selection bootstrap");
+    #[expect(
+        clippy::mem_forget,
+        reason = "Keep the Tauri application alive behind returned handles"
+    )]
+    std::mem::forget(app);
+
+    (
+        WsState::new(session_mgr, pty_mgr, settings, broadcaster, handle),
+        receiver,
+        coordinator,
+        telegram,
+    )
+}
+
 fn test_agent(id: &str) -> crate::config::settings::AgentConfig {
     crate::config::settings::AgentConfig {
         preflight: None,
@@ -69,6 +160,7 @@ fn test_agent(id: &str) -> crate::config::settings::AgentConfig {
         envs: Vec::new(),
         isolated_home: false,
         instructions_filename: None,
+        instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
         blocking_menus: None,
@@ -109,7 +201,9 @@ fn overlay_owned_agents_settings(dir: &std::path::Path) -> AppSettings {
 
 mod agent_update;
 mod coding_agent;
+mod mobile_wake;
 #[cfg(windows)]
 mod room_idle;
 mod routes;
 mod transport_parity;
+mod ui_automation;

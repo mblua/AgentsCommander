@@ -85,7 +85,9 @@ export function contextMenu(el: Element): void {
 
 export function input(el: HTMLInputElement, value: string): void {
   el.value = value;
-  el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: value }));
+  el.dispatchEvent(
+    new InputEvent("input", { bubbles: true, inputType: "insertText", data: value })
+  );
 }
 
 export async function waitFor(
@@ -294,7 +296,11 @@ function syntheticRect(left: number, top: number, width: number, height: number)
 function isStyleHidden(el: Element): boolean {
   for (let node: Element | null = el; node; node = node.parentElement) {
     const style = getComputedStyle(node);
-    if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") return true;
+    if (
+      style.display === "none" ||
+      style.visibility === "hidden" ||
+      style.visibility === "collapse"
+    ) return true;
   }
   return false;
 }
@@ -307,7 +313,9 @@ function installReplicaMenuGeometry(): () => void {
     writable: true,
     value: function getBoundingClientRect(this: HTMLElement): DOMRect {
       // Looked up per call, so a spy installed later on Element.prototype still applies.
-      const rect = captured ? captured.call(this) : Element.prototype.getBoundingClientRect.call(this);
+      const rect = captured
+        ? captured.call(this)
+        : Element.prototype.getBoundingClientRect.call(this);
       if (rect.width !== 0 || rect.height !== 0 || !this.isConnected) return rect;
       const isRow = this.classList.contains("replica-item");
       if (!isRow && !this.querySelector(".replica-item")) return rect;
@@ -331,7 +339,9 @@ function installReplicaMenuGeometry(): () => void {
 /** `replicaMenuGeometry` (default true) gives connected, visible replica rows
  *  and the ancestors that contain them synthetic bounds when they measure 0x0;
  *  pass false in a test that models that geometry itself. */
-export function installBrowserDomStubs(options: { replicaMenuGeometry?: boolean } = {}): () => void {
+export function installBrowserDomStubs(
+  options: { replicaMenuGeometry?: boolean } = {}
+): () => void {
   const restoreReplicaMenuGeometry =
     options.replicaMenuGeometry === false ? () => {} : installReplicaMenuGeometry();
   const previousResizeObserver = globalThis.ResizeObserver;

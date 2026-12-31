@@ -202,7 +202,7 @@ The five tabs in the Settings modal: **General**, **Coding Agents**, **Resources
 
 ## Spec Board
 
-A window holding one Mermaid file, with a live diagram beside its source. See [Concepts](concepts.md#spec-board).
+A window holding one Markdown file in a text editor. See [Concepts](concepts.md#spec-board).
 
 ## Team
 

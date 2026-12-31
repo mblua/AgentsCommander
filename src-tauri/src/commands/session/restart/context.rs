@@ -25,7 +25,7 @@ impl LifecycleExecutionContext<'_> {
 pub(crate) fn ensure_owned_root_directory(
     effect: crate::session::selection::LifecycleEffectGuard,
 ) -> Result<String, String> {
-    let result = crate::config::root_agent::ensure_root_agent_dir();
+    let result = crate::config::root_agent::startup::ensure_root_agent_dir();
     effect.complete(result.clone().map(Some));
     result
 }

@@ -1,7 +1,13 @@
 // @vitest-environment jsdom
 import { describe, expect } from "vitest";
 import SessionItem from "./SessionItem";
-import { baseSettings, click, contextMenu, session, waitFor } from "../../shared/testing/ui-harness";
+import {
+  baseSettings,
+  click,
+  contextMenu,
+  session,
+  waitFor
+} from "../../shared/testing/ui-harness";
 import { describeRestartToast } from "./restart-toast-harness";
 
 const sessionId = "sess-1";

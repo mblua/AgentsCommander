@@ -5,7 +5,7 @@
 
 use super::binding::binding_matches;
 use super::carrier::{acquire_carrier_mutation_permit, CarrierMutationPermit};
-use super::{
+use crate::session::manager::state::{
     FinalizeMutation, LifecycleMutations, PendingCreateBinding, PendingPrompt, PromptKey,
     RetainedPrompt, SessionManager, SessionManagerState,
 };

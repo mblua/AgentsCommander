@@ -28,11 +28,8 @@ fn ctx_with(replica: &Path, ac_root: Option<&Path>, matrix: Option<&Path>) -> Pl
     }
 }
 
-fn seed_cfg(dest: &str) -> ConfigSeedConfig {
-    ConfigSeedConfig {
-        enabled: true,
-        dest: dest.to_string(),
-    }
+fn seed_cfg(dest: &str) -> String {
+    dest.to_owned()
 }
 
 fn write_file(path: &Path, content: &[u8]) {

@@ -30,7 +30,7 @@ fn discover_wg_peers_lists_ac_root_peers() {
     let wg = detect_wg_replica(root.to_str().unwrap())
         .unwrap()
         .expect("Project AC Root should be accepted");
-    let peers = discover_wg_peers(wg, &[]);
+    let peers = discover_wg_peers::<PersistedPeerIndex>(wg, &[]);
     let names: Vec<&str> = peers.iter().map(|peer| peer.name.as_str()).collect();
 
     assert!(names.contains(&"proj-a:wg-1-devs/bob"));
@@ -43,7 +43,7 @@ fn discover_wg_peers_for_portable_verified_coordinator_includes_cross_wg_and_roo
         .unwrap()
         .expect("portable coordinator replica");
 
-    let peers = discover_wg_peers(wg, &[]);
+    let peers = discover_wg_peers::<PersistedPeerIndex>(wg, &[]);
     let names: Vec<&str> = peers.iter().map(|peer| peer.name.as_str()).collect();
 
     assert!(names.contains(&"proj-a:wg-1-dev-team/dev-rust"));
@@ -59,7 +59,7 @@ fn discover_wg_peers_for_portable_non_coordinator_stays_wg_local_without_root() 
         .unwrap()
         .expect("portable non-coordinator replica");
 
-    let peers = discover_wg_peers(wg, &[]);
+    let peers = discover_wg_peers::<PersistedPeerIndex>(wg, &[]);
     let names: Vec<&str> = peers.iter().map(|peer| peer.name.as_str()).collect();
 
     assert!(names.contains(&"proj-a:wg-1-dev-team/tech-lead"));
@@ -72,7 +72,7 @@ fn discover_wg_peers_for_portable_non_coordinator_stays_wg_local_without_root() 
 fn discover_root_coordinator_peers_from_lists_identity_verified_coordinator_only() {
     let (_temp, paths) = make_root_discovery_fixture(false);
 
-    let peers = discover_root_coordinator_peers_from_project_paths(&paths);
+    let peers = discover_root_coordinator_peers_from_project_paths::<PersistedPeerIndex>(&paths);
     let names: Vec<&str> = peers.iter().map(|p| p.name.as_str()).collect();
 
     assert_eq!(names, vec!["proj-a:wg-1-dev-team/tech-lead"]);
@@ -84,7 +84,7 @@ fn discover_root_coordinator_peers_from_lists_identity_verified_coordinator_only
 fn discover_root_coordinator_peers_from_omits_spoofed_coordinator_dir_name() {
     let (_temp, paths) = make_root_discovery_fixture(true);
 
-    let peers = discover_root_coordinator_peers_from_project_paths(&paths);
+    let peers = discover_root_coordinator_peers_from_project_paths::<PersistedPeerIndex>(&paths);
 
     assert!(peers.is_empty());
 }
@@ -93,7 +93,7 @@ fn discover_root_coordinator_peers_from_omits_spoofed_coordinator_dir_name() {
 fn discover_root_coordinator_peers_from_omits_origin_coordinator() {
     let (_temp, paths) = make_root_discovery_fixture(false);
 
-    let peers = discover_root_coordinator_peers_from_project_paths(&paths);
+    let peers = discover_root_coordinator_peers_from_project_paths::<PersistedPeerIndex>(&paths);
 
     assert!(!peers.iter().any(|p| p.name == "proj-a/tech-lead"));
     assert!(!peers
@@ -283,17 +283,20 @@ fn is_temp_row(name: &str) -> bool {
 #[test]
 fn temp_room_caller_sees_root_and_coordinators_only() {
     let _room = TempRoomDir::create(89);
-    let names = peer_names(&discover_peers(&temp_room_path(89)).expect("temp-room peers"));
+    let names = peer_names(
+        &discover_peers::<PersistedPeerIndex>(&temp_room_path(89)).expect("temp-room peers"),
+    );
     assert!(names
         .iter()
         .any(|n| n == crate::config::root_agent::ROOT_AGENT_SENDER));
     assert!(!names.iter().any(|n| is_temp_row(n)));
 
     let root = crate::config::root_agent::root_agent_dir().expect("root dir");
-    let mut expected: Vec<String> = peer_names(&discover_peers(&root).expect("root peers"))
-        .into_iter()
-        .filter(|n| !is_temp_row(n))
-        .collect();
+    let mut expected: Vec<String> =
+        peer_names(&discover_peers::<PersistedPeerIndex>(&root).expect("root peers"))
+            .into_iter()
+            .filter(|n| !is_temp_row(n))
+            .collect();
     expected.push(crate::config::root_agent::ROOT_AGENT_SENDER.to_string());
     assert_eq!(names, expected);
 }
@@ -306,7 +309,7 @@ fn coordinator_sees_temp_room_peers() {
         .unwrap()
         .expect("portable coordinator replica");
 
-    let names = peer_names(&discover_wg_peers(wg, &[]));
+    let names = peer_names(&discover_wg_peers::<PersistedPeerIndex>(wg, &[]));
 
     assert!(names
         .iter()
@@ -324,7 +327,7 @@ fn member_does_not_see_temp_room_peers() {
         .unwrap()
         .expect("portable non-coordinator replica");
 
-    let names = peer_names(&discover_wg_peers(wg, &[]));
+    let names = peer_names(&discover_wg_peers::<PersistedPeerIndex>(wg, &[]));
 
     assert!(!names.iter().any(|n| is_temp_row(n)));
 }
@@ -334,7 +337,7 @@ fn root_sees_temp_room_peers() {
     let _room = TempRoomDir::create(92);
     let root = crate::config::root_agent::root_agent_dir().expect("root dir");
 
-    let names = peer_names(&discover_peers(&root).expect("root peers"));
+    let names = peer_names(&discover_peers::<PersistedPeerIndex>(&root).expect("root peers"));
 
     assert!(names
         .iter()

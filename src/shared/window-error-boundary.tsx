@@ -1,3 +1,4 @@
+import { noteMainWindow } from "./main-window-diagnostics";
 import { ErrorBoundary, createSignal, onCleanup, type JSX } from "solid-js";
 import { isTauri } from "./platform";
 
@@ -21,7 +22,7 @@ function WindowErrorFallback(props: { label: string; error: unknown; reset: () =
   let card!: HTMLDivElement;
   let disposed = false;
   let unlisten: (() => void) | undefined;
-  let win: { destroy: () => Promise<void> } | undefined;
+  let win: { label: string; destroy: () => Promise<void> } | undefined;
 
   if (props.label === "main" && isTauri) {
     void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
@@ -58,7 +59,11 @@ function WindowErrorFallback(props: { label: string; error: unknown; reset: () =
         {confirming() && (
           <div>
             <p>Exit AgentsCommander and stop all sessions?</p>
-            <button type="button" onClick={() => { void win?.destroy(); }}>Exit</button>
+            <button type="button" onClick={() => {
+              if (!win) return;
+              noteMainWindow(win.label, { caller: "WindowErrorBoundary", action: "destroy" });
+              void win.destroy();
+            }}>Exit</button>
             <button type="button" onClick={() => {
               setConfirming(false);
               card.focus();

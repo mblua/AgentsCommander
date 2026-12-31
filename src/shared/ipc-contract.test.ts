@@ -18,11 +18,14 @@ import {
 const WS_ONLY_COMMANDS = [
   "broadcast_event",
   "get_pty_size",
+  "get_replay_snapshot",
   "subscribe_session",
   "question_board_list",
+  "question_board_set_room_hidden",
   "question_board_answer",
   "question_board_close",
   "question_board_reopen",
+  "question_board_view_changed",
 ];
 const FORWARDER_SITES: Record<string, number> = {
   "src/shared/ipc.ts": 1,

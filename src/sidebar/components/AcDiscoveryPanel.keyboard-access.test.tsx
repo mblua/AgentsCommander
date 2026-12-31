@@ -9,7 +9,12 @@ import {
   resetUiStoresForTests,
   waitFor,
 } from "../../shared/testing/ui-harness";
-import { acDiscoveryTransport, agentRowSel, filterSel, replicaRowSel } from "./ac-discovery-fixture";
+import {
+  acDiscoveryTransport,
+  agentRowSel,
+  filterSel,
+  replicaRowSel
+} from "./ac-discovery-fixture";
 import { ROW_KEY_PROXY_CLASS } from "./RowKeyProxy";
 
 // The agent and replica rows open the Coding Agent picker by keyboard
@@ -47,7 +52,11 @@ describe("AcDiscoveryPanel row keyboard access", () => {
   };
 
   for (const [label, sel] of [["agent", agentRowSel], ["replica", replicaRowSel]] as const) {
-    for (const [name, act] of [["Enter", press("Enter")], ["Space", press(" ")], ["click", click]] as const) {
+    for (const [name, act] of [
+      ["Enter", press("Enter")],
+      ["Space", press(" ")],
+      ["click", click]
+    ] as const) {
       it(`opens the picker once from the ${label} row with ${name}`, async () => {
         const r = await row(sel);
         expect(document.querySelector(filterSel)).toBeNull();
@@ -60,7 +69,9 @@ describe("AcDiscoveryPanel row keyboard access", () => {
 
   it("right-click on the replica row still opens its context menu", async () => {
     contextMenu(await row(replicaRowSel));
-    await waitFor(() => expect(document.body.querySelector(".session-context-option")).not.toBeNull());
+    await waitFor(() =>
+      expect(document.body.querySelector(".session-context-option")).not.toBeNull()
+    );
     expect(document.querySelector(filterSel)).toBeNull();
   });
 });

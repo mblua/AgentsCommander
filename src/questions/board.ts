@@ -14,6 +14,45 @@ export interface BoardFilters {
 
 export const DEFAULT_FILTERS: BoardFilters = { text: "", project: "", room: "", state: "open" };
 
+export function parseFilters(raw: string | null): { filters: BoardFilters; focus: boolean } {
+  let value: unknown;
+  try {
+    value = raw === null ? null : JSON.parse(raw);
+  } catch {
+    value = null;
+  }
+  const saved: Record<string, unknown> =
+    value && typeof value === "object" && !Array.isArray(value)
+      ? value as Record<string, unknown> : {};
+  const { text, project, room, state, focus } = saved;
+  return {
+    filters: {
+      text: typeof text === "string" ? text : DEFAULT_FILTERS.text,
+      project: typeof project === "string" ? project : DEFAULT_FILTERS.project,
+      room: typeof room === "string" ? room : DEFAULT_FILTERS.room,
+      state: state === "open" || state === "closed" || state === "all"
+        ? state : DEFAULT_FILTERS.state,
+    },
+    focus: focus === true,
+  };
+}
+
+/** Return the original object unless a selector needs repair against the full snapshot. */
+export function reconcileFilters(
+  f: BoardFilters,
+  questions: readonly QuestionView[],
+): BoardFilters {
+  if (f.project && !questions.some((q) => q.project === f.project)) {
+    return { ...f, project: "", room: "" };
+  }
+  const compatible = (q: QuestionView) =>
+    q.room === f.room && (!f.project || q.project === f.project);
+  if (f.room && !questions.some(compatible)) {
+    return { ...f, room: "" };
+  }
+  return f;
+}
+
 const isOpen = (q: QuestionView): boolean => q.state === "open";
 
 function searchText(q: QuestionView): string {
@@ -74,6 +113,101 @@ export function mergeOrder(
     else result.splice(result.indexOf(before), 0, id);
   }
   return result;
+}
+
+export function groupKeys(q: QuestionView) {
+  const project = q.projectKey == null
+    ? JSON.stringify(["project", "name", q.project])
+    : JSON.stringify(["project", "key", q.projectKey]);
+  const room = q.room === null ? ["none"]
+    : q.roomKey == null ? ["name", q.room] : ["key", q.roomKey];
+  return { project, room: JSON.stringify(["room", project, ...room]) };
+}
+
+interface ProjectGroup {
+  name: string;
+  color?: string | null;
+  total: number;
+  hasHidden: boolean;
+  hiddenWaiting: number;
+  rooms: string[];
+}
+
+interface RoomGroup {
+  hidden: boolean;
+  actionKey?: string;
+  project: string;
+  name: string;
+  title: string;
+  waiting: number;
+  blocking: number;
+  ids: number[];
+}
+
+/** Stable primitive keys let a single keyed list move headers and cards independently. */
+export function groupRows(
+  order: readonly number[],
+  byId: ReadonlyMap<number, QuestionView>,
+  hiddenKeys: ReadonlySet<string> = new Set(),
+  filters: BoardFilters = DEFAULT_FILTERS,
+) {
+  const openKeys = new Set<string>();
+  for (const q of byId.values()) {
+    if (q.room !== null && q.roomKey && isOpen(q)) openKeys.add(q.roomKey);
+  }
+  const projects = new Map<string, ProjectGroup>();
+  const rooms = new Map<string, RoomGroup>();
+  for (const id of order) {
+    const q = byId.get(id);
+    if (!q) continue;
+    const roomKey = q.room === null ? undefined : q.roomKey;
+    const hidden = !!roomKey && hiddenKeys.has(roomKey);
+    // mergeOrder retains stale cards. Only reveal hidden rows still matching this view.
+    if (hidden && !matches(q, filters)) continue;
+    const key = groupKeys(q);
+    let project = projects.get(key.project);
+    if (!project) {
+      project = {
+        name: q.project, color: q.projectColor, total: 0, rooms: [],
+        hasHidden: false, hiddenWaiting: 0,
+      };
+      projects.set(key.project, project);
+    }
+    const waiting = isOpen(q) && q.turn === "user";
+    if (hidden) {
+      project.hasHidden = true;
+      if (waiting) project.hiddenWaiting++;
+    } else {
+      project.total++;
+    }
+    let room = rooms.get(key.room);
+    if (!room) {
+      room = {
+        project: key.project,
+        hidden,
+        actionKey: roomKey && openKeys.has(roomKey) ? roomKey : undefined,
+        name: q.room ?? "Project agents",
+        title: q.room === null ? "No room" : q.taskTitle?.trim() || "Untitled task",
+        waiting: 0,
+        blocking: 0,
+        ids: [],
+      };
+      project.rooms.push(key.room);
+      rooms.set(key.room, room);
+    }
+    room.ids.push(id);
+    if (waiting) room.waiting++;
+    if (isOpen(q) && q.blocking) room.blocking++;
+  }
+  const rows: (string | number)[] = [];
+  for (const [key, project] of projects) {
+    rows.push(key);
+    for (const room of project.rooms) {
+      rows.push(room);
+      for (const id of rooms.get(room)!.ids) rows.push(id);
+    }
+  }
+  return { projects, rooms, rows };
 }
 
 /** First question in `order`, other than `sentId`, that is open and waiting for the user. */

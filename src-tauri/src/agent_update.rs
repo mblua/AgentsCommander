@@ -30,7 +30,9 @@ mod plan;
 mod target;
 mod updater;
 
+#[cfg(test)]
 use crate::agent_version::AgentInstallCache;
+#[cfg(test)]
 use crate::agent_version::InstallState;
 #[cfg(test)]
 use crate::agent_version::InstallStatus;
@@ -41,38 +43,32 @@ use crate::config::agent_path::effective_search_path;
 use crate::config::agent_path::warm_login_shell_path;
 #[cfg(test)]
 use crate::config::coding_agents_catalog::load_catalog_for_settings;
+#[cfg(test)]
 use crate::config::settings::SettingsState;
+#[cfg(test)]
 use crate::process::agent::update::OUTPUT_TAIL_BYTES;
 pub use crate::web::event_broadcast::ManagedBroadcastEvents;
-use serde::ser::SerializeStruct;
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::json;
+#[cfg(test)]
+use serde_json::Value;
+#[cfg(test)]
 use std::collections::BTreeMap;
 #[cfg(test)]
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
 #[cfg(test)]
 use std::path::{Path, PathBuf};
+#[cfg(test)]
 use std::pin::Pin;
 #[cfg(test)]
 use std::process::Stdio;
 #[cfg(test)]
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+#[cfg(test)]
 use std::time::Duration;
 #[cfg(test)]
 use std::time::Instant;
-
-/// Detached update tasks run on the runtime selected by the command edge.
-pub trait AgentUpdateTasks: Send + Sync {
-    fn spawn_update_task(&self, task: Pin<Box<dyn Future<Output = ()> + Send + 'static>>);
-}
-
-/// Typed, lazy access preserves state lookup timing inside the update supervisor.
-pub trait AgentUpdateState: Send + Sync {
-    fn update_settings(&self) -> &SettingsState;
-    fn install_cache(&self) -> Option<&Arc<AgentInstallCache>>;
-}
 
 pub use cancellation::{cancel_all_updates, cancel_update};
 pub use gate::{AgentUpdateGate, AnswerClaim, ClaimedPrompt, PromptState};
@@ -93,15 +89,21 @@ use pass::{
     settle_joined_update, skip_prompted_target, PassEnd, PassRuntime, SupervisedTargetTask,
     TargetTerminalizer,
 };
+use plan::emit_all;
 pub use plan::{
     build_update_overview_rows, build_update_plan, probe_command_install_state, production_probe,
-    update_overview, update_overview_with, AgentUpdateOverviewRow, AgentUpdatePlan, ProbeFn,
-    UpdateTarget,
+    update_overview, update_overview_with, AgentUpdateOverviewRow, AgentUpdatePlan,
+    AgentUpdateState, AgentUpdateTasks, ProbeFn, UpdateTarget,
 };
 #[cfg(test)]
 use plan::{mise_layout, mise_managed, MiseLayout};
 #[cfg(test)]
 use plan::{probe_commit_announce, TargetProbeOutcome};
+pub use target::{
+    AgentUpdateCancelAllResponse, AgentUpdateCancelDisposition, AgentUpdateCancelResponse,
+    AgentUpdateCancellationChanged, AgentUpdateChange, AgentUpdateCommandRef, AgentUpdateNode,
+    AgentUpdateOutcome, AgentUpdatePrompt, AgentUpdateResult, AgentUpdateStatus,
+};
 #[cfg(test)]
 use target::{
     PostProbeSettledTestHook, ResponseReleaseTestHook, StepAdmission, StepAdmissionTestHook,
@@ -113,162 +115,8 @@ use updater::{
     run_update_sequence, run_update_sequence_cancellable, successful_update_result,
     with_target_settlement_hook, TargetNativeObservation, TargetOwnerSlot, TargetProcessOwner,
     TargetReaderSettlementHook, TargetSettlementHook, TargetWait, UpdaterStepOutcome,
+    CANCELLATION_CLEANUP_ERROR, UPDATE_STEP_TIMEOUT,
 };
-
-/// Per-prompt cap. On expiry nothing is persisted (the question is asked again
-/// next boot) and the command is skipped this boot.
-const PROMPT_TIMEOUT: Duration = Duration::from_secs(60);
-/// Per-update-command-step cap. On expiry the whole tree is killed and the step
-/// is reported failed; startup continues.
-const UPDATE_STEP_TIMEOUT: Duration = Duration::from_secs(300);
-const CANCELLATION_CLEANUP_ERROR: &str = "Cancellation cleanup did not complete.";
-
-/// One command's update outcome, shown in the sidebar as a red toast on failure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentUpdateOutcome {
-    Succeeded,
-    #[default]
-    Failed,
-    Cancelled,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentUpdateChange {
-    Changed,
-    Unchanged,
-    #[default]
-    Unknown,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentUpdateCancelDisposition {
-    Requested,
-    AlreadyRequested,
-    AlreadyTerminal,
-    NotInPass,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentUpdateCancelResponse {
-    pub command: String,
-    pub disposition: AgentUpdateCancelDisposition,
-}
-
-impl Serialize for AgentUpdateCancelResponse {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        let mut state = serializer.serialize_struct("AgentUpdateCancelResponse", 2)?;
-        state.serialize_field("command", &self.command)?;
-        state.serialize_field("disposition", &self.disposition)?;
-        state.end()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentUpdateCancelAllResponse {
-    pub requested: Vec<AgentUpdateCommandRef>,
-    pub already_requested: Vec<AgentUpdateCommandRef>,
-    pub already_terminal: Vec<AgentUpdateCommandRef>,
-}
-
-impl Serialize for AgentUpdateCancelAllResponse {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        // `serde_json::Value` uses its configured map order while Tauri emits
-        // this typed response directly. Pin one explicit wire order shared by
-        // both paths so their actual bytes match without test canonicalization.
-        let mut state = serializer.serialize_struct("AgentUpdateCancelAllResponse", 3)?;
-        state.serialize_field("alreadyRequested", &self.already_requested)?;
-        state.serialize_field("alreadyTerminal", &self.already_terminal)?;
-        state.serialize_field("requested", &self.requested)?;
-        state.end()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentUpdateCancellationChanged {
-    pub cancel_requested: Vec<AgentUpdateCommandRef>,
-    pub cancel_all_requested: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentUpdateResult {
-    pub command: String,
-    pub label: String,
-    pub ok: bool,
-    #[serde(default)]
-    pub outcome: AgentUpdateOutcome,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<String>,
-    #[serde(default)]
-    pub install_before: Option<InstallState>,
-    #[serde(default)]
-    pub install_after: Option<InstallState>,
-    #[serde(default)]
-    pub change: AgentUpdateChange,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub verification_error: Option<String>,
-}
-
-/// Snapshot of the whole startup run, served to a late-mounting sidebar.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentUpdateStatus {
-    pub in_progress: bool,
-    /// The currently registered-but-unanswered prompt (the sequential prompt
-    /// phase has AT MOST one), so a late mount restores a prompt that was
-    /// emitted before its listeners registered. Never resurrects a dead prompt:
-    /// `drop_pending`, `resolve_answer`, and `mark_finished` all clear it.
-    pub prompt: Option<AgentUpdatePrompt>,
-    pub results: Vec<AgentUpdateResult>,
-    /// Commands whose update sequence is running, in start order.
-    pub running: Vec<AgentUpdateCommandRef>,
-    /// Policy recorded by the winning answer per prompted command this boot (resolving or
-    /// late).
-    pub answered: BTreeMap<String, bool>,
-    /// The agents of this boot's pass in pass order (catalog order); pruned of prompts
-    /// answered No or expired; kept after the pass for the summary.
-    pub nodes: Vec<AgentUpdateNode>,
-    #[serde(default)]
-    pub verifying: Vec<AgentUpdateCommandRef>,
-    #[serde(default)]
-    pub cancel_requested: Vec<AgentUpdateCommandRef>,
-    #[serde(default)]
-    pub cancel_all_requested: bool,
-}
-
-/// The pending SI/NO question for one command.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentUpdatePrompt {
-    pub command: String,
-    pub label: String,
-}
-
-pub use target::AgentUpdateCommandRef;
-
-/// One agent of this boot's pass in pass order; `install_before` is the
-/// pre-update probe result once it ran (never cached, seq 0).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentUpdateNode {
-    pub command: String,
-    pub label: String,
-    pub update_commands: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub install_before: Option<InstallState>,
-}
 
 /// One prompt across every surface. One critical section per gate, serialized by
 /// `gate.answer_serial` (tokio mutex, FIFO; held across the persist await; the std `state`
@@ -343,15 +191,6 @@ where
             Ok(false)
         }
     }
-}
-
-/// Every agent-update event reaches Tauri windows AND WebSocket clients.
-/// The broadcaster is managed by `lib.rs` before `setup`; the fallback keeps unit
-/// tests that build a bare mock app working. The scrape test
-/// `agent_update_emits_only_through_emit_all` pins that this is the only
-/// `.emit(` call site of the production part of this file.
-fn emit_all<E: ManagedBroadcastEvents + ?Sized>(app: &E, event: &str, payload: Value) {
-    let _ = app.managed_event(event, &payload);
 }
 
 /// Exercise the production event serializer/broadcaster for transport parity.

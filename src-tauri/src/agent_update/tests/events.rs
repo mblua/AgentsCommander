@@ -182,16 +182,28 @@ fn agent_update_emits_only_through_emit_all() {
             .count();
         assert_eq!(emits, 0, "every agent-update emit must go through emit_all");
     }
-    let emit_all_line = production
+    let definitions = production
         .iter()
-        .position(|line| line.starts_with("fn emit_all<"))
+        .copied()
+        .chain(children.iter().flat_map(|src| src.lines()))
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .filter(|line| line.contains("fn emit_all<"))
+        .count();
+    assert_eq!(definitions, 1, "expected one production emit_all");
+    let plan: Vec<_> = include_str!("../plan.rs")
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect();
+    let emit_all_line = plan
+        .iter()
+        .position(|line| line.starts_with("pub(super) fn emit_all<"))
         .expect("generic fn emit_all");
-    let body_end = production[emit_all_line + 1..]
+    let body_end = plan[emit_all_line + 1..]
         .iter()
         .position(|line| *line == "}")
         .map(|offset| offset + emit_all_line + 1)
         .expect("emit_all body end");
-    let body = production[emit_all_line + 1..body_end].join("\n");
+    let body = plan[emit_all_line + 1..body_end].join("\n");
     assert_eq!(body.matches(".managed_event(").count(), 1);
     assert!(body.contains("app.managed_event(event, &payload)"));
 }

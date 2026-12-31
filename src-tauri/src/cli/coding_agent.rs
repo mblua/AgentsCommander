@@ -781,6 +781,7 @@ fn blank_agent() -> AgentConfig {
         envs: Vec::new(),
         isolated_home: false,
         instructions_filename: None,
+        instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
         blocking_menus: None,
@@ -806,6 +807,7 @@ fn definition_to_agent_seed(def: &CodingAgentDefinition) -> AgentConfig {
         envs: def.envs.clone(),
         isolated_home: def.isolated_home,
         instructions_filename: def.instructions_filename.clone(),
+        instructions_max_bytes: None,
         config_seed: def.config_seed.clone(),
         // Presets carry no context regex: it is per-agent user config with no
         // counterpart in a definition, so a seeded agent starts with the feature off.

@@ -24,7 +24,8 @@ describe("loadAgentHelpOverlay", () => {
     vi.spyOn(console, "debug").mockImplementation(() => {});
     const fresh = await freshModules(() => Promise.reject(new Error("unknown command")));
     restore = fresh.restore;
-    await expect(fresh.mod.loadAgentHelpOverlay()).resolves.toBe(fresh.mod.EMPTY_AGENT_HELP_OVERLAY);
+    await expect(fresh.mod.loadAgentHelpOverlay())
+      .resolves.toBe(fresh.mod.EMPTY_AGENT_HELP_OVERLAY);
   });
 
   it("the unavailable warning is logged at most once", async () => {

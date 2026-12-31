@@ -8,7 +8,12 @@ import {
   resetUiStoresForTests,
   waitFor,
 } from "../../shared/testing/ui-harness";
-import { acDiscoveryTransport, agentRowSel, filterSel, replicaRowSel } from "./ac-discovery-fixture";
+import {
+  acDiscoveryTransport,
+  agentRowSel,
+  filterSel,
+  replicaRowSel
+} from "./ac-discovery-fixture";
 
 // Automation testids on the AcDiscoveryPanel rows that open the Coding Agent picker.
 

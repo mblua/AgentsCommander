@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { declProps, declValue, scanRules, soleRuleBody as ruleFor, type ScannedRule } from "../../sidebar/styles/css-test-helpers";
+import {
+  declProps,
+  declValue,
+  scanRules,
+  soleRuleBody as ruleFor,
+  type ScannedRule
+} from "../../sidebar/styles/css-test-helpers";
 
 // #2579 - one Noir thin scrollbar for every scroller in every window. The
 // values live only in scrollbars.css; the two standard scrollbar properties are
@@ -32,16 +38,23 @@ describe("global Noir scrollbars", () => {
     expect(declValue(bar, "width")).toBe("4px");
     expect(declValue(bar, "height")).toBe("4px");
     expect(declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-button"), "display")).toBe("none");
-    expect(declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-track"), "background")).toBe("transparent");
-    expect(declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-corner"), "background")).toBe("transparent");
+    expect(
+      declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-track"), "background")
+    ).toBe("transparent");
+    expect(
+      declValue(ruleFor(GLOBAL, "::-webkit-scrollbar-corner"), "background")
+    ).toBe("transparent");
     const thumb = ruleFor(GLOBAL, "::-webkit-scrollbar-thumb");
     expect(declValue(thumb, "background")).toBe("var(--sidebar-border)");
     expect(declValue(thumb, "border-radius")).toBe("2px");
   });
 
-  it("G2 exclusivity: no standard scrollbar property in any of the 27 sheets", () => {
+  it("G2 exclusivity: no standard scrollbar property in any of the 32 sheets", () => {
     // The list is pinned so a new or renamed sheet cannot slip past G2/G3.
     expect(SHEETS).toEqual([
+      "src/browser/mobile/styles/mobile-shell.css",
+      "src/browser/mobile/styles/mobile-terminal.css",
+      "src/browser/mobile/styles/mobile.css",
       "src/browser/styles/browser.css",
       "src/context-history/styles.css",
       "src/main/styles/main.css",
@@ -54,6 +67,7 @@ describe("global Noir scrollbars", () => {
       "src/shared/styles/toast.css",
       "src/sidebar/components/settings/preflightTest.css",
       "src/sidebar/styles/agent-picker-modal.css",
+      "src/sidebar/styles/auto-hide-rail.css",
       "src/sidebar/styles/context-history.css",
       "src/sidebar/styles/entity-wizard-modals.css",
       "src/sidebar/styles/feature-flags.css",
@@ -64,6 +78,7 @@ describe("global Noir scrollbars", () => {
       "src/sidebar/styles/sidebar-all.css",
       "src/sidebar/styles/sidebar.css",
       "src/sidebar/styles/unleash-halo.css",
+      "src/sidebar/styles/updates.css",
       "src/sidebar/styles/variables.css",
       "src/spec-board/styles/spec-board.css",
       "src/terminal/styles/terminal.css",

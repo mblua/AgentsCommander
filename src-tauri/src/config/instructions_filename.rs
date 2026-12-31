@@ -10,6 +10,28 @@ pub(crate) const CLAUDE_MD_FILE_NAME: &str = "CLAUDE.md";
 /// Built-in managed instructions file for Codex, Antigravity and Pi.
 pub(crate) const AGENTS_MD_FILE_NAME: &str = "AGENTS.md";
 
+#[derive(Debug, Clone, Copy)]
+pub enum ManagedContextTarget {
+    Claude,
+    Antigravity,
+    Codex,
+    Pi,
+}
+
+impl ManagedContextTarget {
+    /// `pub` because the launch-time resolver in `agent_command.rs` and the
+    /// detection fallback in `commands/session.rs` map a detected target to its
+    /// filename.
+    pub fn filename(self) -> &'static str {
+        match self {
+            Self::Claude => CLAUDE_MD_FILE_NAME,
+            Self::Antigravity => AGENTS_MD_FILE_NAME,
+            Self::Codex => AGENTS_MD_FILE_NAME,
+            Self::Pi => AGENTS_MD_FILE_NAME,
+        }
+    }
+}
+
 /// True only for a bare, safe `*.md` filename that can be `cwd.join`ed and
 /// written without escaping the agent root (R1.5 + G9). This is a strict
 /// predicate: callers trim before calling, so any surrounding whitespace here

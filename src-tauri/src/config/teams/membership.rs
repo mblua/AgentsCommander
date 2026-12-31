@@ -6,14 +6,14 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::agent_fqn_from_path;
-use super::agent_name_from_path;
-use super::agent_segment_is_filesystem_dir;
-use super::enumerate_project_dirs;
-use super::is_valid_wg_local_shape;
-use super::split_project_prefix;
-use super::DiscoveredTeam;
-use super::ResolutionError;
+use super::identity::agent_fqn_from_path;
+use super::identity::agent_name_from_path;
+use super::identity::agent_segment_is_filesystem_dir;
+use super::identity::enumerate_project_dirs;
+use super::identity::is_valid_wg_local_shape;
+use super::identity::split_project_prefix;
+use super::identity::DiscoveredTeam;
+use super::identity::ResolutionError;
 use crate::config::ac_root::existing_ac_root;
 use crate::config::ac_root::find_ac_root_segment;
 use crate::filesystem::projects::entities::agent_matrix_directory_present;

@@ -9,6 +9,7 @@ RUN mkdir -p src-tauri/src \
     && printf '' > src-tauri/src/lib.rs
 COPY crates/session-bridge crates/session-bridge
 COPY crates/terminal-snapshot-renderer crates/terminal-snapshot-renderer
+COPY crates/wall-clock crates/wall-clock
 RUN cargo build --locked --release -p session-bridge --bins
 
 FROM debian:13.6-slim

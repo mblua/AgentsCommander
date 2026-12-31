@@ -21,7 +21,9 @@ export function createRailProject(rooms: AcWorkgroup[]): ProjectState {
 }
 
 /** ui -> wg-1-dev-team, rust -> wg-2-rust-team; wg-3-docs-team stays ungrouped. */
-export function createIndicatorGroupsConfig(overrides: Partial<WorkgroupGroupsConfig> = {}): WorkgroupGroupsConfig {
+export function createIndicatorGroupsConfig(
+  overrides: Partial<WorkgroupGroupsConfig> = {}
+): WorkgroupGroupsConfig {
   return {
     ...defaultGroupsConfig(),
     ...overrides,

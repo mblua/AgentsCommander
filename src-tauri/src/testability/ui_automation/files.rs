@@ -1,7 +1,8 @@
 //! File helpers for UI automation: atomic JSON writes, retried rename and remove for
 //! transient errors, session file reads that retry on `NotFound`, and
 //! `cleanup_stale_automation_files` for the requests and responses folders.
-//! Test builds add `SessionReadHookGuard` to run a callback on a missing session read.
+//! Test builds add `SessionReadHookGuard` to run a callback on a missing session read
+//! and `ReplaceHookGuard` to pause a replace write.
 
 use super::protocol::{
     FS_RETRY_COUNT, FS_RETRY_DELAY_MS, REQUESTS_DIR, RESPONSES_DIR, SESSION_READ_RETRY_COUNT,
@@ -14,6 +15,8 @@ use std::io::Write;
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
+#[cfg(test)]
+use std::sync::Arc;
 use std::time::Duration;
 
 pub(super) fn write_json_atomic_new<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
@@ -21,6 +24,8 @@ pub(super) fn write_json_atomic_new<T: Serialize>(path: &Path, value: &T) -> io:
 }
 
 pub(super) fn write_json_atomic_replace<T: Serialize>(path: &Path, value: &T) -> io::Result<()> {
+    #[cfg(test)]
+    observe_replace(path);
     write_json_atomic(path, value, true)
 }
 
@@ -189,4 +194,49 @@ pub(super) fn cleanup_stale_automation_files(automation_dir: &Path) -> io::Resul
         retry_remove_dir_all(&responses)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+type ReplaceHook = Arc<dyn Fn() + Send + Sync>;
+
+#[cfg(test)]
+static REPLACE_HOOKS: std::sync::Mutex<Vec<(PathBuf, ReplaceHook)>> =
+    std::sync::Mutex::new(Vec::new());
+
+#[cfg(test)]
+pub(super) struct ReplaceHookGuard(PathBuf);
+
+#[cfg(test)]
+impl ReplaceHookGuard {
+    pub(super) fn install(path: PathBuf, hook: impl Fn() + Send + Sync + 'static) -> Self {
+        let mut hooks = REPLACE_HOOKS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(!hooks.iter().any(|(key, _)| key == &path));
+        hooks.push((path.clone(), Arc::new(hook)));
+        Self(path)
+    }
+}
+
+#[cfg(test)]
+impl Drop for ReplaceHookGuard {
+    fn drop(&mut self) {
+        REPLACE_HOOKS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(key, _)| key != &self.0);
+    }
+}
+
+#[cfg(test)]
+fn observe_replace(path: &Path) {
+    let hook = REPLACE_HOOKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .find(|(key, _)| key == path)
+        .map(|(_, hook)| Arc::clone(hook));
+    if let Some(hook) = hook {
+        hook();
+    }
 }

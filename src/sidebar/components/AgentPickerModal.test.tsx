@@ -68,7 +68,7 @@ vi.mock("../../shared/ipc", async () => {
   };
 });
 
-const ORIGIN_AGENT_PATH = "C:\\Users\\maria\\0_repos\\AgentsCommander_ac\\.ac\\_agent_architect";
+const ORIGIN_AGENT_PATH = "C:\\Users\\tester\\0_repos\\AgentsCommander_ac\\.ac\\_agent_architect";
 const REPO_PATH = "C:\\work\\repo";
 const WG_REPLICA_PATH = "C:\\repos\\proj\\.ac\\wg-7-dev-team\\__agent_dev-webpage-ui";
 

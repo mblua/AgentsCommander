@@ -127,27 +127,30 @@ describe("SidebarApp pending-review latch reconciliation", () => {
     resetUiStoresForTests();
   });
 
-  it("a latched row heals on window focus when the backend still reports the session working", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
-    const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
-    try {
-      await waitFor(() =>
-        expect(fake.listensFor("session_idle").length).toBeGreaterThan(0),
-      );
+  it(
+    "a latched row heals on window focus when the backend still reports the session working",
+    async () => {
+      const fake = new FakeTransport();
+      setupTransport(fake);
+      const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
+      try {
+        await waitFor(() =>
+          expect(fake.listensFor("session_idle").length).toBeGreaterThan(0),
+        );
 
-      fake.emitFromBackend("session_idle", { id: SESSION_B });
-      expect(dot(rendered.root, SESSION_B).classList.contains("pending")).toBe(true);
+        fake.emitFromBackend("session_idle", { id: SESSION_B });
+        expect(dot(rendered.root, SESSION_B).classList.contains("pending")).toBe(true);
 
-      outdatedC = true;
-      window.dispatchEvent(new Event("focus"));
+        outdatedC = true;
+        window.dispatchEvent(new Event("focus"));
 
-      await waitFor(() => expect(badge(rendered.root, SESSION_C)).not.toBeNull(), 3000);
-      expect(dot(rendered.root, SESSION_B).classList.contains("running")).toBe(true);
-    } finally {
-      rendered.cleanup();
+        await waitFor(() => expect(badge(rendered.root, SESSION_C)).not.toBeNull(), 3000);
+        expect(dot(rendered.root, SESSION_B).classList.contains("running")).toBe(true);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("a latched row heals with no focus event, on the periodic tick", async () => {
     const fake = new FakeTransport();
@@ -206,65 +209,68 @@ describe("SidebarApp pending-review latch reconciliation", () => {
     },
   );
 
-  it("a waiting edge that lands while the list is in flight survives the stale snapshot", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
-    const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
-    try {
-      await waitFor(() =>
-        expect(fake.listensFor("session_idle").length).toBeGreaterThan(0),
-      );
+  it(
+    "a waiting edge that lands while the list is in flight survives the stale snapshot",
+    async () => {
+      const fake = new FakeTransport();
+      setupTransport(fake);
+      const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
+      try {
+        await waitFor(() =>
+          expect(fake.listensFor("session_idle").length).toBeGreaterThan(0),
+        );
 
-      const before = fake.callsFor("list_sessions").length;
-      let resolveList!: (v: unknown) => void;
-      const pendingList = new Promise((r) => {
-        resolveList = r;
-      });
-      fake.onInvoke("list_sessions", () => pendingList);
+        const before = fake.callsFor("list_sessions").length;
+        let resolveList!: (v: unknown) => void;
+        const pendingList = new Promise((r) => {
+          resolveList = r;
+        });
+        fake.onInvoke("list_sessions", () => pendingList);
 
-      outdatedC = true;
-      window.dispatchEvent(new Event("focus"));
-      await waitFor(() =>
-        expect(fake.callsFor("list_sessions").length).toBeGreaterThan(before),
-      );
+        outdatedC = true;
+        window.dispatchEvent(new Event("focus"));
+        await waitFor(() =>
+          expect(fake.callsFor("list_sessions").length).toBeGreaterThan(before),
+        );
 
-      // A FRESH, correct edge, landing inside the flight window.
-      fake.emitFromBackend("session_idle", { id: SESSION_B });
+        // A FRESH, correct edge, landing inside the flight window.
+        fake.emitFromBackend("session_idle", { id: SESSION_B });
 
-      // The stale "working" snapshot.
-      resolveList([
-        session({
-          id: SESSION_A,
-          name: "General",
-          workingDirectory: agentAPath,
-          status: "running",
-          waitingForInput: false,
-          profileOutdated: false,
-        }),
-        session({
-          id: SESSION_B,
-          name: "Worker",
-          workingDirectory: agentBPath,
-          status: "running",
-          waitingForInput: false,
-          profileOutdated: false,
-        }),
-        session({
-          id: SESSION_C,
-          name: "Worker2",
-          workingDirectory: agentCPath,
-          status: "running",
-          waitingForInput: false,
-          profileOutdated: true,
-        }),
-      ]);
+        // The stale "working" snapshot.
+        resolveList([
+          session({
+            id: SESSION_A,
+            name: "General",
+            workingDirectory: agentAPath,
+            status: "running",
+            waitingForInput: false,
+            profileOutdated: false,
+          }),
+          session({
+            id: SESSION_B,
+            name: "Worker",
+            workingDirectory: agentBPath,
+            status: "running",
+            waitingForInput: false,
+            profileOutdated: false,
+          }),
+          session({
+            id: SESSION_C,
+            name: "Worker2",
+            workingDirectory: agentCPath,
+            status: "running",
+            waitingForInput: false,
+            profileOutdated: true,
+          }),
+        ]);
 
-      await waitFor(() => expect(badge(rendered.root, SESSION_C)).not.toBeNull(), 3000);
-      expect(dot(rendered.root, SESSION_B).classList.contains("pending")).toBe(true);
-    } finally {
-      rendered.cleanup();
+        await waitFor(() => expect(badge(rendered.root, SESSION_C)).not.toBeNull(), 3000);
+        expect(dot(rendered.root, SESSION_B).classList.contains("pending")).toBe(true);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it(
     "the periodic reconcile stops when the sidebar unmounts",
@@ -335,33 +341,36 @@ describe("SidebarApp pending-review latch reconciliation", () => {
     }
   });
 
-  it("the selected row is reconciled too, and an active backend row still counts as working", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
-    const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
-    try {
-      await waitFor(() => {
-        expect(fake.listensFor("session_idle").length).toBeGreaterThan(0);
-        expect(sessionsStore.activeId).toBe(SESSION_A);
-      });
+  it(
+    "the selected row is reconciled too, and an active backend row still counts as working",
+    async () => {
+      const fake = new FakeTransport();
+      setupTransport(fake);
+      const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
+      try {
+        await waitFor(() => {
+          expect(fake.listensFor("session_idle").length).toBeGreaterThan(0);
+          expect(sessionsStore.activeId).toBe(SESSION_A);
+        });
 
-      // setSessionWaiting raises waitingForInput but NOT pendingReview, because
-      // id === state.activeId, so the characterisation class is `waiting`.
-      fake.emitFromBackend("session_idle", { id: SESSION_A });
-      expect(dot(rendered.root, SESSION_A).classList.contains("waiting")).toBe(true);
+        // setSessionWaiting raises waitingForInput but NOT pendingReview, because
+        // id === state.activeId, so the characterisation class is `waiting`.
+        fake.emitFromBackend("session_idle", { id: SESSION_A });
+        expect(dot(rendered.root, SESSION_A).classList.contains("waiting")).toBe(true);
 
-      backendA = { status: "active", waitingForInput: false };
-      outdatedC = true;
-      window.dispatchEvent(new Event("focus"));
+        backendA = { status: "active", waitingForInput: false };
+        outdatedC = true;
+        window.dispatchEvent(new Event("focus"));
 
-      await waitFor(() => expect(badge(rendered.root, SESSION_C)).not.toBeNull(), 3000);
-      // The healed class here is `active`, not `running`: SESSION_A is the
-      // live-selected id, so the store holds status "active" for it.
-      expect(dot(rendered.root, SESSION_A).classList.contains("active")).toBe(true);
-    } finally {
-      rendered.cleanup();
+        await waitFor(() => expect(badge(rendered.root, SESSION_C)).not.toBeNull(), 3000);
+        // The healed class here is `active`, not `running`: SESSION_A is the
+        // live-selected id, so the store holds status "active" for it.
+        expect(dot(rendered.root, SESSION_A).classList.contains("active")).toBe(true);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("a waiting edge on the SELECTED row that lands while the list is in flight survives the stale snapshot", async () => {
     const fake = new FakeTransport();

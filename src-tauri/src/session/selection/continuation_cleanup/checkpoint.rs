@@ -2,19 +2,17 @@
 //!
 //! Starts a checkpoint publication after source validation, records the pending carrier,
 //! captures transferred work once the finalized publish is fully settled, and checks
-//! pending-cleanup claims and runtime absence. State is read from the continuation's owner
+//! pending-cleanup claims. State is read from the continuation's owner
 //! lock; the publish, reconcile and cleanup flows themselves live in the parent module.
-
-use std::sync::{Arc, Mutex};
 
 use uuid::Uuid;
 
+use super::super::envelope::OwnedReplacementContinuation;
 use super::super::replacement::{
-    LifecycleEffectGuard, OwnedEffectState, OwnedLaunchReceipt, OwnedReplacementContinuation,
-    OwnedReplacementDescriptor, ReplacementCleanupAuthority, ReplacementStage,
+    LifecycleEffectGuard, OwnedEffectState, OwnedLaunchReceipt, OwnedReplacementDescriptor,
+    ReplacementCleanupAuthority, ReplacementStage,
 };
 use crate::config::sessions_persistence::PublishedCarrier;
-use crate::pty::manager::PtyManager;
 use crate::session::manager::PendingCreateBinding;
 
 #[cfg(test)]
@@ -100,15 +98,6 @@ impl OwnedReplacementContinuation {
                 descriptor.previous.id,
             ))
         })
-    }
-
-    pub(super) fn pending_cleanup_runtime_absent(
-        &self,
-        binding: PendingCreateBinding,
-        pty: &Arc<Mutex<PtyManager>>,
-    ) -> bool {
-        pty.try_lock()
-            .is_ok_and(|pty| self.pending_cleanup_runtime_matches(binding, None, &pty))
     }
 
     pub(super) fn pending_cleanup_is_claimed(&self, cleanup_nonce: Uuid) -> bool {

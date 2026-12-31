@@ -1,11 +1,16 @@
 use super::*;
 use crate::errors::AppError;
+use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::Manager;
+use tokio::net::TcpStream;
 use tokio::sync::{mpsc, Semaphore};
 
+mod automation_page;
+mod board_start;
+mod static_access;
 // §1453 D2: Display preserva byte a byte los strings historicos de app.log,
 // incluida la forma IPv6 bracketed que solo el SocketAddr produce bien.
 #[test]
@@ -332,6 +337,7 @@ impl ControlledDispatcher {
 impl WebCommandDispatcher for ControlledDispatcher {
     fn dispatch<'a>(
         &'a self,
+        _client: &'a WsClient,
         id: u64,
         cmd: &'a str,
         args: &'a serde_json::Value,
@@ -394,9 +400,11 @@ async fn observed_event(receiver: &mut mpsc::Receiver<broadcast::WsOutMsg>) -> s
 async fn text_dispatch_preserves_inputs_envelope_and_event_order() {
     let (context, dispatcher) = controlled_context(false);
     let mut events = context.broadcaster.subscribe();
+    let (client, mut replies) = context.broadcaster.subscribe_client(true);
     let args = serde_json::json!({"nested": [{"value": [true, null, "input"]}]});
     handle_text_message(
         &context,
+        &client,
         &serde_json::json!({"id": 42, "cmd": "sentinel", "args": args}).to_string(),
     )
     .await;
@@ -409,28 +417,39 @@ async fn text_dispatch_preserves_inputs_envelope_and_event_order() {
         serde_json::json!({"event": "command_effect", "payload": 42})
     );
     assert_eq!(
-        observed_event(&mut events).await,
+        observed_event(&mut replies).await["event"],
+        "command_effect"
+    );
+    assert_eq!(
+        observed_event(&mut replies).await,
         serde_json::json!({"event": "__cmd_response", "payload": {
             "id": 42, "data": {"sentinel": [42, "sentinel", args]}
         }})
     );
+    assert!(events.try_recv().is_err());
     for invalid in ["not JSON", "{}", r#"{"id": 9, "cmd": null}"#] {
-        handle_text_message(&context, invalid).await;
+        handle_text_message(&context, &client, invalid).await;
     }
     assert_eq!(dispatcher.calls.lock().unwrap().len(), 1);
+    assert!(replies.try_recv().is_err());
     assert!(events.try_recv().is_err());
-    handle_text_message(&context, r#"{"cmd":"error"}"#).await;
+    handle_text_message(&context, &client, r#"{"cmd":"error"}"#).await;
     assert_eq!(
         dispatcher.calls.lock().unwrap()[1],
         serde_json::json!([0, "error", {}])
     );
     assert_eq!(observed_event(&mut events).await["event"], "command_effect");
     assert_eq!(
-        observed_event(&mut events).await,
+        observed_event(&mut replies).await["event"],
+        "command_effect"
+    );
+    assert_eq!(
+        observed_event(&mut replies).await,
         serde_json::json!({"event": "__cmd_response", "payload": {
             "id": 0, "data": {"id": 0, "error": "sentinel error"}
         }})
     );
+    assert!(events.try_recv().is_err());
 }
 
 fn controlled_frame(binary: bool) -> Message {
@@ -443,9 +462,10 @@ fn controlled_frame(binary: bool) -> Message {
 
 async fn assert_frame_admission(binary: bool) {
     let (context, dispatcher) = controlled_context(false);
+    let (client, _replies) = context.broadcaster.subscribe_client(true);
     assert!(tokio::time::timeout(
         Duration::from_secs(1),
-        handle_ws_frame(&context, controlled_frame(binary)),
+        handle_ws_frame(&context, &client, controlled_frame(binary)),
     )
     .await
     .unwrap());
@@ -459,7 +479,7 @@ async fn assert_frame_admission(binary: bool) {
     context.generation_token.cancel();
     assert!(!tokio::time::timeout(
         Duration::from_secs(1),
-        handle_ws_frame(&context, controlled_frame(binary)),
+        handle_ws_frame(&context, &client, controlled_frame(binary)),
     )
     .await
     .unwrap());
@@ -484,9 +504,11 @@ async fn frame_binary_admission() {
 async fn assert_frame_drain(binary: bool) {
     let (context, dispatcher) = controlled_context(true);
     let mut events = context.broadcaster.subscribe();
+    let (client, mut replies) = context.broadcaster.subscribe_client(true);
     let task_context = context.clone();
-    let mut frame =
-        tokio::spawn(async move { handle_ws_frame(&task_context, controlled_frame(binary)).await });
+    let mut frame = tokio::spawn(async move {
+        handle_ws_frame(&task_context, &client, controlled_frame(binary)).await
+    });
     tokio::time::timeout(Duration::from_secs(1), dispatcher.entered.acquire())
         .await
         .expect("port not entered")
@@ -512,11 +534,16 @@ async fn assert_frame_drain(binary: bool) {
     if !binary {
         assert_eq!(observed_event(&mut events).await["event"], "command_effect");
         assert_eq!(
-            observed_event(&mut events).await,
+            observed_event(&mut replies).await["event"],
+            "command_effect"
+        );
+        assert_eq!(
+            observed_event(&mut replies).await,
             serde_json::json!({"event": "__cmd_response", "payload": {
                 "id": 42, "data": {"sentinel": [42, "sentinel", {"nested": true}]}
             }})
         );
+        assert!(events.try_recv().is_err());
     }
     tokio::time::timeout(Duration::from_secs(1), drain)
         .await
@@ -562,6 +589,23 @@ fn real_adapter_state() -> (tauri::App, commands::WsState) {
     (app, state)
 }
 
+/// Registers in `app` every state a board click takes from it. Returns the server handle.
+fn manage_board_states(app: &tauri::App, state: &commands::WsState) -> crate::WebServerHandle {
+    let handle = crate::WebServerHandle::default();
+    assert!(app.manage(handle.clone()));
+    assert!(app.manage(Arc::new(WebAccessToken::new(TOKEN.to_string()))));
+    assert!(app.manage(Arc::clone(&state.session_mgr)));
+    assert!(app.manage(Arc::clone(&state.pty_mgr)));
+    assert!(app.manage(state.broadcaster.clone()));
+    assert!(app.manage(crate::shutdown::ShutdownSignal::new()));
+    assert!(
+        app.manage(command_port::ManagedWebCommandDispatcher(Arc::new(
+            commands::WebCommandsDispatcher::new(state.clone()),
+        )))
+    );
+    handle
+}
+
 fn begin_test_generation(
     handle: &crate::WebServerHandle,
     state: &commands::WsState,
@@ -570,12 +614,13 @@ fn begin_test_generation(
     crate::commands::config::begin_web_server_start(
         handle.clone(),
         Arc::clone(&state.settings),
-        Arc::new(WebAccessToken::new("p02-loopback-token".to_string())),
+        Arc::new(WebAccessToken::new(TOKEN.to_string())),
         Arc::clone(&state.session_mgr),
         Arc::clone(&state.pty_mgr),
         state.broadcaster.clone(),
         app.clone(),
         crate::shutdown::ShutdownSignal::new(),
+        crate::commands::config::WebServerBindRule::Configured,
     )
 }
 
@@ -589,13 +634,50 @@ async fn stopped_generation(handle: &crate::WebServerHandle) {
     .expect("generation did not settle Stopped");
 }
 
-async fn loopback_client(port: u16) -> tokio::net::TcpStream {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let mut client = tokio::net::TcpStream::connect(("127.0.0.1", port))
+const TOKEN: &str = "p02-loopback-token";
+
+async fn start_ws_server(
+    dispatcher: Arc<dyn WebCommandDispatcher>,
+    broadcaster: WsBroadcaster,
+) -> (u16, CancellationToken) {
+    let stop = CancellationToken::new();
+    let admission = Arc::new(WebSocketAdmission::new(stop.clone()));
+    assert!(admission.open(&crate::shutdown::ShutdownSignal::new()));
+    let router = build_router(
+        Arc::new(WebAccessToken::new(TOKEN.to_string())),
+        Arc::new(tokio::sync::RwLock::new(SessionManager::new())),
+        dispatcher,
+        broadcaster,
+        admission,
+        stop.clone(),
+        None,
+    );
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await
         .unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let shutdown = stop.clone();
+    tokio::spawn(async move {
+        axum::serve(listener, router)
+            .with_graceful_shutdown(shutdown.cancelled_owned())
+            .await
+            .unwrap();
+    });
+    (port, stop)
+}
+
+async fn ws_connect(port: u16, token: Option<&str>) -> TcpStream {
+    ws_handshake(port, token, 101).await
+}
+
+async fn ws_handshake(port: u16, token: Option<&str>, expected_status: u16) -> TcpStream {
+    let query = token
+        .map(|token| format!("?token={token}"))
+        .unwrap_or_default();
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let request = format!(
-        "GET /ws?token=p02-loopback-token HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
+        "GET /ws{query} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\
          Upgrade: websocket\r\nConnection: Upgrade\r\n\
          Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
     );
@@ -604,33 +686,50 @@ async fn loopback_client(port: u16) -> tokio::net::TcpStream {
     while !response.ends_with(b"\r\n\r\n") {
         response.push(client.read_u8().await.unwrap());
     }
-    assert!(String::from_utf8_lossy(&response).starts_with("HTTP/1.1 101"));
+    let headers = String::from_utf8_lossy(&response);
+    assert!(
+        headers.starts_with(&format!("HTTP/1.1 {expected_status} ")),
+        "{headers}"
+    );
     client
 }
 
 async fn real_command_response(client: &mut tokio::net::TcpStream) -> serde_json::Value {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    let request = br#"{"id":73,"cmd":"list_sessions","args":{}}"#;
-    // RFC6455 client frames must be masked; a zero mask preserves these payload bytes.
-    let mut frame = vec![
-        0x81,
-        0x80 | u8::try_from(request.len()).unwrap(),
-        0,
-        0,
-        0,
-        0,
-    ];
-    frame.extend_from_slice(request);
+    ws_send_text(client, r#"{"id":73,"cmd":"list_sessions","args":{}}"#).await;
+    ws_read_json(client).await
+}
+
+async fn ws_send_text(client: &mut TcpStream, request: &str) {
+    use tokio::io::AsyncWriteExt;
+    let length = u16::try_from(request.len()).unwrap();
+    let mut frame = vec![0x81];
+    if length <= 125 {
+        frame.push(0x80 | u8::try_from(length).unwrap());
+    } else {
+        frame.push(0x80 | 126);
+        frame.extend_from_slice(&length.to_be_bytes());
+    }
+    // A zero mask preserves the payload bytes.
+    frame.extend_from_slice(&[0; 4]);
+    frame.extend_from_slice(request.as_bytes());
     client.write_all(&frame).await.unwrap();
-    assert_eq!(client.read_u8().await.unwrap(), 0x81);
-    let length = match client.read_u8().await.unwrap() {
-        126 => usize::from(client.read_u16().await.unwrap()),
-        n @ 0..=125 => usize::from(n),
-        n => panic!("unexpected frame length {n}"),
-    };
-    let mut payload = vec![0; length];
-    client.read_exact(&mut payload).await.unwrap();
-    serde_json::from_slice(&payload).unwrap()
+}
+
+async fn ws_read_json(client: &mut TcpStream) -> Value {
+    use tokio::io::AsyncReadExt;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        assert_eq!(client.read_u8().await.unwrap(), 0x81);
+        let length = match client.read_u8().await.unwrap() {
+            126 => usize::from(client.read_u16().await.unwrap()),
+            n @ 0..=125 => usize::from(n),
+            n => panic!("unexpected frame length {n}"),
+        };
+        let mut payload = vec![0; length];
+        client.read_exact(&mut payload).await.unwrap();
+        serde_json::from_slice(&payload).unwrap()
+    })
+    .await
+    .unwrap()
 }
 
 #[tokio::test]
@@ -664,7 +763,7 @@ async fn disabled_web_settings_allow_manual_start_with_registered_adapter() {
         handle.snapshot().endpoint,
         Some(("127.0.0.1".to_string(), port))
     );
-    let mut client = tokio::time::timeout(Duration::from_secs(1), loopback_client(port))
+    let mut client = tokio::time::timeout(Duration::from_secs(1), ws_connect(port, Some(TOKEN)))
         .await
         .unwrap();
     assert_eq!(
@@ -762,4 +861,75 @@ fn bootstrap_registers_dispatcher_unconditionally_before_autostart() {
     assert!(position < enabled && enabled < start);
     assert!(region[position..enabled]
         .contains("returnErr(\"Webcommanddispatcherisalreadyregistered\".into());"));
+}
+
+struct EchoPage;
+
+impl commands::UiAutomationPageOperations for EchoPage {
+    fn ui_automation_enabled(&self) -> bool {
+        true
+    }
+    fn ui_automation_page_ready(&self, _: &WsClient, _: Option<&str>) -> Result<(), String> {
+        Ok(())
+    }
+    fn ui_automation_page_complete(&self, _: &WsClient, _: Value) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+impl WebCommandDispatcher for EchoPage {
+    fn dispatch<'a>(
+        &'a self,
+        client: &'a WsClient,
+        id: u64,
+        cmd: &'a str,
+        args: &'a Value,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Value> + Send + 'a>> {
+        Box::pin(async move {
+            match commands::dispatch_ui_automation_command(Some(self), client, cmd, args) {
+                Some(Ok(result)) => json!({"id":id,"result":result}),
+                Some(Err(error)) => json!({"id":id,"error":error}),
+                None => json!({"id":id,"result":cmd}),
+            }
+        })
+    }
+    fn binary<'a>(
+        &'a self,
+        _: &'a [u8],
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+        panic!("unexpected binary")
+    }
+}
+
+#[tokio::test]
+async fn command_replies_reach_only_the_requesting_connection() {
+    let broadcaster = WsBroadcaster::new();
+    let (port, stop) = start_ws_server(Arc::new(EchoPage), broadcaster.clone()).await;
+    let mut a = ws_connect(port, Some(TOKEN)).await;
+    let mut b = ws_connect(port, Some(TOKEN)).await;
+    ws_send_text(&mut a, r#"{"id":1,"cmd":"echo-a"}"#).await;
+    ws_send_text(&mut b, r#"{"id":1,"cmd":"echo-b"}"#).await;
+    for (socket, cmd) in [(&mut a, "echo-a"), (&mut b, "echo-b")] {
+        let reply = ws_read_json(socket).await;
+        assert_eq!(reply["event"], "__cmd_response");
+        assert_eq!(reply["payload"]["data"], json!({"id":1,"result":cmd}));
+    }
+    broadcaster.broadcast_event("probe", &json!(1));
+    for socket in [&mut a, &mut b] {
+        assert_eq!(ws_read_json(socket).await["event"], "probe");
+    }
+    stop.cancel();
+}
+
+#[tokio::test]
+async fn automation_commands_need_the_web_token() {
+    let (port, stop) = start_ws_server(Arc::new(EchoPage), WsBroadcaster::new()).await;
+    for token in [None, Some("not-the-token")] {
+        ws_handshake(port, token, 404).await;
+    }
+    let mut socket = ws_connect(port, Some(TOKEN)).await;
+    ws_send_text(&mut socket, r#"{"id":1,"cmd":"ui_automation_enabled"}"#).await;
+    let data = &ws_read_json(&mut socket).await["payload"]["data"];
+    assert_eq!(data["result"], true);
+    stop.cancel();
 }

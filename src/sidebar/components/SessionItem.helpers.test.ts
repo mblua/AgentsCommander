@@ -31,9 +31,12 @@ describe("SessionItem helpers", () => {
     [false, false, null, false, "session-item-mic    disabled"],
     [true, true, "x", false, "session-item-mic recording processing error disabled"],
     [false, false, "", true, "session-item-mic    "],
-  ])("micButtonClass(%j, %j, %j, %j)", (recording, processing, micError, voiceEnabled, expected) => {
-    expect(micButtonClass(recording, processing, micError, voiceEnabled)).toBe(expected);
-  });
+  ])(
+    "micButtonClass(%j, %j, %j, %j)",
+    (recording, processing, micError, voiceEnabled, expected) => {
+      expect(micButtonClass(recording, processing, micError, voiceEnabled)).toBe(expected);
+    }
+  );
 
   it("micButtonTitle keeps the old check order and lazy reads", () => {
     const recording = vi.fn(() => true);
@@ -98,7 +101,10 @@ describe("SessionItem helpers", () => {
     ["solo", undefined, "solo", "solo"],
     ["", undefined, "sess-name", "sess-name"],
   ])("sessionDisplayName/sessionChipName(%j, %j)", (wd, originProject, display, chip) => {
-    const full = sessionDisplayName({ workingDirectory: wd, name: "sess-name" }, origin(originProject));
+    const full = sessionDisplayName(
+      { workingDirectory: wd, name: "sess-name" },
+      origin(originProject)
+    );
     expect(full).toBe(display);
     expect(sessionChipName(full, wd, origin(originProject))).toBe(chip);
   });

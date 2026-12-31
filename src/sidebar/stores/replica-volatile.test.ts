@@ -15,11 +15,11 @@ import {
 // matching, set/clear semantics) plus the new one: reads are reactive and
 // fine-grained, so a badge/pill updates WITHOUT re-creating its row.
 
-const COORD_A = "C:\\Users\\Maria\\Project\\.ac\\wg-1-team\\__agent_coord-a";
-const COORD_B = "C:\\Users\\Maria\\Project\\.ac\\wg-2-team\\__agent_coord-b";
+const COORD_A = "C:\\Users\\Tester\\Project\\.ac\\wg-1-team\\__agent_coord-a";
+const COORD_B = "C:\\Users\\Tester\\Project\\.ac\\wg-2-team\\__agent_coord-b";
 // Same replica as COORD_A but lower-cased with forward slashes, as the backend
 // session working_directory arrives on the clock/auto-close events.
-const COORD_A_EVENT = "c:/users/maria/project/.ac/wg-1-team/__agent_coord-a";
+const COORD_A_EVENT = "c:/users/tester/project/.ac/wg-1-team/__agent_coord-a";
 
 describe("replicaVolatileStore", () => {
   beforeEach(() => {

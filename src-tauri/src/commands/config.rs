@@ -4,7 +4,7 @@
 //! Defines `get_agent_help` and `fetch_home_markdown` (size- and time-bounded fetch) here.
 //! Owns no settings state; persistence is delegated to `crate::config::settings`.
 
-use crate::config::settings::SettingsFileTarget;
+use crate::config::settings::instance::{instance_settings_target, SettingsFileTarget};
 use std::time::Duration;
 use tauri::State;
 
@@ -103,21 +103,29 @@ pub(crate) use profile_selection::{
     preview_selection_lock_removal_inner, set_replica_selection_default_inner,
 };
 
+mod web_remote;
+pub(crate) use self::web_remote::dispatch_web_remote;
+pub use self::web_remote::{
+    __cmd__open_web_remote, __tauri_command_name_open_web_remote, open_web_remote,
+};
+
 mod web_server;
-pub(crate) use self::web_server::authorized_web_page_url;
-pub(crate) use self::web_server::begin_web_server_start;
 pub use self::web_server::{
     __cmd__api_server_status, __cmd__get_web_server_owned_status, __cmd__get_web_server_status,
-    __cmd__list_web_server_interfaces, __cmd__mint_api_client, __cmd__open_web_remote,
-    __cmd__start_api_server, __cmd__start_web_server, __cmd__stop_api_server,
-    __cmd__stop_web_server, __tauri_command_name_api_server_status,
-    __tauri_command_name_get_web_server_owned_status, __tauri_command_name_get_web_server_status,
-    __tauri_command_name_list_web_server_interfaces, __tauri_command_name_mint_api_client,
-    __tauri_command_name_open_web_remote, __tauri_command_name_start_api_server,
+    __cmd__list_web_server_interfaces, __cmd__mint_api_client, __cmd__start_api_server,
+    __cmd__start_web_server, __cmd__stop_api_server, __cmd__stop_web_server,
+    __tauri_command_name_api_server_status, __tauri_command_name_get_web_server_owned_status,
+    __tauri_command_name_get_web_server_status, __tauri_command_name_list_web_server_interfaces,
+    __tauri_command_name_mint_api_client, __tauri_command_name_start_api_server,
     __tauri_command_name_start_web_server, __tauri_command_name_stop_api_server,
     __tauri_command_name_stop_web_server, api_server_status, get_web_server_owned_status,
-    get_web_server_status, list_web_server_interfaces, mint_api_client, open_web_remote,
-    start_api_server, start_web_server, stop_api_server, stop_web_server,
+    get_web_server_status, list_web_server_interfaces, mint_api_client, start_api_server,
+    start_web_server, stop_api_server, stop_web_server,
+};
+pub(crate) use self::web_server::{
+    begin_loopback_web_server_start, begin_web_server_start, is_tcp_listening,
+    resolve_web_server_owned_status, running_web_page_url, WebServerBindRule,
+    WebServerOwnershipState, WEB_SERVER_NOT_LOCAL,
 };
 
 mod preferences;
@@ -135,6 +143,7 @@ pub use preferences::{
 pub(crate) use preferences::{
     move_coding_agent_event_payload, move_coding_agent_inner_with_saver,
     persist_narrow_settings_update, reorder_coding_agent_inner_with_saver, set_rail_collapse_inner,
+    set_theme_light_inner,
 };
 
 mod agent_update;
@@ -154,10 +163,9 @@ mod agent_file_source;
 #[cfg(test)]
 use self::web_server::{
     api_server_probe_addr, build_web_server_owned_status, classify_virtual_interface,
-    ensure_web_remote_open_allowed, is_tcp_listening, is_tcp_socket_listening,
-    map_web_server_interfaces, mint_api_client_with_path, resolve_web_server_owned_status,
-    select_current_bind_failure, stop_web_server_handle, web_remote_url, web_server_probe_addr,
-    WebServerOwnershipState, MINT_API_CLIENT_DEFAULT_TTL_HOURS, MINT_API_CLIENT_MAX_TTL_DAYS,
+    ensure_web_remote_open_allowed, is_tcp_socket_listening, map_web_server_interfaces,
+    mint_api_client_with_path, select_current_bind_failure, stop_web_server_handle, web_remote_url,
+    web_server_probe_addr, MINT_API_CLIENT_DEFAULT_TTL_HOURS, MINT_API_CLIENT_MAX_TTL_DAYS,
     MINT_API_CLIENT_NOTE,
 };
 #[cfg(test)]
@@ -259,7 +267,7 @@ pub struct AgentHelpOverlayPayload {
 pub(crate) fn agent_help_overlay_payload(
     target: Option<SettingsFileTarget>,
 ) -> AgentHelpOverlayPayload {
-    let Some(target) = target.or_else(crate::config::settings::instance_settings_target) else {
+    let Some(target) = target.or_else(instance_settings_target) else {
         return AgentHelpOverlayPayload {
             local: None,
             remote: None,

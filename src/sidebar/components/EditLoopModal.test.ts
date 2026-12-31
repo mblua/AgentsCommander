@@ -150,7 +150,10 @@ describe("EditLoopModal", () => {
       nextDueAt: "2026-06-14T12:00:00Z",
       upcoming: ["2026-06-14T12:00:00Z"],
     });
-    m.update.mockResolvedValue({ summary: loopSummary, promptBody: "Full prompt body from config" });
+    m.update.mockResolvedValue({
+      summary: loopSummary,
+      promptBody: "Full prompt body from config"
+    });
     m.reloadProject.mockResolvedValue(undefined);
   });
 
@@ -181,7 +184,9 @@ describe("EditLoopModal", () => {
     await settle();
 
     expect(LoopAPI.getConfig).toHaveBeenCalledWith("C:\\Project", "weekday-standup");
-    expect(document.querySelector<HTMLTextAreaElement>('[data-ac-testid="loop.edit.prompt"]')?.value).toBe(
+    expect(
+      document.querySelector<HTMLTextAreaElement>('[data-ac-testid="loop.edit.prompt"]')?.value
+    ).toBe(
       "Full prompt body from config",
     );
 
@@ -223,48 +228,63 @@ describe("EditLoopModal", () => {
     renderModal(loopWith({ busyCoordinator: "skip" }));
     await settle();
 
-    expect(document.querySelector<HTMLInputElement>('[data-ac-testid="loop.edit.forceInject"]')?.checked).toBe(true);
+    expect(
+      document.querySelector<HTMLInputElement>('[data-ac-testid="loop.edit.forceInject"]')?.checked
+    ).toBe(true);
     await clickSave();
 
     expect(LoopAPI.update).toHaveBeenCalledWith("C:\\Project", "weekday-standup", {});
   });
 
-  it("preserves loaded skip policy without sending busyCoordinator when the checkbox is untouched", async () => {
-    renderModal(loopWith({ busyCoordinator: "skip" }));
-    await settle();
+  it(
+    "preserves loaded skip policy without sending busyCoordinator when the checkbox is untouched",
+    async () => {
+      renderModal(loopWith({ busyCoordinator: "skip" }));
+      await settle();
 
-    expect(document.querySelector<HTMLInputElement>('[data-ac-testid="loop.edit.forceInject"]')?.checked).toBe(false);
-    expect(document.body.textContent).toContain("Existing busy policy is skip");
-    await clickSave();
+      expect(
+        document.querySelector<HTMLInputElement>('[data-ac-testid="loop.edit.forceInject"]')
+          ?.checked
+      ).toBe(false);
+      expect(document.body.textContent).toContain("Existing busy policy is skip");
+      await clickSave();
 
-    expect(LoopAPI.update).toHaveBeenCalledWith("C:\\Project", "weekday-standup", {});
-  });
+      expect(LoopAPI.update).toHaveBeenCalledWith("C:\\Project", "weekday-standup", {});
+    }
+  );
 
-  it("renders the accumulate control checked or unchecked from the loaded session start", async () => {
-    m.getConfig.mockResolvedValue({
-      summary: loopWith({ sessionStart: "accumulate" }),
-      promptBody: "Full prompt body from config",
-    });
+  it(
+    "renders the accumulate control checked or unchecked from the loaded session start",
+    async () => {
+      m.getConfig.mockResolvedValue({
+        summary: loopWith({ sessionStart: "accumulate" }),
+        promptBody: "Full prompt body from config",
+      });
 
-    renderModal(loopWith({ sessionStart: "accumulate" }));
-    await settle();
+      renderModal(loopWith({ sessionStart: "accumulate" }));
+      await settle();
 
-    expect(document.querySelector<HTMLInputElement>('[data-ac-testid="loop.edit.accumulate"]')?.checked).toBe(true);
+      expect(
+        document.querySelector<HTMLInputElement>('[data-ac-testid="loop.edit.accumulate"]')?.checked
+      ).toBe(true);
 
-    dispose?.();
-    dispose = undefined;
-    document.body.innerHTML = "";
+      dispose?.();
+      dispose = undefined;
+      document.body.innerHTML = "";
 
-    m.getConfig.mockResolvedValue({
-      summary: loopWith({ sessionStart: "fresh" }),
-      promptBody: "Full prompt body from config",
-    });
+      m.getConfig.mockResolvedValue({
+        summary: loopWith({ sessionStart: "fresh" }),
+        promptBody: "Full prompt body from config",
+      });
 
-    renderModal(loopWith({ sessionStart: "fresh" }));
-    await settle();
+      renderModal(loopWith({ sessionStart: "fresh" }));
+      await settle();
 
-    expect(document.querySelector<HTMLInputElement>('[data-ac-testid="loop.edit.accumulate"]')?.checked).toBe(false);
-  });
+      expect(
+        document.querySelector<HTMLInputElement>('[data-ac-testid="loop.edit.accumulate"]')?.checked
+      ).toBe(false);
+    }
+  );
 
   it("sends no sessionStart key for a name-only edit", async () => {
     m.getConfig.mockResolvedValue({
@@ -300,17 +320,20 @@ describe("EditLoopModal", () => {
     });
   });
 
-  it("sends sessionStart accumulate without touching busyCoordinator when the control is checked", async () => {
-    renderModal();
-    await settle();
+  it(
+    "sends sessionStart accumulate without touching busyCoordinator when the control is checked",
+    async () => {
+      renderModal();
+      await settle();
 
-    setCheckbox('[data-ac-testid="loop.edit.accumulate"]', true);
-    await clickSave();
+      setCheckbox('[data-ac-testid="loop.edit.accumulate"]', true);
+      await clickSave();
 
-    expect(LoopAPI.update).toHaveBeenCalledWith("C:\\Project", "weekday-standup", {
-      sessionStart: "accumulate",
-    });
-  });
+      expect(LoopAPI.update).toHaveBeenCalledWith("C:\\Project", "weekday-standup", {
+        sessionStart: "accumulate",
+      });
+    }
+  );
 
   it("sends no sessionStart key for a name-only edit when the summary prop is stale", async () => {
     m.getConfig.mockResolvedValue({
@@ -321,7 +344,9 @@ describe("EditLoopModal", () => {
     renderModal(loopWith({ sessionStart: "fresh" }));
     await settle();
 
-    expect(document.querySelector<HTMLInputElement>('[data-ac-testid="loop.edit.accumulate"]')?.checked).toBe(true);
+    expect(
+      document.querySelector<HTMLInputElement>('[data-ac-testid="loop.edit.accumulate"]')?.checked
+    ).toBe(true);
 
     changeInput('[data-ac-testid="loop.edit.name"]', "Renamed standup");
     await clickSave();

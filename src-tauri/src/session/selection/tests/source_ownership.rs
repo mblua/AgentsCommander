@@ -348,10 +348,11 @@ fn the_lifecycle_mutation_helper_owns_status_only_in_its_commit_module() {
 #[test]
 fn coordinator_jobs_are_typed_data_without_managed_handles_or_futures() {
     let source = include_str!("../../selection.rs");
+    let envelope = include_str!("../envelope.rs");
     assert!(
-        coordinator_job_handle_violations(source).is_empty(),
+        coordinator_job_handle_violations(envelope).is_empty(),
         "CoordinatorJob contains a managed handle or arbitrary executable field: {:?}",
-        coordinator_job_handle_violations(source)
+        coordinator_job_handle_violations(envelope)
     );
     let fixture = include_str!("../../create_contracts/fixture.rs");
     let opaque = &source[source.find("pub(crate) struct OpaqueFixtureInput").unwrap()

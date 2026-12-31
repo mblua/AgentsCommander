@@ -72,71 +72,77 @@ describe("projectStore context-template updates", () => {
     expect(projectStore.current?.contextTemplateUpdates).toEqual([second]);
   });
 
-  it("removeContextTemplateUpdate removes only the exact (project, filename, default, file) match", async () => {
-    const projectA = "C:\\ProjectA";
-    const projectB = "C:\\ProjectB";
+  it(
+    "removeContextTemplateUpdate removes only the exact (project, filename, default, file) match",
+    async () => {
+      const projectA = "C:\\ProjectA";
+      const projectB = "C:\\ProjectB";
 
-    // Project A: the modal being resolved (file-a) plus a NEWER pending update
-    // for the same filename+default but a different file hash (the user edited
-    // the template again before resolving). The newer one must survive.
-    const aRemove = update({ projectPath: projectA, currentFileSha256: "file-a" });
-    const aKeepNewer = update({ projectPath: projectA, currentFileSha256: "file-b" });
-    // Project B: an update whose key shape is identical to aRemove but in a
-    // different project. Must survive (removal is project-scoped).
-    const bSameKeyShape = update({ projectPath: projectB, currentFileSha256: "file-a" });
+      // Project A: the modal being resolved (file-a) plus a NEWER pending update
+      // for the same filename+default but a different file hash (the user edited
+      // the template again before resolving). The newer one must survive.
+      const aRemove = update({ projectPath: projectA, currentFileSha256: "file-a" });
+      const aKeepNewer = update({ projectPath: projectA, currentFileSha256: "file-b" });
+      // Project B: an update whose key shape is identical to aRemove but in a
+      // different project. Must survive (removal is project-scoped).
+      const bSameKeyShape = update({ projectPath: projectB, currentFileSha256: "file-a" });
 
-    const fake = new FakeTransport();
-    fake.onInvoke("open_project", (args) => ({
-      path: args.path as string,
-      registered: true,
-      created: false,
-    }));
-    fake.onInvoke("discover_project", (args) => {
-      if (args.path === projectA) {
-        return discovery({ contextTemplateUpdates: [aRemove, aKeepNewer] });
-      }
-      return discovery({ contextTemplateUpdates: [bSameKeyShape] });
-    });
-    restore = __setTransportForTests(fake);
+      const fake = new FakeTransport();
+      fake.onInvoke("open_project", (args) => ({
+        path: args.path as string,
+        registered: true,
+        created: false,
+      }));
+      fake.onInvoke("discover_project", (args) => {
+        if (args.path === projectA) {
+          return discovery({ contextTemplateUpdates: [aRemove, aKeepNewer] });
+        }
+        return discovery({ contextTemplateUpdates: [bSameKeyShape] });
+      });
+      restore = __setTransportForTests(fake);
 
-    await projectStore.loadProject(projectA);
-    await projectStore.loadProject(projectB);
-    expect(findProject(projectA)?.contextTemplateUpdates).toHaveLength(2);
-    expect(findProject(projectB)?.contextTemplateUpdates).toHaveLength(1);
+      await projectStore.loadProject(projectA);
+      await projectStore.loadProject(projectB);
+      expect(findProject(projectA)?.contextTemplateUpdates).toHaveLength(2);
+      expect(findProject(projectB)?.contextTemplateUpdates).toHaveLength(1);
 
-    projectStore.removeContextTemplateUpdate(
-      aRemove.projectPath,
-      aRemove.filename,
-      aRemove.currentDefaultSha256,
-      aRemove.currentFileSha256,
-    );
+      projectStore.removeContextTemplateUpdate(
+        aRemove.projectPath,
+        aRemove.filename,
+        aRemove.currentDefaultSha256,
+        aRemove.currentFileSha256,
+      );
 
-    const remainingA = findProject(projectA)?.contextTemplateUpdates ?? [];
-    expect(remainingA).toHaveLength(1);
-    // grinch fix #5: the newer edit (different file hash) must NOT be dropped.
-    expect(remainingA).toContainEqual(aKeepNewer);
-    expect(remainingA).not.toContainEqual(aRemove);
-    // Project scoping: B's identical-key-shape update is untouched.
-    expect(findProject(projectB)?.contextTemplateUpdates).toEqual([bSameKeyShape]);
-  });
+      const remainingA = findProject(projectA)?.contextTemplateUpdates ?? [];
+      expect(remainingA).toHaveLength(1);
+      // grinch fix #5: the newer edit (different file hash) must NOT be dropped.
+      expect(remainingA).toContainEqual(aKeepNewer);
+      expect(remainingA).not.toContainEqual(aRemove);
+      // Project scoping: B's identical-key-shape update is untouched.
+      expect(findProject(projectB)?.contextTemplateUpdates).toEqual([bSameKeyShape]);
+    }
+  );
 
-  it("removeContextTemplateUpdate is a no-op when filename/default/file do not all match", async () => {
-    const fake = new FakeTransport();
-    const pending = update({ currentFileSha256: "file-a", currentDefaultSha256: "default-2" });
-    fake.resolve("open_project", { path: projectPath, registered: true, created: false });
-    fake.resolve("discover_project", discovery({ contextTemplateUpdates: [pending] }));
-    restore = __setTransportForTests(fake);
+  it(
+    "removeContextTemplateUpdate is a no-op when filename/default/file do not all match",
+    async () => {
+      const fake = new FakeTransport();
+      const pending = update({ currentFileSha256: "file-a", currentDefaultSha256: "default-2" });
+      fake.resolve("open_project", { path: projectPath, registered: true, created: false });
+      fake.resolve("discover_project", discovery({ contextTemplateUpdates: [pending] }));
+      restore = __setTransportForTests(fake);
 
-    await projectStore.loadProject(projectPath);
+      await projectStore.loadProject(projectPath);
 
-    // Same filename+default, but a stale file hash → keep (this is exactly the
-    // scenario the exact-key guard protects against).
-    projectStore.removeContextTemplateUpdate(
-      projectPath,
-      "Context.coordinator.md",
-      "default-2",
-      "stale-file-hash",
-    );
-    expect(projectStore.current?.contextTemplateUpdates).toEqual([pending]);
-  });
+      // Same filename+default, but a stale file hash → keep (this is exactly the
+      // scenario the exact-key guard protects against).
+      projectStore.removeContextTemplateUpdate(
+        projectPath,
+        "Context.coordinator.md",
+        "default-2",
+        "stale-file-hash",
+      );
+      expect(projectStore.current?.contextTemplateUpdates).toEqual([pending]);
+    }
+  );
 });

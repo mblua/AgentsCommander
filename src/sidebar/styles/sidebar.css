@@ -681,6 +681,88 @@ html, body, #root {
 
 .webserver-bind-option.nested { padding-left: 28px; }
 
+.webserver-tailscale-badge {
+  display: inline-block;
+  margin: 0 12px 6px;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  max-width: calc(100% - 24px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.webserver-tailscale-badge-serve {
+  color: #10b981;
+  background: rgba(16, 185, 129, 0.12);
+}
+
+.webserver-tailscale-badge-direct {
+  color: var(--sidebar-accent);
+  background: rgba(0, 212, 255, 0.12);
+}
+
+.webserver-tailscale-hint {
+  margin: 2px 12px 6px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: var(--sidebar-surface);
+  border: 1px solid var(--sidebar-border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.webserver-tailscale-hint-title {
+  color: var(--titlebar-fg);
+  font-size: 10px;
+  line-height: 1.3;
+}
+
+.webserver-tailscale-cmd-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+
+.webserver-tailscale-cmd {
+  font-family: "Cascadia Code", "JetBrains Mono", monospace;
+  font-size: 10px;
+  color: var(--sidebar-fg);
+  background: var(--sidebar-bg);
+  border: 1px solid var(--sidebar-border);
+  border-radius: 3px;
+  padding: 2px 5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.webserver-tailscale-loopback-note {
+  color: #ffaa00;
+  font-size: 10px;
+  line-height: 1.3;
+}
+
+.webserver-tailscale-tip {
+  padding: 0 12px 6px;
+  color: var(--titlebar-fg);
+  font-size: 10px;
+  line-height: 1.3;
+  opacity: 0.7;
+}
+
+.webserver-token-warning {
+  padding: 2px 12px 6px;
+  color: #ffaa00;
+  font-size: 10px;
+  line-height: 1.35;
+}
+
 /* Team Filter */
 .team-filter {
   display: flex;
@@ -6144,6 +6226,22 @@ html.light-theme[data-sidebar-style="card-sections"] .ac-wg-subgroup.working {
   outline-offset: -3px;
 }
 
+/* `Show Room` found this row. */
+.ac-row-key-proxy.room-revealed {
+  outline-offset: -3px;
+  animation: room-revealed 500ms ease-out 3;
+}
+
+@keyframes room-revealed {
+  0%, 100% { outline: 2px solid transparent; }
+  50% { outline: 2px solid var(--sidebar-accent); }
+}
+
+/* One steady outline, 1.5 s, instead of the blink. */
+@media (prefers-reduced-motion: reduce) {
+  .ac-row-key-proxy.room-revealed { animation: room-revealed 3s step-start; }
+}
+
 /* One stacking context, explicit order: activation 0 < toggle 1 < every lifted name 2.
    The lifted names sit ABOVE the toggle: it is a rail-width band that paints nothing, so
    anything it covered would be unreachable by mouse. The set is the census of what the
@@ -6298,6 +6396,8 @@ html.light-theme .webserver-alert-title,
 html.light-theme .webserver-bind-value.invalid,
 html.light-theme .webserver-bind-note.bad,
 html.light-theme .webserver-validation,
+html.light-theme .webserver-tailscale-loopback-note,
+html.light-theme .webserver-token-warning,
 html.light-theme .profile-badge--tier,
 html.light-theme .profile-outdated-badge,
 html.light-theme .orphan-notice,
@@ -6323,6 +6423,16 @@ html.light-theme .agent-modal-item-badges [data-agent="Codex"],
 html.light-theme .ac-discovery-badge.coord-idle.green,
 html.light-theme .onboarding-done-icon {
   color: #0f7a4d;
+}
+
+html.light-theme .webserver-tailscale-badge-serve {
+  color: #0f7a4d;
+  background: rgba(15, 122, 77, 0.12);
+}
+
+html.light-theme .webserver-tailscale-badge-direct {
+  color: #0b5ed7;
+  background: rgba(11, 94, 215, 0.1);
 }
 
 html.light-theme .session-item-mic:hover,

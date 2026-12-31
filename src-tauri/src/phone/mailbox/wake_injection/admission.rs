@@ -188,6 +188,7 @@ pub(crate) fn checked_peer_payload(payload: String) -> Result<String, String> {
 pub(crate) fn body_depends_on_backend(msg: &OutboxMessage, origin: WakeDeliveryOrigin) -> bool {
     msg.command.is_none()
         && origin == WakeDeliveryOrigin::FilesystemPoller
+        && !crate::config::root_agent::is_root_agent_target(&msg.to)
         && crate::phone::messaging::parse_file_notification(&msg.body).is_some()
 }
 /// True when a session created from `plan` runs in a container.

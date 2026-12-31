@@ -72,6 +72,9 @@ pub(crate) const COORDINATOR_CLOCKS_TMP_GLOB: &str = "coordinator_clocks.json.*.
 // P02: per-replica Unleash flag store and its write lock.
 pub(crate) const UNLEASHED_REPLICAS_FILE_NAME: &str = "unleashed-replicas.json";
 pub(crate) const UNLEASHED_REPLICAS_LOCK_NAME: &str = ".unleashed-replicas.json.lock";
+// Rooms that are working or stopped, and the store's write lock.
+pub(crate) const ROOM_STOPS_FILE_NAME: &str = "room-stops.json";
+pub(crate) const ROOM_STOPS_LOCK_NAME: &str = ".room-stops.json.lock";
 pub(crate) const TEMP_ROOM_GROUPS_FILE_NAME: &str = "temp-room-groups.json";
 pub(crate) const TEMP_ROOM_GROUPS_LOCK_NAME: &str = ".temp-room-groups.json.lock";
 pub(crate) const DEBUG_LOGS_FILE_NAME: &str = "debug-logs.txt";
@@ -432,3 +435,7 @@ pub(crate) fn publication_temp_name_for_destination(
 ) -> String {
     format!(".{destination_file_name}.{pid}.{counter}.tmp")
 }
+
+pub(crate) const PROJECT_COLORS_FILE: &str = "project-colors.json";
+pub(crate) const PROJECT_COLORS_LOCK: &str = ".project-colors.json.lock";
+pub(crate) const PROJECT_COLORS_TRANSACTION: &str = ".project-colors.transaction.lock";

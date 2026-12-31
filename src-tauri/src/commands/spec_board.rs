@@ -1,4 +1,4 @@
-//! Tauri commands for the Spec Board Mermaid editor: new, open, save, update content,
+//! Tauri commands for the Spec Board Markdown editor: new, open, save, update content,
 //! snapshots, conflict resolution (`spec_board_apply_external`, `spec_board_keep_mine`)
 //! and close.
 //! Owns `SpecBoardManager` (open documents and their watch tasks) and polls files for
@@ -18,7 +18,7 @@ use tokio::task::JoinHandle;
 
 use crate::config::settings::{AppSettings, SettingsState};
 use crate::spec_board::types::SnapshotFile;
-pub use crate::spec_board::types::{SpecBoardFileKind, SpecBoardSnapshot, SpecBoardSnapshotSource};
+pub use crate::spec_board::types::{SpecBoardSnapshot, SpecBoardSnapshotSource};
 use crate::spec_board::{
     initialize_document_dirs, metadata_fingerprint, prepare_default_spec_directory, read_open_spec,
     read_saved_spec, read_watched_spec, save_spec_content, MAX_FILE_BYTES,
@@ -35,7 +35,7 @@ use crate::spec_board::{
 use paths::path_compare_key;
 use paths::{resolve_repo_root, validate_existing_user_path, validate_new_or_existing_user_path};
 
-const STARTER_CONTENT: &str = "flowchart TD\n  A[Start] --> B[Spec]\n";
+const STARTER_CONTENT: &str = "# Spec\n";
 const MAX_SNAPSHOT_CONTENT_BYTES: usize = 1_048_576;
 const WATCH_POLL_MS: u64 = 400;
 const WATCH_FULL_HASH_MS: i64 = 2_000;
@@ -46,9 +46,7 @@ pub struct SpecBoardDocument {
     pub doc_id: String,
     pub repo_root: String,
     pub path: Option<String>,
-    pub file_kind: SpecBoardFileKind,
     pub content: String,
-    pub diagram_source: String,
     pub dirty: bool,
     pub conflict: Option<SpecBoardConflict>,
     pub version_index: usize,
@@ -61,7 +59,6 @@ pub struct SpecBoardDocument {
 pub struct SpecBoardConflict {
     pub path: String,
     pub pending_external_content: String,
-    pub pending_external_diagram_source: String,
     pub detected_at_ms: i64,
 }
 
@@ -71,7 +68,6 @@ pub struct SpecBoardChangedEvent {
     pub doc_id: String,
     pub path: Option<String>,
     pub content: String,
-    pub diagram_source: String,
     pub version_index: usize,
     pub version_count: usize,
     pub external: bool,
@@ -177,14 +173,11 @@ pub async fn spec_board_new(
     let (snapshot_dir, draft_dir) = initialize_document_dirs(&repo, &doc_id).await?;
 
     let now = now_ms();
-    let diagram_source = extract_diagram_source(STARTER_CONTENT, SpecBoardFileKind::Mermaid)?;
     let document = SpecBoardDocument {
         doc_id: doc_id.clone(),
         repo_root: path_to_string(&repo),
         path: None,
-        file_kind: SpecBoardFileKind::Mermaid,
         content: STARTER_CONTENT.to_string(),
-        diagram_source,
         dirty: true,
         conflict: None,
         version_index: 0,
@@ -220,7 +213,7 @@ pub async fn spec_board_pick_open(
         .map_err(|error| error.to_string())?;
     let default_root = resolve_repo_root(repo_root.as_deref(), &settings_snapshot).await?;
     let picked = rfd::AsyncFileDialog::new()
-        .add_filter("Spec diagrams", &["mmd", "mermaid", "md"])
+        .add_filter("Markdown", &["md"])
         .set_directory(&default_root)
         .pick_file()
         .await;
@@ -304,9 +297,9 @@ pub async fn spec_board_pick_save(
     let repo = resolve_repo_root(repo_root.as_deref(), &settings_snapshot).await?;
     let default_dir = prepare_default_spec_directory(&repo).await?;
     let picked = rfd::AsyncFileDialog::new()
-        .add_filter("Spec diagrams", &["mmd", "mermaid", "md"])
+        .add_filter("Markdown", &["md"])
         .set_directory(&default_dir)
-        .set_file_name("untitled.mmd")
+        .set_file_name("untitled.md")
         .save_file()
         .await;
 
@@ -332,11 +325,6 @@ pub async fn spec_board_update_content(
     doc_id: String,
     content: String,
 ) -> Result<SpecBoardDocument, String> {
-    let file_kind = {
-        let mgr = state.read().await;
-        mgr.get_document(&doc_id)?.file_kind
-    };
-    let diagram_source = extract_diagram_source(&content, file_kind)?;
     let hash = hash_str(&content);
 
     {
@@ -349,7 +337,6 @@ pub async fn spec_board_update_content(
             return Ok(doc.document.clone());
         }
         doc.document.content = content;
-        doc.document.diagram_source = diagram_source;
         doc.document.dirty = true;
         doc.document.updated_at_ms = now_ms();
         abort_handle(doc.edit_snapshot_handle.take());
@@ -401,7 +388,6 @@ pub async fn spec_board_checkout_snapshot(
             .get_mut(&doc_id)
             .ok_or_else(|| format!("Spec board document not found: {doc_id}"))?;
         doc.document.content = snapshot.content;
-        doc.document.diagram_source = snapshot.diagram_source;
         doc.document.dirty = doc
             .disk_hash
             .as_ref()
@@ -438,7 +424,6 @@ pub async fn spec_board_apply_external(
             .ok_or_else(|| "No pending external content to apply".to_string())?;
         let pending_hash = hash_str(&conflict.pending_external_content);
         doc.document.content = conflict.pending_external_content;
-        doc.document.diagram_source = conflict.pending_external_diagram_source;
         doc.document.dirty = doc
             .disk_hash
             .as_ref()
@@ -487,8 +472,6 @@ async fn spec_board_open_inner(
 ) -> Result<SpecBoardDocument, String> {
     let validated = validate_existing_user_path(&input_path, &settings).await?;
     let content = read_open_spec(&validated.path).await?;
-    let file_kind = file_kind_for_path(&validated.path)?;
-    let diagram_source = extract_diagram_source(&content, file_kind)?;
     let doc_id = uuid::Uuid::new_v4().to_string();
     let (snapshot_dir, draft_dir) = initialize_document_dirs(&validated.repo_root, &doc_id).await?;
     let disk_hash = hash_str(&content);
@@ -496,9 +479,7 @@ async fn spec_board_open_inner(
         doc_id: doc_id.clone(),
         repo_root: path_to_string(&validated.repo_root),
         path: Some(path_to_string(&validated.path)),
-        file_kind,
         content,
-        diagram_source,
         dirty: false,
         conflict: None,
         version_index: 0,
@@ -524,8 +505,6 @@ async fn save_to_path(
     input_path: PathBuf,
 ) -> Result<SpecBoardDocument, String> {
     let validated = validate_new_or_existing_user_path(&input_path, &settings).await?;
-    let file_kind = file_kind_for_path(&validated.path)?;
-    let diagram_source = extract_diagram_source(&content, file_kind)?;
     if content.len() as u64 > MAX_FILE_BYTES {
         return Err(format!(
             "Spec content is too large. Maximum size is {MAX_FILE_BYTES} bytes."
@@ -543,9 +522,7 @@ async fn save_to_path(
             .ok_or_else(|| format!("Spec board document not found: {doc_id}"))?;
         doc.document.repo_root = path_to_string(&validated.repo_root);
         doc.document.path = Some(path_to_string(&validated.path));
-        doc.document.file_kind = file_kind;
         doc.document.content = final_content;
-        doc.document.diagram_source = diagram_source;
         doc.document.dirty = false;
         doc.document.conflict = None;
         doc.document.updated_at_ms = now_ms();
@@ -664,8 +641,6 @@ async fn handle_external_content(
             return Ok(None);
         }
 
-        let file_kind = doc.document.file_kind;
-        let diagram_source = extract_diagram_source(&content, file_kind)?;
         let path = doc.document.path.clone().unwrap_or_default();
         doc.disk_hash = Some(hash.clone());
         doc.app_write_hash = None;
@@ -679,20 +654,17 @@ async fn handle_external_content(
             doc.document.conflict = Some(SpecBoardConflict {
                 path: path.clone(),
                 pending_external_content: content,
-                pending_external_diagram_source: diagram_source,
                 detected_at_ms: now_ms(),
             });
             result = Some(WatchEvent::Conflict(doc.document.clone()));
         } else {
             doc.document.content = content;
-            doc.document.diagram_source = diagram_source;
             doc.document.conflict = None;
             doc.document.updated_at_ms = now_ms();
             result = Some(WatchEvent::Changed(SpecBoardChangedEvent {
                 doc_id: doc_id.to_string(),
                 path: doc.document.path.clone(),
                 content: doc.document.content.clone(),
-                diagram_source: doc.document.diagram_source.clone(),
                 version_index: doc.document.version_index,
                 version_count: doc.document.version_count,
                 external: true,
@@ -741,77 +713,6 @@ async fn schedule_edit_snapshot(state: SpecBoardState, doc_id: String, content_h
     } else {
         handle.abort();
     }
-}
-
-fn file_kind_for_path(path: &Path) -> Result<SpecBoardFileKind, String> {
-    let ext = path
-        .extension()
-        .and_then(std::ffi::OsStr::to_str)
-        .map(str::to_ascii_lowercase);
-    match ext.as_deref() {
-        Some("mmd" | "mermaid") => Ok(SpecBoardFileKind::Mermaid),
-        Some("md") => Ok(SpecBoardFileKind::Markdown),
-        _ => Err("Spec board supports only .mmd, .mermaid, and .md files".to_string()),
-    }
-}
-
-fn extract_diagram_source(content: &str, file_kind: SpecBoardFileKind) -> Result<String, String> {
-    match file_kind {
-        SpecBoardFileKind::Mermaid => Ok(content.to_string()),
-        SpecBoardFileKind::Markdown => extract_markdown_mermaid(content),
-    }
-}
-
-fn extract_markdown_mermaid(content: &str) -> Result<String, String> {
-    let mut blocks = Vec::new();
-    let mut in_fence: Option<(char, usize, bool, usize)> = None;
-    let mut offset = 0usize;
-
-    for line in content.split_inclusive('\n') {
-        let line_without_newline = line.trim_end_matches(['\r', '\n']);
-        let trimmed_start = line_without_newline.trim_start();
-        if let Some((marker, len, is_mermaid, start)) = in_fence {
-            let closing = fence_len(trimmed_start, marker);
-            if closing >= len {
-                if is_mermaid {
-                    let end = offset;
-                    blocks.push(content[start..end].to_string());
-                }
-                in_fence = None;
-            }
-            offset += line.len();
-            continue;
-        }
-
-        let backtick_len = fence_len(trimmed_start, '`');
-        let tilde_len = fence_len(trimmed_start, '~');
-        let (marker, len) = if backtick_len >= 3 {
-            ('`', backtick_len)
-        } else if tilde_len >= 3 {
-            ('~', tilde_len)
-        } else {
-            offset += line.len();
-            continue;
-        };
-        let rest = trimmed_start[len..].trim();
-        let token = rest.split_whitespace().next().unwrap_or("");
-        let is_mermaid = token.eq_ignore_ascii_case("mermaid");
-        let content_start = offset + line.len();
-        in_fence = Some((marker, len, is_mermaid, content_start));
-        offset += line.len();
-    }
-
-    if in_fence.is_some() {
-        return Err("Unterminated fenced code block in Markdown spec".to_string());
-    }
-    if blocks.len() != 1 {
-        return Err("MVP supports exactly one Mermaid diagram per active file.".to_string());
-    }
-    Ok(blocks.remove(0))
-}
-
-fn fence_len(s: &str, marker: char) -> usize {
-    s.chars().take_while(|c| *c == marker).count()
 }
 
 fn abort_handle(handle: Option<JoinHandle<()>>) {
@@ -874,8 +775,6 @@ async fn create_snapshot_for_doc(
                 sequence: doc.snapshot_sequence,
                 source,
                 content: doc.document.content.clone(),
-                diagram_source: doc.document.diagram_source.clone(),
-                file_kind: doc.document.file_kind,
                 path: doc.document.path.clone(),
                 hash,
             };

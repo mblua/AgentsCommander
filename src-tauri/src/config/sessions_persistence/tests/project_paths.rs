@@ -529,10 +529,10 @@ fn project_path_comparison_is_boundary_safe() {
 #[cfg(windows)]
 #[test]
 fn project_path_comparison_is_case_insensitive_on_windows() {
-    let project_paths = vec![r"C:\Users\Maria\Project".to_string()];
+    let project_paths = vec![r"C:\Users\Tester\Project".to_string()];
 
     assert!(working_directory_under_any_project_path(
-        r"c:\users\maria\project\.ac\wg-1\__agent_a",
+        r"c:\users\tester\project\.ac\wg-1\__agent_a",
         &project_paths
     ));
 }
@@ -540,10 +540,10 @@ fn project_path_comparison_is_case_insensitive_on_windows() {
 #[cfg(windows)]
 #[test]
 fn project_path_comparison_handles_windows_verbatim_cwd() {
-    let project_paths = vec![r"C:\Users\Maria\Project".to_string()];
+    let project_paths = vec![r"C:\Users\Tester\Project".to_string()];
 
     assert!(working_directory_under_any_project_path(
-        r"\\?\C:\Users\Maria\Project\.ac\wg-1\__agent_a",
+        r"\\?\C:\Users\Tester\Project\.ac\wg-1\__agent_a",
         &project_paths
     ));
 }

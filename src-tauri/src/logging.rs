@@ -12,6 +12,12 @@
 //! Without the guard, a second `env_logger::Builder::init()` would panic via
 //! `log::set_logger`'s "called twice" contract.
 
+pub(crate) mod payload_panic;
+mod payload_worker;
+
+pub(crate) use self::payload_panic::{catch_payload_unwind, collapse_payload_task, PayloadPanic};
+#[cfg(test)]
+use self::payload_worker::PayloadWorkerGuard;
 use std::collections::{HashSet, VecDeque};
 use std::io::Write;
 use std::path::PathBuf;
@@ -21,58 +27,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use crate::filesystem::debug_logs;
 
 static INIT: OnceLock<()> = OnceLock::new();
-static PAYLOAD_PANIC_HOOK: OnceLock<()> = OnceLock::new();
-
-thread_local! {
-    static PAYLOAD_WORKER_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
-}
-
-struct PayloadWorkerGuard;
-
-impl PayloadWorkerGuard {
-    fn enter() -> Self {
-        PAYLOAD_PANIC_HOOK.get_or_init(|| {
-            let previous = std::panic::take_hook();
-            std::panic::set_hook(Box::new(move |information| {
-                let suppressed = PAYLOAD_WORKER_DEPTH.with(|depth| depth.get() > 0);
-                if !suppressed {
-                    previous(information);
-                }
-            }));
-        });
-        PAYLOAD_WORKER_DEPTH.with(|depth| depth.set(depth.get().saturating_add(1)));
-        Self
-    }
-}
-
-impl Drop for PayloadWorkerGuard {
-    fn drop(&mut self) {
-        PAYLOAD_WORKER_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
-    }
-}
-
-/// Structural marker returned after a terminal-payload panic. The original
-/// panic object is dropped while hook suppression is still active and never
-/// crosses a snapshot task boundary.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct PayloadPanic;
-
-/// Catch a panic in a terminal-payload worker without allowing the default
-/// panic hook to print attacker-controlled parser or renderer data. Unrelated
-/// panics continue through the process hook unchanged.
-pub(crate) fn catch_payload_unwind<F, T>(operation: F) -> Result<T, PayloadPanic>
-where
-    F: FnOnce() -> T,
-{
-    let _guard = PayloadWorkerGuard::enter();
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(operation)) {
-        Ok(value) => Ok(value),
-        Err(payload) => {
-            drop(payload);
-            Err(PayloadPanic)
-        }
-    }
-}
 
 /// Poll a payload-bearing future with panic-hook suppression active only for
 /// each synchronous poll. This remains correct when Tokio moves the future
@@ -103,17 +57,6 @@ where
         }
     })
     .await
-}
-
-/// Collapse both a guarded worker panic and a Tokio task failure without ever
-/// invoking `JoinError` formatting, which includes string panic payloads.
-pub(crate) fn collapse_payload_task<T>(
-    joined: Result<Result<T, PayloadPanic>, tokio::task::JoinError>,
-) -> Result<T, PayloadPanic> {
-    match joined {
-        Ok(Ok(value)) => Ok(value),
-        Ok(Err(_)) | Err(_) => Err(PayloadPanic),
-    }
 }
 
 /// Runtime-adjustable verbosity for our own targets (`agentscommander*`),

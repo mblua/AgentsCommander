@@ -363,6 +363,12 @@ const LINKS: &[SourceLink] = &[
     ),
     (
         "create_pending",
+        "bind_pending_target(",
+        CORE_SOURCE,
+        "bind_pending_target",
+    ),
+    (
+        "bind_pending_target",
         "context::bind_and_check_target(",
         CONTEXT_SOURCE,
         "bind_and_check_target",
@@ -423,6 +429,12 @@ const LINKS: &[SourceLink] = &[
     ),
     (
         "spawn",
+        "pending_environment(",
+        BACKEND_SOURCE,
+        "pending_environment",
+    ),
+    (
+        "pending_environment",
         "prepare_environment(",
         BACKEND_SOURCE,
         "prepare_environment",

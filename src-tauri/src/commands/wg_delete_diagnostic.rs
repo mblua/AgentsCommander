@@ -9,22 +9,28 @@
 //!
 //! Pure helpers — no Tauri commands. Invoked from `entity_creation::delete_workgroup`.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use serde::Serialize;
 
 use crate::session::manager::SessionManager;
 
+mod blocker;
 #[cfg(windows)]
 mod cwd;
+mod paths;
 #[cfg(windows)]
 mod restart_manager;
 
+#[cfg(windows)]
+use blocker::{diagnostic_error, MAX_FILES_PER_PROCESS};
+pub use blocker::{BlockerProcess, DiagnosticError};
 #[cfg(all(windows, test))]
 use cwd::current_process_cwd_blocker_from_parts;
 #[cfg(windows)]
 use cwd::scan_cwd_processes_windows;
+use paths::canonicalize_for_compare;
 #[cfg(windows)]
 use restart_manager::scan_restart_manager_processes_windows;
 
@@ -77,30 +83,6 @@ pub struct IgnoredSessionRecord {
     pub waiting_for_input: bool,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct DiagnosticError {
-    pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub code: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub meaning: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct BlockerProcess {
-    pub pid: u32,
-    /// Executable file name (e.g. "git.exe", "node.exe"). Best-effort.
-    pub name: String,
-    /// Current working directory if this process was identified by the CWD fallback.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cwd: Option<String>,
-    /// Sample of paths inside the workgroup that this process holds.
-    /// Capped at `MAX_FILES_PER_PROCESS`.
-    pub files: Vec<String>,
-}
-
 #[derive(Debug, Default)]
 struct AcSessionScan {
     live_sessions: Vec<BlockerSession>,
@@ -113,44 +95,6 @@ struct ExternalProcessScan {
     restart_manager_available: bool,
     restart_manager_error: Option<DiagnosticError>,
     cwd_scan_error: Option<DiagnosticError>,
-}
-
-#[cfg(windows)]
-const MAX_FILES_PER_PROCESS: usize = 5;
-#[cfg(windows)]
-const MAX_FILES_TO_PROBE: usize = 200;
-
-#[cfg(any(windows, test))]
-fn win32_meaning(code: u32) -> &'static str {
-    match code {
-        2 => "File not found",
-        5 => "Access denied",
-        32 => "Sharing violation",
-        33 => "Lock violation",
-        87 => "Invalid parameter",
-        234 => "More data available",
-        1224 => "User mapped file",
-        _ => "Unknown Win32 error",
-    }
-}
-
-#[cfg(any(windows, test))]
-fn win32_error(context: &str, code: u32) -> DiagnosticError {
-    let meaning = win32_meaning(code);
-    DiagnosticError {
-        message: format!("{context}: WIN32_ERROR={code} ({meaning})"),
-        code: Some(code),
-        meaning: Some(meaning.to_string()),
-    }
-}
-
-#[cfg(windows)]
-fn diagnostic_error(message: impl Into<String>) -> DiagnosticError {
-    DiagnosticError {
-        message: message.into(),
-        code: None,
-        meaning: None,
-    }
 }
 
 /// Top-level diagnostic. Always returns a `BlockerReport`; on non-Windows the body is empty
@@ -287,69 +231,6 @@ fn detect_platform() -> Platform {
     } else {
         Platform::Other
     }
-}
-
-/// Strip Windows extended-length prefixes from a canonical path string.
-/// Factored out of `canonicalize_for_compare` so unit tests can hit the
-/// prefix-strip logic without disk I/O (G.4.8).
-///
-/// Order matters: `\\?\UNC\` starts with `\\?\`, so the longer prefix must
-/// be tried first. `\\?\UNC\server\share\…` becomes `\\server\share\…` and
-/// `\\?\C:\Users\…` becomes `C:\Users\…`.
-fn strip_long_prefix_str(s: &str) -> String {
-    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
-        rest.to_string()
-    } else if let Some(rest) = s.strip_prefix(r"\??\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = s.strip_prefix(r"\??\") {
-        rest.to_string()
-    } else {
-        s.to_string()
-    }
-}
-
-/// Return `wg_dir` canonicalised, with the Windows extended-length prefixes stripped
-/// for shape parity with `entity_creation.rs:903`.
-fn canonicalize_for_compare(p: &Path) -> PathBuf {
-    let canon =
-        crate::filesystem::projects::canonical_project_path(p).unwrap_or_else(|_| p.to_path_buf());
-    let s = canon.to_string_lossy();
-    PathBuf::from(strip_long_prefix_str(&s))
-}
-
-#[cfg(windows)]
-fn path_is_under_windows(candidate: &Path, root: &Path) -> bool {
-    fn normalize(p: &Path) -> String {
-        strip_long_prefix_str(&p.to_string_lossy())
-            .replace('/', r"\")
-            .trim_end_matches('\\')
-            .to_ascii_lowercase()
-    }
-
-    let candidate = normalize(candidate);
-    let root = normalize(root);
-    candidate == root || candidate.starts_with(&format!(r"{root}\"))
-}
-
-/// Walk the workgroup tree breadth-first and collect up to `MAX_FILES_TO_PROBE` absolute
-/// resource paths to feed `RmRegisterResources`.
-///
-/// Priority order in the output:
-///   1. **Directories** — WG root, top-level `repo-*` and `__agent_*` subdirs,
-///      and `messaging/` if present. Surfaces dir-handle holders (terminal
-///      cwd, IDE workspace open, file watchers via `ReadDirectoryChangesW`)
-///      that file-only registration misses.
-///   2. **Hot lock files** — lock-prone git metadata (`.lock`, `index`,
-///      `HEAD`, etc.) so the budget can't be exhausted on a single
-///      `.git/objects/` subtree.
-///   3. **Cold files** — everything else, until the cap is hit.
-///
-/// Skips dirs we can't read; never follows symlinks.
-#[cfg(windows)]
-fn collect_files_to_probe(wg_dir: &Path) -> Vec<PathBuf> {
-    crate::filesystem::room_diagnostics::collect_room_lock_resources(wg_dir, MAX_FILES_TO_PROBE)
 }
 
 /// Scan `SessionManager` for sessions whose `working_directory` lives under `wg_dir`.

@@ -16,14 +16,26 @@ use crate::filesystem::local_config::{
     read_local_config_text, remove_local_config_stage, sync_local_config_stage,
     write_local_config_stage, LocalConfigStage,
 };
+use serde::Serialize;
 use serde_json::Map;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+
+/// Pretty JSON plus one trailing newline: the only byte shape AC writes for both files.
+pub(crate) fn pretty_json_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>, serde_json::Error> {
+    let mut bytes = serde_json::to_vec_pretty(value)?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
 
 /// Internal errors of the local config JSON writer. Each variant keeps the
 /// failing io/serde error as `source()`; the text equals the earlier `format!`.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ConfigJsonError {
+    #[error("Invalid palette JSON: {0}")]
+    Palette(String),
+    #[error("Palette changed before publication")]
+    Changed,
     #[error("Local config {} has no parent directory", path.display())]
     NoParent { path: PathBuf },
     #[error("Failed to create {}: {source}", parent.display())]
@@ -96,17 +108,80 @@ pub(super) fn read_config_root(path: &Path, allow_create: bool) -> Result<Value,
         path: path.to_path_buf(),
         source,
     })?;
-    let parsed: Value =
-        serde_json::from_str(&content).map_err(|source| ConfigJsonError::Parse {
-            path: path.to_path_buf(),
-            source,
-        })?;
+    parse_config_root(path, &content)
+}
+
+fn parse_config_root(path: &Path, content: &str) -> Result<Value, ConfigJsonError> {
+    let parsed: Value = serde_json::from_str(content).map_err(|source| ConfigJsonError::Parse {
+        path: path.to_path_buf(),
+        source,
+    })?;
     if !parsed.is_object() {
         return Err(ConfigJsonError::NotObject {
             path: path.to_path_buf(),
         });
     }
     Ok(parsed)
+}
+
+pub(crate) fn inspect_project_settings(path: &Path) -> Result<(), String> {
+    crate::filesystem::local_config::inspect_regular_config(path)
+        .map(|_| ())
+        .map_err(|e| format!("Failed to inspect {}: {e}", path.display()))
+}
+
+fn color_root(path: &Path, strict: bool) -> Result<Option<Value>, ConfigJsonError> {
+    let content = crate::filesystem::local_config::read_regular_config(path).map_err(|source| {
+        ConfigJsonError::Read {
+            path: path.to_owned(),
+            source,
+        }
+    })?;
+    let Some(text) = content else { return Ok(None) };
+    if !strict {
+        return parse_config_root(path, &text).map(Some);
+    }
+    let value = crate::path_identity::parse_json_no_duplicates(text.as_bytes())
+        .map_err(ConfigJsonError::Palette)?;
+    if !value.is_object() {
+        return Err(ConfigJsonError::NotObject {
+            path: path.to_owned(),
+        });
+    }
+    Ok(Some(value))
+}
+
+pub(crate) fn read_optional_color_object(
+    path: &Path,
+    strict: bool,
+) -> Result<Option<Value>, String> {
+    color_root(path, strict).map_err(Into::into)
+}
+
+/// A palette must still match the validated snapshot, including absence and unknown keys.
+pub(crate) fn update_project_color_object(
+    path: &Path,
+    strict: bool,
+    expected: Option<&Value>,
+    mutate: impl FnOnce(&mut Map<String, Value>) -> Result<(), String>,
+) -> Result<Value, String> {
+    update_color_with_publish(path, strict, expected, mutate, publish_temp_config)
+}
+
+pub(crate) fn update_color_with_publish(
+    path: &Path,
+    strict: bool,
+    expected: Option<&Value>,
+    mutate: impl FnOnce(&mut Map<String, Value>) -> Result<(), String>,
+    publish: impl FnOnce(&Path, &Path) -> Result<(), String>,
+) -> Result<Value, String> {
+    update_object(path, true, mutate, publish, |path, _| {
+        let current = color_root(path, strict)?;
+        if strict && current.as_ref() != expected {
+            return Err(ConfigJsonError::Changed);
+        }
+        Ok(current.unwrap_or_else(|| Value::Object(Map::new())))
+    })
 }
 
 fn write_config_stage(
@@ -154,6 +229,16 @@ where
     F: FnOnce(&mut Map<String, Value>) -> Result<(), String>,
     P: FnOnce(&Path, &Path) -> Result<(), String>,
 {
+    update_object(path, allow_create, mutate, publish, read_config_root)
+}
+
+fn update_object(
+    path: &Path,
+    allow_create: bool,
+    mutate: impl FnOnce(&mut Map<String, Value>) -> Result<(), String>,
+    publish: impl FnOnce(&Path, &Path) -> Result<(), String>,
+    read_root: impl FnOnce(&Path, bool) -> Result<Value, ConfigJsonError>,
+) -> Result<Value, String> {
     let _writer = ConfigWriterActive::enter("update_config_json_object")?;
     let _guard = lock_local_config_writes();
 
@@ -165,7 +250,7 @@ where
     ensure_config_parent(path)?;
     let _file_lock = acquire_config_file_write_lock(path, CONFIG_LOCK_TIMEOUT)?;
 
-    let mut root = read_config_root(path, allow_create)?;
+    let mut root = read_root(path, allow_create)?;
 
     let obj = root
         .as_object_mut()

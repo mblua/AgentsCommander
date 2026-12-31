@@ -20,6 +20,7 @@ const SKILL_FLAGS: SkillFlag[] = ["questionBoard", "selfHandoff"];
 
 /** #5914 Save payload: the backend applies only the flags named in `saveChanges`. */
 export type SkillSeedingSavePayload = AppSettings & {
+  agentAutoUpdateEdits?: string[];
   projectSkillSeeding: ProjectSkillSeeding & { saveChanges: Partial<ProjectSkillSeeding> };
 };
 
@@ -55,11 +56,15 @@ export function withSkillSeedingChanges(
 export async function saveSkillAwareDraft(
   next: AppSettings, draft: AppSettings | null | undefined, modalSeed: AppSettings | null,
   api: { saveDraft(s: AppSettings): Promise<void>; get(): Promise<AppSettings> },
+  edits: string[] = [],
 ): Promise<void> {
-  await api.saveDraft(withSkillSeedingChanges(next, draft, modalSeed));
+  const payload = withSkillSeedingChanges(next, draft, modalSeed);
+  if (edits.length) payload.agentAutoUpdateEdits = edits;
+  await api.saveDraft(payload);
   let saved: AppSettings | null | undefined = draft;
   try {
     saved = await api.get();
+    next.agentAutoUpdateByCommand = { ...saved.agentAutoUpdateByCommand };
   } catch {
     // Committed save, unreadable refresh: keep the draft's flags (see above).
   }
@@ -176,21 +181,25 @@ export function mergeSettingsForSavePreservingProjects(
     ...webServerFields(draft, fresh, modalSeed),
     ...apiServerFields(draft, fresh, modalSeed),
     ...outside.picked,
-    responseCloseEnabled: modalSeed && (draft.responseCloseEnabled ?? true) === (modalSeed.responseCloseEnabled ?? true)
+    responseCloseEnabled: modalSeed && (draft.responseCloseEnabled ?? true)
+        === (modalSeed.responseCloseEnabled ?? true)
       ? (fresh.responseCloseEnabled ?? true)
       : (draft.responseCloseEnabled ?? true),
     responseCloseIdleSeconds: modalSeed &&
       (draft.responseCloseIdleSeconds ?? 60) === (modalSeed.responseCloseIdleSeconds ?? 60)
       ? (fresh.responseCloseIdleSeconds ?? 60)
       : (draft.responseCloseIdleSeconds ?? 60),
-    roomIdleConfirmationSeconds: modalSeed && (draft.roomIdleConfirmationSeconds ?? 15) === (modalSeed.roomIdleConfirmationSeconds ?? 15)
+    roomIdleConfirmationSeconds: modalSeed && (draft.roomIdleConfirmationSeconds ?? 15)
+        === (modalSeed.roomIdleConfirmationSeconds ?? 15)
       ? (fresh.roomIdleConfirmationSeconds ?? 15)
       : (draft.roomIdleConfirmationSeconds ?? 15),
     agents: draft.agents
       .map(normalizeAgentInstructionsFilename)
       .map(normalizeAgentConfigSeed)
       .map(normalizeAgentContextRegex)
-      .map((agent) => draft.containerOptionsEnabled === true ? normalizeAgentBackend(agent) : agent),
+      .map((agent) => draft.containerOptionsEnabled === true
+        ? normalizeAgentBackend(agent)
+        : agent),
     projectPaths: fresh.projectPaths ?? [],
     projectPath: fresh.projectPath ?? null,
     archivedProjectPaths: fresh.archivedProjectPaths ?? [],

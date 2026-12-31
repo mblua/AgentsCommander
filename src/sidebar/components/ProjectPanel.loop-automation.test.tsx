@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ProjectPanel from "./ProjectPanel";
-import type { AcLoopSummary, TaskSnapshot } from "../../shared/types";
+import type { AcLoopSummary, Session, TaskSnapshot } from "../../shared/types";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
   click,
@@ -10,9 +10,11 @@ import {
   installBrowserDomStubs,
   renderWithFakeTransport,
   resetUiStoresForTests,
+  session,
   waitFor,
 } from "../../shared/testing/ui-harness";
 import { projectStore } from "../stores/project";
+import { sessionsStore } from "../stores/sessions";
 import { automationIdPart } from "./replica-repo-badges";
 
 const projectPath = "C:\\Project";
@@ -146,7 +148,8 @@ async function actionFinished(root: HTMLElement, loopId: string) {
   });
   await waitFor(() => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(document.body.querySelector(`[data-ac-testid="loop.action.delete.${suffix}"]`)).toBeNull();
+    const action = document.body.querySelector(`[data-ac-testid="loop.action.delete.${suffix}"]`);
+    expect(action).toBeNull();
   });
 }
 
@@ -169,7 +172,9 @@ async function openLoopDeleteDialog({ root, rowSelector, deleteActionSelector }:
   click(deleteAction);
 }
 
-async function openLoopDeleteConfirmation({ root, rowSelector, deleteActionSelector, confirmSelector }: {
+async function openLoopDeleteConfirmation({
+  root, rowSelector, deleteActionSelector, confirmSelector,
+}: {
   root: HTMLElement;
   rowSelector: string;
   deleteActionSelector: string;
@@ -262,6 +267,95 @@ describe("ProjectPanel loop automation hooks", () => {
     cleanupDom = null;
     resetUiStoresForTests();
     document.body.replaceChildren();
+  });
+
+  it.each([true, false])("opens New loop only for an orchestrator (active %s)", async (active) => {
+    const fake = new FakeTransport();
+    setupProject(fake);
+    fake.resolve("list_unresolved_loop_targets", []);
+    const data = discoveryWithLoop(disabledLoop());
+    const room = data.workgroups[0];
+    const coord = room.agents[0];
+    const member = {
+      ...coord, name: "dev", path: `${room.path}\\__agent_dev`, isCoordinator: false,
+    };
+    room.agents.push(member);
+    const otherPath = `${workgroupPath}-other`;
+    data.workgroups.push({
+      ...room, name: "other", path: otherPath,
+      agents: [{ ...coord, path: `${otherPath}\\__agent_architect` }],
+    });
+    fake.resolve("discover_project", data);
+    fake.onInvoke("task_get_snapshot_at", ({ workgroupRoot }) => ({
+      workgroupRoot, task: null, taskTitle: "", description: "", status: null,
+      revision: "legacy:0", statusRecord: null, tailIncomplete: false,
+    }));
+    const running: Session = session({
+      name: coord.sessionName ?? `${room.name}/${coord.name}`,
+      workingDirectory: coord.path,
+      status: "running",
+      isCoordinator: true,
+    });
+    sessionsStore.setSessions(active ? [running] : []);
+    const rendered = renderWithFakeTransport(() => <ProjectPanel />, fake);
+    const byId = (id: string) =>
+      document.querySelector<HTMLElement>(`[data-ac-testid="${id}"]`);
+    const row = (path: string) => byId(`replica.row.workgroups.${automationIdPart(path)}`)!;
+    const prefix = `replica.${automationIdPart(room.path)}`;
+    const menu = () => document.querySelector<HTMLElement>(".session-context-menu");
+    const escape = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    const select = () => byId("loop.new.workgroup") as HTMLSelectElement | null;
+    try {
+      await projectStore.createAndLoad(projectPath);
+      await waitFor(() => expect(row(member.path)).toBeTruthy());
+      contextMenu(row(member.path));
+      await waitFor(() => expect(menu()).toBeTruthy());
+      expect(menu()?.textContent).not.toContain("New loop");
+      escape();
+
+      contextMenu(row(coord.path));
+      await waitFor(() => expect(byId(`${prefix}.newLoop`)).toBeTruthy());
+      expect(menu()?.textContent?.includes("Restart Session")).toBe(active);
+      const action = byId(`${prefix}.newLoop`)!;
+      expect(action.previousElementSibling?.classList.contains("context-separator")).toBe(true);
+      expect(action.nextElementSibling).toBe(byId(`${prefix}.groups.trigger`));
+      expect(action.textContent?.trim()).toBe("New loop");
+      const before = fake.calls.length;
+      click(action);
+      await waitFor(() => expect(byId("loop.new.name")).toBeTruthy());
+      expect(menu()).toBeNull();
+      expect(fake.calls.slice(before).filter(({ cmd }) => cmd.includes("session"))).toEqual([]);
+      expect(select()).toBeNull();
+      const modal = document.querySelector(".loop-modal")!;
+      expect(modal.textContent).toContain(`${room.name} - ${coord.name}`);
+      const buttons = Array.from(modal.querySelectorAll("button"));
+      click(buttons.find((button) => button.textContent === "Change room")!);
+      expect(select()?.value).toBe(room.name);
+      expect(document.activeElement).toBe(select());
+      expect(select()?.options).toHaveLength(3);
+      escape();
+
+      const project = automationIdPart(projectPath);
+      for (const [header, suffix] of [
+        [".project-header", ".projectMenu"],
+        [`[data-ac-testid="project.loops.header.${project}"]`, ""],
+      ]) {
+        contextMenu(rendered.root.querySelector(header)!);
+        const entry = `loop.action.new.${project}${suffix}`;
+        await waitFor(() => expect(byId(entry)).toBeTruthy());
+        click(byId(entry)!);
+        expect(select()?.value).toBe("");
+        escape();
+      }
+
+      contextMenu(row(coord.path));
+      await waitFor(() => expect(byId(`${prefix}.groups.trigger`)).toBeTruthy());
+      click(byId(`${prefix}.groups.trigger`)!);
+      await waitFor(() => expect(byId(`${prefix}.groups.flyout`)).toBeTruthy());
+    } finally {
+      projectStore.invalidateTaskSnapshots();
+      rendered.cleanup();
+    }
   });
 
   it("keeps disabled loop rows context-menuable for automation", async () => {
@@ -438,8 +532,10 @@ describe("ProjectPanel loop automation hooks", () => {
       const primaryRowSelector = `[data-ac-testid="loop.row.${projectId}.${primaryLoopId}"]`;
       const unrelatedRowSelector = `[data-ac-testid="loop.row.${projectId}.${unrelatedLoopId}"]`;
       const runSelector = `[data-ac-testid="loop.action.runNow.${projectId}.${primaryLoopId}"]`;
-      const deleteActionSelector = `[data-ac-testid="loop.action.delete.${projectId}.${unrelatedLoopId}"]`;
-      const deleteDialogSelector = `[data-ac-testid="loop.delete.dialog.${projectId}.${unrelatedLoopId}"]`;
+      const deleteActionSelector =
+        `[data-ac-testid="loop.action.delete.${projectId}.${unrelatedLoopId}"]`;
+      const deleteDialogSelector =
+        `[data-ac-testid="loop.delete.dialog.${projectId}.${unrelatedLoopId}"]`;
 
       await waitFor(() => expect(rendered.root.querySelector(primaryRowSelector)).toBeTruthy());
       await waitFor(() => expect(rendered.root.querySelector(unrelatedRowSelector)).toBeTruthy());
@@ -520,7 +616,8 @@ describe("ProjectPanel loop automation hooks", () => {
     const unrelatedLoopId = automationIdPart(unrelatedLoop.id);
     const primaryRowSelector = `[data-ac-testid="loop.row.${projectId}.${primaryLoopId}"]`;
     const unrelatedRowSelector = `[data-ac-testid="loop.row.${projectId}.${unrelatedLoopId}"]`;
-    const deleteActionSelector = `[data-ac-testid="loop.action.delete.${projectId}.${primaryLoopId}"]`;
+    const deleteActionSelector =
+      `[data-ac-testid="loop.action.delete.${projectId}.${primaryLoopId}"]`;
     const runSelector = `[data-ac-testid="loop.action.runNow.${projectId}.${unrelatedLoopId}"]`;
     const dialogSelector = `[data-ac-testid="loop.delete.dialog.${projectId}.${primaryLoopId}"]`;
     const cancelSelector = `[data-ac-testid="loop.delete.cancel.${projectId}.${primaryLoopId}"]`;
@@ -570,7 +667,8 @@ describe("ProjectPanel loop automation hooks", () => {
 
       const cancelAction = document.body.querySelector(cancelSelector);
       const confirmAction = document.body.querySelector(confirmSelector);
-      if (!(cancelAction instanceof HTMLButtonElement) || !(confirmAction instanceof HTMLButtonElement)) {
+      if (!(cancelAction instanceof HTMLButtonElement) ||
+        !(confirmAction instanceof HTMLButtonElement)) {
         throw new Error("Loop delete modal actions not found");
       }
       expect(cancelAction.disabled).toBe(false);
@@ -605,7 +703,9 @@ describe("ProjectPanel loop automation hooks", () => {
     }
   });
 
-  it("keeps loop delete cancel and Escape guarded while the current delete is in progress", async () => {
+  it(
+    "keeps loop delete cancel and Escape guarded while the current delete is in progress",
+  async () => {
     const fake = new FakeTransport();
     const snapshots = taskFixture(fake);
     const deletePending = deferred();
@@ -619,7 +719,9 @@ describe("ProjectPanel loop automation hooks", () => {
       created: false,
     });
     fake.onInvoke("discover_project", () =>
-      deleted ? discoveryWithLoops([unrelatedLoop]) : discoveryWithLoops([primaryLoop, unrelatedLoop])
+      deleted
+        ? discoveryWithLoops([unrelatedLoop])
+        : discoveryWithLoops([primaryLoop, unrelatedLoop])
     );
     fake.onInvoke("delete_loop", async (args) => {
       expect(args).toEqual({
@@ -638,10 +740,12 @@ describe("ProjectPanel loop automation hooks", () => {
       const projectId = automationIdPart(projectPath);
       const primaryLoopId = automationIdPart(primaryLoop.id);
       const rowSelector = `[data-ac-testid="loop.row.${projectId}.${primaryLoopId}"]`;
-      const deleteActionSelector = `[data-ac-testid="loop.action.delete.${projectId}.${primaryLoopId}"]`;
+      const deleteActionSelector =
+        `[data-ac-testid="loop.action.delete.${projectId}.${primaryLoopId}"]`;
       const dialogSelector = `[data-ac-testid="loop.delete.dialog.${projectId}.${primaryLoopId}"]`;
       const cancelSelector = `[data-ac-testid="loop.delete.cancel.${projectId}.${primaryLoopId}"]`;
-      const confirmSelector = `[data-ac-testid="loop.delete.confirm.${projectId}.${primaryLoopId}"]`;
+      const confirmSelector =
+        `[data-ac-testid="loop.delete.confirm.${projectId}.${primaryLoopId}"]`;
 
       await waitFor(() => expect(rendered.root.querySelector(rowSelector)).toBeTruthy());
       const confirmAction = await openLoopDeleteConfirmation({
@@ -675,7 +779,9 @@ describe("ProjectPanel loop automation hooks", () => {
     }
   });
 
-  it("does not regress enabled loop row while a queued reload follows a stale response", async () => {
+  it(
+    "does not regress enabled loop row while a queued reload follows a stale response",
+  async () => {
     const fake = new FakeTransport();
     const snapshots = taskFixture(fake);
     const staleReload = deferred<void>();
@@ -706,7 +812,9 @@ describe("ProjectPanel loop automation hooks", () => {
       await projectStore.createAndLoad(projectPath);
       await snapshots.applied();
 
-      const { rowSelector, toggleSelector, staleReloadPromise } = await enableLoopDuringStaleReload({
+      const {
+        rowSelector, toggleSelector, staleReloadPromise,
+      } = await enableLoopDuringStaleReload({
         root: rendered.root, fake, loopId: "weekday-standup", discoveryCounter,
       });
       const beforeQueuedReload = snapshots.current();

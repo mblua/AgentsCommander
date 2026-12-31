@@ -4,12 +4,12 @@
 use super::super::session::{Session, SessionInfo, SessionRepo, SessionStatus};
 use super::binding::binding_matches;
 use super::carrier::{acquire_carrier_mutation_permit, CarrierMutationPermit};
-use super::{
+use crate::errors::AppError;
+use crate::pty::backend::SessionBackendKind;
+use crate::session::manager::state::{
     ManagerAggregateSnapshot, PendingCreateBinding, SessionManager, SessionManagerState,
     UniqueLiveTokenError,
 };
-use crate::errors::AppError;
-use crate::pty::backend::SessionBackendKind;
 use crate::session::selection::payload::SessionSelection;
 use uuid::Uuid;
 
@@ -211,7 +211,10 @@ impl SessionManager {
                 state
                     .pending_create
                     .get(session_id)
-                    .map(|nonce| PendingCreateBinding::new(*session_id, *nonce))
+                    .map(|nonce| PendingCreateBinding {
+                        session_id: *session_id,
+                        nonce: *nonce,
+                    })
             })
             .collect()
     }

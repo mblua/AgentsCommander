@@ -176,35 +176,38 @@ describe("SidebarApp Co-managed idle edge", () => {
     }
   });
 
-  it("drives the sidecar from session_comanaged_state through the real handler (test 14 app leg)", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake);
-    const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
-    try {
-      await waitFor(() =>
-        expect(fake.listensFor("session_comanaged_state").length).toBeGreaterThan(0),
-      );
+  it(
+    "drives the sidecar from session_comanaged_state through the real handler (test 14 app leg)",
+    async () => {
+      const fake = new FakeTransport();
+      setupTransport(fake);
+      const rendered = renderWithFakeTransport(() => <SidebarApp embedded />, fake);
+      try {
+        await waitFor(() =>
+          expect(fake.listensFor("session_comanaged_state").length).toBeGreaterThan(0),
+        );
 
-      fake.emitFromBackend("session_comanaged_state", {
-        id: SESSION_B,
-        active: true,
-        reason: null,
-      });
-      expect(sessionsStore.comanagedBySessionId[SESSION_B]).toBe(true);
-      expect(dot(rendered.root, SESSION_B).classList.contains("comanaged")).toBe(true);
+        fake.emitFromBackend("session_comanaged_state", {
+          id: SESSION_B,
+          active: true,
+          reason: null,
+        });
+        expect(sessionsStore.comanagedBySessionId[SESSION_B]).toBe(true);
+        expect(dot(rendered.root, SESSION_B).classList.contains("comanaged")).toBe(true);
 
-      fake.emitFromBackend("session_comanaged_state", {
-        id: SESSION_B,
-        active: false,
-        reason: "abstained",
-      });
-      expect(SESSION_B in sessionsStore.comanagedBySessionId).toBe(false);
-      expect(dot(rendered.root, SESSION_B).classList.contains("comanaged")).toBe(false);
-      expect(dot(rendered.root, SESSION_B).classList.contains("running")).toBe(true);
-    } finally {
-      rendered.cleanup();
+        fake.emitFromBackend("session_comanaged_state", {
+          id: SESSION_B,
+          active: false,
+          reason: "abstained",
+        });
+        expect(SESSION_B in sessionsStore.comanagedBySessionId).toBe(false);
+        expect(dot(rendered.root, SESSION_B).classList.contains("comanaged")).toBe(false);
+        expect(dot(rendered.root, SESSION_B).classList.contains("running")).toBe(true);
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
   // A Co-managed cycle must leave the row as a plain idle edge would.
   async function mountApp(): Promise<{ fake: FakeTransport; cleanup: () => void }> {
     const fake = new FakeTransport();
@@ -272,22 +275,29 @@ describe("SidebarApp Co-managed idle edge", () => {
     }
   });
 
-  it("the 250 ms reconciler keeps the waiting recorded by the armed idle edge (test 5)", async () => {
-    const { fake, cleanup } = await mountApp();
-    try {
-      fake.emitFromBackend("session_busy", { id: SESSION_B });
-      fake.emitFromBackend("session_idle", { id: SESSION_B, comanaged: true });
-      backendStatusB = "idle";
-      const listsBefore = fake.callsFor("list_sessions").length;
-      window.dispatchEvent(new Event("focus"));
-      // Real timers: the debounced refresh fires after 250 ms and lists once.
-      await new Promise((resolve) => setTimeout(resolve, 400));
-      expect(fake.callsFor("list_sessions")).toHaveLength(listsBefore + 1);
-      expect(currentRow(SESSION_B)?.waitingForInput).toBe(true);
-      fake.emitFromBackend("session_comanaged_state", { id: SESSION_B, active: false, reason: null });
-      expect(activity(SESSION_B)).toBe("pendingReview");
-    } finally {
-      cleanup();
+  it(
+    "the 250 ms reconciler keeps the waiting recorded by the armed idle edge (test 5)",
+    async () => {
+      const { fake, cleanup } = await mountApp();
+      try {
+        fake.emitFromBackend("session_busy", { id: SESSION_B });
+        fake.emitFromBackend("session_idle", { id: SESSION_B, comanaged: true });
+        backendStatusB = "idle";
+        const listsBefore = fake.callsFor("list_sessions").length;
+        window.dispatchEvent(new Event("focus"));
+        // Real timers: the debounced refresh fires after 250 ms and lists once.
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        expect(fake.callsFor("list_sessions")).toHaveLength(listsBefore + 1);
+        expect(currentRow(SESSION_B)?.waitingForInput).toBe(true);
+        fake.emitFromBackend("session_comanaged_state", {
+          id: SESSION_B,
+          active: false,
+          reason: null
+        });
+        expect(activity(SESSION_B)).toBe("pendingReview");
+      } finally {
+        cleanup();
+      }
     }
-  });
+  );
 });

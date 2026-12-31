@@ -1,6 +1,11 @@
 import { createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
-import type { AcWorkgroup, NonStopGroupConfig, WorkgroupGroup, WorkgroupGroupsConfig } from "../../shared/types";
+import type {
+  AcWorkgroup,
+  NonStopGroupConfig,
+  WorkgroupGroup,
+  WorkgroupGroupsConfig
+} from "../../shared/types";
 import { ProjectAPI, TempRoomAPI } from "../../shared/ipc";
 import { TEMP_ROOMS_GROUPS_KEY } from "../../shared/temp-rooms";
 import { normalizeProjectPathForCompare } from "./project-refresh";
@@ -124,7 +129,12 @@ export function normalizeNonStop(
     },
     sound: {
       enabled: !!nonStop.sound?.enabled,
-      seconds: clampInt(nonStop.sound?.seconds, MIN_BEEP_SECONDS, MAX_BEEP_SECONDS, DEFAULT_BEEP_SECONDS),
+      seconds: clampInt(
+        nonStop.sound?.seconds,
+        MIN_BEEP_SECONDS,
+        MAX_BEEP_SECONDS,
+        DEFAULT_BEEP_SECONDS
+      ),
     },
   };
 }
@@ -135,7 +145,11 @@ function cloneConfig(config: WorkgroupGroupsConfig): WorkgroupGroupsConfig {
     showAll: config.showAll,
     showUngrouped: config.showUngrouped,
     nonStop: config.nonStop
-      ? { ...config.nonStop, telegram: { ...config.nonStop.telegram }, sound: { ...config.nonStop.sound } }
+      ? {
+          ...config.nonStop,
+          telegram: { ...config.nonStop.telegram },
+          sound: { ...config.nonStop.sound }
+        }
       : (config.nonStop ?? undefined),
   };
 }
@@ -678,7 +692,11 @@ export const workgroupGroupsStore = {
     });
   },
 
-  async removeWorkgroupFromGroup(projectPath: string, groupId: string, wgName: string): Promise<void> {
+  async removeWorkgroupFromGroup(
+    projectPath: string,
+    groupId: string,
+    wgName: string
+  ): Promise<void> {
     if (charLength(wgName) > MAX_GROUP_MATCH_ID_LENGTH) {
       const message = `Room id cannot exceed ${MAX_GROUP_MATCH_ID_LENGTH} characters.`;
       const key = keyFor(projectPath);

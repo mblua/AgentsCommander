@@ -424,7 +424,7 @@ test('test-debt runs the self-test and committed ratchet blocking', () => {
     assert.doesNotMatch(s.text, /continue-on-error/);
     assert.match(s.text, /timeout-minutes: 5\n/);
   }
-  assert.match(jobBody('test-debt'), /node-version: 22/);
+  assert.match(jobBody('test-debt'), /node-version: 26/);
 });
 
 // Trivia starting exactly at the 4096-character prefix cap must fail closed, not hang.

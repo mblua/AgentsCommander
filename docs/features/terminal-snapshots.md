@@ -452,4 +452,3 @@ Snapshot audit records operational metadata only, such as verified identities, f
 - [Security model](../security.md#authorized-terminal-snapshots)
 - [Inter-agent messaging](../agents/inter-agent-messaging.md#terminal-snapshots-are-a-separate-read-plane)
 - [Container coding agents](container-coding-agents.md#terminal-snapshots-from-a-container-orchestrator)
-- [Terminal session test plan](../testing/07-terminal-sessions.md#terminal-snapshot-evidence-contract)

@@ -69,7 +69,12 @@ const repo = (sourcePath: string, label = "repo"): SessionRepo => ({
 const noop = (): void => {};
 const nullSession = null as unknown as undefined;
 
-const wg: AcWorkgroup = { name: "wg-1-dev-team", path: "C:\\Project\\.ac\\wg-1-dev-team", task: null, agents: [] };
+const wg: AcWorkgroup = {
+  name: "wg-1-dev-team",
+  path: "C:\\Project\\.ac\\wg-1-dev-team",
+  task: null,
+  agents: []
+};
 const replica: AcAgentReplica = {
   name: "dev-webpage-ui",
   path: "C:\\Project\\.ac\\wg-1-dev-team\\__agent_dev-webpage-ui",
@@ -78,7 +83,11 @@ const replica: AcAgentReplica = {
 };
 const bot: TelegramBotConfig = { id: "b1", label: "Ops", token: "t", chatId: 1, color: "#123456" };
 
-const reposHandlers: ReposHandlers = { browseItems: () => [], onOpenRepo: noop, onOpenBrowse: noop };
+const reposHandlers: ReposHandlers = {
+  browseItems: () => [],
+  onOpenRepo: noop,
+  onOpenBrowse: noop
+};
 const telegramHandlers: TelegramHandlers = {
   on: true,
   bridgeColor: "#abcdef",
@@ -96,7 +105,13 @@ const testIds: AddToGroupTestIds = {
   createSave: "replica.groups.create.save",
   menuError: "replica.groups.error",
 };
-const choice: GroupChoice = { id: "g1", name: "Group 1", checked: true, disabled: false, title: "regex" };
+const choice: GroupChoice = {
+  id: "g1",
+  name: "Group 1",
+  checked: true,
+  disabled: false,
+  title: "regex"
+};
 const groupData: AddToGroupData = {
   choices: [choice],
   onToggle: noop,
@@ -249,7 +264,12 @@ describe("session-row-menu-specs", () => {
       expect(reposSpec([repo("   ")], reposHandlers)).toBe(false);
     });
     it("[{sourcePath: undefined}] -> false", () => {
-      const broken = { label: "x", sourcePath: undefined, branch: null, dirty: null } as unknown as SessionRepo;
+      const broken = {
+        label: "x",
+        sourcePath: undefined,
+        branch: null,
+        dirty: null
+      } as unknown as SessionRepo;
       expect(reposSpec([broken], reposHandlers)).toBe(false);
     });
     it("two blank and one real -> a spec whose repos has length 1 and is the real one", () => {
@@ -351,7 +371,10 @@ describe("session-row-menu-specs", () => {
   // 8. No helper reads anything but its arguments, and none mutates them.
   it("helpers are pure: equal outputs for equal inputs, frozen inputs untouched", () => {
     const live = session();
-    const frozenRepos = Object.freeze([Object.freeze(repo("C:\\a", "A")), Object.freeze(repo("", "blank"))]) as SessionRepo[];
+    const frozenRepos = Object.freeze([
+      Object.freeze(repo("C:\\a", "A")),
+      Object.freeze(repo("", "blank"))
+    ]) as SessionRepo[];
     const frozenHandlers = Object.freeze({ ...reposHandlers }) as ReposHandlers;
     const frozenGroup = Object.freeze({ ...groupData }) as AddToGroupData;
     const frozenTitle = Object.freeze({ ...titleData }) as TaskTitleData;

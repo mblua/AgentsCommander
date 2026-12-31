@@ -143,7 +143,7 @@ async fn post_inner(
         let settings = state.resources.required_settings();
         current_pty_input_project_paths(
             &settings,
-            crate::config::settings::read_pty_input_project_paths_strict_offloaded(),
+            crate::config::settings::instance::read_pty_input_project_paths_strict_offloaded(),
         )
         .await?
     };

@@ -168,7 +168,10 @@ describe("sidebar filter host", () => {
 
   it("H4 the title fade follows the hosted open row", () => {
     const rules = sheet();
-    const body = soleRuleBody(rules, ".project-header:has(> .project-filter-row.open) .project-title");
+    const body = soleRuleBody(
+      rules,
+      ".project-header:has(> .project-filter-row.open) .project-title"
+    );
     expect(body).toMatch(/opacity:\s*0/);
     expect(rules.some((r) => r.selectors.includes(".project-header.open .project-title"))).toBe(
       false,

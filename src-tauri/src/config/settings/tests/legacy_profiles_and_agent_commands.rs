@@ -730,3 +730,40 @@ fn instructions_filename_serde_round_trips_and_omits_when_absent() {
         Some("Squad.md")
     );
 }
+
+#[test]
+fn instructions_max_bytes_serde_round_trips_and_omits_when_absent() {
+    let mut settings = settings_with_agents(&[("Codex", "codex")]);
+    let json = serde_json::to_string(&settings).unwrap();
+    assert!(!json.contains("instructionsMaxBytes"));
+    let back: AppSettings = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.agents[0].instructions_max_bytes, None);
+
+    settings.agents[0].instructions_max_bytes = Some(30000);
+    let json = serde_json::to_string(&settings).unwrap();
+    assert!(json.contains("\"instructionsMaxBytes\":30000"));
+    let back: AppSettings = serde_json::from_str(&json).unwrap();
+    assert_eq!(back.agents[0].instructions_max_bytes, Some(30000));
+}
+
+#[test]
+fn instructions_max_bytes_unusable_values_read_as_none() {
+    let mut settings = settings_with_agents(&[("Codex", "codex")]);
+    settings.agents[0].instructions_max_bytes = Some(30000);
+    let json = serde_json::to_string(&settings).unwrap();
+
+    for raw in ["-1", "1.5", "\"24000\"", "null", "4294967296"] {
+        let edited = json.replace(
+            "\"instructionsMaxBytes\":30000",
+            &format!("\"instructionsMaxBytes\":{raw}"),
+        );
+        assert_ne!(edited, json, "{raw}");
+        let back: AppSettings = serde_json::from_str(&edited).expect(raw);
+        assert_eq!(back.agents[0].instructions_max_bytes, None, "{raw}");
+    }
+}
+
+#[test]
+fn instructions_max_bytes_is_a_known_agent_field() {
+    assert!(super::super::known_agent_field("instructionsMaxBytes"));
+}

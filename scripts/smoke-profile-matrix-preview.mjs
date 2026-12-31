@@ -79,9 +79,9 @@ assert.equal(dom.window.document.getElementById('fallbackInput'), null);
 assert.ok(!documentText().includes('Priority'));
 
 const text = preview.textContent ?? '';
-const expectedAcRoot = String.raw`C:\Users\maria\0_repos\AgentsCommander_ac\.ac`;
+const expectedAcRoot = String.raw`C:\Users\tester\0_repos\AgentsCommander_ac\.ac`;
 const expectedConfigPath = String.raw`${expectedAcRoot}\coding-agent-profiles.json`;
-const expectedEscapedAcRoot = String.raw`C:\\Users\\maria\\0_repos\\AgentsCommander_ac\\.ac`;
+const expectedEscapedAcRoot = String.raw`C:\\Users\\tester\\0_repos\\AgentsCommander_ac\\.ac`;
 
 assert.ok(
   text.includes(expectedEscapedAcRoot),
@@ -89,7 +89,7 @@ assert.ok(
 );
 assert.ok(!text.includes(String.raw`\u0000`),
   'serialized JSON preview should not contain escaped NUL bytes');
-assert.ok(!text.includes('C:Usersmaria'),
+assert.ok(!text.includes('C:Userstester'),
   'serialized JSON preview should not collapse path separators');
 
 let data = parsePreview();

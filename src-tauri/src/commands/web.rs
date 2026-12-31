@@ -1,6 +1,6 @@
 //! Glue between the web server and the desktop app: builds `WsState` and implements
-//! `WebOperations`, `AgentUpdateOperations` and `QuestionBoardOperations` for
-//! `tauri::AppHandle`.
+//! `WebOperations`, `AgentUpdateOperations`, `QuestionBoardOperations` and
+//! `RoomStopsOperations` for `tauri::AppHandle`.
 //! Exposes no Tauri commands and owns no state; operations delegate to desktop command code
 //! (`commands::session`, `commands::config`, `commands::ac_discovery`, `commands::pty`)
 //! and agency template ops to `crate::cli::agency_templates`.
@@ -10,7 +10,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use uuid::Uuid;
 
 use crate::agent_update::{
@@ -21,17 +21,22 @@ use crate::commands::ac_discovery::AcDiscoveryResult;
 use crate::commands::config::{
     ApplyCodingAgentProfileSelectionRequest, ApplyCodingAgentProfileSelectionResult,
 };
+use crate::commands::room_stops::ask_room_stops;
 use crate::config::projects::ProjectRegistration;
+use crate::config::room_stops::{EntryMark, RoomStopsRequest};
 use crate::config::settings::SettingsState;
 use crate::phone::mailbox::host::QuestionHost;
 use crate::pty::manager::PtyManager;
 use crate::question_board::store::QuestionStore;
-use crate::question_board::QuestionBoardError;
+use crate::question_board::{QuestionBoardError, QuestionView};
 use crate::session::manager::SessionManager;
 use crate::session::session::SessionInfo;
+use crate::web::automation_page::AutomationPage;
+use crate::web::broadcast::WsClient;
 use crate::web::commands::{
-    AgentUpdateOperations, QuestionBoardOperations, QuestionBoardResult, WebOperations,
-    WebSessionCreate,
+    AgentUpdateOperations, QuestionBoardOperations, QuestionBoardResult, RoomStopsOperations,
+    RoomStopsResult, UiAutomationPageOperations, WebOperations, WebRootAgentCreate,
+    WebSessionCreate, WebSessionRestart,
 };
 
 mod question_notice;
@@ -155,11 +160,79 @@ pub(crate) fn resume_pending_notices(app: tauri::AppHandle) {
     ));
 }
 
+pub(crate) fn board_questions(
+    rows: Vec<(QuestionView, String)>,
+    projects: Vec<String>,
+    archived: Vec<String>,
+    aliases: Vec<String>,
+    color: impl Fn(&std::path::Path) -> Option<String>,
+    read: impl Fn(&std::path::Path) -> Option<String>,
+) -> Vec<QuestionView> {
+    use crate::question_board::store::{board_room_key, path_key};
+    let roots = rows.iter().map(|(_, root)| root.as_str());
+    let hidden = crate::question_board::store::ArchivedProjects::new(&archived, &aliases, roots);
+    let mut snapshot = crate::commands::ac_discovery::BoardSnapshot::new(projects, vec![]);
+    rows.into_iter()
+        .filter(|(_, root)| !hidden.excludes(root))
+        .map(|(mut row, root)| {
+            row.room_key = row
+                .room
+                .as_deref()
+                .and_then(|room| board_room_key(&root, room));
+            if let Some(data) = snapshot.metadata(root.as_ref(), row.room.as_deref(), &color, &read)
+            {
+                row.project_key = path_key(data.project);
+                if let Some(key) = &row.room_key {
+                    debug_assert_eq!(data.room.and_then(path_key).as_ref(), Some(key));
+                }
+                row.project_color = data.color;
+                row.task_title = data.title;
+            }
+            row
+        })
+        .collect()
+}
+
+pub(crate) fn board_list_json(
+    questions: Vec<QuestionView>,
+    mut hidden: std::collections::HashSet<String>,
+) -> Value {
+    let keys: Vec<_> = questions
+        .iter()
+        .filter_map(|q| hidden.take(q.room_key.as_ref()?))
+        .collect();
+    json!({ "questions": questions, "hiddenRoomKeys": keys })
+}
+
 impl QuestionBoardOperations for tauri::AppHandle {
     fn question_board_list(&self) -> QuestionBoardResult<'_> {
         Box::pin(async move {
-            let (list, _count) = question_board_call(self, QuestionStore::list).await?;
-            Ok(json!({ "questions": list }))
+            let (projects, (archived, aliases)) = {
+                let settings = self.state::<SettingsState>();
+                let guard = settings.read().await;
+                (
+                    guard.project_paths.clone(),
+                    crate::commands::question_board::board_archived_paths(&guard),
+                )
+            };
+            let (list, _count) = question_board_call(self, move |store| {
+                let (rows, hidden) = store.board_snapshot()?;
+                let questions = board_questions(
+                    rows,
+                    projects,
+                    archived,
+                    aliases,
+                    |path| {
+                        crate::config::project_settings::load_project_color(path)
+                            .ok()
+                            .flatten()
+                    },
+                    crate::commands::ac_discovery::read_board_task,
+                );
+                Ok(board_list_json(questions, hidden))
+            })
+            .await?;
+            Ok(list)
         })
     }
 
@@ -212,15 +285,91 @@ impl QuestionBoardOperations for tauri::AppHandle {
         })
     }
 
+    fn question_board_set_room_hidden(&self, key: String, hidden: bool) -> QuestionBoardResult<'_> {
+        Box::pin(async move {
+            let store = QuestionHost::question_store(self)?;
+            let count = tokio::task::spawn_blocking(move || store.set_room_hidden(&key, hidden))
+                .await
+                .map_err(|e| format!("question board task failed: {e}"))?
+                .map_err(|e| e.to_string())?;
+            self.question_board_changed(count);
+            Ok(json!({ "ok": true }))
+        })
+    }
+
     fn question_board_status(&self) -> QuestionBoardResult<'_> {
         Box::pin(async move {
-            let ((), count) = question_board_call(self, |_| Ok(())).await?;
-            Ok(json!({ "openCount": count }))
+            let store = QuestionHost::question_store(self)?;
+            let (registry, aliases) = {
+                let settings = self.state::<SettingsState>();
+                let guard = settings.read().await;
+                crate::commands::question_board::board_archived_paths(&guard)
+            };
+            let status = tokio::task::spawn_blocking(move || store.status(&registry, &aliases))
+                .await
+                .map_err(|e| format!("question board task failed: {e}"))?
+                .map_err(|e| e.to_string())?;
+            serde_json::to_value(status).map_err(|e| e.to_string())
+        })
+    }
+
+    /// Tells the desktop windows only: other browser clients have their own view.
+    fn question_board_view_changed(
+        &self,
+        project: String,
+        room: String,
+    ) -> QuestionBoardResult<'_> {
+        Box::pin(async move {
+            let view = json!({ "project": project, "room": room });
+            self.emit("question_board_view", view)
+                .map_err(|e| e.to_string())?;
+            Ok(json!({ "ok": true }))
         })
     }
 }
 
+/// Reads the mark a browser sent; an unknown one is an error.
+fn read_room_mark(mark: Value) -> Result<EntryMark, String> {
+    serde_json::from_value(mark).map_err(|e| format!("Invalid field mark: {e}"))
+}
+
+impl RoomStopsOperations for tauri::AppHandle {
+    fn room_stops_list(&self) -> RoomStopsResult<'_> {
+        Box::pin(ask_room_stops(self, RoomStopsRequest::List))
+    }
+
+    fn room_stops_mark(&self, path: String, mark: Value) -> RoomStopsResult<'_> {
+        Box::pin(async move {
+            let mark = read_room_mark(mark)?;
+            ask_room_stops(self, RoomStopsRequest::Mark { path, mark }).await
+        })
+    }
+}
+
+impl UiAutomationPageOperations for AutomationPage {
+    fn ui_automation_enabled(&self) -> bool {
+        self.enabled()
+    }
+
+    fn ui_automation_page_ready(
+        &self,
+        page: &WsClient,
+        window: Option<&str>,
+    ) -> Result<(), String> {
+        self.ready(page, window)
+    }
+
+    fn ui_automation_page_complete(&self, page: &WsClient, result: Value) -> Result<(), String> {
+        self.complete(page, result)
+    }
+}
+
 impl WebOperations for tauri::AppHandle {
+    fn ui_automation_page(&self) -> Option<&dyn UiAutomationPageOperations> {
+        self.try_state::<AutomationPage>()
+            .map(|page| page.inner() as &dyn UiAutomationPageOperations)
+    }
+
     fn selection(&self) -> &crate::session::selection::SelectionCoordinator {
         self.state::<crate::session::selection::SelectionCoordinator>()
             .inner()
@@ -278,12 +427,12 @@ impl WebOperations for tauri::AppHandle {
                 request.agent_id,
                 request.agent_label,
                 false,
-                Vec::new(),
-                true,
+                request.git_repos,
+                request.skip_auto_resume,
                 request.resolved_spawn,
                 request.resolved_agent_host_shell,
                 None,
-                crate::commands::session::CreateSelectionIntent::User,
+                request.selection_intent,
             )
             .await
         })
@@ -441,6 +590,82 @@ impl WebOperations for tauri::AppHandle {
             .await
             .map_err(|e| format!("Agency template update task failed: {e}"))??;
             serde_json::to_value(result).map_err(|e| e.to_string())
+        })
+    }
+
+    fn list_temp_rooms<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>> {
+        Box::pin(async move {
+            let rooms = crate::commands::temp_rooms::list_temp_rooms().await?;
+            serde_json::to_value(rooms).map_err(|e| e.to_string())
+        })
+    }
+
+    fn get_session_context(&self, uuid: Uuid) -> Result<Option<u8>, String> {
+        Ok(crate::commands::pty::session_context_for_app(self, uuid))
+    }
+
+    fn telegram_list_bridges<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>> {
+        Box::pin(async move {
+            match self.try_state::<crate::telegram::manager::TelegramBridgeState>() {
+                Some(tg) => {
+                    serde_json::to_value(tg.lock().await.list_bridges()).map_err(|e| e.to_string())
+                }
+                None => Ok(json!([])),
+            }
+        })
+    }
+
+    fn restart_session<'a>(
+        &'a self,
+        session_mgr: &'a Arc<tokio::sync::RwLock<SessionManager>>,
+        pty_mgr: &'a Arc<Mutex<PtyManager>>,
+        settings: &'a SettingsState,
+        request: WebSessionRestart,
+    ) -> Pin<Box<dyn Future<Output = Result<SessionInfo, String>> + Send + 'a>> {
+        Box::pin(async move {
+            crate::commands::session::restart_session_inner_with_activation(
+                self,
+                session_mgr,
+                pty_mgr,
+                settings,
+                request.uuid,
+                request.agent_id,
+                request.requested_profile,
+                request.skip_auto_resume,
+                request.activate_after,
+            )
+            .await
+        })
+    }
+
+    fn create_root_agent_session<'a>(
+        &'a self,
+        session_mgr: &'a Arc<tokio::sync::RwLock<SessionManager>>,
+        pty_mgr: &'a Arc<Mutex<PtyManager>>,
+        settings: &'a SettingsState,
+        request: WebRootAgentCreate,
+    ) -> Pin<Box<dyn Future<Output = Result<SessionInfo, String>> + Send + 'a>> {
+        Box::pin(async move {
+            let tg = self
+                .try_state::<crate::telegram::manager::TelegramBridgeState>()
+                .ok_or_else(|| "telegramBridgeUnavailable".to_string())?;
+            crate::commands::session::create_root_agent_inner_with_intent(
+                self,
+                session_mgr,
+                pty_mgr,
+                tg.inner(),
+                settings,
+                request.agent_id,
+                request.requested_profile,
+                true,
+                crate::session::selection::TrustedCreateIntent::User,
+                request.activate_after,
+            )
+            .await
         })
     }
 }

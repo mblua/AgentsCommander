@@ -2,27 +2,105 @@
 //!
 //! Owns `ReplacementOwner` with its `ReplacementState` and `ReplacementProgress`, the
 //! retained `OwnedReplacementWork` source data, per-slot `LifecycleEffectGuard`s and
-//! the transient `OwnedReplacementContinuation` / `SourceExecutorGuard` handles, and the
+//! `SourceExecutorGuard`, lifecycle leases and job requests, and the
 //! `RetainedReplacements` root the coordinator keeps them in.
 //! It stores no app, backend, task or future and runs no lifecycle work itself;
 //! execution lives in the continuation and worker modules.
 
+use std::any::Any;
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::AtomicBool;
-
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 
 use tokio::sync::Notify;
 use uuid::Uuid;
 
 use crate::session::manager::{CommitResult, PendingCreateBinding};
-use crate::session::session::SessionInfo;
+use crate::session::session::{SessionCommunication, SessionInfo};
 use crate::session::warnings::SessionWarning;
 
+use super::admission::COORDINATOR_ADMISSION_CAPACITY;
+use super::payload::{TrustedCreateIntent, TrustedRestartIntent};
 #[cfg(test)]
-use super::replacement_fixture::ReplacementFixtureControl;
-use super::{CoordinatorInner, COORDINATOR_ADMISSION_CAPACITY};
+use super::SelectionPortTestTrace;
+
+/// Non-Clone native sidecar, erased without retaining an executor or application handle.
+pub(crate) struct LifecycleLease {
+    #[cfg(test)]
+    port_test_trace: Option<SelectionPortTestTrace>,
+    payload: Box<dyn Any + Send + Sync>,
+    release_receipt: Arc<AtomicU8>,
+}
+
+impl fmt::Debug for LifecycleLease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LifecycleLease").finish_non_exhaustive()
+    }
+}
+
+impl LifecycleLease {
+    #[cfg(test)]
+    pub(crate) fn port_test_attach_trace(&mut self, trace: SelectionPortTestTrace) {
+        self.port_test_trace = Some(trace);
+    }
+    #[cfg(test)]
+    pub(crate) fn port_test_trace(&self) -> Option<SelectionPortTestTrace> {
+        self.port_test_trace.clone()
+    }
+
+    pub(crate) fn new(payload: Box<dyn Any + Send + Sync>, release_receipt: Arc<AtomicU8>) -> Self {
+        Self {
+            payload,
+            release_receipt,
+            #[cfg(test)]
+            port_test_trace: None,
+        }
+    }
+
+    pub(crate) fn downcast_ref<T: Any>(&self) -> Option<&T> {
+        self.payload.downcast_ref()
+    }
+
+    pub(crate) fn downcast_mut<T: Any>(&mut self) -> Option<&mut T> {
+        self.payload.downcast_mut()
+    }
+
+    pub(crate) fn release(self) -> bool {
+        let Self {
+            payload,
+            release_receipt,
+            ..
+        } = self;
+        drop(payload);
+        release_receipt.load(Ordering::Acquire) == 1
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RestartJobRequest {
+    pub session_id: Uuid,
+    pub agent_id: Option<String>,
+    pub requested_profile: Option<String>,
+    pub skip_auto_resume: Option<bool>,
+    pub activate_after: bool,
+    pub intent: TrustedRestartIntent,
+    pub communication_override: Option<SessionCommunication>,
+    /// §1295 5.1b — creation-gate enforcement for the restart replacement.
+    /// Root-agent and archived-root cwds are exempt by the gate itself, so
+    /// callers pass the build default; the mailbox wake-restart passes
+    /// `Enforce` explicitly (§1295 6.6 / mailbox.rs:9796).
+    pub enforcement: crate::config::sessions_persistence::CreationGateEnforcement,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RootJobRequest {
+    pub requested_agent_id: Option<String>,
+    pub requested_profile: Option<String>,
+    pub skip_auto_resume_for_new_session: bool,
+    pub intent: TrustedCreateIntent,
+    pub select_after: bool,
+}
 
 #[derive(Debug, Clone)]
 #[expect(
@@ -32,11 +110,6 @@ use super::{CoordinatorInner, COORDINATOR_ADMISSION_CAPACITY};
 )]
 pub(crate) enum OwnedReplacementWork {
     OrdinaryOwned {
-        #[expect(
-            dead_code,
-            reason = "C20 requires complete inert retained source data; this field grants no \
-                replay authority"
-        )]
         message_id: String,
         #[expect(
             dead_code,
@@ -70,11 +143,6 @@ pub(crate) enum OwnedReplacementWork {
                 replay authority"
         )]
         version: u32,
-        #[expect(
-            dead_code,
-            reason = "C20 requires complete inert retained source data; this field grants no \
-                replay authority"
-        )]
         injection_id: String,
         #[expect(
             dead_code,
@@ -306,28 +374,6 @@ impl SourceExecutorGuard {
         }
     }
 
-    pub(crate) fn bind(&mut self, continuation: &OwnedReplacementContinuation) -> bool {
-        if let Some((owner, nonce)) = &self.bound {
-            return Arc::ptr_eq(owner, &continuation.owner)
-                && *nonce == continuation.executor_nonce;
-        }
-        let Ok(mut state) = continuation.owner.state.lock() else {
-            return false;
-        };
-        if state.executor_nonce != continuation.executor_nonce {
-            return false;
-        }
-        let Some(progress) = state.replacement.as_mut() else {
-            return false;
-        };
-        if progress.source_executor != SourceExecutorObservation::NotStarted {
-            return false;
-        }
-        progress.source_executor = SourceExecutorObservation::Active;
-        self.bound = Some((continuation.owner.clone(), continuation.executor_nonce));
-        true
-    }
-
     pub(crate) fn returned(&mut self, failed: bool) {
         let Some((owner, nonce)) = &self.bound else {
             return;
@@ -369,22 +415,9 @@ impl Drop for SourceExecutorGuard {
 }
 
 pub(super) enum PendingCleanupEvidence<'a> {
+    WakeRetainedBeforeSpawn(&'a str),
     ActualSetupFailure(&'a str),
     ObservedSourceStoppedOrReturnedFailure,
-}
-
-/// A transient handle to the same data-only owner retained by `CoordinatorInner`.
-/// No app, backend, guard, task or future returns from that root.
-#[derive(Clone)]
-pub(crate) struct OwnedReplacementContinuation {
-    pub(super) owner: Arc<ReplacementOwner>,
-    pub(super) coordinator: Weak<CoordinatorInner>,
-    pub(super) executor_nonce: Uuid,
-    // Transient executor/request only. ReplacementOwner never stores this
-    // callback, its app captures, or the future it creates.
-    pub(super) source_validation: Option<OwnedSourceValidation>,
-    #[cfg(test)]
-    pub(super) fixture: Option<Arc<ReplacementFixtureControl>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -408,11 +441,6 @@ pub(crate) struct PreparedOwnedReplacement {
     pub(super) executor_nonce: Uuid,
 }
 
-pub(crate) enum ReplacementAdmissionStep {
-    Waiting(PreparedOwnedReplacement),
-    Accepted(OwnedReplacementContinuation),
-}
-
 impl PreparedOwnedReplacement {
     pub(crate) fn matches_launch(
         &self,
@@ -430,24 +458,17 @@ impl PreparedOwnedReplacement {
     }
 }
 
-impl fmt::Debug for OwnedReplacementContinuation {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("OwnedReplacementContinuation")
-            .field("operation", &self.owner.operation)
-            .finish_non_exhaustive()
-    }
-}
-
 #[derive(Debug, Clone)]
 pub(super) enum OwnedReplacementDescriptor {
     Replacement(Box<ResolvedReplacement>),
-    EntryRestart(super::RestartJobRequest),
-    EntryRoot(super::RootJobRequest),
+    EntryRestart(RestartJobRequest),
+    EntryRoot(RootJobRequest),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
 pub(super) enum ReplacementStage {
-    Admitted,
+    Admitted = 1,
     PendingCreate,
     FinalizedCarry,
     FinalizedPreRename,
@@ -559,7 +580,8 @@ impl Drop for LifecycleEffectGuard {
                     if let Some(progress) = state.replacement.as_mut() {
                         progress.cleanup = ReplacementCleanupAuthority::Unknown;
                     }
-                    state.stage = ReplacementStage::Ambiguous;
+                    self.owner
+                        .transition(&mut state, ReplacementStage::Ambiguous);
                 }
             }
         }
@@ -609,32 +631,7 @@ pub(super) struct ReplacementState {
 }
 
 impl ReplacementState {
-    pub(super) fn retained_effect_diagnostic(&self) -> String {
-        let pending = self
-            .effects
-            .iter()
-            .enumerate()
-            .find_map(|(slot, effect)| match effect {
-                OwnedEffectState::Running(attempt) => Some((slot, "running", attempt)),
-                OwnedEffectState::Ambiguous(attempt) => Some((slot, "ambiguous", attempt)),
-                _ => None,
-            });
-        match pending {
-            Some((slot, outcome, attempt)) => format!(
-                "stage={:?} effect_slot={} effect_state={} attempt={}",
-                self.stage, slot, outcome, attempt
-            ),
-            None => format!(
-                "stage={:?} detail={}",
-                self.stage,
-                self.retained_reason
-                    .as_deref()
-                    .unwrap_or("terminal-proof-incomplete")
-            ),
-        }
-    }
-
-    fn effects_are_terminal(&self) -> bool {
+    pub(super) fn effects_are_terminal(&self) -> bool {
         self.effects.iter().all(|effect| {
             matches!(
                 effect,
@@ -643,85 +640,124 @@ impl ReplacementState {
         })
     }
 
+    #[cfg(test)]
     pub(super) fn replacement_terminal_is_verified(&self) -> bool {
-        if !self.publication_observed || !self.envelope_released || !self.effects_are_terminal() {
-            return false;
+        self.replacement_proof().is_ok()
+    }
+
+    pub(super) fn replacement_proof(&self) -> Result<(), &'static str> {
+        self.publication_proof()?;
+        if !self.effects_are_terminal() {
+            return Err("effect-nonterminal");
         }
-        let Some(progress) = self.replacement.as_ref() else {
-            return false;
-        };
-        let released = progress.terminal_verified
-            && progress.work_transferred
-            && progress.reservations_released
-            && progress.preparing_released
-            && progress.create_reservation.is_none()
-            && progress.work_reservation.is_none()
-            && matches!(
-                progress.context_prerequisite,
-                None | Some(OwnedEffectState::Completed { .. })
-            );
-        if !released {
-            return false;
+        let p = self.replacement.as_ref().ok_or("progress-missing")?;
+        if !p.terminal_verified {
+            return Err("terminal-unverified");
+        }
+        if !p.work_transferred {
+            return Err("work-not-transferred");
+        }
+        if !p.reservations_released {
+            return Err("reservations-held");
+        }
+        if !p.preparing_released {
+            return Err("preparing-held");
+        }
+        if p.create_reservation.is_some() {
+            return Err("create-reservation-held");
+        }
+        if p.work_reservation.is_some() {
+            return Err("work-reservation-held");
+        }
+        if !matches!(
+            p.context_prerequisite,
+            None | Some(OwnedEffectState::Completed { .. })
+        ) {
+            return Err("context-prerequisite");
         }
         match self.stage {
-            ReplacementStage::Completed => {
-                progress.retired && progress.retirement_cleanup_completed
+            ReplacementStage::Completed if !p.retired => Err("not-retired"),
+            ReplacementStage::Completed if !p.retirement_cleanup_completed => {
+                Err("retirement-cleanup")
             }
-            ReplacementStage::RolledBack => {
-                progress.rollback_completed
-                    && progress.committed.is_none()
-                    && matches!(self.completion, Some(Err(_)))
+            ReplacementStage::RolledBack if !p.rollback_completed => Err("rollback-incomplete"),
+            ReplacementStage::RolledBack if p.committed.is_some() => Err("committed-present"),
+            ReplacementStage::RolledBack if !matches!(self.completion, Some(Err(_))) => {
+                Err("rollback-error-missing")
             }
-            _ => false,
+            ReplacementStage::Completed | ReplacementStage::RolledBack => Ok(()),
+            _ => Err("replacement-stage"),
         }
     }
 
+    fn publication_proof(&self) -> Result<(), &'static str> {
+        if !self.publication_observed {
+            return Err("publication-unobserved");
+        }
+        if !self.envelope_released {
+            return Err("envelope-held");
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub(super) fn entry_terminal_is_verified(&self, operation: Uuid) -> bool {
-        self.stage == ReplacementStage::EntryTerminal
-            && self.publication_observed
-            && self.envelope_released
-            && self.claim_released
-            && self.entry_terminal.as_ref().is_some_and(|terminal| {
-                matches!(
-                    (&terminal.disposition, &terminal.actual_result),
-                    (EntryTerminalDisposition::Success, Ok(_))
-                        | (
-                            EntryTerminalDisposition::Failure
-                                | EntryTerminalDisposition::RolledBack,
-                            Err(_)
-                        )
-                ) && terminal.release_receipt.operation == operation
-                    && self.prerequisite_attempt().ok()
-                        == Some(terminal.release_receipt.prerequisite_attempt)
-                    && self
-                        .entry_create
-                        .as_ref()
-                        .map(|create| (create.binding, create.stage))
-                        == terminal.release_receipt.binding
-                    && self
-                        .entry_create
-                        .as_ref()
-                        .and_then(|create| create.reader_demand)
-                        == terminal.release_receipt.reader_demand
-                    && terminal.release_receipt.executor_nonce == self.executor_nonce
-                    && (terminal.release_receipt.envelope_never_sent
-                        || terminal
-                            .release_receipt
-                            .worker_returned_and_sidecar_released)
-                    && self
-                        .effects
-                        .iter()
-                        .enumerate()
-                        .all(|(index, effect)| match effect {
-                            OwnedEffectState::NotStarted => {
-                                terminal.release_receipt.reached_effects[index].is_none()
-                            }
-                            OwnedEffectState::Completed { attempt, .. } => {
-                                terminal.release_receipt.reached_effects[index] == Some(*attempt)
-                            }
-                            _ => false,
-                        })
-            })
+        self.entry_proof(operation).is_ok()
+    }
+
+    pub(super) fn entry_proof(&self, operation: Uuid) -> Result<(), &'static str> {
+        if self.stage != ReplacementStage::EntryTerminal {
+            return Err("entry-stage");
+        }
+        self.publication_proof()?;
+        if !self.claim_released {
+            return Err("claim-held");
+        }
+        let terminal = self
+            .entry_terminal
+            .as_ref()
+            .ok_or("entry-terminal-missing")?;
+        if !matches!(
+            (&terminal.disposition, &terminal.actual_result),
+            (EntryTerminalDisposition::Success, Ok(_))
+                | (
+                    EntryTerminalDisposition::Failure | EntryTerminalDisposition::RolledBack,
+                    Err(_)
+                )
+        ) {
+            return Err("disposition-result");
+        }
+        let r = &terminal.release_receipt;
+        if r.operation != operation {
+            return Err("operation-mismatch");
+        }
+        if self.prerequisite_attempt().ok() != Some(r.prerequisite_attempt) {
+            return Err("attempt-mismatch");
+        }
+        let create = self.entry_create.as_ref();
+        if create.map(|c| (c.binding, c.stage)) != r.binding {
+            return Err("binding-mismatch");
+        }
+        if create.and_then(|c| c.reader_demand) != r.reader_demand {
+            return Err("demand-mismatch");
+        }
+        if r.executor_nonce != self.executor_nonce {
+            return Err("nonce-mismatch");
+        }
+        if !r.envelope_never_sent && !r.worker_returned_and_sidecar_released {
+            return Err("delivery-sidecar");
+        }
+        for (index, effect) in self.effects.iter().enumerate() {
+            let expected = match effect {
+                OwnedEffectState::NotStarted => None,
+                OwnedEffectState::Completed { attempt, .. } => Some(*attempt),
+                _ => return Err("effect-nonterminal"),
+            };
+            if r.reached_effects[index] != expected {
+                return Err("effect-receipt");
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn prerequisite_attempt(&self) -> Result<Option<Uuid>, ()> {
@@ -783,6 +819,10 @@ impl ReplacementState {
 }
 
 pub(super) struct ReplacementOwner {
+    pub(super) started_at: std::time::Instant,
+    pub(super) root_destination: std::sync::OnceLock<Uuid>,
+    pub(super) binding_session: std::sync::OnceLock<Uuid>,
+    pub(super) transition_pair: std::sync::atomic::AtomicU16,
     pub(super) changed: Notify,
     pub(super) operation: Uuid,
     pub(super) descriptor: OwnedReplacementDescriptor,
@@ -803,33 +843,15 @@ impl fmt::Debug for ReplacementOwner {
 pub(super) struct OwnedLifecycleEntry {
     pub(super) owner: Arc<ReplacementOwner>,
     pub(super) executor_nonce: Uuid,
-    pub(super) authority: Option<super::LifecycleLease>,
+    pub(super) authority: Option<LifecycleLease>,
 }
 
 impl OwnedLifecycleEntry {
-    pub(super) async fn release_lease<T>(&mut self, executor: &dyn super::LifecycleExecutor<T>) {
-        let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
-        let current = self.owner.state.lock().is_ok_and(|state| {
-            state.executor_nonce == self.executor_nonce && state.stage == ReplacementStage::Returned
-        });
-        let authority = self.authority.take();
-        drop(permit);
-        let released = authority.is_some_and(|authority| executor.release(authority));
-        let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
-        if let Ok(mut state) = self.owner.state.lock() {
-            if current
-                && state.executor_nonce == self.executor_nonce
-                && state.stage == ReplacementStage::Returned
-            {
-                state.sidecar_released = released;
-            }
-        }
-        drop(permit);
-    }
     pub(super) fn observe_authority_interruption(&self) {
         if let Ok(mut state) = self.owner.state.lock() {
             if state.executor_nonce == self.executor_nonce {
-                state.stage = ReplacementStage::Ambiguous;
+                self.owner
+                    .transition(&mut state, ReplacementStage::Ambiguous);
                 state.retained_reason = Some("lifecycle authority changed before teardown".into());
             }
         }
@@ -840,7 +862,8 @@ impl OwnedLifecycleEntry {
             if state.executor_nonce == self.executor_nonce
                 && state.stage == ReplacementStage::Executing
             {
-                state.stage = ReplacementStage::Returned;
+                self.owner
+                    .transition(&mut state, ReplacementStage::Returned);
                 state.body_result = Some(result.clone());
                 state.completion = Some(result.clone());
             }
@@ -851,7 +874,7 @@ impl OwnedLifecycleEntry {
 impl Drop for OwnedLifecycleEntry {
     fn drop(&mut self) {
         // Release real target guards and tracker claim BEFORE observing release.
-        let released = self.authority.take().map(super::LifecycleLease::release);
+        let released = self.authority.take().map(LifecycleLease::release);
         if let Ok(mut state) = self.owner.state.lock() {
             if state.executor_nonce == self.executor_nonce
                 && state.stage == ReplacementStage::Returned
@@ -866,7 +889,8 @@ impl Drop for OwnedLifecycleEntry {
                     ReplacementStage::Queued | ReplacementStage::Executing
                 )
             {
-                state.stage = ReplacementStage::Ambiguous;
+                self.owner
+                    .transition(&mut state, ReplacementStage::Ambiguous);
                 state.retained_reason =
                     Some("lifecycle executor ended without observed settlement".into());
             }

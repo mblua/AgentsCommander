@@ -187,6 +187,7 @@ pub(super) fn setup(app: &mut tauri::App, ctx: SetupCtx) -> Result<(), Box<dyn s
     // removed; `persisted` is reused by the restore task below.
     let startup_sessions = mark_restore_in_progress(app);
 
+    crate::commands::window::main_window_diagnostics::register_listener(&*app);
     geometry::create_main_window(app, ctx.test_window_placement.as_ref())?;
 
     // Restore sessions from last run
@@ -249,6 +250,9 @@ struct StartupSessions {
 
 fn mark_restore_in_progress(app: SetupApp<'_>) -> StartupSessions {
     let restore_settings_snapshot = config::settings::load_settings();
+    // Before the load below, which may rewrite the snapshot and change its time.
+    let store = config::room_stops::store_path();
+    config::room_stops::RoomStopsHandle::start_for_app(app.handle(), store);
     let persisted = load_normalized_startup_sessions(&restore_settings_snapshot);
     let restore_flag = app.state::<Arc<RestoreInProgress>>().inner().clone();
     restore_flag
@@ -704,7 +708,7 @@ fn start_menu_guard_and_ipc_observer(
 
 fn provision_startup_messages(messages: &crate::config::injected_messages::MessageWarnings) {
     use crate::config::injected_messages as injected;
-    if let Err(e) = crate::config::root_agent::ensure_root_agent_dir() {
+    if let Err(e) = crate::config::root_agent::startup::ensure_root_agent_dir() {
         log::error!("[root-agent] Failed to provision root agent directory: {e}");
     }
 
@@ -910,6 +914,7 @@ pub(super) fn start_web_server(
             start.broadcaster,
             app.handle().clone(),
             shutdown.clone(),
+            commands::config::WebServerBindRule::Configured,
         );
         match tauri::async_runtime::block_on(waiter.wait()) {
             Ok(true) => {

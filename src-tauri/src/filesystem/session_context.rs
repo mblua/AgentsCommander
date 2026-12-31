@@ -18,6 +18,26 @@ pub(crate) fn write_context_cache(
     std::fs::write(path, bytes)
 }
 
+/// Creates a new file. Fails if anything is already there, even a dangling link.
+pub(crate) fn create_context_part(path: &Path, text: &str) -> io::Result<()> {
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?
+        .write_all(text.as_bytes())
+}
+
+/// The first `max` bytes of a file, or fewer if it is shorter.
+pub(crate) fn read_context_start(path: &Path, max: u64) -> io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut start = Vec::new();
+    std::fs::File::open(path)?
+        .take(max)
+        .read_to_end(&mut start)?;
+    Ok(start)
+}
+
 pub(crate) fn read_context_source(path: impl AsRef<Path>) -> io::Result<String> {
     std::fs::read_to_string(path)
 }

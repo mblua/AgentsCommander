@@ -24,7 +24,8 @@ import type { AcDiscoveryResult, Session } from "../../shared/types";
 
 // A variable base keeps the real file: URL under jsdom (see AgentUpdateOverlay.test.tsx).
 const moduleUrl = import.meta.url;
-const sidebarCss = readFileSync(new URL("../styles/sidebar.css", moduleUrl), "utf8").replace(/\r\n/g, "\n");
+const sidebarCss = readFileSync(new URL("../styles/sidebar.css", moduleUrl), "utf8")
+  .replace(/\r\n/g, "\n");
 const projectPath = "C:\\Project";
 const wgPath = `${projectPath}\\.ac\\wg-1-dev-team`;
 const coordPath = `${wgPath}\\__agent_dev-webpage-ui`;
@@ -46,33 +47,55 @@ function projectDiscovery(): AcDiscoveryResult {
         task: null,
         taskTitle: "Clean",
         agents: [
-          { name: "dev-webpage-ui", path: coordPath, identityPath: "../../_agent_dev-webpage-ui", repoPaths: [], isCoordinator: true },
-          { name: "dev-rust", path: memberPath, identityPath: "../../_agent_dev-rust", repoPaths: [], isCoordinator: false },
-          { name: "dev-docs", path: grayPath, identityPath: "../../_agent_dev-docs", repoPaths: [], isCoordinator: false },
+          {
+            name: "dev-webpage-ui", path: coordPath, identityPath: "../../_agent_dev-webpage-ui",
+            repoPaths: [], isCoordinator: true
+          },
+          {
+            name: "dev-rust", path: memberPath, identityPath: "../../_agent_dev-rust",
+            repoPaths: [], isCoordinator: false
+          },
+          {
+            name: "dev-docs", path: grayPath, identityPath: "../../_agent_dev-docs",
+            repoPaths: [], isCoordinator: false
+          },
         ],
       },
     ],
   });
   return {
     ...result,
-    teams: [{ name: "team-alpha", coordinator: "dev-webpage-ui", agents: ["dev-webpage-ui", "dev-rust", "dev-docs"] }],
+    teams: [{
+      name: "team-alpha", coordinator: "dev-webpage-ui",
+      agents: ["dev-webpage-ui", "dev-rust", "dev-docs"]
+    }],
   };
 }
 
 function sessions(memberStatus: Session["status"] = "running"): Session[] {
   return [
-    session({ id: "coord-session", name: "wg-1-dev-team/dev-webpage-ui", workingDirectory: coordPath, status: "running", isCoordinator: true }),
-    session({ id: "member-session", name: "wg-1-dev-team/dev-rust", workingDirectory: memberPath, status: memberStatus }),
+    session({
+      id: "coord-session", name: "wg-1-dev-team/dev-webpage-ui", workingDirectory: coordPath,
+      status: "running", isCoordinator: true
+    }),
+    session({
+      id: "member-session", name: "wg-1-dev-team/dev-rust", workingDirectory: memberPath,
+      status: memberStatus
+    }),
   ];
 }
 
 function domRect(left: number, top: number, width: number, height: number): DOMRect {
-  return { left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) } as DOMRect;
+  return {
+    left, top, width, height, right: left + width, bottom: top + height, x: left, y: top,
+    toJSON: () => ({})
+  } as DOMRect;
 }
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 // One real animation frame, then a macrotask: the halo coalesces measurement in a frame.
-const frame = () => new Promise((resolve) => window.requestAnimationFrame(() => setTimeout(resolve, 0)));
+const frame = () => new Promise((resolve) =>
+  window.requestAnimationFrame(() => setTimeout(resolve, 0)));
 const menu = () => document.querySelector<HTMLElement>(".session-context-menu");
 const halo = () => document.querySelector<HTMLElement>(".replica-menu-halo");
 const haloClip = () => document.querySelector<HTMLElement>(".replica-menu-halo-clip");
@@ -87,7 +110,9 @@ function rowTop(el: HTMLElement): number {
   return 40 + rows.indexOf(el) * 30;
 }
 
-type FakeObserver = { callback: ResizeObserverCallback; observed: Element[]; disconnect: () => void };
+type FakeObserver = {
+  callback: ResizeObserverCallback; observed: Element[]; disconnect: () => void
+};
 let observers: FakeObserver[] = [];
 
 describe("ProjectPanel replica context menu origin halo", () => {
@@ -113,7 +138,8 @@ describe("ProjectPanel replica context menu origin halo", () => {
       unobserve() {}
       disconnect() { this.entry.disconnect(); }
     } as unknown as typeof ResizeObserver;
-    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
       if (this.classList.contains("replica-item")) {
         return rowRects.get(this) ?? domRect(8, rowTop(this), 240, 28);
       }
@@ -231,7 +257,9 @@ describe("ProjectPanel replica context menu origin halo", () => {
 
       const mutations: MutationRecord[] = [];
       const observer = new MutationObserver((records) => mutations.push(...records));
-      observer.observe(haloClip()!, { attributes: true, subtree: true, attributeFilter: ["style"] });
+      observer.observe(haloClip()!, {
+        attributes: true, subtree: true, attributeFilter: ["style"]
+      });
       try {
         const calls = raf.mock.calls.length;
         window.dispatchEvent(new Event("scroll"));
@@ -319,7 +347,8 @@ describe("ProjectPanel replica context menu origin halo", () => {
     expect(node!.style.height).toBe("40px");
 
     // Edit TASK title keeps the menu open and reclamps it (rewrites the menu object).
-    const edit = Array.from(menu()!.querySelectorAll("button")).find((b) => b.textContent?.includes("Edit TASK title"));
+    const edit = Array.from(menu()!.querySelectorAll("button"))
+      .find((b) => b.textContent?.includes("Edit TASK title"));
     expect(edit).toBeDefined();
     click(edit!);
     await flush();
@@ -330,7 +359,8 @@ describe("ProjectPanel replica context menu origin halo", () => {
 
   for (const [name, find] of [
     ["team header", () => document.querySelector<HTMLElement>(".ac-team-header")],
-    ["Rooms header", () => Array.from(document.querySelectorAll<HTMLElement>(".ac-wg-header")).find((h) => h.textContent?.includes("Rooms")) ?? null],
+    ["Rooms header", () => Array.from(document.querySelectorAll<HTMLElement>(".ac-wg-header"))
+      .find((h) => h.textContent?.includes("Rooms")) ?? null],
   ] as const) {
     it(`drops the halo and its resources when the ${name} menu opens`, async () => {
       await setupPanel();
@@ -349,14 +379,18 @@ describe("ProjectPanel replica context menu origin halo", () => {
 
       const header = find();
       expect(header).not.toBeNull();
-      header!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+      header!.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true, clientX: 10, clientY: 10
+      }));
       await flush();
 
       expect(menu()?.textContent ?? "").not.toContain("Edit TASK title");
       expect(halo()).toBeNull();
       expect(haloClip()).toBeNull();
-      expect(remove.mock.calls.some((c) => c[0] === "scroll" && c[1] === scrollListener)).toBe(true);
-      expect(remove.mock.calls.some((c) => c[0] === "resize" && c[1] === resizeListener)).toBe(true);
+      expect(remove.mock.calls.some((c) => c[0] === "scroll" && c[1] === scrollListener))
+        .toBe(true);
+      expect(remove.mock.calls.some((c) => c[0] === "resize" && c[1] === resizeListener))
+        .toBe(true);
       expect(caf).toHaveBeenCalledWith(4242);
       expect(observer.disconnect).toHaveBeenCalled();
     });
@@ -386,7 +420,8 @@ describe("ProjectPanel replica context menu origin halo", () => {
     expect(halo()).toBeNull();
 
     await openOn(byTestId(grayRowTestId)!);
-    const action = Array.from(menu()!.querySelectorAll("button")).find((b) => b.textContent?.includes("Coding Agent"));
+    const action = Array.from(menu()!.querySelectorAll("button"))
+      .find((b) => b.textContent?.includes("Coding Agent"));
     click(action!);
     await flush();
     expect(menu()).toBeNull();
@@ -656,7 +691,8 @@ describe("ProjectPanel replica context menu origin halo", () => {
       });
       click(exactButton(botTwo.label)!);
       await waitFor(() => expect(fake.callsFor("telegram_attach")).toHaveLength(1));
-      expect(fake.callsFor("telegram_attach")[0].args).toEqual({ sessionId: "member-session", botId: botTwo.id });
+      expect(fake.callsFor("telegram_attach")[0].args)
+        .toEqual({ sessionId: "member-session", botId: botTwo.id });
       expect(menuAtAttach).toBeNull();
       expect(haloAtAttach).toBeNull();
       expect(observer.disconnect).toHaveBeenCalled();
@@ -665,9 +701,16 @@ describe("ProjectPanel replica context menu origin halo", () => {
     });
 
     const losses = [
-      ["disconnects", (row: HTMLElement) => { row.remove(); window.dispatchEvent(new Event("scroll")); }],
-      ["shrinks to zero", (row: HTMLElement) => { rowRects.set(row, domRect(0, 0, 0, 0)); observerOf(row).callback([], {} as ResizeObserver); }],
-      ["leaves the view", (row: HTMLElement) => { rowRects.set(row, domRect(8, window.innerHeight + 50, 240, 28)); window.dispatchEvent(new Event("scroll")); }],
+      ["disconnects", (row: HTMLElement) => {
+        row.remove(); window.dispatchEvent(new Event("scroll"));
+      }],
+      ["shrinks to zero", (row: HTMLElement) => {
+        rowRects.set(row, domRect(0, 0, 0, 0)); observerOf(row).callback([], {} as ResizeObserver);
+      }],
+      ["leaves the view", (row: HTMLElement) => {
+        rowRects.set(row, domRect(8, window.innerHeight + 50, 240, 28));
+        window.dispatchEvent(new Event("scroll"));
+      }],
     ] as const;
     for (const phase of ["pending", "chooser"] as const) {
       for (const [name, lose] of losses) {
@@ -737,7 +780,9 @@ describe("ProjectPanel replica context menu origin halo", () => {
         const frames = installDeterministicAnimationFrames();
         const raf = vi.spyOn(window, "requestAnimationFrame");
         try {
-          const first = name === "same session, other copy" ? byTestId(coordQuickRowTestId)! : byTestId(memberRowTestId)!;
+          const first = name === "same session, other copy"
+            ? byTestId(coordQuickRowTestId)!
+            : byTestId(memberRowTestId)!;
           await openOn(first);
           window.dispatchEvent(new Event("scroll"));
           const captured = vi.fn(raf.mock.calls[raf.mock.calls.length - 1][0]);
@@ -770,7 +815,8 @@ describe("ProjectPanel replica context menu origin halo", () => {
 
           expect(menu()).not.toBeNull();
           expect(halo()).toBe(fresh);
-          expect(haloClip()!.getAttribute("style") + "|" + fresh!.getAttribute("style")).toBe(style);
+          expect(haloClip()!.getAttribute("style") + "|" + fresh!.getAttribute("style"))
+            .toBe(style);
           expectHaloOn(target);
           expect(exactButton(botTwo.label)).toBeNull();
           expect(telegramCalls(fake)).toBe(0);
@@ -825,8 +871,10 @@ describe("installBrowserDomStubs replica menu geometry fixture", () => {
     install();
     const { list, row, other, menuEl } = tree();
     expect(size(row.getBoundingClientRect())).toEqual([8, 40, 240, 28]);
-    expect(size(list.getBoundingClientRect())).toEqual([0, 0, window.innerWidth, window.innerHeight]);
-    expect(size(document.body.getBoundingClientRect())).toEqual([0, 0, window.innerWidth, window.innerHeight]);
+    expect(size(list.getBoundingClientRect()))
+      .toEqual([0, 0, window.innerWidth, window.innerHeight]);
+    expect(size(document.body.getBoundingClientRect()))
+      .toEqual([0, 0, window.innerWidth, window.innerHeight]);
     expect(size(other.getBoundingClientRect())).toEqual([0, 0, 0, 0]);
     expect(size(menuEl.getBoundingClientRect())).toEqual([0, 0, 0, 0]);
   });
@@ -834,7 +882,8 @@ describe("installBrowserDomStubs replica menu geometry fixture", () => {
   it("lets a later Element.prototype spy and explicit rects win", () => {
     install();
     const { row, menuEl } = tree();
-    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    vi.spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
       return this === menuEl ? domRect(100, 100, 180, 200) : domRect(0, 0, 0, 0);
     });
     expect(size(menuEl.getBoundingClientRect())).toEqual([100, 100, 180, 200]);
@@ -843,7 +892,9 @@ describe("installBrowserDomStubs replica menu geometry fixture", () => {
     expect(size(row.getBoundingClientRect())).toEqual([3, 4, 50, 0]);
     vi.restoreAllMocks();
     // An instance override, even an intentional 0x0, takes precedence.
-    Object.defineProperty(row, "getBoundingClientRect", { configurable: true, value: () => domRect(0, 0, 0, 0) });
+    Object.defineProperty(row, "getBoundingClientRect", {
+      configurable: true, value: () => domRect(0, 0, 0, 0)
+    });
     expect(size(row.getBoundingClientRect())).toEqual([0, 0, 0, 0]);
   });
 
@@ -867,12 +918,14 @@ describe("installBrowserDomStubs replica menu geometry fixture", () => {
   it("keeps rows at 0x0 when opted out", () => {
     install({ replicaMenuGeometry: false });
     const { row } = tree();
-    expect(Object.prototype.hasOwnProperty.call(HTMLElement.prototype, "getBoundingClientRect")).toBe(false);
+    expect(Object.prototype.hasOwnProperty.call(HTMLElement.prototype, "getBoundingClientRect"))
+      .toBe(false);
     expect(size(row.getBoundingClientRect())).toEqual([0, 0, 0, 0]);
   });
 
   it("restores the previous descriptor or its absence, without leaking across installs", () => {
-    const has = () => Object.prototype.hasOwnProperty.call(HTMLElement.prototype, "getBoundingClientRect");
+    const has = () =>
+      Object.prototype.hasOwnProperty.call(HTMLElement.prototype, "getBoundingClientRect");
     expect(has()).toBe(false);
     const first = install();
     expect(has()).toBe(true);
@@ -889,16 +942,20 @@ describe("installBrowserDomStubs replica menu geometry fixture", () => {
       seen.push(this);
       return domRect(0, 0, 0, 0);
     };
-    Object.defineProperty(HTMLElement.prototype, "getBoundingClientRect", { configurable: true, writable: true, value: own });
+    Object.defineProperty(HTMLElement.prototype, "getBoundingClientRect", {
+      configurable: true, writable: true, value: own
+    });
     try {
-      const before = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "getBoundingClientRect");
+      const before =
+        Object.getOwnPropertyDescriptor(HTMLElement.prototype, "getBoundingClientRect");
       const cleanup = install();
       const { row } = tree();
       expect(size(row.getBoundingClientRect())).toEqual([8, 40, 240, 28]);
       expect(seen).toContain(row);
       cleanup();
       cleanups.pop();
-      expect(Object.getOwnPropertyDescriptor(HTMLElement.prototype, "getBoundingClientRect")).toEqual(before);
+      expect(Object.getOwnPropertyDescriptor(HTMLElement.prototype, "getBoundingClientRect"))
+        .toEqual(before);
     } finally {
       delete (HTMLElement.prototype as Partial<HTMLElement>).getBoundingClientRect;
     }

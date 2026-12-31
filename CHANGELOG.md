@@ -6,6 +6,98 @@ This file follows a lightweight [Keep a Changelog](https://keepachangelog.com/en
 
 ## Unreleased
 
+## 0.52.0
+
+### Added
+
+- **Mobile web page.** On screens up to 768 px wide, the embedded web server serves a page with three tabs, **Question Board**, **Rooms** and **Updates**, and a separate terminal screen. Its selection never changes the one on the desktop, and a stopped session starts only after you press **Wake**. `?view=mobile` and `?view=desktop` force one layout. (#6219, #6222)
+- **Updates view.** Beside **Rooms** in the sidebar, it lists the rooms that stopped and where each one was left, also after a restart. A click on an entry opens the terminal of its orchestrator and reopens the room if it is closed; a right click opens the orchestrator's menu. (#6158, #6159, #6182, #6192)
+- **Question board, organized by room.** Questions are grouped by project and room, with the room's task title, a focus mode and a color per project from an editable palette. The board keeps its filters, picked options and typed answers, leaves out archived projects, shows URLs as links, and can hide a room's questions for later. Each project header shows its pending questions; that badge and the orchestrator's badge open the board already filtered. (#5977, #5984, #6000, #6002, #6005, #6006, #6007, #6008, #6029, #6030, #6037, #6039, #6180, #6187, #6227, #6228)
+- `agentscommander telegram-transfer` moves a Telegram bot to another awake session, or detaches it, without showing its token. (#6217, #6218)
+- Messages sent through the Telegram bridge start with the project, the room or session, and the context usage, for example `MyProject - room-28 - CTX 42%:`. (#6220, #6221)
+- A room orchestrator can wake the Root Agent with `send --mode wake`, also when it is stopped or was never started. (#6223, #6225)
+- A **Show Room** button in the TASK panel opens the sidebar on the room of that session and highlights it. (#6179, #6185)
+- AgentsCommander warns at launch when the generated instructions file is larger than the coding agent can read. `agy` and `antigravity` have a default limit of 24000 bytes; **Settings > Coding Agents** has a **Maximum size (bytes)** field for each agent. (#6205, #6207)
+- Published blocking-menu patterns defer injections while Antigravity asks `Do you trust the contents of this project?`. (#6202, #6203)
+
+### Changed
+
+- **Loop schedules are checked by a stricter parser.** Some unusual cron expressions are no longer valid, such as `0, 9 * * *`, `0 9 * MON *` or `0 9 15W5 * *`. A saved Loop with one of them stops running and appears in the **Loops that cannot run** notice with the reason; correct its expression. Some Sunday expressions change meaning without a notice: `SUN-SUN` now means Sundays only, and `7L` or `7#L` now count next to another day. Runs on the nights of a clock change can also differ. Schedules built with the **Schedule** panel keep working. (#6162)
+- The room group rail hides by default and appears when the pointer reaches the window edge. Turn off **Auto-hide group rail** in Settings to keep it visible. (#6158, #6159)
+- Auto-close skips sessions with a Telegram bot assigned by default. A saved `"coordinatorAutoCloseSkipTelegramAssigned": false` is kept. (#6224, #6226)
+- The question board button moved from the sidebar to the right of LAST PROMPT. If the web server is off, a click starts it for the current session, only on a loopback address, and changes no setting. (#6090, #6092, #6109, #6114)
+- When the context history is available, its button and the Resource Monitor button are now one menu button. (#6020, #6025)
+- On Linux, AgentsCommander turns off auto-update for coding agents managed by pacman and shows one warning, instead of failing at each start. (#6009, #6024)
+- The generated agent context lists access limits first, and project and team skills before agent skills. The default orchestrator template no longer includes raise-hand guidance or screenshot folder paths; a template you edited is not touched. (#5991, #5994, #6076, #6078, #6087, #6096)
+- Tauri 2.13.1. On Windows with monitors of different scales, a window can reopen on the other monitor or with another size. This version was not tested by hand on Windows or macOS before the release. (#4497, #6166)
+
+### Removed
+
+- The Spec Board no longer previews Mermaid diagrams or opens `.mmd` and `.mermaid` files. It is now a text editor for Markdown files, and a refused Open or Save shows its reason. New snapshots go to `.ac/spec-board`; the old ones in `.ac/mermaids` are kept on disk but no longer read. (#6150, #6163)
+
+### Fixed
+
+- Antigravity agents get their complete instructions: a context over the limit is split into several files that Antigravity loads together. (#6206, #6210)
+- The Telegram bridge sends only the assistant's replies for Antigravity sessions, not fragments of the terminal screen. (#6213, #6214)
+- An agent no longer stays unreachable until AgentsCommander restarts in two cases where waking it failed, before and after its coding agent started. Waiting for a busy replacement no longer uses CPU in a loop. (#6041, #6061, #6094, #6098, #6153, #6157)
+- Waking a stopped agent no longer takes you away from the question board, the Resource Monitor, the context history or Home. (#6181, #6191)
+- The embedded web page stays visible beside open menus and toasts, instead of being hidden or covering them. (#6048, #6060, #6139, #6149)
+- Canceling the close of the main window no longer detaches its terminal. (#5978, #5987)
+- The menu of the room group rail closes by itself 1.5 seconds after the pointer leaves it. (#6021, #6022)
+
+### Security
+
+- Without a valid token, the embedded web server answers every path with an empty `404` that does not identify AgentsCommander. (#6063, #6065)
+- SQLite 3.54.1 fixes CVE-2026-119375 (RUSTSEC-2026-0459). (#6142, #6152)
+- On Linux, `zbus` 5.19.2 and `zvariant` 5.15.2 fix RUSTSEC-2026-0724, RUSTSEC-2026-0740 and RUSTSEC-2026-0741: another local program could cut the app off from D-Bus, use up its memory or make it panic. (#6204)
+- `glib` 0.22.11 fixes RUSTSEC-2024-0429 on Linux, and the unmaintained `chrono` crate is replaced by a small crate of this project. (#4497, #6166, #6164, #6190)
+
+### Notes
+
+- `app.log` records more about how the main window closes or disappears, and about the work that stops the final save at shutdown. (#5978, #5987, #5995, #6001, #6045, #6050)
+- Building from source needs Node 26. The npm package still supports Node 18 and later. (#6154, #6156)
+- About 170 refactor, test and CI PRs that keep behavior: Rust module cycles reduced to one group of 22 modules, long lines folded in the frontend, and large test files split. Dependency updates in Cargo and npm. (#4483, #6116, #6120, #6138, #6140, #6141, #6145)
+
+## 0.51.0
+
+### Added
+
+- **Question board.** Room agents post questions for you with `agentscommander question post` (the question, a short explanation, more detail, 2 to 8 options, one or several choices, optionally blocking) and then `reply`, `close` or `get` them. The **Questions** window lists every question of the instance with project and room filters, search and optional project sections; each card shows its number and project, and each question keeps its whole thread. Your answer is injected into the asking agent's terminal; if the terminal is blocked (typing hold or blocking menu), the notice waits and is delivered when the block ends, also after a restart. Enter sends an answer and Shift+Enter adds a line; all text in the window can be selected and copied. New projects get a `question-board` skill. (#5886, #5895, #5904, #5906, #5915, #5916, #5941, #5945)
+- A question button next to Home in the toolbar shows how many open questions wait for your answer, red when one of them is blocking; it replaces the sidebar **Questions** row. Orchestrator rows show the same count for their room. (#5962, #5964, #5965, #5969)
+- `agentscommander coding-agent profile list|add|update|clear|remove` manages Coding Agent profiles without the GUI. (#5794, #5841)
+- AgentsCommander adds missing default project skills (`question-board`, `self-handoff`) to existing projects at startup and never overwrites a skill you edited. Settings > General > Agents has one checkbox per skill, on by default; turning one off stops adding or repairing it, and copies already there are kept. (#5914, #5926)
+- Settings > General has a **Feature flags** category for 12 switches that before needed a hand-edited settings file: 7 stable ones, on by default, and 5 under **In development, do not use**, off by default. Defaults do not change. (#5923, #5928)
+- An orchestrator's menu has **New loop**, which opens New Loop for that room. Its **Schedule** panel builds the cron expression from presets or a frequency, keeps a custom cron that cannot be shown there, and previews the next runs. (#5957, #5961)
+- The Claude status line template shows `model · effort | ctx N% | 5h N% | 7d N%` with reset times, and `--` for a missing value. Context tracking reads both the old and the new row; a saved Claude pattern equal to the old default is read with the new one, and nothing saved is rewritten. (#5932, #5934)
+- Published blocking-menu patterns defer injections while Claude shows `API Error: The response stopped arriving`. (#5896, #5897)
+
+### Changed
+
+- A project can no longer be registered, created or restored when its folder name matches, ignoring case, the folder name of another active or archived project. The error names that project. Existing duplicates keep working. (#5339, #5356)
+- Toasts use the color of their outcome: success green, warning yellow, error red. The new yellow warning toast stays until closed, like errors. The blocked-menu notice and Unleash notices where nothing failed are now warnings. (#5336, #5392, #5742, #5744)
+- Response close (`responseCloseIdleSeconds`) defaults to 60 s and accepts 60 to 3600 s. A saved lower value, such as the old default 30, is read as 60. (#5925, #5927)
+- The light/dark button sits just left of the screenshot camera and shows the theme it switches to (☀️ in dark mode, 🌙 in light mode). (#5917, #5922, #5924, #5931)
+
+### Fixed
+
+- On Linux, the in-app web browser shows the page inside its panel again, instead of a separate window (0.49.0) or nothing (0.50.0). (#5899, #5909)
+- The title bar's Web Server menu is no longer hidden behind an embedded web page. (#5918, #5920)
+- In browser mode, the theme button works instead of failing with `Unknown command: set_theme_light`. (#5973, #5974)
+- Importing coding agents no longer leaves Settings unsaveable with `sourceProfileConflict`: a profile set is released when no coding agent uses it any more. (#5910, #5913)
+- `coding-agent add|update --label` and `coding-agent profile add|update --label` / `--notes` accept values that start with `-`. (#5907, #5908)
+- While a Loop delivery waits for a busy orchestrator, the "A due run was coalesced into the pending Loop delivery" toast and its audit row appear once per new due run, not every few seconds. (#5954, #5956)
+- The tutorial's last step points at a visible target in every sidebar style. (#5278, #5641)
+
+### Security
+
+- `serde_json` 1.0.157 fixes RUSTSEC-2026-0649 (deserializing `RawValue` from a map skipped JSON validation) and RUSTSEC-2026-0650 (parsing untrusted input could overflow the stack). (#5882, #5883, #5888, #5889)
+
+### Notes
+
+- Documentation: how to make each coding agent show its context usage, quickstart step 3 creates agents and installs templates before the team, warning toasts and the toast eviction rule, and a known testable Root Agent hook error. (#5732, #5735, #5745, #5919)
+- Dependency update: the yanked `serde` 1.0.229 moves to 1.0.230. (#5898, #5911)
+- About 25 behavior-preserving refactor, test and CI PRs: Rust module dependency cycles broken or reduced (the largest from 280 to 160 modules), thin Tauri command adapters, shared token comparison, typed settings setters, `data-ac-testid` targets for the Questions window, CLI tests that no longer copy the debug binary for each test, and a CI gate for the Tauri alignment checker. (#5017, #5236, #5929, #5939, #5943, #5946, #5947, #5952, #5955, #5959, #5966, #5968, #5971, #5975, #5083, #5153, #4932, #5921)
+
 ## 0.50.0
 
 ### Added

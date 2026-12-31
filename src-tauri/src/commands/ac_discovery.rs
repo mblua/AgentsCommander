@@ -2,7 +2,7 @@
 //! Re-exports commands such as `discover_ac_agents`, `discover_project`, `open_project`,
 //! `create_ac_project`, `archive_project` and `task_get_snapshot`, plus the `AcDiscoveryResult`
 //! model types and `DiscoveryBranchWatcher`.
-//! Owns only the `DISCOVERY_CALL_ID` log counter; all logic lives in the submodules.
+//! Discovery state and logic live in the submodules.
 
 mod agent_discovery;
 mod branch_watcher;
@@ -29,7 +29,6 @@ use crate::session::session::{SessionInfo, SessionStatus};
 use std::collections::HashMap;
 #[cfg(test)]
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
 #[cfg(test)]
 use std::sync::{Arc, Mutex};
 #[cfg(test)]
@@ -42,6 +41,8 @@ use uuid::Uuid;
 pub use agent_discovery::{
     __cmd__discover_ac_agents, __tauri_command_name_discover_ac_agents, discover_ac_agents,
 };
+#[cfg(test)]
+pub(crate) use branch_watcher::emit_poll_task_updated;
 pub use branch_watcher::DiscoveryBranchWatcher;
 #[cfg(test)]
 use context_templates::overwrite_context_template_recorded;
@@ -117,7 +118,8 @@ use replica_read::{
     extract_task_first_line, origin_project_for_replica_identity, read_preferred_agent_id,
     read_preferred_agent_id_logged, read_replica_config_with_valid_identity,
 };
-pub(crate) use task_snapshot::task_snapshot_inner;
+#[cfg(test)]
+pub(crate) use task_snapshot::TaskUpdatedPayload;
 pub use task_snapshot::{
     __cmd__task_get_snapshot, __cmd__task_get_snapshot_at, __tauri_command_name_task_get_snapshot,
     __tauri_command_name_task_get_snapshot_at, task_get_snapshot, task_get_snapshot_at,
@@ -127,11 +129,7 @@ use task_snapshot::{
     deliver_poll_task, poll_task_snapshot, validate_snapshot_room, DiscoveryBranchPayload,
     ReplicaBranchEntry,
 };
-
-/// Per-call monotonic ID partitioning concurrent `discover_*` invocations in the log
-/// stream. See plan §3 A0 (round-2 G5 + round-3 H1 placement-fix). Consumed only by
-/// `format!`-into-log; `Relaxed` is canonical for an observed-but-not-synchronizing counter.
-static DISCOVERY_CALL_ID: AtomicU64 = AtomicU64::new(0);
+pub(crate) use task_snapshot::{read_board_task, task_snapshot_inner, BoardSnapshot};
 
 #[cfg(test)]
 mod tests;

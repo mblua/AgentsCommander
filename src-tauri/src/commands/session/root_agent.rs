@@ -55,35 +55,6 @@ pub(crate) use crate::session::selection::RootJobRequest;
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "root agent create takes each state handle plus agent and profile"
-)]
-pub(crate) async fn create_root_agent_inner(
-    app: &AppHandle,
-    session_mgr: &Arc<tokio::sync::RwLock<SessionManager>>,
-    pty_mgr: &Arc<Mutex<PtyManager>>,
-    tg_mgr: &TelegramBridgeState,
-    settings: &SettingsState,
-    requested_agent_id: Option<String>,
-    requested_profile: Option<String>,
-    skip_auto_resume_for_new_session: bool,
-) -> Result<SessionInfo, String> {
-    create_root_agent_inner_with_intent(
-        app,
-        session_mgr,
-        pty_mgr,
-        tg_mgr,
-        settings,
-        requested_agent_id,
-        requested_profile,
-        skip_auto_resume_for_new_session,
-        TrustedCreateIntent::User,
-        true,
-    )
-    .await
-}
-
-#[allow(
-    clippy::too_many_arguments,
     reason = "adds trusted intent and select_after to the root agent inputs"
 )]
 pub(crate) async fn create_root_agent_inner_with_intent(
@@ -354,6 +325,7 @@ pub(crate) async fn execute_root_transaction_in_context<R: tauri::Runtime>(
 
     if let Some(existing) = existing {
         let session_id = Uuid::parse_str(&existing.id).map_err(|error| error.to_string())?;
+        transaction.observe_root_destination(session_id);
         session_mgr
             .read()
             .await
@@ -464,15 +436,25 @@ async fn create_new_root_transaction<R: tauri::Runtime>(
 }
 
 impl SelectionCoordinator {
+    pub(crate) async fn root_lifecycle_with_disposition<R: tauri::Runtime>(
+        &self,
+        app: AppHandle<R>,
+        request: RootJobRequest,
+    ) -> Result<(SessionInfo, bool), String> {
+        let executor = app
+            .try_state::<LifecycleExecutorState<SelectionTransaction<R>>>()
+            .map(|state| Arc::clone(state.get()));
+        self.root_lifecycle_with_disposition_and_executor(app, request, executor)
+            .await
+    }
+
     pub(crate) async fn root_lifecycle<R: tauri::Runtime>(
         &self,
         app: AppHandle<R>,
         request: RootJobRequest,
     ) -> Result<SessionInfo, String> {
-        let executor = app
-            .try_state::<LifecycleExecutorState<SelectionTransaction<R>>>()
-            .map(|state| Arc::clone(state.get()));
-        self.root_lifecycle_with_executor(app, request, executor)
+        self.root_lifecycle_with_disposition(app, request)
             .await
+            .map(|(info, _)| info)
     }
 }

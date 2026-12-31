@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::root_agent::skill_files::warned_for_path;
 
 fn seed_agency_skill(bytes: &[u8]) -> AgencyFixture {
     let temp = tempfile::tempdir().expect("tempdir");
@@ -39,16 +40,6 @@ fn migrate_agency_with_snapshot(fixture: &AgencyFixture) -> Result<SkillMigratio
 
 fn read_bytes(path: &Path) -> Vec<u8> {
     std::fs::read(path).expect("read skill file")
-}
-
-/// `warn_once_for_path` inserts on both the WARN and the DEBUG branch, so membership means
-/// exactly "we logged something about this path". This is how the no-WARN assertions are made
-/// deterministic without installing a global logger under parallel tests.
-fn warned_for_path(path: &Path) -> bool {
-    SKILL_REPAIR_WARNED
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .contains(path)
 }
 
 fn stray_temp_files(skill_path: &Path) -> Vec<PathBuf> {

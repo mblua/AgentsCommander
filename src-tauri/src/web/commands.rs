@@ -34,13 +34,14 @@ pub use crate::web::event_broadcast::broadcast_all_r;
 // dispatcher's own path and let the deleted arc come back as an import.
 use crate::web::event_broadcast::{broadcast_all, DesktopBroadcastEvents};
 
-use super::broadcast::WsBroadcaster;
+use super::broadcast::{WsBroadcaster, WsClient};
 
 mod agent_update_dispatch;
 mod args;
 mod coding_agent_dispatch;
 mod protocol;
 mod question_board_dispatch;
+mod room_stops_dispatch;
 mod session_dispatch;
 mod settings_dispatch;
 
@@ -51,6 +52,7 @@ use args::{require_json, require_str};
 pub(crate) use question_board_dispatch::{
     BoxResult as QuestionBoardResult, QuestionBoardOperations,
 };
+pub(crate) use room_stops_dispatch::{BoxResult as RoomStopsResult, RoomStopsOperations};
 
 use protocol::{
     route_web_command, validate_client_broadcast, BrowserProjectCommand, WebCommandRoute,
@@ -74,15 +76,36 @@ pub(crate) struct WebSessionCreate {
     pub(crate) session_name: Option<String>,
     pub(crate) agent_id: Option<String>,
     pub(crate) agent_label: Option<String>,
+    pub(crate) git_repos: Vec<crate::session::session::SessionRepo>,
+    pub(crate) skip_auto_resume: bool,
     pub(crate) resolved_spawn: Option<crate::config::agent_command::AgentSpawnCommand>,
     pub(crate) resolved_agent_host_shell: Option<crate::pty::backend::ResolvedAgentHostShell>,
+    pub(crate) selection_intent: crate::commands::session::CreateSelectionIntent,
+}
+
+pub(crate) struct WebSessionRestart {
+    pub(crate) uuid: Uuid,
+    pub(crate) agent_id: Option<String>,
+    pub(crate) requested_profile: Option<String>,
+    pub(crate) skip_auto_resume: Option<bool>,
+    pub(crate) activate_after: bool,
+}
+
+pub(crate) struct WebRootAgentCreate {
+    pub(crate) agent_id: Option<String>,
+    pub(crate) requested_profile: Option<String>,
+    pub(crate) activate_after: bool,
 }
 
 pub(crate) use agent_update_dispatch::AgentUpdateOperations;
 
 pub(crate) trait WebOperations:
-    AgentUpdateOperations + QuestionBoardOperations + Send + Sync
+    AgentUpdateOperations + QuestionBoardOperations + RoomStopsOperations + Send + Sync
 {
+    /// `None`: automation is off for web clients.
+    fn ui_automation_page(&self) -> Option<&dyn UiAutomationPageOperations> {
+        None
+    }
     fn selection(&self) -> &crate::session::selection::SelectionCoordinator;
     fn warnings(&self) -> &crate::session::warnings::SessionWarningState;
     fn purge_guard(&self) -> Option<&Arc<crate::session::purge_guard::PurgeGuard>>;
@@ -158,6 +181,37 @@ pub(crate) trait WebOperations:
     fn agency_update<'a>(
         &'a self,
     ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
+    fn list_temp_rooms<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>> {
+        Box::pin(async { Err("list_temp_rooms unavailable".into()) })
+    }
+    fn get_session_context(&self, _uuid: Uuid) -> Result<Option<u8>, String> {
+        Err("get_session_context unavailable".into())
+    }
+    fn telegram_list_bridges<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>> {
+        Box::pin(async { Err("telegram_list_bridges unavailable".into()) })
+    }
+    fn restart_session<'a>(
+        &'a self,
+        _session_mgr: &'a Arc<tokio::sync::RwLock<SessionManager>>,
+        _pty_mgr: &'a Arc<Mutex<PtyManager>>,
+        _settings: &'a SettingsState,
+        _request: WebSessionRestart,
+    ) -> Pin<Box<dyn Future<Output = Result<SessionInfo, String>> + Send + 'a>> {
+        Box::pin(async { Err("restart_session unavailable".into()) })
+    }
+    fn create_root_agent_session<'a>(
+        &'a self,
+        _session_mgr: &'a Arc<tokio::sync::RwLock<SessionManager>>,
+        _pty_mgr: &'a Arc<Mutex<PtyManager>>,
+        _settings: &'a SettingsState,
+        _request: WebRootAgentCreate,
+    ) -> Pin<Box<dyn Future<Output = Result<SessionInfo, String>> + Send + 'a>> {
+        Box::pin(async { Err("create_root_agent_session unavailable".into()) })
+    }
 }
 
 pub(crate) struct WebCommandsDispatcher {
@@ -173,11 +227,22 @@ impl WebCommandsDispatcher {
 impl super::command_port::WebCommandDispatcher for WebCommandsDispatcher {
     fn dispatch<'a>(
         &'a self,
+        client: &'a WsClient,
         id: u64,
         cmd: &'a str,
         args: &'a Value,
     ) -> Pin<Box<dyn Future<Output = Value> + Send + 'a>> {
-        Box::pin(dispatch(&self.state, id, cmd, args))
+        Box::pin(async move {
+            if let Some(result) = dispatch_ui_automation_command(
+                self.state.operations.ui_automation_page(),
+                client,
+                cmd,
+                args,
+            ) {
+                return command_reply(id, result);
+            }
+            dispatch(&self.state, id, cmd, args).await
+        })
     }
 
     fn binary<'a>(&'a self, data: &'a [u8]) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
@@ -185,17 +250,75 @@ impl super::command_port::WebCommandDispatcher for WebCommandsDispatcher {
     }
 }
 
+pub(crate) const UI_AUTOMATION_NOT_ENABLED: &str = "automation_not_enabled";
+
+/// The Questions page side of UI automation (#5921), answered by the host's page slot.
+pub(crate) trait UiAutomationPageOperations: Send + Sync {
+    fn ui_automation_enabled(&self) -> bool;
+    fn ui_automation_page_ready(&self, page: &WsClient, window: Option<&str>)
+        -> Result<(), String>;
+    fn ui_automation_page_complete(&self, page: &WsClient, result: Value) -> Result<(), String>;
+}
+
+pub(crate) fn dispatch_ui_automation_command(
+    page: Option<&dyn UiAutomationPageOperations>,
+    client: &WsClient,
+    cmd: &str,
+    args: &Value,
+) -> Option<Result<Value, String>> {
+    if !matches!(
+        cmd,
+        "ui_automation_enabled" | "ui_automation_frontend_ready" | "ui_automation_complete"
+    ) {
+        return None;
+    }
+    let page = page.filter(|p| client.authenticated() && p.ui_automation_enabled());
+    if cmd == "ui_automation_enabled" {
+        return Some(Ok(Value::Bool(page.is_some())));
+    }
+    let Some(page) = page else {
+        return Some(Err(UI_AUTOMATION_NOT_ENABLED.into()));
+    };
+    let outcome = if cmd == "ui_automation_frontend_ready" {
+        let window = match args.get("window") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(window)) => Some(window.as_str()),
+            _ => return Some(Err("invalid_window".into())),
+        };
+        page.ui_automation_page_ready(client, window)
+    } else {
+        let Some(result @ Value::Object(_)) = args.get("result") else {
+            return Some(Err("invalid_result".into()));
+        };
+        page.ui_automation_page_complete(client, result.clone())
+    };
+    Some(outcome.map(|()| Value::Null))
+}
+
 /// Dispatch a WebSocket JSON command and return the result as JSON.
 /// Format: { "id": N, "cmd": "`command_name`", "args": { ... } }
 /// Returns: { "id": N, "result": ... } or { "id": N, "error": "..." }
 pub async fn dispatch(state: &WsState, id: u64, cmd: &str, args: &Value) -> Value {
-    match dispatch_inner(state, cmd, args).await {
+    command_reply(id, dispatch_inner(state, cmd, args).await)
+}
+
+fn command_reply(id: u64, result: Result<Value, String>) -> Value {
+    match result {
         Ok(result) => json!({ "id": id, "result": result }),
         Err(e) => json!({ "id": id, "error": e }),
     }
 }
 
 async fn dispatch_inner(state: &WsState, cmd: &str, args: &Value) -> Result<Value, String> {
+    dispatch_with_target(state, cmd, args, None).await
+}
+
+async fn dispatch_with_target(
+    state: &WsState,
+    cmd: &str,
+    args: &Value,
+    target: Option<crate::config::settings::instance::SettingsFileTarget>,
+) -> Result<Value, String> {
     let operations = state.operations.as_ref();
     if let Some(result) =
         dispatch_agent_update_command(operations, &state.settings, cmd, args).await
@@ -207,6 +330,11 @@ async fn dispatch_inner(state: &WsState, cmd: &str, args: &Value) -> Result<Valu
     {
         return result;
     }
+    if let Some(result) =
+        room_stops_dispatch::dispatch_room_stops_command(operations, cmd, args).await
+    {
+        return result;
+    }
     if operations
         .restore()
         .is_some_and(|restore| restore.0.load(std::sync::atomic::Ordering::SeqCst))
@@ -214,13 +342,19 @@ async fn dispatch_inner(state: &WsState, cmd: &str, args: &Value) -> Result<Valu
         return Err("selectionCoordinatorBusy".to_string());
     }
     if let WebCommandRoute::BrowserProject(project_cmd) = route_web_command(cmd) {
-        return dispatch_browser_project_command(state, project_cmd, args).await;
+        return dispatch_browser_project_command(state, project_cmd, args, target).await;
     }
     if let Some(result) = dispatch_configuration_command(state, cmd, args).await {
         return result;
     }
+    if let Some(result) = session_dispatch::dispatch_session_command(state, cmd, args).await {
+        return result;
+    }
 
     match cmd {
+        "get_project_color_palette" | "edit_project_color_palette" => {
+            dispatch_project_palette(state, cmd, args, target).await
+        }
         "task_get_snapshot" => task_snapshot_command(state, args).await,
 
         "task_get_snapshot_at" => {
@@ -232,20 +366,6 @@ async fn dispatch_inner(state: &WsState, cmd: &str, args: &Value) -> Result<Valu
                 Some(&root),
             )
             .await
-        }
-        // --- Session commands ---
-        "list_sessions"
-        | "get_active_session"
-        | "drain_session_warnings"
-        | "create_session"
-        | "destroy_session"
-        | "switch_session"
-        | "rename_session"
-        | "set_last_prompt"
-        | "pty_resize"
-        | "subscribe_session"
-        | "get_pty_size" => {
-            session_dispatch::dispatch_session_command(state, cmd, args).await
         }
 
         // --- PTY commands ---
@@ -335,6 +455,7 @@ async fn dispatch_configuration_command(
         // commands below. Symptom if unrouted: SILENT non-persistence, not a
         // console error - the frontend catch swallows the rejection.
         "set_rail_collapse"
+        | "set_theme_light"
         | "get_agent_help"
         | "list_agent_file_sources"
         | "read_agent_file_source"
@@ -474,10 +595,52 @@ async fn pty_write_command(state: &WsState, args: &Value) -> Result<Value, Strin
     Ok(json!(null))
 }
 
+async fn dispatch_project_palette(
+    state: &WsState,
+    cmd: &str,
+    args: &Value,
+    target: Option<crate::config::settings::instance::SettingsFileTarget>,
+) -> Result<Value, String> {
+    use crate::commands::project_settings::{
+        edit_project_color_palette_inner, get_project_color_palette_inner, palette_updated,
+    };
+    let (result, changed) = if cmd == "get_project_color_palette" {
+        get_project_color_palette_inner(&state.settings, target).await?
+    } else {
+        edit_project_color_palette_inner(
+            &state.settings,
+            target,
+            require_json(args, "action")?,
+            require_json(args, "color")?,
+        )
+        .await?
+    };
+    palette_updated(state.desktop_events.as_ref(), &state.broadcaster, changed);
+    Ok(json!(result))
+}
+
+async fn get_project_color_value(
+    state: &WsState,
+    args: &Value,
+    target: Option<crate::config::settings::instance::SettingsFileTarget>,
+) -> Result<Value, String> {
+    let path = require_str(args, "path")?;
+    let (result, changed) =
+        crate::commands::project_settings::get_project_color_inner(&state.settings, &path, target)
+            .await?;
+    crate::commands::project_settings::palette_updated(
+        state.desktop_events.as_ref(),
+        &state.broadcaster,
+        changed,
+    );
+    Ok(json!(result))
+}
+
 async fn dispatch_browser_project_command(
     state: &WsState,
     cmd: BrowserProjectCommand,
     args: &Value,
+    target: Option<crate::config::settings::instance::SettingsFileTarget>,
 ) -> Result<Value, String> {
     let operations = state.operations.as_ref();
     match cmd {
@@ -499,6 +662,27 @@ async fn dispatch_browser_project_command(
 
         BrowserProjectCommand::GetProjectFileDifference => {
             project_file_difference_value(args).await
+        }
+
+        BrowserProjectCommand::GetProjectColor => {
+            get_project_color_value(state, args, target).await
+        }
+
+        BrowserProjectCommand::SetProjectColor => {
+            use crate::commands::project_settings::{
+                project_color_updated_payload, set_project_color_inner, PROJECT_COLOR_UPDATED_EVENT,
+            };
+            let path = require_str(args, "path")?;
+            let color = require_json(args, "color")?;
+            let result = set_project_color_inner(&state.settings, &path, color, target).await?;
+            let payload = project_color_updated_payload(&path, &result);
+            broadcast_all(
+                state.desktop_events.as_ref(),
+                &state.broadcaster,
+                PROJECT_COLOR_UPDATED_EVENT,
+                &payload,
+            );
+            Ok(json!(result))
         }
 
         BrowserProjectCommand::GetProjectGroups => {

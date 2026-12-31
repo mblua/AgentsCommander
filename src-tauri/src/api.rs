@@ -78,12 +78,8 @@ pub struct ApiServerStart<J> {
     pub readiness: oneshot::Receiver<Result<SocketAddr, String>>,
 }
 
-// The native window-screenshot capture path exists only on Windows
-// (`handlers::window_screenshot` and `screenshot::native`'s window-capture
-// region are both gated on it), so the limiter that bounds it is scoped the same
-// way. The `test` disjunct keeps the tests in `api/tests.rs` and the
-// route-level queue tests in `pty/terminal_snapshot/tests/acceptance.rs`, neither
-// of which is platform-gated.
+// The limiter also builds for cross-platform unit tests in api/tests.rs.
+// Route-level queue tests remain Windows-only.
 #[cfg(any(target_os = "windows", test))]
 pub(crate) const WINDOW_SCREENSHOT_MAX_ACTIVE: usize = 1;
 #[cfg(any(target_os = "windows", test))]
@@ -91,10 +87,6 @@ pub(crate) const WINDOW_SCREENSHOT_MAX_QUEUED: usize = 2;
 #[cfg(any(target_os = "windows", test))]
 pub(crate) const WINDOW_SCREENSHOT_MAX_ADMITTED: usize =
     WINDOW_SCREENSHOT_MAX_ACTIVE + WINDOW_SCREENSHOT_MAX_QUEUED;
-#[cfg(target_os = "windows")]
-pub(crate) const WINDOW_SCREENSHOT_ADVISORY_SOURCE_PIXELS: u64 = 16_777_216;
-#[cfg(target_os = "windows")]
-pub(crate) const WINDOW_SCREENSHOT_MAX_PNG_BYTES: usize = 16 * 1024 * 1024;
 
 #[cfg(any(target_os = "windows", test))]
 #[derive(Debug, Clone, Copy)]
@@ -128,16 +120,8 @@ pub(crate) struct WindowScreenshotLimiter {
     active: std::sync::Arc<tokio::sync::Semaphore>,
 }
 
-/// Owned admission and active permit pair. Created only after both permits are
-/// held, moved into the capture worker, and released together when the
-/// worker's native capture and PNG encoding finish. Holding both for the full
-/// worker lifetime keeps the limiter bounds intact even when the requesting
-/// HTTP client disconnects and the route future is dropped.
 #[cfg(any(target_os = "windows", test))]
-pub(crate) struct WindowScreenshotLease {
-    _admission: tokio::sync::OwnedSemaphorePermit,
-    _active: tokio::sync::OwnedSemaphorePermit,
-}
+pub(crate) use crate::screenshot::window_budget::WindowScreenshotLease;
 
 #[cfg(any(target_os = "windows", test))]
 impl WindowScreenshotLimiter {
@@ -167,19 +151,6 @@ impl WindowScreenshotLimiter {
             .acquire_owned()
             .await
             .map_err(|_| WindowScreenshotAdmissionError::CaptureBusy)
-    }
-}
-
-#[cfg(any(target_os = "windows", test))]
-impl WindowScreenshotLease {
-    pub(crate) fn new(
-        admission: tokio::sync::OwnedSemaphorePermit,
-        active: tokio::sync::OwnedSemaphorePermit,
-    ) -> Self {
-        Self {
-            _admission: admission,
-            _active: active,
-        }
     }
 }
 

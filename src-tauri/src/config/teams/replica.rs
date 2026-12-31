@@ -4,9 +4,9 @@
 //! Also hosts `verified_wg_coordinator_target` and re-exports `resolve_wg_coordinator_replica`.
 //! Owns no state. Sender checks and route policy live in `routes.rs`.
 
-use super::enumerate_project_dirs;
-use super::is_valid_wg_local_shape;
-use super::split_project_prefix;
+use super::identity::enumerate_project_dirs;
+use super::identity::is_valid_wg_local_shape;
+use super::identity::split_project_prefix;
 use crate::config::ac_root::existing_ac_root;
 pub use crate::config::coordinator_replica::{
     resolve_wg_coordinator_replica, WgCoordinatorReplica,

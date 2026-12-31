@@ -39,7 +39,14 @@ const CheckIcon: Component = () => (
 );
 
 const CrossIcon: Component = () => (
-  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+  <svg
+    viewBox="0 0 16 16"
+    fill="none"
+    stroke="currentColor"
+    stroke-width="2.2"
+    stroke-linecap="round"
+    aria-hidden="true"
+  >
     <path d="M4.7 4.7l6.6 6.6M11.3 4.7L4.7 11.3" />
   </svg>
 );
@@ -306,7 +313,8 @@ const AgentUpdateOverlay: Component = () => {
             <Show when={header().total > 0}>
               {/* <Index> by position: the derivations return new objects on every event; with <For>
                   every <li> would be recreated and the indeterminate bar and the spinning marker
-                  would restart. The DOM per position is stable and only attributes and text change. */}
+                  would restart. The DOM per position is stable and only attributes and text
+                  change. */}
               <ol
                 class="agent-update-timeline"
                 aria-label="Coding agent updates"
@@ -370,7 +378,8 @@ const AgentUpdateOverlay: Component = () => {
                         </Show>
                       </div>
                       {/* One action per NONTERMINAL row, `Verifying` included. It is
-                          visible-disabled once requested and only disappears at the terminal result. */}
+                          visible-disabled once requested and only disappears at the terminal
+                          result. */}
                       <Show when={!node().terminal}>
                         <button
                           type="button"

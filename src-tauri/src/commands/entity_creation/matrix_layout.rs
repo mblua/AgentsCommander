@@ -5,8 +5,10 @@
 //! Layout, naming and role-writing primitives live in `crate::config::entity_creation`
 //! (`matrices`, `names`, `roles`); role templates live in `crate::commands::role_templates`.
 
+#[cfg(test)]
+pub(crate) use crate::config::entity_creation::matrices::create_agent_matrix_layout;
 pub(crate) use crate::config::entity_creation::matrices::{
-    create_agent_matrix_layout, create_agent_replica_layout, default_agent_matrix_config,
+    create_agent_replica_layout, default_agent_matrix_config,
 };
 use crate::config::entity_creation::matrices::{
     create_new_agent_matrix_layout, matrix_directory_present,

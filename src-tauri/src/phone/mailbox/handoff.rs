@@ -40,6 +40,7 @@ pub(crate) fn is_permanent_delivery_error(error: &str) -> bool {
         || error.starts_with(ERR_UNMAPPED_LOGICAL_REMOTE_COMMAND)
         || error.starts_with(ERR_INVALID_DISPATCH_PROFILE)
         || error.starts_with(ERR_INVALID_PEER_TEXT)
+        || super::root_policy::is_permanent_root_wake_error(error)
 }
 
 /// Claim marker for a message handed to a wake worker. Suffix, not a

@@ -25,6 +25,17 @@ impl<R: tauri::Runtime> ManagedBroadcastEvents for tauri::AppHandle<R> {
             false
         }
     }
+
+    fn managed_event_result(&self, event: &str, payload: &Value) -> Result<bool, String> {
+        let desktop = self.emit(event, payload.clone()).map_err(|e| e.to_string());
+        let delivered = if let Some(broadcaster) = self.try_state::<WsBroadcaster>() {
+            broadcaster.broadcast_event(event, payload);
+            true
+        } else {
+            false
+        };
+        desktop.map(|()| delivered)
+    }
 }
 
 #[cfg(test)]

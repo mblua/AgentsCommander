@@ -5,11 +5,14 @@
 //! Owns no state of its own; it does not seed, sync or overwrite project templates
 //! (see `sync.rs` and `overwrite.rs`).
 
-use super::{
-    compute_pending_update, is_known_generated_standalone_global_template, is_link_or_reparse,
-    load_state, persist_state, sha256_hex, validate_existing_dir, LoadedState,
+use super::specs::is_known_generated_standalone_global_template;
+use super::state::{
+    is_link_or_reparse, load_state, persist_state, sha256_hex, validate_existing_dir, LoadedState,
     SeededContextTemplateSpec, CONTEXT_TEMPLATE_CHANGED, CONTEXT_TEMPLATE_DEFAULT_CHANGED,
 };
+use super::sync::compute_pending_update;
+use crate::config::session_context::templates::defaults::GLOBAL_CONTEXT_TEMPLATE_FILENAME;
+
 use std::path::{Path, PathBuf};
 
 /// Retire the standalone global context template that older builds seeded
@@ -46,8 +49,7 @@ pub(crate) fn retire_standalone_global_context_with(
 ) -> Result<(), String> {
     validate_existing_dir(config_dir, "Root agent config directory")?;
 
-    let live_path =
-        config_dir.join(crate::config::session_context::GLOBAL_CONTEXT_TEMPLATE_FILENAME);
+    let live_path = config_dir.join(GLOBAL_CONTEXT_TEMPLATE_FILENAME);
     match crate::filesystem::context_templates::inspect_template_source(&live_path) {
         Ok(metadata) => {
             if is_link_or_reparse(&metadata) || !metadata.is_file() {

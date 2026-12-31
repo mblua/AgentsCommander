@@ -201,7 +201,10 @@ describe("context-menu import boundary", () => {
     const STORE = "../../stores/sessions";
 
     it.each([
-      ["a string literal containing `; import \"...\";`", `const example = '; import "${STORE}";';`],
+      [
+        "a string literal containing `; import \"...\";`",
+        `const example = '; import "${STORE}";';`
+      ],
       ["a line comment", `// import "${STORE}";`],
       ["a block comment", `/* import "${STORE}"; */`],
       ["a template literal", "const t = `}\nimport \"" + STORE + "\";`;"],
@@ -212,7 +215,10 @@ describe("context-menu import boundary", () => {
 
     it.each([
       ["a bare side-effect import at line start", `import "${STORE}";`],
-      ["a side-effect import after a statement on the same line", `const x = 1; import "${STORE}";`],
+      [
+        "a side-effect import after a statement on the same line",
+        `const x = 1; import "${STORE}";`
+      ],
       ["a side-effect import after a block comment", `/* review */ import "${STORE}";`],
       ["an import after do-while ASI", `do {} while(false) import "${STORE}";`],
       ["comment trivia between import and its specifier", `import /* comment */ "${STORE}";`],
@@ -222,9 +228,15 @@ describe("context-menu import boundary", () => {
       ["a dynamic import", `const p = () => import("${STORE}");`],
       ["a dynamic import with a parenthesised argument", `const p = () => import(("${STORE}"));`],
       ["a dynamic import with an `as` cast", `const p = () => import("${STORE}" as string);`],
-      ["a dynamic import with a `satisfies` wrapper", `const p = () => import("${STORE}" satisfies string);`],
+      [
+        "a dynamic import with a `satisfies` wrapper",
+        `const p = () => import("${STORE}" satisfies string);`
+      ],
       ["a dynamic import with a non-null wrapper", `const p = () => import("${STORE}"!);`],
-      ["a dynamic import with nested wrappers", `const p = () => import((("${STORE}" as string)!));`],
+      [
+        "a dynamic import with nested wrappers",
+        `const p = () => import((("${STORE}" as string)!));`
+      ],
       ["a typeof import type query", `type T = typeof import("${STORE}");`],
       ["an import-equals of a require", `import s = require("${STORE}");`],
     ])("collects %s", (_name, line) => {

@@ -11,6 +11,7 @@ use crate::config::instance_artifacts::{
     BLOCKING_MENUS_LOCAL_FILE_NAME, BLOCKING_MENUS_REMOTE_CHECK_FILE_NAME,
     BLOCKING_MENUS_REMOTE_FILE_NAME, BLOCKING_MENUS_SHIPPED_FILE_NAME,
 };
+use crate::config::local_config_io::pretty_json_bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
@@ -258,8 +259,7 @@ pub fn shipped_blocking_menus() -> &'static BlockingMenusFile {
 
 /// The shipped patterns for a command, by executable stem.
 pub fn default_blocking_menus_for_command(command: &str) -> Vec<BlockingMenuEntry> {
-    let Some(stem) = crate::config::coding_agents_catalog::command_executable_basename(command)
-    else {
+    let Some(stem) = super::command::command_executable_basename(command) else {
         return Vec::new();
     };
     shipped_blocking_menus()
@@ -279,13 +279,6 @@ pub(crate) fn blocking_menus_local_path(settings_path: &Path) -> PathBuf {
 
 pub(crate) fn blocking_menus_remote_path(settings_path: &Path) -> PathBuf {
     settings_path.with_file_name(BLOCKING_MENUS_REMOTE_FILE_NAME)
-}
-
-/// Pretty JSON plus one trailing newline: the only byte shape AC writes for both files.
-pub(crate) fn pretty_json_bytes<T: Serialize>(value: &T) -> Result<Vec<u8>, serde_json::Error> {
-    let mut bytes = serde_json::to_vec_pretty(value)?;
-    bytes.push(b'\n');
-    Ok(bytes)
 }
 
 /// Make the on-disk shipped file equal to the embedded content. True when written.
@@ -461,10 +454,7 @@ pub fn apply_issue_1757_migration(settings: &mut AppSettings) -> bool {
     }
     let mut changed = false;
     for agent in &mut settings.agents {
-        if crate::config::coding_agents_catalog::command_executable_basename(&agent.command)
-            .as_deref()
-            != Some("codex")
-        {
+        if super::command::command_executable_basename(&agent.command).as_deref() != Some("codex") {
             continue;
         }
         let Some(entries) = agent.blocking_menus.as_mut() else {
@@ -772,8 +762,7 @@ impl BlockingMenusStore {
         if let Some(entries) = self.local.by_agent.get(agent_id) {
             return entries.clone();
         }
-        let Some(stem) = crate::config::coding_agents_catalog::command_executable_basename(command)
-        else {
+        let Some(stem) = super::command::command_executable_basename(command) else {
             return Vec::new();
         };
         if let Some(entries) = self.local.by_command.get(&stem) {

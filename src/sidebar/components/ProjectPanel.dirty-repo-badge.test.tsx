@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import ProjectPanel from "./ProjectPanel";
+import { installProjectPanelHooks } from "./ProjectPanel.testkit";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
   baseSettings,
   discovery,
-  installBrowserDomStubs,
   renderWithFakeTransport,
-  resetUiStoresForTests,
   waitFor,
 } from "../../shared/testing/ui-harness";
 import { projectStore } from "../stores/project";
@@ -97,50 +96,45 @@ async function renderDormantRepoRow(fake: FakeTransport, repoPaths: string[]) {
 }
 
 describe("ProjectPanel dirty repo badge", () => {
-  let cleanupDom: (() => void) | null = null;
+  installProjectPanelHooks();
 
-  beforeEach(() => {
-    cleanupDom = installBrowserDomStubs();
-    resetUiStoresForTests();
-  });
+  it(
+    "adds the dirty class to a DORMANT coordinator's badge when the repo is dirty (AC 4)",
+    async () => {
+      const fake = new FakeTransport();
+      const rendered = await renderDormantRepoRow(fake, [REPO_A]);
+      try {
+        // Before any event lands: no dirty class, and the tooltip says why.
+        await waitFor(() =>
+          expect(
+            badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")
+          ).not.toBeNull()
+        );
+        const before = badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")!;
+        expect(before.classList.contains("dirty")).toBe(false);
+        expect(before.title).toBe(`${REPO_A} (status unknown)`);
 
-  afterEach(() => {
-    cleanupDom?.();
-    cleanupDom = null;
-    resetUiStoresForTests();
-    document.body.replaceChildren();
-  });
+        // A Gate A tick for a replica with NO session: the badge still goes red.
+        replicaVolatileStore.applyDiscoveryBranchUpdate(coordPath, "main", [REPO_A], ["main"], [
+          true,
+        ]);
 
-  it("adds the dirty class to a DORMANT coordinator's badge when the repo is dirty (AC 4)", async () => {
-    const fake = new FakeTransport();
-    const rendered = await renderDormantRepoRow(fake, [REPO_A]);
-    try {
-      // Before any event lands: no dirty class, and the tooltip says why.
-      await waitFor(() =>
-        expect(badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")).not.toBeNull()
-      );
-      const before = badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")!;
-      expect(before.classList.contains("dirty")).toBe(false);
-      expect(before.title).toBe(`${REPO_A} (status unknown)`);
-
-      // A Gate A tick for a replica with NO session: the badge still goes red.
-      replicaVolatileStore.applyDiscoveryBranchUpdate(coordPath, "main", [REPO_A], ["main"], [
-        true,
-      ]);
-
-      await waitFor(() => {
-        const badge = badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")!;
-        expect(badge.classList.contains("dirty")).toBe(true);
-        // ADDITIVE variant: `.branch` must survive alongside it, or the badge loses
-        // its background and the `.branch.dirty` rule stops matching at all.
-        expect(badge.className).toBe("ac-discovery-badge branch dirty");
-        expect(badge.title).toBe(`${REPO_A} (local work not confirmed by cached origin tracking)`);
-        expect(badge.textContent).toBe("AgentsCommander/main");
-      });
-    } finally {
-      rendered.cleanup();
+        await waitFor(() => {
+          const badge = badgeIn(rendered.root, TREE, "dev-webpage-ui", 0, "AgentsCommander")!;
+          expect(badge.classList.contains("dirty")).toBe(true);
+          // ADDITIVE variant: `.branch` must survive alongside it, or the badge loses
+          // its background and the `.branch.dirty` rule stops matching at all.
+          expect(badge.className).toBe("ac-discovery-badge branch dirty");
+          expect(badge.title).toBe(
+            `${REPO_A} (local work not confirmed by cached origin tracking)`
+          );
+          expect(badge.textContent).toBe("AgentsCommander/main");
+        });
+      } finally {
+        rendered.cleanup();
+      }
     }
-  });
+  );
 
   it("reddens the coordinator's quick-access copy from the same event", async () => {
     // The coordinator row renders in two places off one code path. Pinned so a future

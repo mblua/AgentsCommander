@@ -144,6 +144,44 @@ fn validate_root_agent_delivery_kind<'a>(
     }
 }
 
+fn validate_root_recipient_cli_args(
+    args: &SendArgs,
+    resolved_to: &str,
+    is_root_or_master_token: bool,
+) -> Result<(), &'static str> {
+    if !crate::config::root_agent::is_root_agent_target(resolved_to) {
+        return Ok(());
+    }
+    if is_root_or_master_token {
+        return Err(
+            "messaging the Root Agent requires a live Room orchestrator or Temporary Room \
+             session token, not a master/root token",
+        );
+    }
+    if args.command.is_some() {
+        return Err(
+            "messaging the Root Agent is file-based; use --send with a Markdown file, not \
+             --command",
+        );
+    }
+    if args.agent != "auto" {
+        return Err(
+            "--agent cannot be set when messaging the Root Agent; the Root Agent uses its \
+             own configured coding agent",
+        );
+    }
+    if args.profile.is_some() {
+        return Err(
+            "--profile cannot be set when messaging the Root Agent; the Root Agent uses its \
+             own configured profile",
+        );
+    }
+    if args.get_output {
+        return Err("--get-output is not supported when messaging the Root Agent");
+    }
+    Ok(())
+}
+
 /// Route pre-check for temp-room senders and targets, evaluated before the
 /// Root, coordinator and team rules (master token included). `None` = not a
 /// temp-room route; the existing rules decide.
@@ -470,6 +508,11 @@ pub fn execute(args: SendArgs) -> i32 {
             Ok(target) => target,
             Err(code) => return code,
         };
+
+    if let Err(reason) = validate_root_recipient_cli_args(&args, &resolved_to, is_root) {
+        eprintln!("Error: {reason}");
+        return 1;
+    }
 
     // --send + --command mutually exclusive (P0-3)
     if args.send.is_some() && args.command.is_some() {

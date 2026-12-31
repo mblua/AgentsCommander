@@ -1,67 +1,32 @@
-//! Route proofs for `PtyManager` sessions: snapshot and authority proofs taken under the
-//! manager lock, input-permit acquisition, and permit-checked writes to a session's PTY. Also
-//! reads screen and liveness through the backend a snapshot proof names.
-//! It owns no state; the proofs and permits come from the manager's `registry`, which decides
-//! who may route to a session.
+//! Snapshot proofs bind a resolved backend to a session and its route proof.
+//! Reads verify the route lifecycle. Writes require a permit from the input registry.
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use crate::errors::AppError;
-use crate::pty::backend::{SessionBackendKind, TerminalScreenCopyRead, TerminalScreenRead};
-use crate::pty::context_scrape::ContextSessionLiveness;
-use crate::pty::manager::{
-    PtyAuthorityRouteProof, PtyInputPermit, PtyManager, PtyRouteWriteGuard, PtySnapshotRouteProof,
+use crate::pty::backend::{
+    PtyBackend, SessionBackendKind, TerminalScreenCopyRead, TerminalScreenRead,
 };
+use crate::pty::context_scrape::ContextSessionLiveness;
+use crate::pty::input_route::{NonWritingRouteProof, PtyInputPermit, PtyRouteWriteGuard};
 use std::sync::Arc;
 use uuid::Uuid;
 
-pub(super) fn snapshot_route_proof(
-    manager: &Arc<std::sync::Mutex<PtyManager>>,
+pub(crate) struct PtySnapshotRouteProof {
+    proof: NonWritingRouteProof,
+    backend: Arc<dyn PtyBackend>,
     session_id: Uuid,
-) -> Result<PtySnapshotRouteProof, AppError> {
-    let manager = manager
-        .lock()
-        .map_err(|_| AppError::PtyError("pty_manager_poisoned".to_string()))?;
-    #[allow(
-        clippy::expect_used,
-        reason = "with `require_route = true` and one session id the registry returns one `Some` \
-                  proof or an `Err`, never `None`"
-    )]
-    let proof = manager
-        .registry
-        .snapshot_route_proof(&[session_id], true)?
-        .pop()
-        .flatten()
-        .expect("required route proof");
-    Ok(PtySnapshotRouteProof {
-        backend: manager.backend_for_kind(proof.backend_kind()),
+}
+
+pub(crate) fn assemble_snapshot_proof(
+    backend: Arc<dyn PtyBackend>,
+    proof: NonWritingRouteProof,
+    session_id: Uuid,
+) -> PtySnapshotRouteProof {
+    PtySnapshotRouteProof {
+        backend,
         proof,
         session_id,
-    })
-}
-
-pub(super) fn authority_route_proof(
-    manager: &Arc<std::sync::Mutex<PtyManager>>,
-    session_id: Uuid,
-) -> Result<PtyAuthorityRouteProof, AppError> {
-    let manager = manager
-        .lock()
-        .map_err(|_| AppError::PtyError("pty_manager_poisoned".to_string()))?;
-    manager.registry.authority_route_proof(session_id)
-}
-
-pub async fn acquire_input_writer(
-    manager: &Arc<std::sync::Mutex<PtyManager>>,
-    session_id: Uuid,
-) -> Result<PtyInputPermit, AppError> {
-    let preparation = {
-        let manager = manager
-            .lock()
-            .map_err(|_| AppError::PtyError("pty_manager_poisoned".to_string()))?;
-        manager
-            .registry
-            .prepare(session_id, &manager.response_close)?
-    };
-    preparation.acquire().await
+    }
 }
 
 impl PtySnapshotRouteProof {

@@ -3,10 +3,8 @@
 //! Reads each process's current directory from its PEB (64-bit and WOW64) via Win32 calls.
 //! It owns no state, and file-handle blockers are found by the `restart_manager` module.
 
-use super::canonicalize_for_compare;
-use super::path_is_under_windows;
-use super::strip_long_prefix_str;
-use super::BlockerProcess;
+use super::blocker::BlockerProcess;
+use super::paths::{canonicalize_for_compare, path_is_under_windows, strip_long_prefix_str};
 use std::path::Path;
 
 #[cfg(windows)]

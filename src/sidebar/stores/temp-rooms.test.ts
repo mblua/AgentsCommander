@@ -82,7 +82,9 @@ describe("tempRoomsStore", () => {
         repoPaths: [], isCoordinator: false }],
     };
     const replicaPath = projectRoom.agents[0].path;
-    sessionsStore.setSessions([session({ id: "bare", name: "architect", workingDirectory: replicaPath })]);
+    sessionsStore.setSessions([
+      session({ id: "bare", name: "architect", workingDirectory: replicaPath })
+    ]);
     expect(findReplicaSession(projectRoom, projectRoom.agents[0])).toBeUndefined();
     sessionsStore.setSessions([
       session({ id: "full", name: "wg-1-dev-team/architect", workingDirectory: replicaPath }),

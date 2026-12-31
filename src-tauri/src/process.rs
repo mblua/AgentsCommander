@@ -7,6 +7,7 @@ pub(crate) mod git;
 pub(crate) mod github;
 pub(crate) mod harness;
 pub(crate) mod host;
+pub(crate) mod tailscale;
 
 use std::process::{self, Command};
 
@@ -46,8 +47,7 @@ pub(crate) fn is_running(pid: u32) -> bool {
     Command::new("kill")
         .args(["-0", &pid.to_string()])
         .status()
-        .map(|status| status.success())
-        .unwrap_or(true)
+        .map_or(true, |status| status.success())
 }
 
 #[cfg(not(any(unix, windows)))]

@@ -264,7 +264,6 @@ const DOCS_KEEP = {
   },
   "docs/reference/directory-layout.md": { 51: "P0-identifier" },
   "docs/screenshots/hero.png": { 0: "P2-fixture" },
-  "docs/testing/README.md": { 182: "P0-identifier" },
   "docs/testing/destructive-filesystem-regression.md": {
     148: "P0-identifier", 179: "P2-fixture", 182: "P2-fixture", 198: "P2-fixture",
     200: "P2-fixture", 207: "P0-identifier", 228: "P2-fixture", 241: "P2-fixture",

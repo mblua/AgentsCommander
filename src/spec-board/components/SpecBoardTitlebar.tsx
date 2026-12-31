@@ -10,7 +10,9 @@ const SpecBoardTitlebar: Component = () => {
       <div data-tauri-drag-region class="spec-board-titlebar-title">Spec Board</div>
       <div class="spec-board-titlebar-controls">
         <button onClick={(e) => { e.stopPropagation(); appWindow.minimize(); }}>&#x2014;</button>
-        <button onClick={(e) => { e.stopPropagation(); appWindow.toggleMaximize(); }}>&#x25A1;</button>
+        <button
+          onClick={(e) => { e.stopPropagation(); appWindow.toggleMaximize(); }}
+        >&#x25A1;</button>
         <button
           data-ac-testid="specBoard.titlebar.close"
           onClick={(e) => { e.stopPropagation(); appWindow.close(); }}

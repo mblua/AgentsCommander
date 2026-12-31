@@ -24,6 +24,8 @@ pub(crate) mod refresh;
 mod request_polling;
 pub(crate) mod response_observation;
 mod response_source;
+mod root_policy;
+mod root_wake;
 mod self_clear;
 mod self_handoff;
 mod self_switch;
@@ -34,6 +36,7 @@ mod teardown;
 // Recovery tests drive the real mailbox discard
 #[cfg(test)]
 pub(crate) use teardown::{force_close, TeardownOutcome};
+pub(crate) mod telegram_transfer;
 mod temp_room_outbox;
 mod wake_delivery;
 mod wake_injection;
@@ -108,6 +111,8 @@ pub(crate) use handoff::{
 #[cfg(all(test, target_os = "linux"))]
 use notice::canonical_cwd_owned_by_replica;
 #[cfg(test)]
+pub(crate) use notice::OutboxOrigin;
+#[cfg(test)]
 use notice::{
     container_body_override_for_delivery, derive_project_from_outbox_path, format_wake_content,
     inline_body_from_file_notification, internal_system_envelope, parse_remote_pty_command,
@@ -138,6 +143,8 @@ use pty_claim::{
     InternalSystemBookkeeping, MailboxSpawnCall, MailboxTestEvent, MailboxTestHooks,
     PtyClaimRefresh, PtyReacquireGoal, ResponseWakeWork,
 };
+#[cfg(test)]
+pub(crate) use root_wake::RecordingRootWakePtyBackend;
 pub(crate) use self_clear::PLAIN_SELF_CLEAR_ACTION;
 pub(crate) use settle::is_deferred_internal_delivery_error;
 #[cfg(test)]

@@ -97,72 +97,98 @@ describe("EditTeamModal context alerts", () => {
     vi.restoreAllMocks();
   });
 
-  it("hydrates legacy empty and valid unordered policies through EntityAPI without reloading", async () => {
-    const legacyFake = new FakeTransport();
-    setupTransport(legacyFake, teamConfig());
-    rendered = renderWithFakeTransport(
-      () => <EditTeamModal projectPath={projectPath} teamName={teamName} onClose={() => undefined} />,
-      legacyFake,
-    );
-    await advanceToStepThree();
-    expect(thresholdInputs()).toHaveLength(0);
-    expect(document.body.textContent).toContain("No context alerts configured.");
-    expect(legacyFake.callsFor("get_team_config")).toHaveLength(1);
+  it(
+    "hydrates legacy empty and valid unordered policies through EntityAPI without reloading",
+    async () => {
+      const legacyFake = new FakeTransport();
+      setupTransport(legacyFake, teamConfig());
+      rendered = renderWithFakeTransport(
+        () =>
+          <EditTeamModal
+            projectPath={projectPath}
+            teamName={teamName}
+            onClose={() => undefined}
+          />,
+        legacyFake,
+      );
+      await advanceToStepThree();
+      expect(thresholdInputs()).toHaveLength(0);
+      expect(document.body.textContent).toContain("No context alerts configured.");
+      expect(legacyFake.callsFor("get_team_config")).toHaveLength(1);
 
-    rendered.cleanup();
-    rendered = null;
-    document.body.replaceChildren();
-    resetUiStoresForTests();
+      rendered.cleanup();
+      rendered = null;
+      document.body.replaceChildren();
+      resetUiStoresForTests();
 
-    const populatedFake = new FakeTransport();
-    setupTransport(populatedFake, teamConfig([90, 50, 75]));
-    rendered = renderWithFakeTransport(
-      () => <EditTeamModal projectPath={projectPath} teamName={teamName} onClose={() => undefined} />,
-      populatedFake,
-    );
-    await advanceToStepThree();
-    expect(thresholdInputs().map((element) => element.value)).toEqual(["50", "75", "90"]);
-    expect(populatedFake.callsFor("get_team_config")).toHaveLength(1);
-    expect(populatedFake.callsFor("update_team")).toHaveLength(0);
-  });
+      const populatedFake = new FakeTransport();
+      setupTransport(populatedFake, teamConfig([90, 50, 75]));
+      rendered = renderWithFakeTransport(
+        () =>
+          <EditTeamModal
+            projectPath={projectPath}
+            teamName={teamName}
+            onClose={() => undefined}
+          />,
+        populatedFake,
+      );
+      await advanceToStepThree();
+      expect(thresholdInputs().map((element) => element.value)).toEqual(["50", "75", "90"]);
+      expect(populatedFake.callsFor("get_team_config")).toHaveLength(1);
+      expect(populatedFake.callsFor("update_team")).toHaveLength(0);
+    }
+  );
 
-  it("preserves an unchanged populated policy during a repository edit and sends complete state", async () => {
-    const fake = new FakeTransport();
-    setupTransport(fake, teamConfig([90, 50, 75]));
-    const onClose = vi.fn();
-    rendered = renderWithFakeTransport(
-      () => <EditTeamModal projectPath={projectPath} teamName={teamName} onClose={onClose} />,
-      fake,
-    );
-    await advanceToStepThree();
-    const repositoryInput = field('input[placeholder="https://github.com/org/repo.git"]');
-    input(repositoryInput, repoUrl);
-    click(button("Add Repo"));
-    click(button("Save"));
-    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  it(
+    "preserves an unchanged populated policy during a repository edit and sends complete state",
+    async () => {
+      const fake = new FakeTransport();
+      setupTransport(fake, teamConfig([90, 50, 75]));
+      const onClose = vi.fn();
+      rendered = renderWithFakeTransport(
+        () =>
+          <EditTeamModal
+            projectPath={projectPath}
+            teamName={teamName}
+            onClose={onClose}
+          />,
+        fake,
+      );
+      await advanceToStepThree();
+      const repositoryInput = field('input[placeholder="https://github.com/org/repo.git"]');
+      input(repositoryInput, repoUrl);
+      click(button("Add Repo"));
+      click(button("Save"));
+      await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
 
-    expect(fake.callsFor("update_team")).toEqual([
-      {
-        cmd: "update_team",
-        args: {
-          projectPath,
-          teamName,
-          agents: ["_agent_dev-webpage-ui"],
-          coordinator: "_agent_dev-webpage-ui",
-          repos: [{ url: repoUrl, agents: ["_agent_dev-webpage-ui"] }],
-          contextAlertPercentages: [50, 75, 90],
+      expect(fake.callsFor("update_team")).toEqual([
+        {
+          cmd: "update_team",
+          args: {
+            projectPath,
+            teamName,
+            agents: ["_agent_dev-webpage-ui"],
+            coordinator: "_agent_dev-webpage-ui",
+            repos: [{ url: repoUrl, agents: ["_agent_dev-webpage-ui"] }],
+            contextAlertPercentages: [50, 75, 90],
+          },
         },
-      },
-    ]);
-    expect(fake.callsFor("discover_project")).toHaveLength(1);
-  });
+      ]);
+      expect(fake.callsFor("discover_project")).toHaveLength(1);
+    }
+  );
 
   it("clears the final row with an explicit empty update array", async () => {
     const fake = new FakeTransport();
     setupTransport(fake, teamConfig([50]));
     const onClose = vi.fn();
     rendered = renderWithFakeTransport(
-      () => <EditTeamModal projectPath={projectPath} teamName={teamName} onClose={onClose} />,
+      () =>
+        <EditTeamModal
+          projectPath={projectPath}
+          teamName={teamName}
+          onClose={onClose}
+        />,
       fake,
     );
     await advanceToStepThree();
@@ -199,7 +225,8 @@ describe("EditTeamModal context alerts", () => {
         expectedRaw: ["10", "20", "30", "40"],
         correct: () => {
           const removeFourth = document.body.querySelector('[aria-label="Remove threshold 4"]');
-          if (!(removeFourth instanceof HTMLButtonElement)) throw new Error("Fourth remove missing");
+          if (!(removeFourth instanceof HTMLButtonElement))
+            throw new Error("Fourth remove missing");
           click(removeFourth);
         },
       },
@@ -209,7 +236,12 @@ describe("EditTeamModal context alerts", () => {
       const fake = new FakeTransport();
       setupTransport(fake, teamConfig(testCase.values));
       rendered = renderWithFakeTransport(
-        () => <EditTeamModal projectPath={projectPath} teamName={teamName} onClose={() => undefined} />,
+        () =>
+          <EditTeamModal
+            projectPath={projectPath}
+            teamName={teamName}
+            onClose={() => undefined}
+          />,
         fake,
       );
       await advanceToStepThree();
@@ -228,46 +260,54 @@ describe("EditTeamModal context alerts", () => {
     }
   });
 
-  it("shows only the load-error state and Cancel for rejected or unrepresentable config", async () => {
-    const cases: { configure: (fake: FakeTransport) => void; message: string }[] = [
-      {
-        configure: (fake) => {
-          setupTransport(fake, teamConfig([]));
-          fake.reject("get_team_config", "load rejected");
+  it(
+    "shows only the load-error state and Cancel for rejected or unrepresentable config",
+    async () => {
+      const cases: { configure: (fake: FakeTransport) => void; message: string }[] = [
+        {
+          configure: (fake) => {
+            setupTransport(fake, teamConfig([]));
+            fake.reject("get_team_config", "load rejected");
+          },
+          message: "load rejected",
         },
-        message: "load rejected",
-      },
-      {
-        configure: (fake) => setupTransport(fake, teamConfig(null)),
-        message:
-          "Invalid get_team_config response: contextAlertPercentages must be an array of finite numbers",
-      },
-    ];
+        {
+          configure: (fake) => setupTransport(fake, teamConfig(null)),
+          message:
+            "Invalid get_team_config response: contextAlertPercentages must be an array of finite numbers",
+        },
+      ];
 
-    for (const testCase of cases) {
-      const fake = new FakeTransport();
-      testCase.configure(fake);
-      rendered = renderWithFakeTransport(
-        () => <EditTeamModal projectPath={projectPath} teamName={teamName} onClose={() => undefined} />,
-        fake,
-      );
-      await waitFor(() => expect(
-        document.body.querySelector('[role="alert"][aria-label="Team configuration load error"]')
-          ?.textContent,
-      ).toContain(testCase.message));
-      expect(Array.from(document.body.querySelectorAll(".new-agent-footer button")).map(
-        (candidate) => candidate.textContent?.trim(),
-      )).toEqual(["Cancel"]);
-      expect(document.body.textContent).not.toContain("Add threshold");
-      expect(document.body.textContent).not.toContain("Save");
-      expect(fake.callsFor("update_team")).toHaveLength(0);
+      for (const testCase of cases) {
+        const fake = new FakeTransport();
+        testCase.configure(fake);
+        rendered = renderWithFakeTransport(
+          () =>
+            <EditTeamModal
+              projectPath={projectPath}
+              teamName={teamName}
+              onClose={() => undefined}
+            />,
+          fake,
+        );
+        await waitFor(() => expect(
+          document.body.querySelector('[role="alert"][aria-label="Team configuration load error"]')
+            ?.textContent,
+        ).toContain(testCase.message));
+        expect(Array.from(document.body.querySelectorAll(".new-agent-footer button")).map(
+          (candidate) => candidate.textContent?.trim(),
+        )).toEqual(["Cancel"]);
+        expect(document.body.textContent).not.toContain("Add threshold");
+        expect(document.body.textContent).not.toContain("Save");
+        expect(fake.callsFor("update_team")).toHaveLength(0);
 
-      rendered.cleanup();
-      rendered = null;
-      document.body.replaceChildren();
-      resetUiStoresForTests();
+        rendered.cleanup();
+        rendered = null;
+        document.body.replaceChildren();
+        resetUiStoresForTests();
+      }
     }
-  });
+  );
 
   it("keeps save errors and all drafts separate from later editor changes", async () => {
     const fake = new FakeTransport();
@@ -277,7 +317,12 @@ describe("EditTeamModal context alerts", () => {
     fake.reject("update_team", "save rejected");
     const onClose = vi.fn();
     rendered = renderWithFakeTransport(
-      () => <EditTeamModal projectPath={projectPath} teamName={teamName} onClose={onClose} />,
+      () =>
+        <EditTeamModal
+          projectPath={projectPath}
+          teamName={teamName}
+          onClose={onClose}
+        />,
       fake,
     );
     await advanceToStepThree();
@@ -306,7 +351,12 @@ describe("EditTeamModal context alerts", () => {
     fake.onInvoke("update_team", () => pending.promise);
     const onClose = vi.fn();
     rendered = renderWithFakeTransport(
-      () => <EditTeamModal projectPath={projectPath} teamName={teamName} onClose={onClose} />,
+      () =>
+        <EditTeamModal
+          projectPath={projectPath}
+          teamName={teamName}
+          onClose={onClose}
+        />,
       fake,
     );
     await advanceToStepThree();

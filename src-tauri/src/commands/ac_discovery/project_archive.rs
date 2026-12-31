@@ -9,7 +9,8 @@
 use super::project_registry::{
     broadcast_project_archive_changed, mutate_project_paths_with_settings_path, ArchiveChangeReason,
 };
-use crate::config::settings::{SettingsFileTarget, SettingsState};
+use crate::config::settings::instance::SettingsFileTarget;
+use crate::config::settings::SettingsState;
 use crate::pty::{ArchiveLiveness, ArchivePty, PendingSpawn};
 use crate::session::manager::SessionManager;
 use crate::session::session::{SessionInfo, SessionStatus};

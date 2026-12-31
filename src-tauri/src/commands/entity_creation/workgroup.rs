@@ -1,6 +1,9 @@
 //! On-disk room (workgroup) layout: allocation, replicas, repo clones and
 //! scope pruning. Owns no long-lived state. Does not expose Tauri commands.
 
+use super::contracts::{
+    CloneError, ReplicaDiskCreateArgs, WorkgroupCloneResult, WorkgroupDiskCreateArgs,
+};
 use super::creation_trace::{CreationTrace, Origin, Outcome, Reason, Stage, StageGuard};
 use super::matrix_layout::{
     agent_matches, create_agent_replica_layout, repo_dir_name_from_url, sanitize_name,
@@ -13,16 +16,13 @@ use super::team_config::{
     acquire_team_config_mutation_guard_async, create_new_team_config_on_disk_guarded,
     normalize_team_config_for_project, read_team_config, resolve_agent_ref,
 };
-use super::{
-    CloneError, ReplicaDiskCreateArgs, RepoAssignment, TeamConfigResult, WorkgroupCloneResult,
-    WorkgroupDiskCreateArgs,
-};
 use crate::config::coding_agent_profiles::{
     apply_replica_selection_default, read_replica_selection_default,
 };
 use crate::config::entity_creation::directories::{
     self, clone_target_present, replica_role_present,
 };
+use crate::config::entity_creation::names::{RepoAssignment, TeamConfigResult};
 use crate::config::replica_identity::{
     normalize_wg_replica_context_entries, repair_wg_replica_config_value,
     WG_REPLICA_REQUIRED_CONTEXT,

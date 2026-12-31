@@ -87,7 +87,10 @@ const RootAgentBanner: Component<{ compact?: boolean; railSide?: MainSidebarSide
   };
 
   // The real activity class; Co-managed capture is an additive ring.
-  const dotClass = createMemo(() => `${sessionDotClass(rootSession())}${isComanaged() ? " comanaged" : ""}`);
+  const dotClass = createMemo(
+    () =>
+      `${sessionDotClass(rootSession())}${isComanaged() ? " comanaged" : ""}`
+  );
 
   const subtitle = createMemo(() => {
     const r = rootSession();
@@ -442,7 +445,15 @@ const RootAgentBanner: Component<{ compact?: boolean; railSide?: MainSidebarSide
         </div>
         <div class="root-agent-text">
           <span class="root-agent-title">Agent's Commander</span>
-          <Show when={!isRecording() && !isProcessing() && !isAutoExecuting() && !isTypingWarning() && !voiceRecorder.micError()}>
+          <Show
+            when={
+              !isRecording() &&
+              !isProcessing() &&
+              !isAutoExecuting() &&
+              !isTypingWarning() &&
+              !voiceRecorder.micError()
+            }
+          >
             <span class="root-agent-subtitle">
               {subtitle()}
               {/* Coding-agent badge, mirroring SessionItem. Both
@@ -483,7 +494,9 @@ const RootAgentBanner: Component<{ compact?: boolean; railSide?: MainSidebarSide
                   style={{ width: `${Math.min(voiceRecorder.audioLevel() * 100 * 2.5, 100)}%` }}
                 />
               </div>
-              <span class="voice-time">{formatRecordingTime(voiceRecorder.recordingSeconds())}</span>
+              <span class="voice-time">{formatRecordingTime(
+                voiceRecorder.recordingSeconds()
+              )}</span>
             </div>
           </Show>
 
@@ -508,7 +521,12 @@ const RootAgentBanner: Component<{ compact?: boolean; railSide?: MainSidebarSide
             </div>
           </Show>
 
-          <Show when={voiceRecorder.micError() && (isRecording() || isProcessing() || rootSession())}>
+          <Show
+            when={
+              voiceRecorder.micError() &&
+              (isRecording() || isProcessing() || rootSession())
+            }
+          >
             <div class="session-item-voice-indicator error">
               <span class="voice-error-text">{voiceRecorder.micError()}</span>
             </div>

@@ -9,10 +9,18 @@ use std::path::Path;
 
 use chrono::DateTime;
 
-use super::{
-    build_gh_command_spec, run_query, CiState, FailureKind, GhQuery, GhSpawner, QueryKey,
-    StalenessState,
-};
+use super::gh_command::{build_gh_command_spec, GhQuery};
+use super::seams::{run_query, CiState, FailureKind, GhSpawner, StalenessState};
+
+/// The query unit: one network call per distinct `(nwo, head_sha, branch)` per
+/// axis. The branch belongs to the identity because one commit can carry runs
+/// from several branches, and only the repo's current branch may answer.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct QueryKey {
+    pub(crate) nwo: String,
+    pub(crate) sha40: String,
+    pub(crate) branch: String,
+}
 
 /// The compare answer for one key: the staleness state, `behind_by`, `ahead_by`
 /// and whether GitHub said `identical`. `ahead_by` is the suppression input:

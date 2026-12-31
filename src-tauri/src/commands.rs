@@ -20,6 +20,7 @@ pub(crate) mod quit_gate;
 pub(crate) mod repos;
 pub(crate) mod resource_monitor;
 pub(crate) mod role_templates;
+pub(crate) mod room_stops;
 pub(crate) mod screenshot;
 pub mod session;
 pub(crate) mod session_warnings;

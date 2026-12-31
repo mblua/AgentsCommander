@@ -1,13 +1,12 @@
 //! Handle-pinned file and directory types for seed-manifest disk access.
-//! Owns `PinnedDirectory`, `OpenedRegularFile`, `PinnedOwnerChain`, `HandleFacts` and
-//! `CanonicalSnapshot`, plus open-error classification and exact not-found checks.
+//! Owns pinned directories, files, owner chains, handle facts and open-error classification.
 //! It holds no lock and writes nothing; raw OS calls live in `crate::filesystem::seed_manifest`
 //! and the locked write flow lives in `guard.rs`.
 
-use super::{FileIdentity, ManifestDegradedReason, ManifestState, SeedManifestError};
+use super::wire::{FileIdentity, SeedManifestError};
 use crate::filesystem::seed_manifest::{self as manifest_disk, ManifestFile as File};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::{fmt, io};
 
 #[derive(Debug)]
 pub(crate) struct HandleFacts {
@@ -276,58 +275,5 @@ impl PinnedOwnerChain {
             directory.revalidate()?;
         }
         Ok(())
-    }
-}
-
-pub(crate) enum CanonicalSnapshot {
-    Writable {
-        raw: Vec<u8>,
-        state: ManifestState,
-        canonical: Option<OpenedRegularFile>,
-    },
-    ReadOnly {
-        reason: ManifestDegradedReason,
-        canonical: Option<OpenedRegularFile>,
-    },
-}
-
-impl fmt::Debug for CanonicalSnapshot {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Writable {
-                raw,
-                state,
-                canonical,
-            } => formatter
-                .debug_struct("WritableCanonicalSnapshot")
-                .field("raw_len", &raw.len())
-                .field("row_count", &state.rows.len())
-                .field("canonical_present", &canonical.is_some())
-                .finish(),
-            Self::ReadOnly { reason, canonical } => formatter
-                .debug_struct("ReadOnlyCanonicalSnapshot")
-                .field("reason", reason)
-                .field("canonical_present", &canonical.is_some())
-                .finish(),
-        }
-    }
-}
-
-impl CanonicalSnapshot {
-    pub(crate) fn reason(&self) -> Option<ManifestDegradedReason> {
-        match self {
-            Self::Writable { .. } => None,
-            Self::ReadOnly { reason, .. } => Some(*reason),
-        }
-    }
-
-    pub(crate) fn has_valid_existing_canonical(&self) -> bool {
-        matches!(
-            self,
-            Self::Writable {
-                canonical: Some(_),
-                ..
-            }
-        )
     }
 }

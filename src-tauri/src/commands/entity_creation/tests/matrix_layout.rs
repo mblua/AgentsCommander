@@ -390,7 +390,7 @@ fn team_config_normalization_rejects_filesystem_paths() {
     assert!(err.contains("filesystem paths"), "unexpected error: {err}");
 
     let windows_config = TeamConfigResult {
-        agents: vec![r"C:\Users\maria\project\.ac\_agent_architect".to_string()],
+        agents: vec![r"C:\Users\tester\project\.ac\_agent_architect".to_string()],
         coordinator: "_agent_architect".to_string(),
         repos: Vec::new(),
         context_alert_percentages: Vec::new(),

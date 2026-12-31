@@ -684,3 +684,36 @@ fn startup_recovery_terminalizes_a_fifth_preparation_attempt() {
         crate::phone::types::PtyInputReasonCode::LeaseLost
     );
 }
+
+#[test]
+fn a_previous_engine_database_with_a_pending_wal_keeps_its_messages() {
+    let database = include_bytes!("fixtures/rusqlite-0.32.1/api-message-bus.sqlite3");
+    let wal = include_bytes!("fixtures/rusqlite-0.32.1/api-message-bus.sqlite3-wal");
+    assert_eq!(database[96..100], 3_046_000_u32.to_be_bytes());
+    let rows = |path: &std::path::Path| -> Vec<(String, String)> {
+        let conn = rusqlite::Connection::open(path).unwrap();
+        let mut statement = conn
+            .prepare("SELECT op_id, body FROM messages ORDER BY op_id")
+            .unwrap();
+        let rows = statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap();
+        rows.collect::<Result<_, _>>().unwrap()
+    };
+    let first = ("checkpointed".to_string(), "body one".to_string());
+    let second = ("only-in-wal".to_string(), "body two".to_string());
+
+    let control = tempfile::tempdir().unwrap();
+    let path = control.path().join(DB_FILENAME);
+    std::fs::write(&path, database).unwrap();
+    assert_eq!(rows(&path), std::slice::from_ref(&first));
+
+    let live = tempfile::tempdir().unwrap();
+    let path = live.path().join(DB_FILENAME);
+    std::fs::write(&path, database).unwrap();
+    std::fs::write(&sqlite_sidecar_paths(&path)[0], wal).unwrap();
+    let store = MessageStore::open(path.clone()).unwrap();
+    assert_eq!(rows(&path), [first, second]);
+    let repeated = store.enqueue(request("only-in-wal", "body two")).unwrap();
+    assert!(repeated.duplicate);
+}

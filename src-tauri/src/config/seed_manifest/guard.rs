@@ -1,31 +1,37 @@
 //! Per-project seed-manifest guard: the locked owner of one project's manifest file.
-//! `ProjectSeedManifestGuard` pins the project and `.ac` directories, holds the lock file,
-//! keeps the `CanonicalSnapshot` it loaded, inventories prior temps and runs the v1 -> v2
-//! coverage upgrade. It writes the canonical file via temp, verify, then atomic publish.
-//! Row rules and TOML parsing live in `state.rs`; handle checks in `handles.rs`;
-//! lock and temp helpers in `publish.rs`; Windows publication in `windows.rs`.
+//! Holds the lock and owner pins, verifies writes and publishes the canonical file.
+//! Acquisition and upgrades live in seed_manifest.rs.
 
-#[cfg(all(test, windows))]
-use super::WindowsNamespaceOperation;
-use super::{
-    acquire_kernel_lock, classify_open_error, classify_toml_parse_error,
-    cleanup_current_owned_temp, handle_facts, is_exact_not_found, is_exact_temp_name,
-    native_name_has_temp_shape, open_or_create_lock_file, open_regular_no_follow,
-    parse_manifest_bytes, read_bounded_file, sanitize_canonical_validation_error, serialize_state,
-    stream_matches, verify_temp_path, CanonicalSnapshot, FileIdentity, ManifestDegradedReason,
-    ManifestRecordOutcome, ManifestState, OpenedRegularFile, PinnedDirectory, PinnedOwnerChain,
-    ProjectPublicationPermit, ProjectPublicationPermitState, ResourceBoundKind, SeedManifestError,
-    SeedManifestWire, COVERAGE, COVERAGE_VERSION, DEFAULT_LOCK_TIMEOUT, MAX_MANIFEST_BYTES,
-    MAX_TEMP_DIAGNOSTIC_SAMPLES, MAX_TEMP_INVENTORY_ENTRIES, SEED_MANIFEST_FILENAME,
-    SEED_MANIFEST_LOCK_FILENAME, SEED_MANIFEST_TEMP_PREFIX, SEED_MANIFEST_TEMP_SUFFIX,
+use super::handles::{
+    classify_open_error, handle_facts, is_exact_not_found, open_regular_no_follow,
+    OpenedRegularFile, PinnedDirectory, PinnedOwnerChain,
 };
 #[cfg(unix)]
-use super::{atomic_publish_manifest, remove_prior_unix_temp_if_safe};
-use crate::filesystem::seed_manifest::{self as manifest_disk, ManifestFile as File};
+use super::publish::atomic_publish_manifest;
+#[cfg(not(windows))]
+use super::publish::cleanup_current_owned_temp;
+use super::publish::{stream_matches, verify_temp_path};
+use super::state::{serialize_state, CanonicalSnapshot};
+#[cfg(not(any(unix, windows)))]
+use super::windows::atomic_publish_manifest;
+#[cfg(windows)]
+use super::windows::{
+    absolute_verbatim_utf16, cleanup_current_owned_temp, cleanup_windows_temp_with_witness,
+    inspect_windows_path, open_validated_windows_final, reopen_windows_zero_access,
+    verify_windows_temp_has_only_unnamed_stream,
+};
+use super::wire::{
+    FileIdentity, ManifestRecordOutcome, SeedManifestError, SEED_MANIFEST_FILENAME,
+    SEED_MANIFEST_TEMP_PREFIX, SEED_MANIFEST_TEMP_SUFFIX,
+};
+#[cfg(windows)]
+use super::wire::{WindowsNamespaceOperation, WindowsPathState, WindowsReplacePartial};
+#[cfg(windows)]
+use crate::filesystem::seed_manifest as manifest_disk;
+use crate::filesystem::seed_manifest::ManifestFile as File;
 use std::fmt;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
-use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 #[derive(Debug, Default)]
@@ -88,104 +94,9 @@ impl fmt::Debug for ProjectSeedManifestGuard {
 }
 
 impl ProjectSeedManifestGuard {
-    pub(crate) fn acquire(project_root: &Path) -> Result<Self, SeedManifestError> {
-        Self::acquire_with_timeout(project_root, DEFAULT_LOCK_TIMEOUT)
-    }
-
-    pub(crate) fn acquire_with_timeout(
-        project_root: &Path,
-        timeout: Duration,
-    ) -> Result<Self, SeedManifestError> {
-        #[cfg(test)]
-        let hooks = TestFilesystemHooks::default();
-        Self::acquire_inner(
-            project_root,
-            timeout,
-            #[cfg(test)]
-            hooks,
-        )
-    }
-
     #[cfg(test)]
-    pub(crate) fn acquire_with_hooks(
-        project_root: &Path,
-        timeout: Duration,
-        hooks: TestFilesystemHooks,
-    ) -> Result<Self, SeedManifestError> {
-        Self::acquire_inner(project_root, timeout, hooks)
-    }
-
-    pub(crate) fn acquire_inner(
-        project_root: &Path,
-        timeout: Duration,
-        #[cfg(test)] hooks: TestFilesystemHooks,
-    ) -> Result<Self, SeedManifestError> {
-        let supplied_project = PinnedDirectory::open(project_root)?;
-        let canonical_project_path = manifest_disk::canonical_manifest_project(project_root)
-            .map_err(|source| SeedManifestError::Io {
-                operation: "canonicalize pinned project root",
-                path: project_root.to_path_buf(),
-                source,
-            })?;
-        let project = PinnedDirectory::open(&canonical_project_path)?;
-        if project.identity != supplied_project.identity {
-            return Err(SeedManifestError::UnsafePath {
-                path: project_root.to_path_buf(),
-                reason: "canonical project identity differs from the opened project handle"
-                    .to_string(),
-            });
-        }
-
-        let ac_path = canonical_project_path.join(crate::config::ac_root::CANONICAL_AC_ROOT_DIR);
-        let ac_root = PinnedDirectory::open(&ac_path)?;
-        let lock_path = ac_path.join(SEED_MANIFEST_LOCK_FILENAME);
-        let started = Instant::now();
-        let deadline = started.checked_add(timeout).unwrap_or(started);
-        let lock_file = open_or_create_lock_file(&lock_path, deadline)?;
-        let lock_identity = handle_facts(&lock_file)
-            .map_err(|source| SeedManifestError::LockIo {
-                path: lock_path.clone(),
-                saw_contention: false,
-                source,
-            })?
-            .identity;
-        acquire_kernel_lock(&lock_file, &lock_path, started, deadline)?;
-
-        let mut guard = Self {
-            project,
-            ac_root,
-            lock_path,
-            lock_file,
-            lock_identity,
-            snapshot: CanonicalSnapshot::Writable {
-                raw: Vec::new(),
-                state: ManifestState::default(),
-                canonical: None,
-            },
-            locked: true,
-            #[cfg(test)]
-            hooks,
-        };
-        guard.revalidate_owner()?;
-        let inventory = guard.inventory_prior_temps();
-        match guard.load_canonical_snapshot() {
-            Ok(snapshot) => {
-                let valid_canonical = snapshot.has_valid_existing_canonical();
-                guard.snapshot = snapshot;
-                guard.process_prior_temp_inventory(inventory, valid_canonical);
-            }
-            Err(error) => {
-                guard.process_prior_temp_inventory(inventory, false);
-                return Err(error);
-            }
-        }
-        // One-shot v1 -> v2 coverage upgrade. Runs after the prior-temp
-        // policy evaluated the PRE-migration state, and its own temp (created
-        // and renamed inside `write_canonical`, cleaned on failure) never
-        // interacts with that inventory. After a successful upgrade the strict
-        // parse succeeds, so the next acquire never re-enters the migration.
-        guard.try_upgrade_v1_to_v2();
-        Ok(guard)
+    pub(crate) fn gate_waiters_under(project_root: &Path) -> usize {
+        super::publish::gate_waiters_under(project_root)
     }
 
     pub(crate) fn ac_root(&self) -> &Path {
@@ -235,21 +146,6 @@ impl ProjectSeedManifestGuard {
         Ok(chain)
     }
 
-    pub(crate) fn publication_permit(&mut self) -> ProjectPublicationPermit<'_> {
-        if let Some(reason) = self.snapshot.reason() {
-            ProjectPublicationPermit {
-                state: ProjectPublicationPermitState::DegradedUntracked {
-                    held_guard: Some(self),
-                    reason,
-                },
-            }
-        } else {
-            ProjectPublicationPermit {
-                state: ProjectPublicationPermitState::Tracked(self),
-            }
-        }
-    }
-
     pub(crate) fn release(mut self) {
         self.unlock_explicitly();
     }
@@ -266,389 +162,6 @@ impl ProjectSeedManifestGuard {
             );
         }
         self.locked = false;
-    }
-
-    pub(crate) fn load_canonical_snapshot(&self) -> Result<CanonicalSnapshot, SeedManifestError> {
-        let canonical_path = self.ac_root.path.join(SEED_MANIFEST_FILENAME);
-        let mut canonical = match open_regular_no_follow(&canonical_path, false, false) {
-            Ok(file) => OpenedRegularFile::from_file(&canonical_path, file)?,
-            Err(error) if is_exact_not_found(&error) => {
-                return Ok(CanonicalSnapshot::Writable {
-                    raw: Vec::new(),
-                    state: ManifestState::default(),
-                    canonical: None,
-                });
-            }
-            Err(error) => {
-                return Err(classify_open_error(
-                    &canonical_path,
-                    error,
-                    "open canonical manifest",
-                    false,
-                ));
-            }
-        };
-
-        #[cfg(windows)]
-        {
-            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_READONLY;
-
-            if canonical.attributes & FILE_ATTRIBUTE_READONLY != 0 {
-                log::warn!(
-                    "[seed_manifest] canonical manifest is read-only and was preserved path={}",
-                    canonical_path.display()
-                );
-                return Ok(CanonicalSnapshot::ReadOnly {
-                    reason: ManifestDegradedReason::ReadOnlyCanonical,
-                    canonical: Some(canonical),
-                });
-            }
-        }
-
-        let raw = match read_bounded_file(
-            &mut canonical.file,
-            canonical.length,
-            MAX_MANIFEST_BYTES,
-            &canonical_path,
-        ) {
-            Ok(raw) => raw,
-            Err(SeedManifestError::ResourceBound { .. }) => {
-                return Ok(CanonicalSnapshot::ReadOnly {
-                    reason: ManifestDegradedReason::ResourceBound(ResourceBoundKind::InputBytes),
-                    canonical: Some(canonical),
-                });
-            }
-            Err(error) => return Err(error),
-        };
-        let reopened = OpenedRegularFile::open_existing(&canonical_path, false)?;
-        if reopened.identity != canonical.identity {
-            return Err(SeedManifestError::UnsafePath {
-                path: canonical_path,
-                reason: "canonical identity changed during its bounded read".to_string(),
-            });
-        }
-        match parse_manifest_bytes(&raw) {
-            Ok(state) => Ok(CanonicalSnapshot::Writable {
-                raw,
-                state,
-                canonical: Some(canonical),
-            }),
-            Err(error) => {
-                let reason = error.degraded_reason();
-                log::warn!(
-                    "[seed_manifest] canonical manifest is preserved read-only path={} reason={:?} \
-                        diagnostic_kind={}",
-                    canonical_path.display(),
-                    reason,
-                    error.diagnostic_kind()
-                );
-                Ok(CanonicalSnapshot::ReadOnly {
-                    reason,
-                    canonical: Some(canonical),
-                })
-            }
-        }
-    }
-
-    /// One-shot v1 -> v2 coverage upgrade, run under the held lock on
-    /// the first acquire of an exact-shape v1 manifest. Deterministic and
-    /// strict: the v2 state is built by SUBSTITUTION from the parsed v1 wire
-    /// (`coverage_version` and the coverage list only), so every existing row
-    /// check and bound runs verbatim and no timestamp is invented. Canonical
-    /// output preserves supported rows and retains legacy replica-config rows
-    /// only in the held state. The atomic write goes through
-    /// [`Self::write_canonical`] DIRECTLY (not
-    /// `persist_current_state`, whose `Unchanged` fast path and `Recorded`
-    /// classification are publication semantics, not migration semantics):
-    /// `verify_canonical_unchanged` stream-compares the CURRENT disk file
-    /// against the retained v1 bytes under the lock, so a concurrent external
-    /// edit between the re-read and the write fails the raw-conflict check.
-    ///
-    /// Only a `ReadOnly { reason: InvalidCanonical, canonical: Some(..) }`
-    /// snapshot is migratable; every other degraded reason (`ResourceBound`,
-    /// `FutureSchema`, `ExternalEdit`, `ReadOnlyCanonical`, `UnsafePath`,
-    /// `PersistenceFailure`) is preserved as-is. Detection keys ONLY on the wire
-    /// pre-parse, never on the sanitized message string.
-    pub(crate) fn try_upgrade_v1_to_v2(&mut self) {
-        let snapshot = std::mem::replace(
-            &mut self.snapshot,
-            CanonicalSnapshot::ReadOnly {
-                reason: ManifestDegradedReason::InvalidCanonical,
-                canonical: None,
-            },
-        );
-        let mut canonical = match snapshot {
-            CanonicalSnapshot::ReadOnly {
-                reason: ManifestDegradedReason::InvalidCanonical,
-                canonical: Some(canonical),
-            } => canonical,
-            other => {
-                self.snapshot = other;
-                return;
-            }
-        };
-        let canonical_path = canonical.path.clone();
-        let restore = |guard: &mut Self, canonical: OpenedRegularFile| {
-            guard.snapshot = CanonicalSnapshot::ReadOnly {
-                reason: ManifestDegradedReason::InvalidCanonical,
-                canonical: Some(canonical),
-            };
-        };
-
-        // b. Re-read the raw bytes from the retained handle (the ReadOnly
-        // snapshot holds no raw copy; the handle stays valid under the lock).
-        let raw = match read_bounded_file(
-            &mut canonical.file,
-            canonical.length,
-            MAX_MANIFEST_BYTES,
-            &canonical_path,
-        ) {
-            Ok(raw) => raw,
-            Err(error) => {
-                log::warn!(
-                    "[seed_manifest] v1->v2 upgrade re-read failed path={} error={}; manifest \
-                        stays preserved read-only",
-                    canonical_path.display(),
-                    error
-                );
-                restore(self, canonical);
-                return;
-            }
-        };
-
-        // c. Lenient pre-parse. The wire deserializers enforce the MAX_* bounds,
-        // so a bound-violating v1 file fails here and stays preserved (the v2
-        // strict parse would reject the same rows).
-        let Some(wire) = parse_upgrade_wire(&raw, &canonical_path) else {
-            restore(self, canonical);
-            return;
-        };
-
-        // Exact v1 shape: schema 1, coverage 1, the exact two-item list in that
-        // order, nothing else. Any other shape (including `coverage_version = 2`
-        // with the old list, or a v1 file with a different list) keeps the
-        // strict-invalid handling unchanged.
-        const V1_COVERAGE: [&str; 2] = ["project_context_templates", "replica_config_folders"];
-        if wire.schema_version != 1
-            || wire.coverage_version != 1
-            || wire.coverage != V1_COVERAGE.map(str::to_string).to_vec()
-        {
-            restore(self, canonical);
-            return;
-        }
-
-        // d. Build the v2 state by SUBSTITUTION and run the existing strict
-        // checks verbatim (per-row validate_row, duplicate-identity rejection,
-        // mixed-source/timestamp batch checks, MAX_* bounds).
-        let mut v2 = wire;
-        v2.coverage_version = COVERAGE_VERSION;
-        v2.coverage = COVERAGE.map(str::to_string).to_vec();
-        let state = match ManifestState::from_wire(v2) {
-            Ok(state) => state,
-            Err(error) => {
-                log::warn!(
-                    "[seed_manifest] v1 manifest rows failed v2 validation path={} error={}; \
-                        manifest stays preserved read-only",
-                    canonical_path.display(),
-                    sanitize_canonical_validation_error(error)
-                );
-                restore(self, canonical);
-                return;
-            }
-        };
-
-        // e. Serialize canonical output and write under the held lock. The held
-        // state still retains every validated v1 row. `write_canonical` updates
-        // the snapshot itself on success; on failure its temp is cleaned and the
-        // pre-migration degraded snapshot is restored (bytes preserved exactly,
-        // writer disabled, published-unrecorded).
-        let bytes = match serialize_state(&state) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                log::warn!(
-                    "[seed_manifest] v1->v2 upgrade serialize failed path={} error={}; manifest \
-                        stays preserved read-only",
-                    canonical_path.display(),
-                    error
-                );
-                restore(self, canonical);
-                return;
-            }
-        };
-        self.snapshot = CanonicalSnapshot::Writable {
-            raw,
-            state,
-            canonical: Some(canonical),
-        };
-        self.write_upgrade_canonical(bytes, &canonical_path);
-    }
-
-    fn write_upgrade_canonical(&mut self, bytes: Vec<u8>, canonical_path: &Path) {
-        if let Err(error) = self.write_canonical(bytes) {
-            log::warn!(
-                "[seed_manifest] v1->v2 upgrade write failed path={} error={}; manifest stays \
-                    preserved read-only",
-                canonical_path.display(),
-                error
-            );
-            self.restore_failed_upgrade_snapshot();
-        }
-    }
-
-    fn restore_failed_upgrade_snapshot(&mut self) {
-        let canonical = match std::mem::replace(
-            &mut self.snapshot,
-            CanonicalSnapshot::ReadOnly {
-                reason: ManifestDegradedReason::InvalidCanonical,
-                canonical: None,
-            },
-        ) {
-            CanonicalSnapshot::Writable { canonical, .. } => canonical,
-            other @ CanonicalSnapshot::ReadOnly { .. } => {
-                // Unreachable: write_canonical leaves the snapshot untouched
-                // on error, so it is still the Writable we just installed.
-                self.snapshot = other;
-                None
-            }
-        };
-        self.snapshot = CanonicalSnapshot::ReadOnly {
-            reason: ManifestDegradedReason::InvalidCanonical,
-            canonical,
-        };
-    }
-
-    pub(crate) fn inventory_prior_temps(&self) -> TempInventory {
-        let mut inventory = TempInventory::default();
-        let mut entries = match manifest_disk::manifest_temp_entries(&self.ac_root.path) {
-            Ok(entries) => entries,
-            Err(error) => {
-                inventory.scan_truncated = true;
-                inventory.scan_error = Some(error.to_string());
-                return inventory;
-            }
-        };
-
-        for _ in 0..MAX_TEMP_INVENTORY_ENTRIES {
-            let Some(entry) = entries.next() else {
-                return inventory;
-            };
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(_) => {
-                    inventory.entry_errors = inventory.entry_errors.saturating_add(1);
-                    continue;
-                }
-            };
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else {
-                if native_name_has_temp_shape(&name) {
-                    inventory.malformed_count = inventory.malformed_count.saturating_add(1);
-                    inventory.malformed_native_count =
-                        inventory.malformed_native_count.saturating_add(1);
-                    if inventory.malformed_samples.len() < MAX_TEMP_DIAGNOSTIC_SAMPLES {
-                        inventory
-                            .malformed_samples
-                            .push("<native-non-unicode-temp-name>".to_string());
-                    }
-                }
-                continue;
-            };
-            if is_exact_temp_name(name) {
-                inventory.exact_count = inventory.exact_count.saturating_add(1);
-                if inventory.exact_samples.len() < MAX_TEMP_DIAGNOSTIC_SAMPLES {
-                    inventory.exact_samples.push(name.to_string());
-                }
-                inventory.exact_names.push(name.to_string());
-            } else if name.starts_with(SEED_MANIFEST_TEMP_PREFIX)
-                && name.ends_with(SEED_MANIFEST_TEMP_SUFFIX)
-            {
-                inventory.malformed_count = inventory.malformed_count.saturating_add(1);
-                if inventory.malformed_samples.len() < MAX_TEMP_DIAGNOSTIC_SAMPLES {
-                    inventory.malformed_samples.push(name.to_string());
-                }
-            }
-        }
-        inventory.scan_truncated = true;
-        inventory
-    }
-
-    pub(crate) fn process_prior_temp_inventory(
-        &self,
-        inventory: TempInventory,
-        valid_canonical: bool,
-    ) {
-        #[cfg(not(unix))]
-        let _ = valid_canonical;
-        #[cfg(unix)]
-        let mut removed = 0_u64;
-        #[cfg(unix)]
-        let mut preserved = inventory.exact_count;
-        #[cfg(not(unix))]
-        let removed = 0_u64;
-        #[cfg(not(unix))]
-        let preserved = inventory.exact_count;
-
-        #[cfg(unix)]
-        if valid_canonical
-            && !inventory.scan_truncated
-            && inventory.scan_error.is_none()
-            && inventory.entry_errors == 0
-        {
-            for name in &inventory.exact_names {
-                let path = self.ac_root.path.join(name);
-                if remove_prior_unix_temp_if_safe(&path).is_ok() {
-                    removed = removed.saturating_add(1);
-                    preserved = preserved.saturating_sub(1);
-                }
-            }
-        }
-
-        if inventory.exact_count == 0
-            && inventory.malformed_count == 0
-            && inventory.entry_errors == 0
-            && !inventory.scan_truncated
-            && inventory.scan_error.is_none()
-        {
-            return;
-        }
-
-        #[cfg(windows)]
-        let policy = "WindowsPriorTempRecoveryCandidate";
-        #[cfg(unix)]
-        let policy = if valid_canonical
-            && !inventory.scan_truncated
-            && inventory.scan_error.is_none()
-            && inventory.entry_errors == 0
-        {
-            "UnixValidCanonicalIdentityProof"
-        } else {
-            "UnixPreserveAmbiguousPriorTemp"
-        };
-        #[cfg(not(any(unix, windows)))]
-        let policy = "UnsupportedPlatformPreservePriorTemp";
-
-        #[cfg(test)]
-        if let Some(hook) = &self.hooks.on_prior_temp_diagnostic {
-            hook(&inventory);
-        }
-
-        log::warn!(
-            "[seed_manifest] bounded prior-temp inventory root={} policy={} exact={} malformed={} \
-                malformed_native={} removed={} preserved={} entry_errors={} scan_truncated={} \
-                scan_error={:?} exact_samples={:?} malformed_samples={:?}",
-            self.ac_root.path.display(),
-            policy,
-            inventory.exact_count,
-            inventory.malformed_count,
-            inventory.malformed_native_count,
-            removed,
-            preserved,
-            inventory.entry_errors,
-            inventory.scan_truncated,
-            inventory.scan_error,
-            inventory.exact_samples,
-            inventory.malformed_samples
-        );
     }
 
     pub(crate) fn persist_current_state(
@@ -859,36 +372,418 @@ impl ProjectSeedManifestGuard {
     }
 }
 
-/// Pre-parses upgrade bytes while preserving the read-only skip diagnostics.
-fn parse_upgrade_wire(raw: &[u8], canonical_path: &Path) -> Option<SeedManifestWire> {
-    let text = match std::str::from_utf8(raw) {
-        Ok(text) => text,
-        Err(error) => {
-            log::warn!(
-                "[seed_manifest] v1->v2 upgrade skipped: manifest is not UTF-8 at byte offset \
-                    {} path={}; manifest stays preserved read-only",
-                error.valid_up_to(),
-                canonical_path.display()
-            );
-            return None;
+impl Drop for ProjectSeedManifestGuard {
+    fn drop(&mut self) {
+        self.unlock_explicitly();
+    }
+}
+
+#[cfg(windows)]
+struct WindowsPublicationFailure<'a> {
+    operation: WindowsNamespaceOperation,
+    raw_error: u32,
+    canonical_path: &'a Path,
+    temp_path: std::path::PathBuf,
+    source_identity: FileIdentity,
+    destination_identity: Option<FileIdentity>,
+    source_witness: &'a OpenedRegularFile,
+    bytes: &'a [u8],
+    canonical_state: WindowsPathState,
+    temp_state: WindowsPathState,
+}
+
+#[cfg(windows)]
+impl WindowsPublicationFailure<'_> {
+    fn recover(self) -> Result<OpenedRegularFile, SeedManifestError> {
+        match self.operation {
+            WindowsNamespaceOperation::MoveFileEx => self.recover_move_file_ex(),
+            WindowsNamespaceOperation::ReplaceFile => self.recover_replace_file(),
         }
-    };
-    match toml::from_str::<SeedManifestWire>(text) {
-        Ok(wire) => Some(wire),
-        Err(error) => {
-            log::warn!(
-                "[seed_manifest] v1->v2 upgrade skipped path={} error={}; manifest stays \
-                    preserved read-only",
-                canonical_path.display(),
-                classify_toml_parse_error(error)
-            );
-            None
+    }
+
+    fn recover_move_file_ex(self) -> Result<OpenedRegularFile, SeedManifestError> {
+        let Self {
+            operation,
+            raw_error,
+            canonical_path,
+            temp_path,
+            source_identity,
+            source_witness,
+            bytes,
+            canonical_state,
+            temp_state,
+            ..
+        } = self;
+        if matches!(canonical_state, WindowsPathState::NotFound)
+            && temp_state.is_exact_same(source_identity, true)
+        {
+            if let Err(cleanup_error) = cleanup_windows_temp_with_witness(
+                source_witness,
+                &temp_path,
+                source_identity,
+                Some(bytes),
+            ) {
+                log::warn!(
+                    "[seed_manifest] Windows current-owned temp cleanup failed \
+                        after MoveFileExW raw_error={} path={} cleanup_error={}",
+                    raw_error,
+                    temp_path.display(),
+                    cleanup_error
+                );
+            }
+            Err(SeedManifestError::WindowsNamespaceFailure {
+                operation,
+                raw_error,
+                canonical: canonical_path.to_path_buf(),
+                temp: temp_path,
+                canonical_state: Box::new(canonical_state),
+                temp_state: Box::new(temp_state),
+            })
+        } else {
+            Err(SeedManifestError::WindowsMoveRecoveryRequired {
+                raw_error,
+                canonical: canonical_path.to_path_buf(),
+                temp: temp_path,
+                canonical_state: Box::new(canonical_state),
+                temp_state: Box::new(temp_state),
+            })
+        }
+    }
+
+    fn recover_replace_file(self) -> Result<OpenedRegularFile, SeedManifestError> {
+        use windows_sys::Win32::Foundation::{
+            ERROR_UNABLE_TO_MOVE_REPLACEMENT, ERROR_UNABLE_TO_MOVE_REPLACEMENT_2,
+            ERROR_UNABLE_TO_REMOVE_REPLACED,
+        };
+
+        let Self {
+            operation,
+            raw_error,
+            canonical_path,
+            temp_path,
+            source_identity,
+            destination_identity,
+            source_witness,
+            bytes,
+            canonical_state,
+            temp_state,
+        } = self;
+        if raw_error == ERROR_UNABLE_TO_MOVE_REPLACEMENT {
+            return Err(SeedManifestError::WindowsReplacePartial {
+                raw_error,
+                partial: WindowsReplacePartial::CanonicalRemovedReplacementAtTemp,
+                canonical: canonical_path.to_path_buf(),
+                temp: temp_path,
+                canonical_state: Box::new(canonical_state),
+                temp_state: Box::new(temp_state),
+            });
+        }
+        if raw_error == ERROR_UNABLE_TO_MOVE_REPLACEMENT_2 {
+            return Err(SeedManifestError::WindowsReplacePartial {
+                raw_error,
+                partial: WindowsReplacePartial::ReplacementEnrichedOldDestinationRenamed,
+                canonical: canonical_path.to_path_buf(),
+                temp: temp_path,
+                canonical_state: Box::new(canonical_state),
+                temp_state: Box::new(temp_state),
+            });
+        }
+
+        let stable_destination = destination_identity
+            .is_some_and(|identity| canonical_state.is_exact_same(identity, false));
+        let stable_source = temp_state.is_exact_same(source_identity, true);
+        if stable_destination && stable_source {
+            if let Err(cleanup_error) = cleanup_windows_temp_with_witness(
+                source_witness,
+                &temp_path,
+                source_identity,
+                Some(bytes),
+            ) {
+                log::warn!(
+                    "[seed_manifest] Windows current-owned temp cleanup failed \
+                        after ReplaceFileW raw_error={} path={} cleanup_error={}",
+                    raw_error,
+                    temp_path.display(),
+                    cleanup_error
+                );
+            }
+            Err(SeedManifestError::WindowsNamespaceFailure {
+                operation,
+                raw_error,
+                canonical: canonical_path.to_path_buf(),
+                temp: temp_path,
+                canonical_state: Box::new(canonical_state),
+                temp_state: Box::new(temp_state),
+            })
+        } else {
+            if raw_error == ERROR_UNABLE_TO_REMOVE_REPLACED {
+                log::warn!(
+                    "[seed_manifest] ReplaceFileW error 1175 contradicted the \
+                        documented stable-name state; preserving all observed names"
+                );
+            }
+            Err(SeedManifestError::WindowsReplaceRecoveryRequired {
+                raw_error,
+                canonical: canonical_path.to_path_buf(),
+                temp: temp_path,
+                canonical_state: Box::new(canonical_state),
+                temp_state: Box::new(temp_state),
+            })
         }
     }
 }
 
-impl Drop for ProjectSeedManifestGuard {
-    fn drop(&mut self) {
-        self.unlock_explicitly();
+#[cfg(windows)]
+impl ProjectSeedManifestGuard {
+    pub(crate) fn publish_windows_temp(
+        &self,
+        temp: OpenedRegularFile,
+        canonical_path: &Path,
+        bytes: &[u8],
+    ) -> Result<OpenedRegularFile, SeedManifestError> {
+        let source_identity = temp.identity;
+        let temp_path = temp.path.clone();
+        let source_witness = self.windows_temp_witness(&temp, canonical_path, bytes)?;
+
+        drop(temp);
+
+        let final_temp_state = inspect_windows_path(&temp_path, source_identity, bytes);
+        if !final_temp_state.is_exact_same(source_identity, true) {
+            return Err(SeedManifestError::UnsafePath {
+                path: temp_path,
+                reason: format!(
+                    "temp path failed the final writer-closed identity probe: {final_temp_state:?}"
+                ),
+            });
+        }
+        self.revalidate_owner()?;
+        self.verify_canonical_unchanged(canonical_path)?;
+        let temp_wide = absolute_verbatim_utf16(&temp_path)?;
+        let canonical_wide = absolute_verbatim_utf16(canonical_path)?;
+
+        let (operation, destination_identity, destination_raw) = match &self.snapshot {
+            CanonicalSnapshot::Writable {
+                raw,
+                canonical: Some(canonical),
+                ..
+            } => (
+                WindowsNamespaceOperation::ReplaceFile,
+                Some(canonical.identity),
+                Some(raw.as_slice()),
+            ),
+            CanonicalSnapshot::Writable {
+                canonical: None, ..
+            } => (WindowsNamespaceOperation::MoveFileEx, None, None),
+            CanonicalSnapshot::ReadOnly { .. } => {
+                return Err(SeedManifestError::Validation(
+                    "read-only snapshot reached the Windows namespace writer".to_string(),
+                ));
+            }
+        };
+
+        let namespace_result = self.call_windows_namespace(
+            operation,
+            &temp_path,
+            canonical_path,
+            &temp_wide,
+            &canonical_wide,
+        );
+        match namespace_result {
+            Ok(()) => self.validate_windows_publication(
+                canonical_path,
+                temp_path,
+                source_identity,
+                bytes,
+                destination_identity,
+            ),
+            Err(raw_error) => {
+                let canonical_state = match (destination_identity, destination_raw) {
+                    (Some(identity), Some(raw)) => {
+                        inspect_windows_path(canonical_path, identity, raw)
+                    }
+                    _ => inspect_windows_path(canonical_path, source_identity, bytes),
+                };
+                let temp_state = inspect_windows_path(&temp_path, source_identity, bytes);
+                log::warn!(
+                    "[seed_manifest] Windows namespace failure operation={:?} raw_error={} \
+                        raw_error_hex=0x{:08x} canonical={} temp={} backup=NULL ac_identity={:?} \
+                        lock_identity={:?} source_identity={:?} destination_identity={:?} \
+                        destination_handle_live={} canonical_state={:?} temp_state={:?}",
+                    operation,
+                    raw_error,
+                    raw_error,
+                    canonical_path.display(),
+                    temp_path.display(),
+                    self.ac_root.identity,
+                    self.lock_identity,
+                    source_identity,
+                    destination_identity,
+                    destination_identity.is_some(),
+                    canonical_state,
+                    temp_state
+                );
+
+                WindowsPublicationFailure {
+                    operation,
+                    raw_error,
+                    canonical_path,
+                    temp_path,
+                    source_identity,
+                    destination_identity,
+                    source_witness: &source_witness,
+                    bytes,
+                    canonical_state,
+                    temp_state,
+                }
+                .recover()
+            }
+        }
+    }
+
+    fn windows_temp_witness(
+        &self,
+        temp: &OpenedRegularFile,
+        canonical_path: &Path,
+        bytes: &[u8],
+    ) -> Result<OpenedRegularFile, SeedManifestError> {
+        if temp.identity.volume != self.ac_root.identity.volume
+            || temp.path.parent() != Some(self.ac_root.path.as_path())
+            || canonical_path.parent() != Some(self.ac_root.path.as_path())
+        {
+            self.cleanup_owned_temp(temp, Some(bytes));
+            return Err(SeedManifestError::UnsafePath {
+                path: temp.path.clone(),
+                reason: "manifest temp and canonical must share the pinned .ac parent and volume"
+                    .to_string(),
+            });
+        }
+        verify_windows_temp_has_only_unnamed_stream(&temp.path)?;
+
+        let source_witness = match reopen_windows_zero_access(&temp.file, &temp.path) {
+            Ok(witness) => witness,
+            Err(error) => {
+                self.cleanup_owned_temp(temp, Some(bytes));
+                return Err(error);
+            }
+        };
+        if source_witness.identity != temp.identity
+            || source_witness.length != temp.length
+            || source_witness.links != 1
+        {
+            self.cleanup_owned_temp(temp, Some(bytes));
+            return Err(SeedManifestError::UnsafePath {
+                path: temp.path.clone(),
+                reason: "zero-access ReOpenFile witness does not match the flushed temp"
+                    .to_string(),
+            });
+        }
+
+        Ok(source_witness)
+    }
+
+    fn validate_windows_publication(
+        &self,
+        canonical_path: &Path,
+        temp_path: std::path::PathBuf,
+        source_identity: FileIdentity,
+        bytes: &[u8],
+        destination_identity: Option<FileIdentity>,
+    ) -> Result<OpenedRegularFile, SeedManifestError> {
+        let final_file = match open_validated_windows_final(canonical_path, source_identity, bytes)
+        {
+            Ok(file) => file,
+            Err(final_state) => {
+                return Err(SeedManifestError::WindowsPostPublishIdentityConflict {
+                    canonical: canonical_path.to_path_buf(),
+                    temp: temp_path,
+                    expected_source: source_identity,
+                    final_state: Box::new(final_state),
+                    old_destination_identity: Box::new(destination_identity),
+                });
+            }
+        };
+
+        if let Some(expected_destination) = destination_identity {
+            let destination_facts_result = match &self.snapshot {
+                CanonicalSnapshot::Writable {
+                    canonical: Some(canonical),
+                    ..
+                } => handle_facts(&canonical.file),
+                _ => {
+                    return Err(SeedManifestError::WindowsPostPublishIdentityConflict {
+                        canonical: canonical_path.to_path_buf(),
+                        temp: temp_path,
+                        expected_source: source_identity,
+                        final_state: Box::new(WindowsPathState::Same {
+                            identity: final_file.identity,
+                            links: final_file.links,
+                            length: final_file.length,
+                            bytes_match: true,
+                        }),
+                        old_destination_identity: Box::new(Some(expected_destination)),
+                    })
+                }
+            };
+            let destination_facts = destination_facts_result.map_err(|_| {
+                SeedManifestError::WindowsPostPublishIdentityConflict {
+                    canonical: canonical_path.to_path_buf(),
+                    temp: temp_path.clone(),
+                    expected_source: source_identity,
+                    final_state: Box::new(WindowsPathState::Same {
+                        identity: final_file.identity,
+                        links: final_file.links,
+                        length: final_file.length,
+                        bytes_match: true,
+                    }),
+                    old_destination_identity: Box::new(Some(expected_destination)),
+                }
+            })?;
+            if destination_facts.identity != expected_destination
+                || !destination_facts.is_regular_file
+                || destination_facts.is_reparse
+            {
+                return Err(SeedManifestError::WindowsPostPublishIdentityConflict {
+                    canonical: canonical_path.to_path_buf(),
+                    temp: temp_path,
+                    expected_source: source_identity,
+                    final_state: Box::new(WindowsPathState::Same {
+                        identity: final_file.identity,
+                        links: final_file.links,
+                        length: final_file.length,
+                        bytes_match: true,
+                    }),
+                    old_destination_identity: Box::new(Some(expected_destination)),
+                });
+            }
+        }
+        Ok(final_file)
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(
+            clippy::unused_self,
+            reason = "self ofrece hook Windows compilación de pruebas; preservar misma llamada \
+                nativa en producción."
+        )
+    )]
+    pub(crate) fn call_windows_namespace(
+        &self,
+        operation: WindowsNamespaceOperation,
+        _temp: &Path,
+        _canonical: &Path,
+        temp_wide: &[u16],
+        canonical_wide: &[u16],
+    ) -> Result<(), u32> {
+        #[cfg(test)]
+        if let Some(hook) = &self.hooks.windows_namespace_call {
+            return hook(operation, _temp, _canonical);
+        }
+
+        manifest_disk::publish_windows_manifest_namespace(
+            matches!(operation, WindowsNamespaceOperation::ReplaceFile),
+            temp_wide,
+            canonical_wide,
+        )
     }
 }

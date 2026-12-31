@@ -18,7 +18,7 @@ AC does not:
 - Send any telemetry. No analytics, no crash reports. The one automatic network check is the npm update check: on startup AC queries the npm registry for the latest published version (throttled to at most once per 24 hours, fail-silent, opt-out via `npmUpdateNotificationsEnabled: false`). No user data leaves the machine in the npm update check; it is a plain version lookup.
 
 **The named exception to that last clause** is Co-managed: when you turn on the global `coManagedEnabled` switch, turn a room's Co-managed flag on and configure a Jev API key, AC sends captured agent text and your catalog's questions to `jevEndpoint`. That is opt-in, globally and per room, and off by default, but it is user content leaving the machine, so it is stated here rather than folded into the update-check sentence. A **pre-egress secret detector** runs first, **before any file is written and before any network call**: a flagged candidate produces no file, no request and no excerpt, and the reason you see names the rule and the candidate's byte length only. See [Co-managed rooms](features/co-managed-rooms.md) and [`PRIVACY.md`](../PRIVACY.md).
-- Open inbound network ports unless you explicitly enable the embedded web server or the control-plane API server (both off by default; loopback-only when on).
+- Open inbound network ports unless you explicitly enable the embedded web server or the control-plane API server, or click the question board button, which starts the web server until you stop it or close AC, on a loopback address only. Both servers are off by default, and loopback-only unless you change their address.
 - Run any agent or shell process without the user starting it.
 
 ## What an agent can reach

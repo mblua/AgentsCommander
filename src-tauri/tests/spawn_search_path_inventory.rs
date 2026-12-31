@@ -133,10 +133,29 @@ type Row = (&'static str, usize, usize, &'static [(Reason, usize)]);
 // #4843 adds one AppEnvProbe site to the process.rs row (gst-inspect-1.0 probe).
 // #5174 P02 adds one TestOnly row (test_support.rs `#[cfg(test)]` run_case child).
 // #5275 adds one TestOnly row (signal_exit/tests.rs child re-exec).
+// #6223 adds two TestOnly rows (cli/send enqueue & commands root_wake child).
 const FAKE_SHELL_RS: &str = "src-tauri/src/process/host/login/fake_shell.rs";
 const PROFILE_TESTS_RS: &str = "src-tauri/src/config/profile/tests.rs";
 const LOCK_TESTS_RS: &str = "src-tauri/src/filesystem/single_instance_lock/tests.rs";
+const WEB_ROUTES_TESTS: Row = (
+    "src-tauri/src/web/commands/tests/routes.rs",
+    1,
+    0,
+    &[(TestOnly, 1)],
+);
 const INVENTORY: &[Row] = &[
+    (
+        "src-tauri/src/commands/web_browser/tests.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
+    ),
+    (
+        "src-tauri/src/commands/window/main_window_diagnostics/tests.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
+    ),
     ("src-tauri/src/events/pty/tests.rs", 1, 0, &[(TestOnly, 1)]),
     (
         "src-tauri/src/pty/menu_guard/tests.rs",
@@ -185,6 +204,12 @@ const INVENTORY: &[Row] = &[
         1,
         0,
         &[(ContainerInternal, 1)],
+    ),
+    (
+        "src-tauri/src/agent_update/tests/pass_end.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
     ),
     (
         "src-tauri/src/agent_update/tests/update_cancellation.rs",
@@ -273,7 +298,7 @@ const INVENTORY: &[Row] = &[
         &[(TestOnly, 1)],
     ),
     (
-        "src-tauri/src/commands/config/web_server.rs",
+        "src-tauri/src/commands/config/web_remote.rs",
         1,
         0,
         &[(DesktopOpener, 1)],
@@ -616,6 +641,7 @@ const INVENTORY: &[Row] = &[
     ),
     ("src-tauri/src/process/git/remote.rs", 1, 1, &[]),
     ("src-tauri/src/process/github.rs", 1, 1, &[]),
+    ("src-tauri/src/process/tailscale.rs", 1, 1, &[]),
     (
         "src-tauri/src/pty/terminal_snapshot/tests/acceptance/daemon_paths.rs",
         1,
@@ -700,6 +726,19 @@ const INVENTORY: &[Row] = &[
         0,
         &[(TestOnly, 1)],
     ),
+    (
+        "src-tauri/src/cli/send/tests/enqueue.rs",
+        2,
+        0,
+        &[(TestOnly, 2)],
+    ),
+    (
+        "src-tauri/src/commands/phone/mailbox/tests/root_wake.rs",
+        1,
+        0,
+        &[(TestOnly, 1)],
+    ),
+    WEB_ROUTES_TESTS,
 ];
 
 const NEEDLES: &[&str] = &[

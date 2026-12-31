@@ -7,7 +7,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
 use crate::commands::session::resume_probe::{
-    resolve_claude_projects_dir, transcript_id_from_args,
+    antigravity_conversation_id_from_args, resolve_claude_projects_dir, transcript_id_from_args,
 };
 use crate::config::sessions_persistence::persist_current_state_result;
 use crate::config::settings::SettingsState;
@@ -147,13 +147,17 @@ impl<R: tauri::Runtime> bridge::TelegramRuntime for AppHandle<R> {
     }
 }
 
+fn resolve_antigravity_data_dir_at(home: &Path) -> PathBuf {
+    home.join(".gemini").join("antigravity-cli")
+}
+
 /// Derive which session-reader pipeline to spawn for a given session.
 ///
 /// - `Ok(Some(kind))` — agent detected and resolver succeeded → caller spawns
 ///   the reader.
 /// - `Ok(None)` - `agent_kind` is `None` (plain shell), or the recognized
-///   provider has no JSONL reader (Pi, Antigravity), so the caller falls back
-///   to PTY mode.
+///   provider uses PTY fallback (Pi, or Antigravity on `ContainerTransport` /
+///   unresolved home dir). Antigravity uses a JSONL reader on `LocalProcess`.
 /// - `Err(message)` — agent detected but resolver returned None → caller logs +
 ///   emits `telegram_bridge_error` + early-returns with its contractual success
 ///   value (or `Err` for `telegram_attach`).
@@ -235,7 +239,17 @@ pub(crate) fn derive_reader(
                     .to_string()),
             }
         }
-        Some(CodingAgentKind::Antigravity) => Ok(None),
+        Some(CodingAgentKind::Antigravity) => match backend_kind {
+            SessionBackendKind::LocalProcess => {
+                Ok(dirs::home_dir().map(|h| SessionReaderKind::Antigravity {
+                    data_dir: resolve_antigravity_data_dir_at(&h),
+                    cwd: cwd.to_string(),
+                    conversation_id: antigravity_conversation_id_from_args(identity_args),
+                    attach_time,
+                }))
+            }
+            SessionBackendKind::ContainerTransport => Ok(None),
+        },
         Some(CodingAgentKind::Pi) => Ok(None),
         // Muse has no reader and no PTY fallback contract; every caller
         // returns before any bridge or filter is created.
@@ -326,6 +340,21 @@ pub(crate) async fn raise_reader_demand<R: tauri::Runtime>(
     raise_reader_demand_guarded(app, session_id, consumer, dest, None).await
 }
 
+fn try_join_running_reader(
+    tg: &mut crate::telegram::manager::TelegramBridgeManager,
+    session_id: Uuid,
+    consumer: ReaderConsumer,
+    dest: Option<&ReaderDest>,
+) -> Option<bool> {
+    if !tg.reader_is_running(session_id) {
+        return None;
+    }
+    if consumer == ReaderConsumer::Room && !tg.captures().is_open(&session_id.to_string()) {
+        return Some(false);
+    }
+    Some(tg.reader_demand_add(session_id, consumer, dest.cloned()))
+}
+
 /// Raise `consumer`'s demand on `session_id`'s transcript reader.
 ///
 /// Idempotent, and **adding a demand never restarts a running reader**: the new
@@ -357,14 +386,17 @@ pub(crate) async fn raise_reader_demand_guarded<R: tauri::Runtime>(
         if expected.is_some_and(|e| tg.demand_epoch(session_id, consumer) != e) {
             return false;
         }
-        if tg.reader_is_running(session_id) {
-            return tg.reader_demand_add(session_id, consumer, dest);
+        if let Some(j) = try_join_running_reader(&mut tg, session_id, consumer, dest.as_ref()) {
+            return j;
         }
     }
 
     let Some(kind) = reader_kind_for_session(app, session_id).await else {
         return false;
     };
+    if consumer == ReaderConsumer::Room && !kind.supports_co_managed_capture() {
+        return false;
+    }
     // Test-only rendezvous after eligibility resolution and before install
     // (phase 4 test 19): the create/destroy race is paused here.
     #[cfg(test)]
@@ -376,10 +408,15 @@ pub(crate) async fn raise_reader_demand_guarded<R: tauri::Runtime>(
         return false;
     }
     // Re-check under the lock: another demand may have spawned it meanwhile.
-    if tg.reader_is_running(session_id) {
-        return tg.reader_demand_add(session_id, consumer, dest);
+    if let Some(j) = try_join_running_reader(&mut tg, session_id, consumer, dest.as_ref()) {
+        return j;
     }
-    let (capture, rx) = tg.captures().open(&session_id.to_string());
+    let (capture_tx, capture_pump) = if kind.supports_co_managed_capture() {
+        let (c, rx) = tg.captures().open(&session_id.to_string());
+        (Some(c.tx.clone()), rx.map(|rx| (c.slot.clone(), rx)))
+    } else {
+        (None, None)
+    };
     let reader_id = tg.next_reader_id();
     let spawned = bridge::spawn_reader(
         kind,
@@ -387,8 +424,8 @@ pub(crate) async fn raise_reader_demand_guarded<R: tauri::Runtime>(
         dest,
         network,
         Arc::new(app.clone()),
-        Some(capture.tx.clone()),
-        rx.map(|rx| (capture.slot.clone(), rx)),
+        capture_tx,
+        capture_pump,
     );
     tg.reader_install(session_id, ReaderEntry::new(reader_id, spawned), consumer);
     drop(tg);
@@ -627,7 +664,11 @@ pub(crate) async fn attach_telegram_bot_by_id<R: tauri::Runtime>(
         .await;
     }
 
-    let _ = app.emit("telegram_bridge_attached", info.clone());
+    crate::web::event_broadcast::broadcast_all_r(
+        app,
+        "telegram_bridge_attached",
+        &serde_json::json!(info),
+    );
     Ok(info)
 }
 
@@ -710,9 +751,10 @@ pub(crate) async fn detach_telegram_inner<R: tauri::Runtime>(
         return Err(err_msg);
     }
 
-    let _ = app.emit(
+    crate::web::event_broadcast::broadcast_all_r(
+        app,
         "telegram_bridge_detached",
-        serde_json::json!({ "sessionId": session_id }),
+        &serde_json::json!({ "sessionId": session_id }),
     );
 
     Ok(())
@@ -949,3 +991,4 @@ pub async fn telegram_send_image(
 
 #[cfg(test)]
 mod tests;
+pub(crate) mod transfer;

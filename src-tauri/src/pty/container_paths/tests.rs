@@ -1,7 +1,7 @@
 use super::*;
 
 fn map() -> ContainerPathMap {
-    ContainerPathMap::new(r"C:\Users\maria\repo\.ac\wg-1\__agent_x", "/workspace").unwrap()
+    ContainerPathMap::new(r"C:\Users\tester\repo\.ac\wg-1\__agent_x", "/workspace").unwrap()
 }
 
 fn norm(path: &Path) -> String {
@@ -11,7 +11,7 @@ fn norm(path: &Path) -> String {
 #[test]
 fn to_container_maps_windows_host_path_to_workspace_path() {
     assert_eq!(
-        map().to_container(r"C:\Users\maria\repo\.ac\wg-1\__agent_x\.claude"),
+        map().to_container(r"C:\Users\tester\repo\.ac\wg-1\__agent_x\.claude"),
         Some("/workspace/.claude".to_string())
     );
 }
@@ -19,11 +19,11 @@ fn to_container_maps_windows_host_path_to_workspace_path() {
 #[test]
 fn to_container_maps_root_itself() {
     assert_eq!(
-        map().to_container(r"C:\Users\maria\repo\.ac\wg-1\__agent_x"),
+        map().to_container(r"C:\Users\tester\repo\.ac\wg-1\__agent_x"),
         Some("/workspace".to_string())
     );
     assert_eq!(
-        map().to_container(r"C:\Users\maria\repo\.ac\wg-1\__agent_x\"),
+        map().to_container(r"C:\Users\tester\repo\.ac\wg-1\__agent_x\"),
         Some("/workspace".to_string())
     );
 }
@@ -31,11 +31,11 @@ fn to_container_maps_root_itself() {
 #[test]
 fn to_container_rejects_parent_and_prefix_siblings() {
     assert_eq!(
-        map().to_container(r"C:\Users\maria\repo\.ac\wg-1\.claude"),
+        map().to_container(r"C:\Users\tester\repo\.ac\wg-1\.claude"),
         None
     );
     assert_eq!(
-        map().to_container(r"C:\Users\maria\repo\.ac\wg-1\__agent_x-evil\.claude"),
+        map().to_container(r"C:\Users\tester\repo\.ac\wg-1\__agent_x-evil\.claude"),
         None
     );
 }
@@ -43,7 +43,7 @@ fn to_container_rejects_parent_and_prefix_siblings() {
 #[test]
 fn to_container_preserves_remainder_case() {
     assert_eq!(
-        map().to_container(r"C:\Users\maria\repo\.ac\wg-1\__agent_x\MyCodex"),
+        map().to_container(r"C:\Users\tester\repo\.ac\wg-1\__agent_x\MyCodex"),
         Some("/workspace/MyCodex".to_string())
     );
 }
@@ -52,11 +52,11 @@ fn to_container_preserves_remainder_case() {
 fn to_container_rejects_dot_segments_markers_and_non_absolute_paths() {
     let map = map();
     assert_eq!(
-        map.to_container(r"C:\Users\maria\repo\.ac\wg-1\__agent_x\..\x"),
+        map.to_container(r"C:\Users\tester\repo\.ac\wg-1\__agent_x\..\x"),
         None
     );
     assert_eq!(
-        map.to_container(r"C:\Users\maria\repo\.ac\wg-1\__agent_x\.\x"),
+        map.to_container(r"C:\Users\tester\repo\.ac\wg-1\__agent_x\.\x"),
         None
     );
     assert_eq!(map.to_container(r"%AC_REPLICA_ROOT%\.claude"), None);
@@ -70,11 +70,11 @@ fn to_container_rejects_dot_segments_markers_and_non_absolute_paths() {
 fn to_container_accepts_forward_slashes_and_strips_verbatim_prefixes_on_values() {
     let map = map();
     assert_eq!(
-        map.to_container("C:/Users/maria/repo/.ac/wg-1/__agent_x/.claude"),
+        map.to_container("C:/Users/tester/repo/.ac/wg-1/__agent_x/.claude"),
         Some("/workspace/.claude".to_string())
     );
     assert_eq!(
-        map.to_container(r"\\?\C:\Users\maria\repo\.ac\wg-1\__agent_x\.claude"),
+        map.to_container(r"\\?\C:\Users\tester\repo\.ac\wg-1\__agent_x\.claude"),
         Some("/workspace/.claude".to_string())
     );
 }
@@ -166,13 +166,13 @@ fn claude_config_dir_warnings_have_pinned_kinds_and_messages() {
          the container)."
     );
 
-    let outside = claude_config_dir_unmappable_warning(&map, r"C:\Users\maria\.claude");
+    let outside = claude_config_dir_unmappable_warning(&map, r"C:\Users\tester\.claude");
     assert_eq!(outside.key, CLAUDE_CONFIG_DIR_KEY);
     assert_eq!(outside.kind, WARNING_KIND_OUTSIDE_MOUNT);
     assert_eq!(
         outside.message,
-        "container session: CLAUDE_CONFIG_DIR='C:\\Users\\maria\\.claude' is outside the bind \
-         mount (C:\\Users\\maria\\repo\\.ac\\wg-1\\__agent_x -> /workspace); it is not visible \
+        "container session: CLAUDE_CONFIG_DIR='C:\\Users\\tester\\.claude' is outside the bind \
+         mount (C:\\Users\\tester\\repo\\.ac\\wg-1\\__agent_x -> /workspace); it is not visible \
          inside the container. The variable was unset in the container environment and \
          auto-resume is skipped. Set CLAUDE_CONFIG_DIR=%AC_REPLICA_ROOT%\\.claude to make \
          conversation state durable and resumable."
@@ -206,23 +206,23 @@ fn host_path_env_warnings_cover_non_claude_keys() {
         "container session: CODEX_HOME='/workspace/.codex' looks like a container path. Path \
          env rows in AgentsCommander are host-side values; AgentsCommander translates them for \
          container sessions. This value was unset in the container. Set CODEX_HOME to a host \
-         path under C:\\Users\\maria\\repo\\.ac\\wg-1\\__agent_x so it resolves under \
+         path under C:\\Users\\tester\\repo\\.ac\\wg-1\\__agent_x so it resolves under \
          /workspace inside the container."
     );
 
     let outside = host_path_env_unmappable_warning(
         &map,
         OPENCODE_CONFIG_DIR_KEY,
-        r"C:\Users\maria\.opencode",
+        r"C:\Users\tester\.opencode",
     );
     assert_eq!(outside.key, OPENCODE_CONFIG_DIR_KEY);
     assert_eq!(outside.kind, WARNING_KIND_OUTSIDE_MOUNT);
     assert_eq!(
         outside.message,
-        "container session: OPENCODE_CONFIG_DIR='C:\\Users\\maria\\.opencode' is outside the \
-         bind mount (C:\\Users\\maria\\repo\\.ac\\wg-1\\__agent_x -> /workspace); it is not \
+        "container session: OPENCODE_CONFIG_DIR='C:\\Users\\tester\\.opencode' is outside the \
+         bind mount (C:\\Users\\tester\\repo\\.ac\\wg-1\\__agent_x -> /workspace); it is not \
          visible inside the container. The variable was unset in the container environment. Set \
-         OPENCODE_CONFIG_DIR to a host path under C:\\Users\\maria\\repo\\.ac\\wg-1\\__agent_x \
+         OPENCODE_CONFIG_DIR to a host path under C:\\Users\\tester\\repo\\.ac\\wg-1\\__agent_x \
          so AgentsCommander can translate it for the container."
     );
 }

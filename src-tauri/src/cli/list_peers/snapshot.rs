@@ -88,7 +88,8 @@ pub(super) fn discover_snapshot_targets(
         if !crate::path_identity::same_object(&expected, &supplied) {
             return Err("invalid snapshot discovery root".to_string());
         }
-        let project_paths = crate::config::settings::read_terminal_snapshot_project_paths_strict()?;
+        let project_paths =
+            crate::config::settings::instance::read_terminal_snapshot_project_paths_strict()?;
         let discovered = crate::config::teams::discover_verified_terminal_snapshot_targets_counted(
             &project_paths,
         )?;

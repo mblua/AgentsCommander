@@ -114,7 +114,7 @@ jobs:
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
 
       - name: Verify strict authority and exact evidence bytes
         id: authority
@@ -851,7 +851,7 @@ jobs:
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
 
       - name: Restore numeric release API controls
         uses: ./.github/actions/restore-release-controls
@@ -994,7 +994,7 @@ jobs:
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
 
       - name: Restore numeric release API controls
         uses: ./.github/actions/restore-release-controls
@@ -1388,7 +1388,7 @@ jobs:
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
 
       - name: Restore numeric release API controls
         uses: ./.github/actions/restore-release-controls
@@ -1888,7 +1888,7 @@ jobs:
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
 
       - name: Restore numeric release API controls
         uses: ./.github/actions/restore-release-controls
@@ -2176,7 +2176,7 @@ jobs:
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
 
       - name: Restore numeric release API controls
         uses: ./.github/actions/restore-release-controls
@@ -2421,7 +2421,7 @@ jobs:
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           registry-url: https://registry.npmjs.org/
 
       - name: Verify pinned setup-node tokenless npm environment
@@ -2552,7 +2552,7 @@ jobs:
           release_id="$(release_resolve_id public "$EXPECTED_RELEASE_ID")"
           test "$release_id" = "$EXPECTED_RELEASE_ID"
           node_major="$(node --version | cut -d. -f1 | tr -d v)"
-          test "$node_major" = 22
+          test "$node_major" = 26
           env -u NODE_AUTH_TOKEN -u NPM_CONFIG_USERCONFIG npm --userconfig "$TOKENLESS_NPMRC" install --global npm@12.2.3 --registry "$REGISTRY_URL"
           test "$(env -u NODE_AUTH_TOKEN -u NPM_CONFIG_USERCONFIG npm --userconfig "$TOKENLESS_NPMRC" --version)" = 12.2.3
           npm_require_official_registry "$(env -u NODE_AUTH_TOKEN -u NPM_CONFIG_USERCONFIG npm --userconfig "$TOKENLESS_NPMRC" config get registry)"

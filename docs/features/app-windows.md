@@ -13,7 +13,7 @@ AC is one application that opens several windows. One page routes them all: the 
 | Terminal | The central pane's terminal, or a detached window locked to one session | Part of the main window; detaching moves one session into its own window |
 | Watchers | Watcher match activity | A button in the terminal status bar, which opens it scoped to that session. See [Watchers](watchers.md) |
 | Resource Monitor | Per-agent memory, CPU and process counts | Its own window, or attached to the main window's central pane. See [Resource monitor](resource-monitor.md) |
-| Spec Board | One Mermaid file with a live preview | The Spec Board button in the sidebar toolbar, once `specBoardEnabled` is on. See [Spec Board](spec-board.md) |
+| Spec Board | One Markdown file in a text editor | The Spec Board button in the sidebar toolbar, once `specBoardEnabled` is on. See [Spec Board](spec-board.md) |
 | Screenshot overlay | The frozen-screen selection surface for a capture | The global screenshot hotkey. See [Screenshot capture](screenshot-capture.md) |
 
 ## Sidebar
@@ -58,7 +58,7 @@ Around the terminal itself:
 
 **Resource Monitor.** Per-agent memory, CPU and process counts, plus the watchdog state. It runs either as its own window or attached to the main window's central pane, and it remembers which. See [Resource monitor](resource-monitor.md).
 
-**Spec Board.** One Mermaid file with source on one side and a live diagram on the other. Off by default. See [Spec Board](spec-board.md).
+**Spec Board.** One Markdown file in a text editor. Off by default. See [Spec Board](spec-board.md).
 
 **Screenshot overlay.** The full-screen surface you drag a rectangle on after pressing the capture hotkey. See [Screenshot capture](screenshot-capture.md).
 

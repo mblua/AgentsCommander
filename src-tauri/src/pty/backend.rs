@@ -232,6 +232,37 @@ pub(crate) enum NativeExit {
     Unobserved,
 }
 
+/// Evidence of one kill. `tree` is `None` when the child is the whole contract.
+pub(crate) struct KillEvidence {
+    pub(crate) child: NativeExit,
+    /// `Ok(true)` once no process of the killed tree is left.
+    pub(crate) tree: Option<Box<dyn Fn() -> Result<bool, &'static str> + Send>>,
+}
+
+impl KillEvidence {
+    /// Never blocks. `None` = not finished yet.
+    pub(crate) fn settled(&mut self) -> Option<Result<(), &'static str>> {
+        match &self.child {
+            NativeExit::Unobserved => return Some(Err("exit-unobserved")),
+            NativeExit::Reaping(reaper) if !reaper.is_finished() => return None,
+            NativeExit::Reaping(_) | NativeExit::Observed => {}
+        }
+        // The reaper already finished, so this join returns at once.
+        let child = std::mem::replace(&mut self.child, NativeExit::Unobserved);
+        if let NativeExit::Reaping(reaper) = child {
+            if !matches!(reaper.join(), Ok(Ok(()))) {
+                return Some(Err("exit-wait-failed"));
+            }
+        }
+        self.child = NativeExit::Observed;
+        match self.tree.as_ref().map(|tree| tree()) {
+            None | Some(Ok(true)) => Some(Ok(())),
+            Some(Ok(false)) => None,
+            Some(Err(reason)) => Some(Err(reason)),
+        }
+    }
+}
+
 pub(crate) trait PtyBackend: Any + Send + Sync {
     fn as_any(&self) -> &dyn Any;
 
@@ -253,6 +284,12 @@ pub(crate) trait PtyBackend: Any + Send + Sync {
         self.kill(id).map(|()| NativeExit::Unobserved)
     }
 
+    /// `kill_observed` plus the evidence of the whole process tree, where one exists.
+    fn kill_with_evidence(&self, id: Uuid) -> Result<KillEvidence, AppError> {
+        self.kill_observed(id)
+            .map(|child| KillEvidence { child, tree: None })
+    }
+
     fn has_session(&self, id: Uuid) -> bool;
 
     /// Lightweight context-session liveness. Backends with a richer contained child oracle
@@ -267,6 +304,17 @@ pub(crate) trait PtyBackend: Any + Send + Sync {
     }
 
     fn get_screen_snapshot(&self, id: Uuid) -> Option<PtyScreenSnapshot>;
+
+    /// Non-attaching history-backed snapshot for mobile/browser replay after `terminal.reset()`.
+    /// Defaulted to `get_screen_snapshot` so test-only `PtyBackend` fakes stay source-compatible;
+    /// both production backends override it to read their fanout's 64 KiB raw history ring.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "wired by PtyManager in P02 (#6236)")
+    )]
+    fn get_replay_snapshot(&self, id: Uuid) -> Option<PtyScreenSnapshot> {
+        self.get_screen_snapshot(id)
+    }
 
     /// Does this session's screen currently show a cell a human would see?
     ///

@@ -262,7 +262,9 @@ describe("the StatusBar typing-hold padlock", () => {
     }
   });
 
-  it("drops a poll that resolves after a toggle, so it cannot repaint pre-toggle state", async () => {
+  it(
+    "drops a poll that resolves after a toggle, so it cannot repaint pre-toggle state",
+    async () => {
     vi.useFakeTimers();
     terminalStore.setActiveSessionForTests("session-1");
     const fake = new FakeTransport();

@@ -1,4 +1,5 @@
 use super::*;
+use crate::screenshot::window_budget::WINDOW_SCREENSHOT_MAX_PNG_BYTES;
 use std::io::Write;
 
 #[derive(Clone)]
@@ -151,8 +152,8 @@ fn capture_window_worker_advisory_and_post_capture_size_semantics() {
     assert_eq!(post_capture_ops.capture_calls, 1);
     assert_eq!(post_capture_ops.encode_calls, 0);
 
-    let mut writer = BoundedPngWriter::new(crate::api::WINDOW_SCREENSHOT_MAX_PNG_BYTES);
-    let oversized_chunk = vec![0_u8; crate::api::WINDOW_SCREENSHOT_MAX_PNG_BYTES + 1];
+    let mut writer = BoundedPngWriter::new(WINDOW_SCREENSHOT_MAX_PNG_BYTES);
+    let oversized_chunk = vec![0_u8; WINDOW_SCREENSHOT_MAX_PNG_BYTES + 1];
     assert!(writer.write_all(&oversized_chunk).is_err());
     assert!(writer.exceeded);
 }

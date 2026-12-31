@@ -16,16 +16,46 @@ use crate::config::seed_manifest::{
 };
 use crate::filesystem::{catalog, config_seed};
 
-use super::{
-    acquire_catalog_lock, analyze_base_bytes, catalog_diagnostic, catalog_dir, ensure_catalog_dir,
-    ensure_seeded_masters, fresh_initialize_catalog, migrate_legacy, read_instance_legacy_source,
-    read_optional_regular_file, recover_interrupted_migration, refresh_managed_base,
-    resume_backup_only_migration, CatalogBaseKind, CatalogDiagnostic, CatalogInitOutcome,
-    CatalogPaths, CATALOG_DIR_NAME, CATALOG_LOCK_FILENAME, CATALOG_MANIFEST_FILENAME,
-    LOCAL_CATALOG_FILENAME, MIGRATION_BACKUP_FILENAME, MIGRATION_JOURNAL_FILENAME,
-    MIGRATION_SOURCE_INSTANCE, MIGRATION_SOURCE_PROJECT, REPORT_CODE_MIGRATION_CONFLICT,
-    REPORT_CODE_REFRESH_FAILED,
+use crate::config::coding_agents_catalog::definition::registered_project_roots;
+use crate::config::coding_agents_catalog::layer_managed::{
+    catalog_diagnostic, CatalogDiagnostic, CATALOG_LOCK_FILENAME, LOCAL_CATALOG_FILENAME,
+    MIGRATION_BACKUP_FILENAME, MIGRATION_JOURNAL_FILENAME, MIGRATION_SOURCE_INSTANCE,
+    MIGRATION_SOURCE_PROJECT, REPORT_CODE_MIGRATION_CONFLICT, REPORT_CODE_REFRESH_FAILED,
 };
+use crate::config::coding_agents_catalog::migration::{
+    fresh_initialize_catalog, migrate_legacy, recover_interrupted_migration, refresh_managed_base,
+    resume_backup_only_migration, CatalogInitOutcome,
+};
+use crate::config::coding_agents_catalog::publication::{
+    acquire_catalog_lock, catalog_dir, ensure_catalog_dir, CatalogPaths,
+};
+use crate::config::coding_agents_catalog::seed_master::ensure_seeded_masters;
+use crate::config::coding_agents_catalog::snapshot::{
+    analyze_base_bytes, read_instance_legacy_source, read_optional_regular_file, CatalogBaseKind,
+};
+use crate::config::instance_artifacts::{
+    CODING_AGENTS_BASE_FILENAME as CATALOG_MANIFEST_FILENAME,
+    CODING_AGENTS_CATALOG_DIR_NAME as CATALOG_DIR_NAME,
+};
+
+/// Seed the catalog + masters for one registered project root, then record the
+/// catalog publication in that project's seed manifest.
+///
+/// Preconditions (enforced before ANY filesystem effect, in both entry points):
+/// a non-absolute root (a hand-edited relative settings entry must never seed
+/// relative to the process CWD) or a missing root (a deleted/stale registered
+/// root must never be resurrected by the seed's `create_dir_all`) is logged and
+/// skipped. The CATALOG has no existence shortcut: every startup/registration
+/// takes the catalog lock (and, in production, the soft project gate) to
+/// validate ownership/revision and to recover, refresh or migrate. Only the
+/// MASTER staging keeps its existence optimization.
+pub(crate) fn ensure_seeded_for_project(project_root: &Path) {
+    #[cfg(not(test))]
+    let activation = Some(ManifestActivationToken::production());
+    #[cfg(test)]
+    let activation: Option<ManifestActivationToken> = None;
+    ensure_seeded_for_project_with_token(project_root, activation.as_ref());
+}
 
 /// Which surface is being initialized. `Project` keeps the complete project
 /// state machine above it (recovery, migration, seed-manifest ownership);
@@ -768,7 +798,7 @@ pub(crate) fn record_catalog_publication(
 /// `settings`, following its saved per-skill switch. Root rules match catalog boot seeding
 /// (absolute, existing root). Fail-soft and log-only; an unknown saved switch skips every project.
 pub(crate) fn backfill_default_project_skills(settings: &crate::config::settings::AppSettings) {
-    let roots = super::registered_project_roots(settings);
+    let roots = registered_project_roots(settings);
     let Some(seeding) = settings.project_skill_seeding.saved() else {
         if !roots.is_empty() {
             log::warn!(

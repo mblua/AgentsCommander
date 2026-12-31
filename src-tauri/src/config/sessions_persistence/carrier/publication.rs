@@ -296,6 +296,21 @@ pub(crate) struct PublishedCarrier {
 }
 
 impl PublishedCarrier {
+    #[cfg(test)]
+    pub(crate) fn isolated_for_shutdown(session_id: Uuid, directory: PathBuf) -> Self {
+        Self {
+            target: "shutdown-target".into(),
+            session_id,
+            token: Uuid::new_v4(),
+            nonce: Uuid::new_v4(),
+            version: 1,
+            slot: Default::default(),
+            directory,
+            lifetime: Default::default(),
+            retired_local: None,
+        }
+    }
+
     /// Historical generation, never a live route or writer capability.
     pub(crate) fn retired_local_generation(&self) -> Option<u64> {
         self.retired_local.as_ref().map(|fact| fact.generation)

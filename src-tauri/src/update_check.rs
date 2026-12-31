@@ -11,7 +11,7 @@
 //! blocking-menu patterns (`run_remote_blocking_menus_startup`); that download never
 //! notifies and applies at the next start.
 
-use crate::config::settings::SettingsFileTarget;
+use crate::config::settings::instance::SettingsFileTarget;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -458,7 +458,7 @@ pub(crate) async fn run_remote_blocking_menus_for_app<H: UpdateCheckHost>(
 /// The detached startup wrapper. Fail-silent: an accepted download logs one info
 /// line, every other outcome logs at debug, and this never returns an error to the caller.
 pub async fn run_remote_blocking_menus_startup<H: UpdateCheckHost>(app: H) {
-    let Some(target) = crate::config::settings::instance_settings_target() else {
+    let Some(target) = crate::config::settings::instance::instance_settings_target() else {
         log::debug!("[remote-menus] no settings path; skipping the remote download");
         return;
     };
@@ -569,7 +569,7 @@ pub(crate) async fn run_remote_agent_help_check(
 /// The detached startup wrapper. Fail-silent: an accepted download logs one info line,
 /// every other outcome logs at debug, and this never returns an error to the caller.
 pub async fn run_remote_agent_help_startup<H: UpdateCheckHost>(app: H) {
-    let Some(target) = crate::config::settings::instance_settings_target() else {
+    let Some(target) = crate::config::settings::instance::instance_settings_target() else {
         log::debug!("[agent-help] no settings path; skipping the remote download");
         return;
     };

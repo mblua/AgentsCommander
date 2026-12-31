@@ -40,8 +40,23 @@ impl QuestionBoardOperations for FakeOperations {
         self.record(format!("reopen:{id}"), json!({"ok": true}))
     }
 
+    fn question_board_set_room_hidden(&self, key: String, hidden: bool) -> BoxResult<'_> {
+        self.record(format!("hide:{key}:{hidden}"), json!({"ok":true}))
+    }
+
     fn question_board_status(&self) -> BoxResult<'_> {
-        self.record("status".into(), json!({"openCount": 3}))
+        self.record(
+            "status".into(),
+            json!({
+                "openCount": 3, "hasBlocking": true, "rooms": [
+                    {"roomKey": "439db738f9ae42e39c2a292e978450d0", "count": 2, "blocking": true}
+                ]
+            }),
+        )
+    }
+
+    fn question_board_view_changed(&self, project: String, room: String) -> BoxResult<'_> {
+        self.record(format!("view:{project}:{room}"), json!({"ok": true}))
     }
 }
 
@@ -74,7 +89,14 @@ async fn each_command_routes_to_its_method_with_parsed_args() {
 async fn status_passes_the_value_through() {
     let ops = FakeOperations::default();
     let status = run(&ops, "question_board_status", json!({})).await;
-    assert_eq!(status, Some(Ok(json!({"openCount": 3}))));
+    assert_eq!(
+        status,
+        Some(Ok(json!({
+            "openCount": 3, "hasBlocking": true, "rooms": [
+                {"roomKey": "439db738f9ae42e39c2a292e978450d0", "count": 2, "blocking": true}
+            ]
+        })))
+    );
     assert_eq!(ops.take(), ["status"]);
 }
 
@@ -102,5 +124,45 @@ async fn bad_answer_args_are_errors_and_call_nothing() {
 async fn unknown_command_is_not_owned() {
     let ops = FakeOperations::default();
     assert_eq!(run(&ops, "list_sessions", json!({})).await, None);
+    assert!(ops.take().is_empty());
+}
+
+#[tokio::test]
+async fn room_visibility_requires_both_typed_arguments() {
+    let ops = FakeOperations::default();
+    let cmd = "question_board_set_room_hidden";
+    for hidden in [true, false] {
+        let args = json!({"roomKey":"key","hidden":hidden});
+        assert_eq!(run(&ops, cmd, args).await, Some(Ok(json!({"ok":true}))));
+        assert_eq!(ops.take(), [format!("hide:key:{hidden}")]);
+    }
+    for args in [
+        json!({"roomKey":"key"}),
+        json!({"hidden":true}),
+        json!({"roomKey":1,"hidden":true}),
+        json!({"roomKey":"key","hidden":"false"}),
+    ] {
+        assert!(matches!(run(&ops, cmd, args).await, Some(Err(_))));
+    }
+    assert!(ops.take().is_empty());
+}
+
+#[tokio::test]
+async fn view_changed_requires_both_names_and_accepts_empty_ones() {
+    let ops = FakeOperations::default();
+    let cmd = "question_board_view_changed";
+    for (project, room) in [("Foo", "room-1-x"), ("Foo", ""), ("", "")] {
+        let args = json!({"project": project, "room": room});
+        assert_eq!(run(&ops, cmd, args).await, Some(Ok(json!({"ok": true}))));
+        assert_eq!(ops.take(), [format!("view:{project}:{room}")]);
+    }
+    for (args, missing) in [
+        (json!({"project": "Foo"}), "room"),
+        (json!({"room": "room-1-x"}), "project"),
+        (json!({"project": "Foo", "room": null}), "room"),
+    ] {
+        let error = format!("Missing required field: {missing}");
+        assert_eq!(run(&ops, cmd, args).await, Some(Err(error)));
+    }
     assert!(ops.take().is_empty());
 }

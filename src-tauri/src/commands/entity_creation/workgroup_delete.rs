@@ -264,8 +264,9 @@ pub(crate) fn try_atomic_delete_wg(wg_dir: &Path) -> WgDeleteOutcome {
         crate::config::entity_creation::directories::remove_room_orphan,
     );
     if outcome.logical_path_removed() {
-        // A room that is gone keeps no Unleash flag.
+        // A room that is gone keeps no Unleash flag and no recorded stop.
         crate::config::unleashed_replicas::forget_under(wg_dir);
+        crate::config::room_stops::forget_under(wg_dir);
     }
     outcome
 }

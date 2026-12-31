@@ -3,23 +3,10 @@ import { createStore, produce } from "solid-js/store";
 import { isTauri, isWindows } from "../../shared/platform";
 import { trimTrailingSlashes } from "../../shared/path-extractors";
 import type {
-  AppSettings,
-  AgentConfig,
-  CodingAgentEnv,
-  CodingAgentDefinition,
-  LogLevel,
-  TelegramBotConfig,
-  ProfileCellConfig,
-  ApiClientMintResponse,
-  ApiClientMintScope,
-  SessionBackendKind,
-  Session,
-  SettingsSnapshot,
-  WatcherConfig,
-  WatcherEntry,
-  WatcherReachEntry,
-  WatcherReachRow,
-  QuotaSourceConfig,
+  AppSettings, AgentConfig, CodingAgentEnv, CodingAgentDefinition, LogLevel,
+  TelegramBotConfig, ProfileCellConfig, ApiClientMintResponse, ApiClientMintScope,
+  SessionBackendKind, Session, SettingsSnapshot, WatcherConfig, WatcherEntry,
+  WatcherReachEntry, WatcherReachRow, QuotaSourceConfig,
 } from "../../shared/types";
 import { agentsUnreadableNotice } from "../../shared/types";
 import { SettingsAPI, TelegramAPI, ReposAPI, CodingAgentsAPI, PtyAPI, assertCodingAgentMoveOrder,
@@ -33,11 +20,13 @@ import { setSoundsEnabled } from "../../shared/sound";
 import { sessionsStore } from "../stores/sessions";
 import { projectStore } from "../stores/project";
 import { newAgentId, definitionToSeed } from "../../shared/agent-presets";
+import { isPositiveU32 } from "../../shared/coding-agents-transfer";
 import { codingAgentsStore } from "../stores/coding-agents";
 import TrashIcon from "./TrashIcon";
 import { reorderedIds } from "./settings/agentReorderDnd";
 import { createAgentDragReorder } from "./settings/agentDragReorder";
 import { GripIcon } from "./settings/GripIcon";
+import { InstructionsFields } from "./settings/InstructionsFields";
 import { PreflightFields } from "./settings/PreflightFields";
 import { PreflightTestPanel } from "./settings/PreflightTestPanel";
 import { CodingAgentsTransfer, type TransferImportHandler } from "./settings/CodingAgentsTransfer";
@@ -48,6 +37,8 @@ import FeatureFlagsSection from "./settings/FeatureFlagsSection";
 import IpcBlackBoxSetting from "./settings/IpcBlackBoxSetting";
 import Skills from "./settings/ProjectSkillSeedingSettings";
 import LanguageSetting from "./settings/LanguageSetting";
+import WindowBehaviorSettings from "./settings/WindowBehaviorSettings";
+import WebRemoteSettingsSection from "./settings/WebRemoteSettingsSection";
 import { selectSessionWindow } from "../../shared/context-history";
 import {
   TIMEOUT_SAVE_ERROR, isTimeoutKeyOfAgent, parseTimeoutInput, timeoutKey,
@@ -79,24 +70,15 @@ import {
   withWatcherInvariant,
 } from "./settings-watchers";
 import {
-  AC_MATRIX_ROOT_PLACEHOLDER,
-  AC_REPLICA_ROOT_PLACEHOLDER,
-  AC_WORKSPACE_ROOT_PLACEHOLDER,
-  commandExecutableBasename,
-  defaultInstructionsFilename,
+  AC_MATRIX_ROOT_PLACEHOLDER, AC_REPLICA_ROOT_PLACEHOLDER,
+  AC_WORKSPACE_ROOT_PLACEHOLDER, commandExecutableBasename,
   defaultQuotaSourceForNewAgent,
-  executableTokenBasename,
-  hasAcPlaceholder,
-  hasEnabledEnvKey,
-  isCodexAgent,
-  nextAvailableProfileLetter,
-  parseArgvText,
-  profileBadgeKind,
-  profileCellHoldsData,
-  profileEnvOrigin,
-  profileSlotHolders,
-  resolveProfileLabel,
-  resolveProfilePreview,
+  executableTokenBasename, hasAcPlaceholder,
+  hasEnabledEnvKey, isCodexAgent,
+  nextAvailableProfileLetter, parseArgvText,
+  profileBadgeKind, profileCellHoldsData,
+  profileEnvOrigin, profileSlotHolders,
+  resolveProfileLabel, resolveProfilePreview,
   shouldMaskEnvValue,
   sortedProfileLetters,
   suggestedContextRegex,
@@ -526,6 +508,17 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     return apiServerRunning() ? `Running on ${apiServerStatusAddress()}` : "Stopped";
   };
 
+  const autoUpdateEdits = new Map<string, number>();
+  let editRevision = 0;
+  const withPendingEdits = (saved: AppSettings) => {
+    const draft = cloneSettings(saved);
+    for (const command of autoUpdateEdits.keys()) {
+      const value = settings.data?.agentAutoUpdateByCommand[command];
+      if (draft && value !== undefined) draft.agentAutoUpdateByCommand[command] = value;
+    }
+    return draft;
+  };
+
   const saveCurrentSettingsDraft = async (): Promise<AppSettings> => {
     if (!settings.data) throw new Error("Settings are not loaded.");
     const terminalSnapshotsDraft = settings.data.terminalSnapshotsEnabled;
@@ -534,9 +527,15 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       await SettingsAPI.get(),
       modalSeed(),
     );
-    await saveSkillAwareDraft(nextSettings, settings.data, modalSeed(), SettingsAPI);
+    const captured = new Map(autoUpdateEdits);
+    await saveSkillAwareDraft(
+      nextSettings, settings.data, modalSeed(), SettingsAPI, [...captured.keys()],
+    );
+    for (const [command, revision] of captured) {
+      if (autoUpdateEdits.get(command) === revision) autoUpdateEdits.delete(command);
+    }
     const nextModalSeed = cloneSettings(nextSettings);
-    const nextDraft = cloneSettings({
+    const nextDraft = withPendingEdits({
       ...nextSettings,
       terminalSnapshotsEnabled: terminalSnapshotsDraft,
     });
@@ -549,7 +548,9 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     );
     setModalSeed(nextModalSeed);
     adoptBackendAgentOrder(nextSettings.agents);
-    setDraftDirty(terminalSnapshotsDraft !== terminalSnapshotsOpeningValue());
+    setDraftDirty(
+      autoUpdateEdits.size > 0 || terminalSnapshotsDraft !== terminalSnapshotsOpeningValue(),
+    );
     return nextSettings;
   };
 
@@ -909,6 +910,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       const nextSettings = cloneSettings(appSettingsOnly(loaded));
       if (nextSettings) {
         nextSettings.apiServerEnabled = apiServerRunning();
+        autoUpdateEdits.clear();
         setSettings("data", nextSettings);
         setModalSeed(cloneSettings(appSettingsOnly(loaded)));
       }
@@ -1182,6 +1184,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     if (!draftDirty()) {
       const nextSettings = cloneSettings(appSettingsOnly(loaded));
       if (nextSettings) nextSettings.apiServerEnabled = apiRunning;
+      autoUpdateEdits.clear();
       setSettings("data", nextSettings);
       dropPreflightTimeoutDrafts(() => true);
       const loadedSeed = cloneSettings(appSettingsOnly(loaded));
@@ -1592,6 +1595,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     if (!settings.data) return;
     const command = settings.data.agents[index]?.command;
     if (!command) return; // never write an empty-string key
+    autoUpdateEdits.set(command, ++editRevision);
     setDraftDirty(true);
     setSettings("data", "agentAutoUpdateByCommand", (map) => ({
       ...map,
@@ -2041,6 +2045,10 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     if (parsedCommand.error) {
       return `Agent "${agent.label || "Unnamed"}": ${parsedCommand.error}`;
     }
+    if (agent.instructionsMaxBytes !== undefined && !isPositiveU32(agent.instructionsMaxBytes)) {
+      return `Agent "${agent.label || "Unnamed"}": `
+        + "Maximum size must be a whole number from 1 to 4294967295.";
+    }
     return commandFlagError(`Agent "${agent.label || "Unnamed"}"`, parsedCommand.argv);
   };
 
@@ -2253,11 +2261,11 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       terminalSnapshotsEnabled: authoritative.terminalSnapshotsEnabled,
     };
     const reloadedSeed = cloneSettings(reloadedSettings);
-    setSettings("data", cloneSettings(reloadedSettings));
+    setSettings("data", withPendingEdits(reloadedSettings));
     setModalSeed(reloadedSeed);
     adoptBackendAgentOrder(reloadedSettings.agents);
     setTerminalSnapshotsOpeningValue(authoritative.terminalSnapshotsEnabled);
-    setDraftDirty(false);
+    setDraftDirty(autoUpdateEdits.size > 0);
     setSaveError(TERMINAL_SNAPSHOT_CONFLICT_MESSAGE);
     // #1173 — the draft above already persisted the new bind/port, so the
     // conflict must not skip the restart the success path runs; otherwise the
@@ -2274,11 +2282,11 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
     wasApiServerRunning: boolean,
   ) => {
     const nextModalSeed = cloneSettings(nextSettings);
-    setSettings("data", cloneSettings(nextSettings));
+    setSettings("data", withPendingEdits(nextSettings));
     setModalSeed(nextModalSeed);
     adoptBackendAgentOrder(nextSettings.agents);
     setTerminalSnapshotsOpeningValue(nextSettings.terminalSnapshotsEnabled);
-    setDraftDirty(false);
+    setDraftDirty(autoUpdateEdits.size > 0);
     if (wasApiServerRunning && apiServerEndpointChanged(nextSettings, seedBeforeSave)) {
       await restartApiServerAfterEndpointSave(nextSettings);
     }
@@ -2329,7 +2337,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
         : draftSettings;
       await applySavedSettings(nextSettings, seedBeforeSave, wasApiServerRunning);
       setSaving(false);
-      closeSettings();
+      if (!autoUpdateEdits.size) closeSettings();
     } catch (err: unknown) {
       setSaveError(errorMessage(err));
       setSaving(false);
@@ -2362,64 +2370,6 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
         updateField(field, value);
       }
     };
-
-  const renderWebRemoteSection = () => (
-    <div class="settings-section">
-      <div class="settings-section-title">Web Remote Access</div>
-      <label data-ac-setting="webServerEnabled" class="settings-checkbox-field">
-        <input
-          type="checkbox"
-          class="settings-checkbox"
-          checked={settings.data!.webServerEnabled}
-          onChange={(e) =>
-            updateField("webServerEnabled", e.currentTarget.checked)
-          }
-        />
-        <span>Enable web server</span>
-      </label>
-      <Show when={settings.data!.webServerEnabled}>
-        <div style="display: flex; gap: 6px; margin-top: 6px; align-items: center;">
-          <button
-            class="settings-add-btn"
-            onClick={async () => {
-              try {
-                const running = await SettingsAPI.getWebServerStatus();
-                if (running) {
-                  await SettingsAPI.stopWebServer();
-                  setWebServerRunning(false);
-                } else {
-                  // #1453 - start_web_server returns false when the bind
-                  // fails, so ignoring it reported a running server that
-                  // never bound.
-                  const ok = await SettingsAPI.startWebServer();
-                  setWebServerRunning(ok);
-                }
-              } catch (err) {
-                console.error("Web server toggle failed:", err);
-              }
-            }}
-          >
-            {webServerRunning() ? "Stop Server" : "Start Server"}
-          </button>
-          <button
-            class="settings-add-btn"
-            disabled={!webServerRunning()}
-            style={!webServerRunning() ? "opacity: 0.4; cursor: default;" : ""}
-            onClick={() => {
-              SettingsAPI.openWebRemote().catch((err) =>
-                console.error("Failed to open web remote:", err)
-              );
-            }}
-          >
-            Open in Browser
-          </button>
-          <span style={`font-size: 11px; opacity: 0.6;`}>
-            {webServerRunning() ? "● Running" : "○ Stopped"}
-          </span>
-        </div>
-      </Show>
-    </div>
-  );
 
   // #2704 - Hide inactive panes to preserve drafts, hints, mint results and testids.
   const generalPane = (id: GeneralCategoryId, children: JSX.Element) => (
@@ -2617,26 +2567,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                 hint: "Not a valid colour. Enter a hash followed by six hex digits, for example #FFFFFF. While this is invalid the bar shows the theme default.",
                 note: "Default: the bar follows the theme, white in dark mode and #1A1A2E (near-black) in light mode. Any colour you enter here is used in both themes.",
               })}
-              <label data-ac-setting="sidebarAlwaysOnTop" class="settings-checkbox-field">
-                <input
-                  type="checkbox"
-                  class="settings-checkbox"
-                  checked={settings.data!.sidebarAlwaysOnTop}
-                  onChange={(e) => updateField("sidebarAlwaysOnTop", e.currentTarget.checked)}
-                />
-                <span>Sidebar always on top</span>
-              </label>
-              <label data-ac-setting="raiseTerminalOnClick" class="settings-checkbox-field">
-                <input
-                  type="checkbox"
-                  class="settings-checkbox"
-                  checked={settings.data!.raiseTerminalOnClick}
-                  onChange={(e) =>
-                    updateField("raiseTerminalOnClick", e.currentTarget.checked)
-                  }
-                />
-                <span>Raise terminal when clicking sidebar</span>
-              </label>
+              <WindowBehaviorSettings data={settings.data!} set={updateField} />
               <label data-ac-setting="roomNumberMask" class="settings-field">
                 <span class="settings-label">Room number mask</span>
                 <input
@@ -3350,7 +3281,14 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
               </div>
             </div>
 
-            {renderWebRemoteSection()}
+            <WebRemoteSettingsSection
+              enabled={settings.data!.webServerEnabled}
+              bind={settings.data!.webServerBind}
+              port={settings.data!.webServerPort}
+              running={webServerRunning()}
+              onEnabledChange={(checked) => updateField("webServerEnabled", checked)}
+              onRunningChange={setWebServerRunning}
+            />
           </>)}
           {generalPane("system", <>
             <div class="settings-section">
@@ -3902,23 +3840,14 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                 </div>
               </Show>
             </Show>
-            <label class="settings-field">
-              <span class="settings-label">Instructions file</span>
-              <input
-                class="settings-input"
-                value={agent.instructionsFilename ?? ""}
-                onInput={(e) =>
-                  updateAgent(i(), "instructionsFilename", e.currentTarget.value)
-                }
-                placeholder={defaultInstructionsFilename(agent.command)}
-                data-ac-testid={`settings.agentRow.${i()}.instructionsFilename`}
-                data-ac-role="textbox"
-              />
-            </label>
-            <div class="settings-hint">
-              Filename AC writes into the agent root at launch (its AC context +
-              Role.md). Leave blank to use the default shown.
-            </div>
+            <InstructionsFields
+              command={agent.command}
+              filename={agent.instructionsFilename}
+              maxBytes={agent.instructionsMaxBytes}
+              onFilename={(value) => updateAgent(i(), "instructionsFilename", value)}
+              onMaxBytes={(value) => updateAgent(i(), "instructionsMaxBytes", value)}
+              testid={`settings.agentRow.${i()}`}
+            />
             <label class="settings-field">
               <span class="settings-label">Context badge pattern</span>
               <input

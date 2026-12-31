@@ -12,10 +12,11 @@ import { PROFILE_LETTERS } from "./profile-utils";
 
 export const TRANSFER_FORMAT = "agentscommander.coding-agents-export";
 export const TRANSFER_FORMAT_VERSION = 1;
-const MAX_TIMEOUT_SECONDS = 4_294_967_295;
+const MAX_U32 = 4_294_967_295;
 const AGENT_FIELDS = [
   "label", "command", "color", "envs", "isolatedHome", "instructionsFilename",
   "configSeed", "contextRegex", "backend", "preflight", "preflightTimeoutSeconds",
+  "instructionsMaxBytes",
 ] as const;
 const CELL_FIELDS = [
   "enabled", "command", "env", "notes", "preflight", "preflightTimeoutSeconds",
@@ -120,8 +121,8 @@ function opt<T>(o: Json, key: string, where: string, ok: (v: unknown) => v is T)
 }
 const isString = (v: unknown): v is string => typeof v === "string";
 const isBool = (v: unknown): v is boolean => typeof v === "boolean";
-const isTimeout = (v: unknown): v is number =>
-  Number.isInteger(v) && (v as number) >= 1 && (v as number) <= MAX_TIMEOUT_SECONDS;
+export const isPositiveU32 = (v: unknown): v is number =>
+  Number.isInteger(v) && (v as number) >= 1 && (v as number) <= MAX_U32;
 const isBackendKind = (v: unknown): v is SessionBackendKind =>
   v === "localProcess" || v === "containerTransport";
 const isLetter = (k: string) => PROFILE_LETTERS.includes(k);
@@ -156,6 +157,7 @@ function readAgent(o: Json, where: string): TransferAgent {
     envs: readEnvs(o, where),
     isolatedHome: req(o, "isolatedHome", where, isBool),
     instructionsFilename: opt(o, "instructionsFilename", where, isString),
+    instructionsMaxBytes: opt(o, "instructionsMaxBytes", where, isPositiveU32),
     configSeed: seed && {
       enabled: req(seed, "enabled", `${where}configSeed.`, isBool),
       dest: req(seed, "dest", `${where}configSeed.`, isString),
@@ -163,7 +165,7 @@ function readAgent(o: Json, where: string): TransferAgent {
     contextRegex: opt(o, "contextRegex", where, isString),
     backend: backend && defined({ kind, image: opt(backend, "image", at, isString) }),
     preflight: opt(o, "preflight", where, isString),
-    preflightTimeoutSeconds: opt(o, "preflightTimeoutSeconds", where, isTimeout),
+    preflightTimeoutSeconds: opt(o, "preflightTimeoutSeconds", where, isPositiveU32),
   });
 }
 
@@ -178,7 +180,7 @@ function readCell(o: Json, where: string): TransferCell {
     env: { ...(env as Record<string, string>) },
     notes: req(o, "notes", where, isString),
     preflight: opt(o, "preflight", where, isString),
-    preflightTimeoutSeconds: opt(o, "preflightTimeoutSeconds", where, isTimeout),
+    preflightTimeoutSeconds: opt(o, "preflightTimeoutSeconds", where, isPositiveU32),
   });
 }
 

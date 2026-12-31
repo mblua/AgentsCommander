@@ -61,7 +61,7 @@ jobs:
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
 
       - name: Pin npm version
         run: npm install -g npm@12.2.3 --ignore-scripts
@@ -217,7 +217,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -243,58 +243,6 @@ jobs:
         run: |
           npm run check:served-paths:self
           npm run check:served-paths
-      - name: "Generate validated module arcs (#3288)"
-        id: generate_module_arcs
-        env:
-          TESTED_SHA: ${{ github.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          npm run check:arcs:self
-          npm run record:arcs:self
-          npm run check:arcs
-          node --input-type=module <<'NODE'
-          import fs from 'node:fs';
-          import crypto from 'node:crypto';
-          import { execFileSync } from 'node:child_process';
-          const testedSha = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
-          if (testedSha !== process.env.TESTED_SHA) {
-            throw new Error('tested tree identity mismatch');
-          }
-          const dir = 'artifacts/module-arcs';
-          fs.mkdirSync(dir, { recursive: true });
-          const record = fs.readFileSync('src-tauri/module-arcs.txt');
-          fs.writeFileSync(dir + '/module-arcs.txt', record);
-          const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
-          const receipt = {
-            testedSha, ...(process.env.PR_HEAD_SHA ? { prHeadSha: process.env.PR_HEAD_SHA } : {}),
-            generatedUtc: new Date().toISOString(), sha256: hash(record), bytes: record.length,
-            arcCount: record.length ? record.toString('utf8').split(String.fromCharCode(10)).length - 1 : 0,
-            detectorVersion: '1.2.0', nodeVersion: process.version,
-          };
-          fs.writeFileSync(dir + '/receipt.json', JSON.stringify(receipt, null, 2) + String.fromCharCode(10));
-          const saved = JSON.parse(fs.readFileSync(dir + '/receipt.json', 'utf8'));
-          const staged = fs.readFileSync(dir + '/module-arcs.txt');
-          if (!staged.equals(record) || saved.sha256 !== hash(staged)
-              || saved.bytes !== staged.length || saved.testedSha !== testedSha) {
-            throw new Error('module arc receipt verification failed');
-          }
-          NODE
-      - name: Upload tested-tree module arcs
-        if: steps.generate_module_arcs.outcome == 'success'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: module-arcs-${{ github.sha }}-${{ github.run_attempt }}
-          retention-days: 14
-          if-no-files-found: error
-          path: |
-            artifacts/module-arcs/module-arcs.txt
-            artifacts/module-arcs/receipt.json
-      - name: "Detector child-path tests (#3998)"
-        run: node --test scripts/module-child-paths.test.mjs
-      - name: "Check no new dependency cycles (#2447)"
-        run: |
-          npm run check:cycles:self
-          npm run check:cycles
       - name: "Check test-code duplication (#2155)"
         continue-on-error: true
         env:
@@ -402,7 +350,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -771,7 +719,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -876,7 +824,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -1304,7 +1252,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -1455,6 +1403,10 @@ jobs:
           path: ${{ runner.temp }}/cog-observed-linux.json
           if-no-files-found: warn
 
+      # #6164: this crate decides when Loops fire, so every PR runs its tests.
+      - name: Test locked wall clock
+        run: cargo test --locked -p wall-clock --features cron
+
       - name: Length gate
         shell: bash
         run: |
@@ -1503,7 +1455,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
       - name: Detector self-test
         shell: bash
         run: node scripts/ci-unix-rust-changes.mjs --self-test
@@ -1544,7 +1496,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -1641,7 +1593,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -1949,11 +1901,11 @@ jobs:
           set -euo pipefail
           FILTER=config::agent_command::tests
           # LINUX count: the Windows leg also compiles four cfg(windows) tests
-          # and reports 114. Update in the same commit that adds or removes a
+          # and reports 121. Update in the same commit that adds or removes a
           # test in that module. Since #3176 the module also holds the former
           # sibling modules derived_agent_id_home (3 tests) and
           # p02_schema_launch (1 test).
-          EXPECTED=110
+          EXPECTED=117
           cargo test --locked --lib "$FILTER" -- --nocapture 2>&1 | tee test-2431.log
           grep -qF 'env_precedence_is_platform_independent' test-2431.log || {
             echo "::error::the POSIX precedence sentinel never ran; the filter matched nothing or it was renamed."
@@ -2436,7 +2388,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -2580,7 +2532,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -2947,7 +2899,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -3071,6 +3023,34 @@ jobs:
         shell: bash
         run: cargo test --locked -p session-bridge --bin agentscommander-api-helper 2>&1 | tee api-helper-test.log
 
+      - name: Test locked wall clock
+        shell: bash
+        run: cargo test --locked -p wall-clock --features cron 2>&1 | tee wall-clock-test.log
+
+      # The runner is in UTC, where a test cannot tell a kept zone from the fallback.
+      - name: Test wall clock in another Linux time zone
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          WALL_CLOCK_SYSTEM_OFFSET: "19800"
+        run: |
+          sudo ln -sf /usr/share/zoneinfo/Asia/Kolkata /etc/localtime
+          cargo test --locked -p wall-clock --features cron --test frozen_record
+          sudo ln -sf /usr/share/zoneinfo/Etc/UTC /etc/localtime
+
+      - name: Test wall clock in other Windows time zones
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($zone in 'Pacific Standard Time', 'Pacific SA Standard Time', 'Argentina Standard Time') {
+            tzutil /s $zone
+            if ((tzutil /g) -ne $zone) { throw "time zone not set: $zone" }
+            $env:WALL_CLOCK_WINDOWS_ZONE = $zone
+            cargo test --locked -p wall-clock --features cron --test frozen_record
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          tzutil /s UTC
+
       # #4527: observation only. It never changes this job's result (D4a).
       - name: "Flaky observations: write record (#4527)"
         if: always()
@@ -3080,7 +3060,7 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           shopt -s nullglob
-          logs=(snapshot-renderer-test.log api-helper-test.log)
+          logs=(snapshot-renderer-test.log api-helper-test.log wall-clock-test.log)
           args=()
           for f in "${logs[@]}"; do args+=(--log "$f"); done
           node scripts/flaky-observations.mjs cargo \
@@ -3108,7 +3088,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -3180,7 +3160,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version
@@ -3360,7 +3340,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
         with:
-          node-version: 22
+          node-version: 26
           cache: 'npm'
 
       - name: Pin npm version

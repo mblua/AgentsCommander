@@ -3,12 +3,13 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::{
-    display_path, read_context_template, resolve_ac_root_context_dir,
+use super::repos::display_path;
+use super::templates::defaults::{
     DEFAULT_HOST_PLATFORM_RULES_LINUX, DEFAULT_HOST_PLATFORM_RULES_MACOS,
     DEFAULT_HOST_PLATFORM_RULES_WINDOWS, HOST_PLATFORM_RULES_FILENAME_LINUX,
     HOST_PLATFORM_RULES_FILENAME_MACOS, HOST_PLATFORM_RULES_FILENAME_WINDOWS,
 };
+use super::templates::publication::{read_context_template, resolve_ac_root_context_dir};
 #[cfg(test)]
 use super::{render_root_template_text, root_conditions, root_runtime_values};
 use std::path::Path;
@@ -175,6 +176,20 @@ pub(crate) const SELF_CLEAR_MANUAL_SECTION: &str = "\n\n## Manual context clear\
     A concurrent Plain clear or Legacy maintenance operation conflicts; do not bypass it. \
     Acceptance acknowledges an attempt, not confirmed provider consumption or context erasure. \
     A timeout leaves the outcome unknown: do not replay the command automatically.";
+
+/// Concise `telegram-transfer` CLI usage and permissions for generated agent contexts.
+pub(crate) const TELEGRAM_TRANSFER_SECTION: &str = "\n\n## Telegram transfer\n\n\
+    Run `\"<AGENTSCOMMANDER_BINARY_PATH>\" telegram-transfer --token <AGENTSCOMMANDER_TOKEN> \
+    --root \"<AGENTSCOMMANDER_ROOT>\"`:\n\
+    - `--to \"<target>\" [--note \"<text>\"] [--bot-id <id> | --bot-label <label>]`: transfer/\
+    assign bot to an awake target (live PTY; no wake).\n\
+    - `--detach [--from \"<target>\"] [--bot-id <id> | --bot-label <label>] [--note \"<text>\"]`: \
+    detach/revoke bot.\n\n\
+    Non-Root: transfer own bot to awake same-room member (`<project>:<room>/<member>`) or \
+    `agentscommander://root-agent`, or `--detach` self. Root: transfer/assign to any awake room \
+    (`<project>:<room>`, `<project>:<room>/<orchestrator>`) or \
+    `agentscommander://temp-room/trNN`, or revoke (`--detach --from <target>` / `--bot-id` / \
+    `--bot-label`).";
 
 /// Auto self-handoff-and-clear directive. Appended to a coding-agent
 /// session's context ONLY when the resolved `auto_self_clear` flag is true.
@@ -697,5 +712,14 @@ pub(crate) fn host_platform_rules_default() -> &'static str {
         DEFAULT_HOST_PLATFORM_RULES_MACOS
     } else {
         DEFAULT_HOST_PLATFORM_RULES_LINUX
+    }
+}
+
+/// Restrictions are lifted only for a local (non-container) unleashed replica.
+pub(crate) fn restrictions_for(container: bool, unleashed: bool) -> WorkspaceRestrictions {
+    if !container && unleashed {
+        WorkspaceRestrictions::Lifted
+    } else {
+        WorkspaceRestrictions::Enforced
     }
 }

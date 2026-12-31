@@ -342,3 +342,354 @@ fn the_agent_visible_status_reply_carries_no_remote_token() {
     let url = reply["url"].as_str().expect("url is a string");
     assert!(!url.contains("remoteToken"), "{url}");
 }
+
+#[test]
+fn board_requires_http_ip_root_and_first_window_questions() {
+    for (url, addr) in [
+        (
+            "http://127.0.0.1:4111/?window=questions&remoteToken=x",
+            "127.0.0.1:4111",
+        ),
+        ("http://[::1]:4111/?window=questions", "[::1]:4111"),
+        ("http://192.168.1.5/?window=questions", "192.168.1.5:80"),
+    ] {
+        assert_eq!(
+            board_page_address(&Url::parse(url).unwrap()),
+            Some(addr.parse().unwrap())
+        );
+    }
+    for url in [
+        "https://127.0.0.1:4111/?window=questions",
+        "http://localhost:4111/?window=questions",
+        "http://127.0.0.1.evil.example:4111/?window=questions",
+        "http://evil.example:4111/?window=questions",
+        "http://127.0.0.1:4111/x?window=questions",
+        "http://127.0.0.1:4111/?window=browser&window=questions",
+        "http://127.0.0.1:4111/",
+        "file:///?window=questions",
+        "about:blank",
+    ] {
+        assert_eq!(board_page_address(&Url::parse(url).unwrap()), None, "{url}");
+    }
+}
+
+#[test]
+fn loads_update_optional_automation_page() {
+    use crate::testability::ui_automation::UiAutomationState;
+    use crate::web::broadcast::WsBroadcaster;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let board = Url::parse("http://127.0.0.1:4111/?window=questions").unwrap();
+    record_page_load(app.handle(), &board, PageLoadEvent::Finished);
+    app.manage(AutomationPage::new(UiAutomationState::new(
+        true,
+        tmp.path().into(),
+    )));
+    let page = app.state::<AutomationPage>();
+    let (a, _rx) = WsBroadcaster::new().subscribe_client(true);
+    page.ready(&a, None).unwrap();
+    let ep = Some(("127.0.0.1", 4111));
+    record_page_load(app.handle(), &board, PageLoadEvent::Finished);
+    assert!(page.is_live(ep));
+    record_page_load(app.handle(), &board, PageLoadEvent::Started);
+    assert!(!page.is_live(ep));
+    let away = Url::parse("https://example.com/").unwrap();
+    record_page_load(app.handle(), &away, PageLoadEvent::Finished);
+    assert!(!page.is_live(ep));
+}
+
+const BOARD: &str = "http://127.0.0.1:4111/?window=questions&remoteToken=x";
+
+/// A running web server that publishes `bind:port` without opening a socket.
+async fn running_server(bind: &'static str, port: u16) -> WebServerHandle {
+    let server = WebServerHandle::default();
+    let lifecycle = server.clone();
+    let start = server.begin_start(
+        crate::shutdown::ShutdownSignal::new(),
+        |future| drop(tauri::async_runtime::spawn(future)),
+        move |generation, _admission, token| async move {
+            assert!(lifecycle.publish_effective_endpoint(generation, bind.into(), port));
+            Ok(Some(crate::web_server::ServerTask::from_native(
+                tauri::async_runtime::spawn(async move { token.cancelled().await }),
+            )))
+        },
+    );
+    assert_eq!(start.wait().await, Ok(true));
+    server
+}
+
+fn app_with_server(server: WebServerHandle) -> tauri::App<tauri::test::MockRuntime> {
+    let app = tauri::test::mock_app();
+    app.manage(server);
+    app
+}
+
+fn load(app: &tauri::App<tauri::test::MockRuntime>, url: &str, event: PageLoadEvent) {
+    record_page_load(app.handle(), &Url::parse(url).unwrap(), event);
+}
+
+/// Where a new-window link to `url` opens, with the dev server on `localhost:1420`.
+fn link_target(app: &tauri::App<tauri::test::MockRuntime>, url: &str) -> NewWindowTarget {
+    let dev = Url::parse("http://localhost:1420").unwrap();
+    new_window_target(app.handle(), &Url::parse(url).unwrap(), Some(&dev))
+}
+
+#[tokio::test]
+async fn board_links_open_in_the_default_browser() {
+    let app = app_with_server(running_server("127.0.0.1", 4111).await);
+    load(&app, BOARD, PageLoadEvent::Started);
+    for url in [
+        "https://example.com/",
+        "http://127.0.0.1:5361/es/",
+        "http://localhost:1420/",
+    ] {
+        assert_eq!(
+            link_target(&app, url),
+            NewWindowTarget::DefaultBrowser,
+            "{url}"
+        );
+    }
+    for url in [
+        "file:///etc/passwd",
+        "mailto:a@b.c",
+        "about:blank",
+        "tauri://localhost/",
+    ] {
+        assert_eq!(link_target(&app, url), NewWindowTarget::Refused, "{url}");
+    }
+}
+
+#[tokio::test]
+async fn a_wildcard_bind_serves_the_board_on_loopback() {
+    let app = app_with_server(running_server("0.0.0.0", 4111).await);
+    load(&app, BOARD, PageLoadEvent::Started);
+    assert_eq!(
+        link_target(&app, "https://example.com/"),
+        NewWindowTarget::DefaultBrowser
+    );
+}
+
+#[tokio::test]
+async fn links_of_other_pages_keep_loading_in_place() {
+    let app = app_with_server(running_server("127.0.0.1", 4111).await);
+    for page in [
+        "https://example.com/",
+        "http://127.0.0.1:4112/?window=questions",
+        "http://192.168.1.5:4111/?window=questions",
+        "http://127.0.0.1:4111/?window=browser",
+    ] {
+        load(&app, page, PageLoadEvent::Started);
+        assert_eq!(
+            link_target(&app, "https://example.org/"),
+            NewWindowTarget::InPlace,
+            "{page}"
+        );
+        assert_eq!(
+            link_target(&app, "http://tauri.localhost/"),
+            NewWindowTarget::Refused,
+            "{page}"
+        );
+    }
+}
+
+#[test]
+fn a_board_needs_a_running_server() {
+    for app in [
+        tauri::test::mock_app(),
+        app_with_server(WebServerHandle::default()),
+    ] {
+        load(&app, BOARD, PageLoadEvent::Started);
+        assert_eq!(
+            link_target(&app, "https://example.com/"),
+            NewWindowTarget::InPlace
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_a_committed_page_changes_who_opens_links() {
+    let away = "https://example.com/";
+    let server = running_server("127.0.0.1", 4111).await;
+    let app = app_with_server(server.clone());
+    let target = || link_target(&app, "https://example.org/");
+
+    load(&app, away, PageLoadEvent::Started);
+    navigate_to(app.handle(), BOARD).unwrap();
+    assert_eq!(target(), NewWindowTarget::InPlace, "board requested");
+    // WebKitGTK sends this when the board is requested while the old page still loads.
+    load(&app, BOARD, PageLoadEvent::Finished);
+    assert_eq!(target(), NewWindowTarget::InPlace, "finished, no commit");
+    load(&app, BOARD, PageLoadEvent::Started);
+    assert_eq!(target(), NewWindowTarget::DefaultBrowser, "board committed");
+
+    load(&app, BOARD, PageLoadEvent::Finished);
+    assert_eq!(target(), NewWindowTarget::DefaultBrowser, "board finished");
+    assert!(server.begin_stop().is_some());
+    assert_eq!(target(), NewWindowTarget::DefaultBrowser, "server stopped");
+    navigate_to(app.handle(), away).unwrap();
+    assert_eq!(target(), NewWindowTarget::DefaultBrowser, "away requested");
+    load(&app, away, PageLoadEvent::Started);
+    assert_eq!(target(), NewWindowTarget::InPlace, "away committed");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn embed_outcomes() {
+    if std::env::var_os("AC_5995_EMBED_CHILD").is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("web_browser::tests::embed_outcomes")
+            .env("AC_5995_EMBED_CHILD", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    #[derive(Default)]
+    struct Capture(std::sync::Arc<Mutex<Vec<String>>>);
+    impl log::Log for Capture {
+        fn enabled(&self, _: &log::Metadata) -> bool {
+            true
+        }
+        fn log(&self, r: &log::Record) {
+            let line = r.args().to_string();
+            if let Some((prefix, fields)) = line.split_once(" operation=") {
+                assert!(prefix.starts_with("[main-embed] label=main atMs="));
+                self.0.lock().unwrap().push(fields.to_owned());
+            }
+        }
+        fn flush(&self) {}
+    }
+    let capture = Capture::default();
+    let lines = capture.0.clone();
+    log::set_boxed_logger(Box::new(capture)).unwrap();
+    log::set_max_level(log::LevelFilter::Info);
+    exercise_embed_operations();
+    assert_eq!(
+        *lines.lock().unwrap(),
+        [
+            "show stage=scale outcome=error",
+            "show stage=lookup outcome=main-absent",
+            "show stage=dispatch outcome=error",
+            "show stage=await outcome=callback-dropped",
+            "show stage=gtk outcome=error",
+            "hide stage=lookup outcome=browser-absent",
+            "hide stage=lookup outcome=main-absent",
+            "hide stage=dispatch outcome=skip",
+            "hide stage=lookup outcome=main-absent",
+            "hide stage=dispatch outcome=skip",
+            "hide stage=lookup outcome=browser-absent",
+            "hide stage=dispatch outcome=skip",
+            "hide stage=dispatch outcome=before",
+            "hide stage=dispatch outcome=accepted",
+            "hide stage=gtk outcome=entry",
+            "hide stage=page-hide outcome=skip",
+            "hide stage=gtk outcome=entry",
+            "hide stage=focus-transfer outcome=skip",
+            "hide stage=page-hide outcome=before",
+            "hide stage=page-hide outcome=done",
+            "hide stage=gtk outcome=entry",
+            "hide stage=focus-transfer outcome=missing",
+            "hide stage=page-hide outcome=before",
+            "hide stage=page-hide outcome=done",
+            "hide stage=gtk outcome=entry",
+            "hide stage=focus-transfer outcome=before",
+            "hide stage=focus-transfer outcome=done",
+            "hide stage=page-hide outcome=before",
+            "hide stage=page-hide outcome=done",
+            "show stage=gtk outcome=entry",
+            "show stage=vbox-remove outcome=before",
+            "show stage=vbox-remove outcome=done",
+            "show stage=vbox-wrap outcome=before",
+            "show stage=vbox-wrap outcome=done",
+            "show stage=focus-restore outcome=before",
+            "show stage=focus-restore outcome=done",
+            "show stage=page-detach outcome=before",
+            "show stage=page-detach outcome=done",
+            "show stage=page-attach outcome=before",
+            "show stage=page-attach outcome=done",
+            "show stage=vbox-remove outcome=before",
+            "show stage=vbox-remove outcome=done",
+            "show stage=vbox-wrap outcome=before",
+            "show stage=vbox-wrap outcome=done",
+            "show stage=focus-restore outcome=skip",
+            "show stage=gtk outcome=entry",
+            "show stage=page-show outcome=before",
+            "show stage=page-show outcome=done",
+        ]
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn exercise_embed_operations() {
+    let trace = EmbedLog("show");
+    assert_eq!(trace.scale(Err("bad scale")).unwrap_err(), "bad scale");
+    let mut rollbacks = 0;
+    tauri::async_runtime::block_on(async {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        drop(tx);
+        for (result, error) in [
+            (trace.lookup(None), "Main window is not available"),
+            (
+                trace.dispatch(Err("dispatch failed".into())),
+                "dispatch failed",
+            ),
+            (Ok(Some(rx)), "embed callback dropped"),
+        ] {
+            assert_eq!(
+                trace.finish(result, || rollbacks += 1).await.unwrap_err(),
+                error
+            );
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        tx.send(trace.complete(Err("inner".into()))).unwrap();
+        assert_eq!(
+            trace
+                .finish(Ok(Some(rx)), || rollbacks += 1)
+                .await
+                .unwrap_err(),
+            "inner"
+        );
+        trace
+            .finish(Ok(None), || panic!("no bounds"))
+            .await
+            .unwrap();
+    });
+    assert_eq!(rollbacks, 4);
+    let hide = EmbedLog("hide");
+    hide.hide(None::<()>, None, |_, _| panic!()).unwrap();
+    hide.hide(Some(()), None, |_, _| panic!()).unwrap();
+    hide.hide(None, Some(()), |_, _| panic!()).unwrap();
+    hide.hide(Some(()), Some(()), |_, _| hide.dispatch(Ok(())))
+        .unwrap();
+    let mut calls = 0;
+    hide.hide_page::<fn()>(|| false, || panic!(), || panic!())
+        .unwrap();
+    let actions = std::cell::RefCell::new(Vec::new());
+    let act = |name| actions.borrow_mut().push(name);
+    for focus in [
+        Focus::Skip,
+        Focus::Missing,
+        Focus::Transfer(|| act("focus")),
+    ] {
+        hide.hide_page(|| true, || Ok(focus), || act("hide"))
+            .unwrap();
+    }
+    trace.enter(false, true);
+    trace.overlay(|| act("remove"), || act("wrap"), Some(|| act("restore")));
+    trace.attach(Some(|| act("detach")), || act("attach"));
+    trace.overlay(|| act("remove"), || act("wrap"), None::<fn()>);
+    assert_eq!(
+        actions.into_inner(),
+        [
+            "hide", "hide", "focus", "hide", "remove", "wrap", "restore", "detach", "attach",
+            "remove", "wrap",
+        ]
+    );
+    for visible in [false, true, true] {
+        trace.enter(true, visible);
+        trace.show_page(true, visible, || calls += 1);
+    }
+    assert_eq!(calls, 3);
+}

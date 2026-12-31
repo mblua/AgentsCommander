@@ -14,15 +14,37 @@ use crate::config::settings::SettingsState;
 
 use super::preferences::persist_narrow_settings_update;
 
-impl crate::agent_update::AgentUpdateTasks for AppHandle {
+impl<R: tauri::Runtime> crate::agent_update::AgentUpdateTasks for AppHandle<R> {
     fn spawn_update_task(&self, task: Pin<Box<dyn Future<Output = ()> + Send + 'static>>) {
         drop(tauri::async_runtime::spawn(task));
     }
 }
 
-impl crate::agent_update::AgentUpdateState for AppHandle {
+impl<R: tauri::Runtime> crate::agent_update::AgentUpdateState for AppHandle<R> {
     fn update_settings(&self) -> &SettingsState {
         tauri::Manager::state::<SettingsState>(self).inner()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn disable_auto_update<'a>(
+        &'a self,
+        command: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'a>> {
+        #[cfg(test)]
+        let save = |candidate: &crate::config::settings::AppSettings| {
+            let path = tauri::Manager::state::<std::path::PathBuf>(self);
+            crate::config::settings::save_settings_to_path_preserving_project_paths(
+                candidate,
+                path.inner(),
+            )
+        };
+        #[cfg(not(test))]
+        let save = crate::config::settings::save_settings;
+        Box::pin(super::preferences::disable_auto_update_with_saver(
+            self.update_settings(),
+            command,
+            save,
+        ))
     }
 
     fn install_cache(&self) -> Option<&Arc<crate::agent_version::AgentInstallCache>> {

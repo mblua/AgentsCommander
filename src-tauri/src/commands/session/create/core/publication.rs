@@ -78,6 +78,8 @@ pub(crate) async fn complete<'a: 'b, 'b, R: tauri::Runtime>(
         {
             return Ok(CreateCompletion::Retained);
         }
+        #[cfg(test)]
+        continuation.arm_late("prompt");
     }
     register_session_samplers(app, id, agent_id.clone());
 

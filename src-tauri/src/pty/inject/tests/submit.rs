@@ -70,7 +70,7 @@ fn agent_clis_require_explicit_enter() {
         "codex",
         "codex.exe",
         if cfg!(windows) {
-            "C:\\Users\\maria\\.codex\\codex.exe"
+            "C:\\Users\\tester\\.codex\\codex.exe"
         } else {
             "/home/u/.codex/codex"
         },

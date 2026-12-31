@@ -7,7 +7,7 @@
 
 use crate::session::warnings::SessionWarning;
 
-use super::replacement::OwnedReplacementContinuation;
+use super::envelope::OwnedReplacementContinuation;
 
 use std::sync::{Arc, Mutex};
 
@@ -102,19 +102,31 @@ pub(super) async fn execute_owned_finalize_create<C: SelectionContext>(
     }
     let (info, selection) = continuation.complete_finalized_create(transaction).await?;
     let publication = continuation.start_effect(LifecycleEffectSlot::Publication)?;
-    let (warnings, previous) = {
+    let (warnings, previous, selection_changed) = {
         let state = continuation.owner.state.lock().ok()?;
         let progress = state.replacement.as_ref()?;
         let OwnedReplacementDescriptor::Replacement(descriptor) = &continuation.owner.descriptor
         else {
             return None;
         };
-        (progress.warnings.clone(), descriptor.previous.id)
+        let selection_changed = progress
+            .retirement_result
+            .as_ref()
+            .is_some_and(|retired| retired.selection.is_some());
+        (
+            progress.warnings.clone(),
+            descriptor.previous.id,
+            selection_changed,
+        )
     };
     // Owned checkpoint already persisted current B. No generic stale save.
     transaction.publish_created(&info);
     transaction.publish_destroyed(previous);
-    transaction.publish_selection(&selection);
+    // The stored selection keeps its old cause, so repeating an unchanged one
+    // would reach the windows as a new user click (#6181).
+    if selection_changed {
+        transaction.publish_selection(&selection);
+    }
     for warning in warnings {
         emit_session_warning(transaction.host(), warning);
     }
@@ -417,7 +429,7 @@ pub(super) async fn execute_entry_rollback_create<C: SelectionContext>(
     if let Err(error) = kill {
         effect.complete(Err(error));
         if let Ok(mut state) = owner.state.lock() {
-            state.stage = ReplacementStage::Ambiguous;
+            owner.transition(&mut state, ReplacementStage::Ambiguous);
             state.retained_reason = Some("entry pending backend rollback failed".into());
         }
         return;
@@ -449,7 +461,7 @@ pub(super) async fn execute_entry_rollback_create<C: SelectionContext>(
             }
         }
         if result.is_err() {
-            state.stage = ReplacementStage::Ambiguous;
+            owner.transition(&mut state, ReplacementStage::Ambiguous);
             state.retained_reason = Some("entry pending manager rollback failed".into());
         }
     }

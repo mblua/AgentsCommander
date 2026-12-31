@@ -149,14 +149,17 @@ describe("pointer and key actions", () => {
     const down = await pointer("down", "t.grip.0");
     expect(down.ok).toBe(true);
     expect(down.diagnostics.pointer).toMatchObject({
-      operation: "down", position: null, pointerId: 1, source: "t.grip.0", at: null, defaultPrevented: true,
+      operation: "down", position: null, pointerId: 1, source: "t.grip.0", at: null,
+      defaultPrevented: true,
     });
     expect(f.grip0.setPointerCapture).toHaveBeenCalledWith(1);
 
     const move = await pointer("move:bottom", "t.row.2");
     expect(move.ok).toBe(true);
     expect(move.target.testId).toBe("t.row.2");
-    expect(move.diagnostics.pointer).toMatchObject({ position: "bottom", at: "t.row.2", clientY: 119 });
+    expect(move.diagnostics.pointer).toMatchObject({
+      position: "bottom", at: "t.row.2", clientY: 119
+    });
     expect(f.drag.dropIndicatorTop()).not.toBeNull();
 
     const up = await pointer("up");
@@ -197,9 +200,13 @@ describe("pointer and key actions", () => {
     const res = await send("key", "t.key", "Alt+ArrowUp");
     expect(res.ok).toBe(true);
     expect(seen).toHaveLength(1);
-    expect(seen[0]).toMatchObject({ altKey: true, ctrlKey: false, key: "ArrowUp", code: "ArrowUp", bubbles: true, composed: true });
+    expect(seen[0]).toMatchObject({
+      altKey: true, ctrlKey: false, key: "ArrowUp", code: "ArrowUp", bubbles: true, composed: true
+    });
     expect(document.activeElement).toBe(button);
-    expect(res.diagnostics.key).toMatchObject({ focused: true, events: ["keydown", "keyup"], altKey: true });
+    expect(res.diagnostics.key).toMatchObject({
+      focused: true, events: ["keydown", "keyup"], altKey: true
+    });
 
     const space = await send("key", "t.key", "Space");
     expect(space.diagnostics.key).toMatchObject({ key: " ", code: "Space" });
@@ -239,7 +246,9 @@ describe("pointer and key actions", () => {
     expect((await pointer("up", "t.b")).error).toBe("value_not_supported");
 
     const overlay = plainTarget("t.overlay", "div");
-    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => overlay });
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true, value: () => overlay
+    });
     expect((await pointer("move", "t.b")).ok).toBe(true);
 
     a.remove();
@@ -332,7 +341,8 @@ describe("pointer and key actions", () => {
       ["pointercancel", -1, 0, false],
     ]);
     for (const e of events) {
-      expect([e.pointerId, e.pointerType, e.isPrimary, e.target]).toEqual([1, "mouse", true, source]);
+      expect([e.pointerId, e.pointerType, e.isPrimary, e.target])
+        .toEqual([1, "mouse", true, source]);
       expect(e.bubbles && e.composed).toBe(true);
     }
   });

@@ -1,11 +1,9 @@
 //! Readability state of the agents file.
 //! Owns `AgentsLayerState`, the process-wide registry of directories whose agents file could not
-//! be read, its single setter `set_agents_layer_state`, and the user-facing CLI, startup and
+//! be read, its single setter `apply_agents_layer_state`, and the user-facing CLI, startup and
 //! session error texts.
 //! It does not read or merge the file's groups; that lives in the parent `instance` module.
 
-use super::super::super::AppSettings;
-use super::{agents_instance_path, read_agents_instance_file_labeled};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -116,10 +114,9 @@ pub(crate) fn agents_layer_unreadable_for_dir(dir: &Path) -> bool {
         .contains(dir)
 }
 
-/// (B3, option C) - the one setter: the field and the registry change in
-/// the same statement, so they cannot diverge.
-pub(crate) fn set_agents_layer_state(
-    settings: &mut AppSettings,
+/// Update the directory registry when a parent exists, then always assign the field.
+pub(crate) fn apply_agents_layer_state(
+    slot: &mut AgentsLayerState,
     settings_path: &Path,
     state: AgentsLayerState,
 ) {
@@ -132,22 +129,5 @@ pub(crate) fn set_agents_layer_state(
             AgentsLayerState::Unreadable { .. } => dirs.insert(dir.to_path_buf()),
         };
     }
-    settings.agents_layer = state;
-}
-
-/// (B3, option C) - the agents layer's state from the file alone, for the
-/// defaults fallback, where no merge result survives.
-pub(crate) fn agents_layer_state_at(settings_path: &Path) -> AgentsLayerState {
-    agents_layer_state_at_labeled(settings_path, settings_path)
-}
-
-pub(crate) fn agents_layer_state_at_labeled(
-    io_path: &Path,
-    settings_path: &Path,
-) -> AgentsLayerState {
-    let path = agents_instance_path(settings_path);
-    match read_agents_instance_file_labeled(&agents_instance_path(io_path), &path) {
-        Ok(_) => AgentsLayerState::Readable,
-        Err(reason) => AgentsLayerState::Unreadable { path, reason },
-    }
+    *slot = state;
 }

@@ -329,7 +329,8 @@ const TerminalView: Component<TerminalViewProps> = (props) => {
         .then((text) => {
           if (!text) return;
           if (visibleSessionId !== sessionId) return; // session switched during await
-          if (terminal.element?.isConnected !== true) return; // terminal not in DOM (pre-open or post-dispose detached)
+          if (terminal.element?.isConnected !== true)
+            return; // terminal not in DOM (pre-open or post-dispose detached)
           const sanitized = text.replace(/\x9b20[01]~|\x1b\[20[01]~/g, "");
           terminal.paste(sanitized);
         })
@@ -1194,13 +1195,10 @@ const TerminalView: Component<TerminalViewProps> = (props) => {
     return settle;
   };
 
-  const logSnapshotSettle = (
-    sessionId: string,
-    requestedAt: number,
-    pendingEvents: number
-  ) => {
+  const logSnapshotSettle = (sessionId: string, requestedAt: number, pendingEvents: number) => {
     const elapsedMs = Math.round(performance.now() - requestedAt);
-    const line = `[terminal] snapshot ${sessionId} settled in ${elapsedMs}ms, pendingEvents=${pendingEvents}`;
+    const line =
+      `[terminal] snapshot ${sessionId} settled in ${elapsedMs}ms, pendingEvents=${pendingEvents}`;
 
     if (elapsedMs > SNAPSHOT_SETTLE_WARN_MS) {
       console.warn(line);
@@ -1792,17 +1790,15 @@ const TerminalView: Component<TerminalViewProps> = (props) => {
     }
 
     if (isTauri) {
-      // Net-new: there is no other close hook in `src/`. Fire-and-forget, with
-      // no `preventDefault()` — awaiting it would let a wedged invoke make the
-      // close button do nothing, and the backend's `WindowEvent::Destroyed`
-      // reap is the real guarantee. This detach is a bandwidth optimization,
-      // never a correctness dependency, so failing to register it is a warning
-      // and nothing more.
+      // App owns main close. Destroyed releases attachments even if this detach fails.
       try {
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        unlistenCloseRequested = await getCurrentWindow().onCloseRequested(() => {
-          transitionAttachment(null);
-        });
+        const win = getCurrentWindow();
+        if (win.label !== "main") {
+          unlistenCloseRequested = await win.onCloseRequested(() => {
+            transitionAttachment(null);
+          });
+        }
       } catch (error) {
         console.warn("[terminal] close-requested detach hook unavailable:", error);
       }

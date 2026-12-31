@@ -28,7 +28,11 @@ export function autoScrollDelta(pointerY: number, listTop: number, listBottom: n
 }
 
 /** Remove at fromIndex, then insert at targetIndex, on a copy (p1's transition). */
-export function reorderedIds(ids: readonly string[], fromIndex: number, targetIndex: number): string[] {
+export function reorderedIds(
+  ids: readonly string[],
+  fromIndex: number,
+  targetIndex: number
+): string[] {
   const next = [...ids];
   const [moved] = next.splice(fromIndex, 1);
   if (moved === undefined) return next;

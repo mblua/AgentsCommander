@@ -186,18 +186,18 @@ fn upsert_project_path_unarchives_matching_entry() {
 #[test]
 fn upsert_project_path_unarchives_windows_verbatim_variant() {
     let mut s = AppSettings {
-        archived_project_paths: vec![r"\\?\C:\Users\maria\MixedCaseProject".to_string()],
+        archived_project_paths: vec![r"\\?\C:\Users\tester\MixedCaseProject".to_string()],
         ..AppSettings::default()
     };
 
     assert!(upsert_project_path(
         &mut s,
-        r"C:\Users\maria\MixedCaseProject"
+        r"C:\Users\tester\MixedCaseProject"
     ));
 
     assert_eq!(
         s.project_paths,
-        vec![r"C:\Users\maria\MixedCaseProject".to_string()]
+        vec![r"C:\Users\tester\MixedCaseProject".to_string()]
     );
     assert!(
         s.archived_project_paths.is_empty(),

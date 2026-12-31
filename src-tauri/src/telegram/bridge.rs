@@ -1,10 +1,8 @@
 //! Telegram bridge supervisor: spawns the session reader and the poll loop
-//! that link one session to a Telegram bot, and handles network errors.
+//! that link one session to a Telegram bot. The poll loop tracks network errors.
 //! It does not format messages or own bot settings.
 
-use std::future::Future;
 use std::path::PathBuf;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
@@ -16,38 +14,12 @@ use uuid::Uuid;
 use crate::capture::key::{normalise_path, Cut};
 use crate::capture::record::CapturedRecord;
 use crate::capture::sink::CaptureSlot;
-use crate::config::settings::TelegramNetworkPollErrorLogging;
 use crate::network::OutboundNetwork;
 use crate::pty::manager::PtyManager;
 use crate::session::profile::CodingAgentKind;
 use crate::telegram::output::TelegramEvents;
-use crate::telegram::output::{flush_buffer, BridgeLogger, DiagLogger, TelegramErrKind};
+use crate::telegram::output::{flush_buffer, BridgeLogger, DiagLogger};
 use crate::telegram::types::BridgeInfo;
-
-pub(crate) trait TelegramRuntime: Send + Sync {
-    fn poll_error_policy<'a>(
-        &'a self,
-    ) -> Pin<Box<dyn Future<Output = TelegramNetworkPollErrorLogging> + Send + 'a>>;
-    fn voice_settings<'a>(&'a self) -> Pin<Box<dyn Future<Output = (String, String)> + Send + 'a>>;
-    fn inject_text<'a>(
-        &'a self,
-        id: Uuid,
-        text: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
-    fn note_user_message<'a>(&'a self, id: Uuid) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
-    fn set_last_prompt<'a>(
-        &'a self,
-        session_id_str: &'a str,
-        prompt: &'a str,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
-    fn transcribe_audio<'a>(
-        &'a self,
-        network: &'a OutboundNetwork,
-        audio: &'a [u8],
-        key: &'a str,
-        model: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + 'a>>;
-}
 
 mod filter;
 mod poll;
@@ -57,131 +29,10 @@ use filter::AgentFilter;
 use filter::RowTracker;
 #[cfg(test)]
 use filter::{AgyFilter, ClaudeCodeFilter};
-#[cfg(test)]
-use poll::new_poll_backoff;
 use poll::poll_task;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PollNetworkLogAction {
-    Failure {
-        level: log::Level,
-        suppressed_since_last_emit: u32,
-        sustained: bool,
-    },
-    Suppressed {
-        level: log::Level,
-    },
-    Recovery {
-        level: log::Level,
-        outage_seconds: u64,
-        suppressed_total: u32,
-        sustained: bool,
-    },
-    None,
-}
-
-struct PollNetworkErrorState {
-    first_failure_at: Option<Instant>,
-    last_emit_at: Option<Instant>,
-    suppressed_since_last_emit: u32,
-    suppressed_total: u32,
-    emitted_any_failure: bool,
-    emitted_sustained: bool,
-}
-
-impl PollNetworkErrorState {
-    fn new() -> Self {
-        Self {
-            first_failure_at: None,
-            last_emit_at: None,
-            suppressed_since_last_emit: 0,
-            suppressed_total: 0,
-            emitted_any_failure: false,
-            emitted_sustained: false,
-        }
-    }
-
-    fn record_network_failure(
-        &mut self,
-        policy: &TelegramNetworkPollErrorLogging,
-    ) -> PollNetworkLogAction {
-        let now = Instant::now();
-
-        let Some(first) = self.first_failure_at else {
-            self.first_failure_at = Some(now);
-            self.last_emit_at = Some(now);
-            self.emitted_any_failure = true;
-
-            let sustained = policy.sustained_after_seconds == 0;
-            if sustained {
-                self.emitted_sustained = true;
-            }
-
-            return PollNetworkLogAction::Failure {
-                level: if sustained {
-                    policy.sustained_level.as_log_level()
-                } else {
-                    policy.first_failure_level.as_log_level()
-                },
-                suppressed_since_last_emit: 0,
-                sustained,
-            };
-        };
-
-        let sustained = now.saturating_duration_since(first)
-            >= Duration::from_secs(policy.sustained_after_seconds);
-        let repeat_ready = self.last_emit_at.is_none_or(|last| {
-            now.saturating_duration_since(last)
-                >= Duration::from_secs(policy.sustained_repeat_seconds)
-        });
-
-        if sustained && repeat_ready {
-            let suppressed = self.suppressed_since_last_emit;
-            self.suppressed_since_last_emit = 0;
-            self.last_emit_at = Some(now);
-            self.emitted_any_failure = true;
-            self.emitted_sustained = true;
-            PollNetworkLogAction::Failure {
-                level: policy.sustained_level.as_log_level(),
-                suppressed_since_last_emit: suppressed,
-                sustained: true,
-            }
-        } else {
-            self.suppressed_since_last_emit = self.suppressed_since_last_emit.saturating_add(1);
-            self.suppressed_total = self.suppressed_total.saturating_add(1);
-            PollNetworkLogAction::Suppressed {
-                level: policy.transient_repeat_level.as_log_level(),
-            }
-        }
-    }
-
-    fn record_success(&mut self, policy: &TelegramNetworkPollErrorLogging) -> PollNetworkLogAction {
-        let Some(first) = self.first_failure_at else {
-            return PollNetworkLogAction::None;
-        };
-
-        let outage_seconds = Instant::now().saturating_duration_since(first).as_secs();
-        let should_log_recovery = self.emitted_any_failure;
-        let suppressed_total = self.suppressed_total;
-        let sustained = self.emitted_sustained;
-        *self = Self::new();
-
-        if should_log_recovery {
-            PollNetworkLogAction::Recovery {
-                level: policy.recovery_level.as_log_level(),
-                outage_seconds,
-                suppressed_total,
-                sustained,
-            }
-        } else {
-            PollNetworkLogAction::None
-        }
-    }
-
-    fn reset_without_recovery(&mut self) {
-        *self = Self::new();
-    }
-}
+pub(crate) use poll::TelegramRuntime;
+#[cfg(test)]
+use poll::{new_poll_backoff, PollNetworkErrorState, PollNetworkLogAction};
 
 // ── Bridge spawn ─────────────────────────────────────────────
 
@@ -205,6 +56,24 @@ pub enum SessionReaderKind {
         cwd: String,
         attach_time: chrono::DateTime<chrono::Utc>,
     },
+    /// Watch Antigravity (`agy`) append-only `transcript_full.jsonl` files under
+    /// `<data_dir>/brain/<conversation_id>/.system_generated/logs/`.
+    Antigravity {
+        data_dir: PathBuf,
+        cwd: String,
+        conversation_id: Option<String>,
+        attach_time: chrono::DateTime<chrono::Utc>,
+    },
+}
+
+impl SessionReaderKind {
+    /// Whether this reader emits capture records into the co-managed capture slot.
+    pub fn supports_co_managed_capture(&self) -> bool {
+        match self {
+            Self::Claude { .. } | Self::Codex { .. } => true,
+            Self::Antigravity { .. } => false,
+        }
+    }
 }
 
 pub struct BridgeHandle {
@@ -244,6 +113,7 @@ pub struct ReaderTask {
 pub enum ReaderDestSender {
     Claude(tokio::sync::watch::Sender<Option<super::claude_watcher::BotTarget>>),
     Codex(tokio::sync::watch::Sender<Option<super::codex_watcher::BotTarget>>),
+    Antigravity(tokio::sync::watch::Sender<Option<super::antigravity_watcher::BotTarget>>),
 }
 
 impl ReaderDestSender {
@@ -256,6 +126,9 @@ impl ReaderDestSender {
             }
             Self::Codex(tx) => {
                 let _ = tx.send(dest.map(codex_bot_target));
+            }
+            Self::Antigravity(tx) => {
+                let _ = tx.send(dest.map(antigravity_bot_target));
             }
         }
     }
@@ -270,19 +143,39 @@ impl ReaderDestSender {
                 token: target.token,
                 chat_id: target.chat_id,
             }),
+            Self::Antigravity(tx) => tx.borrow().clone().map(|target| ReaderDest {
+                token: target.token,
+                chat_id: target.chat_id,
+            }),
         }
     }
 
     /// Test-only: observe future transitions through one uniform receiver.
     ///
-    /// The Codex tier forwards through a small watcher task so a test never
-    /// needs to name `codex_watcher::BotTarget`; production only sends and
-    /// reads the current value.
+    /// The Codex and Antigravity tiers forward through a small watcher task so
+    /// a test never needs to name each watcher's `BotTarget`; production only
+    /// sends and reads the current value.
     #[cfg(test)]
     pub(crate) fn subscribe(&self) -> tokio::sync::watch::Receiver<Option<ReaderDest>> {
         match self {
             Self::Claude(tx) => tx.subscribe(),
             Self::Codex(tx) => {
+                let (out_tx, out_rx) = tokio::sync::watch::channel(self.current());
+                let mut inner = tx.subscribe();
+                tokio::spawn(async move {
+                    while inner.changed().await.is_ok() {
+                        let next = inner.borrow_and_update().clone().map(|target| ReaderDest {
+                            token: target.token,
+                            chat_id: target.chat_id,
+                        });
+                        if out_tx.send(next).is_err() {
+                            break;
+                        }
+                    }
+                });
+                out_rx
+            }
+            Self::Antigravity(tx) => {
                 let (out_tx, out_rx) = tokio::sync::watch::channel(self.current());
                 let mut inner = tx.subscribe();
                 tokio::spawn(async move {
@@ -307,6 +200,15 @@ impl ReaderDestSender {
 /// keep the watchers from naming each other (section 10).
 fn codex_bot_target(dest: ReaderDest) -> super::codex_watcher::BotTarget {
     super::codex_watcher::BotTarget {
+        token: dest.token,
+        chat_id: dest.chat_id,
+    }
+}
+
+/// Convert the supervisor's destination into the Antigravity watcher's own
+/// target type, keeping watchers independent of each other.
+fn antigravity_bot_target(dest: ReaderDest) -> super::antigravity_watcher::BotTarget {
+    super::antigravity_watcher::BotTarget {
         token: dest.token,
         chat_id: dest.chat_id,
     }
@@ -365,11 +267,12 @@ pub fn spawn_reader(
     let cancel = CancellationToken::new();
     let frontier: Arc<Mutex<Option<Cut>>> = Arc::new(Mutex::new(None));
     let session_id_str = session_id.to_string();
+    let supports_capture = kind.supports_co_managed_capture();
 
     // Each watcher gets its own live destination `watch`, not a snapshot taken
     // at spawn: a bot attaching over a running reader must reach the task
-    // through the channel (section 4.1). Codex receives its own `BotTarget`
-    // flavour of the same value.
+    // through the channel (section 4.1). Codex and Antigravity receive their
+    // own `BotTarget` flavours of the same value.
     let (task, dest) = match kind {
         SessionReaderKind::Claude {
             project_dir,
@@ -407,19 +310,42 @@ pub fn spawn_reader(
             );
             (task, ReaderDestSender::Codex(dest_tx))
         }
+        SessionReaderKind::Antigravity {
+            data_dir,
+            cwd,
+            conversation_id,
+            attach_time,
+        } => {
+            let _ = sink;
+            let (dest_tx, dest_rx) = tokio::sync::watch::channel(dest.map(antigravity_bot_target));
+            let task = super::antigravity_watcher::spawn_watch_task(
+                data_dir,
+                cwd,
+                conversation_id,
+                attach_time,
+                network,
+                dest_rx,
+                session_id_str,
+                cancel.clone(),
+                event_port,
+            );
+            (task, ReaderDestSender::Antigravity(dest_tx))
+        }
     };
 
     let mut tasks = vec![task];
-    if let Some((slot, rx)) = capture {
-        // The cut is superseded at reader start, before the first record is
-        // processed (phase 3 section 7).
-        slot.supersede_cut_sequence();
-        tasks.push(spawn_capture_pump(
-            slot,
-            rx,
-            cancel.clone(),
-            Arc::clone(&frontier),
-        ));
+    if supports_capture {
+        if let Some((slot, rx)) = capture {
+            // The cut is superseded at reader start, before the first record is
+            // processed (phase 3 section 7).
+            slot.supersede_cut_sequence();
+            tasks.push(spawn_capture_pump(
+                slot,
+                rx,
+                cancel.clone(),
+                Arc::clone(&frontier),
+            ));
+        }
     }
 
     ReaderTask {

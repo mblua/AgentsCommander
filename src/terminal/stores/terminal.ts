@@ -1,5 +1,7 @@
 import { batch, createSignal } from "solid-js";
-import type { Session, SessionSelection, SessionSelectionMode, TaskSnapshot } from "../../shared/types";
+import type {
+  Session, SessionSelection, SessionSelectionMode, TaskSnapshot
+} from "../../shared/types";
 import type { TransportConnectionState } from "../../shared/transport";
 
 export type TaskReadState = "loading" | "ready" | "refreshing" | "error" | "committedCleanPending";
@@ -35,7 +37,8 @@ const [appliedRevision, setAppliedRevision] = createSignal(-1);
 const [retiredEpochs, setRetiredEpochs] = createSignal<ReadonlySet<string>>(new Set());
 const [connectionGeneration, setConnectionGeneration] = createSignal(-1);
 const [transportConnected, setTransportConnected] = createSignal(false);
-const [awaitingHydrationGeneration, setAwaitingHydrationGeneration] = createSignal<number | null>(null);
+const [awaitingHydrationGeneration, setAwaitingHydrationGeneration] =
+  createSignal<number | null>(null);
 const [bindingState, setBindingState] = createSignal<TerminalBindingState>("unavailable");
 const [activeSessionId, setActiveSessionId] = createSignal<string | null>(null);
 const [activeSessionName, setActiveSessionName] = createSignal("");
@@ -184,7 +187,9 @@ export const terminalStore = {
     if (workgroupRoot) {
       const root = normalizeTaskPath(workgroupRoot);
       const entry = taskCache.get(root);
-      if (entry) taskCache.set(root, { ...entry, state: entry.cleanPending ? "committedCleanPending" : "refreshing" });
+      if (entry) taskCache.set(root, {
+        ...entry, state: entry.cleanPending ? "committedCleanPending" : "refreshing"
+      });
       if (!cwdUnderWorkgroupRoot(activeWorkingDirectory(), root)) return;
     }
     taskRequestGeneration += 1;
@@ -199,7 +204,8 @@ export const terminalStore = {
   },
 
   acceptTaskSnapshot(snapshot: TaskSnapshot, generation: number, expectedTaskSeq: number): boolean {
-    if (generation !== taskRequestGeneration || localTaskWriteWins(snapshot.workgroupRoot, expectedTaskSeq) ||
+    if (generation !== taskRequestGeneration ||
+        localTaskWriteWins(snapshot.workgroupRoot, expectedTaskSeq) ||
         !cwdUnderWorkgroupRoot(activeWorkingDirectory(), snapshot.workgroupRoot)) return false;
     const root = normalizeTaskPath(snapshot.workgroupRoot);
     taskCache.set(root, { snapshot, state: "ready", cleanPending: false, cleanReadFailed: false });
@@ -216,7 +222,8 @@ export const terminalStore = {
     const state = this.cleanPending ? "committedCleanPending" : "error";
     if (activeTaskRoot) {
       const entry = taskCache.get(activeTaskRoot);
-      if (entry) taskCache.set(activeTaskRoot, { ...entry, state, cleanReadFailed: this.cleanPending });
+      if (entry)
+        taskCache.set(activeTaskRoot, { ...entry, state, cleanReadFailed: this.cleanPending });
     }
     if (this.cleanPending) setCleanReadFailed(true);
     setTaskReadState(state);
@@ -236,7 +243,9 @@ export const terminalStore = {
     taskWriteSeq += 1;
     lastLocalTaskWrite = { workgroupRoot, seq: taskWriteSeq };
     const root = normalizeTaskPath(workgroupRoot);
-    if (committedClean) taskCache.set(root, { snapshot: null, state: "committedCleanPending", cleanPending: true, cleanReadFailed: false });
+    if (committedClean) taskCache.set(root, {
+      snapshot: null, state: "committedCleanPending", cleanPending: true, cleanReadFailed: false
+    });
     if (cwdUnderWorkgroupRoot(activeWorkingDirectory(), root)) {
       activeTaskRoot = root;
       if (committedClean) {

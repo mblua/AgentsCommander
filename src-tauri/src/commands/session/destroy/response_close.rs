@@ -26,7 +26,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::Mutex;
 use tauri::AppHandle;
-use tauri::Emitter;
 use tauri::Manager;
 use uuid::Uuid;
 
@@ -396,12 +395,11 @@ pub(crate) async fn detach_response_close_telegram_observed<R: tauri::Runtime>(
         Ok(Some(shutdown)) => {
             // Retain the bot assignment on A as resume intent while the live
             // bridge shuts down; the next owned replacement carries it.
-            let result = app
-                .emit(
-                    "telegram_bridge_detached",
-                    serde_json::json!({ "sessionId": id.to_string() }),
-                )
-                .map_err(|error| error.to_string());
+            let result = crate::web::event_broadcast::broadcast_all_r_result(
+                app,
+                "telegram_bridge_detached",
+                &serde_json::json!({ "sessionId": id.to_string() }),
+            );
             TelegramDetach {
                 publication: result,
                 stop: Ok(Some(shutdown.spawn_stop_observation())),

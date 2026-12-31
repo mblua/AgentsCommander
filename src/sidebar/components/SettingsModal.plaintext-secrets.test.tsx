@@ -54,7 +54,9 @@ describe("SettingsModal plaintext-secret notices", () => {
     );
   }
 
-  it("names the resolved settings.30.instance.no-git.json under the Gemini key and every bot token", async () => {
+  it(
+    "names the resolved settings.30.instance.no-git.json under the Gemini key and every bot token",
+    async () => {
     const path = "D:\\ac\\.agentscommander_ac2\\settings.30.instance.no-git.json";
     const r = renderIntegrations(path);
     try {

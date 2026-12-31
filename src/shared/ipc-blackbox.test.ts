@@ -15,8 +15,8 @@ import {
 // `import("@tauri-apps/api/event")` inside a try/catch. In jsdom that import
 // resolves but `listen` throws, and the throw is swallowed, so without this
 // double no test could ever reach the callback.
-// `@tauri-apps/api/webviewWindow` is deliberately left unmocked: its throw is
-// the `"web"` label path, which is what every test here exercises.
+// Only the native page-event tests mock webviewWindow. Elsewhere its throw
+// exercises the "web" fallback.
 const mocks = vi.hoisted(() => ({ listen: vi.fn() }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: mocks.listen }));
 
@@ -270,7 +270,16 @@ describe("ipc black box", () => {
   // The `window` URL param is untrusted: known values are kept, any
   // other value (or an empty one) is recorded as "main".
   it.each([
-    ...["main", "browser", "detached", "resource-monitor", "screenshot-overlay", "spec-board", "watchers", "terminal"].map(
+    ...[
+      "main",
+      "browser",
+      "detached",
+      "resource-monitor",
+      "screenshot-overlay",
+      "spec-board",
+      "watchers",
+      "terminal"
+    ].map(
       (value) => [value, value] as const,
     ),
     ["evil", "main"],
@@ -449,6 +458,247 @@ describe("ipc black box", () => {
     expect(survivor.pending).toHaveLength(1);
     expect(survivor.pending[0].cmd).toBe("get_sessions");
     expect(survivor.overdueTotal).toBe(1);
+  });
+
+  describe("native page events", () => {
+    const main = "ac.ipc.bb.cur.main";
+    const previous = "ac.ipc.bb.prev.main";
+    const T = 1_700_000_000_000;
+    const change = (state: DocumentVisibilityState) => {
+      visibilityState = state;
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    const hide = () => window.dispatchEvent(new PageTransitionEvent("pagehide", {
+      persisted: true,
+    }));
+    let label: string;
+    const quota = () => { throw new DOMException("Full", "QuotaExceededError"); };
+
+    beforeEach(() => {
+      vi.setSystemTime(T);
+      label = "main";
+      vi.doMock("@tauri-apps/api/webviewWindow", () => ({
+        getCurrentWebviewWindow: () => ({ label }),
+      }));
+    });
+
+    afterEach(() => {
+      vi.doUnmock("@tauri-apps/api/webviewWindow");
+    });
+
+    it("patches only the last successful tick even as live evidence changes", async () => {
+      await installIpcBlackBox(on);
+      const writes = vi.spyOn(Storage.prototype, "setItem");
+      const id = noteInvokeStart("switch_session");
+      vi.advanceTimersByTime(TICK_MS);
+      const tick = readRecord(main);
+      expect(Object.keys(tick)).toEqual(SCHEMA_FIELDS);
+
+      vi.advanceTimersByTime(150);
+      noteInvokeSettle(id);
+      noteInvokeStart("switch_session");
+      noteEvent("pty_output");
+      window.dispatchEvent(new Event("pointerdown"));
+      mocks.listen.mock.calls[0][1]({ payload: { seq: 9, backendNowMs: T } });
+      change("hidden");
+      const hidden = { ...tick, lastVisibilityAtMs: T + 1150, lastVisibilityVisible: false };
+      expect(readRecord(main)).toEqual(hidden);
+      vi.advanceTimersByTime(100);
+      change("visible");
+      const shown = { ...tick, lastVisibilityAtMs: T + 1250, lastVisibilityVisible: true };
+      expect(readRecord(main)).toEqual(shown);
+      expect(writes.mock.calls).toEqual([tick, hidden, shown].map(r => [main, JSON.stringify(r)]));
+
+      vi.advanceTimersByTime(750);
+      const next = readRecord(main);
+      expect(next).toMatchObject({
+        writtenAtMs: T + 2000, tickSeq: 2, visible: true, closedCleanly: false,
+        lastVisibilityAtMs: T + 1250, lastVisibilityVisible: true, probeSeq: 9,
+        perCommand: { switch_session: [2, 1] },
+      });
+      change("hidden");
+      expect(readRecord(main)).toEqual({
+        ...next, lastVisibilityAtMs: T + 2000, lastVisibilityVisible: false,
+      });
+    });
+
+    it("buffers until a successful write and never patches a rotated record", async () => {
+      localStorage.setItem(main, '{"old":true}');
+      await installIpcBlackBox(on);
+      const writes = vi.spyOn(Storage.prototype, "setItem");
+      change("hidden");
+      expect(writes).not.toHaveBeenCalled();
+      writes.mockImplementationOnce(quota);
+      vi.advanceTimersByTime(TICK_MS);
+      change("visible");
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem(main)).toBeNull();
+      expect(localStorage.getItem(previous)).toBe('{"old":true}');
+      vi.advanceTimersByTime(TICK_MS);
+      const tick = readRecord(main);
+      expect(tick).toMatchObject({
+        tickSeq: 2, visible: true, lastVisibilityAtMs: T + 1000, lastVisibilityVisible: true,
+      });
+
+      writes.mockImplementationOnce(quota);
+      vi.advanceTimersByTime(TICK_MS);
+      change("hidden");
+      expect(readRecord(main)).toEqual({
+        ...tick, lastVisibilityAtMs: T + 3000, lastVisibilityVisible: false,
+      });
+      writes.mockImplementationOnce(quota);
+      change("visible");
+      expect(writes).toHaveBeenCalledTimes(5);
+      expect(readRecord(main).lastVisibilityVisible).toBe(false);
+      vi.advanceTimersByTime(TICK_MS);
+      expect(readRecord(main)).toMatchObject({
+        tickSeq: 4, lastVisibilityAtMs: T + 3000, lastVisibilityVisible: true,
+      });
+    });
+
+    it("flushes on early pagehide and retains both pairs on resume", async () => {
+      await installIpcBlackBox(on);
+      const writes = vi.spyOn(Storage.prototype, "setItem");
+      change("hidden");
+      vi.advanceTimersByTime(200);
+      hide();
+      expect(writes).toHaveBeenCalledTimes(1);
+      const closed = readRecord(main);
+      expect(closed).toMatchObject({
+        tickSeq: 0, writtenAtMs: T + 200, visible: false, closedCleanly: true,
+        lastVisibilityAtMs: T, lastVisibilityVisible: false,
+        pagehideAtMs: T + 200, pagehideVisible: false,
+      });
+      vi.advanceTimersByTime(100);
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+      change("visible");
+      const resumed = { ...closed, lastVisibilityAtMs: T + 300, lastVisibilityVisible: true };
+      expect(readRecord(main)).toEqual(resumed);
+      vi.advanceTimersByTime(700);
+      expect(readRecord(main)).toMatchObject({
+        tickSeq: 1, writtenAtMs: T + 1000, visible: true, closedCleanly: true,
+        lastVisibilityAtMs: T + 300, lastVisibilityVisible: true,
+        pagehideAtMs: T + 200, pagehideVisible: false,
+      });
+      expect(writes).toHaveBeenCalledTimes(3);
+    });
+
+    it("skips invalid event times without losing the clean-close flag", async () => {
+      await installIpcBlackBox(on);
+      vi.setSystemTime(0);
+      change("hidden");
+      hide();
+      const record = readRecord(main);
+      expect(Object.keys(record)).toEqual(SCHEMA_FIELDS);
+      expect(record).toMatchObject({ closedCleanly: true, visible: false });
+    });
+
+    it("does not reuse a previous installation's snapshot before the first tick", async () => {
+      await installIpcBlackBox(on);
+      hide();
+      __resetIpcBlackBoxForTests();
+      await installIpcBlackBox(on);
+      change("hidden");
+      expect(localStorage.getItem(main)).toBeNull();
+      expect(readRecord(previous).pagehideAtMs).toBe(T);
+      vi.advanceTimersByTime(TICK_MS);
+      const fresh = readRecord(main);
+      expect(fresh).toMatchObject({
+        visible: false, closedCleanly: false, lastVisibilityAtMs: T, lastVisibilityVisible: false,
+      });
+      expect(fresh).not.toHaveProperty("pagehideAtMs");
+      expect(fresh).not.toHaveProperty("pagehideVisible");
+    });
+
+    it("samples pagehide independently without inventing visibility events", async () => {
+      await installIpcBlackBox(on);
+      visibilityState = "hidden";
+      hide();
+      const first = readRecord(main);
+      expect(first).toMatchObject({
+        visible: true, closedCleanly: true, pagehideAtMs: T, pagehideVisible: false,
+      });
+      expect(Object.keys(first).sort()).toEqual(
+        [...SCHEMA_FIELDS, "pagehideAtMs", "pagehideVisible"].sort(),
+      );
+      vi.advanceTimersByTime(500);
+      visibilityState = "visible";
+      vi.spyOn(Storage.prototype, "setItem").mockImplementationOnce(quota);
+      hide();
+      expect(readRecord(main)).toEqual(first);
+      vi.advanceTimersByTime(500);
+      expect(readRecord(main)).toMatchObject({
+        tickSeq: 1, pagehideAtMs: T + 500, pagehideVisible: true,
+      });
+    });
+
+    it("leaves disabled main and sibling storage behavior unchanged", async () => {
+      await installIpcBlackBox(off);
+      change("hidden");
+      hide();
+      vi.advanceTimersByTime(TICK_MS);
+      expect(localStorage.length).toBe(0);
+      __resetIpcBlackBoxForTests();
+      label = "detached-1";
+      await installIpcBlackBox(on);
+      const writes = vi.spyOn(Storage.prototype, "setItem");
+      vi.advanceTimersByTime(TICK_MS);
+      change("visible");
+      expect(writes).toHaveBeenCalledTimes(1);
+      hide();
+      const sibling = readRecord("ac.ipc.bb.cur.detached-1");
+      expect(Object.keys(sibling)).toEqual(SCHEMA_FIELDS);
+      expect(sibling).toMatchObject({ visible: true, closedCleanly: true });
+      expect(writes).toHaveBeenCalledTimes(2);
+    });
+
+    // Mirrored by previous_page_restart_keeps_event_time_separate_from_tick in Rust.
+    it.each([
+      { startVisible: true, event: 91_000, close: false },
+      { startVisible: true, event: 122_000, close: false },
+      { startVisible: false, event: 91_000, close: false },
+      { startVisible: true, event: 91_000, close: true },
+    ])("rotates and harvests the restart fixture %o", async ({ startVisible, event, close }) => {
+      vi.setSystemTime(T - 1000);
+      visibilityState = startVisible ? "visible" : "hidden";
+      const raf = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
+      await installIpcBlackBox(on);
+      vi.setSystemTime(T);
+      noteInvokeSettle(noteInvokeStart("switch_session"));
+      vi.advanceTimersByTime(990);
+      raf.mock.calls[0][0](990);
+      vi.advanceTimersByTime(10);
+      const tick = readRecord(main);
+      expect(tick).toMatchObject({
+        startedAtMs: T - 1000, writtenAtMs: T + 1000, tickSeq: 1, visible: startVisible,
+        lastRafAtMs: T + 990, lastSentAtMs: T, pending: [], probeSeq: null, closedCleanly: false,
+      });
+      vi.setSystemTime(T + event);
+      change(startVisible ? "hidden" : "visible");
+      const expected = {
+        ...tick, lastVisibilityAtMs: T + event, lastVisibilityVisible: !startVisible,
+      };
+      expect(readRecord(main)).toEqual(expected);
+      if (close) {
+        vi.setSystemTime(T + 92_000);
+        hide();
+      }
+      const record = close ? {
+        ...expected, writtenAtMs: T + 92_000, visible: false, closedCleanly: true,
+        pagehideAtMs: T + 92_000, pagehideVisible: false,
+      } : expected;
+      expect(readRecord(main)).toEqual(record);
+      const json = localStorage.getItem(main);
+      __resetIpcBlackBoxForTests();
+      vi.setSystemTime(T + (event === 122_000 ? 130_000 : 120_000));
+      await installIpcBlackBox(on);
+      const send = vi.fn(async (rows: StoredBlackBox[]) => rows.map(row => row.key));
+      await harvestIpcBlackBox(send);
+      expect(send.mock.calls).toEqual([[[{ key: previous, json }]]]);
+      expect(localStorage.length).toBe(0);
+      vi.advanceTimersByTime(TICK_MS);
+      expect(Object.keys(readRecord(main))).toEqual(SCHEMA_FIELDS);
+    });
   });
 
   describe("activation", () => {
