@@ -8,21 +8,26 @@ use crate::app_state::DetachedSessionsState;
 use crate::commands::session::create::{purge_session_side_state, reset_substantive_input};
 #[cfg(test)]
 use crate::commands::session::restart_reader_seam;
+use crate::config::coordinator_clocks::{ClockEntry, CoordinatorClocksState};
+use crate::config::settings::SettingsState;
 use crate::pty::manager::PtyManager;
 use crate::resource_monitor::registry::termination::CleanupFailure;
 use crate::resource_monitor::ResourceMonitorState;
 use crate::session::manager::acquire_carrier_mutation_permit;
 use crate::session::manager::CommitDecision;
 use crate::session::manager::LifecycleMutations;
+use crate::session::manager::SessionManager;
 use crate::session::selection::response_close::{DiscardHold, ResponseEffectOwner};
 use crate::session::selection::CriticalAdmissionOutcome;
 use crate::session::selection::SelectionCoordinator;
 use crate::session::selection::SelectionTransaction;
 use crate::session::session::SessionStatus;
 use crate::telegram::manager::TelegramBridgeState;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
 use tauri::AppHandle;
+use tauri::Emitter;
 use tauri::Manager;
 use uuid::Uuid;
 mod response_close;
@@ -692,6 +697,141 @@ pub(crate) fn count_working_members(
         .iter()
         .filter(|(live, waiting)| *live && !*waiting)
         .count()
+}
+
+pub(crate) struct CoordinatorClosePlan {
+    pub(crate) fqn: String,
+    pub(crate) cascade: bool,
+    pub(crate) live_ids: Vec<Uuid>,
+}
+
+pub(crate) enum PreparedCoordinatorClose {
+    NeedsConfirmation(usize),
+    Ready(CoordinatorClosePlan),
+}
+
+pub(crate) async fn coordinator_cascade_close_enabled<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+) -> Result<bool, String> {
+    let settings = app.state::<SettingsState>();
+    let enabled = settings
+        .current_read()
+        .await
+        .map_err(|error| error.to_string())?
+        .coordinator_cascade_close_enabled;
+    Ok(enabled)
+}
+
+pub(crate) async fn prepare_coordinator_close_plan<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    uuid: Uuid,
+    cwd: &str,
+    confirmed: bool,
+) -> Result<PreparedCoordinatorClose, String> {
+    let session_mgr = app.state::<Arc<tokio::sync::RwLock<SessionManager>>>();
+    let fqn = crate::config::teams::agent_fqn_from_path(cwd);
+    let team_key = match fqn.rsplit_once('/') {
+        Some((team, _agent)) => team.to_string(),
+        None => String::new(),
+    };
+
+    let cascade = coordinator_cascade_close_enabled(app).await?;
+    let pty_mgr = app.state::<Arc<Mutex<PtyManager>>>();
+
+    let live_ids: Vec<Uuid> = {
+        let mgr = session_mgr.read().await;
+        let members = mgr.agent_team_members().await;
+        let pm = pty_mgr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        members
+            .into_iter()
+            .filter(|(mid, tk)| {
+                *mid != uuid && !team_key.is_empty() && *tk == team_key && pm.has_session(*mid)
+            })
+            .map(|(mid, _)| mid)
+            .collect()
+    };
+
+    if cascade && !confirmed {
+        let mgr = session_mgr.read().await;
+        let mut member_states: Vec<(bool, bool)> = Vec::with_capacity(live_ids.len());
+        for mid in &live_ids {
+            let waiting = mgr
+                .get_session(*mid)
+                .await
+                .is_none_or(|s| s.waiting_for_input);
+            member_states.push((true, waiting));
+        }
+        let working_count = count_working_members(&member_states);
+        if working_count > 0 {
+            return Ok(PreparedCoordinatorClose::NeedsConfirmation(working_count));
+        }
+    }
+
+    Ok(PreparedCoordinatorClose::Ready(CoordinatorClosePlan {
+        fqn,
+        cascade,
+        live_ids,
+    }))
+}
+
+pub(crate) fn record_coordinator_manual_close<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    fqn: &str,
+    cwd: &str,
+) {
+    let _ = record_coordinator_manual_close_with_save(
+        app,
+        fqn,
+        cwd,
+        false,
+        crate::config::coordinator_clocks::save_map,
+    );
+}
+
+pub(crate) fn record_coordinator_manual_close_with_save<R, F>(
+    app: &AppHandle<R>,
+    fqn: &str,
+    cwd: &str,
+    also_mark_start_fresh: bool,
+    save_clocks: F,
+) -> Option<String>
+where
+    R: tauri::Runtime,
+    F: FnOnce(&HashMap<String, ClockEntry>) -> Result<(), String>,
+{
+    let clocks = app.try_state::<CoordinatorClocksState>()?;
+    let now = chrono::Utc::now();
+    let (newly_manual, snapshot) = {
+        let mut guard = clocks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if also_mark_start_fresh {
+            guard.mark_start_fresh(fqn, now);
+        }
+        let newly_manual = guard.mark_manually_closed(fqn, now);
+        let snapshot = guard.snapshot();
+        (newly_manual, snapshot)
+    };
+    if newly_manual {
+        let _ = app.emit(
+            "coordinator_manual_close_changed",
+            serde_json::json!({
+                "replicaPath": cwd,
+                "manuallyClosedAt": now.to_rfc3339(),
+            }),
+        );
+        let _ = app.emit(
+            "coordinator_auto_close_changed",
+            serde_json::json!({ "replicaPath": cwd, "autoClosedAt": null }),
+        );
+    }
+    if let Err(e) = save_clocks(&snapshot) {
+        log::warn!("[manual-close] clocks save failed: {e}");
+        return Some(format!("Failed to save coordinator clocks: {e}"));
+    }
+    None
 }
 
 pub(crate) async fn execute_manual_coordinator_destroy<R: tauri::Runtime>(

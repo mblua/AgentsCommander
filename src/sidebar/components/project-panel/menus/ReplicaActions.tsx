@@ -7,7 +7,11 @@ import type {
   OffReason,
 } from "../../../../shared/types";
 import { WindowAPI, TelegramAPI, SettingsAPI, CoManagedAPI } from "../../../../shared/ipc";
-import { requestCoordinatorClose } from "../../../stores/coordinator-close";
+import {
+  isResetCleanCloseInFlight,
+  requestCoordinatorClose,
+  requestCoordinatorResetCleanClose,
+} from "../../../stores/coordinator-close";
 import { sessionsStore } from "../../../stores/sessions";
 import { bridgesStore } from "../../../stores/bridges";
 import { automationIdPart } from "../../replica-repo-badges";
@@ -350,6 +354,19 @@ export function createReplicaActions({
     if (session) void requestCoordinatorClose(session);
   };
 
+  const handleReplicaResetCleanClose = (
+    event: MouseEvent,
+    sessionId: string,
+    wgPath: string,
+  ) => {
+    event.stopPropagation();
+    if (activeReplicaMenu()?.sessionId !== sessionId) return;
+    const targetId = sessionId;
+    closeReplicaCtxMenu();
+    const session = sessionsStore.sessions.find((candidate) => candidate.id === targetId);
+    if (session) void requestCoordinatorResetCleanClose(session, wgPath);
+  };
+
   return {
     startCoManagedMenu,
     activeReplicaMenu,
@@ -357,6 +374,8 @@ export function createReplicaActions({
     activeReplicaMenuBridge,
     restartReplicaSession,
     handleReplicaContextClose,
+    handleReplicaResetCleanClose,
+    isResetCleanCloseInFlight,
     toggleReplicaDetach,
     handleReplicaTelegramAction,
     renderReplicaTelegramBotChoice,

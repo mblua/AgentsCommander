@@ -1,17 +1,57 @@
 import { createSignal } from "solid-js";
 import type { Session } from "../../shared/types";
 import { SessionAPI } from "../../shared/ipc";
+import {
+  ResetCleanCloseAPI,
+  type ResetCleanCloseOutcome,
+} from "../../shared/reset-clean-close";
+import { toastStore } from "../../shared/stores/toasts";
+import { projectStore } from "./project";
 import { sessionsStore } from "./sessions"; // sidebar->sidebar, mirrors team-idle-watcher.ts
+
+export type CoordinatorCloseMode = "close" | "reset-clean-close";
 
 export interface PendingCoordinatorClose {
   sessionId: string;
   name: string;
   workingCount: number;
+  mode?: CoordinatorCloseMode;
+  workgroupPath?: string;
 }
 
 const [pendingCoordinatorClose, setPendingCoordinatorClose] =
   createSignal<PendingCoordinatorClose | null>(null);
 export { pendingCoordinatorClose, setPendingCoordinatorClose };
+
+const [resetCleanCloseInFlightIds, setResetCleanCloseInFlightIds] =
+  createSignal<ReadonlySet<string>>(new Set());
+
+function addResetCleanCloseInFlight(sessionId: string): void {
+  setResetCleanCloseInFlightIds((prev) => {
+    const next = new Set(prev);
+    next.add(sessionId);
+    return next;
+  });
+}
+
+function removeResetCleanCloseInFlight(sessionId: string): void {
+  setResetCleanCloseInFlightIds((prev) => {
+    if (!prev.has(sessionId)) return prev;
+    const next = new Set(prev);
+    next.delete(sessionId);
+    return next;
+  });
+}
+
+/** Reactive per-session in-flight check for Reset - Clean - Close. */
+export function isResetCleanCloseInFlight(sessionId: string): boolean {
+  return resetCleanCloseInFlightIds().has(sessionId);
+}
+
+/** Test-only: clear in-flight Reset - Clean - Close tracking between tests. */
+export function __resetCoordinatorCloseInFlightForTests(): void {
+  setResetCleanCloseInFlightIds(new Set<string>());
+}
 
 // Confirm-modal host presence (ref-counted). ProjectPanel — the ONLY
 // renderer of the pendingCoordinatorClose modal — registers itself on mount so
@@ -91,16 +131,104 @@ export async function requestCoordinatorClose(session: Session): Promise<void> {
   await requestCoordinatorCloseById(session.id);
 }
 
+async function settleResetCleanCloseOutcome(
+  outcome: ResetCleanCloseOutcome,
+  workgroupPath?: string,
+): Promise<void> {
+  if (workgroupPath) {
+    try {
+      await projectStore.refreshTaskSnapshot(workgroupPath);
+    } catch (err) {
+      console.error("refreshTaskSnapshot after reset-clean-close failed:", err);
+    }
+  }
+  if (outcome.taskError) {
+    if (!outcome.taskCleaned) {
+      toastStore.error(
+        `Session was reset and closed, but cleaning TASK.md failed: ${outcome.taskError}. ` +
+          `Use "Clear task title" on the closed row to retry.`,
+      );
+    } else {
+      toastStore.warning(
+        `Session was reset and closed, and TASK.md was cleaned, ` +
+          `but updating the task display reported: ${outcome.taskError}`,
+      );
+    }
+  }
+  if (outcome.clocksWarning) {
+    toastStore.warning(
+      `Session was closed, but saving coordinator clocks reported a warning: ` +
+        `${outcome.clocksWarning}`,
+    );
+  }
+}
+
+/** Entry point for the active coordinator Reset - Clean - Close menu action. */
+export async function requestCoordinatorResetCleanClose(
+  session: Session,
+  workgroupPath: string,
+): Promise<void> {
+  if (!session.isCoordinator || session.isRootAgent) return;
+  if (isResetCleanCloseInFlight(session.id)) return;
+  addResetCleanCloseInFlight(session.id);
+  try {
+    const outcome = await ResetCleanCloseAPI.coordinator(session.id, false);
+    if (!outcome.closed) {
+      if (coordinatorCloseModalHostAvailable()) {
+        setPendingCoordinatorClose({
+          sessionId: session.id,
+          name: session.name,
+          workingCount: outcome.workingCount,
+          mode: "reset-clean-close",
+          workgroupPath,
+        });
+      } else {
+        toastStore.error(
+          "Cannot confirm Reset - Clean - Close while team agents are still working.",
+        );
+      }
+      return;
+    }
+    await settleResetCleanCloseOutcome(outcome, workgroupPath);
+  } catch (err) {
+    console.error("reset_clean_close_coordinator failed:", err);
+    const detail = err instanceof Error ? err.message : String(err);
+    toastStore.error(`Reset - Clean - Close failed: ${detail}`);
+  } finally {
+    removeResetCleanCloseInFlight(session.id);
+  }
+}
+
 /** Confirm the pending cascade close (called from the modal). Consume-and-clear:
  *  the modal closes before the confirmed call awaits. Accepted (grinch F6, §7):
  *  a failed close leaves the team visibly running, so there is no false success. */
 export async function confirmPendingCoordinatorClose(): Promise<void> {
   const pending = pendingCoordinatorClose();
   if (!pending) return;
+  if (pending.mode !== "reset-clean-close") {
+    setPendingCoordinatorClose(null);
+    try {
+      await SessionAPI.closeCoordinator(pending.sessionId, true);
+    } catch (err) {
+      console.error("close_coordinator (confirmed) failed:", err);
+    }
+    return;
+  }
+  if (isResetCleanCloseInFlight(pending.sessionId)) return;
   setPendingCoordinatorClose(null);
+  addResetCleanCloseInFlight(pending.sessionId);
   try {
-    await SessionAPI.closeCoordinator(pending.sessionId, true);
+    const outcome = await ResetCleanCloseAPI.coordinator(pending.sessionId, true);
+    if (outcome.closed) {
+      await settleResetCleanCloseOutcome(outcome, pending.workgroupPath);
+    } else {
+      toastStore.error("Reset - Clean - Close did not complete.");
+    }
   } catch (err) {
-    console.error("close_coordinator (confirmed) failed:", err);
+    console.error("reset_clean_close_coordinator (confirmed) failed:", err);
+    const detail = err instanceof Error ? err.message : String(err);
+    toastStore.error(`Reset - Clean - Close failed: ${detail}`);
+  } finally {
+    removeResetCleanCloseInFlight(pending.sessionId);
   }
 }

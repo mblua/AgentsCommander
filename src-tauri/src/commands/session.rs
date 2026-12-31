@@ -1,6 +1,5 @@
 use crate::app_state::DetachedSessionsState;
 use crate::config::agent_config;
-use crate::config::coordinator_clocks::CoordinatorClocksState;
 use crate::config::sessions_persistence::persist_current_state;
 #[cfg(test)]
 use crate::config::settings::AppSettings;
@@ -44,7 +43,7 @@ use resume_probe::{
 #[cfg(test)]
 pub(crate) use resume_probe::{resolve_claude_projects_dir, transcript_id_from_args};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, Runtime, State};
+use tauri::{AppHandle, Manager, Runtime, State};
 use uuid::Uuid;
 mod agent_command;
 mod co_managed;
@@ -52,6 +51,7 @@ mod create;
 mod destroy;
 mod lifecycle;
 mod preflight;
+mod reset_clean_close;
 mod restart;
 mod restart_resume;
 mod resume_args;
@@ -127,6 +127,7 @@ use create::InitialLastPrompt;
 #[cfg(test)]
 use create::OwnedCreateAdmission;
 pub(crate) use destroy::background_destroy_session_inner;
+#[cfg(test)]
 use destroy::count_working_members;
 pub use destroy::destroy_session_inner;
 #[cfg(test)]
@@ -156,6 +157,7 @@ pub(crate) use preflight::test_run::{
     PreflightTestDeps, PreflightTestDraft, PreflightTestSnapshot, PreflightTestTarget,
 };
 pub(crate) use preflight::PreflightState;
+pub(crate) use reset_clean_close::dispatch as dispatch_reset_clean_close;
 pub(crate) use restart::carry_communication_for_restart;
 use restart::effective_create_skip_auto_resume;
 #[cfg(test)]
@@ -435,19 +437,6 @@ pub async fn destroy_session(
     destroy_session_inner(&app, uuid).await
 }
 
-async fn coordinator_cascade_close_enabled(app: &AppHandle) -> Result<bool, String> {
-    // E0716: bind the State to a local FIRST (matches auto_close.rs:115). The
-    // guard-bound-then-used-next-line form does NOT compile (the temporary State is
-    // dropped at the `;`, so the read guard dangles). `bool` is Copy.
-    let settings = app.state::<SettingsState>();
-    let enabled = settings
-        .current_read()
-        .await
-        .map_err(|error| error.to_string())?
-        .coordinator_cascade_close_enabled;
-    Ok(enabled)
-}
-
 /// #588 Manually close a coordinator (and, when the cascade setting is on, its
 /// team). Sets the MANUALLY-CLOSED marker on the coordinator regardless of the
 /// cascade setting. When cascade is on and confirmation has not been given and at
@@ -481,89 +470,25 @@ pub async fn close_coordinator(
         });
     }
 
-    let fqn = crate::config::teams::agent_fqn_from_path(&cwd);
-    let team_key = match fqn.rsplit_once('/') {
-        Some((team, _agent)) => team.to_string(),
-        None => String::new(),
-    };
-
-    let cascade = coordinator_cascade_close_enabled(&app).await?;
-    let pty_mgr = app.state::<Arc<Mutex<PtyManager>>>();
-
-    // LIVE-PTY members of THIS team, excluding the coordinator (decision 1; mirrors
-    // auto_close.rs:136-142). agent_team_members() includes EXITED/dormant records
-    // (exited sessions persist until destroy), so we filter on has_session to a live
-    // set ONCE and share it between the working-count gate and the destroy loop;
-    // dormant rows are never reaped. The std Mutex guard is taken AFTER the tokio
-    // read await and dropped at the block end, so no lock is held across an await.
-    let live_ids: Vec<Uuid> = {
-        let mgr = session_mgr.read().await;
-        let members = mgr.agent_team_members().await;
-        let pm = pty_mgr.lock().unwrap_or_else(|e| e.into_inner());
-        members
-            .into_iter()
-            .filter(|(mid, tk)| {
-                *mid != uuid && !team_key.is_empty() && *tk == team_key && pm.has_session(*mid)
-            })
-            .map(|(mid, _)| mid)
-            .collect()
-    };
-
-    // Confirmation gate: cascade ON, not yet confirmed, >=1 LIVE member working.
-    // Only the tokio read guard is held across the get_session awaits.
-    if cascade && !confirmed {
-        let mgr = session_mgr.read().await;
-        let mut member_states: Vec<(bool, bool)> = Vec::with_capacity(live_ids.len());
-        for mid in &live_ids {
-            // live_ids is pre-filtered to live PTYs, so `live` is true; the waiting
-            // flag is the authoritative session record (absent -> treat as idle so a
-            // vanished member never forces a modal).
-            let waiting = mgr
-                .get_session(*mid)
-                .await
-                .is_none_or(|s| s.waiting_for_input);
-            member_states.push((true, waiting));
-        }
-        let working_count = count_working_members(&member_states);
-        if working_count > 0 {
+    let plan = match destroy::prepare_coordinator_close_plan(&app, uuid, &cwd, confirmed).await? {
+        destroy::PreparedCoordinatorClose::NeedsConfirmation(working_count) => {
             return Ok(CoordinatorCloseOutcome {
                 closed: false,
                 working_count,
             });
         }
-    }
+        destroy::PreparedCoordinatorClose::Ready(plan) => plan,
+    };
 
     // Submit the complete cascade as one destruction transaction. The full
     // planned set is excluded from fallback ranking, member failures are known
     // before the one final manual selection, and no doomed sibling can become an
     // intermediate canonical target.
-    execute_manual_coordinator_destroy(&app, uuid, live_ids, cascade).await?;
+    execute_manual_coordinator_destroy(&app, uuid, plan.live_ids, plan.cascade).await?;
 
     // Set the manual marker on the coordinator FQN and persist immediately (this
     // command is not on the auto-close tick, so flush_clocks won't run).
-    if let Some(clocks) = app.try_state::<CoordinatorClocksState>() {
-        let now = chrono::Utc::now();
-        let newly = clocks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .mark_manually_closed(&fqn, now);
-        if newly {
-            let _ = app.emit(
-                "coordinator_manual_close_changed",
-                serde_json::json!({ "replicaPath": cwd, "manuallyClosedAt": now.to_rfc3339() }),
-            );
-            // also clear any stale auto-closed pill on the FE (mark_* cleared it
-            // server-side via the mutual-exclusion transition).
-            let _ = app.emit(
-                "coordinator_auto_close_changed",
-                serde_json::json!({ "replicaPath": cwd, "autoClosedAt": null }),
-            );
-        }
-        let snapshot = { clocks.lock().unwrap_or_else(|e| e.into_inner()).snapshot() };
-        if let Err(e) = crate::config::coordinator_clocks::save_map(&snapshot) {
-            log::warn!("[manual-close] clocks save failed: {e}");
-        }
-    }
+    destroy::record_coordinator_manual_close(&app, &plan.fqn, &cwd);
 
     Ok(CoordinatorCloseOutcome {
         closed: true,

@@ -50,6 +50,7 @@ export function renderProjectDialogs(
     findProjectByPath,
   }: DialogActions
 ) {
+  const isResetCleanClose = () => pendingCoordinatorClose()?.mode === "reset-clean-close";
   return (
     <>
       {/* Entity-creation / edit-loop modals + coding-agent pickers hoisted
@@ -238,14 +239,29 @@ export function renderProjectDialogs(
           <div class="modal-overlay" data-ac-testid="coordinatorClose.modal">
             <div class="agent-modal" style={{ "max-width": "380px" }}>
               <div class="agent-modal-header">
-                <span class="agent-modal-title">Close orchestrator?</span>
+                <span class="agent-modal-title">
+                  {isResetCleanClose()
+                    ? "Reset, clean, and close room?"
+                    : "Close orchestrator?"}
+                </span>
               </div>
               <div class="new-agent-form">
                 <p style={{ margin: "0", "line-height": "1.5", opacity: 0.85 }}>
                   <strong>{pendingCoordinatorClose()!.workingCount}</strong> team agent
                   {pendingCoordinatorClose()!.workingCount === 1 ? " is" : "s are"} still working.
-                  Closing <strong>{pendingCoordinatorClose()!.name}</strong> will also close the
-                  team.
+                  {" "}
+                  <Show
+                    when={isResetCleanClose()}
+                    fallback={
+                      <>
+                        Closing <strong>{pendingCoordinatorClose()!.name}</strong> will also close
+                        the team.
+                      </>
+                    }
+                  >
+                    Continuing will mark <strong>{pendingCoordinatorClose()!.name}</strong> to
+                    start fresh, clean TASK.md, and close the team.
+                  </Show>
                 </p>
               </div>
               <div class="new-agent-footer">
@@ -262,7 +278,7 @@ export function renderProjectDialogs(
                   data-ac-testid="coordinatorClose.confirm"
                   onClick={() => void confirmPendingCoordinatorClose()}
                 >
-                  Close team
+                  {isResetCleanClose() ? "Reset, clean & close" : "Close team"}
                 </button>
               </div>
             </div>

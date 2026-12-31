@@ -775,7 +775,7 @@ describe("ProjectPanel replica context menu — gray/red", () => {
       "New loop",
       "Add to Group",
       "Edit TASK title",
-      "Clear task title",
+      "Clear task title", "Reset - Clean - Close",
     ]);
 
     click(document.querySelector('[data-ac-testid="replica.coord-session.menu.repo.2"]')!);
