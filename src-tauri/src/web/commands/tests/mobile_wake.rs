@@ -6,8 +6,10 @@ use crate::pty::context_scrape::{
     ContextEventSink, ContextPatternSource, ContextPersistSink, ContextSample, ContextSampleSink,
     ContextScraper, ContextUsagePayload, ScreenRowsRead, ScreenRowsSource,
 };
+use crate::pty::idle_detector::IdleDetector;
 use crate::pty::input_route::BackendWriteAuthority;
-use crate::pty::output::PtyScreenSnapshot;
+use crate::pty::manager::PtyManager;
+use crate::pty::output::{PtyScreenSnapshot, SessionIoFanout, UI_HISTORY_REPLAY_PROLOGUE};
 use crate::session::selection::SelectionCoordinator;
 use crate::web::broadcast::WsOutMsg;
 use crate::web::commands::WsState;
@@ -16,7 +18,7 @@ use serde_json::{json, Value};
 use std::any::Any;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use uuid::Uuid;
 
 #[derive(Default)]
@@ -793,4 +795,193 @@ async fn temp_rooms_and_non_disruptive_mobile_wake_selection_parity() {
     .await;
     assert_activating_wake_flows(&state, &coordinator, &ids).await;
     crate::test_support::case_done(NAME, scenario);
+}
+
+struct FanoutProbeBackend {
+    fanout: SessionIoFanout,
+    pty_mgr: OnceLock<Weak<Mutex<PtyManager>>>,
+}
+
+impl FanoutProbeBackend {
+    fn new() -> Self {
+        let senders = Arc::new(Mutex::new(HashMap::new()));
+        let idle = IdleDetector::new(|_| {}, |_| {});
+        Self {
+            fanout: SessionIoFanout::new(senders, idle, None),
+            pty_mgr: OnceLock::new(),
+        }
+    }
+}
+
+impl PtyBackend for FanoutProbeBackend {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn spawn(&self, _spec: BackendSpawnSpec) -> BoxFuture<'_, Result<(), AppError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn write(&self, _: &BackendWriteAuthority, _: Uuid, _: &[u8]) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    fn resize(&self, _: Uuid, _: u16, _: u16) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    fn kill(&self, _: Uuid) -> Result<(), AppError> {
+        Ok(())
+    }
+
+    fn has_session(&self, id: Uuid) -> bool {
+        self.fanout.get_pty_size(id).is_some()
+    }
+
+    fn get_screen_snapshot(&self, id: Uuid) -> Option<PtyScreenSnapshot> {
+        self.fanout.get_screen_snapshot(id)
+    }
+
+    fn get_replay_snapshot(&self, id: Uuid) -> Option<PtyScreenSnapshot> {
+        let mgr = self.pty_mgr.get().and_then(Weak::upgrade).expect("pty_mgr");
+        assert!(
+            mgr.try_lock().is_ok(),
+            "PtyManager lock must be dropped before get_replay_snapshot"
+        );
+        self.fanout.get_replay_snapshot(id)
+    }
+
+    fn get_pty_size(&self, id: Uuid) -> Option<(u16, u16)> {
+        self.fanout.get_pty_size(id)
+    }
+
+    fn get_screen_rows(&self, _: Uuid) -> ScreenRowsRead {
+        ScreenRowsRead::Unavailable
+    }
+
+    fn register_response_watcher(&self, _: Uuid, _: String, _: PathBuf) {}
+
+    fn terminate_job_for_session(&self, _: Uuid) -> bool {
+        false
+    }
+
+    fn kill_all_jobs(&self) -> (usize, usize) {
+        (0, 0)
+    }
+}
+
+fn json_bytes(result: &Value, label: &str) -> Vec<u8> {
+    result["data"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{label} missing data array: {result}"))
+        .iter()
+        .map(|b| u8::try_from(b.as_u64().expect("byte")).expect("u8 byte"))
+        .collect()
+}
+
+#[tokio::test]
+async fn get_replay_snapshot_dispatches_real_history_drops_pty_mgr_lock_and_never_broadcasts() {
+    let backend = Arc::new(FanoutProbeBackend::new());
+    let (state, mut rx, _coordinator, _telegram) = ws_state_for_mobile_wake(
+        AppSettings::default(),
+        Arc::clone(&backend) as Arc<dyn PtyBackend>,
+        false,
+        None,
+    );
+    let _ = backend.pty_mgr.set(Arc::downgrade(&state.pty_mgr));
+    let id = Uuid::new_v4();
+    let idle = crate::session::profile::IdleTuning::DEFAULT;
+    let token = backend
+        .fanout
+        .register_session_for_test(id, idle, 24, 80)
+        .expect("register session");
+    let session_id = id.to_string();
+    for index in 0..60 {
+        let line = format!("ws-line-{index}\r\n");
+        backend
+            .fanout
+            .handle_output(&token, &session_id, line.as_bytes());
+    }
+    state
+        .pty_mgr
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .record_route(id, SessionBackendKind::LocalProcess);
+
+    let args = json!({ "sessionId": session_id });
+    let replay = dispatch(&state, 50, "get_replay_snapshot", &args).await;
+    let result = require_ok_result(&replay, "get_replay_snapshot");
+    assert_eq!(result["sessionId"], json!(session_id));
+    assert_eq!(
+        (&result["rows"], &result["cols"], &result["sequence"]),
+        (&json!(24), &json!(80), &json!(60))
+    );
+    let data = json_bytes(result, "get_replay_snapshot");
+    assert!(data.starts_with(UI_HISTORY_REPLAY_PROLOGUE));
+    let text = String::from_utf8_lossy(&data);
+    assert!(text.contains("ws-line-0\r\n") && text.contains("ws-line-59"));
+    assert!(rx.try_recv().is_err(), "zero WS broadcast on replay");
+
+    let viewport = dispatch(&state, 51, "get_screen_snapshot", &args).await;
+    let vp_data = json_bytes(require_ok_result(&viewport, "viewport"), "viewport");
+    assert!(!vp_data.starts_with(UI_HISTORY_REPLAY_PROLOGUE));
+    assert!(!String::from_utf8_lossy(&vp_data).contains("ws-line-0\r\n"));
+
+    let sub = dispatch(&state, 52, "subscribe_session", &args).await;
+    assert_eq!(
+        sub,
+        json!({ "id": 52, "result": { "rows": 24, "cols": 80 } })
+    );
+    assert!(matches!(rx.try_recv(), Ok(WsOutMsg::Binary(_))));
+
+    let unknown_args = json!({ "sessionId": Uuid::new_v4().to_string() });
+    let unknown = dispatch(&state, 53, "get_replay_snapshot", &unknown_args).await;
+    assert_eq!(unknown, json!({ "id": 53, "result": null }));
+
+    let bad = json!({ "sessionId": "not-a-uuid" });
+    assert_error_contains(&state, "get_replay_snapshot", &bad, "invalid").await;
+    assert_error_contains(&state, "get_replay_snapshot", &json!({}), "sessionId").await;
+}
+
+#[tokio::test]
+async fn get_replay_snapshot_defaults_to_screen_snapshot_for_unoverridden_backends() {
+    let backend = Arc::new(MockMobilePtyBackend::default());
+    let (state, _rx, _coordinator, _telegram) = ws_state_for_mobile_wake(
+        AppSettings::default(),
+        Arc::clone(&backend) as Arc<dyn PtyBackend>,
+        false,
+        None,
+    );
+    let id = Uuid::new_v4();
+    let frame = b"mock-fallback-frame".to_vec();
+    backend.seed_snapshot(
+        id,
+        PtyScreenSnapshot {
+            data: frame.clone(),
+            rows: 24,
+            cols: 80,
+            sequence: 9,
+        },
+    );
+    state
+        .pty_mgr
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .record_route(id, SessionBackendKind::LocalProcess);
+
+    let args = json!({ "sessionId": id.to_string() });
+    let resp = dispatch(&state, 60, "get_replay_snapshot", &args).await;
+    assert_eq!(
+        resp,
+        json!({
+            "id": 60,
+            "result": {
+                "sessionId": id.to_string(),
+                "data": frame,
+                "rows": 24,
+                "cols": 80,
+                "sequence": 9,
+            }
+        })
+    );
 }

@@ -4,7 +4,6 @@ import { projectColorStyle } from "../../shared/project-color";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
   click,
-  input,
   installBrowserDomStubs,
   renderWithFakeTransport,
   resetUiStoresForTests,
@@ -17,12 +16,13 @@ import { sessionsStore } from "../../sidebar/stores/sessions";
 
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
-    cols = 80;
-    rows = 24;
+    cols = 80; rows = 24;
+    buffer = { active: { type: "normal", baseY: 0, viewportY: 0, cursorY: 0, getLine: () => undefined } };
     open(): void {}
     resize(c: number, r: number): void { this.cols = c; this.rows = r; }
     reset(): void {}
-    write(): void {}
+    write(_d?: unknown, cb?: () => void): void { cb?.(); }
+    scrollToBottom(): void {} scrollLines(): void {}
     onData() { return { dispose: () => {} }; }
     dispose(): void {}
   },
@@ -110,7 +110,7 @@ function setupBaseTransport(pendingCount = 0): FakeTransport {
         ? [{ roomKey: key, count: pendingCount, blocking: true, question: "Proceed?" }]
         : [],
   });
-  fake.onInvoke("get_screen_snapshot", (args) => ({
+  fake.onInvoke("get_replay_snapshot", (args) => ({
     sessionId: String(args.sessionId),
     data: [79, 75],
     cols: 120,
@@ -246,8 +246,8 @@ describe("MobileTerminalView (P06)", () => {
     activeCleanup = rendered.cleanup;
 
     await waitFor(() => {
-      expect(fake.callsFor("get_screen_snapshot")).toContainEqual({
-        cmd: "get_screen_snapshot",
+      expect(fake.callsFor("get_replay_snapshot")).toContainEqual({
+        cmd: "get_replay_snapshot",
         args: { sessionId: "sess-orch" },
       });
     });
@@ -269,8 +269,8 @@ describe("MobileTerminalView (P06)", () => {
     click(uiPill);
 
     await waitFor(() => {
-      expect(fake.callsFor("get_screen_snapshot")).toContainEqual({
-        cmd: "get_screen_snapshot",
+      expect(fake.callsFor("get_replay_snapshot")).toContainEqual({
+        cmd: "get_replay_snapshot",
         args: { sessionId: "sess-ui" },
       });
     });
@@ -304,8 +304,8 @@ describe("MobileTerminalView (P06)", () => {
     activeCleanup = rendered.cleanup;
 
     await waitFor(() => {
-      expect(fake.callsFor("get_screen_snapshot")).toContainEqual({
-        cmd: "get_screen_snapshot",
+      expect(fake.callsFor("get_replay_snapshot")).toContainEqual({
+        cmd: "get_replay_snapshot",
         args: { sessionId: "sess-1" },
       });
     });
@@ -316,8 +316,8 @@ describe("MobileTerminalView (P06)", () => {
     sessionsStore.setSessions([s1Exited, s2Live]);
 
     await waitFor(() => {
-      expect(fake.callsFor("get_screen_snapshot")).toContainEqual({
-        cmd: "get_screen_snapshot",
+      expect(fake.callsFor("get_replay_snapshot")).toContainEqual({
+        cmd: "get_replay_snapshot",
         args: { sessionId: "sess-2" },
       });
     });
@@ -338,7 +338,7 @@ describe("MobileTerminalView (P06)", () => {
     expect(fake.callsFor("restart_session")).toEqual([]);
   });
 
-  it("sends exact quick-key bytes, composer prompt + CR, and invokes QB callback", async () => {
+  it("sends exact quick-key bytes, omits composer/send, and invokes QB callback", async () => {
     const orch = makeRoomSession("sess-live", ORCH_REPLICA);
     sessionsStore.setSessions([orch]);
 
@@ -362,6 +362,9 @@ describe("MobileTerminalView (P06)", () => {
       ).toBe("QB (2)");
     });
 
+    expect(rendered.root.querySelector('[data-ac-testid="mobile.terminal.composer"]')).toBeNull();
+    expect(rendered.root.querySelector('[data-ac-testid="mobile.terminal.send"]')).toBeNull();
+
     const expectedKeys: Array<[string, number[]]> = [
       ["esc", [0x1b]],
       ["ctrl-c", [0x03]],
@@ -376,29 +379,13 @@ describe("MobileTerminalView (P06)", () => {
       click(btn);
     }
 
-    const composer = rendered.root.querySelector<HTMLInputElement>(
-      '[data-ac-testid="mobile.terminal.composer"]',
-    )!;
-    const sendBtn = rendered.root.querySelector<HTMLButtonElement>(
-      '[data-ac-testid="mobile.terminal.send"]',
-    )!;
-    input(composer, "run checks");
-    click(sendBtn);
-
-    expect(composer.value).toBe("");
-    const encodedPrompt = Array.from(new TextEncoder().encode("run checks\r"));
     await waitFor(() => {
-      expect(fake.callsFor("pty_write")).toHaveLength(6);
-      expect(fake.callsFor("set_last_prompt")).toHaveLength(1);
+      expect(fake.callsFor("pty_write")).toHaveLength(5);
     });
-    expect(fake.callsFor("pty_write").map((c) => c.args.data)).toEqual([
-      ...expectedKeys.map(([, bytes]) => bytes),
-      encodedPrompt,
-    ]);
-    expect(fake.lastCall("set_last_prompt")?.args).toEqual({
-      id: "sess-live",
-      text: "run checks",
-    });
+    expect(fake.callsFor("pty_write").map((c) => c.args.data)).toEqual(
+      expectedKeys.map(([, bytes]) => bytes),
+    );
+    expect(fake.callsFor("set_last_prompt")).toEqual([]);
 
     click(rendered.root.querySelector('[data-ac-testid="mobile.terminal.qb"]')!);
     expect(onOpenQuestions).toHaveBeenCalledWith({
@@ -465,8 +452,8 @@ describe("MobileTerminalView (P06)", () => {
       expect(
         rendered.root.querySelector('[data-ac-testid="mobile.terminal.offline"]'),
       ).toBeNull();
-      expect(fake.callsFor("get_screen_snapshot")).toContainEqual({
-        cmd: "get_screen_snapshot",
+      expect(fake.callsFor("get_replay_snapshot")).toContainEqual({
+        cmd: "get_replay_snapshot",
         args: { sessionId: "sess-new-uuid" },
       });
     });

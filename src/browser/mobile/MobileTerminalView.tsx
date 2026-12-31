@@ -10,7 +10,7 @@ import {
   untrack,
   type Component,
 } from "solid-js";
-import { PtyAPI, SessionAPI } from "../../shared/ipc";
+import { PtyAPI } from "../../shared/ipc";
 import { sessionProfileBadge } from "../../shared/profile-utils";
 import { projectColorStyle, type ProjectColor } from "../../shared/project-color";
 import { useQuestionBoardCounts } from "../../shared/question-board-counts";
@@ -49,7 +49,6 @@ export interface MobileTerminalViewProps {
 
 const ROOT_KEY = "__root__";
 const TEMP_KEY = "__temp__";
-const encoder = new TextEncoder();
 
 const QUICK_KEYS = [
   { id: "esc", label: "Esc", bytes: new Uint8Array([0x1b]) },
@@ -151,7 +150,6 @@ const MobileTerminalView: Component<MobileTerminalViewProps> = (props) => {
   );
   const [waking, setWaking] = createSignal(false);
   const [wakeError, setWakeError] = createSignal<string | null>(null);
-  const [draft, setDraft] = createSignal("");
 
   let disposed = false;
   onCleanup(() => {
@@ -166,7 +164,6 @@ const MobileTerminalView: Component<MobileTerminalViewProps> = (props) => {
           resolveInitialReplicaKey(target, untrack(() => sessionsStore.sessions)),
         );
         setWakeError(null);
-        setDraft("");
       },
       { defer: true },
     ),
@@ -341,20 +338,6 @@ const MobileTerminalView: Component<MobileTerminalViewProps> = (props) => {
     });
   };
 
-  const handleComposerSubmit = (event: Event): void => {
-    event.preventDefault();
-    const sid = liveSessionId();
-    const text = draft().trim();
-    if (!sid || !text) return;
-    setDraft("");
-    void PtyAPI.write(sid, encoder.encode(`${text}\r`)).catch((error) => {
-      console.warn("[mobile-terminal] composer write failed:", error);
-    });
-    void SessionAPI.setLastPrompt(sid, text).catch((error) => {
-      console.warn("[mobile-terminal] setLastPrompt failed:", error);
-    });
-  };
-
   const isPillActive = (replicaPath: string): boolean => {
     const selectedNorm = normalizePath(selectedReplicaKey());
     if (selectedNorm) {
@@ -508,28 +491,6 @@ const MobileTerminalView: Component<MobileTerminalViewProps> = (props) => {
             </button>
           </Show>
         </div>
-      </Show>
-
-      <Show when={liveSessionId() !== null}>
-        <form class="mt-composer" onSubmit={handleComposerSubmit}>
-          <input
-            type="text"
-            class="mt-composer-input"
-            placeholder="Send message to terminal..."
-            aria-label="Send message to terminal"
-            value={draft()}
-            data-ac-testid="mobile.terminal.composer"
-            onInput={(event) => setDraft(event.currentTarget.value)}
-          />
-          <button
-            type="submit"
-            class="mt-send-btn"
-            data-ac-testid="mobile.terminal.send"
-            disabled={draft().trim().length === 0}
-          >
-            Send
-          </button>
-        </form>
       </Show>
     </section>
   );
