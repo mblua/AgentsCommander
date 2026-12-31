@@ -7,6 +7,7 @@ pub(crate) mod git;
 pub(crate) mod github;
 pub(crate) mod harness;
 pub(crate) mod host;
+pub(crate) mod tailscale;
 
 use std::process::{self, Command};
 

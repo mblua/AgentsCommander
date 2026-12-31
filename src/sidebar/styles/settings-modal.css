@@ -487,6 +487,94 @@ html.light-theme .settings-api-client-warning {
   color: #b45309;
 }
 
+.settings-web-remote-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.settings-web-remote-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-web-remote-url {
+  font-family: "Cascadia Code", "JetBrains Mono", monospace;
+  font-size: 11px;
+  color: var(--sidebar-fg);
+  overflow-wrap: anywhere;
+}
+
+.settings-web-remote-badge {
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--sidebar-surface);
+  border: 1px solid var(--sidebar-border);
+  color: var(--sidebar-accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.settings-web-remote-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.settings-web-remote-status {
+  font-size: 11px;
+  color: var(--sidebar-fg-dim);
+}
+
+.settings-web-remote-warning {
+  color: #fbbf24;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.settings-web-remote-error {
+  color: #f87171;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.settings-web-remote-tailscale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--sidebar-fg-dim);
+}
+
+.settings-web-remote-cmd {
+  font-family: "Cascadia Code", "JetBrains Mono", monospace;
+  font-size: 11px;
+  color: var(--sidebar-fg);
+  background: var(--sidebar-surface);
+  border: 1px solid var(--sidebar-border);
+  border-radius: var(--radius-sm);
+  padding: 1px 6px;
+}
+
+.settings-web-remote-loopback {
+  color: #fbbf24;
+  font-size: 11px;
+}
+
+html.light-theme .settings-web-remote-warning,
+html.light-theme .settings-web-remote-loopback {
+  color: #8a6400;
+}
+
+html.light-theme .settings-web-remote-error {
+  color: #b91c1c;
+}
+
 .settings-agent-actions {
   display: flex;
   gap: var(--spacing-xs);

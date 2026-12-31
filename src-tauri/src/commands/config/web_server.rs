@@ -212,50 +212,32 @@ pub(crate) fn web_remote_url(bind: &str, port: u16, token: &str) -> Result<Strin
     web_page_url(bind, port, token, "browser")
 }
 
+pub(crate) fn parse_bind_ip(bind: &str) -> Result<IpAddr, String> {
+    let parsed = if let Some(inner) = bind.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        inner.parse::<Ipv6Addr>().map(IpAddr::V6)
+    } else {
+        bind.parse::<IpAddr>()
+    };
+    parsed.map_err(|error| format!("Invalid web server bind address '{bind}': {error}"))
+}
+
+pub(crate) fn local_browser_base_url(bind: &str, port: u16) -> Result<String, String> {
+    let destination_ip = match parse_bind_ip(bind)? {
+        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ip => ip,
+    };
+    Ok(format!("http://{}", SocketAddr::new(destination_ip, port)))
+}
+
 pub(crate) fn web_page_url(
     bind: &str,
     port: u16,
     token: &str,
     window: &str,
 ) -> Result<String, String> {
-    let destination_ip = match bind
-        .parse::<IpAddr>()
-        .map_err(|error| format!("Invalid web server bind address '{bind}': {error}"))?
-    {
-        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
-        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
-        ip => ip,
-    };
-    let socket_addr = SocketAddr::new(destination_ip, port);
-
-    Ok(format!(
-        "http://{socket_addr}/?window={window}&remoteToken={token}"
-    ))
-}
-
-/// URL of the web page `window` with the persisted web token, only while this app process
-/// owns the running web server (checked before and after building the URL).
-pub(crate) fn authorized_web_page_url(
-    ws_handle: &WebServerHandle,
-    window: &str,
-) -> Result<String, String> {
-    let settings = load_settings();
-    let authorized = ensure_web_remote_open_allowed(&settings, ws_handle)?;
-
-    let token = crate::web::auth::read_persisted_web_token(crate::config::config_dir().as_deref())?;
-
-    let (bind, port) = authorized
-        .endpoint
-        .as_ref()
-        .ok_or("Web server is not owned by this app process")?;
-    let url = web_page_url(bind, *port, token.trim(), window)?;
-
-    let current_settings = load_settings();
-    let revalidated = ensure_web_remote_open_allowed(&current_settings, ws_handle)?;
-    if revalidated != authorized {
-        return Err("Web server is not owned by this app process".into());
-    }
-    Ok(url)
+    let base = local_browser_base_url(bind, port)?;
+    Ok(format!("{base}/?window={window}&remoteToken={token}"))
 }
 
 /// URL of the web page `window` on the server this app process is running, whatever the saved
@@ -269,13 +251,6 @@ pub(crate) fn running_web_page_url(app: &tauri::AppHandle, window: &str) -> Resu
         }
         _ => Err("The web server is not running. Try again.".into()),
     }
-}
-
-#[tauri::command]
-pub async fn open_web_remote(ws_handle: State<'_, WebServerHandle>) -> Result<(), String> {
-    let url = authorized_web_page_url(&ws_handle, "browser")?;
-    open::that(&url).map_err(|e| format!("Failed to open browser: {e}"))?;
-    Ok(())
 }
 
 #[tauri::command]

@@ -38,6 +38,7 @@ import IpcBlackBoxSetting from "./settings/IpcBlackBoxSetting";
 import Skills from "./settings/ProjectSkillSeedingSettings";
 import LanguageSetting from "./settings/LanguageSetting";
 import WindowBehaviorSettings from "./settings/WindowBehaviorSettings";
+import WebRemoteSettingsSection from "./settings/WebRemoteSettingsSection";
 import { selectSessionWindow } from "../../shared/context-history";
 import {
   TIMEOUT_SAVE_ERROR, isTimeoutKeyOfAgent, parseTimeoutInput, timeoutKey,
@@ -2370,64 +2371,6 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
       }
     };
 
-  const renderWebRemoteSection = () => (
-    <div class="settings-section">
-      <div class="settings-section-title">Web Remote Access</div>
-      <label data-ac-setting="webServerEnabled" class="settings-checkbox-field">
-        <input
-          type="checkbox"
-          class="settings-checkbox"
-          checked={settings.data!.webServerEnabled}
-          onChange={(e) =>
-            updateField("webServerEnabled", e.currentTarget.checked)
-          }
-        />
-        <span>Enable web server</span>
-      </label>
-      <Show when={settings.data!.webServerEnabled}>
-        <div style="display: flex; gap: 6px; margin-top: 6px; align-items: center;">
-          <button
-            class="settings-add-btn"
-            onClick={async () => {
-              try {
-                const running = await SettingsAPI.getWebServerStatus();
-                if (running) {
-                  await SettingsAPI.stopWebServer();
-                  setWebServerRunning(false);
-                } else {
-                  // #1453 - start_web_server returns false when the bind
-                  // fails, so ignoring it reported a running server that
-                  // never bound.
-                  const ok = await SettingsAPI.startWebServer();
-                  setWebServerRunning(ok);
-                }
-              } catch (err) {
-                console.error("Web server toggle failed:", err);
-              }
-            }}
-          >
-            {webServerRunning() ? "Stop Server" : "Start Server"}
-          </button>
-          <button
-            class="settings-add-btn"
-            disabled={!webServerRunning()}
-            style={!webServerRunning() ? "opacity: 0.4; cursor: default;" : ""}
-            onClick={() => {
-              SettingsAPI.openWebRemote().catch((err) =>
-                console.error("Failed to open web remote:", err)
-              );
-            }}
-          >
-            Open in Browser
-          </button>
-          <span style={`font-size: 11px; opacity: 0.6;`}>
-            {webServerRunning() ? "● Running" : "○ Stopped"}
-          </span>
-        </div>
-      </Show>
-    </div>
-  );
-
   // #2704 - Hide inactive panes to preserve drafts, hints, mint results and testids.
   const generalPane = (id: GeneralCategoryId, children: JSX.Element) => (
     <section
@@ -3338,7 +3281,14 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
               </div>
             </div>
 
-            {renderWebRemoteSection()}
+            <WebRemoteSettingsSection
+              enabled={settings.data!.webServerEnabled}
+              bind={settings.data!.webServerBind}
+              port={settings.data!.webServerPort}
+              running={webServerRunning()}
+              onEnabledChange={(checked) => updateField("webServerEnabled", checked)}
+              onRunningChange={setWebServerRunning}
+            />
           </>)}
           {generalPane("system", <>
             <div class="settings-section">

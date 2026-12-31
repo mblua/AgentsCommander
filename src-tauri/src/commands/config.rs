@@ -103,19 +103,24 @@ pub(crate) use profile_selection::{
     preview_selection_lock_removal_inner, set_replica_selection_default_inner,
 };
 
+mod web_remote;
+pub(crate) use self::web_remote::dispatch_web_remote;
+pub use self::web_remote::{
+    __cmd__open_web_remote, __tauri_command_name_open_web_remote, open_web_remote,
+};
+
 mod web_server;
 pub use self::web_server::{
     __cmd__api_server_status, __cmd__get_web_server_owned_status, __cmd__get_web_server_status,
-    __cmd__list_web_server_interfaces, __cmd__mint_api_client, __cmd__open_web_remote,
-    __cmd__start_api_server, __cmd__start_web_server, __cmd__stop_api_server,
-    __cmd__stop_web_server, __tauri_command_name_api_server_status,
-    __tauri_command_name_get_web_server_owned_status, __tauri_command_name_get_web_server_status,
-    __tauri_command_name_list_web_server_interfaces, __tauri_command_name_mint_api_client,
-    __tauri_command_name_open_web_remote, __tauri_command_name_start_api_server,
+    __cmd__list_web_server_interfaces, __cmd__mint_api_client, __cmd__start_api_server,
+    __cmd__start_web_server, __cmd__stop_api_server, __cmd__stop_web_server,
+    __tauri_command_name_api_server_status, __tauri_command_name_get_web_server_owned_status,
+    __tauri_command_name_get_web_server_status, __tauri_command_name_list_web_server_interfaces,
+    __tauri_command_name_mint_api_client, __tauri_command_name_start_api_server,
     __tauri_command_name_start_web_server, __tauri_command_name_stop_api_server,
     __tauri_command_name_stop_web_server, api_server_status, get_web_server_owned_status,
-    get_web_server_status, list_web_server_interfaces, mint_api_client, open_web_remote,
-    start_api_server, start_web_server, stop_api_server, stop_web_server,
+    get_web_server_status, list_web_server_interfaces, mint_api_client, start_api_server,
+    start_web_server, stop_api_server, stop_web_server,
 };
 pub(crate) use self::web_server::{
     begin_loopback_web_server_start, begin_web_server_start, is_tcp_listening,
