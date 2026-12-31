@@ -280,7 +280,17 @@ describe("WebServerMenu Tailscale URL, Copy URL, and Serve hint", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(m.fake.callsFor("copy_web_remote_url")).toHaveLength(1);
     expect(m.q("titlebar.webserver.copyUrl")?.textContent).toContain("Copied");
+    expect(vi.getTimerCount()).toBe(1);
 
+    m.setOpen(false);
+    expect(vi.getTimerCount()).toBe(0);
+    m.setOpen(true);
+    expect(m.q("titlebar.webserver.copyUrl")?.textContent).toContain("Copy URL");
+    expect(m.q("titlebar.webserver.copyUrl")?.textContent).not.toContain("Copied");
+
+    click(m.q("titlebar.webserver.copyUrl")!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(m.q("titlebar.webserver.copyUrl")?.textContent).toContain("Copied");
     await vi.advanceTimersByTimeAsync(1500);
     expect(m.q("titlebar.webserver.copyUrl")?.textContent).toContain("Copy URL");
     vi.useRealTimers();
@@ -296,16 +306,21 @@ describe("WebServerMenu Tailscale URL, Copy URL, and Serve hint", () => {
     await waitFor(() => {
       expect(closedRace.q<HTMLButtonElement>("titlebar.webserver.copyUrl")?.disabled).toBe(false);
     });
+    vi.useFakeTimers();
     click(closedRace.q("titlebar.webserver.copyUrl")!);
-    await waitFor(() => expect(closedRace.fake.callsFor("copy_web_remote_url")).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(closedRace.fake.callsFor("copy_web_remote_url")).toHaveLength(1);
+    expect(closedRace.q("titlebar.webserver.copyUrl")?.textContent).toContain("Copy URL");
+    expect(closedRace.q("titlebar.webserver.copyUrl")?.textContent).not.toContain("Copied");
     closedRace.setOpen(false);
     copyGate.done();
     await Promise.resolve();
     await Promise.resolve();
+    expect(vi.getTimerCount()).toBe(0);
     closedRace.setOpen(true);
-    await waitFor(() => expect(closedRace.q("titlebar.webserver.copyUrl")).toBeTruthy());
     expect(closedRace.q("titlebar.webserver.copyUrl")?.textContent).toContain("Copy URL");
     expect(closedRace.q("titlebar.webserver.copyUrl")?.textContent).not.toContain("Copied");
+    vi.useRealTimers();
     disposes.pop()?.();
 
     const negativeCases: Array<[string, MenuFixtureOptions]> = [
@@ -444,5 +459,65 @@ describe("WebServerMenu Tailscale URL, Copy URL, and Serve hint", () => {
       expect(m.root.querySelector(".webserver-url")?.textContent).toBe("http://127.0.0.1:9000");
     });
     expect(m.q("titlebar.webserver.tailscaleBadge")).toBeNull();
+  });
+
+  it("drops stale accessInfo immediately when bind changes with the same port", async () => {
+    const afterBind = makeGate<WebRemoteAccessInfo>();
+    let probeCount = 0;
+    const m = mountMenu({
+      settings: { webServerEnabled: false, webServerBind: "127.0.0.1", webServerPort: 8765 },
+      status: makeStatus("stopped", { bind: "127.0.0.1", port: 8765 }),
+      access: () => {
+        probeCount += 1;
+        return probeCount === 1 ? Promise.resolve(accessPayload()) : afterBind.promise;
+      },
+    });
+    m.setOpen(true);
+    await waitFor(() => {
+      expect(m.root.querySelector(".webserver-url")?.textContent).toBe(`https://${DNS_HOST}`);
+    });
+
+    click(m.q("titlebar.webserver.editAddr")!);
+    await waitFor(() => expect(m.q("titlebar.webserver.bindPanel")).toBeTruthy());
+    input(m.q<HTMLInputElement>("titlebar.webserver.addrInput")!, "192.168.1.50");
+    click(m.q("titlebar.webserver.addrUse")!);
+
+    await waitFor(() => {
+      expect(m.root.querySelector(".webserver-url")?.textContent).toBe(
+        "http://192.168.1.50:8765",
+      );
+    });
+    expect(m.q("titlebar.webserver.tailscaleBadge")).toBeNull();
+  });
+
+  it("clears Copied when a repeat Copy URL click fails within the feedback window", async () => {
+    let copyAttempts = 0;
+    const m = mountMenu({
+      settings: { webServerEnabled: true },
+      status: makeStatus("ownedRunning"),
+      copyUrl: () => {
+        copyAttempts += 1;
+        if (copyAttempts === 1) return Promise.resolve();
+        return Promise.reject(new Error("second copy failed"));
+      },
+    });
+    m.setOpen(true);
+    await waitFor(() => {
+      expect(m.q<HTMLButtonElement>("titlebar.webserver.copyUrl")?.disabled).toBe(false);
+    });
+
+    click(m.q("titlebar.webserver.copyUrl")!);
+    await waitFor(() => {
+      const btn = m.q<HTMLButtonElement>("titlebar.webserver.copyUrl");
+      expect(btn?.textContent).toContain("Copied");
+      expect(btn?.disabled).toBe(false);
+    });
+
+    click(m.q("titlebar.webserver.copyUrl")!);
+    await waitFor(() => {
+      expect(m.q("titlebar.webserver.error")?.textContent).toContain("second copy failed");
+    });
+    expect(m.q("titlebar.webserver.copyUrl")?.textContent).toContain("Copy URL");
+    expect(m.q("titlebar.webserver.copyUrl")?.textContent).not.toContain("Copied");
   });
 });

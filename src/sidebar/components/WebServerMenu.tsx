@@ -548,6 +548,7 @@ const WebServerMenu: Component<WebServerMenuProps> = (props) => {
 
   const handleCopyUrl = () => {
     if (busy() || !canOpenBrowser()) return;
+    clearCopyFeedback();
     runExclusive(async (revision) => {
       if (!canOpenBrowser()) return;
       await WebRemoteAPI.copyUrl();

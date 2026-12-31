@@ -30,6 +30,7 @@ const WebRemoteSettingsSection: Component<WebRemoteSettingsSectionProps> = (prop
   const [copied, setCopied] = createSignal(false);
   const [copyError, setCopyError] = createSignal("");
   let accessInfoSeq = 0;
+  let copySeq = 0;
   let copyTimer: number | undefined;
   let disposed = false;
 
@@ -43,14 +44,17 @@ const WebRemoteSettingsSection: Component<WebRemoteSettingsSectionProps> = (prop
   onCleanup(() => {
     disposed = true;
     accessInfoSeq += 1;
+    copySeq += 1;
     clearCopyTimer();
   });
 
   createEffect(() => {
     if (!props.enabled) {
       accessInfoSeq += 1;
+      copySeq += 1;
       setAccessInfo(null);
       clearCopyTimer();
+      setCopying(false);
       setCopied(false);
       setCopyError("");
       return;
@@ -123,11 +127,14 @@ const WebRemoteSettingsSection: Component<WebRemoteSettingsSectionProps> = (prop
 
   const handleCopyUrl = async () => {
     if (!props.running || copying()) return;
+    const seq = ++copySeq;
+    clearCopyTimer();
+    setCopied(false);
     setCopyError("");
     setCopying(true);
     try {
       await WebRemoteAPI.copyUrl();
-      if (disposed || !props.enabled) return;
+      if (disposed || !props.enabled || seq !== copySeq) return;
       clearCopyTimer();
       setCopied(true);
       copyTimer = window.setTimeout(() => {
@@ -135,12 +142,13 @@ const WebRemoteSettingsSection: Component<WebRemoteSettingsSectionProps> = (prop
         setCopied(false);
       }, COPY_FEEDBACK_MS);
     } catch (err) {
-      if (!disposed) {
+      if (!disposed && props.enabled && seq === copySeq) {
+        clearCopyTimer();
         setCopied(false);
         setCopyError(err instanceof Error ? err.message : String(err));
       }
     } finally {
-      if (!disposed) setCopying(false);
+      if (!disposed && seq === copySeq) setCopying(false);
     }
   };
 

@@ -15,10 +15,12 @@ const activeCleanups: Array<() => void> = [];
 
 function pendingBox<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
     resolve = res;
+    reject = rej;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 function renderSection(init: {
@@ -151,12 +153,65 @@ describe("WebRemoteSettingsSection", () => {
 
     click(view.byId("settings.webRemote.copyUrl")!);
     expect(view.byId("settings.webRemote.copyError")).toBeNull();
+    expect(view.byId("settings.webRemote.copyUrl")?.textContent).toBe("Copy URL");
     expect(view.byId<HTMLButtonElement>("settings.webRemote.copyUrl")?.disabled).toBe(true);
 
     retryGate.resolve();
     await waitFor(() => {
       expect(view.byId("settings.webRemote.copyUrl")?.textContent).toBe("Copied");
     });
+  });
+
+  it("ignores copy failure after disable and clears Copied timer on repeat click", async () => {
+    const firstGate = pendingBox<void>();
+    let copyRun = 0;
+    const disabledView = renderSection({
+      enabled: true,
+      running: true,
+      copyUrl: () => firstGate.promise,
+    });
+    await waitFor(() => expect(disabledView.byId("settings.webRemote.copyUrl")).toBeTruthy());
+
+    click(disabledView.byId("settings.webRemote.copyUrl")!);
+    await waitFor(() => expect(disabledView.fake.callsFor("copy_web_remote_url")).toHaveLength(1));
+    disabledView.setEnabled(false);
+    firstGate.reject(new Error("late failure while hidden"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    disabledView.setEnabled(true);
+    await waitFor(() => expect(disabledView.byId("settings.webRemote.copyUrl")).toBeTruthy());
+    expect(disabledView.byId("settings.webRemote.copyError")).toBeNull();
+    activeCleanups.pop()?.();
+
+    const secondGate = pendingBox<void>();
+    const repeatView = renderSection({
+      enabled: true,
+      running: true,
+      copyUrl: () => {
+        copyRun += 1;
+        return copyRun === 1 ? Promise.resolve() : secondGate.promise;
+      },
+    });
+    await waitFor(() => expect(repeatView.byId("settings.webRemote.copyUrl")).toBeTruthy());
+
+    vi.useFakeTimers();
+    click(repeatView.byId("settings.webRemote.copyUrl")!);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(repeatView.byId("settings.webRemote.copyUrl")?.textContent).toBe("Copied");
+    expect(vi.getTimerCount()).toBe(1);
+
+    click(repeatView.byId("settings.webRemote.copyUrl")!);
+    expect(repeatView.byId("settings.webRemote.copyUrl")?.textContent).toBe("Copy URL");
+    expect(vi.getTimerCount()).toBe(0);
+
+    secondGate.reject(new Error("repeat settings copy failed"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(repeatView.byId("settings.webRemote.copyError")?.textContent).toContain(
+      "repeat settings copy failed",
+    );
+    expect(repeatView.byId("settings.webRemote.copyUrl")?.textContent).toBe("Copy URL");
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("drops stale accessInfo on (bind, port) change and renders needsServe cmd", async () => {
@@ -206,6 +261,80 @@ describe("WebRemoteSettingsSection", () => {
       );
     });
     expect(view.root.textContent).toContain("Switch bind to Localhost only (127.0.0.1) first.");
+  });
+
+  it("drops stale accessInfo when bind changes with the same port", async () => {
+    const afterBind = pendingBox<WebRemoteAccessInfo>();
+    let probes = 0;
+    const view = renderSection({
+      enabled: true,
+      bind: "127.0.0.1",
+      port: 8765,
+      running: true,
+      access: () => {
+        probes += 1;
+        if (probes === 1) {
+          return Promise.resolve({
+            displayUrl: `https://${TAILNET_HOST}`,
+            tailscaleState: "serveActive",
+            serveCommand: null,
+            serveRequiresLoopbackBind: false,
+            bind: "127.0.0.1",
+            port: 8765,
+          });
+        }
+        return afterBind.promise;
+      },
+    });
+    await waitFor(() => {
+      expect(view.byId("settings.webRemote.url")?.textContent).toBe(`https://${TAILNET_HOST}`);
+    });
+
+    view.setBind("192.168.1.50");
+    await waitFor(() => {
+      expect(view.byId("settings.webRemote.url")?.textContent).toBe("http://192.168.1.50:8765");
+    });
+  });
+
+  it("keeps the newer probe when an earlier Settings probe resolves late", async () => {
+    const slowFirst = pendingBox<WebRemoteAccessInfo>();
+    let probes = 0;
+    const view = renderSection({
+      enabled: true,
+      bind: "127.0.0.1",
+      port: 8765,
+      running: false,
+      access: () => {
+        probes += 1;
+        if (probes === 1) return slowFirst.promise;
+        return Promise.resolve({
+          displayUrl: `https://${TAILNET_HOST}`,
+          tailscaleState: "serveActive",
+          serveCommand: null,
+          serveRequiresLoopbackBind: false,
+          bind: "127.0.0.1",
+          port: 8765,
+        });
+      },
+    });
+    await waitFor(() => expect(probes).toBe(1));
+
+    view.setRunning(true);
+    await waitFor(() => {
+      expect(view.byId("settings.webRemote.url")?.textContent).toBe(`https://${TAILNET_HOST}`);
+    });
+
+    slowFirst.resolve({
+      displayUrl: "http://127.0.0.1:8765",
+      tailscaleState: "unavailable",
+      serveCommand: null,
+      serveRequiresLoopbackBind: false,
+      bind: "127.0.0.1",
+      port: 8765,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(view.byId("settings.webRemote.url")?.textContent).toBe(`https://${TAILNET_HOST}`);
   });
 
   it("normalizes bracketed IPv6 and rejects cleanly without transport", async () => {
