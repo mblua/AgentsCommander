@@ -88,118 +88,103 @@ async fn stop_running_handle(handle: &WebServerHandle) {
     wait_for_lifecycle(handle, WebServerLifecycle::Stopped).await;
 }
 
-fn expected_access(
-    display_url: impl Into<String>,
-    tailscale_state: WebRemoteTailscaleState,
-    serve_command: Option<&str>,
-    serve_requires_loopback_bind: bool,
-    bind: &str,
-    port: u16,
-) -> WebRemoteAccessInfo {
-    WebRemoteAccessInfo {
-        display_url: display_url.into(),
-        tailscale_state,
-        serve_command: serve_command.map(str::to_string),
-        serve_requires_loopback_bind,
-        bind: bind.to_string(),
-        port,
+fn state_wire_name(state: WebRemoteTailscaleState) -> &'static str {
+    match state {
+        WebRemoteTailscaleState::ServeActive => "serveActive",
+        WebRemoteTailscaleState::DirectReachable => "directReachable",
+        WebRemoteTailscaleState::NeedsServe => "needsServe",
+        WebRemoteTailscaleState::Unavailable => "unavailable",
     }
 }
 
-fn assert_access_info(
-    info: &WebRemoteAccessInfo,
-    expected: WebRemoteAccessInfo,
-    expected_state_wire: &str,
+fn assert_resolved_8765(
+    bind: &str,
+    obs: Option<&TailscaleObservation>,
+    display_url: &str,
+    state: WebRemoteTailscaleState,
+    serve_command: Option<&str>,
+    serve_requires_loopback_bind: bool,
 ) {
-    assert_eq!(info, &expected);
+    let info = resolve_web_remote_access(bind, 8765, obs).unwrap();
+    let expected = WebRemoteAccessInfo {
+        display_url: display_url.to_string(),
+        tailscale_state: state,
+        serve_command: serve_command.map(str::to_string),
+        serve_requires_loopback_bind,
+        bind: bind.to_string(),
+        port: 8765,
+    };
+    assert_eq!(info, expected);
     assert_eq!(
-        serde_json::to_value(info).unwrap(),
+        serde_json::to_value(&info).unwrap(),
         json!({
-            "displayUrl": expected.display_url,
-            "tailscaleState": expected_state_wire,
-            "serveCommand": expected.serve_command,
-            "serveRequiresLoopbackBind": expected.serve_requires_loopback_bind,
-            "bind": expected.bind,
-            "port": expected.port,
+            "displayUrl": display_url,
+            "tailscaleState": state_wire_name(state),
+            "serveCommand": serve_command,
+            "serveRequiresLoopbackBind": serve_requires_loopback_bind,
+            "bind": bind,
+            "port": 8765,
         })
     );
 }
 
 #[test]
 fn resolve_covers_all_behavior_table_rows() {
+    use WebRemoteTailscaleState::{DirectReachable, NeedsServe, ServeActive, Unavailable};
+
     let https_443 = format!("https://{TEST_DNS}");
     let https_8443 = format!("https://{TEST_DNS}:8443");
     let http_direct = format!("http://{TEST_DNS}:8765");
 
     let obs_443 = sample_observation(vec![serve_entry(443, "http://127.0.0.1:8765")]);
-    assert_access_info(
-        &resolve_web_remote_access("127.0.0.1", 8765, Some(&obs_443)).unwrap(),
-        expected_access(
-            &https_443,
-            WebRemoteTailscaleState::ServeActive,
-            None,
-            false,
-            "127.0.0.1",
-            8765,
-        ),
-        "serveActive",
+    assert_resolved_8765(
+        "127.0.0.1",
+        Some(&obs_443),
+        &https_443,
+        ServeActive,
+        None,
+        false,
     );
 
     let obs_8443 = sample_observation(vec![serve_entry(8443, "http://127.0.0.1:8765")]);
-    assert_access_info(
-        &resolve_web_remote_access("127.0.0.1", 8765, Some(&obs_8443)).unwrap(),
-        expected_access(
-            &https_8443,
-            WebRemoteTailscaleState::ServeActive,
-            None,
-            false,
-            "127.0.0.1",
-            8765,
-        ),
-        "serveActive",
+    assert_resolved_8765(
+        "127.0.0.1",
+        Some(&obs_8443),
+        &https_8443,
+        ServeActive,
+        None,
+        false,
     );
 
-    let obs_ts_ip_serve = sample_observation(vec![serve_entry(443, "http://100.64.0.1:8765")]);
-    assert_access_info(
-        &resolve_web_remote_access("0.0.0.0", 8765, Some(&obs_ts_ip_serve)).unwrap(),
-        expected_access(
-            &https_443,
-            WebRemoteTailscaleState::ServeActive,
-            None,
-            false,
-            "0.0.0.0",
-            8765,
-        ),
-        "serveActive",
+    let obs_ts_ip = sample_observation(vec![serve_entry(443, "http://100.64.0.1:8765")]);
+    assert_resolved_8765(
+        "0.0.0.0",
+        Some(&obs_ts_ip),
+        &https_443,
+        ServeActive,
+        None,
+        false,
     );
 
     let obs_foreign = sample_observation(vec![serve_entry(443, "http://192.168.1.50:8765")]);
-    assert_access_info(
-        &resolve_web_remote_access("0.0.0.0", 8765, Some(&obs_foreign)).unwrap(),
-        expected_access(
-            &http_direct,
-            WebRemoteTailscaleState::DirectReachable,
-            None,
-            false,
-            "0.0.0.0",
-            8765,
-        ),
-        "directReachable",
+    assert_resolved_8765(
+        "0.0.0.0",
+        Some(&obs_foreign),
+        &http_direct,
+        DirectReachable,
+        None,
+        false,
     );
 
     let obs_no_serve = sample_observation(Vec::new());
     for bind in ["100.64.0.1", "[fd7a:115c:a1e0::1]", "0.0.0.0", "::", "[::]"] {
-        assert_access_info(
-            &resolve_web_remote_access(bind, 8765, Some(&obs_no_serve)).unwrap(),
-            expected_access(
-                &http_direct,
-                WebRemoteTailscaleState::DirectReachable,
-                None,
-                false,
-                bind,
-                8765,
-            ),
-            "directReachable",
+        assert_resolved_8765(
+            bind,
+            Some(&obs_no_serve),
+            &http_direct,
+            DirectReachable,
+            None,
+            false,
         );
     }
 
@@ -208,17 +193,13 @@ fn resolve_covers_all_behavior_table_rows() {
         ("192.168.1.50", "http://192.168.1.50:8765", true),
         ("[::1]", "http://[::1]:8765", true),
     ] {
-        assert_access_info(
-            &resolve_web_remote_access(bind, 8765, Some(&obs_no_serve)).unwrap(),
-            expected_access(
-                expected_url,
-                WebRemoteTailscaleState::NeedsServe,
-                Some("tailscale serve --bg 8765"),
-                requires_loopback,
-                bind,
-                8765,
-            ),
-            "needsServe",
+        assert_resolved_8765(
+            bind,
+            Some(&obs_no_serve),
+            expected_url,
+            NeedsServe,
+            Some("tailscale serve --bg 8765"),
+            requires_loopback,
         );
     }
 
@@ -228,18 +209,7 @@ fn resolve_covers_all_behavior_table_rows() {
         ("[::1]", "http://[::1]:8765"),
         ("[fd7a:115c:a1e0::1]", "http://[fd7a:115c:a1e0::1]:8765"),
     ] {
-        assert_access_info(
-            &resolve_web_remote_access(bind, 8765, None).unwrap(),
-            expected_access(
-                expected_url,
-                WebRemoteTailscaleState::Unavailable,
-                None,
-                false,
-                bind,
-                8765,
-            ),
-            "unavailable",
-        );
+        assert_resolved_8765(bind, None, expected_url, Unavailable, None, false);
     }
 }
 
