@@ -202,6 +202,12 @@ pub(crate) struct TaskIpcError {
     message: String,
 }
 
+impl TaskIpcError {
+    pub(crate) fn into_message(self) -> String {
+        self.message
+    }
+}
+
 impl From<String> for TaskIpcError {
     fn from(message: String) -> Self {
         Self {
@@ -274,8 +280,8 @@ fn deliver_committed_task(
     Ok(result)
 }
 
-async fn publish_committed_task(
-    app: &AppHandle,
+pub(crate) async fn publish_committed_task<R: tauri::Runtime>(
+    app: &AppHandle<R>,
     root: std::path::PathBuf,
 ) -> Result<TaskUpdateResult, TaskIpcError> {
     let result = read_committed_task_snapshot(root).await?;

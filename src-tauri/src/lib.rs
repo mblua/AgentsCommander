@@ -284,7 +284,9 @@ impl crate::loops::ipc_observer::IpcObserver {
                 commands::temp_rooms::dispatch(invoke, &|invoke| {
                     commands::audio_sink::dispatch(invoke, &|invoke| {
                         commands::config::dispatch_web_remote(invoke, &|invoke| {
-                            commands::context_history::dispatch(invoke, &generated)
+                            commands::session::dispatch_reset_clean_close(invoke, &|invoke| {
+                                commands::context_history::dispatch(invoke, &generated)
+                            })
                         })
                     })
                 })
