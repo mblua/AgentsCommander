@@ -16,10 +16,17 @@ export interface WebRemoteAccessInfo {
   port: number;
 }
 
+export interface WebRemoteTelegramSendResult {
+  sent: number;
+  failed: number;
+  skipped: number;
+}
+
 export interface WebRemoteClient {
   getAccessInfo: () => Promise<WebRemoteAccessInfo>;
   open: () => Promise<void>;
   copyUrl: () => Promise<void>;
+  sendUrlToTelegram: () => Promise<WebRemoteTelegramSendResult>;
 }
 
 type Invoker = Pick<Transport, "invoke">;
@@ -73,6 +80,12 @@ export function createWebRemoteAPI(source?: Invoker): WebRemoteClient {
     open: () => (source ? source.invoke<void>("open_web_remote") : unavailable()),
     copyUrl: () =>
       source ? source.invoke<void>("copy_web_remote_url") : unavailable(),
+    sendUrlToTelegram: () =>
+      source
+        ? source.invoke<WebRemoteTelegramSendResult>(
+            "send_web_remote_url_to_telegram",
+          )
+        : unavailable(),
   };
 }
 
@@ -81,4 +94,6 @@ export const WebRemoteAPI: WebRemoteClient = {
     createWebRemoteAPI(resolveDefaultTransport()).getAccessInfo(),
   open: () => createWebRemoteAPI(resolveDefaultTransport()).open(),
   copyUrl: () => createWebRemoteAPI(resolveDefaultTransport()).copyUrl(),
+  sendUrlToTelegram: () =>
+    createWebRemoteAPI(resolveDefaultTransport()).sendUrlToTelegram(),
 };
