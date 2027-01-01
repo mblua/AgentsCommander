@@ -167,6 +167,7 @@ impl MessageStore {
             conn: Arc::new(Mutex::new(conn)),
             maintenance_cursors: Arc::new(Mutex::new(PtyInputMaintenanceCursors::default())),
             response_close: Arc::new(std::sync::OnceLock::new()),
+            stripe_lock_warn_throttle: Arc::default(),
             #[cfg(test)]
             test_faults: Arc::new(Mutex::new(PtyInputStoreTestFaults::default())),
         };

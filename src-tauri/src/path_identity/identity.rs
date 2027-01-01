@@ -217,6 +217,10 @@ pub enum PathRule {
     HandleIdentityUnavailable,
     CanonicalizeFailed,
     IdentityChangedDuringCheck,
+    MissingParent,
+    NotARegularFile,
+    MultipleHardLinks,
+    NotEmpty,
 }
 
 impl PathRule {
@@ -230,6 +234,10 @@ impl PathRule {
             PathRule::HandleIdentityUnavailable => "handle_identity_unavailable",
             PathRule::CanonicalizeFailed => "canonicalize_failed",
             PathRule::IdentityChangedDuringCheck => "identity_changed_during_check",
+            PathRule::MissingParent => "missing_parent",
+            PathRule::NotARegularFile => "not_a_regular_file",
+            PathRule::MultipleHardLinks => "multiple_hard_links",
+            PathRule::NotEmpty => "not_empty",
         }
     }
 
@@ -412,8 +420,7 @@ fn retain_directory_inner(path: &Path, share_write: bool) -> Result<RetainedDire
 }
 
 pub fn verify_regular_file(path: &Path) -> Result<VerifiedPathIdentity, String> {
-    let file = open_read_no_follow(path)?;
-    verify_opened_regular_file(path, &file, false)
+    verify_regular_file_reason(path).map_err(report_code("unsafe_path"))
 }
 
 pub fn verify_opened_regular_file(
@@ -421,28 +428,68 @@ pub fn verify_opened_regular_file(
     file: &File,
     require_empty: bool,
 ) -> Result<VerifiedPathIdentity, String> {
-    let parent = path.parent().ok_or_else(|| "unsafe_path".to_string())?;
-    verify_component_chain(parent)?;
-    let entry = std::fs::symlink_metadata(path).map_err(report_code("unsafe_path"))?;
-    if !entry.is_file() || is_link_or_reparse(&entry) {
-        return Err("unsafe_path".to_string());
+    verify_opened_regular_file_reason(path, file, require_empty).map_err(report_code("unsafe_path"))
+}
+
+fn verify_regular_file_path_reason(path: &Path) -> Result<(), PathRule> {
+    let _ = path.parent().ok_or(PathRule::MissingParent)?;
+    // The whole path, not its parent: `parent()` drops a trailing `..`.
+    verify_component_chain_reason(path)?;
+    let entry = std::fs::symlink_metadata(path).map_err(PathRule::ComponentUnreadable.report())?;
+    if is_link_or_reparse(&entry) {
+        return Err(PathRule::ComponentIsLink);
     }
-    let metadata = file.metadata().map_err(report_code("unsafe_path"))?;
-    let (opened_id, links) = handle_identity(file)?;
-    if !metadata.is_file()
-        || is_link_or_reparse(&metadata)
-        || links != 1
-        || (require_empty && metadata.len() != 0)
-    {
-        return Err("unsafe_path".to_string());
+    if !entry.is_file() {
+        return Err(PathRule::NotARegularFile);
     }
-    let reopened = open_read_no_follow(path)?;
-    let (reopened_id, reopened_links) = handle_identity(&reopened)?;
-    if reopened_id != opened_id || reopened_links != 1 {
-        return Err("unsafe_path".to_string());
+    Ok(())
+}
+
+/// Same checks as [`verify_regular_file`], reporting which rule rejected the path
+/// instead of collapsing every rejection to `unsafe_path`.
+pub fn verify_regular_file_reason(path: &Path) -> Result<VerifiedPathIdentity, PathRule> {
+    verify_regular_file_path_reason(path)?;
+    let file = open_read_no_follow(path).map_err(PathRule::OpenFailed.report())?;
+    verify_opened_regular_file_reason(path, &file, false)
+}
+
+/// Same checks as [`verify_opened_regular_file`], reporting which rule rejected the
+/// file instead of collapsing every rejection to `unsafe_path`.
+pub fn verify_opened_regular_file_reason(
+    path: &Path,
+    file: &File,
+    require_empty: bool,
+) -> Result<VerifiedPathIdentity, PathRule> {
+    verify_regular_file_path_reason(path)?;
+    let metadata = file
+        .metadata()
+        .map_err(PathRule::HandleIdentityUnavailable.report())?;
+    let (opened_id, links) =
+        handle_identity(file).map_err(PathRule::HandleIdentityUnavailable.report())?;
+    if is_link_or_reparse(&metadata) {
+        return Err(PathRule::ComponentIsLink);
+    }
+    if !metadata.is_file() {
+        return Err(PathRule::NotARegularFile);
+    }
+    if links != 1 {
+        return Err(PathRule::MultipleHardLinks);
+    }
+    if require_empty && metadata.len() != 0 {
+        return Err(PathRule::NotEmpty);
+    }
+    let reopened = open_read_no_follow(path).map_err(PathRule::OpenFailed.report())?;
+    let (reopened_id, reopened_links) =
+        handle_identity(&reopened).map_err(PathRule::HandleIdentityUnavailable.report())?;
+    if reopened_id != opened_id {
+        return Err(PathRule::IdentityChangedDuringCheck);
+    }
+    if reopened_links != 1 {
+        return Err(PathRule::MultipleHardLinks);
     }
     Ok(VerifiedPathIdentity {
-        canonical_path: std::fs::canonicalize(path).map_err(report_code("unsafe_path"))?,
+        canonical_path: std::fs::canonicalize(path)
+            .map_err(PathRule::CanonicalizeFailed.report())?,
         object_id: opened_id,
         metadata: snapshot(&metadata, links),
         content_sha256: None,

@@ -1,9 +1,34 @@
 //! Requests, results and errors for `MessageStore`: `EnqueueRequest`, `EnqueueResult`,
 //! `LeasedMessage`, `PtyInputEnqueueRequest`, `HostPtyInputRejectionRequest`,
 //! `PtyInputEnqueueResult`, `ClaimedPtyInputOperation` and `DuePtyInputCandidate`.
-//! Data only; the store logic lives in the sibling modules.
+//! Data, plus the closed vocabulary that an error may write to the log; the store logic
+//! lives in the sibling modules.
 
 use thiserror::Error;
+
+/// A cause that is a fixed text of this program, so it is safe to log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StaticErrorCause(&'static str);
+
+impl StaticErrorCause {
+    pub const fn as_str(self) -> &'static str {
+        self.0
+    }
+}
+
+impl From<&'static str> for StaticErrorCause {
+    fn from(cause: &'static str) -> Self {
+        Self(cause)
+    }
+}
+
+impl std::fmt::Display for StaticErrorCause {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(self.0)
+    }
+}
+
+impl std::error::Error for StaticErrorCause {}
 
 #[derive(Debug, Error)]
 pub enum MessageStoreError {
@@ -30,7 +55,7 @@ pub enum MessageStoreError {
     #[error("store_corrupt")]
     StoreCorrupt(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("unsafe_store_path")]
-    UnsafePath(#[source] Box<dyn std::error::Error + Send + Sync>),
+    UnsafePath(#[source] StaticErrorCause),
 }
 
 impl MessageStoreError {
@@ -47,6 +72,81 @@ impl MessageStoreError {
             let code = crate::phone::types::pty_input_reason_code_name(code);
             Self::corrupt(format!("{field}: {code}"))
         }
+    }
+
+    /// The kind of the error and a detail, both fixed texts. The text of the inner error
+    /// never leaves: it can hold paths, SQL values or message content.
+    pub(super) fn safe_diagnostic(&self) -> (&'static str, &'static str) {
+        match self {
+            Self::MissingConfigDir => ("missing_config_dir", "none"),
+            Self::BodyTooLarge => ("body_too_large", "none"),
+            Self::Sqlite(error) => ("sqlite", sqlite_error_label(error)),
+            Self::Io(error) => ("io", io_error_kind_label(error.kind())),
+            Self::BlockingTask(_) => ("blocking_task", "join_failed"),
+            Self::IdempotencyConflict => ("idempotency_conflict", "none"),
+            Self::CapacityExceeded => ("capacity_exceeded", "none"),
+            Self::OperationNotFound => ("operation_not_found", "none"),
+            Self::InvalidTransition => ("invalid_transition", "none"),
+            Self::ActuationCommitAmbiguous => ("actuation_commit_ambiguous", "none"),
+            Self::StoreCorrupt(source) => ("store_corrupt", corrupt_source_label(source.as_ref())),
+            Self::UnsafePath(cause) => ("unsafe_path", cause.as_str()),
+        }
+    }
+
+    pub(super) fn log_safe_diagnostic(&self, stage: &'static str, code: &'static str) {
+        let (kind, detail) = self.safe_diagnostic();
+        log::warn!("[message-store] stage={stage} code={code} kind={kind} detail={detail}");
+    }
+}
+
+fn io_error_kind_label(kind: std::io::ErrorKind) -> &'static str {
+    use std::io::ErrorKind as K;
+    match kind {
+        K::NotFound => "not_found",
+        K::PermissionDenied => "permission_denied",
+        K::AlreadyExists => "already_exists",
+        K::WouldBlock => "would_block",
+        K::NotADirectory => "not_a_directory",
+        K::IsADirectory => "is_a_directory",
+        K::DirectoryNotEmpty => "directory_not_empty",
+        K::ReadOnlyFilesystem => "read_only_filesystem",
+        K::InvalidInput => "invalid_input",
+        K::InvalidData => "invalid_data",
+        K::TimedOut => "timed_out",
+        K::StorageFull => "storage_full",
+        K::ResourceBusy => "resource_busy",
+        K::Interrupted => "interrupted",
+        K::Unsupported => "unsupported",
+        K::UnexpectedEof => "unexpected_eof",
+        _ => "other",
+    }
+}
+
+fn sqlite_error_label(error: &rusqlite::Error) -> &'static str {
+    use rusqlite::ErrorCode as C;
+    match error.sqlite_error_code() {
+        Some(C::DatabaseBusy) => "database_busy",
+        Some(C::DatabaseLocked) => "database_locked",
+        Some(C::DiskFull) => "disk_full",
+        Some(C::DatabaseCorrupt) => "database_corrupt",
+        Some(C::NotADatabase) => "not_a_database",
+        _ => match error {
+            rusqlite::Error::FromSqlConversionFailure(..) => "from_sql_conversion",
+            rusqlite::Error::InvalidQuery => "invalid_query",
+            _ => "sqlite_other",
+        },
+    }
+}
+
+fn corrupt_source_label(source: &(dyn std::error::Error + Send + Sync + 'static)) -> &'static str {
+    if let Some(error) = source.downcast_ref::<rusqlite::Error>() {
+        sqlite_error_label(error)
+    } else if source.is::<std::str::Utf8Error>() {
+        "invalid_utf8"
+    } else if source.is::<std::num::TryFromIntError>() {
+        "int_out_of_range"
+    } else {
+        "corrupt"
     }
 }
 
