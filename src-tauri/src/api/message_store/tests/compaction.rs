@@ -25,7 +25,13 @@ fn compaction_rejects_any_tombstone_mismatch() {
     let error = store
         .compact_pty_terminal_before(terminal_at + chrono::Duration::days(8), 64)
         .unwrap_err();
-    assert!(matches!(error, MessageStoreError::StoreCorrupt));
+    assert!(matches!(error, MessageStoreError::StoreCorrupt(_)));
+    assert_eq!(error.to_string(), "store_corrupt");
+    let cause = std::error::Error::source(&error).expect("the error keeps its cause");
+    assert_eq!(
+        cause.to_string(),
+        "the tombstone does not match the operation"
+    );
     let live_count: i64 = store
         .conn
         .lock()

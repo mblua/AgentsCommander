@@ -26,10 +26,7 @@ impl MessageStore {
         now: DateTime<Utc>,
     ) -> Result<Vec<u8>, MessageStoreError> {
         let now_s = crate::phone::types::canonical_pty_timestamp(now);
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let mut conn = self.conn.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let row = tx
             .query_row(
@@ -48,9 +45,8 @@ impl MessageStore {
             .ok_or(MessageStoreError::InvalidTransition)?;
         validate_actuating_row(&row, selected_session_id, selected_backend)?;
         let payload = row.payload;
-        let text = std::str::from_utf8(&payload).map_err(|_| MessageStoreError::StoreCorrupt)?;
-        crate::pty::inject::validate_pty_input_text(text)
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let text = std::str::from_utf8(&payload).map_err(MessageStoreError::corrupt)?;
+        crate::pty::inject::validate_pty_input_text(text).map_err(MessageStoreError::corrupt)?;
         let changed = tx.execute(
             r"UPDATE pty_input_operations
                SET status='actuating',actuating_at=?1,updated_at=?1,
@@ -103,9 +99,11 @@ impl MessageStore {
                     Ok(Some(status)) if status == PTY_STATUS_PREPARING => {
                         Err(MessageStoreError::Sqlite(error))
                     }
-                    Ok(Some(_)) => Err(MessageStoreError::StoreCorrupt),
+                    Ok(Some(_)) => Err(MessageStoreError::corrupt(
+                        "the status changed while the commit failed",
+                    )),
                     Ok(None) => Err(MessageStoreError::OperationNotFound),
-                    Err(_) => Err(MessageStoreError::StoreCorrupt),
+                    Err(cause) => Err(MessageStoreError::corrupt(cause)),
                 }
             }
         }
@@ -119,10 +117,7 @@ impl MessageStore {
         now: DateTime<Utc>,
     ) -> Result<(), MessageStoreError> {
         let now_s = crate::phone::types::canonical_pty_timestamp(now);
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let mut conn = self.conn.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let attempt: i64 = tx.query_row(
             "SELECT attempt FROM pty_input_operations WHERE injection_id=?1 AND status='preparing' \
@@ -179,10 +174,7 @@ impl MessageStore {
             _ => return Err(MessageStoreError::InvalidTransition),
         };
         let now_s = crate::phone::types::canonical_pty_timestamp(now);
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let mut conn = self.conn.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         terminalize_in_transaction(
             self.response_close.get(),
@@ -194,17 +186,14 @@ impl MessageStore {
         )?;
         drop(conn);
         self.query_pty_input_by_injection(injection_id)?
-            .ok_or(MessageStoreError::StoreCorrupt)
+            .ok_or_else(|| MessageStoreError::corrupt("the operation has no result row"))
     }
 
     pub fn query_pty_input_by_injection(
         &self,
         injection_id: &str,
     ) -> Result<Option<crate::phone::types::PtyInputResult>, MessageStoreError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let conn = self.conn.lock()?;
         load_pty_result(&conn, injection_id)
     }
 
@@ -212,10 +201,7 @@ impl MessageStore {
         &self,
         injection_id: &str,
     ) -> Result<Option<String>, MessageStoreError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let conn = self.conn.lock()?;
         Ok(conn
             .query_row(
                 r"SELECT confirmation_tag FROM pty_input_operations WHERE injection_id=?1
@@ -234,10 +220,7 @@ impl MessageStore {
         injection_id: &str,
         now: DateTime<Utc>,
     ) -> Result<(), MessageStoreError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let conn = self.conn.lock()?;
         let changed = conn.execute(
             "UPDATE pty_input_operations SET host_artifact_at=?1 WHERE injection_id=?2 AND \
                 source_plane='host_cli' AND status IN ('injected','rejected','indeterminate')",
@@ -268,10 +251,7 @@ impl MessageStore {
         op_id: &str,
         sender_incarnation_fingerprint: &str,
     ) -> Result<Option<crate::phone::types::PtyInputResult>, MessageStoreError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let conn = self.conn.lock()?;
         let id = conn
             .query_row(
                 r"SELECT injection_id,sender_incarnation_fingerprint
@@ -300,18 +280,10 @@ impl MessageStore {
     ) -> Result<usize, MessageStoreError> {
         let cutoff_time = cutoff;
         let cutoff = crate::phone::types::canonical_pty_timestamp(cutoff);
-        let limit = i64::try_from(limit.min(64)).map_err(|_| MessageStoreError::StoreCorrupt)?;
-        let cursor = self
-            .maintenance_cursors
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?
-            .compact_before
-            .clone();
+        let limit = i64::try_from(limit.min(64)).map_err(MessageStoreError::corrupt)?;
+        let cursor = self.maintenance_cursors.lock()?.compact_before.clone();
         let candidates = {
-            let conn = self
-                .conn
-                .lock()
-                .map_err(|_| MessageStoreError::StoreCorrupt)?;
+            let conn = self.conn.lock()?;
             let mut statement = conn.prepare(
                 r"SELECT injection_id,terminal_at FROM pty_input_operations
                    WHERE status IN ('injected','rejected','indeterminate')
@@ -330,16 +302,10 @@ impl MessageStore {
             rows.collect::<Result<Vec<_>, _>>()?
         };
         if candidates.is_empty() && cursor.is_some() {
-            self.maintenance_cursors
-                .lock()
-                .map_err(|_| MessageStoreError::StoreCorrupt)?
-                .compact_before = None;
+            self.maintenance_cursors.lock()?.compact_before = None;
             return self.compact_pty_terminal_before(cutoff_time, limit as usize);
         }
-        self.maintenance_cursors
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?
-            .compact_before = candidates
+        self.maintenance_cursors.lock()?.compact_before = candidates
             .last()
             .map(|(id, terminal_at)| (terminal_at.clone(), id.clone()));
         let mut deleted = 0;
@@ -347,10 +313,7 @@ impl MessageStore {
             let Some(_operation_lock) = self.try_operation_lock(&injection_id)? else {
                 continue;
             };
-            let mut conn = self
-                .conn
-                .lock()
-                .map_err(|_| MessageStoreError::StoreCorrupt)?;
+            let mut conn = self.conn.lock()?;
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             let eligible: bool = tx.query_row(
                 r"SELECT EXISTS(SELECT 1 FROM pty_input_operations
@@ -364,7 +327,9 @@ impl MessageStore {
                 continue;
             }
             if !tombstone_matches(&tx, &injection_id)? {
-                return Err(MessageStoreError::StoreCorrupt);
+                return Err(MessageStoreError::corrupt(
+                    "the tombstone does not match the operation",
+                ));
             }
             let changed = tx.execute(
                 r"DELETE FROM pty_input_operations
@@ -391,18 +356,10 @@ impl MessageStore {
             crate::phone::types::canonical_pty_timestamp(now - chrono::Duration::days(7));
         let unclaimed_cutoff =
             crate::phone::types::canonical_pty_timestamp(now - chrono::Duration::days(30));
-        let limit = i64::try_from(limit.min(64)).map_err(|_| MessageStoreError::StoreCorrupt)?;
-        let cursor = self
-            .maintenance_cursors
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?
-            .compact_maintenance
-            .clone();
+        let limit = i64::try_from(limit.min(64)).map_err(MessageStoreError::corrupt)?;
+        let cursor = self.maintenance_cursors.lock()?.compact_maintenance.clone();
         let candidates = {
-            let conn = self
-                .conn
-                .lock()
-                .map_err(|_| MessageStoreError::StoreCorrupt)?;
+            let conn = self.conn.lock()?;
             let mut statement = conn.prepare(
                 r"SELECT injection_id,terminal_at FROM pty_input_operations
                    WHERE status IN ('injected','rejected','indeterminate')
@@ -425,16 +382,10 @@ impl MessageStore {
             rows.collect::<Result<Vec<_>, _>>()?
         };
         if candidates.is_empty() && cursor.is_some() {
-            self.maintenance_cursors
-                .lock()
-                .map_err(|_| MessageStoreError::StoreCorrupt)?
-                .compact_maintenance = None;
+            self.maintenance_cursors.lock()?.compact_maintenance = None;
             return self.compact_pty_terminal_maintenance(maintenance_time, limit as usize);
         }
-        self.maintenance_cursors
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?
-            .compact_maintenance = candidates
+        self.maintenance_cursors.lock()?.compact_maintenance = candidates
             .last()
             .map(|(id, terminal_at)| (terminal_at.clone(), id.clone()));
         let mut compacted = 0;
@@ -442,13 +393,12 @@ impl MessageStore {
             let Some(_operation_lock) = self.try_operation_lock(&injection_id)? else {
                 continue;
             };
-            let mut conn = self
-                .conn
-                .lock()
-                .map_err(|_| MessageStoreError::StoreCorrupt)?;
+            let mut conn = self.conn.lock()?;
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
             if !tombstone_matches(&tx, &injection_id)? {
-                return Err(MessageStoreError::StoreCorrupt);
+                return Err(MessageStoreError::corrupt(
+                    "the tombstone does not match the operation",
+                ));
             }
             let deleted = tx.execute(
                 r"DELETE FROM pty_input_operations
@@ -476,11 +426,11 @@ fn validate_actuating_row(
     selected_backend: &str,
 ) -> Result<(), MessageStoreError> {
     let actual_payload_bytes =
-        i64::try_from(row.payload.len()).map_err(|_| MessageStoreError::StoreCorrupt)?;
+        i64::try_from(row.payload.len()).map_err(MessageStoreError::corrupt)?;
     let issued = crate::phone::types::parse_canonical_pty_timestamp(&row.issued_at)
-        .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        .map_err(MessageStoreError::invalid_field("issued_at"))?;
     let expires = crate::phone::types::parse_canonical_pty_timestamp(&row.expires_at)
-        .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        .map_err(MessageStoreError::invalid_field("expires_at"))?;
     let authority_valid = match row.source.as_str() {
         "host_cli" => {
             row.authority_client_id.is_none() && row.authority_client_generation.is_none()
@@ -525,7 +475,9 @@ fn validate_actuating_row(
         || crate::phone::types::parse_canonical_uuid_v4(selected_session_id).is_err()
         || !matches!(selected_backend, "localProcess" | "containerTransport")
     {
-        return Err(MessageStoreError::StoreCorrupt);
+        return Err(MessageStoreError::corrupt(
+            "a field of the stored operation is not valid",
+        ));
     }
     Ok(())
 }

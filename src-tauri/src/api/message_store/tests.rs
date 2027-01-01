@@ -38,6 +38,30 @@ fn message_path_lock_directory_file_is_unsafe() {
 }
 
 #[test]
+fn a_poisoned_lock_is_store_corrupt_and_keeps_its_cause() {
+    let lock = std::sync::Mutex::new(());
+    let poisoned = std::panic::catch_unwind(|| {
+        let _guard = lock.lock().unwrap();
+        panic!("poison the lock");
+    });
+    assert!(poisoned.is_err());
+    let error = MessageStoreError::from(lock.lock().expect_err("the lock is poisoned"));
+    assert_eq!(error.to_string(), "store_corrupt");
+    let cause = std::error::Error::source(&error).expect("the error keeps its cause");
+    assert!(cause.to_string().contains("poisoned"));
+}
+
+#[test]
+fn an_unknown_stored_reason_code_names_its_column() {
+    let error = super::rows::parse_reason_code(17, Some("no_such_code".to_string()))
+        .expect_err("the code does not exist");
+    assert!(matches!(
+        error,
+        rusqlite::Error::FromSqlConversionFailure(17, rusqlite::types::Type::Text, _)
+    ));
+}
+
+#[test]
 fn message_path_sqlite_wal_directory_is_unsafe() {
     let temp = tempfile::tempdir().unwrap();
     let db = temp.path().join(DB_FILENAME);
