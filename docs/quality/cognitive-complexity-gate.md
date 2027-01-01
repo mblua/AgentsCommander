@@ -69,24 +69,21 @@ entry in the same pull request. Section 4 lists the edits that bounce this way.
 
 A `cog` entry of `sanitizing.allowlist.json` that accepts no NEW or STALE finding prints
 `STALE allowlist entry: ... matches no finding on <platform>`. Remove the entry in the same pull
-request. This is the one complexity result that **blocks** a pull request: the Complexity check
-step itself stays `continue-on-error`, so NEW and STALE baseline findings remain advisory, and the
-`Stale allowlist enforcement` step after it fails the leg only on this case. The other gates'
-stale allowlist entries still only warn.
+request. The other gates' stale allowlist entries still only warn.
 
-The checker's exit codes are a contract with that step and with `npm run ci:local`:
+### Exit codes
 
-| Exit | Meaning | CI and `ci:local` |
-|---:|---|---|
-| 0 | no finding, or `--report` mode | pass |
-| 1 | NEW or STALE baseline finding, or a capture/config failure | advisory (WARN) |
-| 2 | usage error | advisory (WARN) |
-| 3 | at least one unused `cog` allowlist entry, even alongside other findings | **fail** |
+Any exit other than 0 fails the `Complexity check` step of the leg, and `npm run ci:local` too:
 
-If the Complexity check ran but recorded no valid exit code, the enforcement step fails with a
-transport diagnostic instead of assuming the allowlist is clean. A skipped or cancelled Complexity
-check is not enforced. macOS runs only on the full tier, so its allowlist state is enforced only
-when that leg runs.
+| Exit | Meaning |
+|---:|---|
+| 0 | no finding, or `--report` mode |
+| 1 | NEW or STALE baseline finding, or a missing or broken capture or configuration |
+| 2 | usage error |
+| 3 | at least one unused `cog` allowlist entry, even alongside other findings |
+
+If Clippy itself failed, the check does not judge the capture and returns Clippy's exit code.
+macOS runs only on the full tier, so its leg enforces only when it runs.
 
 To reproduce a failure locally:
 
