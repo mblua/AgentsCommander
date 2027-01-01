@@ -553,3 +553,91 @@ async fn budget_exhaustion_abstains_sends_text_and_enqueues_nothing() {
 
 mod logs;
 mod race;
+
+/// An exited session and a live one can share the orchestrator's folder, and the Claude reader
+/// follows the newest transcript of the folder, so both slots can hold the same reply. Only the
+/// live session may route it.
+#[tokio::test]
+async fn an_exited_session_never_routes_the_reply_of_the_live_session_in_its_folder() {
+    let fixture = make_co_managed_fixture();
+    let (endpoint, hits) = spawn_jev_listener(peer_scores()).await;
+    let (app, manager, registry) = co_managed_app(&fixture, endpoint, true);
+    let exited = add_exited_session(&fixture, &manager).await;
+    let live = add_claude_session(
+        &manager,
+        &fixture.coordinator_cwd,
+        SessionStatus::Idle,
+        &fixture.projects_dir,
+    )
+    .await;
+    for id in [exited, live] {
+        install_candidate(&registry, id, "one reply");
+    }
+    let (handle, _rx) =
+        CoManagedSupervisorHandle::with_capture_state(fixture.owners.capture.clone());
+
+    for trigger in [
+        CoManagedTrigger::SlotChanged(exited),
+        CoManagedTrigger::IdleEdge(exited),
+    ] {
+        super::handle_co_managed_trigger(app.handle(), &handle, trigger).await;
+    }
+    assert!(
+        queue_files(&fixture.room_root).is_empty(),
+        "an exited session must not route"
+    );
+    assert!(messaging_files(&fixture.room_root).is_empty());
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "nothing to classify");
+
+    super::handle_co_managed_trigger(app.handle(), &handle, CoManagedTrigger::SlotChanged(live))
+        .await;
+    assert_eq!(
+        queue_files(&fixture.room_root).len(),
+        1,
+        "the live session routes its reply once"
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+}
+
+/// Alone in its folder, an exited session routes nothing either, and it leaves the armed state.
+#[tokio::test]
+async fn an_exited_session_alone_in_its_folder_routes_nothing() {
+    let fixture = make_co_managed_fixture();
+    let (endpoint, _hits) = spawn_jev_listener(peer_scores()).await;
+    let (app, manager, registry) = co_managed_app(&fixture, endpoint, true);
+    let exited = add_exited_session(&fixture, &manager).await;
+    install_candidate(&registry, exited, "last reply");
+    let (handle, _rx) =
+        CoManagedSupervisorHandle::with_capture_state(fixture.owners.capture.clone());
+    handle.armed.arm(&exited.to_string());
+
+    super::handle_co_managed_trigger(app.handle(), &handle, CoManagedTrigger::IdleEdge(exited))
+        .await;
+    assert!(queue_files(&fixture.room_root).is_empty());
+    assert!(messaging_files(&fixture.room_root).is_empty());
+    assert!(!handle.armed.is_armed(&exited.to_string()));
+}
+
+fn peer_scores() -> Vec<(&'static str, f32)> {
+    vec![
+        ("to-peer", 0.9),
+        ("to-user", 0.1),
+        ("to-root", 0.0),
+        ("to-reply", 0.0),
+    ]
+}
+
+async fn add_exited_session(
+    fixture: &CoManagedFixture,
+    manager: &Arc<tokio::sync::RwLock<SessionManager>>,
+) -> uuid::Uuid {
+    let id = add_claude_session(
+        manager,
+        &fixture.coordinator_cwd,
+        SessionStatus::Idle,
+        &fixture.projects_dir,
+    )
+    .await;
+    manager.read().await.mark_exited(id, 0).await;
+    id
+}
