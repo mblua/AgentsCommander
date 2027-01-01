@@ -5,7 +5,7 @@
 // what lets `pid-filter.test.ts` pin the grammar (and the debounce constant)
 // without rendering anything.
 
-export interface PidFilterParse {
+interface PidFilterParse {
   /** Applied PIDs, in first-appearance order, deduplicated by numeric value. */
   pids: number[];
   /** Rejected tokens, verbatim, in appearance order, deduplicated. */

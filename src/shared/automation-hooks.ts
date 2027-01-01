@@ -1,4 +1,4 @@
-export type AutomationRole =
+type AutomationRole =
   | "agent-preset"
   | "button"
   | "checkbox"
