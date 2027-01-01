@@ -12,7 +12,7 @@ use crate::commands::session::selection_executor::{
 use crate::web::event_broadcast::broadcast_all;
 
 use super::args::{require_json, require_str};
-use super::WsState;
+use super::state::WsState;
 
 /// Coding-agent order and profile arms of `dispatch_inner`, reached behind the same
 /// restore guard and routing as every other arm.

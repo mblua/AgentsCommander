@@ -4,7 +4,7 @@
 //! Changes are sent to web clients with `broadcast_all`.
 
 use super::args::require_json;
-use super::WsState;
+use super::state::WsState;
 use crate::web::event_broadcast::broadcast_all;
 use serde_json::{json, Value};
 

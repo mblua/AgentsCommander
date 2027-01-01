@@ -3,43 +3,11 @@
 //! `list_reseedable_agent_commands`.
 //! `dispatch_agent_update_command` returns `None` for commands it does not own.
 
-use std::future::Future;
-use std::pin::Pin;
-
 use serde_json::{json, Value};
 
 use super::args::{require_json, require_str};
-use crate::agent_update::{
-    AgentUpdateCancelAllResponse, AgentUpdateCancelResponse, AgentUpdateOverviewRow,
-    AgentUpdateStatus,
-};
+use super::operations::AgentUpdateOperations;
 use crate::config::settings::SettingsState;
-
-pub(crate) trait AgentUpdateOperations: Send + Sync {
-    fn agent_update_status(&self) -> Result<AgentUpdateStatus, String>;
-    fn agent_update_answer<'a>(
-        &'a self,
-        settings: &'a SettingsState,
-        command: String,
-        enabled: bool,
-    ) -> Pin<Box<dyn Future<Output = Result<bool, String>> + Send + 'a>>;
-    fn agent_update_cancel<'a>(
-        &'a self,
-        command: String,
-    ) -> Pin<Box<dyn Future<Output = Result<AgentUpdateCancelResponse, String>> + Send + 'a>>;
-    fn agent_updates_cancel_all<'a>(
-        &'a self,
-    ) -> Pin<Box<dyn Future<Output = Result<AgentUpdateCancelAllResponse, String>> + Send + 'a>>;
-    fn agent_update_overview<'a>(
-        &'a self,
-        settings: &'a SettingsState,
-    ) -> Pin<Box<dyn Future<Output = Result<Vec<AgentUpdateOverviewRow>, String>> + Send + 'a>>;
-    fn install_coding_agent<'a>(
-        &'a self,
-        settings: &'a SettingsState,
-        key: String,
-    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
-}
 
 /// Agent-update surface parity. These arms read gate/catalog state or answer the
 /// startup prompt; none touches sessions or the selection coordinator, and the prompt

@@ -4,7 +4,8 @@
 //! Works through the `PtyManager` in `WsState` and broadcasts changes to web clients.
 
 use super::args::{require_str, str_or, str_vec_or, terminal_dimension};
-use super::{WebRootAgentCreate, WebSessionCreate, WebSessionRestart, WsState};
+use super::operations::{WebRootAgentCreate, WebSessionCreate, WebSessionRestart};
+use super::state::WsState;
 use crate::web::event_broadcast::broadcast_all;
 use serde_json::{json, Value};
 use uuid::Uuid;
