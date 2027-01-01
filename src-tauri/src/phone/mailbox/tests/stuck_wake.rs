@@ -640,6 +640,18 @@ impl Probe<'_> {
         assert!(self.result.is_some());
         drop(writer);
     }
+    fn script_case(&self, case: &'static str) {
+        let mut script = self.hooks.replacement.lock().unwrap();
+        if matches!(case, "callback" | "expired") {
+            script.mode = "";
+        }
+        script.cancel = match case {
+            "live_shutdown" => "inject",
+            "live_success" => "injected",
+            "expired" | "callback" | "permit" | "exact" => case,
+            _ => "",
+        };
+    }
     async fn admission(
         &mut self,
         child: &ChildFixture,
@@ -673,18 +685,7 @@ impl Probe<'_> {
             hooks.pty_presence.lock().unwrap().insert(id, true);
         }
         window.cut(None);
-        {
-            let mut script = hooks.replacement.lock().unwrap();
-            if matches!(case, "callback" | "expired") {
-                script.mode = "";
-            }
-            script.cancel = match case {
-                "live_shutdown" => "inject",
-                "live_success" => "injected",
-                "expired" | "callback" | "permit" | "exact" => case,
-                _ => "",
-            };
-        }
+        self.script_case(case);
         if matches!(case, "permit" | "exact") {
             self.until(next, 1, "blocked", window).await;
             self.pending(1).await;
@@ -709,6 +710,22 @@ impl Probe<'_> {
             return;
         }
         window.cut(None);
+    }
+
+    async fn last_round(&mut self, window: &mut Window, first: &Counts, rounds: &[Counts]) {
+        let end = self.start + BUDGET;
+        self.until(end, 4, "", window).await;
+        assert!((end..=end + MS).contains(&Instant::now()));
+        assert_eq!(self.events("authority").len(), 4);
+        assert_eq!(self.events(self.reason).len(), 4);
+        let lists = if self.reason == "relist" { 3 } else { 0 };
+        assert_eq!(self.events("list").len(), lists);
+        let prepared = usize::from(self.reason == "waiting");
+        assert_eq!(self.events("prepared").len(), prepared);
+        for (op, limit) in first {
+            let total: usize = rounds.iter().filter_map(|r| r.get(op)).sum();
+            assert!(total <= 4 * limit, "{op}: {total}");
+        }
     }
 
     async fn rounds(
@@ -761,18 +778,7 @@ impl Probe<'_> {
                 _ => {}
             }
             if i == 3 {
-                self.until(end, 4, "", window).await;
-                assert!((end..=end + MS).contains(&Instant::now()));
-                assert_eq!(self.events("authority").len(), 4);
-                assert_eq!(self.events(reason).len(), 4);
-                let lists = if reason == "relist" { 3 } else { 0 };
-                assert_eq!(self.events("list").len(), lists);
-                let prepared = usize::from(reason == "waiting");
-                assert_eq!(self.events("prepared").len(), prepared);
-                for (op, limit) in &first {
-                    let total: usize = rounds.iter().filter_map(|r| r.get(op)).sum();
-                    assert!(total <= 4 * limit, "{op}: {total}");
-                }
+                self.last_round(window, &first, &rounds).await;
                 if baseline.is_empty() {
                     *baseline = rounds;
                 } else {
@@ -826,6 +832,30 @@ impl Probe<'_> {
         let count = writes.iter().filter(|w| body_write(w)).count();
         assert_eq!(count, 1, "{writes:?}");
         assert_eq!(self.events("accepted").len(), 1);
+    }
+
+    /// Checks how the delivery failed. Returns the text that its error must have.
+    fn failure(&mut self, case: &str) -> &'static str {
+        let expected = match case {
+            "authority" | "live_authority" => "Wake source authority changed before replacement",
+            "permit" | "exact" | "callback" | "live_shutdown" | "shutdown" | "list_shutdown"
+            | "carry_shutdown" => "stage=shutdown",
+            _ => "stage=deadline",
+        };
+        let error = self.result.take().expect("termination").unwrap_err();
+        assert!(error.contains(expected), "{error}");
+        assert!(!is_permanent_delivery_error(&error));
+        expected
+    }
+    /// After a failed delivery, more time brings no more work.
+    async fn stays_ended(&self, window: &mut Window) {
+        let events = self.hooks.replacement.lock().unwrap().events.clone();
+        advance(BUDGET * 2).await;
+        tokio::task::yield_now().await;
+        window.quiet();
+        assert_eq!(self.hooks.replacement.lock().unwrap().events, events);
+        assert!(self.events("accepted").is_empty());
+        assert!(self.hooks.inject_calls.lock().unwrap().is_empty());
     }
 }
 
@@ -903,26 +933,12 @@ async fn exercise(reason: &'static str, worker: bool, case: &'static str) {
             return;
         }
         probe.poll(128).await;
-        let expected = match case {
-            "authority" | "live_authority" => "Wake source authority changed before replacement",
-            "permit" | "exact" | "callback" | "live_shutdown" | "shutdown" | "list_shutdown"
-            | "carry_shutdown" => "stage=shutdown",
-            _ => "stage=deadline",
-        };
-        let error = probe.result.take().expect("termination").unwrap_err();
-        assert!(error.contains(expected), "{error}");
-        assert!(!is_permanent_delivery_error(&error));
+        let expected = probe.failure(case);
         window.quiet();
         assert_eq!(std::fs::read(&source).unwrap(), original);
         assert!(!receipt.exists() && !claim.exists());
         resources(&child).await;
-        let events = hooks.replacement.lock().unwrap().events.clone();
-        advance(BUDGET * 2).await;
-        tokio::task::yield_now().await;
-        window.quiet();
-        assert_eq!(hooks.replacement.lock().unwrap().events, events);
-        assert!(probe.events("accepted").is_empty());
-        assert!(hooks.inject_calls.lock().unwrap().is_empty());
+        probe.stays_ended(&mut window).await;
         if !case.ends_with("authority") {
             window.diagnostics(reason, expected);
         }
@@ -955,33 +971,13 @@ wake_case!(issue_6041_shutdown, "waiting", true, "shutdown");
 wake_case!(issue_6041_recover, "waiting", true, "recover");
 wake_case!(issue_6041_retry, "no_carrier", true, "retry");
 wake_case!(issue_6041_list_shutdown, "relist", false, "list_shutdown");
-wake_case!(
-    issue_6041_worker_list_shutdown,
-    "relist",
-    true,
-    "list_shutdown"
-);
+wake_case! { issue_6041_worker_list_shutdown, "relist", true, "list_shutdown" }
 wake_case!(issue_6041_list_deadline, "relist", false, "list_deadline");
-wake_case!(
-    issue_6041_worker_list_deadline,
-    "relist",
-    true,
-    "list_deadline"
-);
+wake_case! { issue_6041_worker_list_deadline, "relist", true, "list_deadline" }
 wake_case!(issue_6041_carry_shutdown, "relist", false, "carry_shutdown");
-wake_case!(
-    issue_6041_worker_carry_shutdown,
-    "relist",
-    true,
-    "carry_shutdown"
-);
+wake_case! { issue_6041_worker_carry_shutdown, "relist", true, "carry_shutdown" }
 wake_case!(issue_6041_carry_deadline, "relist", false, "carry_deadline");
-wake_case!(
-    issue_6041_worker_carry_deadline,
-    "relist",
-    true,
-    "carry_deadline"
-);
+wake_case! { issue_6041_worker_carry_deadline, "relist", true, "carry_deadline" }
 wake_case!(issue_6041_authority, "waiting", false, "authority");
 wake_case!(issue_6041_live_authority, "relist", false, "live_authority");
 wake_case!(issue_6041_live_shutdown, "relist", false, "live_shutdown");

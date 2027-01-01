@@ -490,6 +490,19 @@ fn issue_3260_marker_probe_shutdown_order() {
     let _ = drive_silence_openings(&|_| {});
 }
 
+/// The shutdown closed the open episode and changed nothing else in its marker.
+fn assert_closed_by_shutdown(observer: &IpcObserver, open: FreezeMarker) {
+    let closed = read_marker().unwrap();
+    assert_eq!(closed.probes_emitted, 2);
+    assert_eq!(closed.ended_by.as_deref(), Some("shutdown"));
+    assert!(closed.silence_ended_at_ms.is_some());
+    let mut expected = open;
+    expected.ended_by = Some("shutdown".into());
+    expected.silence_ended_at_ms = closed.silence_ended_at_ms;
+    assert_eq!(closed, expected);
+    assert!(observer.snapshot_for_tick(now_ms()).open_episode.is_none());
+}
+
 pub(crate) fn drive_silence_openings(open: &(dyn Fn(u64) + Sync)) -> (u64, u64) {
     type ProbeObservation = (u32, u64, FreezeMarker, Option<FreezeMarker>);
 
@@ -559,15 +572,7 @@ pub(crate) fn drive_silence_openings(open: &(dyn Fn(u64) + Sync)) -> (u64, u64) 
 
     on_shutdown(&observer, &mut warned);
     assert!(!warned);
-    let closed = read_marker().unwrap();
-    assert_eq!(closed.probes_emitted, 2);
-    assert_eq!(closed.ended_by.as_deref(), Some("shutdown"));
-    assert!(closed.silence_ended_at_ms.is_some());
-    let mut expected = open;
-    expected.ended_by = Some("shutdown".into());
-    expected.silence_ended_at_ms = closed.silence_ended_at_ms;
-    assert_eq!(closed, expected);
-    assert!(observer.snapshot_for_tick(now_ms()).open_episode.is_none());
+    assert_closed_by_shutdown(&observer, open);
     assert_eq!(recording.observations.lock().unwrap().len(), 2);
     assert_eq!(*recording.episodes.lock().unwrap(), [first.1]);
     while now_ms() == first.1 {
