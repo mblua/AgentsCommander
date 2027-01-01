@@ -139,7 +139,7 @@ where
                 }
 
                 if platform == RetryPlatform::Windows
-                    && matches!(error.raw_os_error(), Some(5) | Some(32))
+                    && matches!(error.raw_os_error(), Some(5 | 32))
                     && windows_backoff_index < TRANSIENT_IO_WINDOWS_BACKOFFS_MS.len()
                 {
                     let delay = Duration::from_millis(
@@ -184,8 +184,7 @@ fn classify_io_error_for_platform(platform: RetryPlatform, error: &io::Error) ->
     if matches!(
         error.kind(),
         io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
-    ) || (platform == RetryPlatform::Windows
-        && matches!(error.raw_os_error(), Some(5) | Some(32)))
+    ) || (platform == RetryPlatform::Windows && matches!(error.raw_os_error(), Some(5 | 32)))
     {
         ProbeFailureClass::ConclusiveUnwritable
     } else {
