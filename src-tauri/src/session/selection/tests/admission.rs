@@ -505,75 +505,6 @@ async fn absent_session_outcomes_for_route_loss_and_background_destroy_are_uncha
     coordinator.close_and_join().await;
 }
 
-struct FakeClaimQueueFullExec {
-    admission: Arc<tokio::sync::Semaphore>,
-    has_claim: bool,
-    release_ok: bool,
-    held_permits: Arc<Mutex<Option<tokio::sync::OwnedSemaphorePermit>>>,
-}
-
-impl LifecycleExecutor<MockTx> for FakeClaimQueueFullExec {
-    fn prepare<'a>(
-        &'a self,
-        _: &'a MockTx,
-        _: Uuid,
-        _: Option<Uuid>,
-        _: bool,
-        _: Option<&'a str>,
-    ) -> Lf<'a, Res<LifecycleAdmission>> {
-        Box::pin(async {
-            let count = u32::try_from(COORDINATOR_ADMISSION_CAPACITY).unwrap();
-            let permits = Arc::clone(&self.admission)
-                .try_acquire_many_owned(count)
-                .expect("saturate admission permits during prepare");
-            *self.held_permits.lock().unwrap() = Some(permits);
-            let receipt = Arc::new(std::sync::atomic::AtomicU8::new(1));
-            Ok(LifecycleAdmission::Ready(Lease::new(Box::new(()), receipt)))
-        })
-    }
-    fn validate<'a>(&'a self, _: &'a MockTx, _: &'a mut Lease) -> Lf<'a, bool> {
-        Box::pin(async { true })
-    }
-    fn has_claim(&self, _: &Lease) -> bool {
-        self.has_claim
-    }
-    fn release(&self, _: Lease) -> bool {
-        self.release_ok
-    }
-    fn ensure_root_directory(&self, _: LifecycleEffectGuard) -> Res<String> {
-        panic!("unused")
-    }
-    fn destroy<'a>(&'a self, _: &'a MockTx, _: DestroyRequest) -> Lf<'a, Res<DestroyOutcome>> {
-        panic!("unused")
-    }
-    fn restart<'a>(&'a self, _: &'a MockTx, _: RestartJobRequest, _: &'a Lease) -> Lf<'a, Outcome> {
-        panic!("unused")
-    }
-    fn root<'a>(&'a self, _: &'a MockTx, _: RootJobRequest, _: &'a Lease) -> Lf<'a, Outcome> {
-        panic!("unused")
-    }
-    fn conditional_close<'a>(
-        &'a self,
-        _: &'a MockTx,
-        _: crate::pty::manager::ResponseCloseTicket,
-    ) -> Lf<'a, Res<()>> {
-        panic!("unused")
-    }
-    fn reconcile<'a>(&'a self, _: &'a MockTx) -> Lf<'a, ()> {
-        panic!("unused")
-    }
-    fn complete_retirement<'a>(&'a self, _: &'a MockTx, _: Uuid) -> Lf<'a, ()> {
-        panic!("unused")
-    }
-    fn execute_fixture<'a>(
-        &'a self,
-        _: &'a MockTx,
-        _: OpaqueFixtureInput,
-    ) -> Lf<'a, OpaqueFixtureOutput> {
-        panic!("unused")
-    }
-}
-
 async fn run_queue_full_claim_case(has_claim: bool, release_ok: bool) -> SelectionShutdownReport {
     let manager = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
     let pty = Arc::new(Mutex::new(PtyManager::new_for_test(Arc::new(
@@ -582,11 +513,19 @@ async fn run_queue_full_claim_case(has_claim: bool, release_ok: bool) -> Selecti
     let coordinator = SelectionCoordinator::new(Arc::clone(&manager), CancellationToken::new());
     let app = build_critical_capacity_app(&manager, &pty);
     let held_permits = Arc::new(Mutex::new(None));
-    let executor: Arc<dyn LifecycleExecutor<MockTx>> = Arc::new(FakeClaimQueueFullExec {
-        admission: Arc::clone(&coordinator.inner.admission),
+    let admission = Arc::clone(&coordinator.inner.admission);
+    let permits_slot = Arc::clone(&held_permits);
+    let executor: Arc<dyn LifecycleExecutor<MockTx>> = Arc::new(FakeLifecycleExec {
         has_claim,
         release_ok,
-        held_permits: Arc::clone(&held_permits),
+        on_prepare: Some(Box::new(move || {
+            let count = u32::try_from(COORDINATOR_ADMISSION_CAPACITY).unwrap();
+            let permits = Arc::clone(&admission)
+                .try_acquire_many_owned(count)
+                .expect("saturate admission permits during prepare");
+            *permits_slot.lock().unwrap() = Some(permits);
+        })),
+        root: None,
     });
     coordinator
         .start_with_host::<MockRt>(app.handle().clone(), Some(Arc::clone(&executor)))
