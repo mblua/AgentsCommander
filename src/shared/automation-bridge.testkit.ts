@@ -59,7 +59,7 @@ export function addTarget<K extends keyof HTMLElementTagNameMap>(
 ): HTMLElementTagNameMap[K] {
   const element = document.createElement(tag);
   makeVisible(element);
-  element.setAttribute("data-ac-testid", testId);
+  element.dataset.acTestid = testId;
   if (text) element.textContent = text;
   document.body.append(element);
   return element;

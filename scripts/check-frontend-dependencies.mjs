@@ -2,8 +2,8 @@
 /**
  * Pinned resolved-TypeScript-dependency gate (plan Section 14.6).
  *
- * Proves the pinned dependency-cruiser@18.9.1 resolver and its negative
- * fixture matrix are live, then requires the complete `src` root to pass.
+ * Proves the pinned dependency-cruiser resolver and its negative fixture
+ * matrix are live, then requires the complete `src` root to pass.
  *
  * - The tool is resolved from this repository's `node_modules` only; no global
  *   binary is accepted.
@@ -31,7 +31,7 @@ const CRUISE_BIN = path.join(
 );
 const CONFIG = path.join(REPO_ROOT, "dependency-cruiser.config.mjs");
 const FIXTURE_ROOT = "scripts/fixtures/frontend-dependency-cycle";
-const PINNED_VERSION = "18.9.1";
+const EXACT_VERSION = /^\d+\.\d+\.\d+$/;
 
 const CYCLE_PAIRS = [
   "direct-value",
@@ -290,16 +290,27 @@ function main() {
     return;
   }
 
+  // package.json is the only place with the version, so an update changes one
+  // line. A range is an error, because it accepts more than one version.
+  const manifest = readJson(path.join(REPO_ROOT, "package.json"));
+  const declared = String(manifest.devDependencies?.["dependency-cruiser"] ?? "");
+  if (!EXACT_VERSION.test(declared)) {
+    fail(
+      `package.json must declare one exact dependency-cruiser version in devDependencies, ` +
+        `found ${declared || "(nothing)"}`,
+    );
+    return;
+  }
   const versionPath = path.join(REPO_ROOT, "node_modules", "dependency-cruiser", "package.json");
   if (!existsSync(versionPath)) {
-    fail(`dependency-cruiser is not installed (expected exact ${PINNED_VERSION})`);
+    fail(`dependency-cruiser is not installed (expected exact ${declared})`);
     return;
   }
   const installed = readJson(versionPath).version;
-  if (installed !== PINNED_VERSION) {
+  if (installed !== declared) {
     fail(
       `pinned tool version assertion failed: installed dependency-cruiser ${installed}, ` +
-        `expected exactly ${PINNED_VERSION}`,
+        `but package.json declares ${declared}; run 'npm ci' before this gate`,
     );
     return;
   }
@@ -311,7 +322,7 @@ function main() {
   const tsconfig = readJson(path.join(REPO_ROOT, "tsconfig.json"));
   const moduleKind = tsconfig.compilerOptions?.module ?? "esnext";
   const commonjsApplicable = SUPPORTED_IMPORT_EQUALS_MODULES.has(moduleKind);
-  console.log(`dependency-cruiser version: ${installed} (pinned ${PINNED_VERSION})`);
+  console.log(`dependency-cruiser version: ${installed} (pinned ${declared})`);
   console.log(`tsconfig module: ${moduleKind}`);
   console.log(`commonjs (import = require) fixture applicable: ${commonjsApplicable}`);
 

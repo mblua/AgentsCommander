@@ -66,7 +66,8 @@ const MINUTE_MS = 60_000;
 /** Minutes up to 59, then whole hours. The clock ticks every 30 s, so it can be behind. */
 function timeAgo(verb: "Stopped" | "Closed", at: number, nowMs: number): string {
   const minutes = Math.max(0, Math.floor((nowMs - at) / MINUTE_MS));
-  return `${verb} ${minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h`} ago`;
+  const age = minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h`;
+  return `${verb} ${age} ago`;
 }
 
 /** The only agent of a temporary room is not marked as its orchestrator. */

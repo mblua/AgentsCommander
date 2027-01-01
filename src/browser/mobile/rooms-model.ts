@@ -259,7 +259,7 @@ function resolveLastPrompt(
   const live = lastPrompts?.get(session.id);
   const raw = live !== undefined ? live : session.lastPrompt;
   const trimmed = raw?.trim();
-  return trimmed ? trimmed : null;
+  return trimmed || null;
 }
 
 function buildTempRoomWorkgroup(room: TempRoomInfo): AcWorkgroup {

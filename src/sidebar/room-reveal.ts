@@ -41,12 +41,12 @@ function roomOf(workingDirectory: string): LoadedRoom | undefined {
 /** The keyboard button of the first row that stands for the room, from top to bottom. */
 function drawnRow({ room }: LoadedRoom): HTMLElement | undefined {
   const orchestrators = room.agents.filter((agent) => agent.isCoordinator);
-  const paths = [room, ...orchestrators].map(({ path }) => path);
+  const paths = new Set([room, ...orchestrators].map(({ path }) => path));
   const rows = document.querySelectorAll<HTMLElement>(
     `#sidebar-rooms-panel .${ROW_KEY_PROXY_CLASS}`,
   );
   return [...rows].find((row) => {
-    if (!paths.includes(row.parentElement?.title ?? "")) return false;
+    if (!paths.has(row.parentElement?.title ?? "")) return false;
     // Some sidebar styles do not show the Orchestrators section.
     const section = row.closest(".coord-quick-access-group");
     return !section || getComputedStyle(section).display !== "none";

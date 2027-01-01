@@ -1500,8 +1500,16 @@ html, body, #root {
   gap: 2px;
 }
 
-/* Root Agent Banner */
+/* Root Agent Banner.
+   Each banner publishes the two signed insets its own box needs and the compact
+   toggle (.root-agent-banner-toggle) reads them: left = -(border-left +
+   margin-left), right = +(margin-left - border-right). The four styles with no
+   inline border and no margin keep 0. */
 .root-agent-banner {
+  position: relative;
+  isolation: isolate; /* ONE stacking context, active or not */
+  --ac-banner-inset-left: 0px;
+  --ac-banner-inset-right: 0px;
   display: flex;
   align-items: center;
   gap: var(--spacing-sm);
@@ -4366,6 +4374,7 @@ html.light-theme .ac-discovery-badge.running-peer {
 .ac-wg-subgroup {
   padding-left: 8px;
   margin-bottom: 1px;
+  transition: background var(--transition-fast), border-left-color var(--transition-fast);
 }
 
 .ac-empty-hint {
@@ -4735,6 +4744,7 @@ html.light-theme .ac-discovery-badge.running-peer {
 }
 
 [data-sidebar-style="noir-minimal"] .root-agent-banner {
+  --ac-banner-inset-left: -3px;
   border-left: 3px solid var(--sidebar-accent);
 }
 
@@ -4815,7 +4825,11 @@ html.light-theme[data-sidebar-style="card-sections"] .ac-wg-subgroup {
   margin: 1px 0;
 }
 
+/* Insets = border 1px + margin 4px 8px; width: 100% displaces the border box
+   by the LEFT margin only, so the sides differ: -9px and +7px. */
 [data-sidebar-style="card-sections"] .root-agent-banner {
+  --ac-banner-inset-left: -9px;
+  --ac-banner-inset-right: 7px;
   margin: 4px 8px;
   border-radius: var(--radius-md);
   border-bottom: none;
@@ -4893,6 +4907,7 @@ html.light-theme[data-sidebar-style="card-sections"] .ac-wg-subgroup {
 }
 
 [data-sidebar-style="command-center"] .root-agent-banner {
+  --ac-banner-inset-left: -4px;
   border-left: 4px solid var(--sidebar-accent);
   padding: 4px var(--spacing-sm);
 }
@@ -4999,6 +5014,8 @@ html.light-theme[data-sidebar-style="deep-space"] .ac-wg-group:last-child {
 }
 
 [data-sidebar-style="deep-space"] .ac-wg-subgroup {
+  display: flex; /* a column, so that `order` can lift the coordinators */
+  flex-direction: column;
   margin: 2px 4px;
   border-radius: 4px;
   padding-left: 10px;
@@ -5095,11 +5112,6 @@ html.light-theme[data-sidebar-style="deep-space"] .replica-item.active:has(.ac-d
 /* --- Deep Space: COORDINATOR-FIRST LAYOUT ---
    Coordinators float to the top of each workgroup via flex order.
    They get an enlarged, beacon-style treatment so they dominate the hierarchy. */
-
-[data-sidebar-style="deep-space"] .ac-wg-subgroup {
-  display: flex;
-  flex-direction: column;
-}
 
 /* Coordinator agents float to top of their workgroup */
 [data-sidebar-style="deep-space"] .ac-wg-subgroup > .replica-item:has(.ac-discovery-badge.coord),
@@ -5464,9 +5476,9 @@ html.light-theme[data-sidebar-style="obsidian-mesh"] .ac-wg-group {
 }
 
 [data-sidebar-style="obsidian-mesh"] .ac-wg-subgroup {
-  padding-left: 8px;
+  padding-left: 6px;
   border-left: 2px solid rgba(220, 160, 40, 0.08);
-  margin-left: 4px;
+  margin-left: 6px;
 }
 
 [data-sidebar-style="obsidian-mesh"] .ac-wg-name {
@@ -5478,7 +5490,7 @@ html.light-theme[data-sidebar-style="obsidian-mesh"] .ac-wg-group {
 }
 
 [data-sidebar-style="obsidian-mesh"] .ac-wg-header--collapsible {
-  padding: 4px 8px 4px 0;
+  padding: 2px 8px 2px 0;
 }
 
 [data-sidebar-style="obsidian-mesh"] .replica-item {
@@ -5611,16 +5623,6 @@ html.light-theme[data-sidebar-style="obsidian-mesh"] .replica-item:has(.ac-disco
 [data-sidebar-style="obsidian-mesh"] .replica-item:not(:has(.ac-discovery-badge.coord)) > .session-item-status {
   width: 6px;
   height: 6px;
-}
-
-/* Compact workgroup headers */
-[data-sidebar-style="obsidian-mesh"] .ac-wg-header--collapsible {
-  padding: 2px 8px 2px 0;
-}
-
-[data-sidebar-style="obsidian-mesh"] .ac-wg-subgroup {
-  padding-left: 6px;
-  margin-left: 6px;
 }
 
 /* Session items for workers — also compact */
@@ -6138,10 +6140,6 @@ html.light-theme[data-sidebar-style="neon-circuit"] .coord-quick-access-group {
   background: rgba(58, 123, 255, 0.15);
 }
 
-.ac-wg-subgroup {
-  transition: background var(--transition-fast), border-left-color var(--transition-fast);
-}
-
 .ac-wg-subgroup.working,
 html.light-theme[data-sidebar-style="card-sections"] .ac-wg-subgroup.working {
   background: rgba(58, 123, 255, 0.066);
@@ -6154,31 +6152,6 @@ html.light-theme[data-sidebar-style="card-sections"] .ac-wg-subgroup.working {
    never by position: each is compound-keyed on .sidebar-layout.sidebar-compact
    and outranks its phase-1 or per-style rival.
    ============================================================================= */
-
-/* Each banner publishes the two signed insets its own box needs and the toggle
-   reads them: left = -(border-left + margin-left), right = +(margin-left -
-   border-right). The four styles with no inline border and no margin keep 0. */
-.root-agent-banner {
-  position: relative;
-  isolation: isolate; /* ONE stacking context, active or not */
-  --ac-banner-inset-left: 0px;
-  --ac-banner-inset-right: 0px;
-}
-
-[data-sidebar-style="noir-minimal"] .root-agent-banner {
-  --ac-banner-inset-left: -3px;
-}
-
-[data-sidebar-style="command-center"] .root-agent-banner {
-  --ac-banner-inset-left: -4px;
-}
-
-/* card-sections = border 1px + margin 4px 8px; width: 100% displaces the border
-   box by the LEFT margin only, so the sides differ: -9px and +7px. */
-[data-sidebar-style="card-sections"] .root-agent-banner {
-  --ac-banner-inset-left: -9px;
-  --ac-banner-inset-right: 7px;
-}
 
 /* Out of flow, rail-wide, full row height, painting nothing. Exactly ONE inline
    inset is set, so the box is never over-constrained (CSS 2.1 10.3.7). */
@@ -6197,6 +6170,7 @@ html.light-theme[data-sidebar-style="card-sections"] .ac-wg-subgroup.working {
   background: transparent;
   color: #fff;
   cursor: pointer;
+  z-index: 1; /* above the activation, below the lifted names: see "explicit order" */
 }
 
 .root-agent-banner-toggle:hover {
@@ -6261,10 +6235,6 @@ html.light-theme[data-sidebar-style="card-sections"] .ac-wg-subgroup.working {
    The lifted names sit ABOVE the toggle: it is a rail-width band that paints nothing, so
    anything it covered would be unreachable by mouse. The set is the census of what the
    activation overlay would otherwise capture; banner-scoped, so SessionItem rows keep theirs. */
-.root-agent-banner-toggle {
-  z-index: 1;
-}
-
 .root-agent-banner > .session-item-mic-cancel,
 .root-agent-banner > .session-item-bridge-icon,
 .root-agent-banner > .session-item-status,

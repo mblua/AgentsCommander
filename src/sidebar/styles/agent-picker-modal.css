@@ -11,11 +11,6 @@
   overflow: hidden;
 }
 
-.agent-picker-modal {
-  width: min(1180px, 96vw);
-  max-height: min(760px, 88vh);
-}
-
 /* ── Layout A: full-window frame, startup lines, left-only filter ──
    Ported from ac/project-shared coding-agent-prototype/build/v4-framing.css
    (sections 1-6, [V4-STARTUP-LINES], [V4-FILTER]) with the prototype's

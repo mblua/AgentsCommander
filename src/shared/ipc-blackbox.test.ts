@@ -637,7 +637,7 @@ describe("ipc black box", () => {
       change("hidden");
       hide();
       vi.advanceTimersByTime(TICK_MS);
-      expect(localStorage.length).toBe(0);
+      expect(localStorage).toHaveLength(0);
       __resetIpcBlackBoxForTests();
       label = "detached-1";
       await installIpcBlackBox(on);
@@ -695,7 +695,7 @@ describe("ipc black box", () => {
       const send = vi.fn(async (rows: StoredBlackBox[]) => rows.map(row => row.key));
       await harvestIpcBlackBox(send);
       expect(send.mock.calls).toEqual([[[{ key: previous, json }]]]);
-      expect(localStorage.length).toBe(0);
+      expect(localStorage).toHaveLength(0);
       vi.advanceTimersByTime(TICK_MS);
       expect(Object.keys(readRecord(main))).toEqual(SCHEMA_FIELDS);
     });
