@@ -347,7 +347,7 @@ fn genuine_singular_appends_and_blocks_active_when_unresolved() {
     );
     assert_eq!(report.active_selected(), vec![display_canonical(&a)]);
     // The unresolved genuine singular blocks active reconciliation.
-    assert!(!report.active_reconcile_eligible);
+    assert!(!report.write_authority.has_active_repair());
 }
 
 #[test]

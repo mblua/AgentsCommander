@@ -7,7 +7,7 @@ use super::field::{
 use super::project_state as projects;
 use super::project_state::{
     ProjectPathPersistenceState, ProjectSource, RawJsonField, RawPair, RawStringField, RepairKind,
-    ResolvedPair, SideOutcome, SideStatus, StructuralIssue,
+    ResolvedPair, SideOutcome, SideStatus, StructuralIssue, WriteAuthority,
 };
 #[cfg(test)]
 use super::save::{project_state_has_structural, save_settings_value_locked};
@@ -288,8 +288,7 @@ pub(crate) fn decode_project_state(
     structural.extend(singular_structural);
     if !structural.is_empty() {
         // Any structural corruption blocks all reconciliation/mutation.
-        state.active_reconcile_eligible = false;
-        state.archived_reconcile_eligible = false;
+        state.write_authority = WriteAuthority::NO_REPAIR;
     }
     state.structural_issues = structural;
     state
@@ -478,13 +477,8 @@ pub(crate) fn synthesize_legacy_state(settings: &AppSettings) -> ProjectPathPers
         selected_head: settings.project_paths.first().cloned(),
         active_registration_count,
         archived_registration_count: settings.archived_project_paths.len(),
-        active_companion_present: false,
-        archived_companion_present: false,
-        has_genuine_singular: false,
-        active_reconcile_eligible: false,
-        archived_reconcile_eligible: false,
+        write_authority: WriteAuthority::Runtime,
         structural_issues: Vec::new(),
-        runtime_authoritative: true,
     }
 }
 
@@ -557,13 +551,8 @@ pub(crate) fn resync_project_state_from_runtime(settings: &mut AppSettings) {
         selected_head: settings.project_paths.first().cloned(),
         active_registration_count,
         archived_registration_count,
-        active_companion_present: old.active_companion_present,
-        archived_companion_present: old.archived_companion_present,
-        has_genuine_singular: false,
-        active_reconcile_eligible: false,
-        archived_reconcile_eligible: false,
+        write_authority: WriteAuthority::Runtime,
         structural_issues: old.structural_issues.clone(),
-        runtime_authoritative: true,
     });
 }
 

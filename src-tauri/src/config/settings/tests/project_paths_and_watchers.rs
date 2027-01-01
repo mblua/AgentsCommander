@@ -411,13 +411,7 @@ fn resync_reconciles_missing_and_conflict_without_duplication() {
         selected_head: Some("A".to_string()),
         active_registration_count: 3,
         archived_registration_count: 0,
-        active_companion_present: true,
-        archived_companion_present: false,
-        has_genuine_singular: false,
-        active_reconcile_eligible: false,
-        archived_reconcile_eligible: false,
-        structural_issues: Vec::new(),
-        runtime_authoritative: false,
+        ..ProjectPathPersistenceState::default()
     };
     let mut s = AppSettings {
         project_path_state: std::sync::Arc::new(state),
@@ -484,14 +478,17 @@ fn resync_persists_mutation_against_decoded_state() {
     let b = real_ac_project_path(temp.path(), "B");
     super::super::save_settings_to_path(&settings_with_project_paths(&[&a]), &path).unwrap();
 
-    // A decoded hidden state as the loader produces (runtime_authoritative=false).
+    // A decoded hidden state as the loader produces (not runtime-authoritative).
     let value = serde_json::json!({ "projectPaths": [a.clone()], "projectPath": a.clone() });
     let state = super::super::decode_project_state(
         value.as_object().unwrap(),
         None,
         &crate::config::projects::FsCandidateResolver,
     );
-    assert!(!state.runtime_authoritative);
+    assert_ne!(
+        state.write_authority,
+        super::super::project_state::WriteAuthority::Runtime
+    );
     let mut settings = settings_with_project_paths(&[&a]);
     settings.project_path_state = std::sync::Arc::new(state);
 

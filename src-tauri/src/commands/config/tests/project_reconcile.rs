@@ -26,7 +26,10 @@ fn pending_state_from_legacy(settings_path: &Path, project: &str) -> SettingsSta
         ..AppSettings::default()
     };
     assert!(
-        startup.project_path_state.active_reconcile_eligible,
+        startup
+            .project_path_state
+            .write_authority
+            .has_active_repair(),
         "legacy no-companion state should be pending"
     );
     state_for(startup)
