@@ -1,6 +1,7 @@
 //! Filesystem object identity, no-follow verification and retained handle
 //! representation shared by the `path_identity` submodules.
 
+use super::report::report_code;
 use std::fs::File;
 use std::fs::Metadata;
 use std::fs::OpenOptions;
@@ -143,7 +144,7 @@ pub(crate) fn is_link_or_reparse(metadata: &Metadata) -> bool {
 #[cfg(unix)]
 pub(crate) fn handle_identity(file: &File) -> Result<(FileObjectId, u64), String> {
     use std::os::unix::fs::MetadataExt;
-    let metadata = file.metadata().map_err(|_| "unsafe_path".to_string())?;
+    let metadata = file.metadata().map_err(report_code("unsafe_path"))?;
     Ok((
         FileObjectId {
             volume: metadata.dev(),
@@ -184,7 +185,7 @@ pub(crate) fn handle_identity(file: &File) -> Result<(FileObjectId, u64), String
 
 #[cfg(not(any(unix, windows)))]
 pub(crate) fn handle_identity(file: &File) -> Result<(FileObjectId, u64), String> {
-    let metadata = file.metadata().map_err(|_| "unsafe_path".to_string())?;
+    let metadata = file.metadata().map_err(report_code("unsafe_path"))?;
     Ok((
         FileObjectId {
             volume: 0,
@@ -231,12 +232,18 @@ impl PathRule {
             PathRule::IdentityChangedDuringCheck => "identity_changed_during_check",
         }
     }
+
+    /// For `map_err`: reports this rule and drops the cause. The cause is filesystem text,
+    /// which a rule must not carry.
+    pub(super) fn report<E>(self) -> impl FnOnce(E) -> Self {
+        move |_cause| self
+    }
 }
 
 /// Inspect every existing path component without following a link/reparse
 /// component. The path itself must exist.
 pub fn verify_component_chain(path: &Path) -> Result<(), String> {
-    verify_component_chain_reason(path).map_err(|_| "unsafe_path".to_string())
+    verify_component_chain_reason(path).map_err(report_code("unsafe_path"))
 }
 
 /// Same checks as [`verify_component_chain`], reporting which rule rejected the
@@ -246,7 +253,8 @@ pub fn verify_component_chain_reason(path: &Path) -> Result<(), PathRule> {
 }
 
 fn inspect_component_link(path: &Path) -> Result<bool, PathRule> {
-    let metadata = std::fs::symlink_metadata(path).map_err(|_| PathRule::ComponentUnreadable)?;
+    let metadata =
+        std::fs::symlink_metadata(path).map_err(PathRule::ComponentUnreadable.report())?;
     Ok(is_link_or_reparse(&metadata))
 }
 
@@ -275,7 +283,7 @@ pub(crate) fn verify_component_chain_with_inspector(
 }
 
 pub fn verify_directory(path: &Path) -> Result<VerifiedPathIdentity, String> {
-    verify_directory_reason(path).map_err(|_| "unsafe_path".to_string())
+    verify_directory_reason(path).map_err(report_code("unsafe_path"))
 }
 
 /// Same checks as [`verify_directory`], reporting which rule rejected the path
@@ -290,27 +298,29 @@ pub(crate) fn verify_directory_with_inspector(
 ) -> Result<VerifiedPathIdentity, PathRule> {
     verify_component_chain_with_inspector(path, inspect)?;
     let entry_before =
-        std::fs::symlink_metadata(path).map_err(|_| PathRule::ComponentUnreadable)?;
+        std::fs::symlink_metadata(path).map_err(PathRule::ComponentUnreadable.report())?;
     if !entry_before.is_dir() || is_link_or_reparse(&entry_before) {
         return Err(PathRule::NotADirectory);
     }
-    let opened = open_directory_no_follow(path).map_err(|_| PathRule::OpenFailed)?;
+    let opened = open_directory_no_follow(path).map_err(PathRule::OpenFailed.report())?;
     let opened_metadata = opened
         .metadata()
-        .map_err(|_| PathRule::HandleIdentityUnavailable)?;
+        .map_err(PathRule::HandleIdentityUnavailable.report())?;
     if !opened_metadata.is_dir() || is_link_or_reparse(&opened_metadata) {
         return Err(PathRule::NotADirectory);
     }
     let (opened_id, links) =
-        handle_identity(&opened).map_err(|_| PathRule::HandleIdentityUnavailable)?;
-    let canonical_path = std::fs::canonicalize(path).map_err(|_| PathRule::CanonicalizeFailed)?;
-    let entry_after = std::fs::symlink_metadata(path).map_err(|_| PathRule::ComponentUnreadable)?;
+        handle_identity(&opened).map_err(PathRule::HandleIdentityUnavailable.report())?;
+    let canonical_path =
+        std::fs::canonicalize(path).map_err(PathRule::CanonicalizeFailed.report())?;
+    let entry_after =
+        std::fs::symlink_metadata(path).map_err(PathRule::ComponentUnreadable.report())?;
     if !entry_after.is_dir() || is_link_or_reparse(&entry_after) {
         return Err(PathRule::NotADirectory);
     }
-    let reopened = open_directory_no_follow(path).map_err(|_| PathRule::OpenFailed)?;
+    let reopened = open_directory_no_follow(path).map_err(PathRule::OpenFailed.report())?;
     let (reopened_id, _) =
-        handle_identity(&reopened).map_err(|_| PathRule::HandleIdentityUnavailable)?;
+        handle_identity(&reopened).map_err(PathRule::HandleIdentityUnavailable.report())?;
     if reopened_id != opened_id {
         return Err(PathRule::IdentityChangedDuringCheck);
     }
@@ -341,7 +351,7 @@ pub(crate) fn open_directory_no_follow(path: &Path) -> Result<File, String> {
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
     }
-    options.open(path).map_err(|_| "unsafe_path".to_string())
+    options.open(path).map_err(report_code("unsafe_path"))
 }
 
 fn open_retained_directory(path: &Path, share_write: bool) -> Result<File, String> {
@@ -370,7 +380,7 @@ fn open_retained_directory(path: &Path, share_write: bool) -> Result<File, Strin
             .share_mode(share_mode)
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
     }
-    options.open(path).map_err(|_| "unsafe_path".to_string())
+    options.open(path).map_err(report_code("unsafe_path"))
 }
 
 pub fn retain_directory(path: &Path) -> Result<RetainedDirectory, String> {
@@ -384,7 +394,7 @@ pub(crate) fn retain_immutable_directory(path: &Path) -> Result<RetainedDirector
 fn retain_directory_inner(path: &Path, share_write: bool) -> Result<RetainedDirectory, String> {
     let before = verify_directory(path)?;
     let handle = open_retained_directory(path, share_write)?;
-    let metadata = handle.metadata().map_err(|_| "unsafe_path".to_string())?;
+    let metadata = handle.metadata().map_err(report_code("unsafe_path"))?;
     let (object_id, _) = handle_identity(&handle)?;
     if !metadata.is_dir() || is_link_or_reparse(&metadata) || object_id != before.object_id {
         return Err("unsafe_path".to_string());
@@ -413,11 +423,11 @@ pub fn verify_opened_regular_file(
 ) -> Result<VerifiedPathIdentity, String> {
     let parent = path.parent().ok_or_else(|| "unsafe_path".to_string())?;
     verify_component_chain(parent)?;
-    let entry = std::fs::symlink_metadata(path).map_err(|_| "unsafe_path".to_string())?;
+    let entry = std::fs::symlink_metadata(path).map_err(report_code("unsafe_path"))?;
     if !entry.is_file() || is_link_or_reparse(&entry) {
         return Err("unsafe_path".to_string());
     }
-    let metadata = file.metadata().map_err(|_| "unsafe_path".to_string())?;
+    let metadata = file.metadata().map_err(report_code("unsafe_path"))?;
     let (opened_id, links) = handle_identity(file)?;
     if !metadata.is_file()
         || is_link_or_reparse(&metadata)
@@ -432,7 +442,7 @@ pub fn verify_opened_regular_file(
         return Err("unsafe_path".to_string());
     }
     Ok(VerifiedPathIdentity {
-        canonical_path: std::fs::canonicalize(path).map_err(|_| "unsafe_path".to_string())?,
+        canonical_path: std::fs::canonicalize(path).map_err(report_code("unsafe_path"))?,
         object_id: opened_id,
         metadata: snapshot(&metadata, links),
         content_sha256: None,
@@ -457,7 +467,7 @@ pub(crate) fn open_read_no_follow(path: &Path) -> Result<File, String> {
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
             .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
-    options.open(path).map_err(|_| "unsafe_path".to_string())
+    options.open(path).map_err(report_code("unsafe_path"))
 }
 
 pub fn same_object(a: &VerifiedPathIdentity, b: &VerifiedPathIdentity) -> bool {

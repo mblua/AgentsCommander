@@ -7,6 +7,7 @@ use super::identity::same_object;
 use super::identity::verify_directory;
 use super::identity::RetainedDirectory;
 use super::identity::VerifiedPathIdentity;
+use super::report::report_code;
 use std::fs::File;
 use std::io::Write;
 use std::path::Component;
@@ -36,29 +37,27 @@ impl VerifiedNewFile {
     ) -> Result<(), String> {
         self.parent
             .verify_current()
-            .map_err(|_| "output_failed".to_string())?;
+            .map_err(report_code("output_failed"))?;
         self.file
             .write_all(bytes)
             .and_then(|()| self.file.flush())
-            .map_err(|_| "output_failed".to_string())?;
+            .map_err(report_code("output_failed"))?;
         after_write();
         self.parent
             .verify_current()
-            .map_err(|_| "output_failed".to_string())?;
-        self.file
-            .sync_all()
-            .map_err(|_| "output_failed".to_string())?;
+            .map_err(report_code("output_failed"))?;
+        self.file.sync_all().map_err(report_code("output_failed"))?;
         after_sync();
         self.parent
             .verify_current()
-            .map_err(|_| "output_failed".to_string())?;
+            .map_err(report_code("output_failed"))?;
         let opened = self
             .parent
             .verify_opened_regular_file(&self.path, &self.file, false)
-            .map_err(|_| "output_failed".to_string())?;
+            .map_err(report_code("output_failed"))?;
         self.parent
             .verify_current()
-            .map_err(|_| "output_failed".to_string())?;
+            .map_err(report_code("output_failed"))?;
         if opened.metadata.links != 1 || opened.metadata.len != bytes.len() as u64 {
             return Err("output_failed".to_string());
         }
@@ -85,23 +84,22 @@ pub(super) fn create_terminal_snapshot_output_with_hooks(
     let validated_parent = validate_terminal_snapshot_output_path_inner(path, || {})?;
     let parent_path = path.parent().ok_or_else(|| "unsafe_path".to_string())?;
     before_retention();
-    let parent =
-        retain_immutable_directory(parent_path).map_err(|_| "output_failed".to_string())?;
+    let parent = retain_immutable_directory(parent_path).map_err(report_code("output_failed"))?;
     if !same_object(&validated_parent, parent.identity()) {
         return Err("output_failed".to_string());
     }
     before_open();
     let file = parent
         .create_new_output_file(path)
-        .map_err(|_| "output_failed".to_string())?;
+        .map_err(report_code("output_failed"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         file.set_permissions(std::fs::Permissions::from_mode(0o600))
-            .map_err(|_| "output_failed".to_string())?;
+            .map_err(report_code("output_failed"))?;
         if file
             .metadata()
-            .map_err(|_| "output_failed".to_string())?
+            .map_err(report_code("output_failed"))?
             .permissions()
             .mode()
             & 0o777
@@ -112,10 +110,10 @@ pub(super) fn create_terminal_snapshot_output_with_hooks(
     }
     parent
         .verify_opened_regular_file(path, &file, true)
-        .map_err(|_| "output_failed".to_string())?;
+        .map_err(report_code("output_failed"))?;
     parent
         .verify_current()
-        .map_err(|_| "output_failed".to_string())?;
+        .map_err(report_code("output_failed"))?;
     Ok(VerifiedNewFile {
         path: path.to_path_buf(),
         file,

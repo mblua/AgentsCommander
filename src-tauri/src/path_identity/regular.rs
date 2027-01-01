@@ -16,6 +16,7 @@ use super::identity::verify_regular_file;
 use super::identity::VerifiedPathIdentity;
 #[cfg(unix)]
 use super::identity::UNIX_O_NOFOLLOW;
+use super::report::report_code;
 use sha2::Digest;
 use sha2::Sha256;
 use std::fs::File;
@@ -47,13 +48,13 @@ where
 {
     let parent = path.parent().ok_or_else(|| "unsafe_path".to_string())?;
     verify_component_chain(parent)?;
-    let entry_before = std::fs::symlink_metadata(path).map_err(|_| "unsafe_path".to_string())?;
+    let entry_before = std::fs::symlink_metadata(path).map_err(report_code("unsafe_path"))?;
     if !entry_before.is_file() || is_link_or_reparse(&entry_before) {
         return Err("unsafe_path".to_string());
     }
 
     let mut file = open_read_no_follow(path)?;
-    let opened_metadata = file.metadata().map_err(|_| "unsafe_path".to_string())?;
+    let opened_metadata = file.metadata().map_err(report_code("unsafe_path"))?;
     let (opened_id, opened_links) = handle_identity(&file)?;
     if !opened_metadata.is_file() || is_link_or_reparse(&opened_metadata) || opened_links != 1 {
         return Err("unsafe_path".to_string());
@@ -63,14 +64,14 @@ where
     Read::by_ref(&mut file)
         .take(max_bytes.saturating_add(1) as u64)
         .read_to_end(&mut bytes)
-        .map_err(|_| "unsafe_path".to_string())?;
+        .map_err(report_code("unsafe_path"))?;
     if bytes.len() > max_bytes {
         return Err("capacity_exceeded".to_string());
     }
 
     after_first_snapshot();
     file.seek(SeekFrom::Start(0))
-        .map_err(|_| "unsafe_path".to_string())?;
+        .map_err(report_code("unsafe_path"))?;
     #[expect(
         clippy::large_stack_arrays,
         reason = "Preserve bounded 64 KiB streaming buffer and existing I/O behavior"
@@ -80,7 +81,7 @@ where
     loop {
         let read = file
             .read(&mut verification)
-            .map_err(|_| "unsafe_path".to_string())?;
+            .map_err(report_code("unsafe_path"))?;
         if read == 0 {
             break;
         }
@@ -96,7 +97,7 @@ where
     if verified_bytes != bytes.len() {
         return Err("unsafe_path".to_string());
     }
-    let opened_after = file.metadata().map_err(|_| "unsafe_path".to_string())?;
+    let opened_after = file.metadata().map_err(report_code("unsafe_path"))?;
     let (opened_id_after, opened_links_after) = handle_identity(&file)?;
     if opened_id_after != opened_id
         || opened_links_after != opened_links
@@ -106,7 +107,7 @@ where
         return Err("unsafe_path".to_string());
     }
 
-    let entry_after = std::fs::symlink_metadata(path).map_err(|_| "unsafe_path".to_string())?;
+    let entry_after = std::fs::symlink_metadata(path).map_err(report_code("unsafe_path"))?;
     if !entry_after.is_file() || is_link_or_reparse(&entry_after) {
         return Err("unsafe_path".to_string());
     }
@@ -120,7 +121,7 @@ where
     Ok((
         bytes,
         VerifiedPathIdentity {
-            canonical_path: std::fs::canonicalize(path).map_err(|_| "unsafe_path".to_string())?,
+            canonical_path: std::fs::canonicalize(path).map_err(report_code("unsafe_path"))?,
             object_id: opened_id,
             metadata: snapshot(&opened_metadata, opened_links),
             content_sha256: Some(digest),
@@ -293,8 +294,7 @@ pub fn publish_new_file_atomic(source: &Path, destination: &Path) -> Result<(), 
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        let parent =
-            std::fs::canonicalize(parent).map_err(|_| "atomic_publish_failed".to_string())?;
+        let parent = std::fs::canonicalize(parent).map_err(report_code("atomic_publish_failed"))?;
         Ok(parent.join(leaf))
     }
 
@@ -334,9 +334,9 @@ pub fn publish_new_file_atomic(source: &Path, destination: &Path) -> Result<(), 
     const AT_FDCWD: libc::c_int = libc::AT_FDCWD;
     const RENAME_NOREPLACE: libc::c_uint = libc::RENAME_NOREPLACE;
     let source = CString::new(source.as_os_str().as_bytes())
-        .map_err(|_| "atomic_publish_failed".to_string())?;
+        .map_err(report_code("atomic_publish_failed"))?;
     let destination = CString::new(destination.as_os_str().as_bytes())
-        .map_err(|_| "atomic_publish_failed".to_string())?;
+        .map_err(report_code("atomic_publish_failed"))?;
     // SAFETY: SYS_renameat2 receives two AT_FDCWD directory descriptors, pointers
     // to the live `source`/`destination` CStrings constructed above, and the documented
     // RENAME_NOREPLACE flag. CString::new rejects interior NULs and adds terminators.
@@ -373,9 +373,9 @@ pub fn publish_new_file_atomic(source: &Path, destination: &Path) -> Result<(), 
     }
     const RENAME_EXCL: libc::c_uint = libc::RENAME_EXCL;
     let source = CString::new(source.as_os_str().as_bytes())
-        .map_err(|_| "atomic_publish_failed".to_string())?;
+        .map_err(report_code("atomic_publish_failed"))?;
     let destination = CString::new(destination.as_os_str().as_bytes())
-        .map_err(|_| "atomic_publish_failed".to_string())?;
+        .map_err(report_code("atomic_publish_failed"))?;
     // SAFETY: `source` and `destination` are live CStrings constructed above, so
     // renamex_np receives terminated byte strings and the documented RENAME_EXCL flag.
     let result = unsafe { renamex_np(source.as_ptr(), destination.as_ptr(), RENAME_EXCL) };
@@ -403,8 +403,7 @@ pub(super) fn atomic_replace_existing(source: &Path, destination: &Path) -> Resu
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        let parent =
-            std::fs::canonicalize(parent).map_err(|_| "atomic_replace_failed".to_string())?;
+        let parent = std::fs::canonicalize(parent).map_err(report_code("atomic_replace_failed"))?;
         Ok(parent.join(leaf))
     }
 
@@ -454,7 +453,7 @@ pub(super) fn atomic_replace_existing(source: &Path, destination: &Path) -> Resu
 
 #[cfg(not(windows))]
 pub(super) fn atomic_replace_existing(source: &Path, destination: &Path) -> Result<(), String> {
-    std::fs::rename(source, destination).map_err(|_| "atomic_replace_failed".to_string())
+    std::fs::rename(source, destination).map_err(report_code("atomic_replace_failed"))
 }
 
 /// Replace an already existing, verified regular file without an unlink gap.
@@ -498,13 +497,13 @@ pub fn replace_regular_file_atomic(
     let result = (|| {
         let mut temporary_file = options
             .open(&temporary)
-            .map_err(|_| "atomic_replace_failed".to_string())?;
+            .map_err(report_code("atomic_replace_failed"))?;
         temporary_file
             .write_all(bytes)
-            .map_err(|_| "atomic_replace_failed".to_string())?;
+            .map_err(report_code("atomic_replace_failed"))?;
         temporary_file
             .sync_all()
-            .map_err(|_| "atomic_replace_failed".to_string())?;
+            .map_err(report_code("atomic_replace_failed"))?;
         drop(temporary_file);
 
         let current_parent = verify_directory(parent)?;
@@ -520,7 +519,7 @@ pub fn replace_regular_file_atomic(
         #[cfg(unix)]
         open_directory_no_follow(parent)?
             .sync_all()
-            .map_err(|_| "atomic_replace_failed".to_string())?;
+            .map_err(report_code("atomic_replace_failed"))?;
 
         let (published, identity) = read_bounded_regular(path, max_bytes)?;
         if published != bytes {
