@@ -889,8 +889,7 @@ pub(crate) fn ensure_captured_context(
     crate::filesystem::session_context::ensure_context_directory(&context_dir)
         .map_err(|e| format!("Failed to create context-cache dir: {}", e))?;
     let canonical_root = crate::filesystem::session_context::canonical_context_source(agent_root)
-        .map(|p| display_path(&p))
-        .unwrap_or_else(|_| agent_root.to_string());
+        .map_or_else(|_| agent_root.to_string(), |p| display_path(&p));
     let matrix_root = resolve_replica_matrix_root(agent_root)?;
     let restrictions = restrictions_for(
         repo_mounts.is_some(),
