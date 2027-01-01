@@ -476,8 +476,18 @@ describe("automation bridge", () => {
     });
 
     // A15
-    it("carries pointerId / pointerType / isPrimary on the pointer events in jsdom", async () => {
+    it.each([
+      ["with PointerEvent", true],
+      ["without PointerEvent", false],
+    ])("carries pointerId / pointerType / isPrimary on pointer events %s", async (_, native) => {
       const button = addTarget("button", "hover.pointer", "Pointer");
+      const view = button.ownerDocument.defaultView!;
+      const NativePointerEvent = view.PointerEvent;
+      expect(NativePointerEvent).toBeTypeOf("function");
+      if (!native) {
+        Object.assign(view, { PointerEvent: undefined });
+        listenerCleanups.push(() => Object.assign(view, { PointerEvent: NativePointerEvent }));
+      }
       topmostElement = button;
       const pointerEvents: MouseEvent[] = [];
       const mouseEvents: MouseEvent[] = [];
@@ -492,8 +502,9 @@ describe("automation bridge", () => {
 
       expect(pointerEvents).toHaveLength(2);
       for (const event of pointerEvents) {
-        // jsdom 25 has no PointerEvent ctor and MouseEventInit DROPS these three, so
-        // they exist only because createHoverEvent defines them on the fallback event.
+        // MouseEventInit DROPS these three, so without the PointerEvent ctor they exist
+        // only because createHoverEvent defines them on the fallback event.
+        expect(event instanceof NativePointerEvent).toBe(native);
         const pointer = event as unknown as {
           pointerId: number;
           pointerType: string;

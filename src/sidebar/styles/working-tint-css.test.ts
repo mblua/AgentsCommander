@@ -3,9 +3,7 @@ import { describe, expect, it } from "vitest";
 import { declProps, declValue, escapeRe, scanRules, type ScannedRule } from "./css-test-helpers";
 
 // The passive "someone is working here" wash. jsdom never applies this
-// stylesheet, and it resolves the cascade by document order rather than by
-// specificity (measured with a control, see ProjectPanel.working-tint.test.tsx),
-// so the bytes on disk are the only place the declarations, the token values and
+// stylesheet, so the bytes on disk are the only place the declarations, the token values and
 // the cascade position can be pinned. Leg 1 is the declarations and the cascade;
 // leg 3 is the composite arithmetic and the signal ladder. Both live here.
 //
