@@ -357,6 +357,10 @@
   background: rgba(239, 68, 68, 0.1);
 }
 
+html.light-theme .wizard-repo-remove:hover {
+  color: #c60d21;
+}
+
 .wizard-repo-agents {
   display: flex;
   flex-direction: column;

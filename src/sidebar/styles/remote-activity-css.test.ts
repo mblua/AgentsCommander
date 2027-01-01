@@ -111,7 +111,7 @@ const LAYOUT_OCCUPYING =
 /** The exact bodies of the two rules this phase must NOT change, read from the file
  *  at implementation time (LF, after the normalization above). */
 const BRANCH_BODY =
-  "\n  background: rgba(139, 92, 246, 0.15);\n  color: #a78bfa;\n  text-transform: none;\n";
+  "\n  background: rgba(139, 92, 246, 0.15);\n  color: #d3c9fc;\n  text-transform: none;\n";
 const BRANCH_DIRTY_BODY = "\n  color: var(--status-exited);\n";
 
 const COMPOSED_SELECTOR =

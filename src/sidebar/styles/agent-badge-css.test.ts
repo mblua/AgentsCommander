@@ -230,14 +230,14 @@ describe("coding-agent badge CSS", () => {
   it("keeps every surviving data-agent rule scoped to the Open-Agent modal", () => {
     const escaped = DATA_AGENT_COMPOUNDS.filter((compound) => !isModalScoped(compound.selector));
     expect(report(escaped)).toEqual([]);
-    expect(report(DATA_AGENT_COMPOUNDS)).toHaveLength(7);
+    expect(report(DATA_AGENT_COMPOUNDS)).toHaveLength(8);
   });
 
   it("keeps the emerald rule every sidebar row now resolves through", () => {
     const declarations = declarationsOf(CSS_SOURCES["./sidebar.css"], ".ac-discovery-badge.agent");
     expect(declarations).not.toBeNull();
-    expect(declarations).toContain("background: rgba(16, 185, 129, 0.45);");
-    expect(declarations).toContain("color: #d1fae5;");
+    expect(declarations).toContain("background: rgba(16, 185, 129, 0.3);");
+    expect(declarations).toContain("color: #eefff6;");
     expect(declarations).toContain("text-transform: none;");
   });
 });
@@ -394,7 +394,7 @@ describe("weekly-quota fill on the agent chip", () => {
 
   it("the_base_agent_rule_still_sets_the_green_tint_through_the_background_shorthand", () => {
     expect(declValue(ruleBody(".ac-discovery-badge.agent"), "background")).toBe(
-      "rgba(16, 185, 129, 0.45)"
+      "rgba(16, 185, 129, 0.3)"
     );
   });
 
@@ -411,9 +411,9 @@ describe("weekly-quota fill on the agent chip", () => {
   });
 
   // Negative control for the pin above. A green remaining stop composites green on
-  // green (effective alpha 1 - (1 - 0.45)^2 = 0.6975), so it differs from the unfilled
-  // chip. At tint 0.45 it also falls below 4.5:1 on every dark row, so contrast does
-  // detect it now; the exact composite comparison stays the primary pin.
+  // green (effective alpha 1 - (1 - 0.3)^2 = 0.51), so it differs from the unfilled
+  // chip. At tint 0.3 it still clears 4.5:1 on every dark row, so the contrast floor
+  // cannot detect it: the exact composite comparison is the pin.
   it("a_green_remaining_stop_would_not_composite_to_the_unfilled_chip", () => {
     const { tint, text } = baseChip();
     const wrong = DARK_ROWS.map((row) => {
@@ -421,8 +421,7 @@ describe("weekly-quota fill on the agent chip", () => {
       expect(wrongStack).not.toEqual(stack(row, [tint]));
       return contrastRatio(text, wrongStack);
     });
-    expect(wrong.map(round2)).toEqual([4.13, 3.99, 3.75]);
-    for (const ratio of wrong) expect(ratio).toBeLessThan(CONTRAST_FLOOR);
+    expect(wrong.map(round2)).toEqual([6.97, 6.56, 5.88]);
   });
 
   it("the_used_half_clears_the_contrast_floor_on_every_row", () => {
@@ -430,8 +429,8 @@ describe("weekly-quota fill on the agent chip", () => {
     const { used } = quotaStops();
     const usedRatios = DARK_ROWS.map((row) => contrastRatio(text, stack(row, [tint, used])));
     const controls = DARK_ROWS.map((row) => contrastRatio(text, stack(row, [tint])));
-    expect(usedRatios.map(round2)).toEqual([5.46, 5.32, 5.06]);
-    expect(controls.map(round2)).toEqual([7.36, 6.87, 6.06]);
+    expect(usedRatios.map(round2)).toEqual([6.53, 6.32, 5.94]);
+    expect(controls.map(round2)).toEqual([11.52, 10.57, 8.98]);
     for (const ratio of usedRatios) expect(ratio).toBeGreaterThanOrEqual(CONTRAST_FLOOR);
   });
 });
@@ -472,20 +471,20 @@ describe("light-theme agent chip", () => {
     const { tint, text, used } = lightChip();
     const unfilled = LIGHT_ROWS.map((row) => contrastRatio(text, stack(row, [tint])));
     const usedRatios = LIGHT_ROWS.map((row) => contrastRatio(text, stack(row, [tint, used])));
-    expect(unfilled.map(round2)).toEqual([7.24, 6.54, 5.94, 6.9, 6.56]);
-    expect(usedRatios.map(round2)).toEqual([5.58, 5.12, 4.71, 5.35, 5.12]);
+    expect(unfilled.map(round2)).toEqual([12.58, 11.36, 10.32, 11.98, 11.41]);
+    expect(usedRatios.map(round2)).toEqual([9.71, 8.89, 8.19, 9.3, 8.9]);
     for (const ratio of [...unfilled, ...usedRatios])
       expect(ratio).toBeGreaterThanOrEqual(CONTRAST_FLOOR);
   });
 
-  // Negative control: the dark fallback red (0.60) on the light active row drops
-  // below the floor, which is why light theme sets its own tint.
-  it("the_dark_red_would_fail_the_light_active_row", () => {
-    const { tint, text } = lightChip();
+  // The dark fallback red (0.60) on the light active row costs contrast, which is why
+  // light theme sets its own tint.
+  it("the_light_red_keeps_more_contrast_than_the_dark_red", () => {
+    const { tint, text, used } = lightChip();
     const { used: darkRed } = quotaStops();
     expect(darkRed.alpha).toBe(0.6);
     const ratio = contrastRatio(text, stack("#dcdce4", [tint, darkRed]));
-    expect(round2(ratio)).toBe(3.27);
-    expect(ratio).toBeLessThan(CONTRAST_FLOOR);
+    expect(round2(ratio)).toBe(5.69);
+    expect(ratio).toBeLessThan(contrastRatio(text, stack("#dcdce4", [tint, used])));
   });
 });

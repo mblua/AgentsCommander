@@ -1077,7 +1077,6 @@ html, body, #root {
   border-radius: 3px;
   background: var(--sidebar-border);
   color: var(--sidebar-fg-dim);
-  opacity: 0.4;
 }
 
 .profile-badge {
@@ -1099,7 +1098,7 @@ html, body, #root {
    A signal, not a control: colour only. */
 .profile-badge--tier {
   background: rgba(234, 179, 8, 0.15);
-  color: #eab308;
+  color: #ffdb8d;
 }
 
 /* Context-window reading. A signal, never a control: no cursor, no hover
@@ -1136,7 +1135,7 @@ html, body, #root {
   border: none;
   cursor: pointer;
   background: rgba(234, 179, 8, 0.15);
-  color: #eab308;
+  color: #ffdb8d;
 }
 .profile-outdated-badge:hover {
   background: rgba(234, 179, 8, 0.28);
@@ -1153,7 +1152,7 @@ html, body, #root {
   padding: 3px 6px;
   border-radius: 3px;
   background: rgba(234, 179, 8, 0.15);
-  color: #eab308;
+  color: #ffdb8d;
   font-size: 10px;
   line-height: 1.3;
 }
@@ -2035,7 +2034,7 @@ html.light-theme .root-agent-avatar {
 
 .session-item-voice-indicator .voice-cancel-execute:hover {
   background: rgba(239, 68, 68, 0.2);
-  color: #ef4444;
+  color: #fb948c;
 }
 
 /* Cancel recording button */
@@ -2047,7 +2046,7 @@ html.light-theme .root-agent-avatar {
   height: 18px;
   border: none;
   background: rgba(239, 68, 68, 0.15);
-  color: #ef4444;
+  color: #fb948c;
   cursor: pointer;
   border-radius: var(--radius-sm);
   font-size: 10px;
@@ -3489,6 +3488,10 @@ html.light-theme .settings-hint-error {
   border-radius: var(--radius-sm);
 }
 
+html.light-theme .new-agent-error {
+  color: #c60d21;
+}
+
 .new-agent-footer {
   display: flex;
   align-items: center;
@@ -4020,7 +4023,7 @@ html.light-theme .settings-hint-error {
   justify-content: center;
   border-radius: 3px;
   background: rgba(234, 179, 8, 0.18);
-  color: #eab308;
+  color: #ffdb8d;
   line-height: 1;
 }
 
@@ -4145,7 +4148,7 @@ html.light-theme .settings-hint-error {
 
 .ac-discovery-badge.branch {
   background: rgba(139, 92, 246, 0.15);
-  color: #a78bfa;
+  color: #d3c9fc;
   text-transform: none;
 }
 
@@ -4210,8 +4213,8 @@ html.light-theme .settings-hint-error {
 }
 
 .ac-discovery-badge.agent {
-  background: rgba(16, 185, 129, 0.45);
-  color: #d1fae5;
+  background: rgba(16, 185, 129, 0.3);
+  color: #eefff6;
   text-transform: none;
 }
 
@@ -4220,15 +4223,15 @@ html.light-theme .settings-hint-error {
    the only new composite is the chip text over the red tint, on the used portion.
    The remaining-side stop is `transparent`, NOT the green tint: the base rule above
    uses the `background` SHORTHAND, so `background-color` is already
-   rgba(16,185,129,0.45), and a green stop would composite green on green for an
-   effective alpha of 1 - (1 - 0.45)^2 = 0.6975, leaving the remaining half visibly
+   rgba(16,185,129,0.3), and a green stop would composite green on green for an
+   effective alpha of 1 - (1 - 0.3)^2 = 0.51, leaving the remaining half visibly
    darker than an unfilled chip. `transparent` makes it byte-identical instead.
    The chip work rejected a fill on `.branch` on measured contrast grounds, so this rule is
    measured, not assumed.
-   Text #d1fae5 over the used red, over rgba(16,185,129,0.45), over rows #0a0a0f / #12121e /
+   Text #eefff6 over the used red, over rgba(16,185,129,0.3), over rows #0a0a0f / #12121e /
    #222227, WCAG 2.x from unrounded composited channels. A later user request raised the red from
-   0.32 to 0.60: used 5.46 / 5.32 / 5.06 (was 6.91 / 6.58 / 6.01), unfilled control
-   7.36 / 6.87 / 6.06. All six clear 4.5:1. The red is a
+   0.32 to 0.60: used 6.53 / 6.32 / 5.94, unfilled control
+   11.52 / 10.57 / 8.98. All six clear 4.5:1. The red is a
    custom property so light theme sets its own (see the light-theme rule). Re-measure if the red
    alpha changes. */
 .ac-discovery-badge.agent.quota-fill {
@@ -4239,28 +4242,27 @@ html.light-theme .settings-hint-error {
   );
 }
 
-/* Light-theme palette. Text #064e3b over rgba(5,150,105,0.18) over light rows
+/* Light-theme palette. Text #012218 over rgba(5,150,105,0.18) over light rows
    #f5f5f7 / #e8e8ec / #dcdce4 / banner rgba(0,102,204,0.04|0.08) on #f5f5f7, WCAG 2.x,
-   unrounded composited channels: unfilled 7.24 / 6.54 / 5.94 / 6.90 / 6.56, quota used
-   side over the light red rgba(239,68,68,0.22) 5.58 / 5.12 / 4.71 / 5.35 / 5.12.
-   The dark 0.60 red would drop the active row to 3.27, below 4.5, so light keeps its own
-   0.22 (was 0.16).
+   unrounded composited channels: unfilled 12.58 / 11.36 / 10.32 / 11.98 / 11.41, quota used
+   side over the light red rgba(239,68,68,0.22) 9.71 / 8.89 / 8.19 / 9.30 / 8.90.
+   Light keeps its own red, 0.22: the dark 0.60 would drop the active row to 5.69.
    All clear 4.5:1. Re-measure if any alpha changes. */
 html.light-theme .ac-discovery-badge.agent {
   background-color: rgba(5, 150, 105, 0.18);
-  color: #064e3b;
+  color: #012218;
   --ac-quota-used-tint: rgba(239, 68, 68, 0.22);
 }
 
 .ac-discovery-badge.running-peer {
   background: rgba(58, 123, 255, 0.15);
-  color: #6aa0ff;
+  color: #86b2ff;
   text-transform: none;
 }
 
 html.light-theme .ac-discovery-badge.running-peer {
   background: rgba(37, 99, 235, 0.12);
-  color: #2563eb;
+  color: #0033a9;
 }
 
 /* Coordinator idle badge — minutes since the user's last message to a
@@ -4274,12 +4276,12 @@ html.light-theme .ac-discovery-badge.running-peer {
 
 .ac-discovery-badge.coord-idle.green {
   background: rgba(16, 185, 129, 0.15);
-  color: #34d399;
+  color: #60f4b8;
 }
 
 .ac-discovery-badge.coord-idle.yellow {
   background: rgba(234, 179, 8, 0.15);
-  color: #eab308;
+  color: #ffdb8d;
 }
 
 .ac-discovery-badge.coord-idle.red {
@@ -4294,7 +4296,7 @@ html.light-theme .ac-discovery-badge.running-peer {
    industrial-dark "separation by opacity, not borders" aesthetic. */
 .ac-discovery-badge.coord-autoclosed {
   background: rgba(148, 163, 184, 0.14);
-  color: #94a3b8;
+  color: #ceddf2;
 }
 
 /* Workgroup styles */
@@ -4378,7 +4380,7 @@ html.light-theme .ac-discovery-badge.running-peer {
 
 .ac-discovery-badge.disabled {
   background: rgba(148, 163, 184, 0.14);
-  color: #94a3b8;
+  color: #ceddf2;
 }
 
 .ac-wg-subgroup {
@@ -5068,7 +5070,7 @@ html.light-theme[data-sidebar-style="deep-space"] .ac-wg-group:last-child {
 
 [data-sidebar-style="deep-space"] .ac-discovery-badge.coord {
   background: rgba(255, 180, 40, 0.2);
-  color: #ffb828;
+  color: #fee2b6;
   box-shadow: 0 0 8px rgba(255, 180, 40, 0.15);
 }
 
@@ -5311,22 +5313,26 @@ html.light-theme[data-sidebar-style="arctic-ops"] .replica-item:hover {
 
 [data-sidebar-style="arctic-ops"] .ac-discovery-badge.coord {
   background: rgba(255, 160, 40, 0.18);
-  color: #f0a030;
+  color: #febd6f;
   border: 1px solid rgba(255, 160, 40, 0.25);
   border-radius: 2px;
 }
 
 html.light-theme[data-sidebar-style="arctic-ops"] .ac-discovery-badge.coord {
   background: rgba(200, 120, 0, 0.12);
-  color: #b07000;
+  color: #5b3906;
   border-color: rgba(200, 120, 0, 0.25);
 }
 
 [data-sidebar-style="arctic-ops"] .ac-discovery-badge.team {
   background: rgba(160, 200, 255, 0.1);
-  color: rgba(160, 200, 255, 0.7);
+  color: #a0c8ff;
   border: 1px solid rgba(160, 200, 255, 0.15);
   border-radius: 2px;
+}
+
+html.light-theme[data-sidebar-style="arctic-ops"] .ac-discovery-badge.team {
+  color: #204271;
 }
 
 [data-sidebar-style="arctic-ops"] .project-content .session-item {
@@ -5524,14 +5530,18 @@ html.light-theme[data-sidebar-style="obsidian-mesh"] .ac-wg-group {
 
 [data-sidebar-style="obsidian-mesh"] .ac-discovery-badge.coord {
   background: rgba(255, 80, 40, 0.15);
-  color: #ff6830;
+  color: #fda183;
   font-weight: 800;
   letter-spacing: 0.05em;
 }
 
 [data-sidebar-style="obsidian-mesh"] .ac-discovery-badge.team {
   background: rgba(220, 160, 40, 0.15);
-  color: rgba(230, 175, 50, 0.9);
+  color: #e6af32;
+}
+
+html.light-theme[data-sidebar-style="obsidian-mesh"] .ac-discovery-badge.team {
+  color: #513a03;
 }
 
 [data-sidebar-style="obsidian-mesh"] .project-content .session-item {
@@ -5804,21 +5814,25 @@ html.light-theme[data-sidebar-style="neon-circuit"] .replica-item:hover {
 
 [data-sidebar-style="neon-circuit"] .ac-discovery-badge.coord {
   background: rgba(255, 0, 180, 0.15);
-  color: #ff40c0;
+  color: #fd75c9;
   text-shadow: 0 0 6px rgba(255, 0, 180, 0.3);
   border-radius: 2px;
 }
 
 html.light-theme[data-sidebar-style="neon-circuit"] .ac-discovery-badge.coord {
   background: rgba(200, 0, 140, 0.12);
-  color: #c0008a;
+  color: #910768;
   text-shadow: none;
 }
 
 [data-sidebar-style="neon-circuit"] .ac-discovery-badge.team {
   background: rgba(0, 220, 255, 0.08);
-  color: rgba(0, 220, 255, 0.7);
+  color: #04ddff;
   border-radius: 2px;
+}
+
+html.light-theme[data-sidebar-style="neon-circuit"] .ac-discovery-badge.team {
+  color: #024956;
 }
 
 [data-sidebar-style="neon-circuit"] .project-content .session-item {
@@ -6404,7 +6418,6 @@ html.light-theme .session-item-voice-indicator.warning .voice-warning-text,
 html.light-theme .session-item-voice-indicator.error .voice-error-text,
 html.light-theme .session-item-explorer:hover,
 html.light-theme .workgroup-group-rail-button .workgroup-group-rail-raise-hand,
-html.light-theme .agent-modal-item-badges [data-agent="Claude"],
 html.light-theme .agent-profile-card-pill.fallback,
 html.light-theme .coord-communication-slot,
 html.light-theme .ac-discovery-badge.coord,
@@ -6416,14 +6429,13 @@ html.light-theme .titlebar-btn-logs.copied,
 html.light-theme .webserver-bind-note.good,
 html.light-theme .webserver-validation.ok,
 html.light-theme .webserver-telegram-status.ok,
-html.light-theme .agent-modal-item-badges [data-agent="Codex"],
 html.light-theme .ac-discovery-badge.coord-idle.green,
 html.light-theme .onboarding-done-icon {
   color: #0f7a4d;
 }
 
 html.light-theme .webserver-tailscale-badge-serve {
-  color: #0f7a4d;
+  color: #106a46;
   background: rgba(15, 122, 77, 0.12);
 }
 
@@ -6442,8 +6454,7 @@ html.light-theme .session-item-voice-indicator .voice-countdown {
   color: #0e7490;
 }
 
-html.light-theme .session-item-telegram:hover,
-html.light-theme .agent-modal-item-badges [data-agent="OpenCode"] {
+html.light-theme .session-item-telegram:hover {
   color: #0b5ed7;
 }
 
