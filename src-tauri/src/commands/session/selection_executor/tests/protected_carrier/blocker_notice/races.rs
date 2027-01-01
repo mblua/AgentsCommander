@@ -87,6 +87,13 @@ async fn swap_member_successor(
         generation: new_gen,
         ..h.member.clone()
     };
+    let key = arm_policy.then(|| {
+        let key = format!("successor:{}", Uuid::new_v4());
+        let mut adm = h.tracker.reserve_work(&succ.target, &key).unwrap();
+        adm.accept_durable("successor-body").unwrap();
+        drop(adm);
+        key
+    });
     let past = Instant::now() - Duration::from_secs(120);
     h.tracker.register_route(id, new_gen, past);
     h.tracker.publish_manager_row(
@@ -103,8 +110,8 @@ async fn swap_member_successor(
     h.tracker.observe_detector(id, false, past);
     h.tracker.publish_menu(id, Some(false), past);
     h.tracker.publish_hold(id, None, true, past);
-    if arm_policy {
-        arm_successor_policy(h, &succ, past, deliver_due).await;
+    if let Some(key) = key {
+        arm_successor_policy(h, &succ, key, past, deliver_due).await;
     }
     succ
 }
@@ -112,13 +119,10 @@ async fn swap_member_successor(
 async fn arm_successor_policy(
     h: &NoticeHarness,
     succ: &ResponseRouteIdentity,
+    key: String,
     past: Instant,
     deliver_due: bool,
 ) {
-    let key = format!("successor:{}", Uuid::new_v4());
-    let mut adm = h.tracker.reserve_work(&succ.target, &key).unwrap();
-    adm.accept_durable("successor-body").unwrap();
-    drop(adm);
     let ctx = h
         .tracker
         .reserve_policy_candidate(
@@ -868,6 +872,9 @@ async fn setup_sentinel_host(
         .await
         .unwrap();
     let id = session.id;
+    manager
+        .set_agent_kind(id, Some(crate::session::profile::CodingAgentKind::Codex))
+        .await;
     sentinel.inner.set_live(id, true);
     let cwd_id = crate::path_identity::verify_directory(dir.path()).unwrap();
     pty.lock()
