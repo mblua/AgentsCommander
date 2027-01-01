@@ -61,7 +61,7 @@ impl<'a> JsonShapeScanner<'a> {
                         .get(start..self.position)
                         .ok_or(ProtocolError::Invalid)?;
                     let text: String =
-                        serde_json::from_slice(raw).map_err(|_| ProtocolError::Invalid)?;
+                        serde_json::from_slice(raw).map_err(ProtocolError::invalid)?;
                     if text.len() > 24 || text.chars().count() > 6 {
                         return Err(ProtocolError::TooLarge);
                     }
@@ -91,7 +91,7 @@ impl<'a> JsonShapeScanner<'a> {
                 .bytes
                 .get(start..self.position)
                 .ok_or(ProtocolError::Invalid)?;
-            let key: String = serde_json::from_slice(raw).map_err(|_| ProtocolError::Invalid)?;
+            let key: String = serde_json::from_slice(raw).map_err(ProtocolError::invalid)?;
             if key.len() > 32 * 1024 || !keys.insert(key.clone()) {
                 return Err(if key.len() > 32 * 1024 {
                     ProtocolError::TooLarge
@@ -192,7 +192,7 @@ impl<'a> JsonShapeScanner<'a> {
             .ok_or(ProtocolError::Invalid)?;
         serde_json::from_slice::<serde_json::Number>(raw)
             .map(|_| ())
-            .map_err(|_| ProtocolError::Invalid)
+            .map_err(ProtocolError::invalid)
     }
 
     fn consume_literal(&mut self, literal: &[u8]) -> Result<(), ProtocolError> {

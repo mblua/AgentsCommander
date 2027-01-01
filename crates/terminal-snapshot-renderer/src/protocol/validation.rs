@@ -14,7 +14,7 @@ pub fn canonical_timestamp(now: DateTime<Utc>) -> String {
 }
 
 pub fn validate_timestamp(value: &str) -> Result<DateTime<Utc>, ProtocolError> {
-    let parsed = DateTime::parse_from_rfc3339(value).map_err(|_| ProtocolError::Invalid)?;
+    let parsed = DateTime::parse_from_rfc3339(value).map_err(ProtocolError::invalid)?;
     let parsed = parsed.with_timezone(&Utc);
     if canonical_timestamp(parsed) != value {
         return Err(ProtocolError::Invalid);
@@ -23,7 +23,7 @@ pub fn validate_timestamp(value: &str) -> Result<DateTime<Utc>, ProtocolError> {
 }
 
 pub fn validate_uuid(value: &str, required_version: Option<usize>) -> Result<Uuid, ProtocolError> {
-    let parsed = Uuid::parse_str(value).map_err(|_| ProtocolError::Invalid)?;
+    let parsed = Uuid::parse_str(value).map_err(ProtocolError::invalid)?;
     if parsed.to_string() != value
         || required_version.is_some_and(|version| parsed.get_version_num() != version)
     {

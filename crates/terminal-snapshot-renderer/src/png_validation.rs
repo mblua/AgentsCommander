@@ -82,7 +82,7 @@ fn validate_chunks(
         let length = usize::try_from(u32::from_be_bytes([
             header[0], header[1], header[2], header[3],
         ]))
-        .map_err(|_| ProtocolError::InvalidPng)?;
+        .map_err(ProtocolError::invalid_png)?;
         let kind = [header[4], header[5], header[6], header[7]];
         let data_start = header_end;
         let data_end = data_start
@@ -167,7 +167,7 @@ fn decode_and_check(
         },
     );
     decoder.set_transformations(png::Transformations::IDENTITY);
-    let mut reader = decoder.read_info().map_err(|_| ProtocolError::InvalidPng)?;
+    let mut reader = decoder.read_info().map_err(ProtocolError::invalid_png)?;
     let info = reader.info();
     if info.width != expected_width
         || info.height != expected_height
@@ -183,7 +183,7 @@ fn decode_and_check(
     let mut decoded = vec![0u8; expected_rgb];
     let frame = reader
         .next_frame(&mut decoded)
-        .map_err(|_| ProtocolError::InvalidPng)?;
+        .map_err(ProtocolError::invalid_png)?;
     if frame.width != expected_width
         || frame.height != expected_height
         || frame.bit_depth != png::BitDepth::Eight
@@ -192,7 +192,7 @@ fn decode_and_check(
     {
         return Err(ProtocolError::InvalidPng);
     }
-    reader.finish().map_err(|_| ProtocolError::InvalidPng)?;
+    reader.finish().map_err(ProtocolError::invalid_png)?;
     Ok(())
 }
 

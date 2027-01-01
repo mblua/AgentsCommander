@@ -59,6 +59,22 @@ pub enum RenderError {
     Png,
 }
 
+/// Conversions that drop the cause of a failure on purpose, for the same reasons as those of
+/// `ProtocolError`. The font is also kept for the life of the process, with its error.
+impl RenderError {
+    fn font(_cause: &'static str) -> Self {
+        Self::Font
+    }
+
+    fn invariant(_cause: std::num::TryFromIntError) -> Self {
+        Self::Invariant
+    }
+
+    fn png(_cause: impl std::error::Error) -> Self {
+        Self::Png
+    }
+}
+
 impl From<ProtocolError> for RenderError {
     fn from(error: ProtocolError) -> Self {
         match error {
@@ -143,7 +159,7 @@ impl Rgb {
         for (channel, source) in destination.iter_mut().zip([self.0, self.1, self.2]) {
             let blended =
                 (u32::from(source) * u32::from(alpha) + u32::from(*channel) * inverse + 127) / 255;
-            *channel = u8::try_from(blended).map_err(|_| RenderError::Invariant)?;
+            *channel = u8::try_from(blended).map_err(RenderError::invariant)?;
         }
         Ok(())
     }
@@ -175,7 +191,7 @@ fn trusted_font() -> Result<&'static Font, RenderError> {
                 load_substitutions: false,
             },
         )
-        .map_err(|_| RenderError::Font)
+        .map_err(RenderError::font)
     }) {
         Ok(font) => Ok(font),
         Err(error) => Err(*error),
@@ -279,7 +295,7 @@ fn render_png_inner(model: &TerminalScreenModel) -> Result<RenderedTerminalPng, 
     drop(glyph_cache);
     let bytes = encode_png(pixels, image.pixel_width, image.pixel_height)?;
     validate_generated_png(&bytes, image.pixel_width, image.pixel_height)
-        .map_err(|_| RenderError::Png)?;
+        .map_err(RenderError::png)?;
     Ok(RenderedTerminalPng {
         bytes,
         pixel_width: image.pixel_width,
@@ -362,11 +378,9 @@ fn encode_png(
         encoder.set_depth(png::BitDepth::Eight);
         encoder.set_compression(png::Compression::Fast);
         encoder.set_filter(png::Filter::Sub);
-        let mut writer = encoder.write_header().map_err(|_| RenderError::Png)?;
-        writer
-            .write_image_data(&pixels)
-            .map_err(|_| RenderError::Png)?;
-        writer.finish().map_err(|_| RenderError::Png)?;
+        let mut writer = encoder.write_header().map_err(RenderError::png)?;
+        writer.write_image_data(&pixels).map_err(RenderError::png)?;
+        writer.finish().map_err(RenderError::png)?;
     }
     drop(pixels);
     capped.into_bytes().map_err(|error| match error {
@@ -464,7 +478,7 @@ fn draw_glyph(
 
     for mask_y in 0..metrics.height {
         let base_y = bitmap_top
-            .checked_add(i64::try_from(mask_y).map_err(|_| RenderError::Invariant)?)
+            .checked_add(i64::try_from(mask_y).map_err(RenderError::invariant)?)
             .ok_or(RenderError::Invariant)?;
         let local_y = base_y.checked_sub(cell_top).ok_or(RenderError::Invariant)?;
         let shear = if cell.style.italic {
@@ -482,7 +496,7 @@ fn draw_glyph(
                 continue;
             }
             let base_x = bitmap_left
-                .checked_add(i64::try_from(mask_x).map_err(|_| RenderError::Invariant)?)
+                .checked_add(i64::try_from(mask_x).map_err(RenderError::invariant)?)
                 .and_then(|value| value.checked_add(shear))
                 .ok_or(RenderError::Invariant)?;
             draw_mask_pixel(
@@ -538,8 +552,8 @@ fn draw_mask_pixel(
     if x < clip_left || x >= clip_right || y < clip_top || y >= clip_bottom || x < 0 || y < 0 {
         return Ok(());
     }
-    let x = u32::try_from(x).map_err(|_| RenderError::Invariant)?;
-    let y = u32::try_from(y).map_err(|_| RenderError::Invariant)?;
+    let x = u32::try_from(x).map_err(RenderError::invariant)?;
+    let y = u32::try_from(y).map_err(RenderError::invariant)?;
     let color = if is_cursor_pixel(x, y, cursor)? {
         CURSOR_TEXT
     } else {
