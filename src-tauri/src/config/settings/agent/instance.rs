@@ -8,33 +8,32 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use crate::filesystem::settings_sources;
-mod layer;
 mod overlay;
-pub(crate) use self::layer::{
-    agents_layer_unreadable_for_dir, agents_unreadable_cli_error, agents_unreadable_session_error,
-    agents_unreadable_startup_notice, try_with_agents_layer_publication_state, AgentsLayerState,
-};
 
-#[cfg(test)]
-use super::super::project_atomic_checkpoint;
-use super::super::replace_settings_file_atomic;
-use super::super::{
-    next_settings_save_op_id, read_disk_object_for_write_typed, refresh_physical_pair_id_hashes,
-    serialize_settings_component, validate_physical_identity_delta, AgentsInstanceRead,
-    AppSettings, CodingAgentProfilesConfig, ProjectWriteMode, SettingsFileLock, SettingsSaveError,
-    SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage, OVERLAY_KEY_AGENTS,
+use super::super::agent_schema::AgentConfig;
+use super::super::agents_layer::{
+    agents_unreadable_startup_notice, apply_agents_layer_state, AgentsLayerState,
 };
+#[cfg(test)]
+use super::super::atomic_writer::project_atomic_checkpoint;
+use super::super::atomic_writer::replace_settings_file_atomic;
+use super::super::atomic_writer::{next_settings_save_op_id, serialize_settings_component};
+use super::super::field::ProjectWriteMode;
+use super::super::lock::SettingsFileLock;
+use super::super::naming::{agents_instance_path, AGENTS_INSTANCE_KEYS};
+use super::super::overlay::OVERLAY_KEY_AGENTS;
+use super::super::save::read_disk_object_for_write_typed;
+use super::super::save_error::{
+    SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage,
+};
+use super::super::schema::{AppSettings, CodingAgentProfilesConfig};
+use super::super::source::{refresh_physical_pair_id_hashes, validate_physical_identity_delta};
 use super::{
     duplicate_profile_document, registered_profile_raw_gate, registered_profiles_for_read,
-    retain_configuration_commands, AgentConfig, StartupAgentRows,
+    retain_configuration_commands, StartupAgentRows,
 };
 use crate::config::instance_artifacts::{
     AGENTS_INSTANCE_FILE_NAME, SETTINGS_LOCAL_OVERRIDE_FILE_NAME,
-};
-#[cfg(test)]
-pub(crate) use layer::{
-    hold_agents_layer_state_for_test, try_with_agents_layer_publication_state_in,
-    AgentsPublicationLockError,
 };
 #[cfg(test)]
 pub(crate) use overlay::absent_main_overlay_comparison;
@@ -47,15 +46,6 @@ pub(crate) use overlay::{
 };
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
-
-/// The two top-level groups that live in `agents.30.instance.no-git.json`
-/// instead of the settings file. Serde names, so the file reuses the settings shape.
-pub(crate) const AGENTS_INSTANCE_KEYS: [&str; 2] = ["agents", "codingAgentProfiles"];
-
-/// The agents file sits beside the settings file.
-pub(crate) fn agents_instance_path(settings_path: &Path) -> PathBuf {
-    settings_path.with_file_name(AGENTS_INSTANCE_FILE_NAME)
-}
 
 /// `Ok(None)` when the file is absent. A file that is unreadable, is not
 /// a JSON object, or holds a group that does not decode as its `AppSettings` field is
@@ -82,7 +72,7 @@ pub(crate) fn set_agents_layer_state(
     settings_path: &Path,
     state: AgentsLayerState,
 ) {
-    self::layer::apply_agents_layer_state(&mut settings.agents_layer, settings_path, state);
+    apply_agents_layer_state(&mut settings.agents_layer, settings_path, state);
 }
 
 /// (B3, option C) - the agents layer's state from the file alone, for the
@@ -683,3 +673,6 @@ pub(crate) fn collect_preserved_agents_groups(
     }
     Ok(groups)
 }
+
+/// One read of the agents file: `Ok(None)` is verified absence.
+pub(crate) type AgentsInstanceRead = Result<Option<Map<String, Value>>, String>;

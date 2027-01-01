@@ -7,24 +7,32 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::super::super::source::validate_configuration_identity_delta;
-use super::super::super::{
-    list_active_sources, source_bytes_revision, source_diagnostic, write_value_atomic_labeled,
-    AppSettings, OperationOutcome, SettingsOperationGuard, SettingsPublisher, SettingsState,
-    SourceAvailability, SourceKind, SourceReadContext, SourceRef, SourceRevision, SourceScope,
-    SETTINGS_CAPTURE_LIMIT,
+use super::super::super::agent_schema::AgentFileSourcePreferences;
+use super::super::super::agent_schema::{
+    is_valid_profile_letter, ProfileCellConfig, ProfileSlotConfig,
 };
+use super::super::super::atomic_writer::write_value_atomic_labeled;
+use super::super::super::field::SETTINGS_CAPTURE_LIMIT;
+use super::super::super::owner::{
+    OperationOutcome, SettingsOperationGuard, SettingsPublisher, SettingsState,
+};
+use super::super::super::schema::AppSettings;
+use super::super::super::source::validate_configuration_identity_delta;
+use super::super::super::source::{
+    list_active_sources, source_bytes_revision, source_diagnostic, SourceAvailability,
+    SourceReadContext, SourceRevision,
+};
+use super::super::super::source_ref::{SourceKind, SourceRef, SourceScope};
 use super::super::{
     canonical_profile_source, capture_registered_profile_gate, captured_registered_profile_object,
-    is_valid_profile_letter, normalized_profile_cells, physical_profile_rows,
-    project_physical_profiles, recheck_registered_profile_gate, validate_agent_commands,
-    ProfileCellConfig, ProfileSlotConfig,
+    normalized_profile_cells, physical_profile_rows, project_physical_profiles,
+    recheck_registered_profile_gate, validate_agent_commands,
 };
 use super::authority::{agent_file_checkpoint, read_agent_file_snapshot, CatalogDraft};
 use super::{
     agent_file_decode, agent_file_read, AgentFileEdits, AgentFileProfileEdit, AgentFileRowAction,
     AgentFileRowEdit, AgentFileSaveOutcome, AgentFileSaveReply, AgentFileSourceMenu,
-    AgentFileSourcePreferences, SelectedAgentFileSnapshot,
+    SelectedAgentFileSnapshot,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};

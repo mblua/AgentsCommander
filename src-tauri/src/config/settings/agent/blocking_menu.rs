@@ -5,8 +5,12 @@
 //! It does not fetch over HTTP or watch files; callers pass the response and the store is
 //! built once per process.
 
-use super::super::{default_true, settings_path, AppSettings, OVERLAY_KEY_AGENTS};
-use super::{registered_profile_raw_gate, AgentConfig, StartupAgentRows};
+use super::super::agent_schema::AgentConfig;
+use super::super::agent_schema::{BlockingMenuConfig, BlockingMenuEntry};
+use super::super::naming::settings_path;
+use super::super::overlay::OVERLAY_KEY_AGENTS;
+use super::super::schema::AppSettings;
+use super::{registered_profile_raw_gate, StartupAgentRows};
 use crate::config::instance_artifacts::{
     BLOCKING_MENUS_LOCAL_FILE_NAME, BLOCKING_MENUS_REMOTE_CHECK_FILE_NAME,
     BLOCKING_MENUS_REMOTE_FILE_NAME, BLOCKING_MENUS_SHIPPED_FILE_NAME,
@@ -17,37 +21,6 @@ use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-
-/// One entry of an agent's `blockingMenus` array, or whatever the user wrote there.
-/// Untagged so `Invalid` catches malformed entries without failing settings deserialization.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(untagged)]
-pub enum BlockingMenuEntry {
-    Valid(BlockingMenuConfig),
-    /// Anything that did not deserialize as a `BlockingMenuConfig`. Skipped by evaluation.
-    Invalid(serde_json::Value),
-}
-
-impl BlockingMenuEntry {
-    pub fn valid(&self) -> Option<&BlockingMenuConfig> {
-        match self {
-            BlockingMenuEntry::Valid(config) => Some(config),
-            BlockingMenuEntry::Invalid(_) => None,
-        }
-    }
-}
-
-/// One configured blocking menu pattern and notification.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct BlockingMenuConfig {
-    pub pattern: String,
-    pub notification: String,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub captured_against: Option<String>,
-}
 
 /// The Codex "Hooks need review" startup dialog. One literal, two consumers:
 /// `apply_issue_1757_migration` (installs whose `blockingMenus` array was already materialized

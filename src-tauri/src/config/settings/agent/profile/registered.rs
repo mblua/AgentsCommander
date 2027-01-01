@@ -4,7 +4,7 @@
 //! choosing the selected owner, and the byte-equal recheck in `recheck_registered_profile_gate`.
 //! It never writes; callers use the captured documents to authorize their own publication.
 
-use super::super::{agents_instance_path, AGENTS_INSTANCE_KEYS};
+use super::super::super::naming::{agents_instance_path, AGENTS_INSTANCE_KEYS};
 use super::{
     duplicate_profile_document, physical_profile_rows, physical_profile_sets,
     project_physical_profiles,

@@ -6,43 +6,29 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+use super::super::agent::{
+    read_agents_instance_file, restore_codex_home_carrier, retain_configuration_commands,
+    retain_configuration_commands_with_startup, write_identity_rows, StartupAgentRows,
+};
+use super::super::atomic_writer::serialize_settings_component;
+use super::super::field::{
+    MainWindowPlacementWriteMode, ProjectWriteMode, TerminalSnapshotGateWriteMode,
+    FIELD_MAIN_DISPLAY_STATE, FIELD_MAIN_GEOMETRY, FIELD_TERMINAL_SNAPSHOTS_ENABLED,
+};
 #[cfg(test)]
-use super::super::SETTINGS_PRESERVE_LOCK_HOOK;
-use super::super::{
-    agents_instance_path, read_agents_instance_file, replace_project_projection,
-    restore_codex_home_carrier, retain_configuration_commands,
-    retain_configuration_commands_with_startup, source_general_field_names, write_identity_rows,
-    AppSettings, MainWindowPlacementWriteMode, ProjectWriteMode, StartupAgentRows,
-    TerminalSnapshotGateWriteMode, AGENTS_INSTANCE_KEYS, FIELD_MAIN_DISPLAY_STATE,
-    FIELD_MAIN_GEOMETRY, FIELD_TERMINAL_SNAPSHOTS_ENABLED,
+use super::super::load::SETTINGS_PRESERVE_LOCK_HOOK;
+use super::super::lock::SettingsFileLock;
+use super::super::naming::{agents_instance_path, AGENTS_INSTANCE_KEYS};
+use super::super::project_path::replace_project_projection;
+use super::super::save_error::{
+    SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage,
 };
-use super::{
-    save_settings_value_locked_with_startup, SettingsFileLock, SettingsSaveError,
-    SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage,
-};
+use super::super::schema::{source_general_field_names, AppSettings};
+use super::save_settings_value_locked_with_startup;
 use crate::config::local_overlay::LocalSettingsOverlay;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::path::Path;
-
-/// Serialize one placement component with the same error shape as the
-/// whole-object serializer, so a (theoretically impossible) serialization failure
-/// aborts the save instead of writing a partial pair.
-pub(crate) fn serialize_settings_component<T: serde::Serialize>(
-    value: &T,
-    path: &Path,
-) -> Result<Value, SettingsSaveError> {
-    serde_json::to_value(value).map_err(|source| {
-        let outward = format!("Failed to serialize settings: {source}");
-        SettingsSaveError::json(
-            SettingsSaveStage::Serialize,
-            path,
-            None,
-            source,
-            SettingsSaveLegacyOutward::Serialize(outward),
-        )
-    })
-}
 
 /// Central `Preserve` handling for the placement pair. A present disk
 /// VALUE is authoritative; a missing key and an explicit `null` both mean "no

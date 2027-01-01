@@ -6,26 +6,40 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::super::{
-    agents_instance_groups, agents_instance_path, apply_project_decode_to_value,
-    apply_selected_project_state, coding_agent_identity_with_physical_overlay,
-    ensure_project_paths_migrated_at_locked_path, finalize_agent_order, merge_agents_instance_file,
-    normalize_agent_order, production_instance_base, read_agents_instance_file,
-    refresh_agent_id_hashes, refresh_pair_id_hashes, registered_profiles_for_read,
-    repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
-    replace_project_projection, restore_codex_home_carrier, select_project_source_at_locked_path,
-    select_project_source_at_locked_path_with_limit, selected_registered_profile_owner,
-    set_agents_layer_state, settings_path, AppSettings, MainWindowDisplayState,
-    MainWindowPlacementWriteMode, ProjectWriteMode, TerminalSnapshotGateWriteMode, WindowGeometry,
+use super::super::agent::{
+    agents_instance_groups, coding_agent_identity_with_physical_overlay, finalize_agent_order,
+    merge_agents_instance_file, normalize_agent_order, read_agents_instance_file,
+    registered_profiles_for_read, restore_codex_home_carrier, selected_registered_profile_owner,
+    set_agents_layer_state,
+};
+use super::super::field::{MainWindowDisplayState, WindowGeometry};
+use super::super::field::{
+    MainWindowPlacementWriteMode, ProjectWriteMode, TerminalSnapshotGateWriteMode,
     FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,
-    FIELD_TERMINAL_SNAPSHOTS_ENABLED, OVERLAY_KEY_MAIN_DISPLAY_STATE, OVERLAY_KEY_MAIN_GEOMETRY,
+    FIELD_TERMINAL_SNAPSHOTS_ENABLED,
 };
-use super::{
-    read_disk_object_for_write_typed, report_settings_save_error, save_settings_value_locked,
-    SettingsFileLock, SettingsSaveLegacyOutward, SettingsSaveReportSurface, SettingsSaveStage,
+use super::super::lock::SettingsFileLock;
+use super::super::naming::agents_instance_path;
+use super::super::naming::settings_path;
+use super::super::overlay::{OVERLAY_KEY_MAIN_DISPLAY_STATE, OVERLAY_KEY_MAIN_GEOMETRY};
+use super::super::project_path::replace_project_projection;
+use super::super::project_path::{
+    apply_project_decode_to_value, apply_selected_project_state,
+    ensure_project_paths_migrated_at_locked_path, production_instance_base,
+    select_project_source_at_locked_path, select_project_source_at_locked_path_with_limit,
 };
+use super::super::project_state as projects;
+use super::super::save_error::{
+    report_settings_save_error, SettingsSaveLegacyOutward, SettingsSaveReportSurface,
+    SettingsSaveStage,
+};
+use super::super::schema::{
+    repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
+    AppSettings,
+};
+use super::super::source::{refresh_agent_id_hashes, refresh_pair_id_hashes};
+use super::{read_disk_object_for_write_typed, save_settings_value_locked};
 use crate::config::local_overlay::LocalSettingsOverlay;
-use crate::config::settings::project_path as projects;
 use crate::logging::payload_panic::{catch_payload_unwind, collapse_payload_task};
 use serde_json::{Map, Value};
 use std::path::Path;

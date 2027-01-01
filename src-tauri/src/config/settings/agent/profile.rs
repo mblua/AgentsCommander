@@ -9,14 +9,14 @@
 mod identity;
 mod registered;
 
-use super::super::{
-    configuration_identity, configuration_identity_debug, default_profiles_schema_version,
-    default_true, CodingAgentProfilesConfig,
+use super::super::agent_schema::{
+    empty_profile_cell, is_valid_profile_letter, ProfileCellConfig, ProfileSlotConfig,
 };
-use super::{
-    deserialize_agent_id_hash, deserialize_agent_id_hash_debug, raw_configuration_command,
-    validate_agent_command_text, AgentConfig, CodingAgentEnv,
-};
+use super::super::agent_schema::{raw_configuration_command, AgentConfig, CodingAgentEnv};
+use super::super::field::default_profiles_schema_version;
+use super::super::schema::CodingAgentProfilesConfig;
+use super::super::source::{configuration_identity, configuration_identity_debug};
+use super::validate_agent_command_text;
 pub use identity::agent_profile_identity;
 pub(crate) use identity::{
     adopt_orphaned_profiles, bootstrap_binding_revision, coding_agent_identity_physical_from_raw,
@@ -32,106 +32,9 @@ pub(crate) use registered::{
     selected_registered_profile_owner, RegisteredProfileCapture, RegisteredProfileDocument,
     RegisteredProfileProblemKind,
 };
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ProfileSlotConfig {
-    #[serde(default)]
-    pub label: String,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ProfileCellConfig {
-    #[serde(default, rename = "id_hash", skip_serializing_if = "Option::is_none")]
-    pub id_hash: Option<String>,
-    #[serde(
-        default,
-        rename = "id_hash_debug",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub id_hash_debug: Option<Vec<String>>,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(default)]
-    #[serde(rename = "additionalArguments")]
-    pub command: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preflight: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preflight_timeout_seconds: Option<u32>,
-    #[serde(default)]
-    pub env: BTreeMap<String, String>,
-    #[serde(default)]
-    pub notes: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ProfileCellConfigWire {
-    #[serde(
-        default,
-        rename = "id_hash",
-        deserialize_with = "deserialize_agent_id_hash"
-    )]
-    pub id_hash: Option<String>,
-    #[serde(
-        default,
-        rename = "id_hash_debug",
-        deserialize_with = "deserialize_agent_id_hash_debug"
-    )]
-    pub id_hash_debug: Option<Vec<String>>,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-    #[serde(
-        default,
-        deserialize_with = "crate::config::settings::deserialize_present_command"
-    )]
-    pub command: Option<String>,
-    #[serde(
-        default,
-        rename = "additionalArguments",
-        deserialize_with = "crate::config::settings::deserialize_present_command"
-    )]
-    pub canonical_command: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preflight: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preflight_timeout_seconds: Option<u32>,
-    #[serde(default)]
-    pub env: BTreeMap<String, String>,
-    #[serde(default)]
-    pub notes: String,
-}
-
-impl<'de> Deserialize<'de> for ProfileCellConfig {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let wire = ProfileCellConfigWire::deserialize(deserializer)?;
-        let command = crate::config::settings::select_configuration_command(
-            wire.canonical_command.as_deref(),
-            wire.command.as_deref(),
-        )
-        .unwrap_or_default()
-        .to_owned();
-        Ok(Self {
-            id_hash: wire.id_hash,
-            id_hash_debug: wire.id_hash_debug,
-            enabled: wire.enabled,
-            command,
-            preflight: wire.preflight,
-            preflight_timeout_seconds: wire.preflight_timeout_seconds,
-            env: wire.env,
-            notes: wire.notes,
-        })
-    }
-}
 
 // E2432: raw physical storage is authoritative. ID maps below are transient
 // compatibility projections only; quarantine never participates in projection.
@@ -770,34 +673,6 @@ pub(crate) fn duplicate_profile_document(bytes: &[u8], path: &Path) -> Option<St
         })
 }
 
-pub fn is_valid_profile_letter(letter: &str) -> bool {
-    letter.len() == 1 && letter.as_bytes()[0].is_ascii_uppercase()
-}
-
-pub fn normalize_profile_letter(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if trimmed.len() == 1 {
-        let upper = trimmed.to_ascii_uppercase();
-        if is_valid_profile_letter(&upper) {
-            return Some(upper);
-        }
-    }
-    None
-}
-
-pub fn empty_profile_cell() -> ProfileCellConfig {
-    ProfileCellConfig {
-        id_hash: None,
-        id_hash_debug: None,
-        preflight: None,
-        preflight_timeout_seconds: None,
-        enabled: true,
-        command: String::new(),
-        env: BTreeMap::new(),
-        notes: String::new(),
-    }
-}
-
 pub fn repair_coding_agent_profiles_config(
     profiles: &mut CodingAgentProfilesConfig,
     agents: &[AgentConfig],
@@ -860,4 +735,43 @@ pub fn repair_coding_agent_profiles_config(
     }
 
     changed
+}
+
+/// Legacy pre-v2 codingAgentProfiles are no longer migrated. Detection only;
+/// never mutates the value.
+pub(crate) fn legacy_profiles_shape_present(root: &Map<String, Value>) -> bool {
+    let Some(p) = root.get("codingAgentProfiles").and_then(Value::as_object) else {
+        return false;
+    };
+    if ["letters", "matrix", "agentDefaults"]
+        .iter()
+        .any(|key| p.contains_key(*key))
+    {
+        return true;
+    }
+    if matches!(p.get("schemaVersio\
+        n"), Some(Value::Number(n)) if n.as_f64().is_some_and(|v| v < 2.0))
+    {
+        return true;
+    }
+    if p.get("profileSlots")
+        .and_then(Value::as_object)
+        .is_some_and(|slots| {
+            slots
+                .values()
+                .any(|slot| slot.as_object().is_some_and(|s| s.contains_key("name")))
+        })
+    {
+        return true;
+    }
+    p.get("profilesByAgent")
+        .and_then(Value::as_object)
+        .is_some_and(|by_agent| {
+            by_agent.values().filter_map(Value::as_object).any(|cells| {
+                cells
+                    .values()
+                    .filter_map(Value::as_object)
+                    .any(|cell| cell.contains_key("argv") || cell.contains_key("args"))
+            })
+        })
 }

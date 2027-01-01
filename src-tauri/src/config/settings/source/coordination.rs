@@ -4,7 +4,8 @@
 //! `read_source_transition` reports a transition's phase without any write.
 //! Inventory building lives in `source/inventory.rs`; proof checks in `source/proof.rs`.
 
-use super::super::IdentityReferenceError;
+use super::super::source_ref::SourceKind;
+use super::super::source_ref::SourceRef;
 use super::identity::source_transition_digest;
 use super::read::OriginBinding;
 use super::read::SourceReadContext;
@@ -12,10 +13,9 @@ use super::source_bytes_revision;
 use super::SourceCoordinationError;
 use super::SourceIdentityMapping;
 use super::SourceInventoryTarget;
-use super::SourceKind;
 use super::SourceOriginalInventoryEvidence;
-use super::SourceRef;
 use super::SourceRevision;
+use crate::config::local_config_io::PreparedPairError as IdentityReferenceError;
 use crate::filesystem::settings_sources;
 use serde::Deserialize;
 use serde::Serialize;

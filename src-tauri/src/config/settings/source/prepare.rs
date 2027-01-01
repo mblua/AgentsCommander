@@ -7,24 +7,30 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 #[cfg(test)]
-use super::super::agents_instance_groups;
+use super::super::agent::agents_instance_groups;
+use super::super::agent::canonical_profile_source;
+use super::super::agent::decode_physical_catalog;
+use super::super::agent::retain_configuration_commands;
 #[cfg(test)]
-use super::super::apply_project_decode_to_value;
-use super::super::canonical_profile_source;
-use super::super::decode_physical_catalog;
+use super::super::agent_schema::CONFIGURATION_COMMAND_PAIRS;
 #[cfg(test)]
-use super::super::production_instance_base;
-use super::super::retain_configuration_commands;
+use super::super::overlay::OVERLAY_DERIVED_ID_CLOSURES;
 #[cfg(test)]
-use super::super::AppSettings;
+use super::super::overlay::OVERLAY_INELIGIBLE_DISK_KEYS;
 #[cfg(test)]
-use super::super::CONFIGURATION_COMMAND_PAIRS;
+use super::super::overlay::OVERLAY_INELIGIBLE_LEGACY_KEYS;
 #[cfg(test)]
-use super::super::OVERLAY_DERIVED_ID_CLOSURES;
+use super::super::project_path::apply_project_decode_to_value;
 #[cfg(test)]
-use super::super::OVERLAY_INELIGIBLE_DISK_KEYS;
+use super::super::project_path::production_instance_base;
 #[cfg(test)]
-use super::super::OVERLAY_INELIGIBLE_LEGACY_KEYS;
+use super::super::project_state as projects;
+#[cfg(test)]
+use super::super::schema::source_general_field_names;
+#[cfg(test)]
+use super::super::schema::AppSettings;
+use super::super::source_ref::SourceKind;
+use super::super::source_ref::SourceRef;
 use super::identity::configuration_identity;
 use super::identity::profile_identity;
 use super::identity::IdentityValidationCode;
@@ -39,17 +45,11 @@ use super::read::OriginBinding;
 use super::read::OriginInputs;
 use super::read::RawSourceSnapshot;
 use super::read::SourceReadContext;
-#[cfg(test)]
-use super::source_general_field_names;
 use super::OriginPhysicalInput;
-use super::SourceKind;
 use super::SourcePreparationError;
-use super::SourceRef;
 use super::SourceRevision;
 #[cfg(test)]
 use crate::config::local_overlay::LocalSettingsOverlay;
-#[cfg(test)]
-use crate::config::settings::project_path as projects;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Map;

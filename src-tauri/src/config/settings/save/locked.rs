@@ -1,31 +1,48 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::super::source::validate_configuration_identity_delta;
-use super::super::{
-    agents_instance_path, apply_project_decode_to_value, capture_registered_profile_gate,
-    captured_registered_profile_object, coding_agent_identity_with_physical_overlay,
-    ensure_project_paths_migrated_at_locked_path, identity_violation_message,
-    legacy_profiles_shape_present, physical_identity_violations, physical_profile_rows,
-    physical_profile_sets, prepare_registered_profile_owner, production_instance_base,
-    project_physical_profiles, read_agents_instance_file, recheck_registered_profile_gate,
-    refresh_agent_id_hashes, refresh_pair_id_hashes, registered_profiles_for_read,
-    repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
-    replace_project_projection, restore_agents_groups_for_redecode, restore_codex_home_carrier,
+use super::super::agent::legacy_profiles_shape_present;
+use super::super::agent::{
+    capture_registered_profile_gate, captured_registered_profile_object,
+    coding_agent_identity_with_physical_overlay, physical_profile_rows, physical_profile_sets,
+    prepare_registered_profile_owner, project_physical_profiles, read_agents_instance_file,
+    recheck_registered_profile_gate, registered_profiles_for_read,
+    restore_agents_groups_for_redecode, restore_codex_home_carrier,
     restrict_split_profile_mutation_rows, retain_selected_legacy_profile_aliases,
-    retain_unknown_registered_agent_fields, rotate_settings_backups, save_agents_instance_file,
-    select_project_source_at_locked_path, selected_registered_profile_owner,
-    validate_physical_identity_delta, validate_registered_overlay_profile_edits,
-    validate_split_canonical_profile_edits, write_identity_rows, write_pre_384_v1_backup,
-    AgentConfig, AppSettings, MainWindowPlacementWriteMode, ProjectWriteMode,
-    RegisteredProfileDocument, StartupAgentRows, TerminalSnapshotGateWriteMode,
+    retain_unknown_registered_agent_fields, save_agents_instance_file,
+    selected_registered_profile_owner, validate_registered_overlay_profile_edits,
+    validate_split_canonical_profile_edits, write_identity_rows, RegisteredProfileDocument,
+    StartupAgentRows,
+};
+use super::super::agent_schema::AgentConfig;
+use super::super::atomic_writer::write_value_atomic;
+use super::super::backup::{rotate_settings_backups, write_pre_384_v1_backup};
+use super::super::field::{
+    MainWindowPlacementWriteMode, ProjectWriteMode, TerminalSnapshotGateWriteMode,
+};
+use super::super::naming::agents_instance_path;
+use super::super::project_path::replace_project_projection;
+use super::super::project_path::{
+    apply_project_decode_to_value, ensure_project_paths_migrated_at_locked_path,
+    production_instance_base, select_project_source_at_locked_path,
+};
+use super::super::project_state as projects;
+use super::super::save_error::{
+    SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage,
+};
+use super::super::schema::{
+    repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
+    AppSettings,
+};
+use super::super::source::validate_configuration_identity_delta;
+use super::super::source::{
+    identity_violation_message, physical_identity_violations, refresh_agent_id_hashes,
+    refresh_pair_id_hashes, validate_physical_identity_delta,
 };
 use super::{
     apply_registered_main_disk_fields, preflight_duplicate_agents,
     prepare_registered_main_agent_groups, read_disk_object_and_contents_for_write_typed,
-    read_disk_object_for_write_typed, write_value_atomic, SettingsSaveError,
-    SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage,
+    read_disk_object_for_write_typed,
 };
-use crate::config::settings::project_path as projects;
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;

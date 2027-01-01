@@ -7,30 +7,39 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::super::super::{
-    capture_source_file, decode_project_state, io_error_kind_as_str, list_active_sources,
-    production_instance_base, project_paths_path, raw_project_source_from_bytes,
-    select_project_source_from_raw, source_bytes_revision, source_diagnostic, AppSettings,
-    CapturedSource, OperationEffect, SettingsOperationGuard, SettingsOwner, SettingsOwnerError,
-    SettingsPublisher, SourceAvailability, SourceCapabilities, SourceKind, SourceReadContext,
-    SourceRef, SourceRevision, SourceScope, SETTINGS_CAPTURE_LIMIT,
+use super::super::super::agent_schema::AgentFileSourcePreferences;
+use super::super::super::field::SETTINGS_CAPTURE_LIMIT;
+use super::super::super::naming::agents_instance_path;
+use super::super::super::owner::{
+    capture_source_file, CapturedSource, OperationEffect, SettingsOperationGuard, SettingsOwner,
+    SettingsOwnerError, SettingsPublisher,
 };
+use super::super::super::project_path::{
+    decode_project_state, production_instance_base, project_paths_path,
+    raw_project_source_from_bytes, select_project_source_from_raw,
+};
+use super::super::super::project_state as projects;
+use super::super::super::save_error::io_error_kind_as_str;
+use super::super::super::schema::AppSettings;
+use super::super::super::source::{
+    list_active_sources, source_bytes_revision, source_diagnostic, SourceAvailability,
+    SourceCapabilities, SourceReadContext, SourceRevision,
+};
+use super::super::super::source_ref::{SourceKind, SourceRef, SourceScope};
 use super::super::{
-    agents_instance_path, classify_registered_profile_inputs, collect_registered_profile_gate,
-    RegisteredProfileCapture,
+    classify_registered_profile_inputs, collect_registered_profile_gate, RegisteredProfileCapture,
 };
 #[cfg(test)]
 use super::AgentFileSources;
 use super::{
     agent_file_sources_reply, snapshot_from_captured_source, AgentFileReadReply,
     AgentFileReadRequest, AgentFileSaveOutcome, AgentFileSaveReply, AgentFileSourceOption,
-    AgentFileSourcePreferences, BoundedSourceObservation, SelectedAgentFileSnapshot,
+    BoundedSourceObservation, SelectedAgentFileSnapshot,
 };
 use crate::config::coding_agents_catalog::publication::{
     acquire_catalog_lock, publish_replace, CatalogPaths,
 };
 use crate::config::instance_artifacts::SETTINGS_LOCAL_OVERRIDE_FILE_NAME;
-use crate::config::settings::project_path as projects;
 use crate::filesystem::settings_sources;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
