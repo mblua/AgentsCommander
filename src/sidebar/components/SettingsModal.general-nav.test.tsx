@@ -120,6 +120,12 @@ describe("SettingsModal General categories + search", () => {
     if ("containerOptionsEnabled" in overrides && overrides.containerOptionsEnabled === undefined) {
       delete snapshot.containerOptionsEnabled;
     }
+    if (
+      "webServerSendUrlToTelegramOnStart" in overrides &&
+      overrides.webServerSendUrlToTelegramOnStart === undefined
+    ) {
+      delete snapshot.webServerSendUrlToTelegramOnStart;
+    }
     snapshot.settingsFilePath = "C:/instance/settings.30.instance.no-git.json";
     fake.resolve("get_settings", snapshot);
     fake.resolve("get_web_server_status", false);
@@ -874,4 +880,41 @@ describe("SettingsModal General categories + search", () => {
       rendered.cleanup();
     }
   });
+
+  it(
+    "searches, focuses, and saves webServerSendUrlToTelegramOnStart when web server is off",
+    async () => {
+      const { fake, rendered, onClose, $ } = await renderModal({
+        webServerEnabled: false,
+        webServerSendUrlToTelegramOnStart: undefined,
+      });
+      try {
+        type($<HTMLInputElement>(SEARCH), "telegram");
+        const result = $<HTMLButtonElement>(
+          tid("settings.general.result.webServerSendUrlToTelegramOnStart"),
+        );
+        expect(result).toBeTruthy();
+        expect(result.querySelector(".settings-general-result-path")?.textContent).toBe(
+          "Network & remote access › Web Remote Access",
+        );
+        result.click();
+        const box = $<HTMLInputElement>(
+          tid("settings.general.webServerSendUrlToTelegramOnStart"),
+        );
+        await waitFor(() => expect(document.activeElement).toBe(box));
+        expect($(pane("network")).hidden).toBe(false);
+        expect(box.checked).toBe(true);
+        box.click();
+        expect(box.checked).toBe(false);
+        $<HTMLButtonElement>(SAVE).click();
+        await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+        const draft = (
+          fake.lastCall("save_settings_draft")!.args as { draft: AppSettings }
+        ).draft;
+        expect(draft.webServerSendUrlToTelegramOnStart).toBe(false);
+      } finally {
+        rendered.cleanup();
+      }
+    },
+  );
 });

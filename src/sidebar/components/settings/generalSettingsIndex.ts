@@ -181,6 +181,11 @@ const SETTING_SECTIONS: SettingSection[] = [
     category: "network", section: "Web Remote Access",
     settings: [
       ["webServerEnabled", "Enable web server", "browser phone mobile"],
+      [
+        "webServerSendUrlToTelegramOnStart",
+        "Send URL access to Telegram on start",
+        "telegram bot url link remote startup",
+      ],
     ],
   },
   {

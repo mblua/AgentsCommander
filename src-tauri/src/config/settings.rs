@@ -588,6 +588,9 @@ pub struct AppSettings {
     /// Bind address: "127.0.0.1" (local only) or "0.0.0.0" (all interfaces)
     #[serde(default = "default_web_bind")]
     pub web_server_bind: String,
+    /// #6248 Send web access URL to configured Telegram bots on app startup.
+    #[serde(default = "default_true")]
+    pub web_server_send_url_to_telegram_on_start: bool,
     /// #791 - enable the in-daemon control-plane API server (Docker/distributed
     /// agents). Default false: no new listening socket unless the operator opts in.
     #[serde(default)]

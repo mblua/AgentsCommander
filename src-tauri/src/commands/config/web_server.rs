@@ -728,6 +728,23 @@ pub(crate) fn map_web_server_interfaces(
     out
 }
 
+pub(crate) fn enumerate_host_interface_addrs() -> Result<Vec<(String, IpAddr)>, String> {
+    let interfaces = if_addrs::get_if_addrs().map_err(|e| {
+        log::warn!("[web-server] interface enumeration failed: {e}");
+        format!("Failed to enumerate network interfaces: {e}")
+    })?;
+    Ok(interfaces
+        .into_iter()
+        .map(|iface| {
+            let ip = match iface.addr {
+                if_addrs::IfAddr::V4(v4) => IpAddr::V4(v4.ip),
+                if_addrs::IfAddr::V6(v6) => IpAddr::V6(v6.ip),
+            };
+            (iface.name, ip)
+        })
+        .collect())
+}
+
 /// §1453: IPv4 actuales de la maquina con su adaptador, para el chooser de
 /// bind del popover. Solo registrado en el `invoke_handler` de escritorio; el
 /// bridge WS del browser no rutea ningun comando de web server (D3).
@@ -737,16 +754,13 @@ pub(crate) fn map_web_server_interfaces(
 /// `get_if_addrs()` puede entrar en panico si falla `HeapAlloc` (camino de OOM).
 #[tauri::command]
 pub async fn list_web_server_interfaces() -> Result<Vec<WebServerInterfaceInfo>, String> {
-    let interfaces = if_addrs::get_if_addrs().map_err(|e| {
-        log::warn!("[web-server] interface enumeration failed: {e}");
-        format!("Failed to enumerate network interfaces: {e}")
-    })?;
+    let interfaces = enumerate_host_interface_addrs()?;
     Ok(map_web_server_interfaces(
         interfaces
             .into_iter()
-            .filter_map(|iface| match iface.addr {
-                if_addrs::IfAddr::V4(v4) => Some((iface.name, v4.ip)),
-                if_addrs::IfAddr::V6(_) => None,
+            .filter_map(|(name, ip)| match ip {
+                IpAddr::V4(v4) => Some((name, v4)),
+                IpAddr::V6(_) => None,
             })
             .collect(),
     ))

@@ -7,18 +7,30 @@ import {
   type Component,
 } from "solid-js";
 import { SettingsAPI } from "../../../shared/ipc";
+import type { AppSettings } from "../../../shared/types";
 import {
   WebRemoteAPI,
   localBrowserUrl,
   type WebRemoteAccessInfo,
 } from "../../../shared/web-remote";
 
+export type WebRemoteSettingsData = Pick<
+  AppSettings,
+  | "webServerEnabled"
+  | "webServerBind"
+  | "webServerPort"
+  | "webServerSendUrlToTelegramOnStart"
+>;
+
 export interface WebRemoteSettingsSectionProps {
-  enabled: boolean;
-  bind: string;
-  port: number;
+  data: WebRemoteSettingsData;
   running: boolean;
-  onEnabledChange: (enabled: boolean) => void;
+  onFieldChange: <
+    K extends "webServerEnabled" | "webServerSendUrlToTelegramOnStart",
+  >(
+    key: K,
+    value: boolean,
+  ) => void;
   onRunningChange: (running: boolean) => void;
 }
 
@@ -49,7 +61,7 @@ const WebRemoteSettingsSection: Component<WebRemoteSettingsSectionProps> = (prop
   });
 
   createEffect(() => {
-    if (!props.enabled) {
+    if (!props.data.webServerEnabled) {
       accessInfoSeq += 1;
       copySeq += 1;
       setAccessInfo(null);
@@ -59,8 +71,8 @@ const WebRemoteSettingsSection: Component<WebRemoteSettingsSectionProps> = (prop
       setCopyError("");
       return;
     }
-    void props.bind;
-    void props.port;
+    void props.data.webServerBind;
+    void props.data.webServerPort;
     void props.running;
     const seq = ++accessInfoSeq;
     void WebRemoteAPI.getAccessInfo()
@@ -78,13 +90,17 @@ const WebRemoteSettingsSection: Component<WebRemoteSettingsSectionProps> = (prop
 
   const matchingInfo = createMemo(() => {
     const info = accessInfo();
-    return info && info.bind === props.bind && info.port === props.port
+    return info &&
+      info.bind === props.data.webServerBind &&
+      info.port === props.data.webServerPort
       ? info
       : null;
   });
 
   const displayUrl = createMemo(
-    () => matchingInfo()?.displayUrl ?? localBrowserUrl(props.bind, props.port),
+    () =>
+      matchingInfo()?.displayUrl ??
+      localBrowserUrl(props.data.webServerBind, props.data.webServerPort),
   );
 
   const needsServeCommand = createMemo(() => {
@@ -134,7 +150,7 @@ const WebRemoteSettingsSection: Component<WebRemoteSettingsSectionProps> = (prop
     setCopying(true);
     try {
       await WebRemoteAPI.copyUrl();
-      if (disposed || !props.enabled || seq !== copySeq) return;
+      if (disposed || !props.data.webServerEnabled || seq !== copySeq) return;
       clearCopyTimer();
       setCopied(true);
       copyTimer = window.setTimeout(() => {
@@ -142,7 +158,7 @@ const WebRemoteSettingsSection: Component<WebRemoteSettingsSectionProps> = (prop
         setCopied(false);
       }, COPY_FEEDBACK_MS);
     } catch (err) {
-      if (!disposed && props.enabled && seq === copySeq) {
+      if (!disposed && props.data.webServerEnabled && seq === copySeq) {
         clearCopyTimer();
         setCopied(false);
         setCopyError(err instanceof Error ? err.message : String(err));
@@ -159,12 +175,32 @@ const WebRemoteSettingsSection: Component<WebRemoteSettingsSectionProps> = (prop
         <input
           type="checkbox"
           class="settings-checkbox"
-          checked={props.enabled}
-          onChange={(e) => props.onEnabledChange(e.currentTarget.checked)}
+          checked={props.data.webServerEnabled}
+          onChange={(e) =>
+            props.onFieldChange("webServerEnabled", e.currentTarget.checked)
+          }
         />
         <span>Enable web server</span>
       </label>
-      <Show when={props.enabled}>
+      <label
+        data-ac-setting="webServerSendUrlToTelegramOnStart"
+        class="settings-checkbox-field"
+      >
+        <input
+          type="checkbox"
+          class="settings-checkbox"
+          checked={props.data.webServerSendUrlToTelegramOnStart ?? true}
+          onChange={(e) =>
+            props.onFieldChange(
+              "webServerSendUrlToTelegramOnStart",
+              e.currentTarget.checked,
+            )
+          }
+          data-ac-testid="settings.general.webServerSendUrlToTelegramOnStart"
+        />
+        <span>Send URL access to Telegram on start</span>
+      </label>
+      <Show when={props.data.webServerEnabled}>
         <div class="settings-web-remote-body">
           <div class="settings-web-remote-url-row">
             <div

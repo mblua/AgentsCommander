@@ -763,6 +763,21 @@ html, body, #root {
   line-height: 1.35;
 }
 
+.webserver-telegram-status {
+  padding: 2px 12px 6px;
+  font-size: 10px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.webserver-telegram-status.ok {
+  color: #10b981;
+}
+
+.webserver-telegram-status.err {
+  color: #ffaa00;
+}
+
 /* Team Filter */
 .team-filter {
   display: flex;
@@ -6398,6 +6413,7 @@ html.light-theme .webserver-bind-note.bad,
 html.light-theme .webserver-validation,
 html.light-theme .webserver-tailscale-loopback-note,
 html.light-theme .webserver-token-warning,
+html.light-theme .webserver-telegram-status.err,
 html.light-theme .profile-badge--tier,
 html.light-theme .profile-outdated-badge,
 html.light-theme .orphan-notice,
@@ -6419,6 +6435,7 @@ html.light-theme .ac-discovery-badge.coord-idle.yellow {
 html.light-theme .titlebar-btn-logs.copied,
 html.light-theme .webserver-bind-note.good,
 html.light-theme .webserver-validation.ok,
+html.light-theme .webserver-telegram-status.ok,
 html.light-theme .agent-modal-item-badges [data-agent="Codex"],
 html.light-theme .ac-discovery-badge.coord-idle.green,
 html.light-theme .onboarding-done-icon {
