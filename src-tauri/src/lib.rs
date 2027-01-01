@@ -141,9 +141,11 @@ pub use web_server::{
     ApiServerHandle, ApiServerTask, WebServerHandle, WebServerLifecycle,
     WebServerLifecycleSnapshot, WebServerStartWaiter, WebServerStopWaiter,
 };
+pub(crate) use window::response_close_wiring_matches;
+#[cfg(test)]
 pub(crate) use window::{
     apply_main_display_state, centered_default_main_geometry, effective_main_display_state,
-    is_visible_on_monitors, physical_to_logical, response_close_wiring_matches,
+    is_visible_on_monitors, physical_to_logical,
 };
 
 // Test-only names the `tests` tree reaches through `super::*`.
@@ -234,20 +236,16 @@ pub(crate) fn combined_shutdown_retained_diagnostics_with_scanner(
 }
 
 pub(crate) fn install_container_route_remover(pty_mgr: &Arc<Mutex<PtyManager>>) {
-    PtyManager::install_container_route_remover_with_clock(
-        pty_mgr,
-        std::time::Instant::now,
-        std::thread::sleep,
-    );
+    PtyManager::install_container_route_remover(pty_mgr);
 }
 
 // Issue #609 - cached "npm update available" result. Set ONCE by the startup
 // check task; read by `get_update_status` so a late-mounting sidebar still
 // sees a pending update.
-pub type UpdateCheckState = Arc<std::sync::OnceLock<update_check::UpdateInfo>>;
+pub use update_check::UpdateCheckState;
 
 /// Floating Spec Board document state.
-pub type SpecBoardState = Arc<tokio::sync::RwLock<commands::spec_board::SpecBoardManager>>;
+pub use commands::spec_board::SpecBoardState;
 
 /// #632 - hard ceiling on the shutdown reaper cleanup. For jobbed sessions the Job
 /// Object kill already prevented orphans, so exceeding this just stops the
@@ -695,10 +693,6 @@ fn start_context_history_runtime(
     let (ingress, actor) = history_runtime::HistoryRuntime::start(scopes, shutdown);
     tauri::async_runtime::spawn(actor);
     ingress
-}
-
-pub(crate) fn register_main_window_diagnostics<R: tauri::Runtime>(app: &impl tauri::Manager<R>) {
-    app.manage(commands::window::main_window_diagnostics::MainWindowDiagnostics::default());
 }
 
 /// #3532: manage the history ingress (restart) and the shared scope state

@@ -19,12 +19,12 @@ fn registration_is_per_app() {
     let first = tauri::test::mock_app();
     let second = tauri::test::mock_app();
     assert!(storage(first.handle()).is_none());
-    crate::register_main_window_diagnostics(&first);
+    register(&first);
     let a = storage(first.handle()).unwrap();
     let generation = a.begin();
     a.record(generation, observed("seed", true));
-    crate::register_main_window_diagnostics(&first);
-    crate::register_main_window_diagnostics(&second);
+    register(&first);
+    register(&second);
     assert!(Arc::ptr_eq(&a, &storage(first.handle()).unwrap()));
     assert_eq!(storage(second.handle()).unwrap().snapshot().generation, 0);
     assert_eq!(a.snapshot().last.fields.visible, Some(true));
@@ -78,7 +78,7 @@ fn episode_evidence() {
     assert_eq!(missing.len(), 2);
     assert!(missing[0].contains("ageMs=unknown generation=0 status=unknown"));
     assert!(missing[1].contains("outcome=unavailable"));
-    crate::register_main_window_diagnostics(&app);
+    register(&app);
     let store = storage(app.handle()).unwrap();
     let a = store.begin();
     store.record(a, observed("seed", true));

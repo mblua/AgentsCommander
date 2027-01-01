@@ -439,7 +439,7 @@ fn production_route_remover_fixture(
         .lock()
         .unwrap()
         .record_route(session_id, SessionBackendKind::ContainerTransport);
-    crate::install_container_route_remover(&pty_manager);
+    PtyManager::install_container_route_remover(&pty_manager);
     (backend, pty_manager, session_id, receiver)
 }
 

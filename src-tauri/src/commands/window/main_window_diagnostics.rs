@@ -12,6 +12,10 @@ use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 #[derive(Default)]
 pub(crate) struct MainWindowDiagnostics(Arc<Storage>);
 
+pub(crate) fn register<R: Runtime>(app: &impl Manager<R>) {
+    app.manage(MainWindowDiagnostics::default());
+}
+
 #[derive(Default)]
 struct Storage {
     generation: AtomicU64,

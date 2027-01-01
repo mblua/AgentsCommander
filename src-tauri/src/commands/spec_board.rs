@@ -23,7 +23,6 @@ use crate::spec_board::{
     initialize_document_dirs, metadata_fingerprint, prepare_default_spec_directory, read_open_spec,
     read_saved_spec, read_watched_spec, save_spec_content, MAX_FILE_BYTES,
 };
-use crate::SpecBoardState;
 
 mod paths;
 
@@ -96,6 +95,9 @@ struct DocumentState {
 pub struct SpecBoardManager {
     docs: HashMap<String, DocumentState>,
 }
+
+/// Floating Spec Board document state.
+pub type SpecBoardState = std::sync::Arc<tokio::sync::RwLock<SpecBoardManager>>;
 
 impl SpecBoardManager {
     pub fn new() -> Self {
