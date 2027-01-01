@@ -504,3 +504,131 @@ async fn absent_session_outcomes_for_route_loss_and_background_destroy_are_uncha
     assert!(coordinator.inner.critical_keys.lock().unwrap().is_empty());
     coordinator.close_and_join().await;
 }
+
+struct FakeClaimQueueFullExec {
+    admission: Arc<tokio::sync::Semaphore>,
+    has_claim: bool,
+    release_ok: bool,
+    held_permits: Arc<Mutex<Option<tokio::sync::OwnedSemaphorePermit>>>,
+}
+
+impl LifecycleExecutor<MockTx> for FakeClaimQueueFullExec {
+    fn prepare<'a>(
+        &'a self,
+        _: &'a MockTx,
+        _: Uuid,
+        _: Option<Uuid>,
+        _: bool,
+        _: Option<&'a str>,
+    ) -> Lf<'a, Res<LifecycleAdmission>> {
+        Box::pin(async {
+            let count = u32::try_from(COORDINATOR_ADMISSION_CAPACITY).unwrap();
+            let permits = Arc::clone(&self.admission)
+                .try_acquire_many_owned(count)
+                .expect("saturate admission permits during prepare");
+            *self.held_permits.lock().unwrap() = Some(permits);
+            let receipt = Arc::new(std::sync::atomic::AtomicU8::new(1));
+            Ok(LifecycleAdmission::Ready(Lease::new(Box::new(()), receipt)))
+        })
+    }
+    fn validate<'a>(&'a self, _: &'a MockTx, _: &'a mut Lease) -> Lf<'a, bool> {
+        Box::pin(async { true })
+    }
+    fn has_claim(&self, _: &Lease) -> bool {
+        self.has_claim
+    }
+    fn release(&self, _: Lease) -> bool {
+        self.release_ok
+    }
+    fn ensure_root_directory(&self, _: LifecycleEffectGuard) -> Res<String> {
+        panic!("unused")
+    }
+    fn destroy<'a>(&'a self, _: &'a MockTx, _: DestroyRequest) -> Lf<'a, Res<DestroyOutcome>> {
+        panic!("unused")
+    }
+    fn restart<'a>(&'a self, _: &'a MockTx, _: RestartJobRequest, _: &'a Lease) -> Lf<'a, Outcome> {
+        panic!("unused")
+    }
+    fn root<'a>(&'a self, _: &'a MockTx, _: RootJobRequest, _: &'a Lease) -> Lf<'a, Outcome> {
+        panic!("unused")
+    }
+    fn conditional_close<'a>(
+        &'a self,
+        _: &'a MockTx,
+        _: crate::pty::manager::ResponseCloseTicket,
+    ) -> Lf<'a, Res<()>> {
+        panic!("unused")
+    }
+    fn reconcile<'a>(&'a self, _: &'a MockTx) -> Lf<'a, ()> {
+        panic!("unused")
+    }
+    fn complete_retirement<'a>(&'a self, _: &'a MockTx, _: Uuid) -> Lf<'a, ()> {
+        panic!("unused")
+    }
+    fn execute_fixture<'a>(
+        &'a self,
+        _: &'a MockTx,
+        _: OpaqueFixtureInput,
+    ) -> Lf<'a, OpaqueFixtureOutput> {
+        panic!("unused")
+    }
+}
+
+async fn run_queue_full_claim_case(has_claim: bool, release_ok: bool) -> SelectionShutdownReport {
+    let manager = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let pty = Arc::new(Mutex::new(PtyManager::new_for_test(Arc::new(
+        LifecycleTestBackend::default(),
+    ))));
+    let coordinator = SelectionCoordinator::new(Arc::clone(&manager), CancellationToken::new());
+    let app = build_critical_capacity_app(&manager, &pty);
+    let held_permits = Arc::new(Mutex::new(None));
+    let executor: Arc<dyn LifecycleExecutor<MockTx>> = Arc::new(FakeClaimQueueFullExec {
+        admission: Arc::clone(&coordinator.inner.admission),
+        has_claim,
+        release_ok,
+        held_permits: Arc::clone(&held_permits),
+    });
+    coordinator
+        .start_with_host::<MockRt>(app.handle().clone(), Some(Arc::clone(&executor)))
+        .unwrap();
+    coordinator.submit_restore_first().await.unwrap().finish();
+    coordinator.snapshot().await.unwrap();
+    let request = RestartJobRequest {
+        session_id: Uuid::new_v4(),
+        agent_id: None,
+        requested_profile: None,
+        skip_auto_resume: None,
+        activate_after: false,
+        intent: TrustedRestartIntent::Background,
+        communication_override: None,
+        enforcement: crate::config::sessions_persistence::CreationGateEnforcement::Enforce,
+    };
+    let error = coordinator
+        .restart_lifecycle_with_host::<MockRt>(app.handle().clone(), request, Some(executor))
+        .await
+        .expect_err("saturated admission must fail envelope enqueue");
+    assert_eq!(error, SelectionCoordinatorError::Busy.to_string());
+    drop(held_permits.lock().unwrap().take());
+    coordinator.close_and_join().await
+}
+
+#[tokio::test]
+async fn queue_full_entry_records_claim_reached_and_sidecar_release() {
+    let retained = run_queue_full_claim_case(true, false).await;
+    assert!(!retained.persistence_safe, "{retained:?}");
+    assert_eq!(retained.retained.len(), 1, "{retained:?}");
+    assert!(
+        retained.retained[0].contains("stage=Ambiguous")
+            && retained.retained[0].contains("claim=false"),
+        "unexpected retained line: {}",
+        retained.retained[0]
+    );
+
+    let released = run_queue_full_claim_case(true, true).await;
+    assert!(released.persistence_safe, "{released:?}");
+    assert!(released.retained.is_empty(), "{released:?}");
+
+    let unclaimed = run_queue_full_claim_case(false, false).await;
+    assert!(unclaimed.persistence_safe, "{unclaimed:?}");
+    assert!(unclaimed.retained.is_empty(), "{unclaimed:?}");
+}
