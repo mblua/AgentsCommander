@@ -3,7 +3,7 @@ import { createStore } from "solid-js/store";
 import type { AcAgentReplica, RepoBranchByPath, RepoDirtyByPath } from "../../shared/types";
 import { normalizeProjectPathForCompare } from "./project-refresh";
 
-export interface ReplicaVolatileEntry {
+interface ReplicaVolatileEntry {
   repoBranch?: string | null;
   repoBranchByPath?: RepoBranchByPath;
   repoDirtyByPath?: RepoDirtyByPath;

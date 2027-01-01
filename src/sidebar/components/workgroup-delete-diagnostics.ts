@@ -6,7 +6,7 @@ import type {
   IgnoredSessionRecord,
 } from "../../shared/types";
 
-export type NormalizedBlockerReport = {
+type NormalizedBlockerReport = {
   liveSessions: BlockerSession[];
   externalProcesses: BlockerProcess[];
   ignoredExited: IgnoredSessionRecord[];

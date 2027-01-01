@@ -1,4 +1,4 @@
-export interface PromptCaptureResult {
+interface PromptCaptureResult {
   buffer: string;
   submittedPrompt: string | null;
 }

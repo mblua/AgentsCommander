@@ -302,7 +302,8 @@ fn verify_directory_reason_rejects_symlinked_component() {
 // Simulated flags exercise the shared rejection algorithm without creating
 // links. This does not cover real Windows reparse metadata or no-follow opens.
 fn simulated_reparse_inspector(marked: &Path, path: &Path) -> Result<bool, PathRule> {
-    let metadata = std::fs::symlink_metadata(path).map_err(|_| PathRule::ComponentUnreadable)?;
+    let metadata =
+        std::fs::symlink_metadata(path).map_err(PathRule::ComponentUnreadable.report())?;
     Ok(link_flags_indicate_link_or_reparse(
         metadata.file_type().is_symlink(),
         if path == marked { 0x0400 } else { 0 },

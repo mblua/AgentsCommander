@@ -2,7 +2,7 @@ import { createStore, reconcile } from "solid-js/store";
 
 export type ToastKind = "error" | "warning" | "success" | "info";
 
-export interface ToastAction {
+interface ToastAction {
   label: string;
   onClick: () => void;
   /** When false, clicking the action runs `onClick` and LEAVES the
@@ -10,7 +10,7 @@ export interface ToastAction {
   dismissOnClick?: boolean;
 }
 
-export interface PushToastOptions {
+interface PushToastOptions {
   message: string;
   kind?: ToastKind;            // default "info"
   /** Auto-dismiss delay. `null` = sticky (stays until dismissed). Omit to use
@@ -28,7 +28,7 @@ export interface PushToastOptions {
   lang?: string;
 }
 
-export interface Toast {
+interface Toast {
   id: number;
   kind: ToastKind;
   message: string;
