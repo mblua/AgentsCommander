@@ -15,6 +15,7 @@ use crate::phone::mailbox::response_observation::{
 };
 use crate::phone::mailbox::MailboxPoller;
 use crate::phone::types::OutboxMessage;
+use crate::pty::backend::PtyBackend;
 use crate::pty::inject::BlockedCloseTarget;
 use crate::pty::manager::{
     PtyManager, ResponseCloseError, ResponseCloseState, ResponseRouteIdentity, ReturnDeliveryProof,
@@ -714,8 +715,7 @@ async fn real_codex_closes_on_clean_report_after_blocked_close_notice_and_work_e
 
 // Group 5 — Dedup, reset, cap 4096, repeat-at-cap, A/B/A
 
-async fn dedup_end_to_end() {
-    let h = NoticeHarness::start_codex().await;
+async fn dedup_initial_and_repeat(h: &NoticeHarness) {
     let id = h.member.session_id;
     h.backend()
         .set_work(busy_with(500, 10, "codebase-memory-mcp", 1));
@@ -735,6 +735,12 @@ async fn dedup_end_to_end() {
     assert!(diag_records(&h.log, "child_block").is_empty());
     assert!(diag_records(&h.log, "child_block_notice").is_empty());
     assert_eq!(h.backend().written_bytes(id).len(), 3);
+}
+
+async fn dedup_end_to_end() {
+    let h = NoticeHarness::start_codex().await;
+    let id = h.member.session_id;
+    dedup_initial_and_repeat(&h).await;
 
     h.backend()
         .set_work(busy_with(500, 11, "codebase-memory", 2));
