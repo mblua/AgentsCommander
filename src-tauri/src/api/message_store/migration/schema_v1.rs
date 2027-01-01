@@ -2,7 +2,7 @@
 //! the `message_audit` table, then records version 1 in `api_message_schema`.
 //! Called only by `MessageStore::migrate`.
 
-use super::MessageStoreError;
+use crate::api::message_store::types::MessageStoreError;
 use chrono::Utc;
 use rusqlite::Transaction;
 

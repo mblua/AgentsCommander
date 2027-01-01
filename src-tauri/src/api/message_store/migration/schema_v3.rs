@@ -2,7 +2,7 @@
 //! `_v3` copies that are then renamed over the originals, and recreates `idx_pty_input_due`.
 //! Called only by `MessageStore::migrate`; `apply` records version 3.
 
-use super::MessageStoreError;
+use crate::api::message_store::types::MessageStoreError;
 use chrono::Utc;
 use rusqlite::Transaction;
 

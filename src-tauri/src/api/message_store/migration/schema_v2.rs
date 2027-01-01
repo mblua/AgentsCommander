@@ -2,7 +2,7 @@
 //! `pty_input_audit` and `pty_input_tombstones` for privileged PTY input.
 //! Called only by `MessageStore::migrate`, which records version 2 afterwards via `apply`.
 
-use super::MessageStoreError;
+use crate::api::message_store::types::MessageStoreError;
 use chrono::Utc;
 use rusqlite::Transaction;
 
