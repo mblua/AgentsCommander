@@ -36,7 +36,7 @@ function parseCatalog(text, where) {
     if (typeof entry !== 'string' || entry.startsWith('/') || /[\\*?[\]{}]/.test(entry)
       || parts.some(part => part === '' || part === '.' || part === '..'))
       throw new Error(`${where}: invalid path ${JSON.stringify(entry)}`);
-    if (i > 0 && !(list[i - 1] < entry))
+    if (i > 0 && list[i - 1] >= entry)
       throw new Error(`${where}: paths not unique and sorted at ${JSON.stringify(entry)}`);
   });
   return list;

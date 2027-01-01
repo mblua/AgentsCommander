@@ -30,10 +30,7 @@ impl MessageStore {
             return;
         }
         let recovered = (|| -> Result<(), MessageStoreError> {
-            let conn = self
-                .conn
-                .lock()
-                .map_err(|_| MessageStoreError::StoreCorrupt)?;
+            let conn = self.conn.lock()?;
             for (table, plane, digest, statuses) in [
                 (
                     "messages",
@@ -65,10 +62,10 @@ impl MessageStore {
                     let key = response_work_key(plane, &sender, &op);
                     let mut admission = state
                         .reserve_work(&target, &key)
-                        .map_err(|_| MessageStoreError::StoreCorrupt)?;
+                        .map_err(|error| MessageStoreError::corrupt(format!("{error:?}")))?;
                     admission
                         .accept_durable(&digest)
-                        .map_err(|_| MessageStoreError::StoreCorrupt)?;
+                        .map_err(|error| MessageStoreError::corrupt(format!("{error:?}")))?;
                 }
             }
             Ok(())
@@ -141,13 +138,13 @@ impl MessageStore {
         if let Some(parent) = path.parent() {
             message_store::ensure_message_directory(parent).map_err(|error| match error {
                 MessagePathError::Io(error) => MessageStoreError::Io(error),
-                MessagePathError::UnsafePath => MessageStoreError::UnsafePath,
+                MessagePathError::UnsafePath(cause) => MessageStoreError::UnsafePath(cause.into()),
             })?;
         }
         message_store::verify_existing_message_sqlite_files(&path).map_err(
             |error| match error {
                 MessagePathError::Io(error) => MessageStoreError::Io(error),
-                MessagePathError::UnsafePath => MessageStoreError::UnsafePath,
+                MessagePathError::UnsafePath(cause) => MessageStoreError::UnsafePath(cause.into()),
             },
         )?;
         let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
@@ -162,7 +159,7 @@ impl MessageStore {
         message_store::verify_existing_message_sqlite_files(&path).map_err(
             |error| match error {
                 MessagePathError::Io(error) => MessageStoreError::Io(error),
-                MessagePathError::UnsafePath => MessageStoreError::UnsafePath,
+                MessagePathError::UnsafePath(cause) => MessageStoreError::UnsafePath(cause.into()),
             },
         )?;
         let store = Self {

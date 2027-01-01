@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::agent_command::is_safe_instructions_filename;
+use crate::config::instructions_filename::is_safe_instructions_filename;
 
 #[cfg(test)]
 use crate::config::settings::{
@@ -170,11 +170,11 @@ pub(crate) fn install_command_for_os<'a>(commands: &'a InstallCommands, os: &str
 
 /// Is this catalog entry's command present on this machine? PATH math
 /// only: `normalize_legacy_agent_command` reduces the catalog string to its
-/// program token, then `agent_command::resolve_program` resolves it (bare name
+/// program token, then `agent_path::resolve_program` resolves it (bare name
 /// through `effective_search_path` plus PATHEXT on Windows; explicit path by
 /// `is_file()`). NO process is executed and nothing is cached or persisted.
 pub(crate) fn command_is_present(command: &str) -> bool {
-    command_is_present_with(command, crate::config::agent_command::resolve_program)
+    command_is_present_with(command, crate::config::agent_path::resolve_program)
 }
 
 /// Testable twin of [`command_is_present`] with the resolver injected
@@ -183,7 +183,7 @@ pub(crate) fn command_is_present_with(
     command: &str,
     resolve: impl FnOnce(&str) -> Option<PathBuf>,
 ) -> bool {
-    match crate::config::agent_command::normalize_legacy_agent_command(command) {
+    match crate::config::command_text::normalize_legacy_agent_command(command) {
         Ok(normalized) if !normalized.shell.is_empty() => resolve(&normalized.shell).is_some(),
         _ => false,
     }

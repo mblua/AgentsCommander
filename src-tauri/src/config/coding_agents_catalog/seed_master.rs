@@ -161,7 +161,7 @@ pub fn reseedable_command_basenames() -> Vec<String> {
 /// `command_executable_basename`, whose basename step folds `/a/claude` onto
 /// `claude`, and NOT resolved through PATH or the filesystem.
 pub(crate) fn command_account_key(command: &str) -> Option<String> {
-    let normalized = crate::config::agent_command::normalize_legacy_agent_command(command).ok()?;
+    let normalized = crate::config::command_text::normalize_legacy_agent_command(command).ok()?;
     Some(normalized.shell)
 }
 

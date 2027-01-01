@@ -14,7 +14,7 @@ use axum::Json;
 use crate::api::auth::ApiClient;
 use crate::api::error::ApiError;
 use crate::api::schema::HealthResponse;
-use crate::api::ApiState;
+use crate::api::state::ApiState;
 
 /// `GET /api/v1/healthz` - unauthenticated liveness. Body pinned to exactly
 /// `{"ok":true}` (§0.5 G9): no version, bind, or client count.

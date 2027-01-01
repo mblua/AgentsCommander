@@ -531,14 +531,14 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - dompurify 3.5.2 — (MPL-2.0 OR Apache-2.0) — texts: T82, T58
 - entities 8.1.0 — BSD-2-Clause — texts: T382
 - linkify-it 6.1.2 — MIT — texts: T383
-- markdown-it 15.2.1 — MIT — texts: T384
+- markdown-it 15.2.2 — MIT — texts: T384
 - mdurl 2.1.0 — MIT — texts: T385
 - punycode.js 2.3.1 — MIT — texts: T386
 - seroval 1.6.12 — MIT — texts: T387
 - seroval-plugins 1.6.12 — MIT — texts: T387
 - solid-js 1.9.19 — MIT — texts: T388
 - uc.micro 3.0.0 — MIT — texts: T386
-- vite 8.4.5 — MIT — texts: T389
+- vite 8.4.6 — MIT — texts: T389
 
 ## License texts
 

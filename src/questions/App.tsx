@@ -448,7 +448,7 @@ const QuestionsApp: Component<QuestionsAppProps> = (props) => {
   // A click outside a card's three-dots area closes that card's menu.
   const closeMenus = (e: MouseEvent) => {
     const dots = e.target instanceof Element ? e.target.closest(".qb-dots") : null;
-    const keep = Number(dots?.closest("[data-question-id]")?.getAttribute("data-question-id"));
+    const keep = Number(dots?.closest<HTMLElement>("[data-question-id]")?.dataset.questionId);
     for (const id of Object.keys(ui).map(Number)) {
       if (id !== keep && ui[id]?.menu) setUi(id, "menu", false);
     }
@@ -523,7 +523,7 @@ const QuestionsApp: Component<QuestionsAppProps> = (props) => {
     const displacement = (e: MouseEvent, origin: { x: number; y: number }) =>
       Math.max(Math.abs(e.clientX - origin.x), Math.abs(e.clientY - origin.y));
     const pointerMove = (e: PointerEvent) => {
-      if (!gesture || e.pointerId !== gesture.id || !(e.buttons & 1)) return;
+      if (e.pointerId !== gesture?.id || !(e.buttons & 1)) return;
       gesture.distance = Math.max(gesture.distance, displacement(e, gesture));
     };
     const pointerCancel = (e: PointerEvent) => {
@@ -701,7 +701,7 @@ const QuestionsApp: Component<QuestionsAppProps> = (props) => {
             const openTerminal = () => {
               const current = room();
               const q = firstQ();
-              if (!current || !q || q.room == null || !props.onOpenRoomTerminal) return;
+              if (!current || q?.room == null || !props.onOpenRoomTerminal) return;
               props.onOpenRoomTerminal({
                 project: groups().projects.get(current.project)?.name ?? q.project,
                 room: q.room,

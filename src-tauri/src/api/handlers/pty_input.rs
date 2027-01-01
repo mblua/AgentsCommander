@@ -10,9 +10,10 @@ use axum::Json;
 use uuid::Uuid;
 
 use crate::api::error::ApiError;
+use crate::api::handlers;
 use crate::api::message_store::{MessageStoreError, PtyInputEnqueueRequest};
 use crate::api::schema::{PtyInputRequest, API_VERSION};
-use crate::api::{handlers, ApiState};
+use crate::api::state::ApiState;
 use crate::phone::types::{
     canonical_pty_timestamp, pty_input_request_fingerprint, sha256_hex, PtyInputEnterMode,
     PtyInputSourcePlane, PTY_INPUT_HOST_ENVELOPE_MAX_BYTES, PTY_INPUT_TTL_SECS, PTY_INPUT_VERSION,
@@ -133,8 +134,10 @@ async fn post_inner(
     validate_content_headers(headers)?;
     let value = crate::path_identity::parse_json_no_duplicates(body)
         .map_err(|_| pty_input_error(crate::phone::types::PtyInputReasonCode::InvalidEnvelope))?;
-    let request: PtyInputRequest = serde_json::from_value(value)
-        .map_err(|_| pty_input_error(crate::phone::types::PtyInputReasonCode::InvalidEnvelope))?;
+    // Dropped on purpose: the cause can quote the text that the client wants to type.
+    let request: PtyInputRequest = serde_json::from_value(value).map_err(|_body| {
+        pty_input_error(crate::phone::types::PtyInputReasonCode::InvalidEnvelope)
+    })?;
     let agent_id = validate_pty_input_request(&request)?;
     let proof = crate::api::identity::InitialApiCredentialProof::from_fresh_guard(fresh)
         .map_err(|_| pty_input_error(crate::phone::types::PtyInputReasonCode::ApiClientUnbound))?;
@@ -250,8 +253,7 @@ fn validate_pty_input_request(request: &PtyInputRequest) -> Result<Option<String
             crate::phone::types::PtyInputReasonCode::InvalidEnterMode,
         ));
     }
-    crate::phone::types::parse_canonical_uuid_v4(&request.op_id)
-        .map_err(|_| pty_input_error(crate::phone::types::PtyInputReasonCode::InvalidId))?;
+    crate::phone::types::parse_canonical_uuid_v4(&request.op_id).map_err(pty_input_error)?;
     crate::config::teams::validate_pty_input_target_syntax(&request.to)
         .map_err(|_| pty_input_error(crate::phone::types::PtyInputReasonCode::InvalidTarget))?;
     if let Err(error) = crate::pty::inject::validate_pty_input_text(&request.pty_input.text) {
@@ -285,8 +287,7 @@ async fn get_inner(
     if uri.query().is_some() {
         return Err(ApiError::BadRequest("query_not_allowed".to_string()));
     }
-    crate::phone::types::parse_canonical_uuid_v4(op_id)
-        .map_err(|_| pty_input_error(crate::phone::types::PtyInputReasonCode::InvalidId))?;
+    crate::phone::types::parse_canonical_uuid_v4(op_id).map_err(pty_input_error)?;
     let proof = crate::api::identity::InitialApiCredentialProof::from_fresh_guard(fresh)
         .map_err(|_| pty_input_error(crate::phone::types::PtyInputReasonCode::ApiClientUnbound))?;
     let authority = crate::api::identity::verify_live_pty_input_authority(state, proof).await?;
@@ -336,8 +337,8 @@ fn map_store_error(error: MessageStoreError) -> ApiError {
         MessageStoreError::OperationNotFound => {
             ApiError::NotFound("operation_not_found".to_string())
         }
-        MessageStoreError::StoreCorrupt
-        | MessageStoreError::UnsafePath
+        MessageStoreError::StoreCorrupt(_)
+        | MessageStoreError::UnsafePath(_)
         | MessageStoreError::InvalidTransition
         | MessageStoreError::ActuationCommitAmbiguous => {
             pty_input_error(crate::phone::types::PtyInputReasonCode::StoreCorrupt)

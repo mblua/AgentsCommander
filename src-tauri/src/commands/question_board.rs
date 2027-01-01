@@ -10,7 +10,7 @@ use crate::config::settings::{AppSettings, SettingsState};
 use tauri::Manager;
 
 use crate::phone::mailbox::host::QuestionHost;
-use crate::{WebServerHandle, WebServerStartWaiter, WEB_SERVER_START_CANCELLED};
+use crate::web_server::{WebServerHandle, WebServerStartWaiter, WEB_SERVER_START_CANCELLED};
 
 const STOPPING: &str = "The web server is stopping. Try again in a moment.";
 const NOT_STARTED: &str = "The web server did not start. Try again.";

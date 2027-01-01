@@ -28,9 +28,34 @@ pub enum MessageStoreError {
     #[error("actuation_commit_ambiguous")]
     ActuationCommitAmbiguous,
     #[error("store_corrupt")]
-    StoreCorrupt,
+    StoreCorrupt(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("unsafe_store_path")]
-    UnsafePath,
+    UnsafePath(#[source] Box<dyn std::error::Error + Send + Sync>),
+}
+
+impl MessageStoreError {
+    /// `cause` stays in the source of the error. It must not quote a stored message.
+    pub(super) fn corrupt(cause: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        Self::StoreCorrupt(cause.into())
+    }
+
+    /// For `map_err`: says which field did not pass its check, without its value.
+    pub(super) fn invalid_field(
+        field: &'static str,
+    ) -> impl FnOnce(crate::phone::types::PtyInputReasonCode) -> Self {
+        move |code| {
+            let code = crate::phone::types::pty_input_reason_code_name(code);
+            Self::corrupt(format!("{field}: {code}"))
+        }
+    }
+}
+
+/// A poisoned lock is reported as `store_corrupt`. The guard cannot leave the function, so
+/// only the text of the cause is kept.
+impl<Guard> From<std::sync::PoisonError<Guard>> for MessageStoreError {
+    fn from(error: std::sync::PoisonError<Guard>) -> Self {
+        Self::corrupt(error.to_string())
+    }
 }
 
 #[derive(Debug, Clone)]

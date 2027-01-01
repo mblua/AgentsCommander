@@ -42,7 +42,7 @@ export function projectColorStyle(value: unknown) {
   const token = validColor(value);
   if (!token) return undefined;
   const background = validHex(token) ? token : projectColors[token];
-  const rgb = parseInt(background.slice(1), 16);
+  const rgb = Number.parseInt(background.slice(1), 16);
   const luminance = 0.2126 * linear(rgb >> 16)
     + 0.7152 * linear((rgb >> 8) & 255)
     + 0.0722 * linear(rgb & 255);

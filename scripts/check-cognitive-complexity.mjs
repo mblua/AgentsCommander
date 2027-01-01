@@ -169,9 +169,10 @@ function escapedCharEnd(source, j) {
  * identifier `name`. An unterminated comment or literal is a hard error.
  */
 class RustTokenizer {
+  offset = 0;
+
   constructor(source) {
     this.source = source;
-    this.offset = 0;
   }
 
   error(message, offset = this.offset) {

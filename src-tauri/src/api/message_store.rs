@@ -83,7 +83,7 @@ impl MessageStoreState {
             .path
             .parent()
             .map(Path::to_path_buf)
-            .ok_or(MessageStoreError::UnsafePath)
+            .ok_or_else(|| MessageStoreError::UnsafePath("the store path has no parent".into()))
             .and_then(PtyInputTargetGate::new)
             .map(Arc::new)
             .map_err(|_| "target_gate_unavailable".to_string());

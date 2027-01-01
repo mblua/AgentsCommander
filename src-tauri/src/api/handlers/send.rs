@@ -13,11 +13,12 @@ use axum::Json;
 use crate::api::actuation;
 use crate::api::auth::SCOPE_SEND;
 use crate::api::error::ApiError;
+use crate::api::handlers;
 use crate::api::message_store::{
     EnqueueRequest, MessageStoreError, DEFAULT_CONTENT_TYPE, INLINE_BODY_MAX_BYTES,
 };
 use crate::api::schema::{SendRequest, SendResponse};
-use crate::api::{handlers, ApiState};
+use crate::api::state::ApiState;
 
 /// Max buffered JSON request body: inline cap plus envelope overhead.
 const MAX_BODY_BYTES: usize = INLINE_BODY_MAX_BYTES + (16 * 1024);

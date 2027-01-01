@@ -3,11 +3,10 @@
 //! profile and generated env, picks `CODEX_HOME`, and returns an `AgentSpawnCommand`.
 //! `prepare_agent_spawn_command` does the only disk work: it creates an isolated `CODEX_HOME`
 //! and, best-effort, an opencode `OPENCODE_CONFIG_DIR`.
-//! Re-exports command parsing from `command_text` and provides `resolve_program`.
+//! Re-exports command parsing from `command_text` and program lookup from `agent_path`.
 //! It does not spawn the PTY or run the config-folder seed copy; the session layer does.
 
 use std::collections::BTreeMap;
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use crate::config::coding_agent_profiles::{
@@ -62,6 +61,7 @@ pub use preflight::{
     PreflightStageSource, DEFAULT_PREFLIGHT_TIMEOUT_SECONDS,
 };
 
+pub use crate::config::agent_path::{is_bare_program_token, resolve_program, resolve_program_in};
 #[cfg(test)]
 use crate::config::command_text::profile_hash_preimage;
 pub use crate::config::command_text::{
@@ -135,41 +135,6 @@ pub(crate) fn build_configured_agent_spawn_for_cwd(
         requested_profile,
     )
     .map(Some)
-}
-
-/// #1551 - true when `token` is a bare program name (no path separator, not absolute):
-/// the only form resolved through PATH, and the only form the version probe executes.
-pub fn is_bare_program_token(token: &str) -> bool {
-    !(token.contains('/') || token.contains('\\') || Path::new(token).is_absolute())
-}
-
-/// #1551 - resolve a program token to a file. Lifted byte-equivalently from the
-/// `resolve_token_to_file` helper that `commands::session` used for the claude token:
-/// explicit path (separator or absolute) -> Some iff it is a file, never consulting
-/// PATH; bare name -> `which::which_in` (plus PATHEXT on Windows, so npm `.cmd`
-/// shims resolve). #2589 - bare names are searched in
-/// `agent_path::effective_search_path`: the inherited PATH first, then the user
-/// bin dirs a GUI launch leaves out.
-pub fn resolve_program(token: &str) -> Option<PathBuf> {
-    resolve_program_in(token, &crate::config::agent_path::effective_search_path())
-}
-
-/// #2589 - `resolve_program` against an explicit search path.
-pub fn resolve_program_in(token: &str, search_path: &OsStr) -> Option<PathBuf> {
-    let p = Path::new(token);
-    if !is_bare_program_token(token) {
-        return if crate::filesystem::directories::agent_program_is_file(p) {
-            Some(p.to_path_buf())
-        } else {
-            None
-        };
-    }
-    which::which_in(
-        token,
-        Some(search_path),
-        std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-    )
-    .ok()
 }
 
 #[derive(Debug, Clone)]

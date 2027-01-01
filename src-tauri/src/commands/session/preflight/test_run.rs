@@ -2,16 +2,18 @@
 //! or a session. Describe, start, snapshot and cancel; the UI polls snapshots. Tauri-free.
 //! Lists saved-context targets and runs an optional request-only draft chain.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
+use super::runs::{PreflightRuns, StoredRun};
+pub(crate) use super::runs::{PreflightTestOutcome, PreflightTestPhase, PreflightTestSnapshot};
 use super::{
     chain_passed, destination_key, refusal_message, run_preflight_chain, HoldRefusal,
-    PreflightChainEnv, PreflightStageReport, PreflightStageStatus, PreflightState, TestHold,
+    PreflightChainEnv, PreflightStageStatus, PreflightState, TestHold,
 };
 use crate::commands::session::create::{
     build_configured_agent_spawn_for_cwd, resolve_create_session_cwd,
@@ -27,7 +29,6 @@ use crate::pty::backend::{ResolvedAgentHostShell, SessionBackendKind};
 use crate::pty::manager::PtyManager;
 use crate::session::manager::SessionManager;
 
-const MAX_STORED_RUNS: usize = 16;
 const UNKNOWN_RUN: &str = "Unknown preflight test run.";
 const STOP_FIRST: &str = "Stop this agent before testing its preflights.";
 const NOT_FOUND: &str = "Coding Agent not found.";
@@ -128,36 +129,6 @@ pub(crate) struct PreflightTargetDescription {
     pub unavailable_reason: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum PreflightTestPhase {
-    Preparing,
-    Running,
-    Finished,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum PreflightTestOutcome {
-    Passed,
-    Failed,
-    Cancelled,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct PreflightTestSnapshot {
-    pub run_id: String,
-    pub agent_id: String,
-    pub replica_path: String,
-    pub effective_profile: String,
-    pub settings_revision: String,
-    pub phase: PreflightTestPhase,
-    pub outcome: Option<PreflightTestOutcome>,
-    pub message: Option<String>,
-    pub stages: Vec<PreflightStageReport>,
-}
-
 pub(crate) struct PreflightTestDeps {
     pub settings: SettingsState,
     pub session_mgr: Arc<tokio::sync::RwLock<SessionManager>>,
@@ -167,44 +138,6 @@ pub(crate) struct PreflightTestDeps {
 
 pub(crate) type PreflightTestTask =
     std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'static>>;
-
-struct StoredRun {
-    snapshot: PreflightTestSnapshot,
-    cancel: tokio::sync::watch::Sender<bool>,
-    key: String,
-}
-
-/// The stored test runs, oldest first.
-#[derive(Default)]
-pub(crate) struct PreflightRuns {
-    runs: HashMap<String, StoredRun>,
-    order: Vec<String>,
-}
-
-impl PreflightRuns {
-    fn insert(&mut self, run_id: String, run: StoredRun) {
-        self.runs.insert(run_id.clone(), run);
-        self.order.push(run_id);
-        while self.runs.len() > MAX_STORED_RUNS {
-            let finished = self.order.iter().position(|id| {
-                self.runs
-                    .get(id)
-                    .is_some_and(|run| run.snapshot.phase == PreflightTestPhase::Finished)
-            });
-            let Some(index) = finished else { break };
-            let id = self.order.remove(index);
-            self.runs.remove(&id);
-        }
-    }
-
-    fn active_for(&self, key: &str) -> Option<String> {
-        self.order.iter().find_map(|id| {
-            let run = self.runs.get(id)?;
-            let active = run.key == key && run.snapshot.phase != PreflightTestPhase::Finished;
-            active.then(|| id.clone())
-        })
-    }
-}
 
 impl PreflightState {
     fn runs(&self) -> std::sync::MutexGuard<'_, PreflightRuns> {

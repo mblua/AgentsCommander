@@ -19,10 +19,7 @@ impl MessageStore {
         let mut cursor: Option<(String, String)> = None;
         loop {
             let candidates = {
-                let conn = self
-                    .conn
-                    .lock()
-                    .map_err(|_| MessageStoreError::StoreCorrupt)?;
+                let conn = self.conn.lock()?;
                 let mut statement = conn.prepare(
                     r"SELECT injection_id,status,expires_at,attempt,updated_at
                        FROM pty_input_operations
@@ -73,10 +70,7 @@ impl MessageStore {
                         now,
                     )?;
                 } else if status == PTY_STATUS_PREPARING {
-                    let mut conn = self
-                        .conn
-                        .lock()
-                        .map_err(|_| MessageStoreError::StoreCorrupt)?;
+                    let mut conn = self.conn.lock()?;
                     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
                     let changed = tx.execute(
                         r"UPDATE pty_input_operations SET status='retry',lease_owner=NULL,
@@ -123,17 +117,9 @@ impl MessageStore {
         let now_s = crate::phone::types::canonical_pty_timestamp(now);
         let orphan_cutoff =
             crate::phone::types::canonical_pty_timestamp(now - chrono::Duration::seconds(15));
-        let cursor = self
-            .maintenance_cursors
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?
-            .runtime_recovery
-            .clone();
+        let cursor = self.maintenance_cursors.lock()?.runtime_recovery.clone();
         let candidates = {
-            let conn = self
-                .conn
-                .lock()
-                .map_err(|_| MessageStoreError::StoreCorrupt)?;
+            let conn = self.conn.lock()?;
             let mut statement = conn.prepare(
                 r"SELECT injection_id,status,expires_at,attempt,lease_until,updated_at
                    FROM pty_input_operations
@@ -163,16 +149,10 @@ impl MessageStore {
             rows.collect::<Result<Vec<_>, _>>()?
         };
         if candidates.is_empty() && cursor.is_some() {
-            self.maintenance_cursors
-                .lock()
-                .map_err(|_| MessageStoreError::StoreCorrupt)?
-                .runtime_recovery = None;
+            self.maintenance_cursors.lock()?.runtime_recovery = None;
             return self.recover_pty_input_runtime(active, now);
         }
-        self.maintenance_cursors
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?
-            .runtime_recovery = candidates
+        self.maintenance_cursors.lock()?.runtime_recovery = candidates
             .last()
             .map(|(id, _, _, _, _, updated_at)| (updated_at.clone(), id.clone()));
         let mut recovered = 0;
@@ -225,10 +205,7 @@ impl MessageStore {
         injection_id: &str,
         now_s: &str,
     ) -> Result<(), MessageStoreError> {
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let mut conn = self.conn.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let changed = tx.execute(
             r"UPDATE pty_input_operations
@@ -289,7 +266,10 @@ impl MessageStore {
         value: &str,
         operation: bool,
     ) -> Result<Option<PtyInputStripeGuard>, MessageStoreError> {
-        let parent = self.path.parent().ok_or(MessageStoreError::UnsafePath)?;
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| MessageStoreError::UnsafePath("the store path has no parent".into()))?;
         try_stripe_lock_at(parent, value, operation)
     }
 
@@ -298,17 +278,9 @@ impl MessageStore {
         now: DateTime<Utc>,
     ) -> Result<(usize, usize), MessageStoreError> {
         let now_s = crate::phone::types::canonical_pty_timestamp(now);
-        let cursor = self
-            .maintenance_cursors
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?
-            .admission_expiry
-            .clone();
+        let cursor = self.maintenance_cursors.lock()?.admission_expiry.clone();
         let candidates = {
-            let conn = self
-                .conn
-                .lock()
-                .map_err(|_| MessageStoreError::StoreCorrupt)?;
+            let conn = self.conn.lock()?;
             let mut statement = conn.prepare(
                 r"SELECT injection_id,expires_at FROM pty_input_operations
                    WHERE status IN ('queued','preparing','retry') AND expires_at <= ?1
@@ -325,16 +297,10 @@ impl MessageStore {
             rows.collect::<Result<Vec<_>, _>>()?
         };
         if candidates.is_empty() && cursor.is_some() {
-            self.maintenance_cursors
-                .lock()
-                .map_err(|_| MessageStoreError::StoreCorrupt)?
-                .admission_expiry = None;
+            self.maintenance_cursors.lock()?.admission_expiry = None;
             return self.expire_pty_input_for_admission_page(now);
         }
-        self.maintenance_cursors
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?
-            .admission_expiry = candidates
+        self.maintenance_cursors.lock()?.admission_expiry = candidates
             .last()
             .map(|(id, expires_at)| (expires_at.clone(), id.clone()));
         let scanned = candidates.len();

@@ -93,11 +93,23 @@ const OFFLINE_ROOM: AcWorkgroup = {
   ],
 };
 
+// jsdom answers media queries from its fixed 1024px screen, so the width under test has to
+// reach `matchMedia` too. `vi.restoreAllMocks()` in `afterEach` puts the real one back.
 function setViewportWidth(width: number): void {
   Object.defineProperty(window, "innerWidth", {
     configurable: true,
     writable: true,
     value: width,
+  });
+  vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    const maxWidth = /^\(max-width: (\d+)px\)$/.exec(query);
+    if (!maxWidth) throw new Error(`unexpected media query: ${query}`);
+    return {
+      matches: width <= Number(maxWidth[1]),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    } as unknown as MediaQueryList;
   });
 }
 
@@ -512,7 +524,7 @@ describe("MobileApp & BrowserApp viewport integration (P07)", () => {
       expect(fake.callsFor("room_stops_list").length).toBeGreaterThan(0);
       expect(fake.callsFor("room_stops_mark").length).toBeGreaterThan(0);
       expect(fake.callsFor("get_replay_snapshot").length).toBeGreaterThan(0);
-      expect(fake.callsFor("restart_session").length).toBe(1);
+      expect(fake.callsFor("restart_session")).toHaveLength(1);
     },
   );
 

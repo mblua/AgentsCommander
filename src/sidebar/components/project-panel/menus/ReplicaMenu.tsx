@@ -318,7 +318,6 @@ export function renderReplicaMenu({
                     </button>
                     <Show when={titleEdit() && titleEdit()!.wgPath === menu().wg.path}>
                       {renderReplicaTaskTitleEditor({
-                        presentationRole: undefined,
                         testIdPrefix: () => `replica.${menu().sessionId}.menu`,
                       })}
                     </Show>
@@ -448,7 +447,6 @@ export function renderReplicaMenu({
                     </button>
                     <Show when={titleEdit() && titleEdit()!.wgPath === menu().wg.path}>
                       {renderReplicaTaskTitleEditor({
-                        presentationRole: "presentation",
                         testIdPrefix: () =>
                           `replica.inactive.${automationIdPart(menu().replica.path)}.menu`,
                       })}

@@ -314,7 +314,7 @@ async fn finalize_verified_dead_session<R: tauri::Runtime>(
 ) -> Result<(), String> {
     transaction
         .app()
-        .state::<crate::DetachedSessionsState>()
+        .state::<crate::app_state::DetachedSessionsState>()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(&session_id);

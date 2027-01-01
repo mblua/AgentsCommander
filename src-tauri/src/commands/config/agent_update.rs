@@ -60,7 +60,7 @@ impl<R: tauri::Runtime> crate::agent_update::AgentUpdateState for AppHandle<R> {
 /// cover the case where the startup emit fired before its listener registered.
 #[tauri::command]
 pub async fn get_update_status(
-    cache: State<'_, crate::UpdateCheckState>,
+    cache: State<'_, crate::update_check::UpdateCheckState>,
 ) -> Result<Option<crate::update_check::UpdateInfo>, String> {
     Ok(cache.get().cloned())
 }

@@ -26,8 +26,7 @@ impl MessageStore {
     ) -> Result<PtyInputEnqueueResult, MessageStoreError> {
         let (issued_at, source_plane) = validate_pty_enqueue_request(&req)?;
         let payload_sha256 = sha256_hex(&req.payload);
-        let payload_bytes =
-            i64::try_from(req.payload.len()).map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let payload_bytes = i64::try_from(req.payload.len()).map_err(MessageStoreError::corrupt)?;
         let response_key = response_work_key("pty", &req.sender_fqn, &req.op_id);
         let mut response_admission = self.reserve_response_work(&req.target_fqn, &response_key);
         let wall_now = Utc::now();
@@ -43,10 +42,7 @@ impl MessageStore {
         let queued_at = wall_now.max(issued_at);
         let now = crate::phone::types::canonical_pty_timestamp(queued_at);
 
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let mut conn = self.conn.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         if let Some(existing) = lookup_idempotency_row(&tx, &req.sender_fqn, &req.op_id)? {
@@ -56,7 +52,7 @@ impl MessageStore {
                 return Err(MessageStoreError::IdempotencyConflict);
             }
             let result = load_pty_result(&tx, &existing.injection_id)?
-                .ok_or(MessageStoreError::StoreCorrupt)?;
+                .ok_or_else(|| MessageStoreError::corrupt("the operation has no result row"))?;
             tx.commit()?;
             if !result.terminal {
                 self.accept_response_work(&mut response_admission, &req.request_fingerprint);
@@ -110,8 +106,8 @@ impl MessageStore {
             ],
         )?;
         insert_pty_audit(&tx, &req.injection_id, PTY_STATUS_QUEUED, None, &now)?;
-        let result =
-            load_pty_result(&tx, &req.injection_id)?.ok_or(MessageStoreError::StoreCorrupt)?;
+        let result = load_pty_result(&tx, &req.injection_id)?
+            .ok_or_else(|| MessageStoreError::corrupt("the operation has no result row"))?;
         tx.commit()?;
         self.accept_response_work(&mut response_admission, &req.request_fingerprint);
         Ok(PtyInputEnqueueResult {
@@ -132,12 +128,8 @@ impl MessageStore {
         };
         let queued_at = req.issued_at.clone();
         let terminal_at = crate::phone::types::canonical_pty_timestamp(now.max(issued));
-        let payload_bytes =
-            i64::try_from(req.payload_bytes).map_err(|_| MessageStoreError::StoreCorrupt)?;
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let payload_bytes = i64::try_from(req.payload_bytes).map_err(MessageStoreError::corrupt)?;
+        let mut conn = self.conn.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         if let Some(existing) = lookup_idempotency_row(&tx, &req.sender_fqn, &req.op_id)? {
@@ -146,7 +138,7 @@ impl MessageStore {
                 && existing.sender_incarnation_fingerprint == req.sender_incarnation_fingerprint
             {
                 let result = load_pty_result(&tx, &existing.injection_id)?
-                    .ok_or(MessageStoreError::StoreCorrupt)?;
+                    .ok_or_else(|| MessageStoreError::corrupt("the operation has no result row"))?;
                 if result.status == PtyInputPublicStatus::Rejected
                     && result.reason.as_ref().map(|reason| reason.code) == Some(req.reason)
                 {
@@ -200,8 +192,8 @@ impl MessageStore {
                 crate::phone::types::safe_detail(req.reason),
             ],
         )?;
-        let result =
-            load_pty_result(&tx, &req.injection_id)?.ok_or(MessageStoreError::StoreCorrupt)?;
+        let result = load_pty_result(&tx, &req.injection_id)?
+            .ok_or_else(|| MessageStoreError::corrupt("the operation has no result row"))?;
         tx.commit()?;
         Ok(result)
     }
@@ -212,10 +204,7 @@ impl MessageStore {
         now: DateTime<Utc>,
         limit: usize,
     ) -> Result<Vec<String>, MessageStoreError> {
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let conn = self.conn.lock()?;
         let now = crate::phone::types::canonical_pty_timestamp(now);
         let mut statement = conn.prepare(
             r"SELECT injection_id FROM pty_input_operations
@@ -225,7 +214,7 @@ impl MessageStore {
                  AND attempt < 5
                ORDER BY next_attempt_at,queued_at,injection_id LIMIT ?3",
         )?;
-        let limit = i64::try_from(limit.min(64)).map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let limit = i64::try_from(limit.min(64)).map_err(MessageStoreError::corrupt)?;
         let rows = statement
             .query_map(params![source_plane_str(source_plane), now, limit], |row| {
                 row.get::<_, String>(0)
@@ -240,17 +229,9 @@ impl MessageStore {
     ) -> Result<Vec<DuePtyInputCandidate>, MessageStoreError> {
         let query_time = now;
         let now = crate::phone::types::canonical_pty_timestamp(now);
-        let cursor = self
-            .maintenance_cursors
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?
-            .due_container
-            .clone();
+        let cursor = self.maintenance_cursors.lock()?.due_container.clone();
         let rows = {
-            let conn = self
-                .conn
-                .lock()
-                .map_err(|_| MessageStoreError::StoreCorrupt)?;
+            let conn = self.conn.lock()?;
             let mut statement = conn.prepare(
                 r"SELECT injection_id,target_fqn,next_attempt_at,queued_at
                    FROM pty_input_operations
@@ -273,8 +254,7 @@ impl MessageStore {
                             Some(id.as_str()),
                         )
                     });
-            let limit =
-                i64::try_from(limit.min(64)).map_err(|_| MessageStoreError::StoreCorrupt)?;
+            let limit = i64::try_from(limit.min(64)).map_err(MessageStoreError::corrupt)?;
             let mapped = statement.query_map(
                 params![now, cursor_next, cursor_queued, cursor_id, limit],
                 |row| {
@@ -291,18 +271,13 @@ impl MessageStore {
             mapped.collect::<Result<Vec<_>, _>>()?
         };
         if rows.is_empty() && cursor.is_some() {
-            self.maintenance_cursors
-                .lock()
-                .map_err(|_| MessageStoreError::StoreCorrupt)?
-                .due_container = None;
+            self.maintenance_cursors.lock()?.due_container = None;
             return self.due_container_pty_input_candidates_fair(query_time, limit);
         }
-        self.maintenance_cursors
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?
-            .due_container = rows.last().map(|(candidate, next, queued)| {
-            (next.clone(), queued.clone(), candidate.injection_id.clone())
-        });
+        self.maintenance_cursors.lock()?.due_container =
+            rows.last().map(|(candidate, next, queued)| {
+                (next.clone(), queued.clone(), candidate.injection_id.clone())
+            });
         Ok(rows
             .into_iter()
             .map(|(candidate, _, _)| candidate)
@@ -320,10 +295,7 @@ impl MessageStore {
         let lease_until =
             crate::phone::types::canonical_pty_timestamp(now + chrono::Duration::seconds(120));
         let source = source_plane_str(source_plane);
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let mut conn = self.conn.lock()?;
         let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let candidate = if let Some(injection_id) = exact_injection_id {
             tx.query_row(
@@ -389,10 +361,7 @@ impl MessageStore {
         let now_s = crate::phone::types::canonical_pty_timestamp(now);
         let lease_until =
             crate::phone::types::canonical_pty_timestamp(now + chrono::Duration::seconds(120));
-        let conn = self
-            .conn
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let conn = self.conn.lock()?;
         let changed = conn.execute(
             r"UPDATE pty_input_operations
                SET lease_until=MIN(?1,expires_at),updated_at=?2
@@ -412,12 +381,13 @@ fn validate_host_rejection_request(
         parse_canonical_pty_timestamp, parse_canonical_uuid_v4,
         pty_input_reason_allowed_for_status, PtyInputPublicStatus,
     };
-    parse_canonical_uuid_v4(&req.injection_id).map_err(|_| MessageStoreError::StoreCorrupt)?;
-    parse_canonical_uuid_v4(&req.op_id).map_err(|_| MessageStoreError::StoreCorrupt)?;
+    parse_canonical_uuid_v4(&req.injection_id)
+        .map_err(MessageStoreError::invalid_field("injection_id"))?;
+    parse_canonical_uuid_v4(&req.op_id).map_err(MessageStoreError::invalid_field("op_id"))?;
     let issued = parse_canonical_pty_timestamp(&req.issued_at)
-        .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        .map_err(MessageStoreError::invalid_field("issued_at"))?;
     let expires = parse_canonical_pty_timestamp(&req.expires_at)
-        .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        .map_err(MessageStoreError::invalid_field("expires_at"))?;
     if req.injection_id != req.op_id
         || expires - issued != chrono::Duration::minutes(10)
         || req.sender_fqn.is_empty()
@@ -432,7 +402,9 @@ fn validate_host_rejection_request(
         || !(1..=crate::pty::backend::PTY_INPUT_MAX_BYTES as u64).contains(&req.payload_bytes)
         || !pty_input_reason_allowed_for_status(PtyInputPublicStatus::Rejected, Some(req.reason))
     {
-        return Err(MessageStoreError::StoreCorrupt);
+        return Err(MessageStoreError::corrupt(
+            "a field of the request is not valid",
+        ));
     }
     Ok(issued)
 }
@@ -486,18 +458,20 @@ fn validate_pty_enqueue_request(
     use crate::phone::types::{
         parse_canonical_pty_timestamp, parse_canonical_uuid_v4, PtyInputSourcePlane,
     };
-    parse_canonical_uuid_v4(&req.injection_id).map_err(|_| MessageStoreError::StoreCorrupt)?;
-    parse_canonical_uuid_v4(&req.op_id).map_err(|_| MessageStoreError::StoreCorrupt)?;
+    parse_canonical_uuid_v4(&req.injection_id)
+        .map_err(MessageStoreError::invalid_field("injection_id"))?;
+    parse_canonical_uuid_v4(&req.op_id).map_err(MessageStoreError::invalid_field("op_id"))?;
     let issued_at = parse_canonical_pty_timestamp(&req.issued_at)
-        .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        .map_err(MessageStoreError::invalid_field("issued_at"))?;
     let expires_at = parse_canonical_pty_timestamp(&req.expires_at)
-        .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        .map_err(MessageStoreError::invalid_field("expires_at"))?;
     if expires_at - issued_at != chrono::Duration::minutes(10) {
-        return Err(MessageStoreError::StoreCorrupt);
+        return Err(MessageStoreError::corrupt(
+            "the request does not last 10 minutes",
+        ));
     }
-    let text = std::str::from_utf8(&req.payload).map_err(|_| MessageStoreError::StoreCorrupt)?;
-    crate::pty::inject::validate_pty_input_text(text)
-        .map_err(|_| MessageStoreError::StoreCorrupt)?;
+    let text = std::str::from_utf8(&req.payload).map_err(MessageStoreError::corrupt)?;
+    crate::pty::inject::validate_pty_input_text(text).map_err(MessageStoreError::corrupt)?;
     let source_plane = match req.source_plane {
         PtyInputSourcePlane::HostCli => "host_cli",
         PtyInputSourcePlane::ContainerApi => "container_api",
@@ -509,7 +483,9 @@ fn validate_pty_enqueue_request(
         || !is_lower_hex_64(&req.target_identity_fingerprint)
         || crate::phone::types::parse_canonical_uuid_v4(&req.authority_session_id).is_err()
     {
-        return Err(MessageStoreError::StoreCorrupt);
+        return Err(MessageStoreError::corrupt(
+            "a field of the request is not valid",
+        ));
     }
     match req.source_plane {
         PtyInputSourcePlane::HostCli
@@ -529,7 +505,11 @@ fn validate_pty_enqueue_request(
                     .is_some_and(|generation| {
                         crate::phone::types::parse_canonical_uuid_v4(generation).is_ok()
                     }) => {}
-        _ => return Err(MessageStoreError::StoreCorrupt),
+        _ => {
+            return Err(MessageStoreError::corrupt(
+                "the authority does not fit the source plane",
+            ))
+        }
     }
     Ok((issued_at, source_plane))
 }

@@ -423,7 +423,7 @@ describe("useMobileSync", () => {
     fake.setConnectionState({ state: "connected", generation: 2 });
     await new Promise((resolve) => setTimeout(resolve, 20));
 
-    expect(sessionsStore.sessions.length).toBe(countBefore);
+    expect(sessionsStore.sessions).toHaveLength(countBefore);
     expect(sessionsStore.contextPercentBySessionId["sess-live"]).toBe(42);
     expect(bridgesStore.getBridge("sess-ghost")).toBeUndefined();
     expect(handle.lastPrompts().get("sess-live")).toBe("Initial prompt");

@@ -27,12 +27,12 @@ import type { CiState } from "../../shared/types";
 // INSIDE the same run, so a detector that tints everything fails rather than
 // passing on a lucky positive.
 //
-// What this leg deliberately does NOT assert is colour. jsdom does not implement
-// specificity in the cascade (the boundary probe at the end of this file
-// measures it, with a control), so a getComputedStyle assertion here would have
-// returned the blue wash and PASSED on the round-2 defect that shipped a
-// half-rendered light-theme card-sections room. The cascade is pinned from the
-// bytes instead, in working-tint-css.test.ts assertion 7.
+// What this leg deliberately does NOT assert is colour. jsdom never loads
+// sidebar.css, so a getComputedStyle assertion here would say nothing about the
+// rules that ship. They are pinned from the bytes instead, in
+// working-tint-css.test.ts assertion 7. jsdom 25 did not implement specificity in
+// the cascade either; the boundary probe at the end of this file measures that the
+// installed version does, with controls.
 
 function ownActivity(): () => void {
   return createRoot((dispose) => { onCleanup(acquireRoomActivityObserver()); return dispose; });
@@ -630,12 +630,12 @@ describe("ProjectPanel working tint", () => {
   });
 
   it(
-    "boundary: jsdom resolves this cascade by order, not specificity, so leg 2 never asserts colour",
+    "boundary: jsdom resolves this cascade by specificity, not order",
     () => {
-    // Not one of leg 2's seven assertions. It pins the measured boundary the
-    // plan relies on, so that the justification for pinning the cascade from the
-    // bytes cannot go stale silently. The pair is the exact one from structural
-    // fact 3: (0,3,1) declared first, (0,2,0) declared second.
+    // Not one of leg 2's seven assertions. It pins the measured boundary that the
+    // header of this file describes, so that it cannot go stale silently. The pair
+    // is the exact one from structural fact 3: (0,3,1) declared first, (0,2,0)
+    // declared second.
     const style = document.createElement("style");
     style.textContent = [
       'html.light-theme[data-sidebar-style="card-sections"] .probe { background: rgb(1, 1, 1); }',
@@ -648,13 +648,13 @@ describe("ProjectPanel working tint", () => {
     document.documentElement.classList.add("light-theme");
     document.documentElement.setAttribute("data-sidebar-style", "card-sections");
     try {
-      // Correct CSS gives rgb(1, 1, 1): (0,3,1) beats (0,2,0) and order never
-      // breaks a specificity difference. jsdom gives the later rule.
-      expect(getComputedStyle(host).backgroundColor).toBe("rgb(2, 2, 2)");
+      // (0,3,1) beats (0,2,0), and order never breaks a specificity difference.
+      expect(getComputedStyle(host).backgroundColor).toBe("rgb(1, 1, 1)");
 
-      // The control that rules out a blind probe: standing alone, the
-      // high-specificity rule DOES apply, so the selector matches and only the
-      // ordering is wrong.
+      // The controls that rule out a blind probe: standing alone, each rule DOES
+      // apply, so both selectors match and only specificity decides.
+      style.textContent = ".probe.working { background: rgb(2, 2, 2); }";
+      expect(getComputedStyle(host).backgroundColor).toBe("rgb(2, 2, 2)");
       style.textContent =
         'html.light-theme[data-sidebar-style="card-sections"] .probe { background: rgb(1, 1, 1); }';
       expect(getComputedStyle(host).backgroundColor).toBe("rgb(1, 1, 1)");

@@ -9,6 +9,7 @@ use super::{
     PTY_STATUS_INDETERMINATE, PTY_STATUS_INJECTED, PTY_STATUS_REJECTED,
 };
 use crate::pty::manager::ResponseCloseState;
+use rusqlite::types::Type;
 use rusqlite::{params, OptionalExtension};
 
 pub(super) fn source_plane_str(source: crate::phone::types::PtyInputSourcePlane) -> &'static str {
@@ -33,10 +34,13 @@ pub(super) fn reason_code_string(code: crate::phone::types::PtyInputReasonCode) 
 }
 
 pub(super) fn parse_reason_code(
+    column: usize,
     code: Option<String>,
 ) -> Result<Option<crate::phone::types::PtyInputReasonCode>, rusqlite::Error> {
     code.map(|value| {
-        serde_json::from_str(&format!("\"{value}\"")).map_err(|_| rusqlite::Error::InvalidQuery)
+        serde_json::from_str(&format!("\"{value}\"")).map_err(|cause| {
+            rusqlite::Error::FromSqlConversionFailure(column, Type::Text, cause.into())
+        })
     })
     .transpose()
 }
@@ -130,7 +134,7 @@ pub(super) fn result_from_row(
     let actuating_at: Option<String> = row.get(13)?;
     let terminal_at: Option<String> = row.get(14)?;
     let reason_detail: Option<String> = row.get(15)?;
-    let reason_code = parse_reason_code(row.get(17)?)?;
+    let reason_code = parse_reason_code(17, row.get(17)?)?;
     let target: String = row.get(18)?;
     let status = match status_raw.as_str() {
         "queued" | "preparing" | "retry" => crate::phone::types::PtyInputPublicStatus::Queued,
@@ -173,7 +177,9 @@ pub(super) fn result_from_row(
     {
         return Err(rusqlite::Error::InvalidQuery);
     }
-    let payload_bytes = u64::try_from(payload_bytes).map_err(|_| rusqlite::Error::InvalidQuery)?;
+    let payload_bytes = u64::try_from(payload_bytes).map_err(|cause| {
+        rusqlite::Error::FromSqlConversionFailure(5, Type::Integer, cause.into())
+    })?;
     let result = crate::phone::types::PtyInputResult {
         version: 1,
         injection_id,
@@ -369,7 +375,9 @@ pub(super) fn terminalize_in_transaction(
             && current.2.as_deref() == desired_reason_detail
         {
             if !tombstone_matches(&tx, injection_id)? {
-                return Err(MessageStoreError::StoreCorrupt);
+                return Err(MessageStoreError::corrupt(
+                    "the tombstone does not match the operation",
+                ));
             }
             commit_and_settle_terminal(tx, response_close, &response_row)?;
             response_persistence.completed = true;
@@ -409,7 +417,9 @@ pub(super) fn terminalize_in_transaction(
     insert_pty_audit(&tx, injection_id, status, reason, now)?;
     insert_pty_tombstone(&tx, injection_id)?;
     if !tombstone_matches(&tx, injection_id)? {
-        return Err(MessageStoreError::StoreCorrupt);
+        return Err(MessageStoreError::corrupt(
+            "the tombstone does not match the operation",
+        ));
     }
     commit_and_settle_terminal(tx, response_close, &response_row)?;
     response_persistence.completed = true;

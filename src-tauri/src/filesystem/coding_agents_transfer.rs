@@ -19,7 +19,8 @@ pub(crate) fn read_transfer_file(path: &Path, max_bytes: u64) -> Result<String, 
             "Import file is too large. Maximum size is {max_bytes} bytes."
         ));
     }
-    String::from_utf8(bytes).map_err(|_| "Import file is not valid UTF-8".to_string())
+    // Dropped on purpose: the cause holds the content of the file.
+    String::from_utf8(bytes).map_err(|_content| "Import file is not valid UTF-8".to_string())
 }
 
 /// Writes `content` to the user-picked export path, replacing an existing file.

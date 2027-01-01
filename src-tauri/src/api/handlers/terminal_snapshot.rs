@@ -17,7 +17,7 @@ use terminal_snapshot_renderer::{
 use crate::api::auth::{FreshRegistryError, SCOPE_TERMINAL_SNAPSHOT};
 use crate::api::identity::{BoundContainerCoordinatorError, InitialApiCredentialProof};
 use crate::api::schema::{TerminalSnapshotApiError, TerminalSnapshotApiRequest};
-use crate::api::ApiState;
+use crate::api::state::ApiState;
 use crate::pty::terminal_snapshot::{
     TerminalSnapshotAuditGuard, TerminalSnapshotRequesterSelector, TerminalSnapshotServiceContext,
     TerminalSnapshotServiceRequest, TerminalSnapshotSourcePlane,

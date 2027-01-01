@@ -1,16 +1,17 @@
-//! The desktop app entry: boot preamble, managed state and the Tauri builder
-//! chain. The `.setup` hook lives in `setup.rs` and the run-event handler in
-//! `exit.rs`.
+//! Desktop startup preparation and managed-state registration. The `.setup`
+//! hook lives in `setup.rs`, its composition traits in `host.rs`, and the
+//! run-event handler in `exit.rs`.
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 pub(crate) mod exit;
 pub(crate) mod history_environment;
+pub(crate) mod host;
 #[allow(
     clippy::unwrap_used,
     clippy::expect_used,
     reason = "`setup/` is outside #4906; this keeps its lints exactly as before the file-level warn"
 )]
-mod setup;
+pub(crate) mod setup;
 #[cfg(unix)]
 mod signal_exit;
 
@@ -18,192 +19,105 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::app_state::{
+    AppOwners, ConfigSeedLockState, DetachedSessionsState, MasterToken, RestoreInProgress,
+};
+use crate::co_managed::CoManagedSupervisorHandle;
+use crate::commands::spec_board::SpecBoardState;
+use crate::config::settings::SettingsState;
+use crate::pty::idle_detector::IdleDetector;
+use crate::quit_gate::QuitGate;
+use crate::session::maintenance::PendingSelfClear;
+use crate::session::manager::SessionManager;
+use crate::shutdown::ShutdownSignal;
+use crate::startup::{
+    log_naming_migration_summary, preflight_config_startup, prepare_app_outbox, AppOutbox,
+    StartupError,
+};
+use crate::telegram::manager::{OutputSenderMap, TelegramBridgeManager, TelegramBridgeState};
+use crate::update_check::UpdateCheckState;
+use crate::voice::tracker::{VoiceTracker, VoiceTrackingState};
+use crate::web::auth::WebAccessToken;
+use crate::web::broadcast::WsBroadcaster;
+use crate::web_server::{ApiServerHandle, WebServerHandle};
 use crate::{
-    agent_update, capture, commands, config, log_naming_migration_summary, loops, network,
-    preflight_config_startup, prepare_app_outbox, resource_monitor, screenshot, ApiServerHandle,
-    CoManagedSupervisorHandle, ConfigSeedLockState, DetachedSessionsState, IdleDetector,
-    MasterToken, OutputSenderMap, PendingSelfClear, QuitGate, RestoreInProgress, SessionManager,
-    SettingsState, ShutdownSignal, SpecBoardState, StartupError, TelegramBridgeManager,
-    TelegramBridgeState, UpdateCheckState, VoiceTracker, VoiceTrackingState, WebAccessToken,
-    WebServerHandle, WsBroadcaster,
+    agent_update, capture, commands, config, loops, network, resource_monitor, screenshot,
 };
 
-#[expect(clippy::exit, reason = "Tauri generated thread failure exits")]
-#[allow(
-    clippy::expect_used,
-    reason = "startup aborts by design if the shared network clients or the Tauri app cannot be \
-              built; there is no caller to report to"
-)]
-pub(crate) fn run(
-    test_window_placement: Option<crate::testability::window_placement::TestWindowPlacement>,
-    ui_automation_enabled: bool,
-    owners: crate::AppOwners,
-) -> Result<(), StartupError> {
-    // FIRST STATEMENT OF run(), deliberately. GTK's Wayland backend
-    // calls wl_display_connect(), which unsetenv()s WAYLAND_SOCKET, so a
-    // session identified only by an inherited fd loses its only signal the
-    // moment GTK starts. Tao initialises GTK when it builds the event loop, in
-    // `.run(..)`; `.setup` and register_configured_hotkey (2809) both run after
-    // that and would read an erased variable and answer X11 — the silent dead
-    // hotkey this phase exists to prevent.
-    //
-    // THE REAL INVARIANT IS "before anything initialises GTK", not "before
-    // `.setup`". §8's controls check the second because it is mechanically
-    // checkable; the two coincide only because nothing in this crate touches
-    // gtk/gdk/tao before the event loop, which §8 control 5 pins. If that ever
-    // stops being true, this line must move, not the control.
-    #[cfg(target_os = "linux")]
-    let display_env = crate::screenshot::display_env_snapshot();
-
-    let (l, for_exit) = prepare_launch(&owners, test_window_placement, ui_automation_enabled)?;
-    let exit_ctx = exit::ExitCtx {
-        detached_set: l.rs.detached_sessions.clone(),
-        spec_board_state: l.rs.spec_board_state.clone(),
-        activity_for_exit: Arc::clone(&owners.activity),
-        session_mgr_for_exit: Arc::clone(&l.session_mgr),
-        coordinator_clocks_for_exit: for_exit.coordinator_clocks_for_exit,
-        shutdown_for_exit: for_exit.shutdown_for_exit,
-        selection_coordinator_for_exit: for_exit.selection_coordinator_for_exit,
-        tg_mgr_for_exit: for_exit.tg_mgr_for_exit,
-        resource_monitor_for_exit: for_exit.resource_monitor_for_exit,
-        ui_automation_state_for_exit: for_exit.ui_automation_state_for_exit,
-    };
-
-    let builder = plugin_builder(
-        #[cfg(target_os = "linux")]
-        display_env,
-    );
-    manage_launch(builder, &owners, l)
-        .build(tauri::generate_context!())
-        .expect("error while building application")
-        .run(crate::exit_callback(
-            exit_ctx,
-            commands::spec_board::spec_board_close_all,
-        ));
-    Ok(())
+pub(crate) trait AppBuilderPort: Sized {
+    fn manage_state<T: Send + Sync + 'static>(self, state: T) -> Self;
 }
 
-/// Shared plugins plus the platform-gated ones, in the original order.
-fn plugin_builder(
-    #[cfg(target_os = "linux")] display_env: crate::screenshot::DisplayEnvSnapshot,
-) -> crate::AppBuilder {
-    // Clipboard + global-shortcut plugins are referenced ONLY
-    // on Windows, Linux and macOS; every other target never links them. The
-    // rest of the builder chain is shared. This predicate must match
-    // `Cargo.toml` and `screenshot/mod.rs`.
-    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
-
-    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-    let builder = builder
-        .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(
-            tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        crate::screenshot::begin_capture_from_hotkey(app.clone());
-                    }
-                })
-                .build(),
-        );
-
-    #[cfg(target_os = "linux")]
-    let builder = builder.manage(display_env);
-
-    crate::commands::session::selection_executor::install(builder)
-}
-
-/// Managed state, `.setup` and the invoke handler, in the original order.
+/// Registers the app's managed state in the original order.
 #[allow(
     clippy::expect_used,
     reason = "startup aborts by design if the shared network clients cannot be built"
 )]
-fn manage_launch(
-    builder: crate::AppBuilder,
-    owners: &crate::AppOwners,
+pub(crate) fn manage_launch<B: AppBuilderPort>(
+    builder: B,
+    owners: &AppOwners,
     l: Launch,
-) -> crate::AppBuilder {
-    builder
-        .manage(owners.clone())
-        .manage(l.boot.master_token)
-        .manage(l.boot.app_outbox)
-        .manage(l.session_mgr)
-        .manage(l.selection_coordinator)
-        .manage(l.tg_mgr)
-        .manage(l.capture_registry_for_state)
-        .manage(network::OutboundNetwork::new().expect("failed to build shared network clients"))
-        .manage(Arc::clone(&l.rs.resource_monitor_state))
-        .manage(l.rs.voice_tracking)
-        .manage(l.rs.settings)
-        .manage(l.idle_detector) // Managed type: Arc<IdleDetector>
-        .manage(l.rs.coordinator_clocks) // Managed type: CoordinatorClocksState
-        .manage(Arc::new(crate::session::purge_guard::PurgeGuard::default()))
-        .manage(l.rs.detached_sessions.clone())
-        .manage(l.rs.spec_board_state.clone())
-        .manage(l.rs.loop_scheduler.clone())
-        .manage(l.rs.non_stop_state)
-        .manage(l.rs.ipc_observer)
-        .manage(crate::commands::ipc_blackbox::IpcBlackBoxActivation {
+) -> (
+    B,
+    setup::SetupCtx,
+    Arc<crate::loops::ipc_observer::IpcObserver>,
+) {
+    let builder = builder
+        .manage_state(owners.clone())
+        .manage_state(l.boot.master_token)
+        .manage_state(l.boot.app_outbox)
+        .manage_state(l.session_mgr)
+        .manage_state(l.selection_coordinator)
+        .manage_state(l.tg_mgr)
+        .manage_state(l.capture_registry_for_state)
+        .manage_state(
+            network::OutboundNetwork::new().expect("failed to build shared network clients"),
+        )
+        .manage_state(Arc::clone(&l.rs.resource_monitor_state))
+        .manage_state(l.rs.voice_tracking)
+        .manage_state(l.rs.settings)
+        .manage_state(l.idle_detector) // Managed type: Arc<IdleDetector>
+        .manage_state(l.rs.coordinator_clocks) // Managed type: CoordinatorClocksState
+        .manage_state(Arc::new(crate::session::purge_guard::PurgeGuard::default()))
+        .manage_state(l.rs.detached_sessions.clone())
+        .manage_state(l.rs.spec_board_state.clone())
+        .manage_state(l.rs.loop_scheduler.clone())
+        .manage_state(l.rs.non_stop_state)
+        .manage_state(l.rs.ipc_observer)
+        .manage_state(crate::commands::ipc_blackbox::IpcBlackBoxActivation {
             enabled: config::settings::read_ipc_blackbox_enabled_only(),
         })
-        .manage(l.boot.web_access_token.clone())
-        .manage(l.broadcaster.clone())
-        .manage(WebServerHandle::default())
-        .manage(ApiServerHandle::default())
-        .manage(l.rs.message_store_state)
-        .manage(l.rs.pty_target_gate_state)
-        .manage(l.rs.config_seed_lock)
-        .manage(Arc::new(commands::session::PreflightState::default()))
-        .manage(l.rs.update_check_state)
-        .manage(l.rs.agent_update_gate)
-        .manage(l.rs.agent_install_cache)
-        .manage(crate::web::automation_page::AutomationPage::new(
+        .manage_state(l.boot.web_access_token.clone())
+        .manage_state(l.broadcaster.clone())
+        .manage_state(WebServerHandle::default())
+        .manage_state(ApiServerHandle::default())
+        .manage_state(l.rs.message_store_state)
+        .manage_state(l.rs.pty_target_gate_state)
+        .manage_state(l.rs.config_seed_lock)
+        .manage_state(Arc::new(commands::session::PreflightState::default()))
+        .manage_state(l.rs.update_check_state)
+        .manage_state(l.rs.agent_update_gate)
+        .manage_state(l.rs.agent_install_cache)
+        .manage_state(crate::web::automation_page::AutomationPage::new(
             l.boot.ui_automation_state.clone(),
         ))
-        .manage(l.boot.ui_automation_state)
-        .manage(l.terminal_snapshot_state)
-        .manage(l.shutdown_signal)
-        .manage(Arc::new(RestoreInProgress(AtomicBool::new(false))))
-        .manage(Arc::new(PendingSelfClear::default()))
-        .manage(l.rs.screenshot_capture_state)
-        .manage(l.rs.screenshot_hotkey_state)
-        .manage(crate::pty::input_activity::new_state()) // Substantive-input tracker
-        .manage(l.response_close.clone())
-        .manage(crate::pty::input_activity::new_typing_hold_state()) // Typing hold
-        .manage(crate::session::warnings::new_session_warning_state())
-        .manage(Arc::clone(&l.setup_ctx.quit_gate_for_setup)) // Managed type: Arc<QuitGate>
-        .setup(move |app| setup::setup(app, l.setup_ctx))
-        // Every invoke that reaches the app handler is stamped here,
-        // before dispatch: the only place in the process that sees the
-        // frontend -> backend direction as a stream, which is what lets
-        // `[ipc-observer] SILENCE` speak about the CHANNEL and not one command.
-        // Entry only - `generate_handler!` returns as soon as the command is
-        // dispatched, so there is no exit to hook. The exit side is the
-        // renderer's `settled` accounting (phase 2); the pair separates "never
-        // arrived" from "never came back".
-        //
-        // UNSTABLE API: `tauri::ipc::Invoke`'s own doc comment says it "is used
-        // internally by macros and is explicitly **NOT** stable"
-        // (tauri-2.10.3/src/ipc/mod.rs:209). `Cargo.lock` pins 2.10.3 and this
-        // wrapper is the ONLY place in the app depending on an explicitly
-        // unstable tauri type. The next tauri bump must re-check three things:
-        // `Invoke::message` public, `InvokeMessage::command()` public, and
-        // `generate_handler!` still expanding to a bindable closure expression.
-        //
-        // Blind spot, stated: Tauri routes plugin commands (`plugin:window|*`,
-        // `plugin:event|emit`, `plugin:dialog|open`) through `manager.extend_api`
-        // in a branch that never reaches `run_invoke_handler`
-        // (tauri-2.10.3/src/webview/mod.rs:1840-1890), so they never reach this
-        // closure - and the renderer's registry does not see them either, because
-        // `@tauri-apps/api`'s window/event/dialog helpers call
-        // `__TAURI_INTERNALS__.invoke` directly, not `TauriTransport.invoke`. The
-        // two sides therefore stay symmetric and no false "sent but never
-        // entered" signal is produced. The `[ipc-blackbox] coverage:` line repeats
-        // this in every record block.
-        .invoke_handler(crate::invoke_handler(l.rs.ipc_observer_for_handler))
+        .manage_state(l.boot.ui_automation_state)
+        .manage_state(l.terminal_snapshot_state)
+        .manage_state(l.shutdown_signal)
+        .manage_state(Arc::new(RestoreInProgress(AtomicBool::new(false))))
+        .manage_state(Arc::new(PendingSelfClear::default()))
+        .manage_state(l.rs.screenshot_capture_state)
+        .manage_state(l.rs.screenshot_hotkey_state)
+        .manage_state(crate::pty::input_activity::new_state()) // Substantive-input tracker
+        .manage_state(l.response_close.clone())
+        .manage_state(crate::pty::input_activity::new_typing_hold_state()) // Typing hold
+        .manage_state(crate::session::warnings::new_session_warning_state())
+        .manage_state(Arc::clone(&l.setup_ctx.quit_gate_for_setup)); // Managed type: Arc<QuitGate>
+    (builder, l.setup_ctx, l.rs.ipc_observer_for_handler)
 }
 
-/// Session, idle and runtime state prepared before the Tauri builder chain.
-struct Launch {
+/// Session, idle and runtime state prepared before the app builder chain.
+pub(crate) struct Launch {
     boot: BootPreamble,
     session_mgr: Arc<tokio::sync::RwLock<SessionManager>>,
     selection_coordinator: crate::session::selection::SelectionCoordinator,
@@ -218,11 +132,30 @@ struct Launch {
     setup_ctx: setup::SetupCtx,
 }
 
-fn prepare_launch(
-    owners: &crate::AppOwners,
+fn build_exit_ctx(
+    owners: &AppOwners,
+    l: &Launch,
+    for_exit: RuntimeExitParts,
+) -> exit::ExitCtx<SpecBoardState> {
+    exit::ExitCtx {
+        detached_set: l.rs.detached_sessions.clone(),
+        spec_board_state: l.rs.spec_board_state.clone(),
+        activity_for_exit: Arc::clone(&owners.activity),
+        session_mgr_for_exit: Arc::clone(&l.session_mgr),
+        coordinator_clocks_for_exit: for_exit.coordinator_clocks_for_exit,
+        shutdown_for_exit: for_exit.shutdown_for_exit,
+        selection_coordinator_for_exit: for_exit.selection_coordinator_for_exit,
+        tg_mgr_for_exit: for_exit.tg_mgr_for_exit,
+        resource_monitor_for_exit: for_exit.resource_monitor_for_exit,
+        ui_automation_state_for_exit: for_exit.ui_automation_state_for_exit,
+    }
+}
+
+pub(crate) fn prepare_launch(
+    owners: &AppOwners,
     test_window_placement: Option<crate::testability::window_placement::TestWindowPlacement>,
     ui_automation_enabled: bool,
-) -> Result<(Launch, RuntimeExitParts), StartupError> {
+) -> Result<(Launch, exit::ExitCtx<SpecBoardState>), StartupError> {
     let boot = prepare_boot(owners, ui_automation_enabled)?;
 
     // Create WS broadcaster (shared between Tauri commands and web server)
@@ -333,18 +266,19 @@ fn prepare_launch(
         rs,
         setup_ctx,
     };
-    Ok((launch, for_exit))
+    let exit_ctx = build_exit_ctx(owners, &launch, for_exit);
+    Ok((launch, exit_ctx))
 }
 
 struct BootPreamble {
     master_token: MasterToken,
-    app_outbox: crate::AppOutbox,
+    app_outbox: AppOutbox,
     ui_automation_state: crate::testability::ui_automation::UiAutomationState,
     web_access_token: Arc<WebAccessToken>,
 }
 
 fn prepare_boot(
-    owners: &crate::AppOwners,
+    owners: &AppOwners,
     ui_automation_enabled: bool,
 ) -> Result<BootPreamble, StartupError> {
     preflight_config_startup(owners.startup_summary.as_ref())?;
@@ -476,7 +410,7 @@ struct ManagedRuntime {
 }
 
 fn prepare_resource_monitor_state(
-    owners: &crate::AppOwners,
+    owners: &AppOwners,
 ) -> Arc<resource_monitor::ResourceMonitorState> {
     use crate::cleanup_diagnostics::store::Diagnostics;
 
@@ -521,7 +455,7 @@ struct RuntimeExitParts {
 }
 
 fn prepare_runtime_state(
-    owners: &crate::AppOwners,
+    owners: &AppOwners,
     response_close: &crate::pty::manager::ResponseCloseState,
     shutdown_signal: &ShutdownSignal,
     selection_coordinator: &crate::session::selection::SelectionCoordinator,

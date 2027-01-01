@@ -45,7 +45,7 @@ function setup(initialSide: MainSidebarSide = "right") {
 }
 
 const pointer = (type: string, x: number, y: number, pointerType = "mouse") =>
-  // jsdom has no PointerEvent.
+  // The code under test reads only these fields, so a MouseEvent is enough.
   Object.assign(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y }), { pointerType });
 const moveTo = (x: number, y = 400, pointerType = "mouse") =>
   document.body.dispatchEvent(pointer("pointermove", x, y, pointerType));

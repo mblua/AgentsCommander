@@ -28,9 +28,36 @@ fn message_path_lock_directory_file_is_unsafe() {
     let parent = temp.path();
     std::fs::write(parent.join("pty-input-locks"), b"file").unwrap();
     assert!(crate::path_identity::verify_directory(parent).is_ok());
+    let Err(error) = try_stripe_lock_at(parent, "v", false) else {
+        panic!("a file in place of the lock directory must be refused");
+    };
+    assert!(matches!(error, MessageStoreError::UnsafePath(_)));
+    assert_eq!(error.to_string(), "unsafe_store_path");
+    let cause = std::error::Error::source(&error).expect("the error keeps its cause");
+    assert_eq!(cause.to_string(), "not_a_directory");
+}
+
+#[test]
+fn a_poisoned_lock_is_store_corrupt_and_keeps_its_cause() {
+    let lock = std::sync::Mutex::new(());
+    let poisoned = std::panic::catch_unwind(|| {
+        let _guard = lock.lock().unwrap();
+        panic!("poison the lock");
+    });
+    assert!(poisoned.is_err());
+    let error = MessageStoreError::from(lock.lock().expect_err("the lock is poisoned"));
+    assert_eq!(error.to_string(), "store_corrupt");
+    let cause = std::error::Error::source(&error).expect("the error keeps its cause");
+    assert!(cause.to_string().contains("poisoned"));
+}
+
+#[test]
+fn an_unknown_stored_reason_code_names_its_column() {
+    let error = super::rows::parse_reason_code(17, Some("no_such_code".to_string()))
+        .expect_err("the code does not exist");
     assert!(matches!(
-        try_stripe_lock_at(parent, "v", false),
-        Err(MessageStoreError::UnsafePath)
+        error,
+        rusqlite::Error::FromSqlConversionFailure(17, rusqlite::types::Type::Text, _)
     ));
 }
 
@@ -41,12 +68,12 @@ fn message_path_sqlite_wal_directory_is_unsafe() {
     std::fs::create_dir(sqlite_sidecar_paths(&db)[0].clone()).unwrap();
     assert!(matches!(
         verify_existing_sqlite_files(&db),
-        Err(MessageStoreError::UnsafePath)
+        Err(MessageStoreError::UnsafePath(_))
     ));
     assert!(crate::path_identity::verify_directory(temp.path()).is_ok());
     assert!(matches!(
         MessageStore::open(db.clone()),
-        Err(MessageStoreError::UnsafePath)
+        Err(MessageStoreError::UnsafePath(_))
     ));
     assert!(matches!(std::fs::symlink_metadata(&db),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound));

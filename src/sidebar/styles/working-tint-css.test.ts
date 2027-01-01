@@ -3,9 +3,7 @@ import { describe, expect, it } from "vitest";
 import { declProps, declValue, escapeRe, scanRules, type ScannedRule } from "./css-test-helpers";
 
 // The passive "someone is working here" wash. jsdom never applies this
-// stylesheet, and it resolves the cascade by document order rather than by
-// specificity (measured with a control, see ProjectPanel.working-tint.test.tsx),
-// so the bytes on disk are the only place the declarations, the token values and
+// stylesheet, so the bytes on disk are the only place the declarations, the token values and
 // the cascade position can be pinned. Leg 1 is the declarations and the cascade;
 // leg 3 is the composite arithmetic and the signal ladder. Both live here.
 //
@@ -259,21 +257,21 @@ describe("working-tint CSS bytes (leg 1)", () => {
   });
 
   describe("7. cascade dominance on .ac-wg-subgroup, by computed specificity", () => {
-    it("7a. the scan finds exactly 13 rules whose subject is .ac-wg-subgroup", () => {
-      // 11 pre-existing plus BOTH rules the working-tint block contributes: the bare
-      // `.ac-wg-subgroup { transition: ... }` and the two-selector `.working`
-      // list. Both meet the criterion the scan itself states. The count is
-      // pinned so that a drift fails rather than silently narrowing the
-      // assertion; narrowing the scan until 12 comes out is the failure mode
-      // this assertion exists to prevent.
-      expect(SUBGROUP_RULES).toHaveLength(13);
+    it("7a. the scan finds exactly 10 rules whose subject is .ac-wg-subgroup", () => {
+      // 9 plus the two-selector `.working` list of the working-tint block. #6293
+      // joined three pairs of rules with equal selectors, one of them the bare
+      // `.ac-wg-subgroup` that carries the block's `transition`, so 13 became 10.
+      // The count is pinned so that a drift fails rather than silently narrowing
+      // the assertion; narrowing the scan until the count comes out is the
+      // failure mode this assertion exists to prevent.
+      expect(SUBGROUP_RULES).toHaveLength(10);
       expect(WORKING_SUBGROUP_RULES).toHaveLength(1);
-      expect(OTHER_SUBGROUP_RULES).toHaveLength(12);
+      expect(OTHER_SUBGROUP_RULES).toHaveLength(9);
     });
 
-    it("7b. exactly 7 of the 12 non-.working rules declare background or border-left", () => {
-      // The block's own bare rule is inside this denominator and declares only
-      // `transition`, so it is not a competitor. That is itself a detector: give
+    it("7b. exactly 7 of the 9 non-.working rules declare background or border-left", () => {
+      // The bare `.ac-wg-subgroup` rule is inside this denominator and declares
+      // neither, so it is not a competitor. That is itself a detector: give
       // it a background and this count goes to 8.
       expect(COMPETITOR_RULES).toHaveLength(7);
     });

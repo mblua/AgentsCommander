@@ -5,7 +5,9 @@ import type { ProfileAssignmentScope, ProfileAssignmentError, SelectionDefault }
 export type ProfileSelectionScope = "default" | "instance";
 
 export interface CodingAgentProfileSelectionUpdatedPayload {
-  scope: ProfileAssignmentScope | ProfileSelectionScope | string;
+  /** A {@link ProfileAssignmentScope}, a legacy {@link ProfileSelectionScope},
+   *  or any other text: the compiler does not check it. */
+  scope: string;
   agentPath?: string;
   codingAgentId?: string;
   profile?: string | null;
