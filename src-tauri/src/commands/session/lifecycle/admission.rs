@@ -1,13 +1,13 @@
 //! Helpers for lifecycle entry admission.
 //! Acquires the PTY input target lease (`acquire_target_lease`), derives the source gate key,
 //! and compares discard carriers (`same_discard`).
-//! Owns no state; the authority itself is defined in the parent `lifecycle` module.
+//! Owns no state; the authority itself is defined in the sibling `authority` module.
 
 use std::sync::Arc;
 
 use tauri::{AppHandle, Manager};
 
-use super::{LifecycleEntryAuthority, LifecycleTargetLease};
+use super::authority::{LifecycleEntryAuthority, LifecycleTargetLease};
 
 pub(super) async fn acquire_target_lease<R: tauri::Runtime>(
     app: &AppHandle<R>,
