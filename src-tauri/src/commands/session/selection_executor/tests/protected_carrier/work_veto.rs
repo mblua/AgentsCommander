@@ -215,6 +215,7 @@ impl VetoHarness {
             team: "dev-team".to_owned(),
             agent: agent.to_str().unwrap().to_owned(),
             coding_agent: "codex".to_owned(),
+            helper_patterns: Vec::new(),
         }
     }
 

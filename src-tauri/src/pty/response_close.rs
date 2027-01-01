@@ -38,6 +38,8 @@ pub(crate) struct ServiceScope {
     pub(crate) team: String,
     pub(crate) agent: String,
     pub(crate) coding_agent: String,
+    /// Enabled helper patterns of `coding_agent`, uncompiled.
+    pub(crate) helper_patterns: Vec<String>,
 }
 #[cfg_attr(
     not(target_os = "linux"),

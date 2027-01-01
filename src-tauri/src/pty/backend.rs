@@ -487,6 +487,7 @@ fn verified_service_scope(
         team: team.to_owned(),
         agent,
         coding_agent,
+        helper_patterns: Vec::new(),
     })
 }
 
