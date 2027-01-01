@@ -180,7 +180,7 @@ impl PtyInputTargetGate {
     pub fn new(lock_root: PathBuf) -> Result<Self, MessageStoreError> {
         message_store::ensure_message_directory(&lock_root).map_err(|error| match error {
             MessagePathError::Io(error) => MessageStoreError::Io(error),
-            MessagePathError::UnsafePath => MessageStoreError::UnsafePath,
+            MessagePathError::UnsafePath(cause) => MessageStoreError::UnsafePath(cause.into()),
         })?;
         Ok(Self {
             lock_root,
@@ -295,7 +295,7 @@ pub(super) fn sqlite_sidecar_paths(path: &Path) -> [PathBuf; 3] {
 pub(super) fn verify_existing_sqlite_files(path: &Path) -> Result<(), MessageStoreError> {
     message_store::verify_existing_message_sqlite_files(path).map_err(|error| match error {
         MessagePathError::Io(error) => MessageStoreError::Io(error),
-        MessagePathError::UnsafePath => MessageStoreError::UnsafePath,
+        MessagePathError::UnsafePath(cause) => MessageStoreError::UnsafePath(cause.into()),
     })
 }
 
@@ -325,7 +325,7 @@ pub(super) fn try_stripe_lock_at(
     })
     .map_err(|error| match error {
         MessagePathError::Io(error) => MessageStoreError::Io(error),
-        MessagePathError::UnsafePath => MessageStoreError::UnsafePath,
+        MessagePathError::UnsafePath(cause) => MessageStoreError::UnsafePath(cause.into()),
     })?;
     Ok(lease.map(|lease| PtyInputStripeGuard { _lease: lease }))
 }

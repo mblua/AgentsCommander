@@ -108,7 +108,8 @@ pub(crate) fn visit_team_project_children_strict(
         let name = entry
             .file_name()
             .into_string()
-            .map_err(|_| "unsafe_path".to_string())?;
+            // Dropped on purpose: the cause is the file name, and this code goes to clients.
+            .map_err(|_file_name| "unsafe_path".to_string())?;
         if name.starts_with('.') {
             continue;
         }

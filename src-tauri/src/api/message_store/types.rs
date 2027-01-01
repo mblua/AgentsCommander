@@ -30,7 +30,7 @@ pub enum MessageStoreError {
     #[error("store_corrupt")]
     StoreCorrupt,
     #[error("unsafe_store_path")]
-    UnsafePath,
+    UnsafePath(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
 #[derive(Debug, Clone)]

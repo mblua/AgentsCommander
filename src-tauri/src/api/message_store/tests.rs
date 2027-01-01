@@ -28,10 +28,13 @@ fn message_path_lock_directory_file_is_unsafe() {
     let parent = temp.path();
     std::fs::write(parent.join("pty-input-locks"), b"file").unwrap();
     assert!(crate::path_identity::verify_directory(parent).is_ok());
-    assert!(matches!(
-        try_stripe_lock_at(parent, "v", false),
-        Err(MessageStoreError::UnsafePath)
-    ));
+    let Err(error) = try_stripe_lock_at(parent, "v", false) else {
+        panic!("a file in place of the lock directory must be refused");
+    };
+    assert!(matches!(error, MessageStoreError::UnsafePath(_)));
+    assert_eq!(error.to_string(), "unsafe_store_path");
+    let cause = std::error::Error::source(&error).expect("the error keeps its cause");
+    assert_eq!(cause.to_string(), "not_a_directory");
 }
 
 #[test]
@@ -41,12 +44,12 @@ fn message_path_sqlite_wal_directory_is_unsafe() {
     std::fs::create_dir(sqlite_sidecar_paths(&db)[0].clone()).unwrap();
     assert!(matches!(
         verify_existing_sqlite_files(&db),
-        Err(MessageStoreError::UnsafePath)
+        Err(MessageStoreError::UnsafePath(_))
     ));
     assert!(crate::path_identity::verify_directory(temp.path()).is_ok());
     assert!(matches!(
         MessageStore::open(db.clone()),
-        Err(MessageStoreError::UnsafePath)
+        Err(MessageStoreError::UnsafePath(_))
     ));
     assert!(matches!(std::fs::symlink_metadata(&db),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound));
