@@ -1,4 +1,4 @@
-//! Tauri windows get emit_to. Only the bound WebSocket connection gets requests
+//! Tauri windows get `emit_to`. Only the bound WebSocket connection gets requests
 //! for questions, without the automation token.
 
 use crate::testability::ui_automation::{

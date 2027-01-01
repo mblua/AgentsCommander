@@ -354,9 +354,8 @@ fn e2432_id_hash_activation_anagram_alias_is_source_local() {
     alias.command = "eduacl".into();
     settings.agents.push(alias);
     let files = hash_activation_files(temp.path());
-    let error = super::super::save_settings_to_path_preserving_project_paths(&settings, &path)
-        .unwrap_err()
-        .to_string();
+    let error =
+        super::super::save_settings_to_path_preserving_project_paths(&settings, &path).unwrap_err();
     assert!(error.contains("DuplicateConfigurationIdentity"), "{error}");
     assert!(error.contains("'Incumbent'"), "{error}");
     assert_eq!(hash_activation_files(temp.path()), files);

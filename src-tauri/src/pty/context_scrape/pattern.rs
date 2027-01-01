@@ -8,7 +8,7 @@ use regex::{Regex, RegexBuilder};
 
 /// Pre-#5932 suggestion still stored in settings.
 pub const LEGACY_CLAUDE_CONTEXT_REGEX: &str = r"(?:\[[^\]]+\] ctx|^ {2}Context [░█]+) (\d{1,3})%";
-/// Must match CLAUDE_CONTEXT_REGEX in src/shared/profile-utils.ts byte-for-byte.
+/// Must match `CLAUDE_CONTEXT_REGEX` in src/shared/profile-utils.ts byte-for-byte.
 pub const CLAUDE_CONTEXT_REGEX: &str =
     r"(?:^ {2}Context [░█]+|^.*?\[[^\]]+\] ctx|\| ctx) (\d{1,3})%|\| ctx --";
 

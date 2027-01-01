@@ -80,7 +80,7 @@ pub(crate) async fn hyprctl(args: &[&str]) -> Result<String, String> {
     }
 }
 
-/// What GStreamer says about `autoaudiosink`, the sink WebKitGTK plays sound through.
+/// What `GStreamer` says about `autoaudiosink`, the sink `WebKitGTK` plays sound through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum AudioSinkStatus {
@@ -89,7 +89,7 @@ pub(crate) enum AudioSinkStatus {
     Unknown,
 }
 
-/// The GStreamer inspector used to look up `autoaudiosink`.
+/// The `GStreamer` inspector used to look up `autoaudiosink`.
 const GST_INSPECT: &str = "gst-inspect-1.0";
 
 /// `gst-inspect-1.0 --exists` exit code: 0 present, 1 missing, anything else unknown.
@@ -101,7 +101,7 @@ fn status_from_exit(code: Option<i32>) -> AudioSinkStatus {
     }
 }
 
-/// `Ok` off Linux; `Unknown` inside an AppImage (its bundled GStreamer may differ).
+/// `Ok` off Linux; `Unknown` inside an `AppImage` (its bundled `GStreamer` may differ).
 pub(crate) async fn audio_sink_status(in_appimage: bool) -> AudioSinkStatus {
     audio_sink_status_with(in_appimage, std::ffi::OsStr::new(GST_INSPECT)).await
 }

@@ -91,7 +91,7 @@ pub fn display_env_snapshot() -> DisplayEnvSnapshot {
 /// 4. `default_socket_present` -> `Wayland`. `wl_display_connect(NULL)` falls
 ///    back to the literal `wayland-0` under `$XDG_RUNTIME_DIR` when
 ///    `WAYLAND_DISPLAY` is unset, so a live compositor there is a Wayland
-///    session even with `XDG_SESSION_TYPE` unset (the XWayland trap).
+///    session even with `XDG_SESSION_TYPE` unset (the `XWayland` trap).
 /// 5. Otherwise `X11`. The default is defended by construction, not by the
 ///    false claim that every Wayland compositor exports `WAYLAND_DISPLAY`:
 ///    reaching rule 5 means every path `wl_display_connect(NULL)` would take has
@@ -100,7 +100,7 @@ pub fn display_env_snapshot() -> DisplayEnvSnapshot {
 ///    client, so `X11` is the only reading left — and it is the one that does
 ///    not disable a working feature.
 ///
-/// `DISPLAY` is NOT a signal. Under GNOME/Wayland with XWayland both it and
+/// `DISPLAY` is NOT a signal. Under GNOME/Wayland with `XWayland` both it and
 /// `WAYLAND_DISPLAY` are set — precisely the case this classifier exists to
 /// catch, because the X11 grab there registers and never fires.
 ///
@@ -110,7 +110,7 @@ pub fn display_env_snapshot() -> DisplayEnvSnapshot {
 /// feature on a working X11 session. It also answers a different question: it
 /// selects the toolkit backend for GTK's own windows, and the hotkey grab does
 /// not go through GDK at all — `global-hotkey` talks raw X11, which under a
-/// Wayland session means XWayland whatever GTK chose. `GDK_BACKEND=x11` inside
+/// Wayland session means `XWayland` whatever GTK chose. `GDK_BACKEND=x11` inside
 /// a Wayland session is still a Wayland session; honouring it would ship
 /// exactly the silently dead hotkey §3.6 exists to prevent, the more dangerous
 /// error because it is invisible.

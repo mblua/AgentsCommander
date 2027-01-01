@@ -139,7 +139,7 @@ where
                 }
 
                 if platform == RetryPlatform::Windows
-                    && matches!(error.raw_os_error(), Some(5) | Some(32))
+                    && matches!(error.raw_os_error(), Some(5 | 32))
                     && windows_backoff_index < TRANSIENT_IO_WINDOWS_BACKOFFS_MS.len()
                 {
                     let delay = Duration::from_millis(
@@ -184,8 +184,7 @@ fn classify_io_error_for_platform(platform: RetryPlatform, error: &io::Error) ->
     if matches!(
         error.kind(),
         io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
-    ) || (platform == RetryPlatform::Windows
-        && matches!(error.raw_os_error(), Some(5) | Some(32)))
+    ) || (platform == RetryPlatform::Windows && matches!(error.raw_os_error(), Some(5 | 32)))
     {
         ProbeFailureClass::ConclusiveUnwritable
     } else {
@@ -523,7 +522,7 @@ fn probe_candidate_write(candidate: &Path) -> WriteProbeOutcome {
     )
 }
 
-/// #1077: authoritative, once-resolved location of the running AgentsCommander
+/// #1077: authoritative, once-resolved location of the running `AgentsCommander`
 /// instance. Centralizes the executable-derived facts that `config_dir()`,
 /// `agent_local_dir_name()`, and the portable project-path codec must all agree
 /// on, so none of them independently re-calls `current_exe()` and drifts.
@@ -639,7 +638,7 @@ fn blocked_adjacent_location(
 /// - `home_dir`: `dirs::home_dir()` for the HOME location.
 ///
 /// #1868: after the overrides, an executable without an underscore suffix
-/// returns the HOME location immediately. It ignores BUILD_PROFILE, install
+/// returns the HOME location immediately. It ignores `BUILD_PROFILE`, install
 /// location and whatever probe outcomes were supplied; no startup error and no
 /// fallback diagnostic can arise on that route. Only suffixed executables reach
 /// the adjacent write-probe table.

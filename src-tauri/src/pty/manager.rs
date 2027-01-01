@@ -1,7 +1,7 @@
 //! Session manager: `PtyManager` routes each session to its local or container `PtyBackend`
 //! by `SessionBackendKind`, tracks pending spawns, and forwards writes, kills and screen reads.
 //! Owns the route registry, prepares input writers and resolves backends for snapshot proofs.
-//! The private route_proof module handles proof reads and permit-checked writes.
+//! The private `route_proof` module handles proof reads and permit-checked writes.
 
 #[cfg(test)]
 use std::collections::HashMap;

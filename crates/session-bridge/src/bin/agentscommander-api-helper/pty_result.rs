@@ -3,6 +3,7 @@
 //! send requests or inject PTY input.
 
 use crate::config::HelperResult;
+use crate::report::report_code;
 pub(crate) const PTY_RESPONSE_MAX_BYTES: usize = 16 * 1024;
 use serde::{Deserialize, Serialize};
 use uuid::{Uuid, Version};
@@ -71,7 +72,7 @@ struct ApiErrorResponse {
 
 pub(crate) fn parse_api_error_code(bytes: &[u8]) -> HelperResult<String> {
     let response: ApiErrorResponse =
-        serde_json::from_slice(bytes).map_err(|_| "invalid_server_response".to_string())?;
+        serde_json::from_slice(bytes).map_err(report_code("invalid_server_response"))?;
     if response.api_version != "1"
         || response.error.is_empty()
         || response.error.len() > 64
@@ -370,7 +371,7 @@ pub(crate) async fn read_capped_response(mut response: reqwest::Response) -> Hel
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|_| "invalid_server_response".to_string())?
+        .map_err(report_code("invalid_server_response"))?
     {
         if body.len().saturating_add(chunk.len()) > PTY_RESPONSE_MAX_BYTES {
             return Err("invalid_server_response".to_string());
@@ -386,7 +387,7 @@ pub(crate) fn parse_result(
     expected: Option<&ExpectedPtyResult<'_>>,
 ) -> HelperResult<PtyResult> {
     let result: PtyResult =
-        serde_json::from_slice(bytes).map_err(|_| "invalid_server_response".to_string())?;
+        serde_json::from_slice(bytes).map_err(report_code("invalid_server_response"))?;
     let terminal = matches!(
         result.status,
         PtyStatus::Injected | PtyStatus::Rejected | PtyStatus::Indeterminate
