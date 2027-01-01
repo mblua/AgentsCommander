@@ -1,5 +1,6 @@
 import {
   Component,
+  createEffect,
   createSignal,
   onCleanup,
   onMount,
@@ -17,6 +18,7 @@ import {
   sidebarCompact,
 } from "../shared/sidebar-compact";
 import MobileApp from "./mobile/MobileApp";
+import { createMobileTheme } from "./mobile/mobile-theme";
 import { createBrowserViewMode } from "./view-mode";
 import "../sidebar/styles/sidebar-all.css";
 import "../terminal/styles/terminal.css";
@@ -286,16 +288,26 @@ const DesktopBrowserView: Component<DesktopBrowserViewProps> = (props) => {
 const BrowserApp: Component = () => {
   const [sidebarSide, setSidebarSide] = createSignal<MainSidebarSide>(DEFAULT_SIDEBAR_SIDE);
   const { viewMode, setOverride } = createBrowserViewMode();
+  const mobileTheme = createMobileTheme();
+  // ThemeButton also writes the class, so an app theme that repeats the last value must
+  // still be applied again.
+  const [appLight, setAppLight] = createSignal(false, { equals: false });
   let disposed = false;
   let unlistenThemeChanged: UnlistenFn | null = null;
 
-  const applyTheme = (light: boolean) => {
-    document.documentElement.classList.toggle("light-theme", light);
+  const isLight = () => {
+    // Read first: the effect must also run on app theme events while a choice exists.
+    const app = appLight();
+    return (viewMode() === "mobile" ? mobileTheme.choice() : null) ?? app;
   };
+
+  createEffect(() => {
+    document.documentElement.classList.toggle("light-theme", isLight());
+  });
 
   onMount(async () => {
     const unlisten = await onThemeChanged(({ light }) => {
-      applyTheme(light);
+      setAppLight(light);
     });
     if (disposed) {
       unlisten();
@@ -306,7 +318,7 @@ const BrowserApp: Component = () => {
     try {
       const settings = await SettingsAPI.get();
       if (!disposed) {
-        applyTheme(settings.themeLight);
+        setAppLight(settings.themeLight);
         setSidebarSide(
           settings.mainSidebarSide === "left" ? "left" : DEFAULT_SIDEBAR_SIDE,
         );
@@ -343,7 +355,11 @@ const BrowserApp: Component = () => {
         />
       }
     >
-      <MobileApp onSwitchToDesktop={() => setOverride("desktop")} />
+      <MobileApp
+        light={isLight()}
+        onToggleTheme={() => mobileTheme.choose(!isLight())}
+        onSwitchToDesktop={() => setOverride("desktop")}
+      />
     </Show>
   );
 };
