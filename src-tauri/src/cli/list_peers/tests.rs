@@ -171,9 +171,13 @@ fn sample_peer_info(name: &str) -> PeerInfo {
 /// `PeerStatus` → `PeerInfo` → `LeanPeerInfo`).
 fn peer_with_status(name: &str, status: &PeerStatus) -> PeerInfo {
     let mut peer = sample_peer_info(name);
+    peer.status = status.status_legacy.to_string();
     peer.working = status.working;
     peer.session_status = status.session_status.to_string();
+    peer.session_id = status.session_id.clone();
     peer.waiting_for_input = status.waiting_for_input;
+    peer.exit_code = status.exit_code;
+    peer.context_percent = status.context_percent;
     peer.agent = status.agent_id.clone();
     peer.profile = status.effective_profile.clone();
     peer.blocked_menu = status.blocked_menu;

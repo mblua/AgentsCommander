@@ -394,3 +394,137 @@ fn list_peers_surfaces_context_percent_for_matching_live_session() {
         );
     }
 }
+
+fn run_list_peers_json(bin: &Path, verb: &str, sender_root: &Path) -> serde_json::Value {
+    let root = sender_root.to_string_lossy();
+    run_json(
+        bin,
+        &[
+            verb,
+            "--root",
+            root.as_ref(),
+            "--token",
+            "00000000-0000-0000-0000-000000000000",
+        ],
+    )
+}
+
+fn peer_by_name<'a>(peers: &'a serde_json::Value, name: &str) -> &'a serde_json::Value {
+    peers
+        .as_array()
+        .expect("peers json array")
+        .iter()
+        .find(|peer| peer["name"] == name)
+        .unwrap_or_else(|| panic!("peer {name} missing from output: {peers}"))
+}
+
+fn write_sessions_fixture(config_dir: &Path, rows: &[serde_json::Value]) {
+    std::fs::write(
+        config_dir.join("sessions.json"),
+        serde_json::to_string_pretty(&serde_json::json!(rows)).expect("serialize sessions"),
+    )
+    .expect("write sessions.json");
+}
+
+fn dev_rust_session_row(
+    replica: &Path,
+    id: &str,
+    status: serde_json::Value,
+    waiting_for_input: bool,
+    context_percent: Option<u8>,
+) -> serde_json::Value {
+    let mut row = serde_json::json!({
+        "name": "room-1-dev-team/dev-rust",
+        "shell": "codex",
+        "shellArgs": [],
+        "workingDirectory": replica.to_string_lossy(),
+        "id": id,
+        "status": status,
+        "waitingForInput": waiting_for_input,
+    });
+    if let Some(pct) = context_percent {
+        row["contextPercent"] = serde_json::json!(pct);
+    }
+    row
+}
+
+#[test]
+fn list_peers_reports_exited_row_with_stale_waiting_flag_and_prefers_live_row() {
+    let (_tmp, bin, config_dir, project, _added) =
+        setup_room_with_dev_rust_member("cli-peer-exited-waiting");
+    let room = project.join(".ac").join("room-1-dev-team");
+    let replica = room.join("__agent_dev-rust");
+    let sender_root = room.join("__agent_architect");
+    assert!(replica.join("config.json").is_file());
+
+    let peer_name = "ProjectAlpha:room-1-dev-team/dev-rust";
+    let exited_id = "11111111-1111-1111-1111-111111111111";
+    let live_running_id = "22222222-2222-2222-2222-222222222222";
+    let live_waiting_id = "33333333-3333-3333-3333-333333333333";
+    let row = |id, status, waiting, ctx| dev_rust_session_row(&replica, id, status, waiting, ctx);
+
+    // (a) Single exited row carrying stale waitingForInput: true.
+    write_sessions_fixture(
+        &config_dir,
+        &[row(
+            exited_id,
+            serde_json::json!({ "exited": 0 }),
+            true,
+            None,
+        )],
+    );
+    for verb in ["list-peers", "list-peers-lean"] {
+        let out = run_list_peers_json(&bin, verb, &sender_root);
+        let peer = peer_by_name(&out, peer_name);
+        assert_eq!(peer["sessionStatus"], "exited", "{verb}: {peer}");
+        assert_eq!(peer["working"], false, "{verb}: {peer}");
+        assert_eq!(peer["waitingForInput"], false, "{verb}: {peer}");
+        if verb == "list-peers" {
+            assert_eq!(peer["status"], "unknown", "{peer}");
+            assert_eq!(peer["exitCode"], 0, "{peer}");
+        } else {
+            assert!(peer.get("exitCode").is_none(), "{peer}");
+        }
+    }
+
+    // (b) Live Running row followed by trailing Exited(1) with stale waitingForInput: true.
+    write_sessions_fixture(
+        &config_dir,
+        &[
+            row(live_running_id, serde_json::json!("running"), false, None),
+            row(exited_id, serde_json::json!({ "exited": 1 }), true, None),
+        ],
+    );
+    for verb in ["list-peers", "list-peers-lean"] {
+        let out = run_list_peers_json(&bin, verb, &sender_root);
+        let peer = peer_by_name(&out, peer_name);
+        assert_eq!(peer["sessionStatus"], "running", "{verb}: {peer}");
+        assert_eq!(peer["working"], true, "{verb}: {peer}");
+        assert_eq!(peer["waitingForInput"], false, "{verb}: {peer}");
+        assert!(peer.get("exitCode").is_none(), "{verb}: {peer}");
+        if verb == "list-peers" {
+            assert_eq!(peer["sessionId"], live_running_id, "{peer}");
+        }
+    }
+
+    // (c) Live waiting Idle row (contextPercent: 55) followed by trailing Exited(0) stale row.
+    write_sessions_fixture(
+        &config_dir,
+        &[
+            row(live_waiting_id, serde_json::json!("idle"), true, Some(55)),
+            row(exited_id, serde_json::json!({ "exited": 0 }), true, None),
+        ],
+    );
+    for verb in ["list-peers", "list-peers-lean"] {
+        let out = run_list_peers_json(&bin, verb, &sender_root);
+        let peer = peer_by_name(&out, peer_name);
+        assert_eq!(peer["sessionStatus"], "waiting", "{verb}: {peer}");
+        assert_eq!(peer["working"], false, "{verb}: {peer}");
+        assert_eq!(peer["waitingForInput"], true, "{verb}: {peer}");
+        assert_eq!(peer["contextPercent"], 55, "{verb}: {peer}");
+        assert!(peer.get("exitCode").is_none(), "{verb}: {peer}");
+        if verb == "list-peers" {
+            assert_eq!(peer["sessionId"], live_waiting_id, "{peer}");
+        }
+    }
+}

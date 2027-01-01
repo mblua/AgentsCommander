@@ -48,7 +48,8 @@ OUTPUT: JSON array of team peers. Each entry contains:\n  \
   sessionStatus     One of: \"active\", \"running\", \"idle\", \"waiting\",\n                    \
                   \"exited\", \"none\"\n  \
   sessionId         UUID of the matched session (omitted if no match)\n  \
-  waitingForInput   true if the matching session is waiting for user input\n  \
+  waitingForInput   true if the matched live session is waiting for user\n                    \
+                  input; false when exited or no session matches\n  \
   blockedMenu       true when the matched session is parked on a blocking\n                    \
                   terminal menu (a folder-trust prompt). OMITTED entirely\n                    \
                   when it is not blocked. working, sessionStatus and\n                    \
@@ -123,8 +124,8 @@ Each entry contains:\n  \
                   waiting for input. Same predicate as `list-peers`.\n  \
   sessionStatus     One of: \"active\", \"running\", \"idle\", \"waiting\",\n                    \
                   \"exited\", \"none\". Same domain as `list-peers`.\n  \
-  waitingForInput   true if the matched session is waiting for user input;\n                    \
-                  false when there is no matching session.\n  \
+  waitingForInput   true if the matched live session is waiting for user\n                    \
+                  input; false when exited or no session matches.\n  \
   blockedMenu       true when the matched session is parked on a blocking\n                    \
                   terminal menu (a folder-trust prompt). OMITTED entirely\n                    \
                   when it is not blocked. working, sessionStatus and\n                    \

@@ -231,18 +231,18 @@ pub(crate) fn build_session_index() -> HashMap<String, Vec<CandidateSession>> {
     build_session_index_from(&load_sessions_raw())
 }
 
-/// Priority: waiting(4) > active(3) > running(2) > idle(1) > exited(0).
+/// Priority: live waiting(4) > active(3) > running(2) > idle(1) > exited(0).
+/// An exited row always scores 0 even if its persisted `waiting_for_input`
+/// flag is stale `true`, so a dead session never hides a live one.
 /// Uses `match &c.status` to avoid moving the non-Copy `SessionStatus`
 /// (matches the proven pattern in `list_sessions.rs:status_tag`).
 fn priority(c: &CandidateSession) -> u8 {
-    if c.waiting_for_input {
-        return 4;
-    }
     match &c.status {
+        SessionStatus::Exited(_) => 0,
+        _ if c.waiting_for_input => 4,
         SessionStatus::Active => 3,
         SessionStatus::Running => 2,
         SessionStatus::Idle => 1,
-        SessionStatus::Exited(_) => 0,
     }
 }
 
@@ -272,16 +272,18 @@ pub(crate) fn compute_peer_status(
         return PeerStatus::none();
     };
 
+    let is_exited = matches!(chosen.status, SessionStatus::Exited(_));
+    // `mark_exited` / `FinalizeMutation::Dormant` leave `waiting_for_input`
+    // untouched on `Session`, so `sessions.json` can retain a stale `true`
+    // on an exited row. A dead terminal is not waiting for input.
+    let waiting_for_input = chosen.waiting_for_input && !is_exited;
     let (session_status, status_legacy, working, exit_code): (&str, &str, bool, Option<i32>) =
-        if chosen.waiting_for_input {
-            ("waiting", "unknown", false, None)
-        } else {
-            match &chosen.status {
-                SessionStatus::Active => ("active", "active", true, None),
-                SessionStatus::Running => ("running", "active", true, None),
-                SessionStatus::Idle => ("idle", "unknown", false, None),
-                SessionStatus::Exited(n) => ("exited", "unknown", false, Some(*n)),
-            }
+        match &chosen.status {
+            SessionStatus::Exited(n) => ("exited", "unknown", false, Some(*n)),
+            _ if waiting_for_input => ("waiting", "unknown", false, None),
+            SessionStatus::Active => ("active", "active", true, None),
+            SessionStatus::Running => ("running", "active", true, None),
+            SessionStatus::Idle => ("idle", "unknown", false, None),
         };
 
     // `snapshot_sessions` deliberately preserves `communication` for exited
@@ -289,7 +291,7 @@ pub(crate) fn compute_peer_status(
     // BlockedMenu on a session whose terminal is gone. A terminal that exited is
     // not waiting on a menu, so suppress the pair rather than report a false
     // positive alongside sessionStatus == "exited".
-    let blocked_menu = chosen.blocked_menu && !matches!(chosen.status, SessionStatus::Exited(_));
+    let blocked_menu = chosen.blocked_menu && !is_exited;
     let blocked_menu_message = if blocked_menu {
         chosen.blocked_menu_message.clone()
     } else {
@@ -301,7 +303,7 @@ pub(crate) fn compute_peer_status(
         session_status,
         status_legacy,
         session_id: Some(chosen.id.clone()),
-        waiting_for_input: chosen.waiting_for_input,
+        waiting_for_input,
         exit_code,
         context_percent: chosen.context_percent,
         agent_id: chosen.agent_id.clone(),
