@@ -5,6 +5,7 @@ mod shape;
 
 use shape::JsonShapeScanner;
 
+use std::collections::TryReserveError;
 use std::io::{self, Read, Write};
 
 use serde::de::DeserializeOwned;
@@ -20,6 +21,10 @@ use crate::protocol::{
     MAX_JSON_BYTES, MAX_PNG_BYTES, SCHEMA_VERSION,
 };
 
+#[derive(Debug, thiserror::Error)]
+#[error("terminal snapshot allocation failed")]
+struct AllocationFailed(#[source] TryReserveError);
+
 pub struct CappedWriter {
     bytes: Vec<u8>,
     cap: usize,
@@ -33,6 +38,12 @@ impl CappedWriter {
             cap,
             exceeded: false,
         }
+    }
+
+    /// Writes all of `bytes`. A write fails only at the cap or without memory for more, and
+    /// both mean that the data is too large.
+    fn put(&mut self, bytes: &[u8]) -> Result<(), ProtocolError> {
+        self.write_all(bytes).map_err(ProtocolError::too_large)
     }
 
     pub fn into_bytes(self) -> Result<Vec<u8>, ProtocolError> {
@@ -60,9 +71,9 @@ impl Write for CappedWriter {
             let target = required.max(doubled.min(self.cap));
             self.bytes
                 .try_reserve_exact(target.saturating_sub(self.bytes.len()))
-                .map_err(|_| {
+                .map_err(|error| {
                     self.exceeded = true;
-                    io::Error::other("terminal snapshot allocation failed")
+                    io::Error::other(AllocationFailed(error))
                 })?;
         }
         self.bytes.extend_from_slice(bytes);
@@ -159,7 +170,7 @@ pub fn decode_bounded<T: DeserializeOwned>(input: &[u8], cap: usize) -> Result<T
         return Err(ProtocolError::TooLarge);
     }
     JsonShapeScanner::new(input).scan()?;
-    serde_json::from_slice(input).map_err(|_| ProtocolError::Invalid)
+    serde_json::from_slice(input).map_err(ProtocolError::invalid)
 }
 
 #[derive(Deserialize)]
@@ -261,7 +272,7 @@ pub fn decode_api_success(
     }
     JsonShapeScanner::new(input).scan()?;
     let wire: BorrowedApiSuccess<'_> =
-        serde_json::from_slice(input).map_err(|_| ProtocolError::Invalid)?;
+        serde_json::from_slice(input).map_err(ProtocolError::invalid)?;
     if wire.api_version != API_VERSION {
         return Err(ProtocolError::Invalid);
     }
@@ -304,7 +315,7 @@ pub fn decode_host_response(
     }
     JsonShapeScanner::new(input).scan()?;
     let wire: BorrowedHostResponse<'_> =
-        serde_json::from_slice(input).map_err(|_| ProtocolError::Invalid)?;
+        serde_json::from_slice(input).map_err(ProtocolError::invalid)?;
     let envelope = TerminalSnapshotHostResponse {
         api_version: wire.api_version,
         request_id: wire.request_id,
@@ -400,11 +411,11 @@ pub fn decode_canonical_base64_png(text: &str) -> Result<Vec<u8>, ProtocolError>
     );
     decoder
         .read_exact(&mut decoded)
-        .map_err(|_| ProtocolError::Invalid)?;
+        .map_err(ProtocolError::invalid)?;
     let mut trailing = [0u8; 1];
     if decoder
         .read(&mut trailing)
-        .map_err(|_| ProtocolError::Invalid)?
+        .map_err(ProtocolError::invalid)?
         != 0
     {
         return Err(ProtocolError::Invalid);
@@ -431,7 +442,7 @@ pub fn terminal_snapshot_payload_bytes(
             snapshot.validate()?;
             let mut writer = CountingWriter::new(crate::protocol::MAX_JSON_BYTES);
             serialize_ascii_into(&mut writer, snapshot)?;
-            u64::try_from(writer.len).map_err(|_| ProtocolError::TooLarge)
+            u64::try_from(writer.len).map_err(ProtocolError::too_large)
         }
         TerminalSnapshotPayload::Png { metadata, png } => {
             metadata.validate()?;
@@ -441,7 +452,7 @@ pub fn terminal_snapshot_payload_bytes(
             {
                 return Err(ProtocolError::InvalidPng);
             }
-            u64::try_from(png.len()).map_err(|_| ProtocolError::TooLarge)
+            u64::try_from(png.len()).map_err(ProtocolError::too_large)
         }
     }
 }
@@ -502,7 +513,7 @@ pub fn terminal_snapshot_json_bytes_from_model(
     let document = borrowed_document(request_id, requester, target, model)?;
     let mut writer = CountingWriter::new(MAX_JSON_BYTES);
     serialize_ascii_into(&mut writer, &document)?;
-    u64::try_from(writer.len).map_err(|_| ProtocolError::TooLarge)
+    u64::try_from(writer.len).map_err(ProtocolError::too_large)
 }
 
 pub fn encode_api_json_success_from_model(
@@ -513,13 +524,9 @@ pub fn encode_api_json_success_from_model(
 ) -> Result<Vec<u8>, ProtocolError> {
     let document = borrowed_document(request_id, requester, target, model)?;
     let mut writer = CappedWriter::new(crate::protocol::MAX_TRANSPORT_BYTES);
-    writer
-        .write_all(b"{\"apiVersion\":\"1\",\"result\":{\"format\":\"json\",\"snapshot\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b"{\"apiVersion\":\"1\",\"result\":{\"format\":\"json\",\"snapshot\":")?;
     serialize_ascii_capped(&mut writer, &document)?;
-    writer
-        .write_all(b"}}")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b"}}")?;
     writer.into_bytes()
 }
 
@@ -534,25 +541,15 @@ pub fn encode_host_json_success_from_model(
     validate_host_correlation(request_id, confirmation_tag, expires_at)?;
     let document = borrowed_document(request_id, requester, target, model)?;
     let mut writer = CappedWriter::new(crate::protocol::MAX_TRANSPORT_BYTES);
-    writer
-        .write_all(b"{\"apiVersion\":\"1\",\"requestId\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b"{\"apiVersion\":\"1\",\"requestId\":")?;
     serialize_ascii_into(&mut writer, request_id)?;
-    writer
-        .write_all(b",\"confirmationTag\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b",\"confirmationTag\":")?;
     serialize_ascii_into(&mut writer, confirmation_tag)?;
-    writer
-        .write_all(b",\"expiresAt\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b",\"expiresAt\":")?;
     serialize_ascii_into(&mut writer, expires_at)?;
-    writer
-        .write_all(b",\"result\":{\"format\":\"json\",\"snapshot\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b",\"result\":{\"format\":\"json\",\"snapshot\":")?;
     serialize_ascii_capped(&mut writer, &document)?;
-    writer
-        .write_all(b"}}")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b"}}")?;
     writer.into_bytes()
 }
 
@@ -560,13 +557,9 @@ pub fn encode_api_success_payload(
     payload: &TerminalSnapshotPayload,
 ) -> Result<Vec<u8>, ProtocolError> {
     let mut writer = CappedWriter::new(crate::protocol::MAX_TRANSPORT_BYTES);
-    writer
-        .write_all(b"{\"apiVersion\":\"1\",\"result\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b"{\"apiVersion\":\"1\",\"result\":")?;
     write_snapshot_payload(&mut writer, payload)?;
-    writer
-        .write_all(b"}")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b"}")?;
     writer.into_bytes()
 }
 
@@ -581,25 +574,15 @@ pub fn encode_host_success_payload(
         return Err(ProtocolError::Invalid);
     }
     let mut writer = CappedWriter::new(crate::protocol::MAX_TRANSPORT_BYTES);
-    writer
-        .write_all(b"{\"apiVersion\":\"1\",\"requestId\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b"{\"apiVersion\":\"1\",\"requestId\":")?;
     serialize_ascii_into(&mut writer, request_id)?;
-    writer
-        .write_all(b",\"confirmationTag\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b",\"confirmationTag\":")?;
     serialize_ascii_into(&mut writer, confirmation_tag)?;
-    writer
-        .write_all(b",\"expiresAt\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b",\"expiresAt\":")?;
     serialize_ascii_into(&mut writer, expires_at)?;
-    writer
-        .write_all(b",\"result\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b",\"result\":")?;
     write_snapshot_payload(&mut writer, payload)?;
-    writer
-        .write_all(b"}")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b"}")?;
     writer.into_bytes()
 }
 
@@ -611,29 +594,17 @@ pub fn encode_host_failure_payload(
 ) -> Result<Vec<u8>, ProtocolError> {
     validate_host_correlation(request_id, confirmation_tag, expires_at)?;
     let mut writer = CappedWriter::new(crate::protocol::MAX_TRANSPORT_BYTES);
-    writer
-        .write_all(b"{\"apiVersion\":\"1\",\"requestId\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b"{\"apiVersion\":\"1\",\"requestId\":")?;
     serialize_ascii_into(&mut writer, request_id)?;
-    writer
-        .write_all(b",\"confirmationTag\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b",\"confirmationTag\":")?;
     serialize_ascii_into(&mut writer, confirmation_tag)?;
-    writer
-        .write_all(b",\"expiresAt\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b",\"expiresAt\":")?;
     serialize_ascii_into(&mut writer, expires_at)?;
-    writer
-        .write_all(b",\"error\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b",\"error\":")?;
     serialize_ascii_into(&mut writer, &reason)?;
-    writer
-        .write_all(b",\"detail\":")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b",\"detail\":")?;
     serialize_ascii_into(&mut writer, reason.detail())?;
-    writer
-        .write_all(b"}")
-        .map_err(|_| ProtocolError::TooLarge)?;
+    writer.put(b"}")?;
     writer.into_bytes()
 }
 
@@ -655,11 +626,9 @@ fn write_snapshot_payload(
     match payload {
         TerminalSnapshotPayload::Json { snapshot } => {
             snapshot.validate()?;
-            writer
-                .write_all(b"{\"format\":\"json\",\"snapshot\":")
-                .map_err(|_| ProtocolError::TooLarge)?;
+            writer.put(b"{\"format\":\"json\",\"snapshot\":")?;
             serialize_ascii_capped(writer, snapshot)?;
-            writer.write_all(b"}").map_err(|_| ProtocolError::TooLarge)
+            writer.put(b"}")
         }
         TerminalSnapshotPayload::Png { metadata, png } => {
             crate::png_validation::validate_png_for_metadata(png, metadata)?;
@@ -670,13 +639,9 @@ fn write_snapshot_payload(
                 .and_then(|groups| groups.checked_mul(4))
                 .filter(|length| *length <= MAX_BASE64_TEXT_BYTES)
                 .ok_or(ProtocolError::TooLarge)?;
-            writer
-                .write_all(b"{\"format\":\"png\",\"metadata\":")
-                .map_err(|_| ProtocolError::TooLarge)?;
+            writer.put(b"{\"format\":\"png\",\"metadata\":")?;
             serialize_ascii_capped(writer, metadata)?;
-            writer
-                .write_all(b",\"pngBase64\":\"")
-                .map_err(|_| ProtocolError::TooLarge)?;
+            writer.put(b",\"pngBase64\":\"")?;
             let before = writer.bytes.len();
             let encoded = {
                 let mut encoder = base64::write::EncoderWriter::new(
@@ -697,9 +662,7 @@ fn write_snapshot_payload(
             if writer.bytes.len().saturating_sub(before) != encoded_len {
                 return Err(ProtocolError::Serialization);
             }
-            writer
-                .write_all(b"\"}")
-                .map_err(|_| ProtocolError::TooLarge)
+            writer.put(b"\"}")
         }
     }
 }
@@ -722,7 +685,7 @@ fn serialize_ascii_into<W: Write, T: Serialize + ?Sized>(
     let mut serializer = serde_json::Serializer::with_formatter(writer, formatter);
     value
         .serialize(&mut serializer)
-        .map_err(|_| ProtocolError::Serialization)
+        .map_err(ProtocolError::serialization)
 }
 
 struct CountingWriter {
