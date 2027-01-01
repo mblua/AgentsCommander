@@ -2,9 +2,9 @@
 //! submodule per verb, and `handle_cli`, which dispatches a parsed command
 //! and returns its exit code.
 //!
-//! It also owns the console helpers for CLI and startup output
+//! It also owns the console helpers for startup output
 //! (`attach_parent_console`, `present_fatal_startup_message`,
-//! `flush_outputs`, `cli_println!`), the token shape check
+//! `flush_outputs`), the token shape check
 //! `validate_cli_token` and the `plain-clear` verb's runner. It does not
 //! authorize tokens: the daemon mailbox does that for write-path verbs.
 
@@ -33,7 +33,6 @@ mod self_restart;
 mod self_switch;
 pub(crate) mod send;
 mod session_safety;
-pub(crate) mod stdout;
 mod task_append_body;
 pub(crate) mod task_ops;
 mod task_set_title;
@@ -48,33 +47,10 @@ mod window_list;
 mod window_screenshot;
 mod workgroup;
 
-pub use stdout::print_stdout;
+pub use crate::cli_stdout::print_stdout;
 
 use crate::filesystem::{directories, documents};
 use clap::{Parser, Subcommand};
-
-/// Print to stdout with `BrokenPipe` tolerance. If the underlying write fails
-/// SPECIFICALLY with `io::ErrorKind::BrokenPipe` (typically because the
-/// consumer closed stdout early — `head`, captured pipe in PS without
-/// `Out-String`, etc.), exit the process cleanly with code 0 instead of
-/// panicking. ANY OTHER write error (`PermissionDenied`, `StorageFull`,
-/// `WriteZero`, `Interrupted`, `Other`, etc.) panics like `println!` does
-/// today — those are real failures and a silent exit-0 would let consumers
-/// believe an empty redirect target is a successful empty result.
-///
-/// Use this in CLI verbs anywhere we currently call `println!` for primary
-/// output (JSON results, status lines, response bodies). Continue using
-/// `eprintln!` for error / log output — stderr is rarely piped and the
-/// panic surface there is acceptable for now.
-#[macro_export]
-macro_rules! cli_println {
-    () => {{
-        $crate::cli::print_stdout(::std::format_args!(""));
-    }};
-    ($($arg:tt)*) => {{
-        $crate::cli::print_stdout(::std::format_args!($($arg)*));
-    }};
-}
 
 #[derive(Parser)]
 #[command(

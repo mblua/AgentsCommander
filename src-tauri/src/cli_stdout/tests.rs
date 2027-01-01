@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 /// Child-only switch; its value names the synthetic error mode.
 const CHILD_ENV: &str = "AC_I4016_STDOUT_ERROR_CHILD_7D91C2";
-const CHILD_TEST: &str = "cli::stdout::tests::broken_pipe_child";
+const CHILD_TEST: &str = "cli_stdout::tests::broken_pipe_child";
 const MODE_MARKER: &str = "I4016_STDOUT_CHILD_MODE_";
 const UNEXPECTED_RETURN: &str = "I4016_STDOUT_UNEXPECTED_RETURN";
 const REPORT_ATTEMPT: &str = "I5206_STDOUT_REPORT_ATTEMPT";
@@ -15,7 +15,7 @@ const ERROR_DISPLAY: &str = "i4016 synthetic stdout failure";
 const CHILD_DEADLINE: Duration = Duration::from_secs(10);
 /// What libtest itself prints on the child's stdout before the test exits. The
 /// child always runs on one thread, so the banner includes the test name.
-const HARNESS_STDOUT: &str = "\nrunning 1 test\ntest cli::stdout::tests::broken_pipe_child ... ";
+const HARNESS_STDOUT: &str = "\nrunning 1 test\ntest cli_stdout::tests::broken_pipe_child ... ";
 
 fn render(args: std::fmt::Arguments<'_>) -> Vec<u8> {
     let mut out = Vec::new();
