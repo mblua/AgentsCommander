@@ -38,7 +38,7 @@ fn load(path: &std::path::Path) -> AppSettings {
 
 fn refused(settings: &AppSettings, path: &std::path::Path, dir: &std::path::Path) -> String {
     let files = hash_activation_files(dir);
-    let error = save(settings, path).unwrap_err().to_string();
+    let error = save(settings, path).unwrap_err();
     assert_eq!(hash_activation_files(dir), files);
     error
 }
@@ -252,7 +252,7 @@ fn ac1_overlay_profile_labels_only_still_refused() {
     save(&settings, &path).unwrap();
     let mut settings = load_settings_for_cli_from_path(&path);
     settings.agents.push(agent("beta", "Beta", "codex"));
-    let error = save(&settings, &path).unwrap_err().to_string();
+    let error = save(&settings, &path).unwrap_err();
     assert!(error.contains(&d4("Incumbent")), "{error}");
     assert_eq!(load_settings_for_cli_from_path(&path).agents.len(), 1);
 }
