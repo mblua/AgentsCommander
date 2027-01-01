@@ -890,6 +890,10 @@
   100% { opacity: 1; transform: translateY(0); }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .agent-scope-error-banner { animation: none; }
+}
+
 .agent-scope-warnings {
   font-size: 10px;
   color: #e3b341;
