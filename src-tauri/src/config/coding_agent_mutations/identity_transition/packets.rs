@@ -5,8 +5,9 @@
 //! transition state machine live in the parent module and `crate::config::settings`.
 
 #[cfg(test)]
-use super::IdentityTransitionTestControls;
-use super::{source_before_fence_boundary, source_durable_boundary, SourceTransitionError};
+use super::boundary::IdentityTransitionTestControls;
+use super::boundary::{source_before_fence_boundary, source_durable_boundary};
+use super::error::SourceTransitionError;
 use crate::config::coding_agent_profiles::prepare_identity_reference_patch;
 use crate::config::settings::publication::{
     recover_source_target_packet, verify_completed_source_target, SourceInventoryProof,
