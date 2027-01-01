@@ -93,6 +93,20 @@ describe("the Settings language selector", () => {
     });
   }
 
+  it("has the name of its visible label (#6295)", async () => {
+    const { rendered, select } = await renderModal();
+    try {
+      expect(Array.from(select.labels, (label) => label.textContent))
+        .toEqual(["Language (Preview)"]);
+      expect(select.labels[0]!.control).toBe(select);
+      // Either of these would replace the name that the label gives.
+      expect(select.hasAttribute("aria-label")).toBe(false);
+      expect(select.hasAttribute("aria-labelledby")).toBe(false);
+    } finally {
+      rendered.cleanup();
+    }
+  });
+
   it("Choice: first field in Appearance > Window, applied and saved at once", async () => {
     const { rendered, $, select } = await renderModal();
     try {

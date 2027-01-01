@@ -547,6 +547,11 @@ html, body, #root {
   overflow-y: auto;
 }
 
+/* The menus and the panel appear in place. */
+@media (prefers-reduced-motion: reduce) {
+  .layout-dropdown, .webserver-dropdown, .webserver-bind-panel { animation: none; }
+}
+
 .webserver-bind-group {
   padding: 4px 8px 2px;
   color: var(--titlebar-fg-muted, var(--titlebar-fg));
@@ -2944,6 +2949,11 @@ html.light-theme .settings-hint-error {
   to {
     transform: scaleX(1);
   }
+}
+
+/* The line stays, at its full width, while the button is held. */
+@media (prefers-reduced-motion: reduce) {
+  .workgroup-group-rail-button.reorder-arming::after { animation: none; }
 }
 
 /* Working indicator on the counter line. Reuses the session-card

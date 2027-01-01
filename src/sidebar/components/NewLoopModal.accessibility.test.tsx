@@ -175,6 +175,15 @@ describe("NewLoopModal S6853 label associations (#4945)", () => {
     expect(fake.lastCall("preview_loop_cron")?.args).toEqual({ expr: "0 9 * * 1-5" });
   });
 
+  it("names the cron shown under the other tabs (#6295)", () => {
+    open(withOrchestrator());
+    input(control<HTMLInputElement>("new-loop-cron"), "0 9 * * 1-5");
+    click(control("schedule-tab-0"));
+    const { control: shown } = expectLabelAssociation("Cron", "new-loop-expression");
+    expect(shown.tagName).toBe("OUTPUT");
+    expect(shown.textContent).toBe("0 9 * * 1-5");
+  });
+
   it("Orchestrator · AaHUB_4zkehT9D_3bUG0 label focuses the enabled select", () => {
     open(withOrchestrator());
     const { label, control: select } = expectLabelAssociation(
