@@ -407,12 +407,12 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - tempfile 3.27.0 — MIT OR Apache-2.0 — texts: T14, T312
 - tendril 0.5.1 — MIT OR Apache-2.0 — texts: T14, T313
 - thiserror 1.0.69 — MIT OR Apache-2.0 — texts: T11, T3
-- thiserror 2.0.21 — MIT OR Apache-2.0 — texts: T11, T3
+- thiserror 2.0.27 — MIT OR Apache-2.0 — texts: T11, T3
 - tiff 0.11.3 — MIT — texts: T314
 - time 0.3.55 — MIT OR Apache-2.0 — texts: T12, T315
 - time-core 0.1.9 — MIT OR Apache-2.0 — texts: T12, T315
 - tinystr 0.8.5 — Unicode-3.0 — texts: T140
-- tokio 1.55.0 — MIT — texts: T316
+- tokio 1.55.1 — MIT — texts: T316
 - tokio-native-tls 0.3.1 — MIT — texts: T317
 - tokio-rustls 0.26.6 — MIT OR Apache-2.0 — texts: T318, T319
 - tokio-tungstenite 0.29.0 — MIT — texts: T320
@@ -450,7 +450,7 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - utf8_iter 1.1.0 — Apache-2.0 OR MIT — texts: T336, T82, T85
 - utf8parse 0.2.2 — Apache-2.0 OR MIT — texts: T11, T337
 - utf_types 1.0.0 — Apache-2.0 OR MIT — texts: T338, T82, T85
-- uuid 1.29.3 — Apache-2.0 OR MIT — texts: T14, T339
+- uuid 1.30.0 — Apache-2.0 OR MIT — texts: T14, T339
 - vt100 0.15.2 — MIT — texts: T340
 - vte 0.11.1 — Apache-2.0 OR MIT — texts: T11, T337
 - walkdir 2.5.0 — Unlicense/MIT — texts: T4, T5, T6
