@@ -2052,8 +2052,8 @@ export function runCapture(options, io = {}) {
   return judgeCaptureFindings(findings, accepted, options.platform, underActions, stderr);
 }
 
-/** The one exit CI blocks on; NEW and STALE baseline findings stay advisory (1). */
-export const STALE_ALLOWLIST_EXIT = 3;
+/** Tells an unused allowlist entry apart from a NEW or STALE baseline finding (1). */
+const STALE_ALLOWLIST_EXIT = 3;
 
 const STALE_ALLOWLIST_REMEDIAL =
   `Remove this entry from ${ALLOWLIST_FILE}; the finding it accepted is gone.`;
