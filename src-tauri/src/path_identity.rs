@@ -7,6 +7,7 @@
 mod identity;
 mod json;
 mod regular;
+mod report;
 mod retained;
 mod terminal_output;
 

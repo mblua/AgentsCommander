@@ -27,6 +27,7 @@ use super::identity::VerifiedPathIdentity;
 use super::regular::publish_new_file_atomic;
 #[cfg(windows)]
 use super::regular::remove_windows_regular_file_by_handle;
+use super::report::report_code;
 use std::fs::File;
 #[cfg(not(unix))]
 use std::fs::OpenOptions;
@@ -42,10 +43,7 @@ impl RetainedDirectory {
     }
 
     pub fn verify_current(&self) -> Result<(), String> {
-        let metadata = self
-            .handle
-            .metadata()
-            .map_err(|_| "unsafe_path".to_string())?;
+        let metadata = self.handle.metadata().map_err(report_code("unsafe_path"))?;
         let (object_id, _) = handle_identity(&self.handle)?;
         if !metadata.is_dir()
             || is_link_or_reparse(&metadata)
@@ -85,7 +83,7 @@ impl RetainedDirectory {
                 libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
                 0o600,
             )
-            .map_err(|_| "unsafe_path".to_string())
+            .map_err(report_code("unsafe_path"))
         }
         #[cfg(not(unix))]
         {
@@ -104,7 +102,7 @@ impl RetainedDirectory {
                 }
                 options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
             }
-            options.open(path).map_err(|_| "unsafe_path".to_string())
+            options.open(path).map_err(report_code("unsafe_path"))
         }
     }
 
@@ -117,7 +115,7 @@ impl RetainedDirectory {
         #[cfg(unix)]
         {
             let _ = self.checked_unix_child_name(path)?;
-            let metadata = file.metadata().map_err(|_| "unsafe_path".to_string())?;
+            let metadata = file.metadata().map_err(report_code("unsafe_path"))?;
             let (opened_id, links) = handle_identity(file)?;
             if !metadata.is_file()
                 || is_link_or_reparse(&metadata)
@@ -132,7 +130,7 @@ impl RetainedDirectory {
                     libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC,
                     0,
                 )
-                .map_err(|_| "unsafe_path".to_string())?;
+                .map_err(report_code("unsafe_path"))?;
             let (reopened_id, reopened_links) = handle_identity(&reopened)?;
             if reopened_id != opened_id || reopened_links != 1 {
                 return Err("unsafe_path".to_string());
@@ -160,7 +158,7 @@ impl RetainedDirectory {
                     libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC,
                     0,
                 )
-                .map_err(|_| "unsafe_path".to_string())?;
+                .map_err(report_code("unsafe_path"))?;
             self.verify_opened_regular_file(path, &file, false)
         }
         #[cfg(not(unix))]
@@ -374,7 +372,7 @@ impl RetainedDirectory {
             let _ = self.checked_unix_child_name(destination)?;
         }
         self.verify_current()
-            .map_err(|_| "atomic_publish_failed".to_string())?;
+            .map_err(report_code("atomic_publish_failed"))?;
         #[cfg(target_os = "linux")]
         {
             const RENAME_NOREPLACE: libc::c_uint = libc::RENAME_NOREPLACE;
@@ -496,7 +494,7 @@ impl RetainedDirectory {
                 libc::O_RDONLY | libc::O_NONBLOCK | libc::O_NOFOLLOW | libc::O_CLOEXEC,
                 0,
             )
-            .map_err(|_| "unsafe_path".to_string())?;
+            .map_err(report_code("unsafe_path"))?;
         let identity = self.verify_opened_regular_file(path, &file, false)?;
         Ok((
             RetainedUnixFileWitness {
@@ -605,7 +603,7 @@ impl RetainedDirectory {
         };
         let relative = path
             .strip_prefix(retained_parent)
-            .map_err(|_| "unsafe_path".to_string())?;
+            .map_err(report_code("unsafe_path"))?;
         let mut components = relative.components();
         let name = match (components.next(), components.next()) {
             (Some(Component::Normal(name)), None) if !name.is_empty() => name,
@@ -628,7 +626,7 @@ impl RetainedDirectory {
     fn unix_child_cstring(&self, path: &Path) -> Result<std::ffi::CString, String> {
         use std::os::unix::ffi::OsStrExt;
         let name = self.checked_unix_child_name(path)?;
-        std::ffi::CString::new(name.as_bytes()).map_err(|_| "unsafe_path".to_string())
+        std::ffi::CString::new(name.as_bytes()).map_err(report_code("unsafe_path"))
     }
 
     #[cfg(unix)]
@@ -636,7 +634,7 @@ impl RetainedDirectory {
         use std::os::fd::{AsRawFd, FromRawFd};
         let name = self
             .unix_child_cstring(path)
-            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+            .map_err(|code| std::io::Error::new(std::io::ErrorKind::InvalidInput, code))?;
         // SAFETY: `name` is the live CString from unix_child_cstring and self.handle
         // retains the directory descriptor. openat receives that terminated child name,
         // the caller flags, and `mode` promoted to c_uint for its variadic argument.

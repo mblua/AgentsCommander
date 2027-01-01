@@ -2,6 +2,7 @@
 //! value, whether keys were duplicated and whether it is a privileged candidate;
 //! `parse_json_no_duplicates` rejects duplicate keys. No file IO.
 
+use super::report::report_code;
 use serde::de;
 use serde::de::DeserializeSeed;
 use serde::de::MapAccess;
@@ -33,10 +34,10 @@ pub fn scan_json_document(bytes: &[u8]) -> Result<ScannedJsonDocument, String> {
         depth: 0,
     }
     .deserialize(&mut deserializer)
-    .map_err(|_| "invalid_envelope".to_string())?;
+    .map_err(report_code("invalid_envelope"))?;
     deserializer
         .end()
-        .map_err(|_| "invalid_envelope".to_string())?;
+        .map_err(report_code("invalid_envelope"))?;
     let state = state.borrow();
     Ok(ScannedJsonDocument {
         value,
