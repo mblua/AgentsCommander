@@ -18,7 +18,8 @@ pub(crate) use identity::link_flags_indicate_link_or_reparse;
 pub(crate) use identity::UnixTrackedCleanupStage;
 pub use identity::{
     retain_directory, same_object, verify_component_chain, verify_component_chain_reason,
-    verify_directory, verify_directory_reason, verify_opened_regular_file, verify_regular_file,
+    verify_directory, verify_directory_reason, verify_opened_regular_file,
+    verify_opened_regular_file_reason, verify_regular_file, verify_regular_file_reason,
     FileObjectId, PathRule, RetainedDirectory, VerifiedPathIdentity,
 };
 #[cfg(unix)]
