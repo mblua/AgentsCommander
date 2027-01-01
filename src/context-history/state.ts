@@ -28,7 +28,7 @@ export interface HistoryFilters {
   effort: LaunchFilter;
 }
 
-export const DEFAULT_FILTERS: HistoryFilters = {
+const DEFAULT_FILTERS: HistoryFilters = {
   teamId: null,
   sessionCount: null,
   codingAgentId: { kind: "any" },
@@ -45,7 +45,7 @@ export interface Section<T> {
 
 const idle = <T>(): Section<T> => ({ loading: false, error: false, data: null });
 
-export interface HistoryState {
+interface HistoryState {
   projectPath: Accessor<string>;
   filters: Accessor<HistoryFilters>;
   /** Loaded session-window counts; null when none is configured. */
