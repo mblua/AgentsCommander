@@ -102,6 +102,7 @@ function setupTelegramMenu(scenario: TelegramScenario = {}) {
   const statusEl = () => find("titlebar.webserver.telegramStatus");
 
   return {
+    root: view.root,
     transport,
     setIsOpen,
     find,
@@ -113,6 +114,19 @@ function setupTelegramMenu(scenario: TelegramScenario = {}) {
       view.cleanup();
     },
   };
+}
+
+async function waitUntilSettled(
+  ctx: ReturnType<typeof setupTelegramMenu>,
+  expectedStatus: string,
+) {
+  await waitFor(() => {
+    expect(ctx.transport.callsFor("get_web_remote_access_info")).toHaveLength(1);
+    expect(ctx.root.querySelector(".webserver-url")?.textContent).toContain(":8765");
+    expect(ctx.root.querySelector(".webserver-status-row")?.textContent).toContain(
+      expectedStatus,
+    );
+  });
 }
 
 async function flushMicrotasks() {
@@ -130,29 +144,27 @@ afterEach(() => {
 describe("WebServerMenu Send URL to Telegram", () => {
   it("renders below Copy URL with expected idle label", async () => {
     const ctx = setupTelegramMenu();
-    await waitFor(() => expect(ctx.sendButton().disabled).toBe(false));
+    await waitUntilSettled(ctx, "Running");
 
     const copyBtn = ctx.find<HTMLButtonElement>("titlebar.webserver.copyUrl")!;
     const sendBtn = ctx.sendButton();
+    expect(sendBtn.disabled).toBe(false);
     const pos = copyBtn.compareDocumentPosition(sendBtn);
     expect(pos & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
     expect(sendBtn.textContent).toContain("Send URL to Telegram");
     expect(ctx.statusEl()).toBeNull();
   });
 
-  it.each<Array<string | TelegramScenario>>([
-    ["stopped", { enabled: true, serverState: "stopped" }],
-    ["disabled", { enabled: false, serverState: "ownedRunning" }],
-    ["externalListening", { enabled: true, serverState: "externalListening" }],
-    ["starting", { enabled: true, serverState: "starting" }],
-    ["stopping", { enabled: true, serverState: "stopping" }],
-    ["status error", { enabled: true, serverState: new Error("status failed") }],
-  ])("disables sending and invokes nothing when %s", async (_label, cfg) => {
-    const ctx = setupTelegramMenu(cfg as TelegramScenario);
-    await waitFor(() => {
-      expect(ctx.transport.callsFor("get_settings")).toHaveLength(1);
-      expect(ctx.transport.callsFor("get_web_server_owned_status")).toHaveLength(1);
-    });
+  it.each<[string, TelegramScenario, string]>([
+    ["stopped", { enabled: true, serverState: "stopped" }, "Stopped"],
+    ["disabled", { enabled: false, serverState: "ownedRunning" }, "Running"],
+    ["externalListening", { enabled: true, serverState: "externalListening" }, "Port in use"],
+    ["starting", { enabled: true, serverState: "starting" }, "Starting"],
+    ["stopping", { enabled: true, serverState: "stopping" }, "Stopping"],
+    ["status error", { enabled: true, serverState: new Error("status failed") }, "Unknown"],
+  ])("disables sending and invokes nothing when %s", async (_label, cfg, statusText) => {
+    const ctx = setupTelegramMenu(cfg);
+    await waitUntilSettled(ctx, statusText);
 
     const btn = ctx.sendButton();
     expect(btn.disabled).toBe(true);
@@ -281,27 +293,39 @@ describe("WebServerMenu Send URL to Telegram", () => {
     expect(ctx.sendButton().textContent).toContain("Send URL to Telegram");
   });
 
-  it("drops late resolve when server stops mid-request", async () => {
-    const pending = createDeferred<WebRemoteTelegramSendResult>();
-    const ctx = setupTelegramMenu({ onSend: () => pending.promise });
-    await waitFor(() => expect(ctx.sendButton().disabled).toBe(false));
+  it.each(["resolve", "reject"] as const)(
+    "drops late %s when server stops mid-request while mounted",
+    async (outcome) => {
+      const pending = createDeferred<WebRemoteTelegramSendResult>();
+      const ctx = setupTelegramMenu({ onSend: () => pending.promise });
+      await waitUntilSettled(ctx, "Running");
+      const mountedBtn = ctx.sendButton();
 
-    click(ctx.sendButton());
-    expect(ctx.sendButton().textContent).toContain("Sending…");
+      click(mountedBtn);
+      expect(mountedBtn.textContent).toContain("Sending…");
 
-    click(ctx.find<HTMLButtonElement>("titlebar.webserver.toggle")!);
-    await waitFor(() => {
-      expect(ctx.transport.callsFor("stop_web_server")).toHaveLength(1);
-      expect(ctx.sendButton().textContent).toContain("Send URL to Telegram");
-    });
+      click(ctx.find<HTMLButtonElement>("titlebar.webserver.toggle")!);
+      await waitFor(() => {
+        expect(ctx.transport.callsFor("stop_web_server")).toHaveLength(1);
+        expect(ctx.root.querySelector(".webserver-status-row")?.textContent).toContain(
+          "Stopped",
+        );
+        expect(ctx.sendButton().textContent).toContain("Send URL to Telegram");
+      });
 
-    vi.useFakeTimers();
-    pending.resolve({ sent: 1, failed: 0, skipped: 0 });
-    await flushMicrotasks();
-    expect(ctx.statusEl()).toBeNull();
-    expect(ctx.sendButton().disabled).toBe(true);
-    expect(vi.getTimerCount()).toBe(0);
-  });
+      vi.useFakeTimers();
+      if (outcome === "resolve") {
+        pending.resolve({ sent: 1, failed: 0, skipped: 0 });
+      } else {
+        pending.reject(new Error("late stop failure"));
+      }
+      await flushMicrotasks();
+      expect(ctx.sendButton()).toBe(mountedBtn);
+      expect(ctx.statusEl()).toBeNull();
+      expect(mountedBtn.disabled).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
 
   it("rejects with Transport unavailable when transport is undefined", async () => {
     await expect(
