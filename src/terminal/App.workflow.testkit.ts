@@ -65,7 +65,7 @@ export class FakeTerminal extends FakeTerminalBase implements FakeTerminalInstan
   writes: unknown[] = [];
   screen: unknown[] = [];
   resets = 0;
-  buffer: {
+  readonly buffer: {
     active: {
       viewportY: number;
       baseY: number;
@@ -161,7 +161,7 @@ export function setupTerminalTransport(fake: FakeTransport, sessions = [session(
     const sessionId = String(args.sessionId);
     const instance = xterm.instances.find(
       (candidate) =>
-        candidate.element?.getAttribute("data-ac-session-id") === sessionId,
+        candidate.element?.dataset.acSessionId === sessionId,
     );
     return {
       sessionId,

@@ -5,20 +5,23 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use tauri::Manager;
 
-use crate::{api, ApiServerHandle, ApiServerTask, WebServerHandle, WEB_SERVER_START_CANCELLED};
-
-use crate::{
-    agent_update, codex_activity_factory, commands, config, install_container_route_remover,
-    load_startup_sessions, loops, normalize_persisted_active_flags, resource_monitor,
-    response_close_wiring_matches, sessions_persistence, spawn_co_managed_supervisor,
-    start_native_restore_startup, AgentQuotaEngine, CoManagedSupervisorHandle, CoManagedTrigger,
-    ContextScraper, DiscoveryBranchWatcher, GitWatcher, HistorySessions, IdleDetector,
-    OutputSenderMap, PersistedActiveFlagNormalization, PtyManager, QuotaRows, QuotaSink,
-    QuotaSources, RestoreInProgress, RestoreObserverStartBarrier, ScraperPatterns, ScraperPersist,
-    ScraperRows, ScraperSamples, ScraperSink, SessionManager, SettingsState, ShutdownSignal,
-    UpdateCheckState, WatcherBackends, WatcherDelivery, WatcherEngine, WatcherPatterns,
-    WatcherSink, WebAccessToken, WsBroadcaster,
+use crate::app_state::{AppOwners, RestoreInProgress};
+use crate::commands::ac_discovery::DiscoveryBranchWatcher;
+use crate::config::settings::SettingsState;
+use crate::pty::git_watcher::{GitState, GitWatcher};
+use crate::pty::{
+    idle_detector::IdleDetector, manager::PtyManager, remote_watcher::RemoteActivityState,
 };
+use crate::pty_wiring as pw;
+use crate::session::manager::SessionManager;
+use crate::shutdown::ShutdownSignal;
+use crate::web::{auth::WebAccessToken, broadcast::WsBroadcaster};
+use crate::web_server::{
+    ApiServerHandle, ApiServerTask, WebServerHandle, WEB_SERVER_START_CANCELLED,
+};
+use crate::{agent_update, api, commands, config, loops, resource_monitor};
+
+use super::host::SetupHost;
 
 mod geometry;
 
@@ -41,13 +44,14 @@ impl<A> std::ops::Deref for SetupApp<'_, A> {
     }
 }
 
-pub(super) struct SetupCtx {
-    pub(super) owners: crate::AppOwners,
+pub(crate) struct SetupCtx {
+    pub(super) owners: AppOwners,
     pub(super) test_window_placement:
         Option<crate::testability::window_placement::TestWindowPlacement>,
     pub(super) app_handle_lock: Arc<OnceLock<tauri::AppHandle>>,
-    pub(super) co_managed_supervisor_for_setup: CoManagedSupervisorHandle,
-    pub(super) co_managed_triggers: tokio::sync::mpsc::UnboundedReceiver<CoManagedTrigger>,
+    pub(super) co_managed_supervisor_for_setup: crate::co_managed::CoManagedSupervisorHandle,
+    pub(super) co_managed_triggers:
+        tokio::sync::mpsc::UnboundedReceiver<crate::co_managed::CoManagedTrigger>,
     pub(super) response_close_for_setup: crate::pty::manager::ResponseCloseState,
     pub(super) session_mgr_for_git: Arc<tokio::sync::RwLock<SessionManager>>,
     pub(super) session_mgr_for_git_sweeper: Arc<tokio::sync::RwLock<SessionManager>>,
@@ -55,7 +59,7 @@ pub(super) struct SetupCtx {
     pub(super) session_mgr_for_web: Arc<tokio::sync::RwLock<SessionManager>>,
     pub(super) session_mgr_for_api: Arc<tokio::sync::RwLock<SessionManager>>,
     pub(super) session_mgr_for_scraper: Arc<tokio::sync::RwLock<SessionManager>>,
-    pub(super) output_senders_for_pty: OutputSenderMap,
+    pub(super) output_senders_for_pty: crate::telegram::manager::OutputSenderMap,
     pub(super) idle_detector_for_pty: Arc<IdleDetector>,
     pub(super) idle_detector_for_setup: Arc<IdleDetector>,
     pub(super) broadcaster_for_pty: WsBroadcaster,
@@ -66,15 +70,19 @@ pub(super) struct SetupCtx {
     pub(super) loop_scheduler_for_setup: Arc<loops::scheduler::LoopScheduler>,
     pub(super) non_stop_state_for_setup: crate::loops::non_stop_watchdog::NonStopWatchdogState,
     pub(super) ipc_observer_for_setup: Arc<crate::loops::ipc_observer::IpcObserver>,
-    pub(super) update_check_state_for_setup: UpdateCheckState,
+    pub(super) update_check_state_for_setup: crate::update_check::UpdateCheckState,
     pub(super) agent_update_gate_for_setup: Arc<agent_update::AgentUpdateGate>,
     pub(super) shutdown_for_setup: ShutdownSignal,
     pub(super) selection_coordinator_for_setup: crate::session::selection::SelectionCoordinator,
     pub(super) resource_monitor_for_setup: Arc<resource_monitor::ResourceMonitorState>,
     pub(super) ui_automation_state_for_setup: crate::testability::ui_automation::UiAutomationState,
-    pub(super) quit_gate_for_setup: Arc<crate::QuitGate>,
+    pub(super) quit_gate_for_setup: Arc<crate::quit_gate::QuitGate>,
 }
-pub(super) fn setup(app: &mut tauri::App, ctx: SetupCtx) -> Result<(), Box<dyn std::error::Error>> {
+pub(crate) fn setup(
+    app: &tauri::App,
+    ctx: SetupCtx,
+    host: &impl SetupHost,
+) -> Result<(), Box<dyn std::error::Error>> {
     let app = SetupApp(app);
     let messages = ctx.owners.messages;
     // Make AppHandle available to idle detector callbacks
@@ -83,7 +91,7 @@ pub(super) fn setup(app: &mut tauri::App, ctx: SetupCtx) -> Result<(), Box<dyn s
     // Phase 7: start the Co-managed supervisor once the app
     // handle exists. It owns the slot watchers, the idle-edge handling
     // and the effect, all inside existing SCC members.
-    spawn_co_managed_supervisor(
+    crate::co_managed::route::spawn_co_managed_supervisor(
         app.handle().clone(),
         ctx.co_managed_supervisor_for_setup.clone(),
         ctx.co_managed_triggers,
@@ -92,7 +100,7 @@ pub(super) fn setup(app: &mut tauri::App, ctx: SetupCtx) -> Result<(), Box<dyn s
 
     start_startup_housekeeping(app, &ctx.shutdown_for_setup);
     #[cfg(unix)]
-    spawn_signal_exit(app, ctx.quit_gate_for_setup);
+    spawn_signal_exit(ctx.quit_gate_for_setup, host);
     let (git_watcher, discovery_branch_watcher) = start_git_and_remote_watchers(
         app,
         [
@@ -100,10 +108,10 @@ pub(super) fn setup(app: &mut tauri::App, ctx: SetupCtx) -> Result<(), Box<dyn s
             ctx.session_mgr_for_discovery,
             ctx.session_mgr_for_git_sweeper,
         ],
-        ctx.owners.git,
-        ctx.owners.remote,
+        (ctx.owners.git, ctx.owners.remote),
         &ctx.shutdown_for_setup,
         &messages,
+        host,
     );
     let pty_mgr = Arc::new(Mutex::new(PtyManager::with_owners(
         ctx.output_senders_for_pty,
@@ -129,6 +137,7 @@ pub(super) fn setup(app: &mut tauri::App, ctx: SetupCtx) -> Result<(), Box<dyn s
         &ctx.idle_detector_for_setup,
         &ctx.shutdown_for_setup,
         &messages,
+        host,
     );
     start_menu_guard_and_ipc_observer(
         app,
@@ -239,13 +248,13 @@ struct RestoreStart {
 /// The restore admission taken before the observers start.
 struct AdmittedRestore {
     restore_barrier: crate::session::selection::RestoreBarrierGuard,
-    restore_observer_barrier: RestoreObserverStartBarrier,
+    restore_observer_barrier: crate::restore::RestoreObserverStartBarrier,
 }
 
 /// The settings snapshot and persisted sessions the restore task reuses.
 struct StartupSessions {
     settings_snapshot: config::settings::AppSettings,
-    persisted: Result<Vec<sessions_persistence::PersistedSession>, String>,
+    persisted: Result<Vec<crate::config::sessions_persistence::PersistedSession>, String>,
 }
 
 fn mark_restore_in_progress(app: SetupApp<'_>) -> StartupSessions {
@@ -293,9 +302,10 @@ fn start_startup_housekeeping(app: SetupApp<'_>, shutdown: &ShutdownSignal) {
 /// so repeats are still logged during shutdown. Runs on its own thread
 /// (`signal_exit::spawn_listener`).
 #[cfg(unix)]
-fn spawn_signal_exit(app: SetupApp<'_>, gate: Arc<crate::QuitGate>) {
+fn spawn_signal_exit(gate: Arc<crate::quit_gate::QuitGate>, host: &impl SetupHost) {
+    use super::host::SignalExitHost;
     use super::signal_exit::{self, SignalExit, SIGNAL_EXIT_DEADLINE};
-    let handle = app.handle().clone();
+    let exit = host.signal_exit_host();
     let first = move |s: &SignalExit| {
         let name = s.name;
         signal_exit::spawn_watchdog(s.signo, SIGNAL_EXIT_DEADLINE, move || {
@@ -304,7 +314,7 @@ fn spawn_signal_exit(app: SetupApp<'_>, gate: Arc<crate::QuitGate>) {
             log::logger().flush();
         });
         if gate.claim_signal_exit() {
-            crate::quit_gate::exit_closing_detached(&crate::TauriQuitHost::new(handle));
+            exit.exit_closing_detached();
         } else {
             log::warn!("[signal] exit already claimed by quit gate; waiting");
         }
@@ -349,7 +359,7 @@ fn start_restore(app: SetupApp<'_>, start: RestoreStart) {
     let restore_flag_for_task = app.state::<Arc<RestoreInProgress>>().inner().clone();
     let restore_transaction_for_task = admitted.restore_barrier.transaction(app.handle().clone());
 
-    start_native_restore_startup(
+    crate::restore::native::start_native_restore_startup(
         app_handle,
         admitted.restore_barrier,
         Arc::new(admitted.restore_observer_barrier),
@@ -411,10 +421,10 @@ fn spawn_screenshot_hotkey_registration(app: SetupApp<'_>) {
 fn start_git_and_remote_watchers(
     app: SetupApp<'_>,
     [git_rows, rows, sweep_rows]: [Arc<tokio::sync::RwLock<SessionManager>>; 3],
-    git: Arc<crate::pty::git_watcher::GitState>,
-    remote: Arc<crate::pty::remote_watcher::RemoteActivityState>,
+    (git, remote): (Arc<GitState>, Arc<RemoteActivityState>),
     shutdown_for_setup: &ShutdownSignal,
     messages: &Arc<crate::config::injected_messages::MessageWarnings>,
+    host: &impl SetupHost,
 ) -> (Arc<GitWatcher>, Arc<DiscoveryBranchWatcher>) {
     let settings = app.state::<SettingsState>().inner().clone();
     let watchers = start_git_watchers(
@@ -430,10 +440,10 @@ fn start_git_and_remote_watchers(
         app,
         settings,
         git_rows,
-        git,
-        remote,
+        (git, remote),
         shutdown_for_setup,
         messages,
+        host,
     );
     watchers
 }
@@ -444,7 +454,7 @@ fn start_git_watchers(
     git_rows: Arc<tokio::sync::RwLock<SessionManager>>,
     rows: Arc<tokio::sync::RwLock<SessionManager>>,
     sweep_rows: Arc<tokio::sync::RwLock<SessionManager>>,
-    git: &Arc<crate::pty::git_watcher::GitState>,
+    git: &Arc<GitState>,
     shutdown_for_setup: &ShutdownSignal,
 ) -> (Arc<GitWatcher>, Arc<DiscoveryBranchWatcher>) {
     use crate::pty::git_watcher::GitSweeper;
@@ -476,10 +486,10 @@ fn start_remote_activity(
     app: SetupApp<'_>,
     settings: SettingsState,
     git_rows: Arc<tokio::sync::RwLock<SessionManager>>,
-    git: Arc<crate::pty::git_watcher::GitState>,
-    remote: Arc<crate::pty::remote_watcher::RemoteActivityState>,
+    (git, remote): (Arc<GitState>, Arc<RemoteActivityState>),
     shutdown_for_setup: &ShutdownSignal,
     messages: &Arc<crate::config::injected_messages::MessageWarnings>,
+    host: &impl SetupHost,
 ) {
     use crate::pty::remote_watcher::RemoteSweeper;
     // The remote activity producer: asks GitHub, through `gh`, whether CI runs on each room
@@ -491,7 +501,7 @@ fn start_remote_activity(
         git_rows,
         settings,
         crate::events::pty::remote_activity_emitter(app.handle().clone()),
-        crate::remote_sweeper_seams(),
+        host.remote_sweeper_seams(),
         git,
         remote,
     );
@@ -501,12 +511,11 @@ fn start_remote_activity(
     // notifier stops when the app does. It injects only into a room orchestrator, and only when
     // both its feature dial and its notify dial are on. The JoinHandle is dropped on purpose: the
     // monitor's lifecycle is its shutdown token and the sweeper's channel, not a join at exit.
-    drop(crate::start_remote_alerts(
-        app.handle().clone(),
+    host.start_remote_alerts(
         remote_transitions,
         shutdown_for_setup.token().child_token(),
         messages.clone(),
-    ));
+    );
 }
 
 // Startup coding-agent update flow. Spawned BEFORE the
@@ -531,7 +540,7 @@ fn admit_restore_first(
     selection_coordinator_for_setup
         .start(app.handle().clone())
         .map_err(|error| error.to_string())?;
-    let restore_observer_barrier = RestoreObserverStartBarrier::default();
+    let restore_observer_barrier = crate::restore::RestoreObserverStartBarrier::default();
     let restore_barrier =
         tauri::async_runtime::block_on(selection_coordinator_for_setup.submit_restore_first())?;
     restore_observer_barrier.mark_restore_admitted()?;
@@ -551,6 +560,7 @@ fn start_session_observers(
     idle_detector_for_setup: &Arc<IdleDetector>,
     shutdown_for_setup: &ShutdownSignal,
     messages: &Arc<crate::config::injected_messages::MessageWarnings>,
+    host: &impl SetupHost,
 ) {
     // Context-alert actor. Start it before the scraper so the bounded sender
     // exists before the first sample; manage it for final joined shutdown.
@@ -565,41 +575,40 @@ fn start_session_observers(
     // `SHUTDOWN_FLUSH` and never blocks quit.
     let settings = app.state::<SettingsState>().inner().clone();
     let history_scopes = Arc::new(crate::history_runtime::HistoryScopeState::new(
-        Arc::new(HistorySessions {
+        Arc::new(pw::HistorySessions {
             session_mgr: Arc::clone(&session_mgr_for_scraper),
         }),
         Arc::new(
             crate::app_run::history_environment::DiskProjectEnvironment::new(settings.clone()),
         ),
     ));
-    let history_ingress = crate::start_context_history_runtime(
+    let history_ingress = host.start_context_history_runtime(
         Arc::clone(&history_scopes),
         shutdown_for_setup.token().child_token(),
     );
-    let registered =
-        crate::register_context_history_state(&*app, history_ingress.clone(), history_scopes);
+    let registered = host.register_context_history_state(history_ingress.clone(), history_scopes);
     if let Err(error) = registered {
         log::error!("[context-history] {error}; keeping the first registration");
     }
     // Context scrape. Must be after `.manage(settings)` above, since the
     // pattern adapter reads settings back out of managed state. Mirrors GitWatcher.
-    let context_scraper = ContextScraper::new(
-        Arc::new(ScraperRows {
+    let context_scraper = crate::pty::context_scrape::ContextScraper::new(
+        Arc::new(pw::ScraperRows {
             pty_mgr: pty_mgr.clone(),
             poison_logged: AtomicBool::new(false),
         }),
-        Arc::new(ScraperPatterns { settings }),
-        Arc::new(ScraperSink {
+        Arc::new(pw::ScraperPatterns { settings }),
+        Arc::new(pw::ScraperSink {
             app_handle: app.handle().clone(),
         }),
-        Arc::new(ScraperSamples {
+        Arc::new(pw::ScraperSamples {
             sender: context_alert_monitor.sender(),
             closed_logged: AtomicBool::new(false),
             saturated: AtomicBool::new(false),
             dropped: AtomicU64::new(0),
             history: Some(history_ingress),
         }),
-        Arc::new(ScraperPersist {
+        Arc::new(pw::ScraperPersist {
             session_mgr: session_mgr_for_scraper,
         }),
     );
@@ -607,15 +616,15 @@ fn start_session_observers(
     app.manage(Arc::clone(&context_scraper));
     // Agent quota engine. A sibling of the scraper, same construction shape, and
     // like it must come after `.manage(settings)`.
-    let agent_quota_engine = AgentQuotaEngine::new(
-        Arc::new(QuotaRows {
+    let agent_quota_engine = crate::pty::agent_quota::AgentQuotaEngine::new(
+        Arc::new(pw::QuotaRows {
             pty_mgr: pty_mgr.clone(),
             poison_logged: AtomicBool::new(false),
         }),
-        Arc::new(QuotaSources {
+        Arc::new(pw::QuotaSources {
             settings: app.state::<SettingsState>().inner().clone(),
         }),
-        Arc::new(QuotaSink {
+        Arc::new(pw::QuotaSink {
             app_handle: app.handle().clone(),
         }),
     );
@@ -636,21 +645,21 @@ fn start_watcher_engine(
     let watcher_history: crate::pty::watchers::history::WatcherHistoryState =
         Arc::new(crate::pty::watchers::history::WatcherHistory::default());
     // Plus the internal Codex activity factory over the idle detector.
-    let watcher_engine = WatcherEngine::new_with_activity_factory(
-        Arc::new(WatcherBackends {
+    let watcher_engine = crate::pty::watchers::WatcherEngine::new_with_activity_factory(
+        Arc::new(pw::WatcherBackends {
             pty_mgr: pty_mgr.clone(),
             poison_logged: AtomicBool::new(false),
         }),
-        Arc::new(WatcherPatterns {
+        Arc::new(pw::WatcherPatterns {
             settings: app.state::<SettingsState>().inner().clone(),
             log: Default::default(),
         }),
-        Arc::new(WatcherSink {
+        Arc::new(pw::WatcherSink {
             history: Arc::clone(&watcher_history),
-            delivery: WatcherDelivery::to_watchers_window(app.handle().clone()),
+            delivery: pw::WatcherDelivery::to_watchers_window(app.handle().clone()),
         }),
         Arc::clone(&watcher_history),
-        Some(codex_activity_factory(idle_detector_for_setup)),
+        Some(pw::codex_activity_factory(idle_detector_for_setup)),
     );
     watcher_engine.start(shutdown_for_setup.clone());
     app.manage(Arc::clone(&watcher_engine));
@@ -731,7 +740,7 @@ fn provision_startup_messages(messages: &crate::config::injected_messages::Messa
 
 fn load_normalized_startup_sessions(
     restore_settings_snapshot: &config::settings::AppSettings,
-) -> Result<Vec<sessions_persistence::PersistedSession>, String> {
+) -> Result<Vec<crate::config::sessions_persistence::PersistedSession>, String> {
     // The orphan purge now takes the async `sessions_save_lock()`
     // across its load+filter+save so it cannot clobber a concurrently
     // persisted raise-hand. This sync `setup` body runs on the main
@@ -740,9 +749,9 @@ fn load_normalized_startup_sessions(
     // run-event handler. The lock is uncontended at this point (the
     // mailbox poller and other writers start below), so it returns
     // immediately.
-    let mut persisted = load_startup_sessions(restore_settings_snapshot, |paths| {
+    let mut persisted = crate::restore::load_startup_sessions(restore_settings_snapshot, |paths| {
         tauri::async_runtime::block_on(
-            sessions_persistence::load_sessions_purging_outside_project_paths(
+            crate::config::sessions_persistence::load_sessions_purging_outside_project_paths(
                 paths,
                 restore_settings_snapshot,
             ),
@@ -752,17 +761,17 @@ fn load_normalized_startup_sessions(
         log::error!("[restore] Project state unavailable; session load/purge skipped: {error}");
     }
     if let Ok(persisted) = &mut persisted {
-        match normalize_persisted_active_flags(persisted) {
-            PersistedActiveFlagNormalization::Zero => {
+        match crate::restore::normalize_persisted_active_flags(persisted) {
+            crate::restore::PersistedActiveFlagNormalization::Zero => {
                 log::debug!("[restore] persisted selection flags normalized: zero");
             }
-            PersistedActiveFlagNormalization::One { index } => {
+            crate::restore::PersistedActiveFlagNormalization::One { index } => {
                 log::debug!(
                     "[restore] persisted selection flags normalized: exactly one \
                         rowIndex={index}"
                 );
             }
-            PersistedActiveFlagNormalization::Multiple { identities } => {
+            crate::restore::PersistedActiveFlagNormalization::Multiple { identities } => {
                 log::warn!(
                     "[restore] inconsistent was_active flags count={} rows=[{}]; exact \
                         target cleared for eligible-live fallback",
@@ -783,7 +792,7 @@ fn prepare_startup_pty(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .bind_response_close(response_close_for_setup.clone());
-    install_container_route_remover(pty_mgr);
+    PtyManager::install_container_route_remover(pty_mgr);
     pty_mgr
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -817,7 +826,7 @@ fn enable_response_close_readiness(
         let pty = pty_mgr
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        response_close_wiring_matches(
+        crate::window::response_close_wiring_matches(
             response_close_for_setup,
             manager,
             &pty,
@@ -835,36 +844,28 @@ fn enable_response_close_readiness(
 
 fn start_detached_startup_downloads(
     app: SetupApp<'_>,
-    update_check_state_for_setup: &UpdateCheckState,
+    update_check_state_for_setup: &crate::update_check::UpdateCheckState,
 ) {
     // Detached "npm update available" check. Fully fail-silent;
     // detached so startup is never blocked or delayed (acceptance criterion).
-    {
-        let app_handle_for_update = app.handle().clone();
-        let update_cache = Arc::clone(update_check_state_for_setup);
-        tauri::async_runtime::spawn(async move {
-            crate::update_check::run_startup_check(app_handle_for_update, update_cache).await;
-        });
-    }
+    let app_handle_for_update = app.handle().clone();
+    let update_cache = Arc::clone(update_check_state_for_setup);
+    tauri::async_runtime::spawn(async move {
+        crate::update_check::run_startup_check(app_handle_for_update, update_cache).await;
+    });
 
     // Detached remote blocking-menu patterns download. Fail-silent; applies at the
     // next start.
-    {
-        let app_handle_for_remote_menus = app.handle().clone();
-        tauri::async_runtime::spawn(async move {
-            crate::update_check::run_remote_blocking_menus_startup(app_handle_for_remote_menus)
-                .await;
-        });
-    }
+    let app_handle_for_remote_menus = app.handle().clone();
+    tauri::async_runtime::spawn(async move {
+        crate::update_check::run_remote_blocking_menus_startup(app_handle_for_remote_menus).await;
+    });
     // Detached remote per-agent help download. Fail-silent; applies at the next
     // start.
-    {
-        let app_handle_for_remote_agent_help = app.handle().clone();
-        tauri::async_runtime::spawn(async move {
-            crate::update_check::run_remote_agent_help_startup(app_handle_for_remote_agent_help)
-                .await;
-        });
-    }
+    let app_handle_for_remote_agent_help = app.handle().clone();
+    tauri::async_runtime::spawn(async move {
+        crate::update_check::run_remote_agent_help_startup(app_handle_for_remote_agent_help).await;
+    });
 }
 
 /// The owned values the web server start consumes.

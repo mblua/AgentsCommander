@@ -42,7 +42,7 @@ export function withSkillSeedingChanges(
   const d = projectSkillSeedingOf(draft);
   const s = modalSeed ? projectSkillSeedingOf(modalSeed) : null;
   const saveChanges: Partial<ProjectSkillSeeding> = {};
-  for (const flag of SKILL_FLAGS) if (!s || d[flag] !== s[flag]) saveChanges[flag] = d[flag];
+  for (const flag of SKILL_FLAGS) if (d[flag] !== s?.[flag]) saveChanges[flag] = d[flag];
   return { ...payload, projectSkillSeeding: { ...projectSkillSeedingOf(payload), saveChanges } };
 }
 

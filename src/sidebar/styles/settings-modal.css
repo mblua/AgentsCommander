@@ -932,7 +932,8 @@ html.light-theme .settings-web-remote-error {
 
 .settings-profile-env-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 24px;
+  /* The third column holds the origin badge (.settings-env-origin). */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto 24px;
   gap: var(--spacing-xs);
   align-items: center;
 }
@@ -1688,10 +1689,6 @@ body.is-dragging * {
 }
 
 /* origin badge inside profile-cell env rows (SYSTEM / PROFILE / ACCEPTED) */
-.settings-profile-env-row {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto 24px;
-}
-
 .settings-env-origin {
   padding: 1px 6px;
   border-radius: 999px;

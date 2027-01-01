@@ -3251,8 +3251,8 @@ describe("SettingsModal automation hooks", () => {
           .map((row) => [row.getAttribute("data-ac-agent-id")!, row.getAttribute("data-ac-rail")]),
       );
 
-    // jsdom has no PointerEvent and no layout: pointer events are MouseEvents
-    // with a defined pointerId, and each row gets a 40 px tall box.
+    // Pointer events are MouseEvents with a defined pointerId. jsdom has no layout,
+    // so each row gets a 40 px tall box.
     const pointer = (target: Element, type: string, clientX: number, clientY: number) => {
       const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0 });
       Object.defineProperty(event, "pointerId", { value: 1 });

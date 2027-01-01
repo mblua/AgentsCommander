@@ -194,6 +194,33 @@ describe("ProjectPanel sidebar menu test ids", () => {
     );
   });
 
+  // The title editor has no click handler of its own: the menu around it keeps
+  // these clicks from the window listener that closes the menu.
+  it.each([
+    ["active", () => [memberSession()], "replica.member-session.menu"],
+    ["inactive", () => [], `replica.inactive.${AP(memberPathOf(projectPath))}.menu`],
+  ] as const)("%s replica menu stays open on clicks inside the editor", async (_, sessions, id) => {
+    await setup(sessions());
+    const inputId = `${id}.editTaskTitle.input`;
+
+    contextMenu(byId(memberRow));
+    await expectOne(`${id}.editTaskTitle`);
+    click(byId(`${id}.editTaskTitle`));
+    await waitFor(() => expect(byId<HTMLInputElement>(inputId).disabled).toBe(false));
+    // The menu registers the listener that closes it one timer after opening.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const field = byId(inputId);
+    for (const target of [field.parentElement!, field]) {
+      click(target);
+      expect(byId(inputId)).toBe(field);
+    }
+
+    // The same click outside the menu does close it.
+    click(document.body);
+    await waitFor(() => expect(document.querySelector(".session-context-menu")).toBeNull());
+  });
+
   it("two projects with an open inactive replica menu each: every id is unique", async () => {
     await setup([], [projectPath, otherProjectPath]);
     const panels = Array.from(document.querySelectorAll<HTMLElement>(".project-panel"));

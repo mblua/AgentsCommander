@@ -921,7 +921,8 @@ Not indexed: `tests.rs` and `test_support.rs` contain tests and test constructio
 | `main/listeners-central-view.ts`, `main/listeners-home.ts` | Main-window event listeners |
 | `shared/types.ts` | TypeScript interfaces and the invariant-bearing `SessionSelection` union |
 | `shared/session-selection.ts` | Runtime decoder for untrusted selection hydration and events |
-| `shared/ipc.ts` | API wrappers, decoded selection hydration, event listeners |
+| `shared/ipc.ts` | Entry point of the IPC layer: transport selection, decoded selection hydration, the API objects and event listeners |
+| `shared/ipc/*.ts` | Factories, one file per area, that build API objects and event listeners for `shared/ipc.ts` over its transport |
 | `shared/transport.ts` | Transport abstraction (Tauri vs WebSocket) |
 | `shared/transport-tauri.ts`, `shared/transport-ws.ts` | Concrete transports |
 | `shared/shortcuts.ts` | Document-level keyboard shortcuts: Ctrl+Shift+W closes the selected session, Ctrl+Shift+R toggles voice capture. Active only while an AC window has focus. |

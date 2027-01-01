@@ -54,6 +54,9 @@ pub struct UpdateInfo {
     pub upgrade_command: String,
 }
 
+/// Cached "npm update available" result, set once by the startup check task.
+pub type UpdateCheckState = Arc<OnceLock<UpdateInfo>>;
+
 fn read_cache() -> Option<UpdateCache> {
     let directory = crate::config::config_dir();
     crate::filesystem::update_cache::read(directory.as_deref())

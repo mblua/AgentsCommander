@@ -155,8 +155,8 @@ describe("SidebarApp sidebar order lock", () => {
       try {
         sessionsStore.markActivity(SESSION_A);
         vi.advanceTimersByTime(1000);
-        // jsdom has no PointerEvent ctor; Solid binds pointerenter/pointerleave
-        // directly, so a plain Event dispatch reaches the handlers.
+        // Solid binds pointerenter/pointerleave directly, so a plain Event
+        // dispatch reaches the handlers.
         layout.dispatchEvent(new Event("pointerenter"));
         layout.dispatchEvent(new Event("pointerleave"));
         await Promise.resolve();

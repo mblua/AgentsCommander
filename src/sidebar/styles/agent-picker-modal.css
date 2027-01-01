@@ -11,11 +11,6 @@
   overflow: hidden;
 }
 
-.agent-picker-modal {
-  width: min(1180px, 96vw);
-  max-height: min(760px, 88vh);
-}
-
 /* ── Layout A: full-window frame, startup lines, left-only filter ──
    Ported from ac/project-shared coding-agent-prototype/build/v4-framing.css
    (sections 1-6, [V4-STARTUP-LINES], [V4-FILTER]) with the prototype's
@@ -893,6 +888,10 @@
 @keyframes agent-scope-error-in {
   0% { opacity: 0; transform: translateY(-4px); }
   100% { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-scope-error-banner { animation: none; }
 }
 
 .agent-scope-warnings {

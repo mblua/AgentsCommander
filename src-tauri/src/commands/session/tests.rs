@@ -260,7 +260,7 @@ async fn context_history_registered_runtime_takes_the_callback_then_stops_in_tim
 #[test]
 fn context_history_setup_registers_once_and_logs_a_refusal_without_panic() {
     let setup = include_str!("../../app_run/setup.rs");
-    let call = "crate::register_context_history_state(";
+    let call = "host.register_context_history_state(";
     assert_eq!(setup.matches(call).count(), 1);
     let registered = setup.find(call).unwrap();
     let observers = setup.find("fn start_session_observers(").unwrap();

@@ -7,10 +7,11 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use crate::commands::window::webview_data::InstanceDataDir;
+use crate::config;
 use crate::config::settings::WindowGeometry;
 use crate::testability::window_placement::TestWindowPlacement;
-use crate::{
-    apply_main_display_state, centered_default_main_geometry, config, effective_main_display_state,
+use crate::window::{
+    apply_main_display_state, centered_default_main_geometry, effective_main_display_state,
     is_visible_on_monitors, physical_to_logical,
 };
 use tauri::{WebviewUrl, WebviewWindowBuilder};
@@ -128,7 +129,7 @@ pub(super) fn create_main_window(
         test_window_placement,
     );
 
-    crate::register_main_window_diagnostics(&*app);
+    crate::commands::window::main_window_diagnostics::register(&*app);
     // Create the unified Main window (replaces sidebar + terminal windows).
     let main_win = WebviewWindowBuilder::new(
         &*app,

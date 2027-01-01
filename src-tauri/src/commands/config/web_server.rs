@@ -17,8 +17,6 @@ use crate::web::broadcast::WsBroadcaster;
 use crate::web::command_port::ManagedWebCommandDispatcher;
 use crate::web_server::{
     classify_virtual_interface, enumerate_host_interface_addrs, local_browser_base_url,
-};
-use crate::{
     ApiServerHandle, ApiServerTask, WebServerHandle, WebServerLifecycle, WebServerStartWaiter,
     WEB_SERVER_START_CANCELLED,
 };
@@ -858,7 +856,7 @@ impl crate::api::dispatcher::DispatcherDelivery for tauri::AppHandle {
     }
 
     fn restoring(&self) -> bool {
-        self.try_state::<Arc<crate::RestoreInProgress>>()
+        self.try_state::<Arc<crate::app_state::RestoreInProgress>>()
             .is_some_and(|flag| flag.0.load(std::sync::atomic::Ordering::SeqCst))
     }
 
@@ -897,5 +895,29 @@ impl crate::api::dispatcher::DispatcherDelivery for tauri::AppHandle {
                 )
                 .await;
         })
+    }
+}
+
+impl crate::web_server::ServerTask {
+    pub(crate) fn from_native(join: tauri::async_runtime::JoinHandle<()>) -> Self {
+        let abort = join.inner().abort_handle();
+        Self::new(
+            Box::pin(async move { join.await.map_err(|e| e.to_string()) }),
+            abort,
+        )
+    }
+}
+
+impl ApiServerTask {
+    pub fn new(
+        join: tauri::async_runtime::JoinHandle<()>,
+        shutdown: tokio_util::sync::CancellationToken,
+        bound_addr: SocketAddr,
+    ) -> Self {
+        Self::from_task(
+            crate::web_server::ServerTask::from_native(join),
+            shutdown,
+            bound_addr,
+        )
     }
 }
