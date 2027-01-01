@@ -6,16 +6,15 @@ use std::sync::Arc;
 
 use tauri::{Manager, State};
 
-use super::web_server::{
-    classify_virtual_interface, ensure_web_remote_open_allowed, enumerate_host_interface_addrs,
-    local_browser_base_url, parse_bind_ip,
-};
 use crate::config::settings::{load_settings, AppSettings, SettingsState};
 use crate::network::OutboundNetwork;
 use crate::process::tailscale::{matching_serve_https_port, probe_tailscale, TailscaleObservation};
 use crate::telegram::types::TelegramBotConfig;
 use crate::web::auth::WebAccessToken;
-use crate::web_server::WebServerHandle;
+use crate::web_server::{
+    classify_virtual_interface, enumerate_host_interface_addrs, local_browser_base_url,
+    parse_bind_ip, WebServerHandle, WebServerLifecycle, WebServerLifecycleSnapshot,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -170,6 +169,25 @@ pub(crate) fn redact_web_remote_error(detail: &str, url: &str, token: &str) -> S
         redacted = redacted.replace(token, "[REDACTED]");
     }
     redact_remote_token_params(&redacted)
+}
+
+pub(crate) fn ensure_web_remote_open_allowed(
+    settings: &AppSettings,
+    ws_handle: &WebServerHandle,
+) -> Result<WebServerLifecycleSnapshot, String> {
+    if !settings.web_server_enabled {
+        return Err("Web server is not enabled".into());
+    }
+
+    let snapshot = ws_handle.snapshot();
+    if snapshot.lifecycle != WebServerLifecycle::Running
+        || snapshot.endpoint.as_ref()
+            != Some(&(settings.web_server_bind.clone(), settings.web_server_port))
+    {
+        return Err("Web server is not owned by this app process".into());
+    }
+
+    Ok(snapshot)
 }
 
 async fn authorized_web_browser_url_with<LoadSettings, ReadToken, Probe, ProbeFut>(

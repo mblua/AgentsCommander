@@ -161,15 +161,18 @@ pub use agent_update::{
 
 mod agent_file_source;
 #[cfg(test)]
+use self::web_remote::ensure_web_remote_open_allowed;
+#[cfg(test)]
 use self::web_server::{
-    api_server_probe_addr, build_web_server_owned_status, classify_virtual_interface,
-    ensure_web_remote_open_allowed, is_tcp_socket_listening, map_web_server_interfaces,
-    mint_api_client_with_path, select_current_bind_failure, stop_web_server_handle, web_remote_url,
-    web_server_probe_addr, MINT_API_CLIENT_DEFAULT_TTL_HOURS, MINT_API_CLIENT_MAX_TTL_DAYS,
-    MINT_API_CLIENT_NOTE,
+    api_server_probe_addr, build_web_server_owned_status, is_tcp_socket_listening,
+    map_web_server_interfaces, mint_api_client_with_path, select_current_bind_failure,
+    stop_web_server_handle, web_remote_url, web_server_probe_addr,
+    MINT_API_CLIENT_DEFAULT_TTL_HOURS, MINT_API_CLIENT_MAX_TTL_DAYS, MINT_API_CLIENT_NOTE,
 };
 #[cfg(test)]
 use crate::web::broadcast::WsBroadcaster;
+#[cfg(test)]
+use crate::web_server::classify_virtual_interface;
 #[cfg(test)]
 use agent_file_source::finish_remember_agent_file_report;
 pub use agent_file_source::{

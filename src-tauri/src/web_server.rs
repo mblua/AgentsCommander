@@ -1,7 +1,8 @@
-//! Web and API server lifecycle handles managed by the Tauri app.
+//! Web and API server lifecycle handles, bind parsing, and host interface helpers; excludes
+//! `tauri::` commands, HTTP routes, and `AppSettings` persistence.
 
 use std::future::Future;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -799,4 +800,66 @@ impl ApiServerHandle {
             }
         }
     }
+}
+
+pub(crate) fn parse_bind_ip(bind: &str) -> Result<IpAddr, String> {
+    let parsed = if let Some(inner) = bind.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        inner.parse::<Ipv6Addr>().map(IpAddr::V6)
+    } else {
+        bind.parse::<IpAddr>()
+    };
+    parsed.map_err(|error| format!("Invalid web server bind address '{bind}': {error}"))
+}
+
+pub(crate) fn local_browser_base_url(bind: &str, port: u16) -> Result<String, String> {
+    let destination_ip = match parse_bind_ip(bind)? {
+        IpAddr::V4(ip) if ip.is_unspecified() => IpAddr::V4(Ipv4Addr::LOCALHOST),
+        IpAddr::V6(ip) if ip.is_unspecified() => IpAddr::V6(Ipv6Addr::LOCALHOST),
+        ip => ip,
+    };
+    Ok(format!("http://{}", SocketAddr::new(destination_ip, port)))
+}
+
+/// §1453 D3: heuristica por nombre para separar adaptadores virtuales/tunel
+/// de los fisicos. Cubre los friendly names de Windows y los prefijos unix.
+/// Un falso positivo/negativo solo mueve la fila de grupo en el popover; la
+/// fila sigue siendo seleccionable, asi que el costo de un miss es cosmetico.
+pub(crate) fn classify_virtual_interface(name: &str) -> bool {
+    let lowered = name.to_ascii_lowercase();
+    // "loopback" NO va aca: la clasificacion corre en el .map() POSTERIOR al
+    // filtro de loopback, asi que seria una rama inalcanzable (dev-rust).
+    const CONTAINS: [&str; 10] = [
+        "vethernet",
+        "wsl",
+        "tailscale",
+        "virtualbox",
+        "vmware",
+        "hyper-v",
+        "docker",
+        "zerotier",
+        "hamachi",
+        "wireguard",
+    ];
+    const PREFIXES: [&str; 9] = [
+        "veth", "virbr", "vmnet", "tun", "tap", "utun", "wg", "br-", "zt",
+    ];
+    CONTAINS.iter().any(|needle| lowered.contains(needle))
+        || PREFIXES.iter().any(|prefix| lowered.starts_with(prefix))
+}
+
+pub(crate) fn enumerate_host_interface_addrs() -> Result<Vec<(String, IpAddr)>, String> {
+    let interfaces = if_addrs::get_if_addrs().map_err(|e| {
+        log::warn!("[web-server] interface enumeration failed: {e}");
+        format!("Failed to enumerate network interfaces: {e}")
+    })?;
+    Ok(interfaces
+        .into_iter()
+        .map(|iface| {
+            let ip = match iface.addr {
+                if_addrs::IfAddr::V4(v4) => IpAddr::V4(v4.ip),
+                if_addrs::IfAddr::V6(v6) => IpAddr::V6(v6.ip),
+            };
+            (iface.name, ip)
+        })
+        .collect())
 }
