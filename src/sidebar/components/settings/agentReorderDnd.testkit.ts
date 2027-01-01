@@ -1,8 +1,8 @@
 import { vi } from "vitest";
 
 /** Test helpers for agent-list pointer drags (technique of
- *  SettingsModal.automation.test.ts). jsdom has no PointerEvent and no layout:
- *  pointer events are MouseEvents with a defined pointerId. */
+ *  SettingsModal.automation.test.ts). jsdom has no layout, and pointer events are
+ *  MouseEvents with a defined pointerId. */
 export const dispatchPointer = (
   target: Element,
   type: string,
