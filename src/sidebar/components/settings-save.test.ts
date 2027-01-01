@@ -302,6 +302,47 @@ describe("mergeSettingsForSavePreservingProjects webserver seed rebasing", () =>
     expect(merged.webServerPort).toBe(8765);
     expect(merged.webServerBind).toBe("127.0.0.1");
   });
+
+  const telegramSetting = (value: boolean | undefined) => {
+    const next = settings({ webServerSendUrlToTelegramOnStart: value });
+    if (value === undefined) delete next.webServerSendUrlToTelegramOnStart;
+    return next;
+  };
+
+  it.each<[boolean | undefined, boolean | undefined, boolean | undefined, boolean]>([
+    [true, true, false, false],
+    [undefined, true, false, false],
+    [undefined, undefined, false, false],
+    [false, false, undefined, true],
+    [true, false, true, false],
+    [undefined, false, true, false],
+    [false, true, false, true],
+  ])(
+    "merges webServerSendUrlToTelegramOnStart seed=%s draft=%s fresh=%s -> %s",
+    (seed, draft, fresh, expected) => {
+      const merged = mergeSettingsForSavePreservingProjects(
+        telegramSetting(draft),
+        telegramSetting(fresh),
+        telegramSetting(seed),
+      );
+      expect(merged.webServerSendUrlToTelegramOnStart).toBe(expected);
+    },
+  );
+
+  it.each<[boolean | undefined, boolean, boolean | undefined]>([
+    [false, true, false],
+    [true, false, true],
+    [undefined, false, undefined],
+  ])(
+    "keeps draft webServerSendUrlToTelegramOnStart=%s over fresh=%s in two-arg merge",
+    (draft, fresh, expected) => {
+      const merged = mergeSettingsForSavePreservingProjects(
+        telegramSetting(draft),
+        telegramSetting(fresh),
+      );
+      expect(merged.webServerSendUrlToTelegramOnStart).toBe(expected);
+    },
+  );
 });
 
 describe("mergeSettingsForSavePreservingProjects api-server seed rebasing", () => {

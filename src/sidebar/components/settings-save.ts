@@ -119,6 +119,11 @@ function webServerFields(draft: AppSettings, fresh: AppSettings, modalSeed: AppS
         webServerBind: Object.is(draft.webServerBind, modalSeed.webServerBind)
           ? fresh.webServerBind
           : draft.webServerBind,
+        webServerSendUrlToTelegramOnStart:
+          (draft.webServerSendUrlToTelegramOnStart ?? true) ===
+          (modalSeed.webServerSendUrlToTelegramOnStart ?? true)
+            ? (fresh.webServerSendUrlToTelegramOnStart ?? true)
+            : (draft.webServerSendUrlToTelegramOnStart ?? true),
       }
     : {};
 }

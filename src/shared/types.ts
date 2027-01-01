@@ -424,6 +424,7 @@ export interface AppSettings {
   webServerEnabled: boolean;
   webServerPort: number;
   webServerBind: string;
+  webServerSendUrlToTelegramOnStart?: boolean;
   apiServerEnabled: boolean;
   apiServerPort: number;
   apiServerBind: string;
