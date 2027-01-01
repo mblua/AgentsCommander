@@ -4,7 +4,7 @@
 //! `selection_default` submodules and re-exports their Tauri commands, inner functions and
 //! wire types. It holds no logic or state of its own; each submodule owns its part.
 
-mod wire;
+pub(crate) mod wire;
 pub use wire::{
     ApplyCodingAgentProfileSelectionRequest, ApplyCodingAgentProfileSelectionResult,
     ApplySelectionLockRemovalRequest, GetReplicaSelectionDefaultRequest,

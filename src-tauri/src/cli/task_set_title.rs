@@ -52,7 +52,7 @@ pub fn execute(args: TaskSetTitleArgs) -> i32 {
         }
     };
 
-    let is_root = match crate::cli::validate_cli_token(&args.token) {
+    let is_root = match crate::cli::token::validate_cli_token(&args.token) {
         Ok((_token, root)) => root,
         Err(msg) => {
             eprintln!("{msg}");

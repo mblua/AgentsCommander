@@ -14,6 +14,7 @@ pub mod api;
 pub mod capture;
 pub(crate) mod cleanup_diagnostics;
 pub mod cli;
+pub mod cli_stdout;
 pub mod commands;
 pub mod config;
 pub(crate) mod context_history;

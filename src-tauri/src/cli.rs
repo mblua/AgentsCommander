@@ -2,11 +2,11 @@
 //! submodule per verb, and `handle_cli`, which dispatches a parsed command
 //! and returns its exit code.
 //!
-//! It also owns the console helpers for CLI and startup output
+//! It also owns the console helpers for startup output
 //! (`attach_parent_console`, `present_fatal_startup_message`,
-//! `flush_outputs`, `cli_println!`), the token shape check
-//! `validate_cli_token` and the `plain-clear` verb's runner. It does not
-//! authorize tokens: the daemon mailbox does that for write-path verbs.
+//! `flush_outputs`) and the `plain-clear` verb's runner. The token shape check is in
+//! `token`. Nothing here authorizes tokens: the daemon mailbox does that for
+//! write-path verbs.
 
 pub(crate) mod agency_templates;
 mod api_client;
@@ -33,7 +33,6 @@ mod self_restart;
 mod self_switch;
 pub(crate) mod send;
 mod session_safety;
-pub(crate) mod stdout;
 mod task_append_body;
 pub(crate) mod task_ops;
 mod task_set_title;
@@ -41,6 +40,7 @@ pub(crate) mod team;
 mod telegram_send_image;
 mod telegram_transfer;
 pub(crate) mod terminal_snapshot;
+mod token;
 mod web_browser;
 #[cfg(target_os = "windows")]
 mod window_list;
@@ -48,33 +48,11 @@ mod window_list;
 mod window_screenshot;
 mod workgroup;
 
-pub use stdout::print_stdout;
+pub use crate::cli_stdout::print_stdout;
+pub use token::validate_cli_token;
 
 use crate::filesystem::{directories, documents};
 use clap::{Parser, Subcommand};
-
-/// Print to stdout with `BrokenPipe` tolerance. If the underlying write fails
-/// SPECIFICALLY with `io::ErrorKind::BrokenPipe` (typically because the
-/// consumer closed stdout early — `head`, captured pipe in PS without
-/// `Out-String`, etc.), exit the process cleanly with code 0 instead of
-/// panicking. ANY OTHER write error (`PermissionDenied`, `StorageFull`,
-/// `WriteZero`, `Interrupted`, `Other`, etc.) panics like `println!` does
-/// today — those are real failures and a silent exit-0 would let consumers
-/// believe an empty redirect target is a successful empty result.
-///
-/// Use this in CLI verbs anywhere we currently call `println!` for primary
-/// output (JSON results, status lines, response bodies). Continue using
-/// `eprintln!` for error / log output — stderr is rarely piped and the
-/// panic surface there is acceptable for now.
-#[macro_export]
-macro_rules! cli_println {
-    () => {{
-        $crate::cli::print_stdout(::std::format_args!(""));
-    }};
-    ($($arg:tt)*) => {{
-        $crate::cli::print_stdout(::std::format_args!($($arg)*));
-    }};
-}
 
 #[derive(Parser)]
 #[command(
@@ -401,54 +379,6 @@ pub fn present_fatal_startup_message(message: &str) {
 pub fn present_fatal_startup_message(message: &str) {
     eprintln!("{message}");
     flush_outputs();
-}
-
-/// CLI-side SHAPE validation for a session token. Returns `Ok((token_string, is_root))`
-/// on success, or an error message on failure. `is_root` is true when the token matches
-/// the persisted `settings.root_token` or `master-token.txt`.
-///
-/// This is NOT an authorization check. It only ensures the token exists and is parseable
-/// as a UUID (or matches the binary's root/master token). The real per-session token check
-/// happens at the daemon mailbox boundary (`phone::mailbox::process_message`), which
-/// calls `SessionManager::find_by_token` against the live in-memory session set.
-///
-/// Consequence: any valid UUID-shaped string passes this check. A UUID issued by a
-/// different binary instance will pass here but be rejected by the daemon's mailbox.
-/// Documented in `cli::Cli`'s `after_help` under TOKEN VALIDATION MODEL.
-pub fn validate_cli_token(token: &Option<String>) -> Result<(String, bool), String> {
-    let token = match token {
-        Some(t) if !t.is_empty() => t.clone(),
-        _ => {
-            return Err(
-                "Error: --token is required. In agent sessions, pass AGENTSCOMMANDER_TOKEN \
-                 from the environment. If it is unavailable, restart or respawn the session."
-                    .to_string(),
-            );
-        }
-    };
-
-    // Compare the persisted root token without generating, repairing or saving it.
-    let settings = crate::config::settings::load_settings_for_cli();
-    if settings.root_token.as_deref() == Some(&token) {
-        return Ok((token, true));
-    }
-
-    // Accept master token from persisted file
-    if crate::filesystem::master_token::matches(crate::config::config_dir().as_deref(), &token) {
-        return Ok((token, true));
-    }
-
-    // Otherwise must be a valid UUID (all session tokens are UUIDs)
-    if uuid::Uuid::parse_str(&token).is_err() {
-        return Err(
-            "Error: invalid token supplied. Expected a valid session token (UUID) or root token. \
-             In agent sessions, use AGENTSCOMMANDER_TOKEN from the environment. If validation \
-             keeps failing, restart or respawn the session."
-                .to_string(),
-        );
-    }
-
-    Ok((token, false))
 }
 
 /// Dispatch CLI subcommands. Returns exit code.

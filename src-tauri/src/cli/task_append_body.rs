@@ -92,7 +92,7 @@ pub fn execute(args: TaskAppendBodyArgs) -> i32 {
         }
     };
 
-    let is_root = match crate::cli::validate_cli_token(&args.token) {
+    let is_root = match crate::cli::token::validate_cli_token(&args.token) {
         Ok((_token, root)) => root,
         Err(msg) => {
             eprintln!("{msg}");
@@ -210,7 +210,7 @@ pub fn execute_set_body(args: TaskSetBodyArgs) -> i32 {
         }
     };
 
-    let is_root = match crate::cli::validate_cli_token(&args.token) {
+    let is_root = match crate::cli::token::validate_cli_token(&args.token) {
         Ok((_token, root)) => root,
         Err(msg) => {
             eprintln!("{msg}");
@@ -345,7 +345,7 @@ fn task_authorization(token: &str, root: &str) -> Result<(std::path::PathBuf, St
         )
     };
     let (_, is_master) =
-        crate::cli::validate_cli_token(&Some(token.to_owned())).map_err(|_| denied())?;
+        crate::cli::token::validate_cli_token(&Some(token.to_owned())).map_err(|_| denied())?;
     let sender = agent_name_from_root(root);
     if !is_master {
         let teams = crate::config::teams::discover_teams_for_cli();

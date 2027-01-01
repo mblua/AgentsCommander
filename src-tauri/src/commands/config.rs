@@ -79,7 +79,7 @@ pub(crate) use coding_agent_profile::{
     set_instance_profile_override_inner,
 };
 
-mod profile_selection;
+pub(crate) mod profile_selection;
 pub use profile_selection::{
     __cmd__apply_coding_agent_profile_selection, __cmd__apply_selection_lock_removal,
     __cmd__get_replica_selection_default, __cmd__preview_coding_agent_profile_selection,

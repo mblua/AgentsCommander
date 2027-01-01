@@ -299,7 +299,7 @@ fn serialize_lean_peers(peers: &[PeerInfo]) -> i32 {
 
 pub fn execute(args: ListPeersArgs) -> i32 {
     // Validate token before any discovery
-    if let Err(msg) = crate::cli::validate_cli_token(&args.token) {
+    if let Err(msg) = crate::cli::token::validate_cli_token(&args.token) {
         eprintln!("{msg}");
         return 1;
     }
@@ -346,7 +346,7 @@ pub fn execute_lean(args: ListPeersLeanArgs) -> i32 {
                 "Error: --token is required and must be a UUID-shaped session token.".to_string()
             })
     } else {
-        crate::cli::validate_cli_token(&args.token).map(|_| ())
+        crate::cli::token::validate_cli_token(&args.token).map(|_| ())
     };
     if let Err(message) = token_validation {
         eprintln!("{message}");

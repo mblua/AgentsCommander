@@ -52,7 +52,7 @@ pub fn execute(args: RaiseHandArgs) -> i32 {
         }
     };
 
-    let is_root = match crate::cli::validate_cli_token(&args.token) {
+    let is_root = match crate::cli::token::validate_cli_token(&args.token) {
         Ok((_t, r)) => r,
         Err(msg) => {
             eprintln!("{msg}");
