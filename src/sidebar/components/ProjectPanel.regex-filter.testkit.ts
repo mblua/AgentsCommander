@@ -2,8 +2,8 @@ import { FakeTransport } from "../../shared/testing/fake-transport";
 import { click, discovery } from "../../shared/testing/ui-harness";
 import type { AcLoopSummary, AgentConfig } from "../../shared/types";
 
-export const projectPath = "C:\\Project";
-export const workgroupPath = `${projectPath}\\.ac\\wg-2-dev-team`;
+export const projectPath = String.raw`C:\Project`;
+export const workgroupPath = String.raw`${projectPath}\.ac\wg-2-dev-team`;
 
 export function projectDiscovery() {
   return discovery({
@@ -24,13 +24,13 @@ export function projectDiscovery() {
         agents: [
           {
             name: "dev-webpage-ui",
-            path: `${workgroupPath}\\__agent_dev-webpage-ui`,
+            path: String.raw`${workgroupPath}\__agent_dev-webpage-ui`,
             repoPaths: [],
             isCoordinator: true,
           },
           {
             name: "dev-rust",
-            path: `${workgroupPath}\\__agent_dev-rust`,
+            path: String.raw`${workgroupPath}\__agent_dev-rust`,
             repoPaths: [],
             isCoordinator: false,
           },
@@ -57,7 +57,7 @@ export function twoWorkgroupDiscovery() {
         agents: [
           {
             name: "dev-webpage-ui",
-            path: `${workgroupPath}\\__agent_dev-webpage-ui`,
+            path: String.raw`${workgroupPath}\__agent_dev-webpage-ui`,
             repoPaths: [],
             isCoordinator: true,
           },
@@ -65,13 +65,13 @@ export function twoWorkgroupDiscovery() {
       },
       {
         name: "wg-3-ops-team",
-        path: `${projectPath}\\.ac\\wg-3-ops-team`,
+        path: String.raw`${projectPath}\.ac\wg-3-ops-team`,
         task: null,
         taskTitle: "Ops rotation",
         agents: [
           {
             name: "ops-lead",
-            path: `${projectPath}\\.ac\\wg-3-ops-team\\__agent_ops-lead`,
+            path: String.raw`${projectPath}\.ac\wg-3-ops-team\__agent_ops-lead`,
             repoPaths: [],
             isCoordinator: true,
           },

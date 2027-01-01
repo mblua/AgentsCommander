@@ -1,11 +1,9 @@
-export type AcProjectRefreshReason =
-  | "projectRegistered"
-  | "createAgentMatrix"
-  | "workgroupCreated"
-  | "workgroupRemoved"
-  | "teamMembershipChanged"
-  | "teamMembershipRemoved"
-  | string;
+/**
+ * "projectRegistered", "createAgentMatrix", "workgroupCreated", "workgroupRemoved",
+ * "teamMembershipChanged", "teamMembershipRemoved", or any other text: the
+ * compiler does not check it.
+ */
+export type AcProjectRefreshReason = string;
 
 export interface AcProjectRefreshRequestedPayload {
   id: string;

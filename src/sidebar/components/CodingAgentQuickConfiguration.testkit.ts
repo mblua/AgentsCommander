@@ -129,10 +129,9 @@ export function confirmButton(): HTMLButtonElement | null {
   return byTestId<HTMLButtonElement>("onboarding.confirm");
 }
 
-export function modalState(): string | null | undefined {
-  return document
-    .querySelector('[data-ac-testid="onboarding.modal"]')
-    ?.getAttribute("data-ac-state");
+export function modalState(): string | undefined {
+  return document.querySelector<HTMLElement>('[data-ac-testid="onboarding.modal"]')?.dataset
+    .acState;
 }
 
 export async function selectCodexAndConfirm(): Promise<void> {
@@ -222,8 +221,8 @@ export const failedLine = (key: string) => byTestId(`onboarding.agentPreset.${ke
 export const installRow = (key: string) =>
   card(key).parentElement!.querySelector(".onboarding-card-install");
 export const cardKeys = () =>
-  Array.from(document.querySelectorAll('[data-ac-role="agent-preset"]')).map((el) =>
-    el.getAttribute("data-ac-agent-key"),
+  Array.from(document.querySelectorAll<HTMLElement>('[data-ac-role="agent-preset"]')).map(
+    (el) => el.dataset.acAgentKey,
   );
 export const modal = () => byTestId("onboarding.modal")!;
 export const focusables = () =>
@@ -303,6 +302,6 @@ export function renderInstall(
 export async function mountReady(onCancel?: () => void): Promise<() => void> {
   const dispose = renderInstall(true, onCancel);
   await settle();
-  expect(installButton("codex")?.getAttribute("data-ac-state")).toBe("idle");
+  expect(installButton("codex")?.dataset.acState).toBe("idle");
   return dispose;
 }

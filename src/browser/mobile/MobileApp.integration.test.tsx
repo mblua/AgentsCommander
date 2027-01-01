@@ -512,7 +512,7 @@ describe("MobileApp & BrowserApp viewport integration (P07)", () => {
       expect(fake.callsFor("room_stops_list").length).toBeGreaterThan(0);
       expect(fake.callsFor("room_stops_mark").length).toBeGreaterThan(0);
       expect(fake.callsFor("get_replay_snapshot").length).toBeGreaterThan(0);
-      expect(fake.callsFor("restart_session").length).toBe(1);
+      expect(fake.callsFor("restart_session")).toHaveLength(1);
     },
   );
 
