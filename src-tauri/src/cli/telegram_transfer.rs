@@ -12,7 +12,7 @@ use clap::{ArgGroup, Args};
 use uuid::Uuid;
 
 use crate::cli::self_clear::resolve_self_clear_sender;
-use crate::cli::validate_cli_token;
+use crate::cli::token::validate_cli_token;
 use crate::config::{agent_local_dir_name, config_dir};
 use crate::filesystem::{app_outbox_pointer, directories, documents};
 use crate::phone::types::{

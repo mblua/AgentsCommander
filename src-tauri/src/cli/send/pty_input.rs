@@ -7,6 +7,7 @@ use uuid::Uuid;
 
 use super::arguments::SendArgs;
 use super::project::derive_root_project_dir;
+use crate::cli::token::validate_cli_token;
 use crate::phone::types::OutboxMessage;
 
 pub(super) fn read_bounded_pty_input<R: Read>(reader: R) -> Result<String, &'static str> {
@@ -246,7 +247,7 @@ pub(super) fn execute_pty_input(args: SendArgs, root: String, text: String) -> i
     let Ok(requested_agent) = pty_requested_agent(&args, &text) else {
         return 1;
     };
-    let (token, master_or_root_credential) = match crate::cli::validate_cli_token(&args.token) {
+    let (token, master_or_root_credential) = match validate_cli_token(&args.token) {
         Ok(value) => value,
         Err(error) => {
             eprintln!("{error}");

@@ -133,7 +133,7 @@ pub fn execute(args: PurgeWgArgs) -> i32 {
         }
     };
 
-    if let Err(msg) = crate::cli::validate_cli_token(&args.token) {
+    if let Err(msg) = crate::cli::token::validate_cli_token(&args.token) {
         log::error!("{msg}");
         eprintln!("{msg}");
         return 1;

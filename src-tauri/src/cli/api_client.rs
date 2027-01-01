@@ -81,7 +81,7 @@ pub fn execute(args: ApiClientArgs) -> i32 {
 /// for both the persisted `root_token` and `master-token.txt`; a session UUID
 /// passes shape validation but returns `is_root = false`, so it is rejected.
 fn host_authority_ok(token: &Option<String>) -> bool {
-    matches!(crate::cli::validate_cli_token(token), Ok((_, true)))
+    matches!(crate::cli::token::validate_cli_token(token), Ok((_, true)))
 }
 
 fn registry_path() -> Result<std::path::PathBuf, i32> {
