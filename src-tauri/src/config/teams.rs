@@ -335,9 +335,10 @@ pub(crate) struct PeerInfo {
     ///   "active"   — `SessionStatus::Active` (focused session)
     ///   "running"  — `SessionStatus::Running`
     ///   "idle"     — `SessionStatus::Idle`
-    ///   "waiting"  — any matching session has `waiting_for_input==true`
-    ///                (overrides underlying `SessionStatus`, mirrors
-    ///                `replicaDotClass()` at ProjectPanel.tsx:60)
+    ///   "waiting"  — matching live session (`Active`, `Running`, or `Idle`)
+    ///                with `waiting_for_input == true` (an `Exited` row still
+    ///                reports `"exited"`, mirroring `sessionActivity()` in
+    ///                `session-activity.ts`)
     ///   "exited"   — `SessionStatus::Exited(_)`
     ///   "none"     — no session matches this peer (WG peers match by
     ///                name+cwd, non-WG peers match by cwd only)
@@ -345,7 +346,8 @@ pub(crate) struct PeerInfo {
     /// UUID of the matched session, when one was found.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) session_id: Option<String>,
-    /// True if the matched session has `waiting_for_input`.
+    /// True if the matched live session has `waiting_for_input`; false when
+    /// the session is exited or no session matches.
     pub(crate) waiting_for_input: bool,
     /// True when the matched session is parked on a blocking terminal
     /// menu (a folder-trust prompt detected by the #1646/#1647 menu guard).
