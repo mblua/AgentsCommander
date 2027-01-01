@@ -722,12 +722,8 @@ where
     loop {
         let snapshot = ws_handle.snapshot();
         let (bind, port) = match (&snapshot.lifecycle, snapshot.endpoint.as_ref()) {
-            (WebServerLifecycle::Stopped, _) => configured_fallback.clone(),
+            (WebServerLifecycle::Stopped, _) | (_, None) => configured_fallback.clone(),
             (_, Some(endpoint)) => endpoint.clone(),
-            (WebServerLifecycle::Starting | WebServerLifecycle::Stopping, None) => {
-                configured_fallback.clone()
-            }
-            (WebServerLifecycle::Running, None) => configured_fallback.clone(),
         };
         let listening = match web_server_probe_addr(&bind, port) {
             Ok(addr) => probe(addr).await,

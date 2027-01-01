@@ -120,10 +120,7 @@ struct Payload {
 
 fn extract_payload(bound_root: &str, req: &SendRequest) -> Result<Payload, ApiError> {
     match (&req.message.send, &req.message.inline) {
-        (Some(_), Some(_)) => Err(ApiError::BadRequest(
-            "exactly one of message.send or message.inline is required".to_string(),
-        )),
-        (None, None) => Err(ApiError::BadRequest(
+        (Some(_), Some(_)) | (None, None) => Err(ApiError::BadRequest(
             "exactly one of message.send or message.inline is required".to_string(),
         )),
         (None, Some(inline)) => {
