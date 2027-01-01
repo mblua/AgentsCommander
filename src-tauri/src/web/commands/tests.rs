@@ -163,6 +163,7 @@ fn test_agent(id: &str) -> crate::config::settings::AgentConfig {
         instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
+        response_close_helpers: Default::default(),
         blocking_menus: None,
         backend: Default::default(),
     }

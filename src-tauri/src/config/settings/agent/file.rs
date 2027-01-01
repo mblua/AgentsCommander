@@ -243,6 +243,7 @@ pub(crate) fn agent_file_decode(
                 preflight: None,
                 preflight_timeout_seconds: None,
                 context_regex: None,
+                response_close_helpers: Default::default(),
                 blocking_menus: None,
                 order: None,
                 backend: AgentBackendConfig::default(),

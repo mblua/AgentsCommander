@@ -468,3 +468,22 @@ fn agent_file_edit_keeps_existing_duplicates() {
         assert_eq!(after["agents"][1]["label"], "Renamed");
     }
 }
+
+// #6299: the catalog is shared through Git, so it never approves helpers.
+#[test]
+fn response_close_helpers_are_editable_only_in_the_registered_file() {
+    let helpers = json!([{"pattern":"codebase-memory-mcp","enabled":true}]);
+    let set = identity_upsert("one", json!({"responseCloseHelpers":helpers}));
+    let clear = identity_upsert("one", json!({"responseCloseHelpers":null}));
+    let raw = identity_file(true, &[("one", "One", "tool")]);
+    let after = prepare_agent_file_edits(&raw, true, &set).unwrap();
+    assert_eq!(after["agents"][0]["responseCloseHelpers"], helpers);
+    let cleared = prepare_agent_file_edits(&after, true, &clear).unwrap();
+    assert!(cleared["agents"][0].get("responseCloseHelpers").is_none());
+
+    let catalog = identity_file(false, &[("one", "One", "tool")]);
+    for edit in [&set, &clear] {
+        let error = prepare_agent_file_edits(&catalog, false, edit).unwrap_err();
+        assert!(error.contains("uneditablePatchKey"), "{error}");
+    }
+}

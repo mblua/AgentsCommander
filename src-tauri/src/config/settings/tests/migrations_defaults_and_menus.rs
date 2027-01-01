@@ -575,6 +575,7 @@ fn context_regex_round_trips_as_camel_case() {
         preflight_timeout_seconds: None,
         instructions_max_bytes: None,
         context_regex: None,
+        response_close_helpers: Default::default(),
         ..agent
     };
     let back = serde_json::to_string(&cleared).expect("serializes");
@@ -763,6 +764,7 @@ pub(super) fn agent_1757(
         instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
+        response_close_helpers: Default::default(),
         blocking_menus,
         backend: Default::default(),
     }

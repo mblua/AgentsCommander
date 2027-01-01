@@ -93,6 +93,7 @@ fn agent_with_order(id: &str, order: Option<u32>) -> AgentConfig {
         instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
+        response_close_helpers: Default::default(),
         blocking_menus: None,
         backend: Default::default(),
     }
@@ -118,6 +119,7 @@ fn settings_with_single_agent() -> AppSettings {
             instructions_max_bytes: None,
             config_seed: None,
             context_regex: None,
+            response_close_helpers: Default::default(),
             blocking_menus: None,
             backend: Default::default(),
         }],

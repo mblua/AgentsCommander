@@ -10,6 +10,7 @@ pub(crate) mod file;
 mod help;
 mod instance;
 mod profile;
+mod response_close_helper;
 
 use super::{default_true, AppSettings, ConfigSeedConfig};
 #[cfg(test)]
@@ -118,6 +119,7 @@ pub use profile::{
 };
 #[cfg(test)]
 pub(crate) use profile::{bootstrap_identity_revision, is_profile_gap, validate_profile_orphans};
+use response_close_helper::ResponseCloseHelpers;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
@@ -215,6 +217,9 @@ pub struct AgentConfig {
     /// workgroup coordinator, but it never drives remedial or destructive session action.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_regex: Option<String>,
+    /// #6299 - child processes that do not block this agent's response close (Linux).
+    #[serde(default, skip_serializing_if = "ResponseCloseHelpers::is_empty")]
+    pub response_close_helpers: ResponseCloseHelpers,
     /// #1905 - legacy. Read by `export_blocking_menus_to_local_file`, which moves it to
     /// `settings-blocking-menus.local.json` and sets it to `None`, and by the menu guard as
     /// layer 0 while it is still present. No production writer sets `Some`.
@@ -286,6 +291,8 @@ pub(crate) struct AgentConfigWire {
     pub config_seed: Option<ConfigSeedConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_regex: Option<String>,
+    #[serde(default)]
+    pub response_close_helpers: ResponseCloseHelpers,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocking_menus: Option<Vec<BlockingMenuEntry>>,
     #[serde(
@@ -325,6 +332,7 @@ impl<'de> Deserialize<'de> for AgentConfig {
             instructions_max_bytes: wire.instructions_max_bytes,
             config_seed: wire.config_seed,
             context_regex: wire.context_regex,
+            response_close_helpers: wire.response_close_helpers,
             blocking_menus: wire.blocking_menus,
             order: wire.order,
             backend: wire.backend,

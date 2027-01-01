@@ -482,6 +482,7 @@ fn precedence_is_local_then_remote_then_shipped() {
         instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
+        response_close_helpers: Default::default(),
         blocking_menus: Some(vec![x.clone()]),
         backend: Default::default(),
     };
