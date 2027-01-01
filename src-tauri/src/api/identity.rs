@@ -114,7 +114,7 @@ impl std::fmt::Debug for VerifiedBoundContainerCoordinator {
 }
 
 pub async fn verify_live_bound_container_coordinator(
-    state: &crate::api::ApiState,
+    state: &crate::api::state::ApiState,
     proof: InitialApiCredentialProof,
 ) -> Result<VerifiedBoundContainerCoordinator, BoundContainerCoordinatorError> {
     let session_id = crate::phone::types::parse_canonical_uuid_v4(&proof.bound_session_id)
@@ -192,7 +192,7 @@ pub async fn verify_live_bound_container_coordinator(
 }
 
 pub fn verify_final_bound_container_coordinator(
-    state: &crate::api::ApiState,
+    state: &crate::api::state::ApiState,
     authority: &VerifiedBoundContainerCoordinator,
     fresh: &crate::api::auth::ApiClientFreshGuard,
 ) -> bool {
@@ -271,7 +271,7 @@ fn pty_authority_error(code: crate::phone::types::PtyInputReasonCode) -> ApiErro
 }
 
 pub async fn verify_live_pty_input_authority(
-    state: &crate::api::ApiState,
+    state: &crate::api::state::ApiState,
     proof: InitialApiCredentialProof,
 ) -> Result<VerifiedApiPtyAuthority, ApiError> {
     let authority = verify_live_bound_container_coordinator(state, proof)

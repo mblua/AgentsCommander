@@ -13,8 +13,9 @@ use uuid::Uuid;
 use crate::api::actuation;
 use crate::api::auth::SCOPE_LIST_PEERS;
 use crate::api::error::ApiError;
+use crate::api::handlers;
 use crate::api::schema::{PeersResponse, API_VERSION};
-use crate::api::{handlers, ApiState};
+use crate::api::state::ApiState;
 
 /// Axum entry point for `GET /api/v1/peers`.
 pub async fn handle(
