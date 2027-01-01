@@ -6,9 +6,17 @@
 
 use std::path::{Path, PathBuf};
 
-use super::codec::decode_instance_relative;
-use super::identity::{
-    compare_dirs, display_canonical, CandidateResolver, DirectoryIdentity, SameDir, SideOutcome,
+mod codec;
+mod identity;
+
+#[cfg(not(test))]
+use codec::decode_instance_relative;
+pub(crate) use codec::encode_instance_relative;
+#[cfg(test)]
+pub(crate) use codec::{decode_instance_relative, RelDecodeError};
+use identity::{compare_dirs, SameDir};
+pub(crate) use identity::{
+    display_canonical, CandidateResolver, DirectoryIdentity, FsCandidateResolver, SideOutcome,
     SideStatus,
 };
 /// Mirrors the frontend `normalizePath` at

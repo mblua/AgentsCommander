@@ -7,13 +7,18 @@
 //! Owns the save op-id counter. Errors live in `save/error.rs`, the file lock in
 //! `save/lock.rs`, narrow disk operations in `save/disk.rs`, the value builder in `save/value.rs`.
 
-use super::{
-    empty_project_transaction, normalize_agent_order, select_project_source_locked, settings_path,
-    validate_non_project_settings, write_pre_384_v1_backup, AppSettings, ProjectWriteMode,
-    StartupAgentRows, FIELD_PROJECT_PATH,
+use super::agent::{normalize_agent_order, StartupAgentRows};
+use super::load::write_pre_384_v1_backup;
+use super::naming::settings_path;
+#[cfg(test)]
+use super::project_path::project_migration_error;
+use super::project_path::{
+    empty_project_transaction, select_project_source_locked, validate_non_project_settings,
+    ProjectWriteMode, FIELD_PROJECT_PATH,
 };
 #[cfg(test)]
-use super::{project_migration_error, reconcile_project_state_to_path};
+use super::reconcile_project_state_to_path;
+use super::schema::AppSettings;
 use crate::config::instance_artifacts::SETTINGS_FILE_NAME;
 use crate::filesystem::settings_file;
 use serde_json::{Map, Value};

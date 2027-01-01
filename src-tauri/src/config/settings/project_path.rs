@@ -1,37 +1,22 @@
-use super::project_path as projects;
+use super::agent::{registered_profiles_for_read, AGENTS_INSTANCE_KEYS};
+use super::agent_schema::CONFIGURATION_COMMAND_PAIRS;
+use super::field::{MainWindowDisplayState, WindowGeometry};
+use super::project_state as projects;
+use super::project_state::{
+    ProjectPathPersistenceState, ProjectSource, RawJsonField, RawPair, RawStringField, RepairKind,
+    ResolvedPair, SideOutcome, SideStatus, StructuralIssue,
+};
 #[cfg(test)]
-use super::{
+use super::save::{
     project_state_has_structural, report_settings_save_error, save_settings_value_locked,
     SettingsSaveReportSurface,
 };
-use super::{
-    registered_profiles_for_read, AppSettings, MainWindowDisplayState, WindowGeometry,
-    AGENTS_INSTANCE_KEYS, CONFIGURATION_COMMAND_PAIRS,
-};
+use super::schema::AppSettings;
 use crate::config::local_overlay::{DerivedIdClosure, LocalSettingsOverlay};
 use crate::filesystem::settings_sources;
-pub(crate) use resolution::{
-    ProjectPathPersistenceState, ProjectSource, RawJsonField, RawPair, RawStringField, RepairKind,
-    ResolvedPair, StructuralIssue,
-};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-mod codec;
-mod identity;
-mod resolution;
-pub(crate) use codec::encode_instance_relative;
-#[cfg(test)]
-pub(crate) use codec::{decode_instance_relative, RelDecodeError};
-pub(crate) use identity::display_canonical;
-#[cfg(test)]
-pub(crate) use identity::DirectoryIdentity;
-pub(crate) use identity::{CandidateResolver, FsCandidateResolver, SideOutcome, SideStatus};
-pub(crate) use resolution::resolve_registrations;
-pub(crate) use resolution::IssueKind;
-
-pub(crate) use resolution::normalize_for_compare;
 
 mod migration;
 pub(crate) mod transaction;

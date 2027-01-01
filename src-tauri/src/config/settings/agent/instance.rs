@@ -8,33 +8,30 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use crate::filesystem::settings_sources;
-mod layer;
 mod overlay;
-pub(crate) use self::layer::{
-    agents_layer_unreadable_for_dir, agents_unreadable_cli_error, agents_unreadable_session_error,
-    agents_unreadable_startup_notice, try_with_agents_layer_publication_state, AgentsLayerState,
-};
 
-#[cfg(test)]
-use super::super::project_atomic_checkpoint;
-use super::super::replace_settings_file_atomic;
-use super::super::{
-    next_settings_save_op_id, read_disk_object_for_write_typed, refresh_physical_pair_id_hashes,
-    serialize_settings_component, validate_physical_identity_delta, AgentsInstanceRead,
-    AppSettings, CodingAgentProfilesConfig, ProjectWriteMode, SettingsFileLock, SettingsSaveError,
-    SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage, OVERLAY_KEY_AGENTS,
+use super::super::agent_schema::AgentConfig;
+use super::super::agents_layer::{
+    agents_unreadable_startup_notice, apply_agents_layer_state, AgentsLayerState,
 };
+use super::super::load::AgentsInstanceRead;
+use super::super::project_path::{ProjectWriteMode, OVERLAY_KEY_AGENTS};
+#[cfg(test)]
+use super::super::save::project_atomic_checkpoint;
+use super::super::save::replace_settings_file_atomic;
+use super::super::save::{
+    next_settings_save_op_id, read_disk_object_for_write_typed, serialize_settings_component,
+    SettingsFileLock, SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason,
+    SettingsSaveStage,
+};
+use super::super::schema::{AppSettings, CodingAgentProfilesConfig};
+use super::super::source::{refresh_physical_pair_id_hashes, validate_physical_identity_delta};
 use super::{
     duplicate_profile_document, registered_profile_raw_gate, registered_profiles_for_read,
-    retain_configuration_commands, AgentConfig, StartupAgentRows,
+    retain_configuration_commands, StartupAgentRows,
 };
 use crate::config::instance_artifacts::{
     AGENTS_INSTANCE_FILE_NAME, SETTINGS_LOCAL_OVERRIDE_FILE_NAME,
-};
-#[cfg(test)]
-pub(crate) use layer::{
-    hold_agents_layer_state_for_test, try_with_agents_layer_publication_state_in,
-    AgentsPublicationLockError,
 };
 #[cfg(test)]
 pub(crate) use overlay::absent_main_overlay_comparison;
@@ -82,7 +79,7 @@ pub(crate) fn set_agents_layer_state(
     settings_path: &Path,
     state: AgentsLayerState,
 ) {
-    self::layer::apply_agents_layer_state(&mut settings.agents_layer, settings_path, state);
+    apply_agents_layer_state(&mut settings.agents_layer, settings_path, state);
 }
 
 /// (B3, option C) - the agents layer's state from the file alone, for the

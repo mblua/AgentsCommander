@@ -6,17 +6,23 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::super::super::{
+use super::super::super::agent_schema::{
+    empty_profile_cell, AgentConfig, ProfileCellConfig, ProfileSlotConfig,
+    CONFIGURATION_COMMAND_PAIRS,
+};
+use super::super::super::project_path::{
+    OVERLAY_DERIVED_ID_CLOSURES, OVERLAY_INELIGIBLE_DISK_KEYS, OVERLAY_INELIGIBLE_LEGACY_KEYS,
+};
+use super::super::super::schema::{AppSettings, CodingAgentProfilesConfig};
+use super::super::super::source::{
     configuration_identity, configuration_identity_debug, raw_entries, refresh_agent_id_hashes,
-    refresh_pair_id_hashes, AppSettings, CodingAgentProfilesConfig, OVERLAY_DERIVED_ID_CLOSURES,
-    OVERLAY_INELIGIBLE_DISK_KEYS, OVERLAY_INELIGIBLE_LEGACY_KEYS,
+    refresh_pair_id_hashes,
 };
 use super::super::{
-    canonical_profile_source, comparable_agent, empty_profile_cell, finalize_agent_order,
-    normalized_profile_cells, physical_profile_rows, physical_profile_sets,
-    project_physical_profiles, registered_profiles_for_read, repair_coding_agent_profiles_config,
-    retain_configuration_commands_with_startup, AgentConfig, ProfileCellConfig, ProfileSlotConfig,
-    RegisteredProfileDocument, StartupAgentRows, CONFIGURATION_COMMAND_PAIRS,
+    canonical_profile_source, comparable_agent, finalize_agent_order, normalized_profile_cells,
+    physical_profile_rows, physical_profile_sets, project_physical_profiles,
+    registered_profiles_for_read, repair_coding_agent_profiles_config,
+    retain_configuration_commands_with_startup, RegisteredProfileDocument, StartupAgentRows,
 };
 use super::{agents_instance_path, AGENTS_INSTANCE_KEYS};
 use crate::config::instance_artifacts::SETTINGS_LOCAL_OVERRIDE_FILE_NAME;

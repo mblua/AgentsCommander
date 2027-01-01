@@ -6,19 +6,23 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::super::super::{
-    apply_project_decode_to_value, production_instance_base, read_disk_object_for_write_typed,
-    AppSettings, CodingAgentProfilesConfig, SettingsSaveError, SettingsSaveStage,
-    OVERLAY_DERIVED_ID_CLOSURES, OVERLAY_INELIGIBLE_DISK_KEYS, OVERLAY_INELIGIBLE_LEGACY_KEYS,
+use super::super::super::agent_schema::empty_profile_cell;
+use super::super::super::agent_schema::{AgentConfig, CONFIGURATION_COMMAND_PAIRS};
+use super::super::super::agents_layer::AgentsLayerState;
+use super::super::super::project_path::{
+    apply_project_decode_to_value, production_instance_base, OVERLAY_DERIVED_ID_CLOSURES,
+    OVERLAY_INELIGIBLE_DISK_KEYS, OVERLAY_INELIGIBLE_LEGACY_KEYS,
 };
+use super::super::super::project_state as projects;
+use super::super::super::save::{
+    read_disk_object_for_write_typed, SettingsSaveError, SettingsSaveStage,
+};
+use super::super::super::schema::{AppSettings, CodingAgentProfilesConfig};
 use super::super::{
     agents_instance_groups, agents_instance_path, read_agents_instance_file,
-    restore_codex_home_carrier, set_agents_layer_state, AgentConfig, AgentsLayerState,
-    CONFIGURATION_COMMAND_PAIRS,
+    restore_codex_home_carrier, set_agents_layer_state,
 };
-use super::empty_profile_cell;
 use crate::config::local_overlay::LocalSettingsOverlay;
-use crate::config::settings::project_path as projects;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;

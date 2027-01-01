@@ -6,6 +6,7 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+use super::super::schema::{unavailable_project_settings, AppSettings};
 #[cfg(test)]
 use super::PROJECT_SOURCE_CAPTURE_HOOK;
 use super::{
@@ -15,17 +16,16 @@ use super::{
     parse_settings_with_startup, production_instance_base, project_migration_error_labeled,
     projects, read_raw_project_source_labeled_with_limit, recheck_registered_profile_gate,
     report_settings_save_error, select_project_source_at_labeled_path_with_limit,
-    set_agents_layer_state, unavailable_project_settings, AppSettings, Map, Path,
-    RegisteredProfileProblemKind, SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason,
-    SettingsSaveReportSurface, SettingsSaveStage, StartupAgentRows, Value, FIELD_ARCHIVED,
-    FIELD_ARCHIVED_REL, FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL,
-    FIELD_PROJECT_PATH_REL,
+    set_agents_layer_state, Map, Path, RegisteredProfileProblemKind, SettingsSaveError,
+    SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveReportSurface, SettingsSaveStage,
+    StartupAgentRows, Value, FIELD_ARCHIVED, FIELD_ARCHIVED_REL, FIELD_PROJECT_PATH,
+    FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,
 };
 use crate::config::settings::agent::RegisteredProfileCapture;
 use crate::filesystem::settings_file;
 
 #[cfg(test)]
-use crate::config::settings::select_project_source_locked;
+use super::super::project_path::select_project_source_locked;
 
 /// (D5): `settings_path` is `Some` on every production loader and `None` on
 /// the in-module test call sites. `None` means "no overlay lookup".
@@ -414,10 +414,11 @@ fn lock_rejected_capture(
     }
 }
 
+use super::super::schema::unknown_path_defaults;
 use crate::config::settings::load::{
     adopt_orphaned_profiles, apply_issue_248_migration, default_zoom, refresh_pair_id_hashes,
-    repair_coding_agent_profiles_config, settings_path, unknown_path_defaults,
-    OVERLAY_KEY_MAIN_ALWAYS_ON_TOP, OVERLAY_KEY_MAIN_GEOMETRY, OVERLAY_KEY_MAIN_ZOOM,
+    repair_coding_agent_profiles_config, settings_path, OVERLAY_KEY_MAIN_ALWAYS_ON_TOP,
+    OVERLAY_KEY_MAIN_GEOMETRY, OVERLAY_KEY_MAIN_ZOOM,
 };
 
 /// CLI-only variant of `load_settings`. Reads disk and applies the same

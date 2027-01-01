@@ -3,19 +3,24 @@
 //! and composes them into `AppSettings` through the same parsers the loaders use.
 //! Never creates directories, migrates or writes. Locking and lifecycle live in `owner.rs`.
 
+use super::super::agent::{agents_instance_path, parse_agents_instance_contents};
+use super::super::agent_schema::CONFIGURATION_COMMAND_PAIRS;
+use super::super::load::compose_settings_parts;
+use super::super::project_path::{
+    project_paths_path, raw_project_source_from_bytes, select_project_source_from_raw,
+    OVERLAY_DERIVED_ID_CLOSURES, OVERLAY_INELIGIBLE_DISK_KEYS, OVERLAY_INELIGIBLE_LEGACY_KEYS,
+};
+use super::super::save::{io_error_kind_as_str, SettingsSaveError};
+use super::super::schema::{
+    repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
+    AppSettings,
+};
 use super::{
     owner_save_error_text, CapturePolicy, SettingsOperationGuard, SettingsOwnerCounters,
     SettingsOwnerError,
 };
 use crate::config::instance_artifacts::SETTINGS_LOCAL_OVERRIDE_FILE_NAME;
 use crate::config::local_overlay::LocalSettingsOverlay;
-use crate::config::settings::{
-    agents_instance_path, compose_settings_parts, io_error_kind_as_str,
-    parse_agents_instance_contents, project_paths_path, raw_project_source_from_bytes,
-    repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
-    select_project_source_from_raw, AppSettings, SettingsSaveError, CONFIGURATION_COMMAND_PAIRS,
-    OVERLAY_DERIVED_ID_CLOSURES, OVERLAY_INELIGIBLE_DISK_KEYS, OVERLAY_INELIGIBLE_LEGACY_KEYS,
-};
 use crate::filesystem::settings_file;
 use serde_json::Value;
 use std::path::{Path, PathBuf};

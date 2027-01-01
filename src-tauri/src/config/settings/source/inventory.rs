@@ -4,13 +4,15 @@
 //! `SourceInventoryProof::validate` rechecks directories, slots and origin before each step.
 //! Original-evidence and resume checks live in `source/proof.rs`.
 
-use super::super::raw_configuration_command;
-use super::super::AppSettings;
-use super::super::CodingAgentEnv;
-use super::super::IdentityReferenceError;
-use super::super::IdentityReferencePacket;
-use super::super::IdentityReferencePhysicalState;
-use super::super::ProfileCellConfig;
+use super::super::agent_schema::raw_configuration_command;
+use super::super::agent_schema::CodingAgentEnv;
+use super::super::agent_schema::ProfileCellConfig;
+use super::super::schema::AppSettings;
+use super::super::source_ref::SourceFamily;
+use super::super::source_ref::SourceKind;
+use super::super::source_ref::SourceRef;
+use super::super::source_ref::SourceRole;
+use super::super::source_ref::SourceScope;
 use super::coordination::read_own_source_journal;
 use super::coordination::IdentityWriteLease;
 use super::coordination::SourceLocalInventory;
@@ -38,18 +40,16 @@ use super::ConfigurationRef;
 use super::SourceCoordinationError;
 use super::SourceDiscoveredTargetEvidence;
 use super::SourceDiscoveryWitness;
-use super::SourceFamily;
 use super::SourceIdentityMapping;
 use super::SourceInventoryTarget;
-use super::SourceKind;
 use super::SourceMembershipTopology;
 use super::SourceOriginalInventoryEvidence;
 use super::SourceOriginalSlot;
 use super::SourcePreparationError;
-use super::SourceRef;
 use super::SourceRevision;
-use super::SourceRole;
-use super::SourceScope;
+use crate::config::local_config_io::PairReservation as IdentityReferencePacket;
+use crate::config::local_config_io::PhysicalState as IdentityReferencePhysicalState;
+use crate::config::local_config_io::PreparedPairError as IdentityReferenceError;
 use crate::filesystem::settings_sources;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -194,7 +194,7 @@ fn decode_source_after_agents(
             profiles.profiles_by_agent,
         ))
     } else {
-        let catalog = crate::config::settings::parse_catalog_schema2(serialized_after)
+        let catalog = super::super::agent::parse_catalog_schema2(serialized_after)
             .map_err(|_| SourcePreparationError::InvalidCandidate)?;
         Ok((
             catalog

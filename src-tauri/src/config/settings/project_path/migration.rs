@@ -6,11 +6,12 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::super::{
-    next_settings_save_op_id, rotate_settings_backups_labeled, write_value_atomic_labeled,
-    AppSettings, SettingsFileLock, SettingsSaveError, SettingsSaveLegacyOutward,
-    SettingsSaveReason, SettingsSaveStage,
+use super::super::load::rotate_settings_backups_labeled;
+use super::super::save::{
+    next_settings_save_op_id, write_value_atomic_labeled, SettingsFileLock, SettingsSaveError,
+    SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage,
 };
+use super::super::schema::AppSettings;
 use super::{
     FIELD_ARCHIVED, FIELD_ARCHIVED_REL, FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS,
     FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,

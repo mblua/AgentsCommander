@@ -15,19 +15,30 @@ pub(crate) mod edit;
 pub(crate) use self::authority::{
     list_agent_files, read_agent_file_snapshot, AGENT_FILE_CHECKPOINT,
 };
-use super::super::{
-    decode_registered_raw, refresh_agent_id_hashes, refresh_pair_id_hashes, source_bytes_revision,
-    source_diagnostic, validate_agent_command_text, validate_config_seed_dest, validate_env_rows,
-    AppSettings, CodingAgentEnv, CodingAgentProfilesConfig, ConfigSeedConfig, ProfileCellConfig,
-    SourceAvailability, SourceCapabilities, SourceDiagnostic, SourceKind, SourceReadContext,
-    SourceRef, SourceRevision, SourceScope, SourceSelectionTicket, SETTINGS_CAPTURE_LIMIT,
+use super::super::agent_schema::{
+    deserialize_present_command, select_configuration_command, AgentFileSourcePreferences,
 };
+use super::super::agent_schema::{
+    is_valid_profile_letter, AgentBackendConfig, AgentConfig, ProfileSlotConfig,
+};
+use super::super::agent_schema::{CodingAgentEnv, ProfileCellConfig};
+use super::super::field::ConfigSeedConfig;
+use super::super::load::validate_config_seed_dest;
+use super::super::owner::SETTINGS_CAPTURE_LIMIT;
+use super::super::schema::{AppSettings, CodingAgentProfilesConfig};
+use super::super::source::{
+    decode_registered_raw, refresh_agent_id_hashes, refresh_pair_id_hashes, source_bytes_revision,
+    source_diagnostic, SourceAvailability, SourceCapabilities, SourceDiagnostic, SourceReadContext,
+    SourceRevision, SourceSelectionTicket,
+};
+use super::super::source::{pair_identity, pair_identity_debug};
+use super::super::source_ref::{SourceKind, SourceRef, SourceScope};
 use super::profile::PhysicalProfileSets;
 use super::{
-    duplicate_profile_document, is_valid_profile_letter, physical_profile_sets, profile_container,
-    project_physical_profiles, validate_agent_commands, AgentBackendConfig, AgentConfig,
-    ProfileSlotConfig, RegisteredProfileCapture,
+    duplicate_profile_document, physical_profile_sets, profile_container,
+    project_physical_profiles, validate_agent_commands, RegisteredProfileCapture,
 };
+use super::{validate_agent_command_text, validate_env_rows};
 use crate::config::catalog_format::{
     parse_strict_json, validate_catalog_key, validate_update_command_string,
 };
@@ -41,16 +52,6 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::path::Path;
-
-// E2432 P02: finite physical-file APIs. These do not activate the broad source protocol.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AgentFileSourcePreferences {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub settings: Option<SourceRef>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub picker: Option<SourceRef>,
-}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -532,17 +533,6 @@ pub(crate) fn agent_file_sources_reply(
     })
 }
 
-// Only the ordinary optional field is lenient; captured raw authority stays strict.
-pub(crate) fn deserialize_agent_file_source_preferences<'de, D>(
-    deserializer: D,
-) -> Result<Option<AgentFileSourcePreferences>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let raw = Option::<Value>::deserialize(deserializer)?;
-    Ok(raw.and_then(|value| serde_json::from_value(value).ok()))
-}
-
 pub(crate) fn default_true() -> bool {
     true
 }
@@ -656,15 +646,12 @@ pub(crate) struct CodingAgentDefinitionWire {
     pub label: String,
     pub description: String,
     pub color: String,
-    #[serde(
-        default,
-        deserialize_with = "crate::config::settings::deserialize_present_command"
-    )]
+    #[serde(default, deserialize_with = "deserialize_present_command")]
     pub command: Option<String>,
     #[serde(
         default,
         rename = "baseCommand",
-        deserialize_with = "crate::config::settings::deserialize_present_command"
+        deserialize_with = "deserialize_present_command"
     )]
     pub canonical_command: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -693,7 +680,7 @@ impl<'de> Deserialize<'de> for CodingAgentDefinition {
         D: serde::Deserializer<'de>,
     {
         let wire = CodingAgentDefinitionWire::deserialize(deserializer)?;
-        let command = crate::config::settings::select_configuration_command(
+        let command = select_configuration_command(
             wire.canonical_command.as_deref(),
             wire.command.as_deref(),
         )
@@ -760,11 +747,9 @@ pub fn parse_catalog_schema2(
         }
     }
     let projected = if value.get("profileBindingVersion").is_some() {
-        crate::config::settings::project_physical_profiles(&value, false)
-            .map_err(IdentityCatalogError::InvalidFormat)?
+        project_physical_profiles(&value, false).map_err(IdentityCatalogError::InvalidFormat)?
     } else {
-        crate::config::settings::physical_profile_sets(&value, false)
-            .map_err(IdentityCatalogError::InvalidFormat)?;
+        physical_profile_sets(&value, false).map_err(IdentityCatalogError::InvalidFormat)?;
         let mut legacy = value;
         let keys: HashSet<String> = legacy
             .get("agents")
@@ -891,16 +876,8 @@ fn populate_catalog_profile_hashes(catalog: &mut CodingAgentCatalogSchema2) {
             .into_iter()
             .flat_map(std::collections::BTreeMap::values_mut)
         {
-            cell.id_hash = Some(crate::config::settings::pair_identity(
-                &agent.command,
-                &agent.envs,
-                cell,
-            ));
-            cell.id_hash_debug = Some(crate::config::settings::pair_identity_debug(
-                &agent.command,
-                &agent.envs,
-                cell,
-            ));
+            cell.id_hash = Some(pair_identity(&agent.command, &agent.envs, cell));
+            cell.id_hash_debug = Some(pair_identity_debug(&agent.command, &agent.envs, cell));
         }
     }
 }

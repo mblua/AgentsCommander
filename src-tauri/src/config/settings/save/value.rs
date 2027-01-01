@@ -6,16 +6,19 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-#[cfg(test)]
-use super::super::SETTINGS_PRESERVE_LOCK_HOOK;
-use super::super::{
-    agents_instance_path, read_agents_instance_file, replace_project_projection,
-    restore_codex_home_carrier, retain_configuration_commands,
-    retain_configuration_commands_with_startup, source_general_field_names, write_identity_rows,
-    AppSettings, MainWindowPlacementWriteMode, ProjectWriteMode, StartupAgentRows,
-    TerminalSnapshotGateWriteMode, AGENTS_INSTANCE_KEYS, FIELD_MAIN_DISPLAY_STATE,
-    FIELD_MAIN_GEOMETRY, FIELD_TERMINAL_SNAPSHOTS_ENABLED,
+use super::super::agent::{
+    agents_instance_path, read_agents_instance_file, restore_codex_home_carrier,
+    retain_configuration_commands, retain_configuration_commands_with_startup, write_identity_rows,
+    StartupAgentRows, AGENTS_INSTANCE_KEYS,
 };
+use super::super::load::replace_project_projection;
+#[cfg(test)]
+use super::super::load::SETTINGS_PRESERVE_LOCK_HOOK;
+use super::super::project_path::{
+    MainWindowPlacementWriteMode, ProjectWriteMode, TerminalSnapshotGateWriteMode,
+    FIELD_MAIN_DISPLAY_STATE, FIELD_MAIN_GEOMETRY, FIELD_TERMINAL_SNAPSHOTS_ENABLED,
+};
+use super::super::schema::{source_general_field_names, AppSettings};
 use super::{
     save_settings_value_locked_with_startup, SettingsFileLock, SettingsSaveError,
     SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage,

@@ -4,11 +4,13 @@
 //! `repair_fresh_project_paths_at_path` runs the fresh-state repair.
 //! Source selection and migration live in `project_path/migration.rs`.
 
-use super::super::{
-    project_lists_from_projection, refresh_coding_agent_identity_at_locked_path,
-    replace_project_projection, report_settings_save_error, write_value_atomic, AppSettings,
+use super::super::agent::refresh_coding_agent_identity_at_locked_path;
+use super::super::load::replace_project_projection;
+use super::super::save::{
+    project_lists_from_projection, report_settings_save_error, write_value_atomic,
     SettingsSaveError, SettingsSaveReportSurface, SettingsSaveStage,
 };
+use super::super::schema::AppSettings;
 use super::migration::{
     empty_project_transaction, ensure_project_paths_migrated_locked, project_migration_error,
     project_paths_path, read_raw_project_source, select_project_source_locked,

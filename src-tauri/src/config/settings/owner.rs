@@ -7,12 +7,14 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::{
-    empty_project_transaction, io_error_kind_as_str, json_error_category_as_str, AppSettings,
-    ProjectPathsWriteTransaction, SettingsSaveCause, SettingsSaveError, SourceReadContext,
+use super::project_path::{empty_project_transaction, ProjectPathsWriteTransaction};
+use super::save::{
+    io_error_kind_as_str, json_error_category_as_str, SettingsSaveCause, SettingsSaveError,
 };
+use super::save::{SettingsFileLock, SettingsSaveReason};
+use super::schema::AppSettings;
+use super::source::SourceReadContext;
 use crate::config::instance_artifacts::SETTINGS_OWNER_LOCK_FILE_NAME;
-use crate::config::settings::{SettingsFileLock, SettingsSaveReason};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;

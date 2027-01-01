@@ -6,7 +6,7 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use super::context_history::DEFAULT_SESSION_WINDOWS;
-use super::AppSettings;
+use super::schema::AppSettings;
 
 fn default_shell_and_args() -> (String, Vec<String>) {
     if cfg!(target_os = "windows") {

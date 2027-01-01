@@ -6,36 +6,51 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::project_path as projects;
-use super::project_path::ProjectPathPersistenceState;
-use super::save::persist_loaded_settings_migrations;
 use super::{
-    adopt_orphaned_profiles, agents_instance_path, agents_layer_state_at,
-    agents_layer_state_at_labeled, apply_project_decode_to_value, canonical_profile_source,
-    coding_agent_identity_physical_from_raw, collect_registered_profile_gate, default_zoom,
-    duplicate_profile_document, empty_project_transaction,
-    ensure_project_paths_migrated_at_labeled_path, export_agents_to_instance_file,
-    export_blocking_menus_with_startup, finalize_agent_order, merge_agents_instance_groups,
-    normalize_agent_backend_configs, physical_profile_rows, production_instance_base,
-    project_migration_error_labeled, project_physical_profiles, read_agents_instance_file,
-    read_agents_instance_file_labeled, read_merged_top_level_key,
-    read_raw_project_source_labeled_with_limit, recheck_registered_profile_gate,
-    refresh_agent_id_hashes, refresh_pair_id_hashes, registered_profile_raw_gate,
-    registered_profiles_for_read, repair_coding_agent_profiles_config,
-    repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
-    report_overlay_diagnostics, report_settings_save_error, restore_codex_home_carrier,
-    save_settings_value_with_startup, select_project_source_at_labeled_path_with_limit,
-    selected_registered_profile_owner, set_agents_layer_state, settings_path,
-    validate_agent_commands, validate_preflight_timeouts, AgentsLayerState, AppSettings,
-    ProjectWriteMode, RegisteredProfileProblemKind, SettingsSaveError, SettingsSaveLegacyOutward,
-    SettingsSaveReason, SettingsSaveReportSurface, SettingsSaveStage, StartupAgentRows,
-    AGENTS_INSTANCE_KEYS, CONFIGURATION_COMMAND_PAIRS, FIELD_ARCHIVED, FIELD_ARCHIVED_REL,
-    FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,
-    OVERLAY_DERIVED_ID_CLOSURES, OVERLAY_INELIGIBLE_DISK_KEYS, OVERLAY_INELIGIBLE_LEGACY_KEYS,
-    OVERLAY_KEY_MAIN_ALWAYS_ON_TOP, OVERLAY_KEY_MAIN_GEOMETRY, OVERLAY_KEY_MAIN_ZOOM,
-    OVERLAY_KEY_RESTORE_COORDINATOR_WAKE_STATE, RESPONSE_CLOSE_IDLE_SECONDS_MAX,
-    RESPONSE_CLOSE_IDLE_SECONDS_MIN, ROOM_IDLE_CONFIRMATION_SECONDS_MAX,
-    ROOM_IDLE_CONFIRMATION_SECONDS_MIN, TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
+    agent::{
+        adopt_orphaned_profiles, agents_instance_path, agents_layer_state_at,
+        agents_layer_state_at_labeled, canonical_profile_source,
+        coding_agent_identity_physical_from_raw, collect_registered_profile_gate,
+        duplicate_profile_document, export_agents_to_instance_file,
+        export_blocking_menus_with_startup, finalize_agent_order, merge_agents_instance_groups,
+        normalize_agent_backend_configs, physical_profile_rows, project_physical_profiles,
+        read_agents_instance_file, read_agents_instance_file_labeled,
+        recheck_registered_profile_gate, registered_profile_raw_gate, registered_profiles_for_read,
+        repair_coding_agent_profiles_config, restore_codex_home_carrier,
+        selected_registered_profile_owner, set_agents_layer_state, validate_agent_commands,
+        validate_preflight_timeouts, RegisteredProfileProblemKind, StartupAgentRows,
+        AGENTS_INSTANCE_KEYS,
+    },
+    agent_schema::CONFIGURATION_COMMAND_PAIRS,
+    agents_layer::AgentsLayerState,
+    field::{
+        default_zoom, RESPONSE_CLOSE_IDLE_SECONDS_MAX, RESPONSE_CLOSE_IDLE_SECONDS_MIN,
+        ROOM_IDLE_CONFIRMATION_SECONDS_MAX, ROOM_IDLE_CONFIRMATION_SECONDS_MIN,
+        TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
+    },
+    naming::settings_path,
+    project_path::{
+        apply_project_decode_to_value, empty_project_transaction,
+        ensure_project_paths_migrated_at_labeled_path, production_instance_base,
+        project_migration_error_labeled, read_merged_top_level_key,
+        read_raw_project_source_labeled_with_limit, report_overlay_diagnostics,
+        select_project_source_at_labeled_path_with_limit, ProjectWriteMode, FIELD_ARCHIVED,
+        FIELD_ARCHIVED_REL, FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL,
+        FIELD_PROJECT_PATH_REL, OVERLAY_DERIVED_ID_CLOSURES, OVERLAY_INELIGIBLE_DISK_KEYS,
+        OVERLAY_INELIGIBLE_LEGACY_KEYS, OVERLAY_KEY_MAIN_ALWAYS_ON_TOP, OVERLAY_KEY_MAIN_GEOMETRY,
+        OVERLAY_KEY_MAIN_ZOOM, OVERLAY_KEY_RESTORE_COORDINATOR_WAKE_STATE,
+    },
+    project_state as projects,
+    save::{
+        persist_loaded_settings_migrations, report_settings_save_error,
+        save_settings_value_with_startup, SettingsSaveError, SettingsSaveLegacyOutward,
+        SettingsSaveReason, SettingsSaveReportSurface, SettingsSaveStage,
+    },
+    schema::{
+        repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
+        unavailable_project_settings, unknown_path_defaults, AppSettings,
+    },
+    source::{refresh_agent_id_hashes, refresh_pair_id_hashes},
 };
 use crate::config::local_overlay::LocalSettingsOverlay;
 use serde_json::{Map, Value};
@@ -48,10 +63,9 @@ mod validate;
 pub use self::capture::{load_settings_for_cli, load_settings_for_cli_strict};
 #[cfg(test)]
 pub(crate) use self::capture::{
-    load_settings_for_cli_from_path, load_settings_for_cli_strict_from_path,
+    load_settings_for_cli_from_path, load_settings_for_cli_strict_from_path, parse_settings_json,
+    parse_settings_json_with_projection,
 };
-#[cfg(test)]
-pub(crate) use self::capture::{parse_settings_json, parse_settings_json_with_projection};
 pub(crate) use self::validate::parse_api_server_socket_addr;
 pub use self::validate::{
     config_seed_dest_os_token_stem, validate_config_seed_dest, validate_room_number_mask,
@@ -629,27 +643,6 @@ pub(crate) fn replace_project_projection(
         object.remove(key);
     }
     object.extend(projection.clone());
-}
-
-pub(crate) fn unavailable_project_settings(
-    mut settings: AppSettings,
-    error: String,
-) -> AppSettings {
-    settings.project_paths.clear();
-    settings.project_path = None;
-    settings.archived_project_paths.clear();
-    settings.project_path_state = Arc::new(ProjectPathPersistenceState::default());
-    settings.project_paths_persistence_error = Some(error);
-    settings.project_skill_seeding.mark_unreadable();
-    settings
-}
-
-/// #5914 Defaults for a loader that cannot determine the settings path. Same values as
-/// `AppSettings::default()`; only the saved skill switch is marked unknown.
-pub(crate) fn unknown_path_defaults() -> AppSettings {
-    let mut settings = AppSettings::default();
-    settings.project_skill_seeding.mark_unreadable();
-    settings
 }
 
 #[cfg(test)]

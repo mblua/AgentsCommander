@@ -1,6 +1,3 @@
-use super::super::IdentityReferenceCompleteProof;
-use super::super::IdentityReferenceError;
-use super::super::IdentityReferencePhysicalState;
 use super::coordination::coordination_parent;
 use super::coordination::coordination_publication_error;
 use super::coordination::coordination_read;
@@ -20,6 +17,9 @@ use super::read_identity_reference_physical;
 use super::source_bytes_revision;
 use super::SourceCoordinationError;
 use super::SourceRevision;
+use crate::config::local_config_io::PairCompleteProof as IdentityReferenceCompleteProof;
+use crate::config::local_config_io::PhysicalState as IdentityReferencePhysicalState;
+use crate::config::local_config_io::PreparedPairError as IdentityReferenceError;
 
 #[derive(Debug)]
 pub(crate) struct SourcePublicationObservation {

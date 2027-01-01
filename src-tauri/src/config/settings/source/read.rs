@@ -1,22 +1,29 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::super::agents_instance_groups;
-use super::super::agents_instance_path;
-use super::super::apply_project_decode_to_value;
-use super::super::decode_physical_catalog;
-use super::super::duplicate_profile_document;
-use super::super::is_valid_profile_letter;
-use super::super::production_instance_base;
-use super::super::project_physical_profiles;
-use super::super::refresh_physical_source_rows;
-use super::super::registered_profile_raw_gate;
-use super::super::AgentConfig;
-use super::super::AppSettings;
-use super::super::CodingAgentProfilesConfig;
-use super::super::CONFIGURATION_COMMAND_PAIRS;
-use super::super::OVERLAY_DERIVED_ID_CLOSURES;
-use super::super::OVERLAY_INELIGIBLE_DISK_KEYS;
-use super::super::OVERLAY_INELIGIBLE_LEGACY_KEYS;
+use super::super::agent::agents_instance_groups;
+use super::super::agent::agents_instance_path;
+use super::super::agent::decode_physical_catalog;
+use super::super::agent::duplicate_profile_document;
+use super::super::agent::project_physical_profiles;
+use super::super::agent::refresh_physical_source_rows;
+use super::super::agent::registered_profile_raw_gate;
+use super::super::agent_schema::is_valid_profile_letter;
+use super::super::agent_schema::AgentConfig;
+use super::super::agent_schema::CONFIGURATION_COMMAND_PAIRS;
+use super::super::project_path::apply_project_decode_to_value;
+use super::super::project_path::production_instance_base;
+use super::super::project_path::OVERLAY_DERIVED_ID_CLOSURES;
+use super::super::project_path::OVERLAY_INELIGIBLE_DISK_KEYS;
+use super::super::project_path::OVERLAY_INELIGIBLE_LEGACY_KEYS;
+use super::super::project_state as projects;
+use super::super::schema::primary_project_root;
+use super::super::schema::AppSettings;
+use super::super::schema::CodingAgentProfilesConfig;
+use super::super::source_ref::SourceFamily;
+use super::super::source_ref::SourceKind;
+use super::super::source_ref::SourceRef;
+use super::super::source_ref::SourceRole;
+use super::super::source_ref::SourceScope;
 use super::identity::configuration_identity;
 use super::identity::profile_identity;
 use super::identity::refresh_agent_id_hashes;
@@ -29,19 +36,13 @@ use super::OriginPhysicalInput;
 use super::SourceAvailability;
 use super::SourceCapabilities;
 use super::SourceDiagnostic;
-use super::SourceFamily;
-use super::SourceKind;
 use super::SourceOriginalSlot;
 use super::SourcePreparationError;
-use super::SourceRef;
 use super::SourceRevision;
-use super::SourceRole;
-use super::SourceScope;
 use super::SourceSnapshot;
 use crate::config::instance_artifacts::SETTINGS_FILE_NAME;
 use crate::config::instance_artifacts::SETTINGS_LOCAL_OVERRIDE_FILE_NAME;
 use crate::config::local_overlay::LocalSettingsOverlay;
-use crate::config::settings::project_path as projects;
 use crate::filesystem::settings_sources;
 use serde::Deserialize;
 use serde::Serialize;
@@ -66,7 +67,7 @@ impl SourceReadContext {
         settings: &AppSettings,
         settings_path: &Path,
     ) -> Result<Self, SourcePreparationError> {
-        let primary = super::primary_project_root(settings);
+        let primary = primary_project_root(settings);
         Self::from_primary(settings_path, primary)
     }
 

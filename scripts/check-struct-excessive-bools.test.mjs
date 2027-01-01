@@ -297,6 +297,16 @@ test('ratchet allows pruning ids and hosts but rejects refill and growth', () =>
   assert.match(m.ratchet({ ...base, threshold: 4 }, base).join(), /metadata threshold/);
 });
 
+test('ratchet accepts declared 1-to-1 relocations and rejects duplication or refill', () => {
+  const [newId, oldId] = Object.entries(m.RELOCATIONS)[0];
+  const base = baseline([entry(oldId, ['windows'])]);
+  assert.deepEqual(m.ratchet(baseline([entry(newId, ['windows'])]), base), []);
+  assert.match(m.ratchet(baseline([entry(oldId), entry(newId)]), baseline([entry(oldId)])).join(),
+    /NEW baseline site/);
+  assert.match(m.ratchet(baseline([entry(newId)]), baseline([])).join(), /NEW baseline site/);
+  assert.match(m.ratchet(baseline([entry(newId)]), base).join(), /NEW host linux/);
+});
+
 test('adoption requires the exact frozen seed, not just 33 ids', () => {
   assert.equal(m.SEED.length, 33);
   assert.deepEqual([...m.SEED].sort(), [...m.SEED]);
@@ -310,7 +320,7 @@ test('adoption requires the exact frozen seed, not just 33 ids', () => {
 test('committed baseline is valid and lists only remaining seed ids', () => {
   const b = m.parseBaseline(fs.readFileSync(path.join(REPO, m.BASELINE), 'utf8'));
   const seed = new Set(m.SEED);
-  const unexpected = b.entries.map(e => e.id).filter(id => !seed.has(id));
+  const unexpected = b.entries.map(e => e.id).filter(id => !seed.has(m.RELOCATIONS[id] ?? id));
   assert.deepEqual(unexpected, [], `ids outside the frozen seed: ${unexpected.join(', ')}`);
 });
 

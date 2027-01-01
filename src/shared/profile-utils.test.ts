@@ -140,7 +140,7 @@ describe("profile utils", () => {
 
   it("the Rust mirror documents the new chain and no primigenio inheritance", () => {
     const source = readFileSync(
-      new URL("../../src-tauri/src/config/settings.rs", import.meta.url),
+      new URL("../../src-tauri/src/config/settings/schema.rs", import.meta.url),
       "utf8",
     );
     const start = source.indexOf("per-(agent, letter) label override");

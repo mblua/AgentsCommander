@@ -1,14 +1,14 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::super::is_valid_profile_letter;
-use super::super::physical_profile_rows;
-use super::super::project_physical_profiles;
-use super::super::raw_configuration_command;
-use super::super::registered_profiles_for_read;
-use super::super::AgentConfig;
-use super::super::CodingAgentEnv;
-use super::super::CodingAgentProfilesConfig;
-use super::super::ProfileCellConfig;
+use super::super::agent::physical_profile_rows;
+use super::super::agent::project_physical_profiles;
+use super::super::agent::registered_profiles_for_read;
+use super::super::agent_schema::is_valid_profile_letter;
+use super::super::agent_schema::raw_configuration_command;
+use super::super::agent_schema::AgentConfig;
+use super::super::agent_schema::CodingAgentEnv;
+use super::super::agent_schema::ProfileCellConfig;
+use super::super::schema::CodingAgentProfilesConfig;
 use super::source_bytes_revision;
 use super::SourceCoordinationError;
 use super::SourceRevision;

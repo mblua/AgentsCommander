@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::config::settings::context_history::DEFAULT_SESSION_WINDOWS;
-use crate::config::settings::load::{unavailable_project_settings, unknown_path_defaults};
+use crate::config::settings::schema::{unavailable_project_settings, unknown_path_defaults};
 use crate::config::settings::{
     load_settings_for_cli_from_path, load_settings_for_cli_strict_from_path,
     load_settings_from_path, ProjectSkillSeeding,
