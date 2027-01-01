@@ -6,13 +6,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::config::agent_command::{PreflightStage, PreflightStageSource};
+use crate::config::agent_command::PreflightStage;
 use crate::config::config_seed::{ConfigSeedReport, ConfigSeedSkipReason};
 use crate::process::agent::{
     run_contained, sanitize_detail, ContainedRunEnd, ContainedRunSpec, PROBE_OUTPUT_CAP,
 };
 use crate::pty::backend::{PreflightLaunchRequest, ResolvedAgentHostShell, SessionBackendKind};
 use crate::pty::manager::PtyManager;
+
+use runs::PreflightRuns;
+pub(crate) use runs::{PreflightStageReport, PreflightStageStatus};
 
 const GATE_SUFFIX: &str = "The CLI will not start because the gate failed.";
 
@@ -26,7 +29,7 @@ pub(crate) const GATE_UNAVAILABLE: &str =
 #[derive(Default)]
 pub(crate) struct PreflightState {
     holds: Mutex<HashMap<String, Hold>>,
-    runs: Mutex<test_run::PreflightRuns>,
+    runs: Mutex<PreflightRuns>,
 }
 
 #[derive(Default)]
@@ -144,40 +147,6 @@ pub(crate) fn destination_key(cwd: &str) -> String {
     } else {
         trimmed.to_string()
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum PreflightStageStatus {
-    Pending,
-    Running,
-    Passed,
-    Failed,
-    TimedOut,
-    SpawnFailed,
-    Signaled,
-    Cancelled,
-    NotRun,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct PreflightStageReport {
-    pub source: PreflightStageSource,
-    pub label: String,
-    pub effective_profile: String,
-    pub command_text: String,
-    pub timeout_seconds: u32,
-    pub status: PreflightStageStatus,
-    pub exit_code: Option<i32>,
-    pub duration_ms: Option<u64>,
-    pub stdout: String,
-    pub stderr: String,
-    /// "May be truncated": output of exactly `PROBE_OUTPUT_CAP` bytes is flagged too.
-    pub stdout_truncated: bool,
-    pub stderr_truncated: bool,
-    pub detail: Option<String>,
-    pub cleanup_defect: Option<String>,
 }
 
 /// The CLI's final local env inputs and cwd, shared by every stage.
@@ -428,6 +397,7 @@ pub(crate) fn seed_gate(report: Option<&ConfigSeedReport>) -> Result<(), String>
     Err(format!("Preparation gate failed: {reason}. {GATE_SUFFIX}"))
 }
 
+mod runs;
 pub(crate) mod test_run;
 
 #[cfg(test)]
