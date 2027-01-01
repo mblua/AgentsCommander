@@ -82,7 +82,7 @@
     "eslint-plugin-solid": "0.20.1",
     "husky": "^9.1.7",
     "jscpd": "5.4.4",
-    "jsdom": "^25.0.1",
+    "jsdom": "^31.3.0",
     "prettier": "3.10.3",
     "typescript": "^5",
     "typescript-eslint": "8.77.0",
