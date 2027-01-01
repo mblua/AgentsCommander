@@ -8,8 +8,7 @@
 use super::cursor_query::CursorReplyObserver;
 #[cfg(windows)]
 use super::cursor_query::{pump_cursor_query, write_cursor_reply};
-use super::LocalProcessBackend;
-use crate::pty::output::PtyOutputRegistrationToken;
+use crate::pty::output::{PtyOutputRegistrationToken, SessionIoFanout};
 use crate::pty::spawn_diagnostics::SpawnRecord;
 use std::io::Read;
 #[cfg(windows)]
@@ -36,7 +35,14 @@ pub(crate) struct OutputReader {
 }
 
 impl OutputReader {
-    pub(crate) fn start(self, backend: LocalProcessBackend, id: Uuid) {
+    /// `open_startup_gate` runs on the reader thread after each chunk that finds the screen
+    /// painted while `rendered` is still unset.
+    pub(crate) fn start(
+        self,
+        fanout: SessionIoFanout,
+        id: Uuid,
+        open_startup_gate: impl Fn() + Send + 'static,
+    ) {
         let Self {
             mut reader,
             record,
@@ -48,8 +54,6 @@ impl OutputReader {
             cursor_observer,
         } = self;
         let session_id_str = id.to_string();
-        let fanout = backend.fanout.clone();
-        let gate_backend = backend;
         std::thread::spawn(move || {
             #[cfg(windows)]
             pump_cursor_query(
@@ -63,7 +67,7 @@ impl OutputReader {
                     fanout.handle_output(&output_token, &session_id_str, bytes);
                     if !rendered.load(Ordering::Relaxed) && fanout.has_rendered_visible_content(id)
                     {
-                        gate_backend.open_startup_gate(id);
+                        open_startup_gate();
                     }
                 },
                 || {
@@ -105,7 +109,7 @@ impl OutputReader {
                             if !rendered.load(Ordering::Relaxed)
                                 && fanout.has_rendered_visible_content(id)
                             {
-                                gate_backend.open_startup_gate(id);
+                                open_startup_gate();
                             }
                         }
                         Err(_) => break,

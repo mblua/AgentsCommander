@@ -405,6 +405,7 @@ impl LocalProcessBackend {
             monitor_backend.probe_child(id)
         });
 
+        let gate_backend = self.clone();
         reader::OutputReader {
             reader,
             record,
@@ -415,7 +416,9 @@ impl LocalProcessBackend {
             #[cfg(all(test, windows))]
             cursor_observer,
         }
-        .start(self.clone(), id);
+        .start(self.fanout.clone(), id, move || {
+            gate_backend.open_startup_gate(id);
+        });
 
         Ok(())
     }
@@ -627,7 +630,16 @@ impl PtyBackend for LocalProcessBackend {
         &self,
         r: PreflightLaunchRequest,
     ) -> Result<PreflightLaunch, AppError> {
-        preflight::prepare_preflight_launch(self, r)
+        // The same adapter, cwd and env as the CLI spawn.
+        let launch = prepare_launch(&r.program, &r.args, r.resolved_agent_host_shell.as_ref())?;
+        let cwd = crate::path_utils::normalize_windows_verbatim_path(&r.cwd);
+        let environment = SpawnEnvironment {
+            configured_env: &r.configured_env,
+            env_remove_keys: &r.env_remove_keys,
+            extra_env: &r.extra_env,
+        };
+        let built = self.prepare_spawn_command(&launch, &cwd, Uuid::new_v4(), environment)?;
+        Ok(preflight::describe_launch(launch, cwd, &built.command))
     }
 
     fn spawn(
