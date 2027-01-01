@@ -143,7 +143,7 @@ pub enum DestructionSource {
     SpawnRollback,
     BackgroundCleanup,
     /// #3317 - mailbox purge/close-session discard; behaves as
-    /// BackgroundCleanup except that it may retire a proven-quiescent response-close Closing.
+    /// `BackgroundCleanup` except that it may retire a proven-quiescent response-close Closing.
     ExplicitDiscard,
 }
 

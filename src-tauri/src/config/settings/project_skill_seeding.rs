@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-/// #5914 Per-skill switch for seeding AgentsCommander's default project skills into projects.
+/// #5914 Per-skill switch for seeding `AgentsCommander`'s default project skills into projects.
 /// On: create a missing copy and repair a pristine stale one. Off: leave the skill alone.
 /// A missing field or object loads as on. Holds no IO; readers and writers live elsewhere.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

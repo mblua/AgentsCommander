@@ -465,7 +465,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tauri::Manager;
 
-/// The AutoClose tick period, kept local so no production constant is exposed.
+/// The `AutoClose` tick period, kept local so no production constant is exposed.
 const TICK: Duration = Duration::from_secs(60);
 const AUTOCLOSE_FQN: &str =
     "events::session::tests::run_skips_a_tick_with_missing_state_and_recovers_on_the_same_task";
@@ -718,7 +718,7 @@ fn check_child(
     Ok(stdout)
 }
 
-/// Parent side of the AutoClose run test (#5206).
+/// Parent side of the `AutoClose` run test (#5206).
 fn run_autoclose_child() {
     let args = [&[AUTOCLOSE_FQN][..], &AUTOCLOSE_ARGS].concat();
     let mut child = spawn_test_binary(&args, Some("skip-recover"));

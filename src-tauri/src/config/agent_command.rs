@@ -3,7 +3,7 @@
 //! profile and generated env, picks `CODEX_HOME`, and returns an `AgentSpawnCommand`.
 //! `prepare_agent_spawn_command` does the only disk work: it creates an isolated `CODEX_HOME`
 //! and, best-effort, an opencode `OPENCODE_CONFIG_DIR`.
-//! Re-exports command parsing from command_text and provides `resolve_program`.
+//! Re-exports command parsing from `command_text` and provides `resolve_program`.
 //! It does not spawn the PTY or run the config-folder seed copy; the session layer does.
 
 use std::collections::BTreeMap;

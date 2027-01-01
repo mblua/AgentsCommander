@@ -132,7 +132,7 @@ use std::{collections::HashMap, io::Write, path::PathBuf};
 /// Writes a per-agent copy of AgentsCommanderContext.md with the agent's own
 /// root path interpolated into the GOLDEN RULE. For WG replicas, also exposes
 /// the canonical Agent Matrix scope derived from config.json "identity". Uses a
-/// deterministic filename based on the agent_root to prevent races between
+/// deterministic filename based on the `agent_root` to prevent races between
 /// concurrent session launches.
 pub fn ensure_session_context(agent_root: &str) -> Result<String, String> {
     ensure_session_context_with_config(agent_root, None, None, None)
