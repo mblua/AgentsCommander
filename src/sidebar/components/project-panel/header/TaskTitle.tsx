@@ -153,18 +153,10 @@ export function createTaskTitle({ resolveWorkgroupSessionId, position }: TaskTit
     resetTitleEditState();
   };
 
-  const renderReplicaTaskTitleEditor = ({
-    presentationRole,
-    testIdPrefix,
-  }: {
-    presentationRole?: "presentation";
-    testIdPrefix: () => string;
-  }) => (
-    <div
-      class="session-context-title-edit"
-      role={presentationRole}
-      onClick={(e) => e.stopPropagation()}
-    >
+  // No click handler here: the menu that holds the editor already keeps its
+  // clicks from the window listener that closes it.
+  const renderReplicaTaskTitleEditor = ({ testIdPrefix }: { testIdPrefix: () => string }) => (
+    <div class="session-context-title-edit">
       <input
         data-ac-testid={`${testIdPrefix()}.editTaskTitle.input`}
         ref={(el) =>
@@ -178,7 +170,7 @@ export function createTaskTitle({ resolveWorkgroupSessionId, position }: TaskTit
         onInput={(e) => setTitleDraft(e.currentTarget.value)}
         onKeyDown={(e) => {
           // Strictly required: keydown is not covered by the
-          // container's onClick, and the window keydown dismiss
+          // menu's onClick, and the window keydown dismiss
           // fires on Escape. Escape must cancel the editor, not
           // close the whole menu.
           e.stopPropagation();
