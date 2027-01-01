@@ -337,7 +337,7 @@ fn map_store_error(error: MessageStoreError) -> ApiError {
             ApiError::NotFound("operation_not_found".to_string())
         }
         MessageStoreError::StoreCorrupt
-        | MessageStoreError::UnsafePath
+        | MessageStoreError::UnsafePath(_)
         | MessageStoreError::InvalidTransition
         | MessageStoreError::ActuationCommitAmbiguous => {
             pty_input_error(crate::phone::types::PtyInputReasonCode::StoreCorrupt)

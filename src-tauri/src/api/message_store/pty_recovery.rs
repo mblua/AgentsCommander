@@ -289,7 +289,10 @@ impl MessageStore {
         value: &str,
         operation: bool,
     ) -> Result<Option<PtyInputStripeGuard>, MessageStoreError> {
-        let parent = self.path.parent().ok_or(MessageStoreError::UnsafePath)?;
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| MessageStoreError::UnsafePath("the store path has no parent".into()))?;
         try_stripe_lock_at(parent, value, operation)
     }
 

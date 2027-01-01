@@ -15,7 +15,7 @@ fn sqlite_identity_check_rejects_a_dangling_sidecar_link_when_supported() {
     if linked {
         assert!(matches!(
             verify_existing_sqlite_files(&database),
-            Err(MessageStoreError::UnsafePath)
+            Err(MessageStoreError::UnsafePath(_))
         ));
     }
 }
