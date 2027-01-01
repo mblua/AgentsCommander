@@ -371,8 +371,9 @@ impl ApiClientStore {
             };
         let value = crate::path_identity::parse_json_no_duplicates(&bytes)
             .map_err(|_| FreshRegistryError::Internal)?;
+        // Dropped on purpose: the cause can quote the registry, which holds credentials.
         let registry: ApiClientRegistry =
-            serde_json::from_value(value).map_err(|_| FreshRegistryError::Internal)?;
+            serde_json::from_value(value).map_err(|_registry| FreshRegistryError::Internal)?;
         validate_registry_strict(&registry).map_err(|_| FreshRegistryError::Internal)?;
         Ok(Some((registry, lock)))
     }
@@ -692,8 +693,9 @@ fn read_registry_strict(path: &Path) -> Result<ApiClientRegistry, String> {
         .map_err(|_| "api_registry_invalid".to_string())?;
     let value = crate::path_identity::parse_json_no_duplicates(&bytes)
         .map_err(|_| "api_registry_invalid".to_string())?;
+    // Dropped on purpose: the cause can quote the registry, which holds credentials.
     let registry: ApiClientRegistry =
-        serde_json::from_value(value).map_err(|_| "api_registry_invalid".to_string())?;
+        serde_json::from_value(value).map_err(|_registry| "api_registry_invalid".to_string())?;
     validate_registry_strict(&registry)?;
     Ok(registry)
 }

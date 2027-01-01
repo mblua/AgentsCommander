@@ -223,7 +223,9 @@ impl PtyInputTargetGate {
         exact: &'a PtyInputTargetGuard,
     ) -> Result<PtyInputTargetOwnership<'a>, MessageStoreError> {
         if exact.target != target {
-            return Err(MessageStoreError::StoreCorrupt);
+            return Err(MessageStoreError::corrupt(
+                "the guard belongs to another target",
+            ));
         }
         Ok(PtyInputTargetOwnership {
             target,

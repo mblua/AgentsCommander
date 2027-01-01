@@ -350,7 +350,9 @@ async fn validate_hello(
         return Err(HelloRejection::FirstFrameTooLarge);
     }
 
-    let frame = parse_bridge_text_frame(text.as_str()).map_err(|_| HelloRejection::InvalidHello)?;
+    // Dropped on purpose: the cause can quote the frame, which carries a path.
+    let frame =
+        parse_bridge_text_frame(text.as_str()).map_err(|_frame| HelloRejection::InvalidHello)?;
     let BridgeToHostFrame::Hello {
         version,
         session_id: hello_session_id,

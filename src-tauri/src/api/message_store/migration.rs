@@ -10,10 +10,7 @@ use super::{MessageStore, MessageStoreError};
 
 impl MessageStore {
     pub(super) fn migrate(&self) -> Result<(), MessageStoreError> {
-        let mut conn = self
-            .conn
-            .lock()
-            .map_err(|_| MessageStoreError::StoreCorrupt)?;
+        let mut conn = self.conn.lock()?;
         conn.pragma_update(None, "foreign_keys", "OFF")?;
         let tx = conn.transaction()?;
         tx.execute_batch(
@@ -30,7 +27,9 @@ impl MessageStore {
             })?;
         let mut schema_version = current.unwrap_or(0);
         if schema_version > 3 {
-            return Err(MessageStoreError::StoreCorrupt);
+            return Err(MessageStoreError::corrupt(
+                "the schema version is newer than this program",
+            ));
         }
         if schema_version < 1 {
             schema_v1::apply(&tx)?;

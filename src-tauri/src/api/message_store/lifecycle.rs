@@ -30,10 +30,7 @@ impl MessageStore {
             return;
         }
         let recovered = (|| -> Result<(), MessageStoreError> {
-            let conn = self
-                .conn
-                .lock()
-                .map_err(|_| MessageStoreError::StoreCorrupt)?;
+            let conn = self.conn.lock()?;
             for (table, plane, digest, statuses) in [
                 (
                     "messages",
@@ -65,10 +62,10 @@ impl MessageStore {
                     let key = response_work_key(plane, &sender, &op);
                     let mut admission = state
                         .reserve_work(&target, &key)
-                        .map_err(|_| MessageStoreError::StoreCorrupt)?;
+                        .map_err(|error| MessageStoreError::corrupt(format!("{error:?}")))?;
                     admission
                         .accept_durable(&digest)
-                        .map_err(|_| MessageStoreError::StoreCorrupt)?;
+                        .map_err(|error| MessageStoreError::corrupt(format!("{error:?}")))?;
                 }
             }
             Ok(())
