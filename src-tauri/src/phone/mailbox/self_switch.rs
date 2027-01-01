@@ -52,39 +52,6 @@ fn missing_switch_reservation(
     })
 }
 
-fn resolve_restarted_session(
-    restarted: Result<String, String>,
-    flavor: &SelfHandoffFlavor,
-    original_session_id: Uuid,
-    current: &mut Option<Uuid>,
-) -> Result<Uuid, String> {
-    match restarted {
-        Ok(id) => match Uuid::parse_str(&id) {
-            Ok(uuid) => Ok(uuid),
-            Err(e) => {
-                log::warn!(
-                    "[mailbox] {}: restarted session id '{}' could not be parsed: \
-                    {}",
-                    flavor.action,
-                    id,
-                    e
-                );
-                *current = None;
-                Err(e.to_string())
-            }
-        },
-        Err(e) => {
-            log::warn!(
-                "[mailbox] {}: restart failed for session {}: {}",
-                flavor.action,
-                original_session_id,
-                e
-            );
-            Err(e)
-        }
-    }
-}
-
 fn record_repo_match(path_str: &str, out: &mut Vec<String>) {
     if !out.iter().any(|m| m == path_str) {
         out.push(path_str.to_string());
