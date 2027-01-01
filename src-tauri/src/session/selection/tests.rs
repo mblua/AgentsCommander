@@ -851,12 +851,14 @@ type Res<T> = Result<T, String>;
 type Lease = LifecycleLease;
 type Outcome = LifecycleEntryOutcome;
 
-struct FakeRootExec {
-    result: Res<SessionInfo>,
-    reuse_live: bool,
+struct FakeLifecycleExec {
+    has_claim: bool,
+    release_ok: bool,
+    on_prepare: Option<Box<dyn Fn() + Send + Sync>>,
+    root: Option<(Res<SessionInfo>, bool)>,
 }
 
-impl LifecycleExecutor<MockTx> for FakeRootExec {
+impl LifecycleExecutor<MockTx> for FakeLifecycleExec {
     fn prepare<'a>(
         &'a self,
         _: &'a MockTx,
@@ -866,6 +868,9 @@ impl LifecycleExecutor<MockTx> for FakeRootExec {
         _: Option<&'a str>,
     ) -> Lf<'a, Res<LifecycleAdmission>> {
         Box::pin(async {
+            if let Some(on_prepare) = &self.on_prepare {
+                on_prepare();
+            }
             let receipt = Arc::new(std::sync::atomic::AtomicU8::new(1));
             Ok(LifecycleAdmission::Ready(Lease::new(Box::new(()), receipt)))
         })
@@ -874,12 +879,13 @@ impl LifecycleExecutor<MockTx> for FakeRootExec {
         Box::pin(async { true })
     }
     fn has_claim(&self, _: &Lease) -> bool {
-        false
+        self.has_claim
     }
     fn release(&self, _: Lease) -> bool {
-        true
+        self.release_ok
     }
     fn ensure_root_directory(&self, effect: LifecycleEffectGuard) -> Res<String> {
+        assert!(self.root.is_some(), "unused");
         effect.complete(Ok(Some("/tmp/root".into())));
         Ok("/tmp/root".into())
     }
@@ -890,15 +896,16 @@ impl LifecycleExecutor<MockTx> for FakeRootExec {
         panic!("unused")
     }
     fn root<'a>(&'a self, tx: &'a MockTx, _: RootJobRequest, _: &'a Lease) -> Lf<'a, Outcome> {
+        let (result, reuse_live) = self.root.as_ref().expect("unused");
         Box::pin(async move {
-            if self.reuse_live {
+            if *reuse_live {
                 let effect = tx
                     .start_lifecycle_effect(LifecycleEffectSlot::Publication)
                     .expect("publication effect");
                 effect.complete(Ok(None));
-                tx.observe_reuse_live_result(&self.result);
+                tx.observe_reuse_live_result(result);
             }
-            Outcome::Returned(self.result.clone())
+            Outcome::Returned(result.clone())
         })
     }
     fn conditional_close<'a>(
@@ -923,14 +930,19 @@ impl LifecycleExecutor<MockTx> for FakeRootExec {
     }
 }
 
-async fn run_root_disposition_case(mode: FakeRootExec) -> Res<(SessionInfo, bool)> {
+async fn run_root_case(result: Res<SessionInfo>, reuse_live: bool) -> Res<(SessionInfo, bool)> {
     let manager = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
     let coordinator = SelectionCoordinator::new(manager.clone(), CancellationToken::new());
     let app = tauri::test::mock_builder()
         .manage(manager)
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap();
-    let executor: Arc<dyn LifecycleExecutor<MockTx>> = Arc::new(mode);
+    let executor: Arc<dyn LifecycleExecutor<MockTx>> = Arc::new(FakeLifecycleExec {
+        has_claim: false,
+        release_ok: true,
+        on_prepare: None,
+        root: Some((result, reuse_live)),
+    });
     coordinator
         .start_with_host::<MockRt>(app.handle().clone(), Some(executor.clone()))
         .unwrap();
@@ -971,19 +983,11 @@ async fn root_lifecycle_with_disposition_reports_reuse_started_and_err() {
         .unwrap();
     let info = SessionInfo::from(&seed);
     for (reuse_live, expected_reused) in [(true, true), (false, false)] {
-        let mode = FakeRootExec {
-            result: Ok(info.clone()),
-            reuse_live,
-        };
-        let (got, reused) = run_root_disposition_case(mode).await.unwrap();
+        let (got, reused) = run_root_case(Ok(info.clone()), reuse_live).await.unwrap();
         assert_eq!((got.id, reused), (info.id.clone(), expected_reused));
     }
-    let err_mode = FakeRootExec {
-        result: Err("boom".into()),
-        reuse_live: false,
-    };
     assert_eq!(
-        run_root_disposition_case(err_mode).await.unwrap_err(),
+        run_root_case(Err("boom".into()), false).await.unwrap_err(),
         "boom"
     );
 }

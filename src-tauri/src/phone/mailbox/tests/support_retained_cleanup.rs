@@ -759,6 +759,9 @@ pub(super) async fn retained_source_cleanup_race(
         runtime_changed,
     )
     .await;
+    if claim_first {
+        *backend.next_exit.lock().unwrap() = Some(crate::pty::backend::NativeExit::Observed);
+    }
     retained_cleanup_race_branch(
         control,
         coordinator,
