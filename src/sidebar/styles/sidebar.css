@@ -4949,6 +4949,16 @@ html.light-theme[data-sidebar-style="card-sections"] .ac-wg-subgroup {
   overflow: visible;
 }
 
+/* The light panel. The header keeps its own dark background, so the light texts
+   of that header stay as they are. */
+html.light-theme[data-sidebar-style="deep-space"] .project-panel {
+  background: linear-gradient(
+    180deg,
+    rgba(214, 226, 250, 0.7) 0%,
+    rgba(226, 235, 252, 0.5) 100%
+  );
+}
+
 [data-sidebar-style="deep-space"] .project-header {
   padding: 10px 14px;
   background:
@@ -5042,6 +5052,14 @@ html.light-theme[data-sidebar-style="deep-space"] .ac-wg-group:last-child {
   color: rgba(140, 180, 240, 0.85);
 }
 
+html.light-theme[data-sidebar-style="deep-space"] .ac-wg-name {
+  color: var(--sidebar-fg-muted, rgba(255, 255, 255, 0.5));
+}
+
+html.light-theme[data-sidebar-style="deep-space"] .ac-wg-header--collapsible:hover .ac-wg-name {
+  color: var(--sidebar-fg);
+}
+
 [data-sidebar-style="deep-space"] .ac-wg-header--collapsible {
   padding: 5px 10px 5px 0;
 }
@@ -5057,6 +5075,10 @@ html.light-theme[data-sidebar-style="deep-space"] .ac-wg-group:last-child {
 
 [data-sidebar-style="deep-space"] .replica-item-name {
   color: rgba(200, 220, 255, 0.92);
+}
+
+html.light-theme[data-sidebar-style="deep-space"] .replica-item-name {
+  color: var(--sidebar-fg);
 }
 
 [data-sidebar-style="deep-space"] .ac-discovery-badge {
@@ -5119,6 +5141,28 @@ html.light-theme[data-sidebar-style="deep-space"] .replica-item.active:has(.ac-d
 
 [data-sidebar-style="deep-space"] .session-item-status.active {
   box-shadow: 0 0 8px var(--status-active), 0 0 16px rgba(0, 212, 255, 0.2);
+}
+
+/* Darker dots: on the selected row of the light panel the theme's own grey and green
+   have almost no contrast. */
+html.light-theme[data-sidebar-style="deep-space"] .project-panel .session-item-status.idle:not(.waiting):not(.pending) {
+  background: #475569;
+}
+
+html.light-theme[data-sidebar-style="deep-space"] .project-panel .session-item-status.waiting {
+  background: #0f7a4d;
+  box-shadow: 0 0 6px #0f7a4d;
+}
+
+/* A disabled loop is at 62% opacity, so its texts start from a darker colour. */
+html.light-theme[data-sidebar-style="deep-space"] .ac-loop-row-disabled .ac-loop-target,
+html.light-theme[data-sidebar-style="deep-space"] .ac-loop-row-disabled .ac-loop-meta,
+html.light-theme[data-sidebar-style="deep-space"] .ac-loop-row-disabled .ac-loop-status {
+  color: #475569;
+}
+
+html.light-theme[data-sidebar-style="deep-space"] .ac-loop-row-disabled .ac-discovery-badge.disabled {
+  color: var(--sidebar-fg);
 }
 
 /* --- Deep Space: COORDINATOR-FIRST LAYOUT ---

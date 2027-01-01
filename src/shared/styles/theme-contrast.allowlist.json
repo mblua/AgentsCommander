@@ -9,20 +9,8 @@
     },
     {
       "file": "sidebar/styles/sidebar.css",
-      "line": 8186,
-      "selector": "[data-sidebar-style=\"deep-space\"] .ac-wg-name",
-      "reason": "#2744 excluded: alternative sidebar skin. The skin repaints its own surface (see [data-sidebar-style=\"deep-space\"] .project-panel in sidebar.css), so the flat light base this check assumes is not its real background. Needs per-skin surface modelling; tracked separately."
-    },
-    {
-      "file": "sidebar/styles/sidebar.css",
       "line": 8206,
       "selector": "[data-sidebar-style=\"deep-space\"] .replica-item",
-      "reason": "#2744 excluded: alternative sidebar skin. The skin repaints its own surface (see [data-sidebar-style=\"deep-space\"] .project-panel in sidebar.css), so the flat light base this check assumes is not its real background. Needs per-skin surface modelling; tracked separately."
-    },
-    {
-      "file": "sidebar/styles/sidebar.css",
-      "line": 8210,
-      "selector": "[data-sidebar-style=\"deep-space\"] .replica-item-name",
       "reason": "#2744 excluded: alternative sidebar skin. The skin repaints its own surface (see [data-sidebar-style=\"deep-space\"] .project-panel in sidebar.css), so the flat light base this check assumes is not its real background. Needs per-skin surface modelling; tracked separately."
     },
     {
