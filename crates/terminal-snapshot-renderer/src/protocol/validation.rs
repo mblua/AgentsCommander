@@ -1,11 +1,13 @@
 //! Field validators for the snapshot protocol: timestamps, UUIDs, hex,
-//! identities, targets and screens. Owns no state. Does not parse whole
-//! messages.
+//! identities and targets. Owns no state. Does not parse whole messages;
+//! `validate_screen` is with the screen types in `protocol`.
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use uuid::Uuid;
 
-use super::{ProtocolError, TerminalCellWidth, TerminalScreen, ROOT_REQUESTER_IDENTITY};
+use super::error::ProtocolError;
+
+pub const ROOT_REQUESTER_IDENTITY: &str = "agentscommander://root-agent";
 
 pub fn canonical_timestamp(now: DateTime<Utc>) -> String {
     now.to_rfc3339_opts(SecondsFormat::Millis, true)
@@ -117,53 +119,6 @@ pub fn validate_wg_fqn(value: &str) -> Result<(), ProtocolError> {
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
     {
         return Err(ProtocolError::Invalid);
-    }
-    Ok(())
-}
-
-pub fn validate_screen(screen: &TerminalScreen) -> Result<(), ProtocolError> {
-    let dimensions = screen.dimensions.checked_image_dimensions()?;
-    if screen.lines.len() != usize::from(screen.dimensions.rows)
-        || dimensions.cells
-            != screen
-                .lines
-                .iter()
-                .map(|line| line.cells.len())
-                .sum::<usize>()
-        || screen.cursor.in_bounds
-            != (screen.cursor.row < screen.dimensions.rows
-                && screen.cursor.column < screen.dimensions.columns)
-    {
-        return Err(ProtocolError::Invalid);
-    }
-
-    for line in &screen.lines {
-        if line.cells.len() != usize::from(screen.dimensions.columns) {
-            return Err(ProtocolError::Invalid);
-        }
-        for (column, cell) in line.cells.iter().enumerate() {
-            if cell.text.chars().count() > 6 || cell.text.len() > 24 {
-                return Err(ProtocolError::Invalid);
-            }
-            match cell.width {
-                TerminalCellWidth::Narrow => {}
-                TerminalCellWidth::WideLead => {
-                    if column + 1 >= line.cells.len()
-                        || line.cells[column + 1].width != TerminalCellWidth::WideContinuation
-                    {
-                        return Err(ProtocolError::Invalid);
-                    }
-                }
-                TerminalCellWidth::WideContinuation => {
-                    if !cell.text.is_empty()
-                        || column == 0
-                        || line.cells[column - 1].width != TerminalCellWidth::WideLead
-                    {
-                        return Err(ProtocolError::Invalid);
-                    }
-                }
-            }
-        }
     }
     Ok(())
 }
