@@ -2,6 +2,7 @@
 //! and UTF-8 argument parsing. Owns no state; it only reads the process env
 //! and argv.
 
+use crate::report::report_code;
 use std::env;
 use std::ffi::OsString;
 
@@ -10,11 +11,11 @@ pub(crate) type HelperResult<T> = Result<T, String>;
 pub(crate) fn api_url() -> HelperResult<String> {
     env::var("AGENTSCOMMANDER_API_URL")
         .map(|value| value.trim_end_matches('/').to_string())
-        .map_err(|_| "api_url_unavailable".to_string())
+        .map_err(report_code("api_url_unavailable"))
 }
 
 fn api_token() -> HelperResult<String> {
-    env::var("AGENTSCOMMANDER_API_TOKEN").map_err(|_| "api_token_unavailable".to_string())
+    env::var("AGENTSCOMMANDER_API_TOKEN").map_err(report_code("api_token_unavailable"))
 }
 
 pub(crate) fn authorization_value() -> HelperResult<String> {
@@ -28,5 +29,5 @@ pub(crate) fn next_utf8(
     iter.next()
         .ok_or_else(|| code.to_string())?
         .into_string()
-        .map_err(|_| code.to_string())
+        .map_err(report_code(code))
 }

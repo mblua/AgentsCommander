@@ -2,6 +2,7 @@
 //! and the identity proofs of its parent directory chain. Does not fetch or
 //! render snapshots.
 
+use crate::report::report_reason;
 use std::io::Write;
 
 pub(crate) struct SnapshotOutputFile {
@@ -53,24 +54,31 @@ impl SnapshotOutputFile {
         self.file
             .write_all(bytes)
             .and_then(|_| self.file.flush())
-            .map_err(|_| C::OutputFailed)?;
+            .map_err(report_reason(C::OutputFailed))?;
         after_write();
         let current_parent = snapshot_directory_identity(parent_path, C::OutputFailed)?;
         if current_parent.identity != self.parent.identity {
             return Err(C::OutputFailed);
         }
-        self.file.sync_all().map_err(|_| C::OutputFailed)?;
+        self.file
+            .sync_all()
+            .map_err(report_reason(C::OutputFailed))?;
         after_sync();
         let current_parent = snapshot_directory_identity(parent_path, C::OutputFailed)?;
         let retained_parent = snapshot_handle_identity(&self.parent.file, true)
-            .map_err(|_| C::OutputFailed)?
+            .map_err(report_reason(C::OutputFailed))?
             .object_id;
-        let current_handle = snapshot_file_identity(&self.file).map_err(|_| C::OutputFailed)?;
-        let current_path =
-            open_snapshot_leaf_in_parent(&self.parent, &self.path).map_err(|_| C::OutputFailed)?;
+        let current_handle =
+            snapshot_file_identity(&self.file).map_err(report_reason(C::OutputFailed))?;
+        let current_path = open_snapshot_leaf_in_parent(&self.parent, &self.path)
+            .map_err(report_reason(C::OutputFailed))?;
         let current_path_identity =
-            snapshot_file_identity(&current_path).map_err(|_| C::OutputFailed)?;
-        let length = self.file.metadata().map_err(|_| C::OutputFailed)?.len();
+            snapshot_file_identity(&current_path).map_err(report_reason(C::OutputFailed))?;
+        let length = self
+            .file
+            .metadata()
+            .map_err(report_reason(C::OutputFailed))?
+            .len();
         if retained_parent != self.parent.identity
             || current_parent.identity != self.parent.identity
             || current_handle != self.file_identity
@@ -170,15 +178,16 @@ fn create_snapshot_output_with_hooks(
     if current_parent.identity != parent_proof.identity {
         return Err(C::OutputFailed);
     }
-    let file = create_snapshot_leaf_in_parent(&parent_proof, path).map_err(|_| C::OutputFailed)?;
+    let file = create_snapshot_leaf_in_parent(&parent_proof, path)
+        .map_err(report_reason(C::OutputFailed))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         file.set_permissions(std::fs::Permissions::from_mode(0o600))
-            .map_err(|_| C::OutputFailed)?;
+            .map_err(report_reason(C::OutputFailed))?;
         if file
             .metadata()
-            .map_err(|_| C::OutputFailed)?
+            .map_err(report_reason(C::OutputFailed))?
             .permissions()
             .mode()
             & 0o777
@@ -187,10 +196,11 @@ fn create_snapshot_output_with_hooks(
             return Err(C::OutputFailed);
         }
     }
-    let file_identity = snapshot_file_identity(&file).map_err(|_| C::OutputFailed)?;
-    let path_file =
-        open_snapshot_leaf_in_parent(&parent_proof, path).map_err(|_| C::OutputFailed)?;
-    let path_identity = snapshot_file_identity(&path_file).map_err(|_| C::OutputFailed)?;
+    let file_identity = snapshot_file_identity(&file).map_err(report_reason(C::OutputFailed))?;
+    let path_file = open_snapshot_leaf_in_parent(&parent_proof, path)
+        .map_err(report_reason(C::OutputFailed))?;
+    let path_identity =
+        snapshot_file_identity(&path_file).map_err(report_reason(C::OutputFailed))?;
     let current_parent = snapshot_directory_identity(parent, C::OutputFailed)?;
     if file_identity != path_identity
         || file_identity.links != 1
@@ -220,7 +230,7 @@ fn verify_snapshot_directory_chain(
         ) {
             continue;
         }
-        let metadata = std::fs::symlink_metadata(&current).map_err(|_| C::UnsafePath)?;
+        let metadata = std::fs::symlink_metadata(&current).map_err(report_reason(C::UnsafePath))?;
         if !metadata.is_dir()
             || metadata.file_type().is_symlink()
             || snapshot_metadata_reparse(&metadata)
@@ -235,16 +245,16 @@ fn snapshot_directory_identity(
     path: &std::path::Path,
     reason: terminal_snapshot_renderer::TerminalSnapshotReasonCode,
 ) -> Result<SnapshotDirectoryProof, terminal_snapshot_renderer::TerminalSnapshotReasonCode> {
-    let metadata = std::fs::symlink_metadata(path).map_err(|_| reason)?;
+    let metadata = std::fs::symlink_metadata(path).map_err(report_reason(reason))?;
     if !metadata.is_dir()
         || metadata.file_type().is_symlink()
         || snapshot_metadata_reparse(&metadata)
     {
         return Err(reason);
     }
-    let file = open_snapshot_directory(path).map_err(|_| reason)?;
+    let file = open_snapshot_directory(path).map_err(report_reason(reason))?;
     let identity = snapshot_handle_identity(&file, true)
-        .map_err(|_| reason)?
+        .map_err(report_reason(reason))?
         .object_id;
     Ok(SnapshotDirectoryProof {
         path: path.to_path_buf(),
@@ -306,7 +316,7 @@ fn snapshot_child_name<'a>(
     }
     let relative = path
         .strip_prefix(&parent.path)
-        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        .map_err(|cause| std::io::Error::new(std::io::ErrorKind::InvalidInput, cause))?;
     let mut components = relative.components();
     let name = match (components.next(), components.next()) {
         (Some(Component::Normal(name)), None) if !name.is_empty() => name,
@@ -409,7 +419,7 @@ fn open_snapshot_leaf_at(
     use std::os::unix::ffi::OsStrExt;
 
     let name = std::ffi::CString::new(name.as_os_str().as_bytes())
-        .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        .map_err(|cause| std::io::Error::new(std::io::ErrorKind::InvalidInput, cause))?;
     // SAFETY: `parent.file` owns the directory fd; `name` is a live NUL-terminated CString.
     // `openat` receives the promoted mode below and returns a new owned fd on success.
     let descriptor = unsafe {
