@@ -26,7 +26,7 @@ use crate::{
         },
         error::{ApiError, WindowScreenshotApiError},
         handlers::authenticate_window_screenshot_fresh,
-        ApiState, WindowScreenshotAdmissionError, WindowScreenshotLease,
+        state::{ApiState, WindowScreenshotAdmissionError, WindowScreenshotLease},
     },
     screenshot::{capture_window_png, parse_window_id, WindowScreenshotCaptureError},
 };

@@ -9,6 +9,8 @@
 //! - Phase 2, one bounded probe of the user's login-shell PATH, cached per
 //!   process. Its failure leaves Phase 1 in force.
 //!
+//! `resolve_program` resolves one program token to a file through that search path.
+//!
 //! Login-shell execution belongs to `process::host::login`; this module owns
 //! environment reads, the skip decision, caching and search-path composition.
 //! The dependency is one-way: login must not import config.
@@ -113,6 +115,41 @@ fn inputs_from_process() -> SearchPathInputs {
 /// Phase 2 value once `warm_login_shell_path` has completed.
 pub fn effective_search_path() -> OsString {
     compose(&inputs_from_process())
+}
+
+/// #1551 - true when `token` is a bare program name (no path separator, not absolute):
+/// the only form resolved through PATH, and the only form the version probe executes.
+pub fn is_bare_program_token(token: &str) -> bool {
+    !(token.contains('/') || token.contains('\\') || Path::new(token).is_absolute())
+}
+
+/// #1551 - resolve a program token to a file. Lifted byte-equivalently from the
+/// `resolve_token_to_file` helper that `commands::session` used for the claude token:
+/// explicit path (separator or absolute) -> Some iff it is a file, never consulting
+/// PATH; bare name -> `which::which_in` (plus PATHEXT on Windows, so npm `.cmd`
+/// shims resolve). #2589 - bare names are searched in
+/// `effective_search_path`: the inherited PATH first, then the user
+/// bin dirs a GUI launch leaves out.
+pub fn resolve_program(token: &str) -> Option<PathBuf> {
+    resolve_program_in(token, &effective_search_path())
+}
+
+/// #2589 - `resolve_program` against an explicit search path.
+pub fn resolve_program_in(token: &str, search_path: &OsStr) -> Option<PathBuf> {
+    let p = Path::new(token);
+    if !is_bare_program_token(token) {
+        return if crate::filesystem::directories::agent_program_is_file(p) {
+            Some(p.to_path_buf())
+        } else {
+            None
+        };
+    }
+    which::which_in(
+        token,
+        Some(search_path),
+        std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+    )
+    .ok()
 }
 
 /// The ONLY place the platform decision is made and the ONLY place

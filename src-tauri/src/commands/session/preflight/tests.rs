@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::*;
+use crate::config::agent_command::PreflightStageSource;
 use crate::config::config_seed::{
     CollectedSeedFiles, ConfigSeedFailure, ConfigSeedPublication, ConfigSeedRollbackFailure,
     ConfigSeedTier,

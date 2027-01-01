@@ -15,7 +15,8 @@ use uuid::Uuid;
 
 use crate::api::auth::SCOPE_SESSION_TRANSPORT;
 use crate::api::error::ApiError;
-use crate::api::{handlers, ApiState};
+use crate::api::handlers;
+use crate::api::state::ApiState;
 use crate::pty::container_backend::{
     parse_bridge_text_frame, root_key, BridgeToHostFrame, ContainerTransportBackend,
     HostToBridgeFrame, MAX_TRANSPORT_FRAME_BYTES, TRANSPORT_PROTOCOL_VERSION,

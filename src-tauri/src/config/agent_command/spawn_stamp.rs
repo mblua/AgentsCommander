@@ -3,7 +3,7 @@
 //! and the env keys; env values are left out on purpose because they may hold secrets.
 //! It owns no state; computing the hash lives in `profile_hash`.
 
-use super::{canonical_command_text, raw_merged_profile_env};
+use super::profile_hash::{canonical_command_text, raw_merged_profile_env};
 use crate::config::coding_agent_profiles::ProfileResolution;
 use crate::config::settings::AgentConfig;
 
