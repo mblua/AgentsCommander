@@ -4,6 +4,7 @@
 
 use crate::config::{api_url, authorization_value, next_utf8};
 use crate::filesystem::{create_snapshot_output, validate_snapshot_output_path};
+use crate::report::report_reason;
 use reqwest::header::{
     ACCEPT_ENCODING, AUTHORIZATION, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE,
     PRAGMA,
@@ -51,16 +52,20 @@ fn parse_terminal_snapshot_options(
     };
     let mut iter = args.into_iter();
     while let Some(argument) = iter.next() {
-        let argument = argument.into_string().map_err(|_| C::InvalidRequest)?;
+        let argument = argument
+            .into_string()
+            .map_err(report_reason(C::InvalidRequest))?;
         match argument.as_str() {
             "--to" if options.to.is_none() => {
-                options.to =
-                    Some(next_utf8(&mut iter, "invalid_request").map_err(|_| C::InvalidRequest)?);
+                options.to = Some(
+                    next_utf8(&mut iter, "invalid_request")
+                        .map_err(report_reason(C::InvalidRequest))?,
+                );
             }
             "--format" if !options.saw_format => {
-                let value =
-                    next_utf8(&mut iter, "invalid_request").map_err(|_| C::InvalidRequest)?;
-                options.format = value.parse().map_err(|_| C::InvalidRequest)?;
+                let value = next_utf8(&mut iter, "invalid_request")
+                    .map_err(report_reason(C::InvalidRequest))?;
+                options.format = value.parse().map_err(report_reason(C::InvalidRequest))?;
                 options.saw_format = true;
             }
             "--output" if options.output.is_none() => {
@@ -69,8 +74,8 @@ fn parse_terminal_snapshot_options(
                 ));
             }
             "--timeout" if !options.saw_timeout => {
-                let value =
-                    next_utf8(&mut iter, "invalid_request").map_err(|_| C::InvalidRequest)?;
+                let value = next_utf8(&mut iter, "invalid_request")
+                    .map_err(report_reason(C::InvalidRequest))?;
                 options.timeout = value
                     .parse::<u64>()
                     .ok()
@@ -85,7 +90,8 @@ fn parse_terminal_snapshot_options(
         }
     }
     let to = options.to.as_deref().ok_or(C::InvalidRequest)?;
-    terminal_snapshot_renderer::validate_target_syntax(to).map_err(|_| C::InvalidRequest)?;
+    terminal_snapshot_renderer::validate_target_syntax(to)
+        .map_err(report_reason(C::InvalidRequest))?;
     match (options.format, options.output.as_deref()) {
         (F::Json, None) => {}
         (F::Png, Some(path)) => validate_snapshot_output_path(path)?,
@@ -129,7 +135,7 @@ async fn execute_terminal_snapshot(
     let base = validated_snapshot_api_url()?;
     let endpoint = base
         .join("api/v1/terminal-snapshot")
-        .map_err(|_| C::ResponseUnavailable)?;
+        .map_err(report_reason(C::ResponseUnavailable))?;
     let request_id = Uuid::new_v4().to_string();
     let request = TerminalSnapshotApiRequest {
         api_version: API_VERSION.to_string(),
@@ -137,8 +143,11 @@ async fn execute_terminal_snapshot(
         to: options.to.clone().ok_or(C::InvalidRequest)?,
         format: options.format,
     };
-    request.validate().map_err(|_| C::InvalidRequest)?;
-    let body = to_ascii_json(&request, MAX_REQUEST_BYTES).map_err(|_| C::InvalidRequest)?;
+    request
+        .validate()
+        .map_err(report_reason(C::InvalidRequest))?;
+    let body =
+        to_ascii_json(&request, MAX_REQUEST_BYTES).map_err(report_reason(C::InvalidRequest))?;
     let deadline = Instant::now() + Duration::from_secs(options.timeout);
     let client = snapshot_http_client()?;
     let remaining = deadline
@@ -150,7 +159,7 @@ async fn execute_terminal_snapshot(
             .post(endpoint)
             .header(
                 AUTHORIZATION,
-                authorization_value().map_err(|_| C::ResponseUnavailable)?,
+                authorization_value().map_err(report_reason(C::ResponseUnavailable))?,
             )
             .header(CONTENT_TYPE, "application/json")
             .header(ACCEPT_ENCODING, "identity")
@@ -158,8 +167,8 @@ async fn execute_terminal_snapshot(
             .send(),
     )
     .await
-    .map_err(|_| C::SnapshotTimeout)?
-    .map_err(|_| C::ResponseUnavailable)?;
+    .map_err(report_reason(C::SnapshotTimeout))?
+    .map_err(report_reason(C::ResponseUnavailable))?;
     validate_snapshot_response_headers(&response)?;
     let status = response.status().as_u16();
     let cap = if status == 200 {
@@ -170,11 +179,11 @@ async fn execute_terminal_snapshot(
     let bytes = read_snapshot_response_body(response, cap, deadline).await?;
     if status != 200 {
         return Err(decode_api_error(&bytes, status)
-            .map_err(|_| C::ResponseUnavailable)?
+            .map_err(report_reason(C::ResponseUnavailable))?
             .error);
     }
     let success = decode_api_success(&bytes, &request_id, &request.to, request.format)
-        .map_err(|_| C::ResponseUnavailable)?;
+        .map_err(report_reason(C::ResponseUnavailable))?;
     drop(bytes);
     if Instant::now() >= deadline {
         return Err(C::SnapshotTimeout);
@@ -182,7 +191,7 @@ async fn execute_terminal_snapshot(
     match (request.format, success.result) {
         (F::Json, TerminalSnapshotPayload::Json { snapshot }) => {
             let line = to_ascii_json(&snapshot, MAX_TRANSPORT_BYTES)
-                .map_err(|_| C::ResponseUnavailable)?;
+                .map_err(report_reason(C::ResponseUnavailable))?;
             if Instant::now() >= deadline {
                 return Err(C::SnapshotTimeout);
             }
@@ -195,7 +204,8 @@ async fn execute_terminal_snapshot(
             let output = options.output.as_deref().ok_or(C::InvalidRequest)?;
             let file = create_snapshot_output(output)?;
             file.write_and_verify(&png)?;
-            let line = to_ascii_json(&metadata, MAX_REQUEST_BYTES).map_err(|_| C::OutputFailed)?;
+            let line = to_ascii_json(&metadata, MAX_REQUEST_BYTES)
+                .map_err(report_reason(C::OutputFailed))?;
             if Instant::now() >= deadline {
                 return Err(C::SnapshotTimeout);
             }
@@ -215,13 +225,14 @@ fn snapshot_http_client(
         .redirect(reqwest::redirect::Policy::none())
         .referer(false)
         .build()
-        .map_err(|_| C::ResponseUnavailable)
+        .map_err(report_reason(C::ResponseUnavailable))
 }
 
 fn validated_snapshot_api_url(
 ) -> Result<reqwest::Url, terminal_snapshot_renderer::TerminalSnapshotReasonCode> {
-    let raw = api_url()
-        .map_err(|_| terminal_snapshot_renderer::TerminalSnapshotReasonCode::ResponseUnavailable)?;
+    let raw = api_url().map_err(report_reason(
+        terminal_snapshot_renderer::TerminalSnapshotReasonCode::ResponseUnavailable,
+    ))?;
     validate_snapshot_api_url(&raw)
 }
 
@@ -230,7 +241,7 @@ fn validate_snapshot_api_url(
 ) -> Result<reqwest::Url, terminal_snapshot_renderer::TerminalSnapshotReasonCode> {
     use terminal_snapshot_renderer::TerminalSnapshotReasonCode as C;
 
-    let url = reqwest::Url::parse(raw).map_err(|_| C::ResponseUnavailable)?;
+    let url = reqwest::Url::parse(raw).map_err(report_reason(C::ResponseUnavailable))?;
     if !matches!(url.scheme(), "http" | "https")
         || !url.username().is_empty()
         || url.password().is_some()
@@ -318,8 +329,8 @@ async fn read_snapshot_response_body(
             .ok_or(C::SnapshotTimeout)?;
         let chunk = tokio::time::timeout(remaining, response.chunk())
             .await
-            .map_err(|_| C::SnapshotTimeout)?
-            .map_err(|_| C::ResponseUnavailable)?;
+            .map_err(report_reason(C::SnapshotTimeout))?
+            .map_err(report_reason(C::ResponseUnavailable))?;
         let Some(chunk) = chunk else {
             break;
         };
@@ -348,7 +359,7 @@ fn write_snapshot_stdout(
         .write_all(bytes)
         .and_then(|_| stdout.write_all(b"\n"))
         .and_then(|_| stdout.flush())
-        .map_err(|_| C::OutputFailed)
+        .map_err(report_reason(C::OutputFailed))
 }
 
 #[cfg(test)]

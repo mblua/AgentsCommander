@@ -177,13 +177,12 @@ pub async fn run_bridge(config: BridgeConfig) -> BridgeResult<()> {
         let mut buffer = [0_u8; 8192];
         loop {
             match reader.read(&mut buffer) {
-                Ok(0) => break,
+                Ok(0) | Err(_) => break,
                 Ok(n) => {
                     if pty_tx.blocking_send(buffer[..n].to_vec()).is_err() {
                         break;
                     }
                 }
-                Err(_) => break,
             }
         }
     });
@@ -347,9 +346,8 @@ async fn handle_host_message(
                 _ => Ok(false),
             }
         }
-        Message::Ping(_) | Message::Pong(_) => Ok(true),
+        Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => Ok(true),
         Message::Close(_) => Ok(false),
-        Message::Frame(_) => Ok(true),
     }
 }
 

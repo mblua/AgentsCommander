@@ -1,5 +1,5 @@
 //! Entry point of the container API helper: parses its CLI commands and sends
-//! them to the AgentsCommander host API over HTTP.
+//! them to the `AgentsCommander` host API over HTTP.
 //! It holds no session state; it does not spawn PTYs or render snapshots itself.
 
 use crate::config::{api_url, authorization_value, next_utf8, HelperResult};
@@ -7,6 +7,7 @@ use crate::pty_result::{
     canonical_uuid_v4, http_error_code, parse_api_error_code, parse_result, read_capped_response,
     sha256_hex, ExpectedPtyResult, PtyResult, PtyStatus,
 };
+use crate::report::report_code;
 use crate::snapshot::terminal_snapshot_command;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use serde::Serialize;
@@ -20,6 +21,7 @@ use uuid::Uuid;
 mod config;
 mod filesystem;
 mod pty_result;
+mod report;
 mod snapshot;
 
 const INLINE_BODY_MAX_BYTES: usize = 256 * 1024;
@@ -43,7 +45,7 @@ async fn run() -> HelperResult<i32> {
     let command = args.next().ok_or_else(|| "missing_command".to_string())?;
     let command = command
         .into_string()
-        .map_err(|_| "invalid_command".to_string())?;
+        .map_err(report_code("invalid_command"))?;
     let rest: Vec<OsString> = args.collect();
     match command.as_str() {
         "--help" | "-h" | "help" => {
@@ -112,12 +114,12 @@ async fn list_peers() -> HelperResult<()> {
         .header(AUTHORIZATION, authorization_value()?)
         .send()
         .await
-        .map_err(|_| "request_failed".to_string())?;
+        .map_err(report_code("request_failed"))?;
     let status = response.status();
     let body = response
         .text()
         .await
-        .map_err(|_| "invalid_server_response".to_string())?;
+        .map_err(report_code("invalid_server_response"))?;
     if !status.is_success() {
         return Err(format!("list_peers_failed_http_{}", status.as_u16()));
     }
@@ -147,7 +149,7 @@ fn parse_send_options(args: Vec<OsString>) -> HelperResult<SendOptions> {
     while let Some(argument) = iter.next() {
         let argument = argument
             .into_string()
-            .map_err(|_| "invalid_argument".to_string())?;
+            .map_err(report_code("invalid_argument"))?;
         if let Some(value) = argument.strip_prefix("--pty-input=") {
             if options.pty_input.is_some() || options.pty_input_stdin {
                 return Err("exactly_one_payload_required".to_string());
@@ -216,10 +218,9 @@ async fn send_standard(options: SendOptions) -> HelperResult<()> {
     }
     let to = options.to.ok_or_else(|| "invalid_target".to_string())?;
     let body = match (options.file, options.message) {
-        (Some(_), Some(_)) => return Err("exactly_one_payload_required".to_string()),
-        (None, None) => return Err("exactly_one_payload_required".to_string()),
+        (Some(_), Some(_)) | (None, None) => return Err("exactly_one_payload_required".to_string()),
         (Some(path), None) => crate::filesystem::read_send_message(&path)
-            .map_err(|_| "send_file_unreadable".to_string())?,
+            .map_err(report_code("send_file_unreadable"))?,
         (None, Some(text)) => text,
     };
     if body.len() > INLINE_BODY_MAX_BYTES {
@@ -238,12 +239,12 @@ async fn send_standard(options: SendOptions) -> HelperResult<()> {
         .json(&request)
         .send()
         .await
-        .map_err(|_| "request_failed".to_string())?;
+        .map_err(report_code("request_failed"))?;
     let status = response.status();
     let text = response
         .text()
         .await
-        .map_err(|_| "invalid_server_response".to_string())?;
+        .map_err(report_code("invalid_server_response"))?;
     if !status.is_success() {
         return Err(format!("send_failed_http_{}", status.as_u16()));
     }
@@ -256,11 +257,11 @@ fn read_bounded_stdin<R: Read>(reader: R) -> HelperResult<String> {
     reader
         .take(PTY_INPUT_MAX_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|_| "invalid_text".to_string())?;
+        .map_err(report_code("invalid_text"))?;
     if bytes.len() > PTY_INPUT_MAX_BYTES {
         return Err("payload_too_large".to_string());
     }
-    String::from_utf8(bytes).map_err(|_| "invalid_text".to_string())
+    String::from_utf8(bytes).map_err(report_code("invalid_text"))
 }
 
 fn validate_pty_text(text: &str) -> HelperResult<()> {
@@ -345,7 +346,7 @@ async fn get_pty_status_at(
         .header(AUTHORIZATION, authorization)
         .send()
         .await
-        .map_err(|_| "request_failed".to_string())?;
+        .map_err(report_code("request_failed"))?;
     let status = response.status();
     let bytes = match read_capped_response(response).await {
         Ok(bytes) => bytes,
@@ -358,12 +359,8 @@ async fn get_pty_status_at(
         }
     };
     if status == reqwest::StatusCode::NOT_FOUND {
-        let code = parse_api_error_code(&bytes).map_err(|_| {
-            format!(
-                "status_failed_http_{}_invalid_server_response",
-                status.as_u16()
-            )
-        })?;
+        let code = parse_api_error_code(&bytes)
+            .map_err(|cause| format!("status_failed_http_{}_{cause}", status.as_u16()))?;
         if code == "not_found" {
             return Ok(None);
         }
@@ -404,7 +401,7 @@ async fn submit_pty_request(
                 if status.is_success() {
                     if let Ok(result) = bytes
                         .as_deref()
-                        .map_err(|_| "invalid_server_response".to_string())
+                        .map_err(String::clone)
                         .and_then(|bytes| parse_result(bytes, op_id, Some(expected)))
                     {
                         return Ok(result);
@@ -417,11 +414,8 @@ async fn submit_pty_request(
                     }
                 }
                 if status.is_client_error() {
-                    let bytes = bytes.map_err(|_| {
-                        format!(
-                            "pty_input_failed_http_{}_invalid_server_response",
-                            status.as_u16()
-                        )
+                    let bytes = bytes.map_err(|cause| {
+                        format!("pty_input_failed_http_{}_{cause}", status.as_u16())
                     })?;
                     return Err(http_error_code("pty_input_failed", status, &bytes));
                 }
@@ -446,11 +440,8 @@ async fn submit_pty_request(
 async fn send_pty_input(options: SendOptions) -> HelperResult<i32> {
     let to = options.to.ok_or_else(|| "invalid_target".to_string())?;
     let text = match (options.pty_input, options.pty_input_stdin) {
-        (Some(_), true) => return Err("exactly_one_payload_required".to_string()),
-        (None, false) => return Err("exactly_one_payload_required".to_string()),
-        (Some(value), false) => value
-            .into_string()
-            .map_err(|_| "invalid_text".to_string())?,
+        (Some(_), true) | (None, false) => return Err("exactly_one_payload_required".to_string()),
+        (Some(value), false) => value.into_string().map_err(report_code("invalid_text"))?,
         (None, true) => {
             let stdin = std::io::stdin();
             read_bounded_stdin(stdin.lock())?
@@ -469,7 +460,7 @@ async fn send_pty_input(options: SendOptions) -> HelperResult<i32> {
     println!("Operation ID: {op_id}");
     std::io::stdout()
         .flush()
-        .map_err(|_| "output_failed".to_string())?;
+        .map_err(report_code("output_failed"))?;
     let request = PtyPostRequest {
         api_version: "1",
         op_id: op_id.clone(),
@@ -481,7 +472,7 @@ async fn send_pty_input(options: SendOptions) -> HelperResult<i32> {
         },
         agent_id,
     };
-    let request_bytes = serde_json::to_vec(&request).map_err(|_| "invalid_request".to_string())?;
+    let request_bytes = serde_json::to_vec(&request).map_err(report_code("invalid_request"))?;
     let client = reqwest::Client::new();
     let base_url = api_url()?;
     let authorization = authorization_value()?;
@@ -506,8 +497,7 @@ async fn send_pty_input(options: SendOptions) -> HelperResult<i32> {
                 let code = result
                     .reason
                     .as_ref()
-                    .map(|reason| reason.code.as_str())
-                    .unwrap_or("invalid_server_response");
+                    .map_or("invalid_server_response", |reason| reason.code.as_str());
                 eprintln!("Rejected: {op_id} code={code}");
                 return Ok(1);
             }
@@ -515,8 +505,7 @@ async fn send_pty_input(options: SendOptions) -> HelperResult<i32> {
                 let code = result
                     .reason
                     .as_ref()
-                    .map(|reason| reason.code.as_str())
-                    .unwrap_or("invalid_server_response");
+                    .map_or("invalid_server_response", |reason| reason.code.as_str());
                 eprintln!("Indeterminate: {op_id} code={code}; do not resubmit");
                 return Ok(1);
             }
@@ -542,7 +531,7 @@ async fn pty_input_status(args: Vec<OsString>) -> HelperResult<i32> {
     while let Some(argument) = iter.next() {
         let argument = argument
             .into_string()
-            .map_err(|_| "invalid_argument".to_string())?;
+            .map_err(report_code("invalid_argument"))?;
         match argument.as_str() {
             "--op-id" => op_id = Some(next_utf8(&mut iter, "invalid_id")?),
             _ => return Err("invalid_status_argument".to_string()),
@@ -561,8 +550,7 @@ async fn pty_input_status(args: Vec<OsString>) -> HelperResult<i32> {
     )
     .await?
     .ok_or_else(|| "operation_not_found".to_string())?;
-    let output =
-        serde_json::to_string(&result).map_err(|_| "invalid_server_response".to_string())?;
+    let output = serde_json::to_string(&result).map_err(report_code("invalid_server_response"))?;
     println!("{output}");
     Ok(0)
 }
