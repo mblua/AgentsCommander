@@ -3,10 +3,11 @@
 //! Preview enumerates targets and returns fingerprints; apply re-enumerates under the owned
 //! selection turn, checks the confirmed fingerprint, prevalidates restarts, writes each replica
 //! selection with a per-target CAS, skips locked or invalid ones, then restarts live sessions.
-//! `ProfileAssignmentWrites` carries one apply's outcome. Target walk lives in `target`,
+//! `writes::ProfileAssignmentWrites` carries one apply's outcome. Target walk lives in `target`,
 //! fingerprints in `fingerprint`, and the result/event payload in `publication`.
 
 mod publication;
+mod writes;
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -36,17 +37,7 @@ use super::wire::{
     PreviewCodingAgentProfileSelectionRequest, PreviewCodingAgentProfileSelectionResult,
     ProfileAssignmentError, ProfileAssignmentTarget, SelectionState,
 };
-
-pub(crate) struct ProfileAssignmentWrites {
-    updated_replica_paths: Vec<String>,
-    newly_protected_paths: Vec<String>,
-    skipped_locked_paths: Vec<String>,
-    invalid_paths: Vec<String>,
-    write_succeeded_keys: BTreeSet<String>,
-    errors: Vec<ProfileAssignmentError>,
-    warnings: Vec<String>,
-    force_applied: bool,
-}
+use writes::ProfileAssignmentWrites;
 
 #[tauri::command]
 pub async fn preview_coding_agent_profile_selection(

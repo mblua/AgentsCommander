@@ -31,7 +31,6 @@ pub const FONT_VERSION: &str = "2.37";
 pub const FONT_SHA256: &str = "b4a6c3e4faab8773f4ff761d56451646409f29abedd68f05d38c2df667d3c582";
 pub const FONT_SIZE_PX: f32 = 16.0;
 pub const CURSOR_POLICY: &str = "fixedVisibleBlock";
-pub const ROOT_REQUESTER_IDENTITY: &str = "agentscommander://root-agent";
 
 pub const FIDELITY_OMITTED: &[&str] = &[
     "applicationCursorMode",
@@ -184,18 +183,6 @@ impl fmt::Display for TerminalSnapshotReasonCode {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
     }
-}
-
-#[derive(Debug, thiserror::Error, Clone, Copy, PartialEq, Eq)]
-pub enum ProtocolError {
-    #[error("invalid terminal snapshot protocol data")]
-    Invalid,
-    #[error("terminal snapshot protocol limit exceeded")]
-    TooLarge,
-    #[error("invalid terminal snapshot PNG")]
-    InvalidPng,
-    #[error("terminal snapshot serialization failed")]
-    Serialization,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -495,6 +482,53 @@ impl TerminalSnapshotFidelity {
         }
         Ok(())
     }
+}
+
+pub fn validate_screen(screen: &TerminalScreen) -> Result<(), ProtocolError> {
+    let dimensions = screen.dimensions.checked_image_dimensions()?;
+    if screen.lines.len() != usize::from(screen.dimensions.rows)
+        || dimensions.cells
+            != screen
+                .lines
+                .iter()
+                .map(|line| line.cells.len())
+                .sum::<usize>()
+        || screen.cursor.in_bounds
+            != (screen.cursor.row < screen.dimensions.rows
+                && screen.cursor.column < screen.dimensions.columns)
+    {
+        return Err(ProtocolError::Invalid);
+    }
+
+    for line in &screen.lines {
+        if line.cells.len() != usize::from(screen.dimensions.columns) {
+            return Err(ProtocolError::Invalid);
+        }
+        for (column, cell) in line.cells.iter().enumerate() {
+            if cell.text.chars().count() > 6 || cell.text.len() > 24 {
+                return Err(ProtocolError::Invalid);
+            }
+            match cell.width {
+                TerminalCellWidth::Narrow => {}
+                TerminalCellWidth::WideLead => {
+                    if column + 1 >= line.cells.len()
+                        || line.cells[column + 1].width != TerminalCellWidth::WideContinuation
+                    {
+                        return Err(ProtocolError::Invalid);
+                    }
+                }
+                TerminalCellWidth::WideContinuation => {
+                    if !cell.text.is_empty()
+                        || column == 0
+                        || line.cells[column - 1].width != TerminalCellWidth::WideLead
+                    {
+                        return Err(ProtocolError::Invalid);
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn equal_fixed_strings(actual: &[String], expected: &[&str]) -> bool {
@@ -951,11 +985,13 @@ impl TerminalSnapshotApiRequest {
     }
 }
 
+mod error;
 mod validation;
 
+pub use error::ProtocolError;
 pub use validation::{
-    canonical_timestamp, validate_hex, validate_requester_identity, validate_screen,
-    validate_target_syntax, validate_timestamp, validate_uuid, validate_wg_fqn,
+    canonical_timestamp, validate_hex, validate_requester_identity, validate_target_syntax,
+    validate_timestamp, validate_uuid, validate_wg_fqn, ROOT_REQUESTER_IDENTITY,
 };
 
 #[cfg(test)]

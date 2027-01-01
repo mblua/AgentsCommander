@@ -1,13 +1,48 @@
 //! Self-switch phases: `persist_and_restart`, `restart_with_alias`, `inject_handoff` and
-//! `begin_switch`, plus `abandon_reason` and `switch_outcome` helpers.
+//! `begin_switch`, plus `resolve_restarted_session`, `abandon_reason` and `switch_outcome`.
 //! Persistence, restart and injection are passed in as closures; handoff prompt injection
 //! reuses `inject_handoff_prompt_with_archive` from `settle`.
 
-use super::resolve_restarted_session;
-use super::{ForgottenSummary, SelfClearBoundary, SelfHandoffFlavor};
-use crate::phone::mailbox::settle::inject_handoff_prompt_with_archive;
+use crate::phone::mailbox::handoff::{
+    display_profile_for_log, ForgottenSummary, SelfHandoffFlavor,
+};
+use crate::phone::mailbox::self_handoff::failure::{SelfHandoffFailure, SelfHandoffOutcome};
+use crate::phone::mailbox::settle::{inject_handoff_prompt_with_archive, SelfClearBoundary};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
+
+fn resolve_restarted_session(
+    restarted: Result<String, String>,
+    flavor: &SelfHandoffFlavor,
+    original_session_id: Uuid,
+    current: &mut Option<Uuid>,
+) -> Result<Uuid, String> {
+    match restarted {
+        Ok(id) => match Uuid::parse_str(&id) {
+            Ok(uuid) => Ok(uuid),
+            Err(e) => {
+                log::warn!(
+                    "[mailbox] {}: restarted session id '{}' could not be parsed: \
+                    {}",
+                    flavor.action,
+                    id,
+                    e
+                );
+                *current = None;
+                Err(e.to_string())
+            }
+        },
+        Err(e) => {
+            log::warn!(
+                "[mailbox] {}: restart failed for session {}: {}",
+                flavor.action,
+                original_session_id,
+                e
+            );
+            Err(e)
+        }
+    }
+}
 
 pub(crate) async fn persist_and_restart<Persist, PersistFut, Restart, RestartFut>(
     targets: (&Path, &str, &str),
@@ -108,7 +143,7 @@ pub(crate) async fn begin_switch(
         settle.as_secs(),
         flavor.phase1_verb,
         target_agent,
-        super::super::handoff::display_profile_for_log(target_profile)
+        display_profile_for_log(target_profile)
     );
 
     crate::session::selection::acquire_selection_operation_turn()
@@ -197,8 +232,7 @@ pub(super) fn switch_outcome(
     cwd: PathBuf,
     continuation: bool,
     forgotten: bool,
-) -> super::SelfHandoffOutcome {
-    use super::{SelfHandoffFailure, SelfHandoffOutcome};
+) -> SelfHandoffOutcome {
     let (attempt, original, current) = identity;
     match reason {
         None => SelfHandoffOutcome::Completed,

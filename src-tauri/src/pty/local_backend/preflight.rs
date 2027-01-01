@@ -1,31 +1,16 @@
-//! Preflight launch preparation: the same adapter, cwd and env as the CLI spawn.
+//! Preflight launch description: what the CLI spawn would run, as plain data.
+//! `LocalProcessBackend::prepare_preflight_launch` prepares the launch and its command.
 
-use super::{LocalProcessBackend, SpawnEnvironment};
-use crate::errors::AppError;
-use crate::pty::backend::{PreflightLaunch, PreflightLaunchRequest};
+use super::launch::PreparedLaunch;
+use crate::pty::backend::PreflightLaunch;
 
-/// Turns one stage argv into the exact program, args, Windows command line, cwd and full
-/// env the CLI would get from `prepare_launch` + `prepare_spawn_command`.
-pub(super) fn prepare_preflight_launch(
-    backend: &LocalProcessBackend,
-    request: PreflightLaunchRequest,
-) -> Result<PreflightLaunch, AppError> {
-    let launch = super::launch::prepare_launch(
-        &request.program,
-        &request.args,
-        request.resolved_agent_host_shell.as_ref(),
-    )?;
-    let cwd = crate::path_utils::normalize_windows_verbatim_path(&request.cwd);
-    let built = backend.prepare_spawn_command(
-        &launch,
-        &cwd,
-        uuid::Uuid::new_v4(),
-        SpawnEnvironment {
-            configured_env: &request.configured_env,
-            env_remove_keys: &request.env_remove_keys,
-            extra_env: &request.extra_env,
-        },
-    )?;
+/// Turns one prepared launch and its command into the exact program, args, Windows command
+/// line, cwd and full env the CLI would get from `prepare_launch` + `prepare_spawn_command`.
+pub(super) fn describe_launch(
+    launch: PreparedLaunch,
+    cwd: String,
+    command: &portable_pty::CommandBuilder,
+) -> PreflightLaunch {
     let windows_raw_args = cfg!(windows).then(|| {
         launch
             .args
@@ -34,17 +19,16 @@ pub(super) fn prepare_preflight_launch(
             .collect::<Vec<_>>()
             .join(" ")
     });
-    Ok(PreflightLaunch {
+    PreflightLaunch {
         program: launch.program,
         args: launch.args,
         windows_raw_args,
         cwd,
-        env: built
-            .command
+        env: command
             .iter_full_env_as_str()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect(),
-    })
+    }
 }
 
 /// Copy of portable-pty 0.9.0 `cmdbuilder.rs::append_quoted`, so a preflight gets the

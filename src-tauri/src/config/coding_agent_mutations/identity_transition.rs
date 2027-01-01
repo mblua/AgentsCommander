@@ -1,3 +1,5 @@
+mod boundary;
+mod error;
 mod packets;
 
 use crate::config::settings::publication::{
@@ -10,6 +12,10 @@ use crate::config::settings::{
     read_source_snapshot, source_transition_digest, AppSettings, LegacyCompatibilityOrigin,
     OriginInputs,
 };
+#[cfg(test)]
+pub(crate) use boundary::IdentityTransitionTestControls;
+use boundary::{source_before_fence_boundary, source_durable_boundary};
+pub(crate) use error::SourceTransitionError;
 
 #[cfg(not(test))]
 type SourceTransitionReload<'a> =
@@ -88,84 +94,11 @@ pub(crate) fn get_identity_transition(
     })
 }
 
-#[cfg(test)]
-pub(crate) type SourceDurableCutState = (Option<(&'static str, usize)>, Vec<&'static str>);
-
-#[cfg(test)]
-#[derive(Default)]
-pub(crate) struct IdentityTransitionTestControls {
-    uuids: std::cell::Cell<usize>,
-    durable_cut: std::cell::RefCell<SourceDurableCutState>,
-    fence_effect_barrier: std::cell::RefCell<Option<std::sync::Arc<std::sync::Barrier>>>,
-}
-
-#[cfg(test)]
-impl IdentityTransitionTestControls {
-    pub(crate) fn uuid_count(&self) -> usize {
-        self.uuids.get()
-    }
-
-    pub(crate) fn configure_durable_cut(&self, cut: Option<(&'static str, usize)>) {
-        *self.durable_cut.borrow_mut() = (cut, Vec::new());
-    }
-
-    pub(crate) fn durable_cut_state(&self) -> std::cell::Ref<'_, SourceDurableCutState> {
-        self.durable_cut.borrow()
-    }
-
-    pub(crate) fn set_fence_effect_barrier(&self, barrier: std::sync::Arc<std::sync::Barrier>) {
-        *self.fence_effect_barrier.borrow_mut() = Some(barrier);
-    }
-
-    fn take_fence_effect_barrier(&self) -> Option<std::sync::Arc<std::sync::Barrier>> {
-        self.fence_effect_barrier.borrow_mut().take()
-    }
-}
-
-/// Fail-only seam after real durability, outside every publisher/PAIR guard.
-fn source_durable_boundary(
-    _stage: &'static str,
-    #[cfg(test)] controls: &IdentityTransitionTestControls,
-) -> Result<(), crate::config::settings::SourceCoordinationError> {
-    #[cfg(test)]
-    return {
-        let mut state = controls.durable_cut.borrow_mut();
-        state.1.push(_stage);
-        if let Some((stage, ordinal)) = state.0 {
-            if stage == _stage && state.1.iter().filter(|seen| **seen == stage).count() == ordinal {
-                state.0 = None;
-                return Err(crate::config::settings::SourceCoordinationError::Io(
-                    format!("durable cut: {_stage}"),
-                ));
-            }
-        }
-        Ok(())
-    };
-    #[cfg(not(test))]
-    Ok(())
-}
-
-fn source_before_fence_boundary(
-    #[cfg(test)] controls: &IdentityTransitionTestControls,
-) -> Result<(), crate::config::settings::SourceCoordinationError> {
-    source_durable_boundary(
-        "beforeFence",
-        #[cfg(test)]
-        controls,
-    )?;
-    #[cfg(test)]
-    if let Some(barrier) = controls.take_fence_effect_barrier() {
-        barrier.wait();
-        barrier.wait();
-    }
-    Ok(())
-}
-
 pub(super) fn new_source_transition_id(
     #[cfg(test)] controls: &IdentityTransitionTestControls,
 ) -> String {
     #[cfg(test)]
-    controls.uuids.set(controls.uuids.get() + 1);
+    controls.count_uuid();
     uuid::Uuid::new_v4().to_string()
 }
 
@@ -543,23 +476,6 @@ pub(super) fn source_original_inventory_slots(
             .ok_or(crate::config::settings::IdentityReferenceError::Conflict)?,
     };
     crate::config::coding_agent_profiles::source_original_slots(&original)
-}
-
-#[derive(Debug, thiserror::Error)]
-pub(crate) enum SourceTransitionError {
-    #[error("sourceActivationRequired")]
-    ActivationRequired,
-    #[error("sourceTransitionPending: {operation_id}: {cause}")]
-    Interrupted {
-        operation_id: String,
-        cause: Box<SourceTransitionError>,
-    },
-    #[error(transparent)]
-    Coordination(#[from] crate::config::settings::SourceCoordinationError),
-    #[error(transparent)]
-    Pair(#[from] crate::config::settings::IdentityReferenceError),
-    #[error(transparent)]
-    Preparation(#[from] crate::config::settings::SourcePreparationError),
 }
 
 /// Progress never contains replacement images. PAIR remains recovery authority.

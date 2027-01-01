@@ -8,12 +8,14 @@ use crate::config::sessions_persistence;
 use crate::phone;
 use crate::pty::manager::PtyManager;
 use crate::resource_monitor;
-use crate::session::context_alerts::ContextAlertMonitor;
 use crate::session::manager::SessionManager;
 use crate::shutdown::ShutdownSignal;
 use crate::telegram::manager::TelegramBridgeState;
 
 mod final_persist;
+mod host;
+
+pub(crate) use host::{ExitEvents, ExitHost};
 
 pub(crate) enum RunExitEvent {
     WindowDestroyed(String),
@@ -24,21 +26,6 @@ pub(crate) struct ExitPolicy {
     pub(crate) cleanup_budget_secs: u64,
     pub(crate) persistence_allowed: fn(bool, bool) -> bool,
     pub(crate) retained_diagnostics: fn(Vec<String>, Vec<String>, Vec<String>) -> Vec<String>,
-}
-
-pub(crate) trait ExitEvents {
-    fn terminal_attached(&self, session_id: String);
-}
-
-pub(crate) trait ExitHost: ExitEvents + Clone {
-    fn quit_window_gone(&self, label: &str);
-    fn optional_pty(&self) -> Option<Arc<Mutex<PtyManager>>>;
-    fn required_pty(&self) -> Arc<Mutex<PtyManager>>;
-    fn context_alert_monitor(&self) -> Option<Arc<ContextAlertMonitor>>;
-    fn destroy_main_dependents(&self);
-    fn overlay_destroyed(&self, label: String);
-    fn spawn_background<F: Future<Output = ()> + Send + 'static>(&self, future: F);
-    fn block_on<F: Future>(&self, future: F) -> F::Output;
 }
 
 /// Locals `run()` keeps alive for the run-event handler.

@@ -2,7 +2,7 @@
 use std::future::Future;
 use std::time::Duration;
 
-use super::ExitHost;
+use super::host::ExitHost;
 
 pub(super) const FINAL_PERSIST_BUDGET: Duration = Duration::from_secs(10);
 

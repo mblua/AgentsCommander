@@ -7,7 +7,7 @@
 use super::super::wire::{
     ApplyCodingAgentProfileSelectionRequest, ApplyCodingAgentProfileSelectionResult, AssignmentMode,
 };
-use super::ProfileAssignmentWrites;
+use super::writes::ProfileAssignmentWrites;
 
 pub(crate) fn assignment_publication(
     request: ApplyCodingAgentProfileSelectionRequest,
