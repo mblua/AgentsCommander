@@ -22,10 +22,7 @@ import {
   useWindowDom,
 } from "./App.testkit";
 import { FakeTransport } from "../shared/testing/fake-transport";
-import {
-  renderWithFakeTransport,
-  waitFor,
-} from "../shared/testing/ui-harness";
+import { renderWithFakeTransport, waitFor } from "../shared/testing/ui-harness";
 import type { WatcherActivitySnapshot } from "../shared/types";
 
 // Late calls after cleanup must not reach a real `ws` client: see `InertWsTransport`. The
@@ -54,7 +51,7 @@ describe("registering a set of listeners as one unit", () => {
         () => Promise.resolve(() => released.push("moved")),
         () => Promise.resolve(() => released.push("resized")),
       ],
-      () => false
+      () => false,
     );
     expect(release).toBeTruthy();
     release!();
@@ -69,8 +66,8 @@ describe("registering a set of listeners as one unit", () => {
           () => Promise.resolve(() => released.push("moved")),
           () => Promise.reject(new Error("the window is gone")),
         ],
-        () => false
-      )
+        () => false,
+      ),
     ).rejects.toThrow("the window is gone");
     expect(released).toEqual(["moved"]);
   });
@@ -86,7 +83,7 @@ describe("registering a set of listeners as one unit", () => {
           }),
         () => Promise.resolve(() => released.push("resized")),
       ],
-      () => closed
+      () => closed,
     );
     expect(release).toBeNull();
     expect(released).toEqual(["moved"]);
@@ -102,7 +99,7 @@ describe("registering a set of listeners as one unit", () => {
             closed = true;
           }),
       ],
-      () => closed
+      () => closed,
     );
     expect(release).toBeNull();
     expect(released).toEqual(["moved"]);
@@ -138,7 +135,7 @@ describe("persisting the activity window's geometry", () => {
     const once = logicalGeometry({ x: 0, y: 0, width: 2205, height: 1200 }, 1.5);
     const twice = logicalGeometry(
       { x: 0, y: 0, width: once.width * 1.5, height: once.height * 1.5 },
-      1.5
+      1.5,
     );
     expect(twice).toEqual(once);
   });
@@ -258,7 +255,7 @@ describe("the activity poll chain", () => {
   /** Round 1 and rounds 3+ answer; round 2 is whatever the failure under test is. */
   function transportWithSecondRound(
     snap: WatcherActivitySnapshot,
-    secondRound: () => unknown
+    secondRound: () => unknown,
   ): FakeTransport {
     const fake = transportWith(snap);
     let round = 0;
@@ -323,9 +320,7 @@ describe("the activity poll chain", () => {
 
       // The banner says the list MAY be out of date, so blanking the table would destroy
       // information the user still wants. Guards against a future "clear on error".
-      expect(
-        rendered.root.querySelector('[data-ac-testid="watchers.row.s1:1"]')
-      ).toBeTruthy();
+      expect(rendered.root.querySelector('[data-ac-testid="watchers.row.s1:1"]')).toBeTruthy();
     } finally {
       rendered.cleanup();
       vi.useRealTimers();
@@ -406,9 +401,9 @@ describe("the activity poll chain", () => {
  * promise that never settles never rejects and `refresh()` itself was gated on the arming. The
  * window sat on "Waiting for the first sample..." for as long as it was open.
  *
- * The remedy is the poll chain's, one level up: a deadline to turn "never settles" into "settles as a
- * failure", and a `finally` to make the arming unconditional once everything pending has been
- * made to settle. Neither half works alone.
+ * The remedy is the poll chain's, one level up: a deadline to turn "never settles" into
+ * "settles as a failure", and a `finally` to make the arming unconditional once everything
+ * pending has been made to settle. Neither half works alone.
  */
 describe("the watcher window mount chain", () => {
   useWindowDom();
@@ -484,11 +479,9 @@ describe("the watcher window mount chain", () => {
 
       // 6. Real data reached the view. Asserted because a window that merely LOOKS alive is
       //    the failure mode here: "warming" is what a dead window shows too.
+      expect(rendered.root.querySelector('[data-ac-testid="watchers.empty.warming"]')).toBeNull();
       expect(
-        rendered.root.querySelector('[data-ac-testid="watchers.empty.warming"]')
-      ).toBeNull();
-      expect(
-        rendered.root.querySelector('[data-ac-testid="watchers.empty.unconfigured"]')
+        rendered.root.querySelector('[data-ac-testid="watchers.empty.unconfigured"]'),
       ).toBeTruthy();
 
       // 7. The chain survived the degraded start.

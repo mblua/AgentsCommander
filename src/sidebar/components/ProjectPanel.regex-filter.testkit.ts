@@ -115,9 +115,7 @@ export function openFilter() {
 
 /** Minimal valid coding-agent config so a session's `agentId` resolves to a
  *  badge label via settings (the `agent_label: None` runtime path). */
-export function agentConfig(
-  fields: Pick<AgentConfig, "id" | "label" | "command">
-): AgentConfig {
+export function agentConfig(fields: Pick<AgentConfig, "id" | "label" | "command">): AgentConfig {
   return {
     color: "#888888",
     envs: [],

@@ -1,11 +1,7 @@
 import { expect } from "vitest";
 import { createComponent } from "solid-js";
 import type { Component, JSX } from "solid-js";
-import type {
-  AppSettings,
-  WebServerInterfaceInfo,
-  WebServerOwnedStatus,
-} from "../../shared/types";
+import type { AppSettings, WebServerInterfaceInfo, WebServerOwnedStatus } from "../../shared/types";
 import type { FakeTransport } from "../../shared/testing/fake-transport";
 
 export type HarnessModules = {
@@ -121,7 +117,7 @@ export const stoppingStatus = (overrides: Partial<WebServerOwnedStatus> = {}) =>
     ...overrides,
   });
 
-export const deferred = <T,>() => {
+export const deferred = <T>() => {
   let resolve: (value: T) => void = () => {};
   let reject: (reason?: unknown) => void = () => {};
   const promise = new Promise<T>((nextResolve, nextReject) => {

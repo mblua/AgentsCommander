@@ -19,7 +19,8 @@ describe("suggestedQuotaSource (weekly quota, codex kind)", () => {
   const row = "ctx 10% | 5h 3% | 7d 28%";
   const claude = { kind: "screenRegex", pattern: CLAUDE_WEEKLY_QUOTA_REGEX };
   const codex = { kind: "screenRegexRemaining", pattern: CODEX_WEEKLY_QUOTA_REGEX };
-  const codexRow = "Context 52% used \u00b7 weekly 87% left \u00b7 258K window \u00b7 GPT-6-Sol low";
+  const codexRow =
+    "Context 52% used \u00b7 weekly 87% left \u00b7 " + "258K window \u00b7 GPT-6-Sol low";
 
   it("suggested_quota_source_returns_the_claude_kind_and_pattern_for_a_claude_command", () => {
     expect(suggestedQuotaSource("claude")).toEqual(claude);
@@ -126,8 +127,16 @@ describe("sessionTierBadge (weak-tier profile match)", () => {
 
   it("an unknown original letter does not change the text", () => {
     for (const matchTier of ["labelAndLetter", "commandAndLetter"] as const) {
-      const unknown = sessionTierBadge({ effectiveProfile: "B", matchTier, originalProfileLetter: null } as Parameters<typeof sessionTierBadge>[0]);
-      const known = sessionTierBadge({ effectiveProfile: "B", matchTier, originalProfileLetter: "A" } as Parameters<typeof sessionTierBadge>[0]);
+      const unknown = sessionTierBadge({
+        effectiveProfile: "B",
+        matchTier,
+        originalProfileLetter: null,
+      } as Parameters<typeof sessionTierBadge>[0]);
+      const known = sessionTierBadge({
+        effectiveProfile: "B",
+        matchTier,
+        originalProfileLetter: "A",
+      } as Parameters<typeof sessionTierBadge>[0]);
       expect(known).toEqual(unknown);
       expect(known!.text).not.toContain("A");
       expect(known!.text).not.toContain("->");
@@ -187,19 +196,25 @@ describe("sessionOrphanNotice", () => {
   });
 
   it("hash with a different saved letter renders the configuration clause", () => {
-    expect(
-      sessionOrphanNotice({ ...base, matchTier: "hash", originalProfileLetter: "A" }),
-    ).toEqual({ text: "Saved coding agent not found. Using Codex B, same configuration." });
+    expect(sessionOrphanNotice({ ...base, matchTier: "hash", originalProfileLetter: "A" })).toEqual(
+      { text: "Saved coding agent not found. Using Codex B, same configuration." },
+    );
   });
 
   it("hash with the same letter renders nothing", () => {
-    expect(sessionOrphanNotice({ ...base, matchTier: "hash", originalProfileLetter: "B" })).toBeNull();
+    expect(
+      sessionOrphanNotice({ ...base, matchTier: "hash", originalProfileLetter: "B" }),
+    ).toBeNull();
   });
 
   it("hash with no saved letter renders nothing", () => {
-    expect(sessionOrphanNotice({ ...base, matchTier: "hash", originalProfileLetter: null })).toBeNull();
+    expect(
+      sessionOrphanNotice({ ...base, matchTier: "hash", originalProfileLetter: null }),
+    ).toBeNull();
     expect(sessionOrphanNotice({ ...base, matchTier: "hash" })).toBeNull();
-    expect(sessionOrphanNotice({ ...base, matchTier: "hash", originalProfileLetter: "" })).toBeNull();
+    expect(
+      sessionOrphanNotice({ ...base, matchTier: "hash", originalProfileLetter: "" }),
+    ).toBeNull();
   });
 
   it("an absent tier returns null", () => {
@@ -212,14 +227,20 @@ describe("sessionOrphanNotice", () => {
 
   it("an unrecognised tier string returns null", () => {
     const tier = "localId" as unknown as "hash";
-    expect(sessionOrphanNotice({ ...base, matchTier: tier, originalProfileLetter: "A" })).toBeNull();
+    expect(
+      sessionOrphanNotice({ ...base, matchTier: tier, originalProfileLetter: "A" }),
+    ).toBeNull();
     const inherited = "toString" as unknown as "hash";
     expect(sessionOrphanNotice({ ...base, matchTier: inherited })).toBeNull();
   });
 
   it("no effective letter returns null", () => {
     expect(
-      sessionOrphanNotice({ agentLabel: "Codex", effectiveProfile: null, matchTier: "labelAndLetter" }),
+      sessionOrphanNotice({
+        agentLabel: "Codex",
+        effectiveProfile: null,
+        matchTier: "labelAndLetter",
+      }),
     ).toBeNull();
   });
 
@@ -273,24 +294,38 @@ describe("orphanNoticeKey", () => {
   });
 });
 
-
 describe("Antigravity indicator suggestions", () => {
   it.each([
-    "agy", "antigravity", "AGY --yolo", "Antigravity --flag",
+    "agy",
+    "antigravity",
+    "AGY --yolo",
+    "Antigravity --flag",
     '"C:\\Program Files\\Antigravity\\agy.exe" --yolo',
     '"/opt/Agent Tools/antigravity" --flag',
-    "agy.cmd", "antigravity.bat", "agy.com", "agy.any-extension",
-    "cmd /c agy", "cmd.exe /C antigravity.exe --flag",
+    "agy.cmd",
+    "antigravity.bat",
+    "agy.com",
+    "agy.any-extension",
+    "cmd /c agy",
+    "cmd.exe /C antigravity.exe --flag",
   ])("recognizes executable %s without adding defaults", (command) => {
     expect(suggestedContextRegex(command)).toBe(ANTIGRAVITY_CONTEXT_REGEX);
     expect(suggestedQuotaSource(command)).toEqual({
-      kind: "screenRegex", pattern: ANTIGRAVITY_WEEKLY_QUOTA_REGEX,
+      kind: "screenRegex",
+      pattern: ANTIGRAVITY_WEEKLY_QUOTA_REGEX,
     });
     expect(defaultQuotaSourceForNewAgent(command)).toBeNull();
   });
   it.each([
-    "", "agy-helper", "antigravity-pro", "echo agy", "cmd /c echo agy",
-    "myalias", "npm exec agy", "bash -c agy", "other --provider antigravity",
+    "",
+    "agy-helper",
+    "antigravity-pro",
+    "echo agy",
+    "cmd /c echo agy",
+    "myalias",
+    "npm exec agy",
+    "bash -c agy",
+    "other --provider antigravity",
   ])("rejects non-executable identification %s", (command) => {
     expect(suggestedContextRegex(command)).toBeNull();
     expect(suggestedQuotaSource(command)).toBeNull();
@@ -302,28 +337,44 @@ describe("Antigravity indicator suggestions", () => {
     expect(new RegExp(ANTIGRAVITY_WEEKLY_QUOTA_REGEX).exec(footer.slice(0, -2))?.[1]).toBe("10");
   });
   it.each([0, 10, 100, 101])("captures displayed %i without range validation", (value) => {
-    expect(new RegExp(ANTIGRAVITY_CONTEXT_REGEX).exec("Ctx: " + value + "%")?.[1]).toBe(String(value));
-    expect(new RegExp(ANTIGRAVITY_WEEKLY_QUOTA_REGEX).exec("Weekly " + value + "% used")?.[1]).toBe(String(value));
+    expect(new RegExp(ANTIGRAVITY_CONTEXT_REGEX).exec("Ctx: " + value + "%")?.[1]).toBe(
+      String(value),
+    );
+    expect(new RegExp(ANTIGRAVITY_WEEKLY_QUOTA_REGEX).exec("Weekly " + value + "% used")?.[1]).toBe(
+      String(value),
+    );
   });
   it.each([ANTIGRAVITY_CONTEXT_REGEX, ANTIGRAVITY_WEEKLY_QUOTA_REGEX])(
-    "requires a complete label and percentage on one row: %s", (pattern) => {
+    "requires a complete label and percentage on one row: %s",
+    (pattern) => {
       const context = pattern === ANTIGRAVITY_CONTEXT_REGEX;
       const label = context ? "Ctx:" : "weekly";
       const suffix = context ? "%" : "% used";
       const re = new RegExp(pattern);
-      for (const row of ["5h: 10%", label + " 100", label + " 10", label.slice(0, -1),
-        label + " 1.5" + suffix, label + "\n10" + suffix,
-        label.slice(0, -1) + "\n" + label.slice(-1) + " 10" + suffix])
+      for (const row of [
+        "5h: 10%",
+        label + " 100",
+        label + " 10",
+        label.slice(0, -1),
+        label + " 1.5" + suffix,
+        label + "\n10" + suffix,
+        label.slice(0, -1) + "\n" + label.slice(-1) + " 10" + suffix,
+      ])
         expect(re.exec(row), row).toBeNull();
       expect(re.exec(label + " 10" + suffix)?.[1]).toBe("10");
     },
   );
-  it.each(["weekly: 10%", "weekly: 10% used", "weekly 10%", "weekly 10% use",
-    "weekly 10%\nused", "weekly 10% u\nsed", "10% used"])(
-    "rejects ambiguous or clipped weekly reading %s", (row) => {
-      expect(new RegExp(ANTIGRAVITY_WEEKLY_QUOTA_REGEX).exec(row)).toBeNull();
-    },
-  );
+  it.each([
+    "weekly: 10%",
+    "weekly: 10% used",
+    "weekly 10%",
+    "weekly 10% use",
+    "weekly 10%\nused",
+    "weekly 10% u\nsed",
+    "10% used",
+  ])("rejects ambiguous or clipped weekly reading %s", (row) => {
+    expect(new RegExp(ANTIGRAVITY_WEEKLY_QUOTA_REGEX).exec(row)).toBeNull();
+  });
   it("reads complete labels on separate physical rows independently", () => {
     const weeklyRow = "weekly 10% used (4d 5h)";
     const contextRow = "Ctx: 0%";

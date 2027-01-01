@@ -1,11 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type {
-  AppSettings,
-  JsonValue,
-  WatcherEntry,
-  WatcherReachRow,
-} from "../../shared/types";
+import type { AppSettings, JsonValue, WatcherEntry, WatcherReachRow } from "../../shared/types";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
   baseSettings,
@@ -74,8 +69,11 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
   }
 
   function transport(
-    reach: (args: Record<string, unknown>) => unknown = () =>
-      [reachRow("alpha"), reachRow("beta"), reachRow("gamma")]
+    reach: (args: Record<string, unknown>) => unknown = () => [
+      reachRow("alpha"),
+      reachRow("beta"),
+      reachRow("gamma"),
+    ],
   ): FakeTransport {
     const fake = new FakeTransport();
     fake.resolve("get_settings", threeRows());
@@ -98,7 +96,7 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
   async function mounted(fake: FakeTransport) {
     const rendered = renderWithFakeTransport(
       () => <SettingsModal section="watchers" onClose={() => {}} />,
-      fake
+      fake,
     );
     await vi.advanceTimersByTimeAsync(0);
     await vi.advanceTimersByTimeAsync(REACH_DEBOUNCE_MS);
@@ -111,7 +109,7 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
 
   const selectorMode = (root: HTMLElement, id: string, value: "all" | "selected") => {
     const select = root.querySelector<HTMLSelectElement>(
-      `[data-ac-testid="settings.watchers.selectorMode.${id}"]`
+      `[data-ac-testid="settings.watchers.selectorMode.${id}"]`,
     )!;
     select.value = value;
     select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -139,18 +137,11 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
     try {
       for (const act of [
         () => selectorMode(rendered.root, "alpha", "selected"),
+        () => click(rendered.root.querySelector('[data-ac-testid="settings.watchers.add"]')!),
         () =>
-          click(
-            rendered.root.querySelector('[data-ac-testid="settings.watchers.add"]')!
-          ),
+          click(rendered.root.querySelector('[data-ac-testid="settings.watchers.enabled.alpha"]')!),
         () =>
-          click(
-            rendered.root.querySelector('[data-ac-testid="settings.watchers.enabled.alpha"]')!
-          ),
-        () =>
-          click(
-            rendered.root.querySelector('[data-ac-testid="settings.watchers.remove.gamma"]')!
-          ),
+          click(rendered.root.querySelector('[data-ac-testid="settings.watchers.remove.gamma"]')!),
       ]) {
         fake.clearCalls();
         act();
@@ -175,7 +166,7 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
     const fake = transport();
     const rendered = renderWithFakeTransport(
       () => <SettingsModal section="agents" onClose={() => {}} />,
-      fake
+      fake,
     );
     try {
       await vi.advanceTimersByTimeAsync(0);
@@ -188,9 +179,9 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
       await vi.advanceTimersByTimeAsync(0);
       input(
         rendered.root.querySelector<HTMLInputElement>(
-          '[data-ac-testid="settings.agentRow.0.command"]'
+          '[data-ac-testid="settings.agentRow.0.command"]',
         )!,
-        "codex"
+        "codex",
       );
       await vi.advanceTimersByTimeAsync(REACH_DEBOUNCE_MS);
       await vi.advanceTimersByTimeAsync(0);
@@ -220,9 +211,9 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
 
       input(
         rendered.root.querySelector<HTMLInputElement>(
-          '[data-ac-testid="settings.watchers.pattern.alpha"]'
+          '[data-ac-testid="settings.watchers.pattern.alpha"]',
         )!,
-        ""
+        "",
       );
       await vi.advanceTimersByTimeAsync(0);
 
@@ -240,7 +231,7 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
 
       expect(
         rendered.root.querySelector('[data-ac-testid="settings.watchers.preview.alpha"]')
-          ?.textContent
+          ?.textContent,
       ).not.toContain("Compiles");
     } finally {
       rendered.cleanup();
@@ -261,9 +252,9 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
       fake.clearCalls();
       input(
         rendered.root.querySelector<HTMLInputElement>(
-          '[data-ac-testid="settings.watchers.pattern.alpha"]'
+          '[data-ac-testid="settings.watchers.pattern.alpha"]',
         )!,
-        "Read (.+)"
+        "Read (.+)",
       );
       await vi.advanceTimersByTimeAsync(REACH_DEBOUNCE_MS * 4);
       await vi.advanceTimersByTimeAsync(0);
@@ -280,61 +271,67 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
    * WRITTEN, not from being READ, and this indicator is what a user consults before pressing
    * Save.
    */
-  it("clears the displayed answer at once and leaves it cleared until its own answer lands", async () => {
-    const pending = deferred<WatcherReachRow[]>();
-    let round = 0;
-    const fake = transport(() => {
-      round += 1;
-      return round === 1
-        ? [reachRow("alpha"), reachRow("beta"), reachRow("gamma")]
-        : pending.promise;
-    });
-    const rendered = await mounted(fake);
-    try {
-      expect(reachText(rendered.root, "alpha")).toContain("Would reach 1 agent");
+  it(
+    "clears the displayed answer at once and leaves it cleared until its own " + "answer lands",
+    async () => {
+      const pending = deferred<WatcherReachRow[]>();
+      let round = 0;
+      const fake = transport(() => {
+        round += 1;
+        return round === 1
+          ? [reachRow("alpha"), reachRow("beta"), reachRow("gamma")]
+          : pending.promise;
+      });
+      const rendered = await mounted(fake);
+      try {
+        expect(reachText(rendered.root, "alpha")).toContain("Would reach 1 agent");
 
-      selectorMode(rendered.root, "alpha", "selected");
-      await vi.advanceTimersByTimeAsync(0);
-      expect(reachText(rendered.root, "alpha")).toBe("Resolving reach...");
+        selectorMode(rendered.root, "alpha", "selected");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(reachText(rendered.root, "alpha")).toBe("Resolving reach...");
 
-      // The call is out and still unanswered: nothing reappears in the meantime.
-      await vi.advanceTimersByTimeAsync(REACH_DEBOUNCE_MS);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(reachText(rendered.root, "alpha")).toBe("Resolving reach...");
+        // The call is out and still unanswered: nothing reappears in the meantime.
+        await vi.advanceTimersByTimeAsync(REACH_DEBOUNCE_MS);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(reachText(rendered.root, "alpha")).toBe("Resolving reach...");
 
-      pending.resolve([reachRow("alpha"), reachRow("beta"), reachRow("gamma")]);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(reachText(rendered.root, "alpha")).toContain("Would reach 1 agent");
-    } finally {
-      rendered.cleanup();
-    }
-  });
+        pending.resolve([reachRow("alpha"), reachRow("beta"), reachRow("gamma")]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(reachText(rendered.root, "alpha")).toContain("Would reach 1 agent");
+      } finally {
+        rendered.cleanup();
+      }
+    },
+  );
 
-  it("re-requests A and settles on A after A to B and back, when A had already answered", async () => {
-    const fake = transport();
-    const rendered = await mounted(fake);
-    try {
-      fake.clearCalls();
-      selectorMode(rendered.root, "alpha", "selected");
-      await vi.advanceTimersByTimeAsync(REACH_DEBOUNCE_MS);
-      await vi.advanceTimersByTimeAsync(0);
+  it(
+    "re-requests A and settles on A after A to B and back, when A had " + "already answered",
+    async () => {
+      const fake = transport();
+      const rendered = await mounted(fake);
+      try {
+        fake.clearCalls();
+        selectorMode(rendered.root, "alpha", "selected");
+        await vi.advanceTimersByTimeAsync(REACH_DEBOUNCE_MS);
+        await vi.advanceTimersByTimeAsync(0);
 
-      selectorMode(rendered.root, "alpha", "all");
-      await vi.advanceTimersByTimeAsync(REACH_DEBOUNCE_MS);
-      await vi.advanceTimersByTimeAsync(0);
+        selectorMode(rendered.root, "alpha", "all");
+        await vi.advanceTimersByTimeAsync(REACH_DEBOUNCE_MS);
+        await vi.advanceTimersByTimeAsync(0);
 
-      // No answer cache: a shape that returns is asked again rather than restored, because a
-      // cache would add an invalidation question to save one debounced call.
-      const calls = fake.callsFor("preview_watcher_reach");
-      expect(calls).toHaveLength(2);
-      expect(
-        (calls[1].args as { watchers: { commands: unknown }[] }).watchers[0].commands
-      ).toBeNull();
-      expect(reachText(rendered.root, "alpha")).toContain("Would reach 1 agent");
-    } finally {
-      rendered.cleanup();
-    }
-  });
+        // No answer cache: a shape that returns is asked again rather than restored, because a
+        // cache would add an invalidation question to save one debounced call.
+        const calls = fake.callsFor("preview_watcher_reach");
+        expect(calls).toHaveLength(2);
+        expect(
+          (calls[1].args as { watchers: { commands: unknown }[] }).watchers[0].commands,
+        ).toBeNull();
+        expect(reachText(rendered.root, "alpha")).toContain("Would reach 1 agent");
+      } finally {
+        rendered.cleanup();
+      }
+    },
+  );
 
   it("awaits A's own answer after A to B and back, when A was still in flight", async () => {
     const first = deferred<WatcherReachRow[]>();
@@ -344,7 +341,7 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
 
     const rendered = renderWithFakeTransport(
       () => <SettingsModal section="watchers" onClose={() => {}} />,
-      fake
+      fake,
     );
     try {
       await vi.advanceTimersByTimeAsync(0);
@@ -404,7 +401,7 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
 
     const rendered = renderWithFakeTransport(
       () => <SettingsModal section="watchers" onClose={() => {}} />,
-      fake
+      fake,
     );
     try {
       await vi.advanceTimersByTimeAsync(0);
@@ -417,11 +414,7 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
 
       // The newer round answers "reaches nobody"; the older one, arriving after it, claims an
       // agent and must be discarded.
-      fresh.resolve([
-        { id: "alpha", entries: [] },
-        reachRow("beta"),
-        reachRow("gamma"),
-      ]);
+      fresh.resolve([{ id: "alpha", entries: [] }, reachRow("beta"), reachRow("gamma")]);
       await vi.advanceTimersByTimeAsync(0);
       expect(reachText(rendered.root, "alpha")).toContain("Would reach 0 agents");
 
@@ -467,7 +460,7 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
     const fake = transport();
     fake.resolve(
       "get_settings",
-      baseSettings({ agents: [AGENT], watchers: { ...rejected, ...accepted } })
+      baseSettings({ agents: [AGENT], watchers: { ...rejected, ...accepted } }),
     );
 
     const rendered = await mounted(fake);
@@ -478,20 +471,17 @@ describe("the reach preview, keyed on the request fingerprint (test 58h)", () =>
       expect(sent.watchers.map((row) => row.id).sort()).toEqual(["boundary", "good"]);
 
       // Named, not hidden, and not offered for editing.
-      const notice = rendered.root.querySelector(
-        '[data-ac-testid="settings.watchers.unreadable"]'
-      );
+      const notice = rendered.root.querySelector('[data-ac-testid="settings.watchers.unreadable"]');
       for (const id of Object.keys(rejected)) {
         expect(notice?.textContent).toContain(id);
         expect(
-          rendered.root.querySelector(`[data-ac-testid="settings.watchers.row.${id}"]`)
+          rendered.root.querySelector(`[data-ac-testid="settings.watchers.row.${id}"]`),
         ).toBeNull();
       }
 
       click(rendered.root.querySelector('[data-ac-testid="settings.save"]')!);
       await vi.advanceTimersByTimeAsync(0);
-      const draft = (fake.lastCall("save_settings_draft")!.args as { draft: AppSettings })
-        .draft;
+      const draft = (fake.lastCall("save_settings_draft")!.args as { draft: AppSettings }).draft;
       for (const [id, entry] of Object.entries(rejected)) {
         expect(draft.watchers?.[id]).toEqual(entry);
       }

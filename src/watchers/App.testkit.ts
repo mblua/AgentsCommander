@@ -8,7 +8,7 @@ import {
 import type { WatcherActivitySnapshot, WatcherMatchPayload } from "../shared/types";
 
 export function snapshot(
-  overrides: Partial<WatcherActivitySnapshot> = {}
+  overrides: Partial<WatcherActivitySnapshot> = {},
 ): WatcherActivitySnapshot {
   return {
     matches: [],
@@ -64,7 +64,11 @@ export function transportWith(snap: WatcherActivitySnapshot): FakeTransport {
 }
 
 /** A promise this test resolves by hand, so an ordering can be pinned instead of raced. */
-export function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
+export function deferred<T>(): {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason: unknown) => void;
+} {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;
   const promise = new Promise<T>((res, rej) => {
@@ -83,12 +87,11 @@ export async function flush(): Promise<void> {
  * The persistent startup notice, mirroring `errorBanner` below.
  *
  * Module-scoped rather than local to one `describe`, because the two suites that assert it --
- * the rewritten subscribe-failure test in the activity-window block and the whole mount-chain block -- are
- * different blocks and this is one helper, not two.
+ * the rewritten subscribe-failure test in the activity-window block and the whole mount-chain
+ * block -- are different blocks and this is one helper, not two.
  */
 export const startupBanner = (root: HTMLElement): HTMLElement | null =>
   root.querySelector<HTMLElement>('[data-ac-testid="watchers.startupDegraded"]');
-
 
 /**
  * Inert stand-in for `WsTransport`, installed by each suite's `vi.mock("../shared/transport-ws")`.
