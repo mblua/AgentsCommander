@@ -81,6 +81,7 @@ use crate::pty::manager::PtyManager;
 use crate::session::manager::{
     acquire_carrier_mutation_permit, PendingCreateBinding, SessionManager,
 };
+use crate::session::selection::ReplacementFixtureReceipt as Receipt;
 use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 use uuid::Uuid;
@@ -409,6 +410,12 @@ isolated!(
     deadline("final", "snapshot")
 );
 
+/// The second wake runs beside the first, as its own operation with its own session.
+fn check_both_wakes(child: &ChildFixture, w1: &Receipt, w2: &Receipt) {
+    assert_ne!(w1.operation, w2.operation);
+    assert_ne!(w1.binding, w2.binding);
+    assert_eq!(child.coordinator.fixture_root_count(), Some(2));
+}
 async fn overlap(site: &'static str) {
     let child = child_fixture(None).await;
     let c = &child.control;
@@ -433,9 +440,7 @@ async fn overlap(site: &'static str) {
         e=&mut two=>panic!("W2 stopped {:?}",e.err()),
         e=&mut one=>panic!("W1 stopped {e}")
     };
-    assert_ne!(w1.operation, w2.operation);
-    assert_ne!(w1.binding, w2.binding);
-    assert_eq!(child.coordinator.fixture_root_count(), Some(2));
+    check_both_wakes(&child, &w1, &w2);
     let before = child.protected(Some(w2.operation)).await;
     let state = fresh.fingerprint(&child.coordinator);
     retry.send(()).unwrap();
