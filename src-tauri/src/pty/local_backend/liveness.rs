@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use crate::pty::context_scrape::{ContextSessionLiveness, ScreenRowsRead};
 use crate::pty::output::SessionIoFanout;
-use crate::pty::spawn_diagnostics::{ChildLiveness, SpawnRecord};
+use crate::pty::spawn_diagnostics::{self, ChildLiveness, SpawnRecord, SpawnRegistry};
 
 use super::instance::PtyInstance;
 
@@ -199,4 +199,222 @@ pub(super) fn reap_child_in_background(
             Err(e.to_string())
         }
     })
+}
+
+pub(super) fn kill_all_jobs_in(
+    ptys: &Mutex<HashMap<Uuid, PtyInstance>>,
+    spawn: &SpawnRegistry,
+) -> (usize, usize) {
+    let mut ptys = ptys
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut terminated = 0;
+    let mut jobless = 0;
+    for (id, instance) in ptys.iter_mut() {
+        // Shutdown stops every live session; tag them all as ours, with the
+        // same pre-stop witness every other stop path publishes. Lock order here is
+        // ptys -> diagnostics registry; nothing ever takes them the other way round
+        // (the monitor holds no registry lock while it probes under ptys).
+        let child_at_stop = match instance.child.as_mut() {
+            Some(child) => probe_child_contained(child),
+            None => ChildLiveness::Gone,
+        };
+        spawn_diagnostics::mark_ac_stop(*id, "app-shutdown", Some(child_at_stop), spawn);
+        match instance.job.as_ref() {
+            Some(job) => {
+                job.terminate();
+                terminated += 1;
+                log::info!("[pty] terminated job object for session {id} at shutdown");
+            }
+            None => jobless += 1,
+        }
+    }
+    (terminated, jobless)
+}
+
+#[cfg(target_os = "linux")]
+use crate::{
+    filesystem::processes as procfs,
+    pty::response_close::{Blocker, DetachedWork, ServiceScope, WorkQuery},
+};
+#[cfg(target_os = "linux")]
+pub(super) struct ApprovedService {
+    path: String,
+    id: procfs::FileId,
+}
+
+#[cfg(target_os = "linux")]
+fn selector<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    serde::Deserialize::deserialize(d).map(Some)
+}
+#[cfg(target_os = "linux")]
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Rule {
+    project: String,
+    #[serde(default, deserialize_with = "selector")]
+    team: Option<String>,
+    #[serde(default, deserialize_with = "selector")]
+    agent: Option<String>,
+    #[serde(default, deserialize_with = "selector")]
+    coding_agent: Option<String>,
+    exe: String,
+    service: String,
+    effect: String,
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn service_rules(
+    raw: Option<&str>,
+    scope: Option<&ServiceScope>,
+) -> Vec<ApprovedService> {
+    let (Some(raw), Some(scope)) = (raw.filter(|s| s.len() <= 65536), scope) else {
+        return vec![];
+    };
+    let Ok(rules) = serde_json::from_str::<Vec<Rule>>(raw) else {
+        return vec![];
+    };
+    if rules.len() > 128 {
+        return vec![];
+    }
+    let mut allowed = HashMap::new();
+    for r in rules {
+        let path = std::path::Path::new(&r.exe);
+        if [
+            Some(&r.project),
+            Some(&r.exe),
+            r.team.as_ref(),
+            r.agent.as_ref(),
+            r.coding_agent.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|v| v.trim().is_empty() || v.contains(['*', '?', '[', ']']))
+            || !procfs::canonical(&r.project)
+            || !procfs::canonical(&r.exe)
+            || r.agent.as_ref().is_some_and(|p| !procfs::canonical(p))
+            || !matches!(r.effect.as_str(), "allow" | "deny")
+            || procfs::catalog(&r.service).is_none()
+            || path.file_name().and_then(|n| n.to_str()) != Some(&r.service)
+        {
+            return vec![];
+        }
+        if r.project == scope.project
+            && r.team.as_ref().is_none_or(|v| *v == scope.team)
+            && r.agent.as_ref().is_none_or(|v| *v == scope.agent)
+            && r.coding_agent
+                .as_ref()
+                .is_none_or(|v| *v == scope.coding_agent)
+        {
+            let permit = allowed.entry(r.exe).or_insert(true);
+            *permit &= r.effect == "allow";
+        }
+    }
+    allowed
+        .into_iter()
+        .filter(|(_, permit)| *permit)
+        .filter_map(|(path, _)| {
+            let id = procfs::executable(std::path::Path::new(&path))?;
+            Some(ApprovedService { path, id })
+        })
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn detached_work_for_pid(
+    pid: Option<u32>,
+    sender: Option<&procfs::SenderMatch>,
+    approved: &[ApprovedService],
+) -> DetachedWork {
+    let Some(pid) = pid else {
+        return DetachedWork::Unknown {
+            reason: "pid_missing",
+        };
+    };
+    let scan = procfs::scan_tree(
+        pid,
+        &procfs::held_fifos(pid),
+        procfs::PROC_TREE_LIMIT,
+        &|node| {
+            node.exe.as_ref().is_some_and(|(path, id)| {
+                approved.iter().any(|rule| {
+                    rule.id == *id
+                        && path.to_str() == Some(&rule.path)
+                        && procfs::executable(path) == Some(*id)
+                })
+            })
+        },
+        &procfs::root_peer(pid),
+        &mut |p| procfs::read_node(p, sender),
+    );
+    if !scan.root_present {
+        return DetachedWork::Clear;
+    }
+    if let Some((pid, start, label)) = scan.first {
+        DetachedWork::Busy {
+            count: scan.work,
+            first: Blocker {
+                pid,
+                start,
+                label: label.unwrap_or("proceso desconocido"),
+            },
+        }
+    } else if let Some(reason) = scan.uncertain {
+        DetachedWork::Unknown { reason }
+    } else {
+        DetachedWork::Clear
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn detached_work_in(
+    ptys: &Mutex<HashMap<Uuid, PtyInstance>>,
+    id: Uuid,
+    query: Option<&WorkQuery>,
+) -> Option<DetachedWork> {
+    let work = match procfs::proc_children_supported() {
+        Ok(false) => return None,
+        Err(_) => DetachedWork::Unknown {
+            reason: "proc_access",
+        },
+        Ok(true) => {
+            let pid = {
+                let guard = ptys
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let Some(child) = guard.get(&id).and_then(|i| i.child.as_ref()) else {
+                    return Some(DetachedWork::Clear);
+                };
+                child.process_id()
+            };
+            let sender = query.and_then(|q| {
+                procfs::sender_match_for(
+                    std::path::Path::new("/proc/self/exe"),
+                    q.token.to_string(),
+                    q.to.clone(),
+                )
+            });
+            let approved = service_rules(
+                crate::config::environment::response_close_services().as_deref(),
+                query.and_then(|q| q.scope.as_ref()),
+            );
+            detached_work_for_pid(pid, sender.as_ref(), &approved)
+        }
+    };
+    match work {
+        DetachedWork::Busy { count, .. } => {
+            log::debug!(
+                target: "agentscommander_lib::response_close_diag",
+                "response_close_diag stage=work_probe outcome=busy id={id} count={count}"
+            );
+        }
+        DetachedWork::Unknown { reason } => {
+            log::debug!(
+                target: "agentscommander_lib::response_close_diag",
+                "response_close_diag stage=work_probe outcome=unknown id={id} reason={reason}"
+            );
+        }
+        DetachedWork::Clear => {}
+    }
+    Some(work)
 }

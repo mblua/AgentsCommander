@@ -105,6 +105,8 @@ impl ResponseCloseState {
                     closing: None,
                     closing_target: None,
                     committed_binding: None,
+                    notified: Default::default(),
+                    notified_overflow: false,
                 },
             );
         });
@@ -378,6 +380,72 @@ impl ResponseCloseState {
             return Ok(None);
         };
         self.reserve_writer_inner(id, generation, false).map(Some)
+    }
+
+    pub(crate) fn notice_current(&self, member: &ResponseRouteIdentity) -> bool {
+        self.with_inner(|inner| {
+            inner.routes.get(&member.session_id).is_some_and(|route| {
+                route.generation == member.generation
+                    && route.facts.as_ref() == Some(member)
+                    && route.closing.is_none()
+            })
+        })
+        .unwrap_or(false)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_writer_count(&self, id: Uuid) -> usize {
+        self.with_inner(|inner| inner.routes.get(&id).map_or(0, |route| route.writers))
+            .unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_policy_snapshot(&self, id: Uuid) -> Option<(Uuid, u64, bool, u64)> {
+        self.with_inner(|inner| {
+            inner.routes.get(&id).and_then(|route| {
+                route.policy.as_ref().map(|policy| {
+                    (
+                        policy.nonce,
+                        policy.work_epoch,
+                        policy.success_at.is_some(),
+                        policy.work_veto_sequence,
+                    )
+                })
+            })
+        })
+        .ok()
+        .flatten()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_work_mark_sequence(mark: crate::pty::response_close::WorkMark) -> u64 {
+        mark.sequence
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_notified_len(&self, id: Uuid) -> usize {
+        self.with_inner(|inner| {
+            inner
+                .routes
+                .get(&id)
+                .map_or(0, |route| route.notified.len())
+        })
+        .unwrap_or(0)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_seed_notified_to_cap(&self, id: Uuid) -> (u32, u64) {
+        let cap = crate::pty::response_close::MAX_NOTIFIED_BLOCKERS;
+        let _ = self.with_inner(|inner| {
+            if let Some(route) = inner.routes.get_mut(&id) {
+                route.notified.clear();
+                route.notified_overflow = false;
+                for idx in 0..cap {
+                    route.notified.insert((1000 + idx as u32, 1));
+                }
+            }
+        });
+        (1000, 1)
     }
 }
 

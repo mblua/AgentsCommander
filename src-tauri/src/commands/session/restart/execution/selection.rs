@@ -5,13 +5,42 @@
 use crate::commands::session::agent_command::{matched_selection, MatchedSelection};
 use crate::commands::session::create::launch::resolve_configured_agent_spawn_for_cwd;
 use crate::config::agent_command::AgentSpawnCommand;
+use crate::config::agent_config::read_agent_local_config;
+use crate::config::agent_local_dir_name;
+use crate::config::coding_agent_profiles::read_replica_current_coding_agent;
+use crate::config::session_context::is_replica_agent_dir;
 use crate::config::settings::AppSettings;
 use crate::pty::backend::ResolvedAgentHostShell;
+use std::path::Path;
 
 pub(crate) struct RestartSelection {
     pub(crate) selected_agent_id: Option<String>,
     pub(crate) resolved_spawn: Option<AgentSpawnCommand>,
     pub(crate) resolved_agent_host_shell: Option<ResolvedAgentHostShell>,
+}
+
+/// D13–D14 (#5912 AC2): in Scope S (UI restart of a replica whose
+/// `tooling.currentCodingAgent` is non-empty and no longer configured),
+/// read wake's per-instance `lastCodingAgent` if it names a configured agent.
+fn wake_last_agent(cfg: &AppSettings, cwd: &str) -> Option<String> {
+    if !is_replica_agent_dir(cwd) {
+        return None;
+    }
+    let current = read_replica_current_coding_agent(Path::new(cwd))?;
+    let current = current.trim();
+    if current.is_empty() || cfg.agents.iter().any(|agent| agent.id == current) {
+        return None;
+    }
+    let local_dir = Path::new(cwd).join(agent_local_dir_name());
+    let last = read_agent_local_config(&local_dir).and_then(|c| c.tooling.last_coding_agent)?;
+    if !cfg.agents.iter().any(|agent| agent.id == last) {
+        return None;
+    }
+    log::warn!(
+        "[restart] currentCodingAgent '{current}' in '{cwd}' is not configured; \
+         restarting with lastCodingAgent '{last}' (wake rule)"
+    );
+    Some(last)
 }
 
 pub(crate) fn resolve_restart_selection(
@@ -20,11 +49,18 @@ pub(crate) fn resolve_restart_selection(
     requested_agent_id: Option<&str>,
     stored_agent_id: Option<&str>,
     selected_requested_profile: Option<&str>,
+    wake_fallback: bool,
 ) -> Result<RestartSelection, String> {
+    let fallback_last =
+        if wake_fallback && requested_agent_id.is_none() && stored_agent_id.is_some() {
+            wake_last_agent(cfg, cwd)
+        } else {
+            None
+        };
     let selection = matched_selection(
         cfg,
         cwd,
-        requested_agent_id,
+        fallback_last.as_deref().or(requested_agent_id),
         stored_agent_id,
         selected_requested_profile,
     );

@@ -218,7 +218,7 @@ fn assert_frozen(id: &str, hits: &[Hit], pin: &Pin) {
 #[test]
 fn the_inventory_is_the_certified_file_set() {
     let sources = rust_sources();
-    assert_eq!(sources.len(), 1826, "inventory count");
+    assert_eq!(sources.len(), 1835, "inventory count");
     for (path, text) in &sources {
         assert!(path.starts_with("src-tauri/src/"), "path form: {path}");
         assert!(!path.contains('\\'), "path separator: {path}");
@@ -229,9 +229,9 @@ fn the_inventory_is_the_certified_file_set() {
 #[test]
 fn p1_is_frozen() {
     let pin = Pin {
-        total: 138,
-        distinct: 132,
-        sha256: "8C2E1F76F527BF0BE91AFB750F82B2E7CB8F47363FCEE258C02B26CC3B4E0D08",
+        total: 142,
+        distinct: 135,
+        sha256: "0BE8F57782A88AC4E8E60B3DF6A2D27D15C09F20340BDB130F649C05D1E27E4E",
         per_file: &[
             ("cli/list_peers/tests/lean_json.rs", 1),
             ("commands/ac_discovery/replica_read.rs", 1),
@@ -242,6 +242,7 @@ fn p1_is_frozen() {
             ("commands/session/tests/agent_stamps.rs", 2),
             ("commands/session/tests/descriptor.rs", 6),
             ("commands/session/tests/matched_selection.rs", 4),
+            ("commands/session/tests/restart_wake_fallback.rs", 4),
             ("config/agent_command/matching.rs", 1),
             (
                 "config/coding_agent_mutations/tests/source_transition_driver/driver.rs",
@@ -304,10 +305,11 @@ fn p3_is_frozen() {
 #[test]
 fn p4_is_frozen() {
     let pin = Pin {
-        total: 14,
-        distinct: 12,
-        sha256: "ECF7362A2E1CD94D13A5966761903C6699C9FF89CFC1FF3D18C1099E17E596D9",
+        total: 15,
+        distinct: 13,
+        sha256: "E63D91DA54616C7BCD8C2D32509B609A4A3ACB4563E5A30AADCE4779E22BF3BC",
         per_file: &[
+            ("commands/session/restart/execution/selection.rs", 1),
             ("config/agent_config.rs", 1),
             ("config/agent_config/tests/loader.rs", 3),
             ("config/agent_config/tests/migration.rs", 1),
@@ -324,10 +326,11 @@ fn p4_is_frozen() {
 #[test]
 fn p5_is_frozen() {
     let pin = Pin {
-        total: 20,
-        distinct: 18,
-        sha256: "C2EB3A0738FDED51D9345F305431279240D13D85874377443C1A0734C1C49945",
+        total: 21,
+        distinct: 19,
+        sha256: "2AB13724E352CEB7B81B5513918CB55C91E83A7ABDB108565FEEBAD507E87948",
         per_file: &[
+            ("commands/session/restart/execution/selection.rs", 1),
             ("config/agent_config.rs", 2),
             ("config/agent_config/tests/loader.rs", 5),
             ("config/agent_config/tests/migration.rs", 1),
@@ -491,7 +494,7 @@ fn p5_covers_every_one_line_hit_of_p2_p3_p4() {
         );
         one_line.extend(lines);
     }
-    assert_eq!(one_line.len(), 18, "P2, P3 and P4 hit lines");
+    assert_eq!(one_line.len(), 19, "P2, P3 and P4 hit lines");
 
     let mut surplus: Vec<String> = p5
         .iter()

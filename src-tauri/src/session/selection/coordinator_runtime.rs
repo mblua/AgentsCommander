@@ -37,7 +37,15 @@ use super::transaction::SelectionTransaction;
 use super::transaction::{LifecycleAdmission, LifecycleExecutor, SelectionContext, SelectionHost};
 use super::turn::IN_SELECTION_WORKER;
 
+#[cfg(test)]
+static REJECT_NEXT_RESPONSE_CLOSE_RESERVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 impl SelectionCoordinator {
+    #[cfg(test)]
+    pub(crate) fn reject_next_response_close_reserve_for_test() {
+        REJECT_NEXT_RESPONSE_CLOSE_RESERVE.store(true, std::sync::atomic::Ordering::Release);
+    }
     pub(crate) fn start_with_host<C: SelectionContext>(
         &self,
         host: C::Host,
@@ -133,6 +141,10 @@ impl SelectionCoordinator {
         host: &C::Host,
         registration: &ResponseCloseRegistration,
     ) -> Result<(), SelectionCoordinatorError> {
+        let tracker = host.response_close_required().clone();
+        let pty = host.pty_required().clone();
+        let manager = self.inner.manager.read().await.clone();
+        Self::sample_response_close_work(&tracker, &pty, &manager, registration).await;
         let key = CriticalAdmissionKey {
             session_id: registration.member.session_id,
             kind: CriticalAdmissionKind::ResponseClose,
@@ -148,12 +160,14 @@ impl SelectionCoordinator {
             }
             CriticalAdmissionGuard::new(&self.inner, key)
         };
+        #[cfg(test)]
+        if REJECT_NEXT_RESPONSE_CLOSE_RESERVE.swap(false, std::sync::atomic::Ordering::AcqRel) {
+            registration.diagnostic_poll_outcome(5, "reserve_envelope_error");
+            return Err(SelectionCoordinatorError::Busy);
+        }
         let (admission, slot) = self.try_reserve_envelope().inspect_err(|_| {
             registration.diagnostic_poll_outcome(5, "reserve_envelope_error");
         })?;
-        let tracker = host.response_close_required().clone();
-        let pty = host.pty_required().clone();
-        let manager = self.inner.manager.read().await.clone();
         let settings = host.settings_required();
         let settings = settings.read().await;
         let carrier_permit = crate::session::manager::acquire_carrier_mutation_permit().await;
@@ -184,28 +198,7 @@ impl SelectionCoordinator {
                     crate::session::session::is_working(coordinator),
                     now,
                 );
-                match tracker.select_ticket(member.id, now) {
-                    Ok(ticket) => Some(ticket),
-                    Err(error) => {
-                        if log::log_enabled!(
-                            target: "agentscommander_lib::response_close_diag",
-                            log::Level::Debug
-                        ) {
-                            use crate::pty::manager::ResponseCloseError;
-                            diagnostic_reason = match error {
-                                ResponseCloseError::Unavailable => {
-                                    (12, "select_ticket_unavailable")
-                                }
-                                ResponseCloseError::Unknown => (13, "select_ticket_unknown"),
-                                ResponseCloseError::Conflict => (14, "select_ticket_conflict"),
-                                ResponseCloseError::ClosingDeferred => {
-                                    (15, "select_ticket_closing_deferred")
-                                }
-                            };
-                        }
-                        None
-                    }
-                }
+                Self::select_response_close_ticket(&tracker, member.id, now, &mut diagnostic_reason)
             })
             .await;
         drop(carrier_permit);
@@ -227,6 +220,65 @@ impl SelectionCoordinator {
         }));
         registration.diagnostic_poll_outcome(17, "envelope_submitted");
         Ok(())
+    }
+
+    fn select_response_close_ticket(
+        tracker: &crate::pty::manager::ResponseCloseState,
+        member_id: Uuid,
+        now: Instant,
+        diagnostic_reason: &mut (u64, &'static str),
+    ) -> Option<crate::pty::manager::ResponseCloseTicket> {
+        match tracker.select_ticket(member_id, now) {
+            Ok(ticket) => Some(ticket),
+            Err(error) => {
+                if log::log_enabled!(
+                    target: "agentscommander_lib::response_close_diag",
+                    log::Level::Debug
+                ) {
+                    use crate::pty::manager::ResponseCloseError;
+                    *diagnostic_reason = match error {
+                        ResponseCloseError::Unavailable => (12, "select_ticket_unavailable"),
+                        ResponseCloseError::Unknown => (13, "select_ticket_unknown"),
+                        ResponseCloseError::Conflict => (14, "select_ticket_conflict"),
+                        ResponseCloseError::ClosingDeferred => {
+                            (15, "select_ticket_closing_deferred")
+                        }
+                    };
+                }
+                None
+            }
+        }
+    }
+
+    async fn sample_response_close_work(
+        tracker: &crate::pty::manager::ResponseCloseState,
+        pty: &Arc<Mutex<PtyManager>>,
+        manager: &crate::session::manager::SessionManager,
+        registration: &ResponseCloseRegistration,
+    ) {
+        let Some(mark) = tracker.sample_work_mark(&registration.member, &registration.coordinator)
+        else {
+            return;
+        };
+        let work = match manager.get_session(registration.member.session_id).await {
+            Some(row) => {
+                let backend = pty
+                    .lock()
+                    .ok()
+                    .map(|pty| pty.backend_for_kind(registration.member.backend));
+                crate::pty::backend::probe_detached_work(
+                    backend,
+                    registration.member.clone(),
+                    registration.coordinator.clone(),
+                    row,
+                )
+                .await
+            }
+            None => crate::pty::response_close::DetachedWork::Unknown {
+                reason: "session_missing",
+            },
+        };
+        let _ = tracker.note_detached_work(mark, work, "sample");
     }
 
     pub(crate) async fn restart_lifecycle_with_host<C: SelectionContext>(

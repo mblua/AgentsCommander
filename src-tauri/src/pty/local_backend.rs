@@ -54,9 +54,11 @@ use launch::{
     ps_literal, reject_detached_launcher, windows_arg, windows_raw_argv, PreparedLaunch,
     WindowsHostShellKind,
 };
+#[cfg(test)]
+use liveness::probe_child_contained;
 use liveness::{
-    context_liveness_from_child_liveness, probe_child_contained, probe_child_in,
-    reap_child_in_background, screen_rows_if_child_alive,
+    context_liveness_from_child_liveness, probe_child_in, reap_child_in_background,
+    screen_rows_if_child_alive,
 };
 
 #[cfg(windows)]
@@ -809,6 +811,15 @@ impl PtyBackend for LocalProcessBackend {
         })
     }
 
+    #[cfg(target_os = "linux")]
+    fn detached_work(
+        &self,
+        id: Uuid,
+        query: Option<&crate::pty::response_close::WorkQuery>,
+    ) -> Option<crate::pty::response_close::DetachedWork> {
+        liveness::detached_work_in(&self.ptys, id, query)
+    }
+
     /// Record who asked for the stop and what the child looked like BEFORE any
     /// process is touched. The resource monitor kills a process tree without going through
     /// the PTY layer, so a caller that is about to do that publishes the witness here
@@ -845,37 +856,7 @@ impl PtyBackend for LocalProcessBackend {
     }
 
     fn kill_all_jobs(&self) -> (usize, usize) {
-        let mut ptys = self
-            .ptys
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut terminated = 0;
-        let mut jobless = 0;
-        for (id, instance) in ptys.iter_mut() {
-            // Shutdown stops every live session; tag them all as ours, with the
-            // same pre-stop witness every other stop path publishes. Lock order here is
-            // ptys -> diagnostics registry; nothing ever takes them the other way round
-            // (the monitor holds no registry lock while it probes under ptys).
-            let child_at_stop = match instance.child.as_mut() {
-                Some(child) => probe_child_contained(child),
-                None => ChildLiveness::Gone,
-            };
-            spawn_diagnostics::mark_ac_stop(
-                *id,
-                "app-shutdown",
-                Some(child_at_stop),
-                self.spawn.as_ref(),
-            );
-            match instance.job.as_ref() {
-                Some(job) => {
-                    job.terminate();
-                    terminated += 1;
-                    log::info!("[pty] terminated job object for session {id} at shutdown");
-                }
-                None => jobless += 1,
-            }
-        }
-        (terminated, jobless)
+        liveness::kill_all_jobs_in(&self.ptys, self.spawn.as_ref())
     }
 
     fn get_screen_snapshot(&self, id: Uuid) -> Option<PtyScreenSnapshot> {

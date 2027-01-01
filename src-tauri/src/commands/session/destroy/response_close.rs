@@ -29,6 +29,8 @@ use tauri::AppHandle;
 use tauri::Manager;
 use uuid::Uuid;
 
+mod blocker_notice;
+
 pub(crate) fn response_effect_owners<R: tauri::Runtime>(
     app: &AppHandle<R>,
 ) -> Arc<crate::session::selection::response_close::ResponseEffectRegistry> {
@@ -145,21 +147,22 @@ fn response_close_route_proofs(
     ))
 }
 
-pub(crate) async fn commit_response_close<R: tauri::Runtime>(
+async fn commit_response_close<R: tauri::Runtime>(
     app: &AppHandle<R>,
     manager: &SessionManager,
     owner: &Arc<ResponseEffectOwner>,
+    notice: &mut Option<blocker_notice::BlockedCloseNotice>,
 ) -> bool {
+    *notice = None;
     let member = &owner.registration().member;
     let coordinator = &owner.registration().coordinator;
     let pty = app.state::<Arc<Mutex<PtyManager>>>().inner().clone();
-    let Some((member_route, coordinator_route, member_authority, coordinator_authority)) =
-        response_close_route_proofs(&pty, member.session_id, coordinator.session_id)
+    let Some(proofs) = response_close_route_proofs(&pty, member.session_id, coordinator.session_id)
     else {
         return false;
     };
-    if member_route.backend_kind() != SessionBackendKind::LocalProcess
-        || coordinator_route.backend_kind() != coordinator.backend
+    if proofs.0.backend_kind() != SessionBackendKind::LocalProcess
+        || proofs.1.backend_kind() != coordinator.backend
     {
         return false;
     }
@@ -177,73 +180,95 @@ pub(crate) async fn commit_response_close<R: tauri::Runtime>(
         .inner()
         .clone();
     let permit = acquire_carrier_mutation_permit().await;
+    let probe = manager
+        .with_current_carrier_snapshot(&permit, |current| {
+            commit_response_close_in_snapshot(owner, &tracker, &settings, &permit, current, &proofs)
+        })
+        .await;
+    drop(permit);
+    drop(settings);
+    if !probe.committed {
+        if let Some((mark, work)) = probe.observed_work {
+            let _ = tracker.note_detached_work(mark, work, "commit_post");
+        }
+        *notice = probe.notice;
+    }
+    probe.committed
+}
+
+fn commit_response_close_in_snapshot(
+    owner: &ResponseEffectOwner,
+    tracker: &crate::pty::manager::ResponseCloseState,
+    settings: &crate::config::settings::AppSettings,
+    permit: &crate::session::manager::CarrierMutationPermit,
+    current: &crate::session::manager::CarrierSnapshot,
+    proofs: &ResponseCloseRouteProofs,
+) -> blocker_notice::CommitProbeResult {
     use crate::config::sessions_persistence::{
         with_confirmed_carrier, CarrierCheckpointTransition,
     };
     use crate::config::settings::try_with_agents_layer_publication_state;
     use crate::path_identity::{same_object, verify_directory};
     use crate::session::session::is_working;
-    manager
-        .with_current_carrier_snapshot(&permit, |current| {
-            let Some((member_row, coordinator_row)) =
-                response_close_current_rows(current, owner.registration())
-            else {
-                return false;
-            };
-            let member_cwd = Path::new(&member_row.working_directory);
-            let coordinator_cwd = Path::new(&coordinator_row.working_directory);
-            if !verify_directory(member_cwd)
-                .is_ok_and(|actual| same_object(&actual, member_route.saved_cwd()))
-                || !verify_directory(coordinator_cwd)
-                    .is_ok_and(|actual| same_object(&actual, coordinator_route.saved_cwd()))
-            {
-                return false;
-            }
-            let now = std::time::Instant::now();
-            tracker.apply_settings(
-                settings.response_close_enabled,
-                settings.response_close_idle_seconds,
-                now,
-            );
-            tracker.publish_manager_facts(member.clone(), true, is_working(member_row), now);
-            tracker.publish_manager_facts(
-                coordinator.clone(),
-                false,
-                is_working(coordinator_row),
-                now,
-            );
-            let carrier = &owner.registration().carrier;
-            try_with_agents_layer_publication_state(&carrier.directory, |suppressed| {
-                if suppressed {
-                    return None;
-                }
-                let _coordinator_guard = coordinator_authority
-                    .lock_verified(
-                        coordinator.backend,
-                        coordinator_route.saved_cwd(),
-                        coordinator_route.saved_replica(),
-                    )
-                    .ok()?;
-                if tracker.generation(coordinator.session_id) != Some(coordinator.generation) {
-                    return None;
-                }
-                with_confirmed_carrier(
-                    &permit,
-                    carrier,
-                    current,
-                    CarrierCheckpointTransition::BeginClosing,
-                    |_| {
-                        member_authority
-                            .try_commit_response_close(&tracker, owner.ticket(), now)
-                            .ok()
-                    },
-                )
-            })
-            .ok()
-            .flatten()
-            .is_some()
-        })
-        .await
+    let (member_route, coordinator_route, member_authority, coordinator_authority) = proofs;
+    let member = &owner.registration().member;
+    let coordinator = &owner.registration().coordinator;
+    let Some((member_row, coordinator_row)) =
+        response_close_current_rows(current, owner.registration())
+    else {
+        return blocker_notice::CommitProbeResult::rejected();
+    };
+    let member_cwd = Path::new(&member_row.working_directory);
+    let coordinator_cwd = Path::new(&coordinator_row.working_directory);
+    if !verify_directory(member_cwd)
+        .is_ok_and(|actual| same_object(&actual, member_route.saved_cwd()))
+        || !verify_directory(coordinator_cwd)
+            .is_ok_and(|actual| same_object(&actual, coordinator_route.saved_cwd()))
+    {
+        return blocker_notice::CommitProbeResult::rejected();
+    }
+    let now = std::time::Instant::now();
+    tracker.apply_settings(
+        settings.response_close_enabled,
+        settings.response_close_idle_seconds,
+        now,
+    );
+    tracker.publish_manager_facts(member.clone(), true, is_working(member_row), now);
+    tracker.publish_manager_facts(coordinator.clone(), false, is_working(coordinator_row), now);
+    let carrier = &owner.registration().carrier;
+    let mut probe = blocker_notice::CommitProbeResult::rejected();
+    let committed = try_with_agents_layer_publication_state(&carrier.directory, |suppressed| {
+        if suppressed {
+            return None;
+        }
+        let _coordinator_guard = coordinator_authority
+            .lock_verified(
+                coordinator.backend,
+                coordinator_route.saved_cwd(),
+                coordinator_route.saved_replica(),
+            )
+            .ok()?;
+        if tracker.generation(coordinator.session_id) != Some(coordinator.generation) {
+            return None;
+        }
+        with_confirmed_carrier(
+            permit,
+            carrier,
+            current,
+            CarrierCheckpointTransition::BeginClosing,
+            |_| {
+                let (committed, result) =
+                    blocker_notice::probe_commit_work(owner, tracker, member_authority, member_row);
+                probe = result;
+                committed
+            },
+        )
+    })
+    .ok()
+    .flatten()
+    .is_some();
+    probe.committed = committed;
+    probe
 }
 
 pub(crate) async fn execute_response_close_core<R: tauri::Runtime>(
@@ -268,17 +293,23 @@ pub(crate) async fn execute_response_close_core<R: tauri::Runtime>(
         pty.backend_for_kind(binding.member.backend)
     };
     let owner = Arc::new(ResponseEffectOwner::new(ticket, registration, backend));
-    if !response_effect_owners(transaction.app())
+    let owners = response_effect_owners(transaction.app());
+    if !owners
         .insert_if_absent(binding.member.session_id, owner.clone())
         .map_err(|()| "response_effect_owner_poisoned".to_owned())?
     {
         return Ok(ResponseCloseDisposition::ReconcilePending);
     }
     let manager = transaction.manager().await;
-    if !commit_response_close(transaction.app(), &manager, &owner).await {
-        response_effect_owners(transaction.app())
-            .remove(binding.member.session_id)
-            .map_err(|()| "response_effect_owner_poisoned".to_owned())?;
+    let mut notice = None;
+    if !commit_response_close(transaction.app(), &manager, &owner, &mut notice).await {
+        blocker_notice::handle_rejected_close(
+            transaction.app(),
+            &owners,
+            binding.member.session_id,
+            notice,
+        )
+        .await?;
         return Ok(ResponseCloseDisposition::Rejected);
     }
     let monitor = transaction

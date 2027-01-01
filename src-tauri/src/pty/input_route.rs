@@ -1,12 +1,12 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 use crate::errors::AppError;
 use crate::pty::backend_kind::SessionBackendKind;
-use crate::pty::response_close::{
-    ResponseCloseError, ResponseCloseState, ResponseCloseTicket, WriterAdmission,
-};
+use crate::pty::response_close::{ResponseCloseState, WriterAdmission};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, TryLockError};
 use uuid::Uuid;
+
+mod proof;
 
 pub(crate) trait RawPtyWriter: Send + Sync {
     fn write(
@@ -207,9 +207,15 @@ pub(crate) struct InputPreparation {
     generation: u64,
     writer: Arc<dyn RawPtyWriter>,
     response_close: ResponseCloseState,
+    invalidate_policy: bool,
 }
 
 impl InputPreparation {
+    fn preserve_policy(mut self) -> Self {
+        self.invalidate_policy = false;
+        self
+    }
+
     pub(crate) async fn acquire(self) -> Result<PtyInputPermit, AppError> {
         let Self {
             session_id,
@@ -219,10 +225,15 @@ impl InputPreparation {
             generation,
             writer,
             response_close,
+            invalidate_policy,
         } = self;
-        let response_writer = response_close
-            .reserve_writer(session_id, generation)
-            .map_err(|_| AppError::PtyError("response_close_deferred".to_string()))?;
+        let reservation = if invalidate_policy {
+            response_close.reserve_writer(session_id, generation)
+        } else {
+            response_close.reserve_writer_inner(session_id, generation, false)
+        };
+        let response_writer = reservation
+            .map_err(|_error| AppError::PtyError("response_close_deferred".to_string()))?;
         let guard = input_gate.lock_owned().await;
         {
             let registry = route_registry
@@ -540,6 +551,7 @@ impl RouteRegistry {
             generation: entry.generation,
             writer: Arc::clone(&entry.writer),
             response_close: response_close.clone(),
+            invalidate_policy: true,
         })
     }
 
@@ -625,219 +637,6 @@ fn acquire_route_lifecycle(
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
-    }
-}
-
-impl PtyAuthorityRouteProof {
-    // Dormant until P05 integration; remove with real callers.
-    #[allow(
-        dead_code,
-        reason = "dormant until P05 integration; remove with real callers"
-    )]
-    pub(crate) fn try_commit_response_close(
-        &self,
-        state: &ResponseCloseState,
-        ticket: &ResponseCloseTicket,
-        now: std::time::Instant,
-    ) -> Result<Uuid, ResponseCloseError> {
-        let (session_id, generation, backend) = ticket.route_identity();
-        if self.session_id != session_id || self.route_generation != generation {
-            return Err(ResponseCloseError::Unknown);
-        }
-        let _lifecycle = self
-            .route_lifecycle
-            .try_lock()
-            .map_err(|_| ResponseCloseError::Unavailable)?;
-        let registry = self
-            .route_registry
-            .lock()
-            .map_err(|_| ResponseCloseError::Unavailable)?;
-        if !registry
-            .routes
-            .get(&self.session_id)
-            .is_some_and(|route| route.generation == self.route_generation && route.kind == backend)
-        {
-            return Err(ResponseCloseError::Unknown);
-        }
-        state.try_commit_response_close(ticket, now)
-    }
-}
-
-impl NonWritingRouteProof {
-    pub(crate) fn backend_kind(&self) -> SessionBackendKind {
-        self.route_kind
-    }
-
-    pub(crate) fn saved_cwd(&self) -> &crate::path_identity::VerifiedPathIdentity {
-        &self.saved_cwd
-    }
-
-    pub(crate) fn saved_cwd_matches_path(&self, path: &std::path::Path) -> bool {
-        crate::path_identity::verify_directory(path)
-            .is_ok_and(|actual| crate::path_identity::same_object(&actual, &self.saved_cwd))
-    }
-
-    pub(crate) fn saved_replica(&self) -> Option<&crate::path_identity::VerifiedPathIdentity> {
-        self.saved_replica.as_ref()
-    }
-
-    pub(crate) fn matches_requester_route(
-        &self,
-        expected_kind: SessionBackendKind,
-        expected_cwd: &crate::path_identity::VerifiedPathIdentity,
-        expected_replica: Option<&crate::path_identity::VerifiedPathIdentity>,
-    ) -> bool {
-        let Ok(registry) = self.route_registry.lock() else {
-            return false;
-        };
-        registry
-            .routes
-            .get(&self.session_id)
-            .is_some_and(|current| {
-                let replica_matches = match (
-                    current.verified_replica_anchor.as_ref(),
-                    self.saved_replica.as_ref(),
-                    expected_replica,
-                ) {
-                    (Some(current), Some(saved), Some(expected)) => {
-                        crate::path_identity::same_object(current, saved)
-                            && crate::path_identity::same_object(current, expected)
-                    }
-                    (None, None, None) => true,
-                    _ => false,
-                };
-                current.generation == self.route_generation
-                    && current.kind == self.route_kind
-                    && current.kind == expected_kind
-                    && current
-                        .canonical_cwd_identity
-                        .as_ref()
-                        .is_some_and(|identity| {
-                            crate::path_identity::same_object(identity, expected_cwd)
-                                && crate::path_identity::same_object(identity, &self.saved_cwd)
-                        })
-                    && replica_matches
-            })
-    }
-
-    pub(crate) fn lock_verified<'a>(
-        &'a self,
-        expected_kind: SessionBackendKind,
-        expected_cwd: &crate::path_identity::VerifiedPathIdentity,
-        expected_replica: &crate::path_identity::VerifiedPathIdentity,
-    ) -> Result<std::sync::MutexGuard<'a, ()>, AppError> {
-        let lifecycle_guard = acquire_route_lifecycle(&self.route_lifecycle)?;
-        {
-            let registry = match self.route_registry.lock() {
-                Ok(registry) => registry,
-                Err(_) => return Err(AppError::PtyError("route_registry_poisoned".into())),
-            };
-            let Some(current) = registry.routes.get(&self.session_id) else {
-                return Err(AppError::PtyError("stale_pty_route".into()));
-            };
-            let cwd_matches = current
-                .canonical_cwd_identity
-                .as_ref()
-                .is_some_and(|identity| {
-                    crate::path_identity::same_object(identity, expected_cwd)
-                        && crate::path_identity::same_object(identity, &self.saved_cwd)
-                });
-            let replica_matches =
-                current
-                    .verified_replica_anchor
-                    .as_ref()
-                    .is_some_and(|identity| {
-                        crate::path_identity::same_object(identity, expected_replica)
-                            && self.saved_replica.as_ref().is_some_and(|saved| {
-                                crate::path_identity::same_object(identity, saved)
-                            })
-                    });
-            if current.generation != self.route_generation
-                || current.kind != self.route_kind
-                || current.kind != expected_kind
-                || !cwd_matches
-                || !replica_matches
-            {
-                return Err(AppError::PtyError("stale_pty_route".into()));
-            }
-        }
-        Ok(lifecycle_guard)
-    }
-
-    pub(crate) fn matches_current(
-        &self,
-        expected_kind: SessionBackendKind,
-        expected_cwd: &crate::path_identity::VerifiedPathIdentity,
-        expected_replica: &crate::path_identity::VerifiedPathIdentity,
-    ) -> bool {
-        let Ok(registry) = self.route_registry.lock() else {
-            return false;
-        };
-        registry
-            .routes
-            .get(&self.session_id)
-            .is_some_and(|current| {
-                current.generation == self.route_generation
-                    && current.kind == self.route_kind
-                    && current.kind == expected_kind
-                    && current
-                        .canonical_cwd_identity
-                        .as_ref()
-                        .is_some_and(|identity| {
-                            crate::path_identity::same_object(identity, expected_cwd)
-                                && crate::path_identity::same_object(identity, &self.saved_cwd)
-                        })
-                    && current
-                        .verified_replica_anchor
-                        .as_ref()
-                        .is_some_and(|identity| {
-                            crate::path_identity::same_object(identity, expected_replica)
-                                && self.saved_replica.as_ref().is_some_and(|saved| {
-                                    crate::path_identity::same_object(identity, saved)
-                                })
-                        })
-            })
-    }
-}
-
-impl PtyAuthorityRouteProof {
-    pub(crate) fn lock_verified<'a>(
-        &'a self,
-        expected_kind: SessionBackendKind,
-        expected_cwd: &crate::path_identity::VerifiedPathIdentity,
-        expected_replica: Option<&crate::path_identity::VerifiedPathIdentity>,
-    ) -> Result<std::sync::MutexGuard<'a, ()>, AppError> {
-        let lifecycle_guard = acquire_route_lifecycle(&self.route_lifecycle)?;
-        {
-            let registry = self
-                .route_registry
-                .lock()
-                .map_err(|_| AppError::PtyError("route_registry_poisoned".to_string()))?;
-            let current = registry
-                .routes
-                .get(&self.session_id)
-                .ok_or_else(|| AppError::SessionNotFound(self.session_id.to_string()))?;
-            let cwd_matches = current
-                .canonical_cwd_identity
-                .as_ref()
-                .is_some_and(|identity| crate::path_identity::same_object(identity, expected_cwd));
-            let replica_matches = match (current.verified_replica_anchor.as_ref(), expected_replica)
-            {
-                (Some(current), Some(expected)) => {
-                    crate::path_identity::same_object(current, expected)
-                }
-                (None, None) => true,
-                _ => false,
-            };
-            if current.generation != self.route_generation
-                || current.kind != expected_kind
-                || !cwd_matches
-                || !replica_matches
-            {
-                return Err(AppError::PtyError("stale_pty_route".to_string()));
-            }
-        }
-        Ok(lifecycle_guard)
     }
 }
 

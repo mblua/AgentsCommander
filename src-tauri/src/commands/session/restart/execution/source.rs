@@ -65,6 +65,7 @@ impl RestartSource {
             agent_id,
             requested_profile,
             skip_auto_resume,
+            intent,
             communication_override,
             enforcement,
         };
