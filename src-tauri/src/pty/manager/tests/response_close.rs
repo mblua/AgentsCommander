@@ -401,6 +401,10 @@ fn response_close_counter_overflow_disables_feature_but_preserves_ordinary_write
             .unwrap();
         if cancelled {
             {
+                // Holding the write lock keeps the job from committing, so it
+                // is still unfinished at the poll, however fast it starts.
+                let blocker = rusqlite::Connection::open(&db_path).unwrap();
+                blocker.execute_batch("BEGIN IMMEDIATE").unwrap();
                 let _entered = runtime.enter();
                 let mut caller = Box::pin(store.enqueue_offloaded(request.clone()));
                 let waker = std::task::Waker::noop();
@@ -410,6 +414,7 @@ fn response_close_counter_overflow_disables_feature_but_preserves_ordinary_write
                     std::task::Poll::Pending
                 ));
                 drop(caller);
+                blocker.execute_batch("ROLLBACK").unwrap();
             }
         } else {
             // Positive twin: the identical fixture really awaits enqueue.
