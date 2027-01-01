@@ -1364,7 +1364,6 @@ P0-identifier	src-tauri/src/commands/config.rs	collect_replica_dirs_in_workgroup
 P0-identifier	src-tauri/src/commands/config/profile_selection/target.rs	let workgroup_name = wg_dir
 P0-identifier	src-tauri/src/commands/config.rs	workgroup_name,
 P0-identifier	src-tauri/src/commands/config/profile_selection/target.rs	workgroup_path: crate::path_utils::path_to_string_without_windows_verbatim_prefix(wg_dir),
-P0-identifier	src-tauri/src/commands/config/web_server.rs	"veth", "virbr", "vmnet", "tun", "tap", "utun", "wg", "br-", "zt",
 P2-fixture	src-tauri/src/commands/config/tests.rs	Path::new(r"\\?\UNC\server\share\repo\.ac\wg-1\__agent_dev"),
 P2-fixture	src-tauri/src/commands/config/tests.rs	assert_eq!(target.workgroup_path, r"\\server\share\repo\.ac\wg-1");
 P2-fixture	src-tauri/src/commands/config/tests.rs	r"\\server\share\repo\.ac\wg-1\__agent_dev"
@@ -2973,6 +2972,7 @@ P2-fixture	src-tauri/src/web/commands.rs	groups: vec![WorkgroupGroup {
 P2-fixture	src-tauri/src/web/commands/tests/routes.rs	regex: "^wg-14$".to_string(),
 P2-fixture	src-tauri/src/web/commands/tests/coding_agent.rs	// Real WG replica layout so enumeration + config write succeed under the
 P2-fixture	src-tauri/src/web/commands/tests/coding_agent.rs	let replica = ac_root.join("wg-1-team").join("__agent_codex");
+P0-identifier	src-tauri/src/web_server.rs	"veth", "virbr", "vmnet", "tun", "tap", "utun", "wg", "br-", "zt",
 P0-token	docs/features/context-tracking.md	[AC context alert] `%MEMBER%` in `%WORKGROUP%` reached threshold(s): %THRESHOLDS%. No action taken; you decide any follow-up.
 P1-comment	docs/integrations/rtk/claude/hooks/ac_rtk_shared.js	// survives across workgroups. Everything is derived, nothing hardcoded: a hook sits
 P1-comment	docs/integrations/rtk/pi/extensions/tool-hook.ts	// `.ac/wg-<N>-*/` maps to `.ac/_agent_<name>`), no hardcoded absolute path.
