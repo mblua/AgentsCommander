@@ -1,6 +1,6 @@
 //! Discovery-side entry points that keep the Project AC Root `.gitignore` complete.
 //!
-//! Settings lookup and file writes live in config::projects.
+//! Settings lookup and file writes live in `config::projects`.
 
 use std::path::Path;
 

@@ -68,7 +68,7 @@ pub(crate) async fn quit_application(
         "other"
     };
     let pid = std::process::id();
-    let attempt = attempt_id.as_deref().map(safe_attempt).unwrap_or("none");
+    let attempt = attempt_id.as_deref().map_or("none", safe_attempt);
     log::info!(
         "[main-close] pid={pid} source=ipc stage=receipt caller={caller} force={force} \
          epoch={epoch:?} attempt={attempt}"

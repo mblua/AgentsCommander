@@ -474,9 +474,9 @@ async fn busy_pregate(state: &ScreenshotCaptureState) -> Option<BeginOutcome> {
 
 // ── Wayland portal capture ─────────────────────────────────────────
 
-/// The snapshot is READ here and TAKEN in run() during builder assembly
-/// (§3.5.1). Do not replace this with a call to display_env_snapshot(): by the
-/// time this runs, GTK has already unsetenv()'d WAYLAND_SOCKET and a fresh read
+/// The snapshot is READ here and TAKEN in `run()` during builder assembly
+/// (§3.5.1). Do not replace this with a call to `display_env_snapshot()`: by the
+/// time this runs, GTK has already `unsetenv()`'d `WAYLAND_SOCKET` and a fresh read
 /// would answer X11 for a Wayland session reached by an inherited fd.
 #[cfg(target_os = "linux")]
 fn is_wayland<H: ScreenshotHost>(app: &H) -> bool {

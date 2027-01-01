@@ -1,6 +1,6 @@
 //! Per-project seed-manifest guard: the locked owner of one project's manifest file.
 //! Holds the lock and owner pins, verifies writes and publishes the canonical file.
-//! Acquisition and upgrades live in seed_manifest.rs.
+//! Acquisition and upgrades live in `seed_manifest.rs`.
 
 use super::handles::{
     classify_open_error, handle_facts, is_exact_not_found, open_regular_no_follow,

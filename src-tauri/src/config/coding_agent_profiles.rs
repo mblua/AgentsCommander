@@ -1,6 +1,6 @@
 //! Coding-agent profile resolution and per-replica profile selection.
 //! Re-exports path validation, resolution types and profile selection operations.
-//! The replica_profile module owns tooling reads and writes.
+//! The `replica_profile` module owns tooling reads and writes.
 //! Also owns the pure in-memory edits of profile cells and slots used by the coding-agent op
 //! layer (add, update, clear, slot remove), the GUI holder rule and a read-only view; these
 //! never touch disk.

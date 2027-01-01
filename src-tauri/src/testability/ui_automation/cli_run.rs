@@ -214,7 +214,7 @@ pub(super) fn automation_not_enabled_error() -> Value {
 pub(super) fn is_wait_retryable_error(error: &Value) -> bool {
     matches!(
         error.get("error").and_then(Value::as_str),
-        Some("automation_not_enabled") | Some("automation_session_missing")
+        Some("automation_not_enabled" | "automation_session_missing")
     )
 }
 

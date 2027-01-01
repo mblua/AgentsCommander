@@ -1,5 +1,5 @@
 //! Read-only catalog report: the persisted catalog definitions plus visible diagnostics.
-//! Owns CatalogReport and CatalogUnavailable and selects the catalog from settings.
+//! Owns `CatalogReport` and `CatalogUnavailable` and selects the catalog from settings.
 //! It never seeds, refreshes, locks or writes; layer resolution lives in `snapshot`.
 
 use std::path::{Path, PathBuf};

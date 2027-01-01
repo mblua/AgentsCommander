@@ -369,8 +369,7 @@ pub(crate) fn replica_shared_roots(
     if !agent_path
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
-        .map(|name| name.starts_with("__agent_"))
-        .unwrap_or(false)
+        .is_some_and(|name| name.starts_with("__agent_"))
     {
         return None;
     }
@@ -399,8 +398,7 @@ pub(crate) fn is_replica_agent_dir(cwd: &str) -> bool {
     std::path::Path::new(cwd)
         .file_name()
         .and_then(std::ffi::OsStr::to_str)
-        .map(|name| name.starts_with("__agent_"))
-        .unwrap_or(false)
+        .is_some_and(|name| name.starts_with("__agent_"))
 }
 
 /// Detect git branch for a given directory path.

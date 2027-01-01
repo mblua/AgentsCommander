@@ -105,7 +105,7 @@ enum Reason {
     PosixBaseUtility,
     /// An `open::` call handing a path or URL to the desktop handler.
     DesktopOpener,
-    /// #4843: probes what the app's own processes (WebKitGTK) see, so it keeps
+    /// #4843: probes what the app's own processes (`WebKitGTK`) see, so it keeps
     /// the app's `PATH`.
     AppEnvProbe,
 }

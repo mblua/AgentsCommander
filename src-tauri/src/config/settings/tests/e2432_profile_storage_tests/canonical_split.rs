@@ -251,9 +251,8 @@ fn split_new_row_alias_edit(path: &std::path::Path) {
         std::fs::read(directional_path).unwrap(),
         std::fs::read(&sidecar).unwrap(),
     );
-    let error = save_settings_to_path_preserving_project_paths(&new_row, directional_path)
-        .unwrap_err()
-        .to_string();
+    let error =
+        save_settings_to_path_preserving_project_paths(&new_row, directional_path).unwrap_err();
     assert!(error.contains("'Two'"), "{error}");
     assert_eq!(std::fs::read(directional_path).unwrap(), before_main);
     assert_eq!(std::fs::read(&sidecar).unwrap(), before_sidecar);

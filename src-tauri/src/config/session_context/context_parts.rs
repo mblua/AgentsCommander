@@ -159,7 +159,7 @@ pub(crate) fn discard(root: &Path) {
     }
 }
 
-/// Removes every part AgentsCommander wrote. Never touches anything else under `.agents`.
+/// Removes every part `AgentsCommander` wrote. Never touches anything else under `.agents`.
 pub(crate) fn remove_stale(root: &Path) -> Result<(), String> {
     // A link or a plain file there is the user's: AgentsCommander never wrote through it.
     if !matches!(check_folders(root), Ok(true)) {
