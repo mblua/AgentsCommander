@@ -382,9 +382,8 @@ fn task_storage_error(error: task_ops::TaskOpError) -> i32 {
             );
         }
         TaskOpError::RequestIdConflict => "request_id_conflict",
-        TaskOpError::InvalidStatus(_) => "status_corrupt",
+        TaskOpError::InvalidStatus(_) | TaskOpError::SequenceOverflow => "status_corrupt",
         TaskOpError::StatusTooLarge => "invalid_input",
-        TaskOpError::SequenceOverflow => "status_corrupt",
         TaskOpError::SnapshotTooLarge | TaskOpError::ReadFailed(..) => "read_failed",
         TaskOpError::LockTimeout => "lock_timeout",
         TaskOpError::CleanRecoveryPending(_) => "clean_recovery_pending",

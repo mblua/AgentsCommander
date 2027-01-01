@@ -73,8 +73,8 @@ pub fn app_title() -> &'static str {
     TITLE.get_or_init(|| match binary_suffix() {
         Some(suffix) => format!("AC [{}]", suffix.to_uppercase()),
         None => match BUILD_PROFILE {
-            "dev" => "AC".to_string(),
             "stage" => "AC [STAGE]".to_string(),
+            // "prod" and "dev".
             _ => "AC".to_string(),
         },
     })

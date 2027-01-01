@@ -194,7 +194,7 @@ fn messaging_context_mode(agent_root: &str) -> MessagingContextMode {
 
 fn messaging_access_grants(messaging_mode: &MessagingContextMode) -> (String, String) {
     let messaging_exception = match messaging_mode {
-        MessagingContextMode::Workgroup(_) => String::new(),
+        MessagingContextMode::Workgroup(_) | MessagingContextMode::None => String::new(),
         MessagingContextMode::Root(path) => format!(
             "**Narrow exception — Root Agent messaging directory:**\n\n\
              You MAY create message files inside this directory:\n\n\
@@ -207,7 +207,6 @@ fn messaging_access_grants(messaging_mode: &MessagingContextMode) -> (String, St
              NOT write any other kind of file here. You may also READ message files inside this \
              directory.\n\n",
         ),
-        MessagingContextMode::None => String::new(),
     };
     let messaging_allowed = match messaging_mode {
         // Workgroup messaging renders in the standard entry-4 block and Root

@@ -424,9 +424,9 @@ pub(crate) fn validate_row(row: &PublishedManifestRow) -> Result<(), SeedManifes
                 // project-context scope set (mirrors
                 // `manifest_scope_for_project_context_filename` in session_context.rs;
                 // literals kept here to avoid a new module arc).
-                ".ac/Context.platform.windows.md" => "context:platform",
-                ".ac/Context.platform.linux.md" => "context:platform",
-                ".ac/Context.platform.macos.md" => "context:platform",
+                ".ac/Context.platform.windows.md"
+                | ".ac/Context.platform.linux.md"
+                | ".ac/Context.platform.macos.md" => "context:platform",
                 _ => {
                     return Err(SeedManifestError::Validation(format!(
                         "unsupported project context path {}",

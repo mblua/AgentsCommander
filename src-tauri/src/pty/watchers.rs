@@ -837,14 +837,13 @@ impl WatcherEngine {
                         None => ActivityObservation::Unavailable,
                     })
                 }
-                // The same frame it already judged: its verdict stands.
-                Some(_) => None,
                 // Unreadable: the verdict stands, and only a complete frame may refresh it.
                 None if missing => {
                     session.activity_full_read = true;
                     Some(ActivityObservation::Unavailable)
                 }
-                None => None,
+                // The same frame it already judged, or no new one: its verdict stands.
+                Some(_) | None => None,
             };
             observation.map(|observation| (consumer, observation))
         });

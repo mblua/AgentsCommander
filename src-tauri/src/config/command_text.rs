@@ -46,10 +46,6 @@ pub fn normalize_legacy_agent_command(command: &str) -> Result<NormalizedAgentCo
                 quote = None;
                 token_started = true;
             }
-            (Some(_), c) => {
-                current.push(c);
-                token_started = true;
-            }
             (None, '\'' | '"') => {
                 quote = Some(ch);
                 token_started = true;
@@ -60,7 +56,7 @@ pub fn normalize_legacy_agent_command(command: &str) -> Result<NormalizedAgentCo
                     token_started = false;
                 }
             }
-            (None, c) => {
+            (_, c) => {
                 current.push(c);
                 token_started = true;
             }

@@ -89,8 +89,7 @@ pub(crate) fn context_target(
         Some(CodingAgentKind::Pi) => Some(crate::config::session_context::ManagedContextTarget::Pi),
         // Muse has no managed context target; a configured agent still
         // resolves its instructions filename (AGENTS.md) via `agent_command`.
-        Some(CodingAgentKind::Muse) => None,
-        None => None,
+        Some(CodingAgentKind::Muse) | None => None,
     }
 }
 

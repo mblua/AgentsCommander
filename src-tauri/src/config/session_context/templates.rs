@@ -613,16 +613,16 @@ pub(crate) fn coarse_section_dedup_safe(
         // Messaging: only when the inline section is tokenized (peer/path bits
         // refilled).
         "{{INTER_AGENT_MESSAGING}}" => signals.has_messaging_tokens,
-        // Coarse dynamic lists: reaching the append branch means the coarse token
-        // is absent, so any inline copy is a baked/stale list -> never dedup,
-        // always append the current block.
-        "{{SKILLS_SECTION}}" | "{{AGENT_REPOS}}" => false,
-        // Never dedup an inline `## Host Platform Rules` copy: the block is
-        // platform- and file-dependent, so an inline baked copy can be stale or
-        // platform-wrong; appending the current block is the safe side (mirrors
-        // SKILLS_SECTION/AGENT_REPOS). No existing template generation carries the
-        // heading, so no real-world duplication can occur.
-        "{{HOST_PLATFORM_RULES}}" => false,
+        // Everything else is never deduped.
+        //
+        // `{{SKILLS_SECTION}}` and `{{AGENT_REPOS}}` are coarse dynamic lists:
+        // reaching the append branch means the coarse token is absent, so any
+        // inline copy is a baked/stale list -> always append the current block.
+        //
+        // `{{HOST_PLATFORM_RULES}}` is platform- and file-dependent, so an inline
+        // `## Host Platform Rules` copy can be stale or platform-wrong; appending
+        // the current block is the safe side. No existing template generation
+        // carries the heading, so no real-world duplication can occur.
         _ => false,
     }
 }

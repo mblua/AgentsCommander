@@ -429,17 +429,11 @@ fn stale_delivery_report_if_needed(
 ) -> Option<LoopDeliveryReport> {
     match revalidate_loop_current(loop_storage_dir, config) {
         Ok(LoopConfigRevalidation::Current) => None,
-        Ok(LoopConfigRevalidation::Gone) => Some(stale_delivery_report(
-            loop_storage_dir,
-            target_fqn,
-            session_id,
-        )),
-        Ok(LoopConfigRevalidation::Disabled) => Some(stale_delivery_report(
-            loop_storage_dir,
-            target_fqn,
-            session_id,
-        )),
-        Ok(LoopConfigRevalidation::Changed) => Some(stale_delivery_report(
+        Ok(
+            LoopConfigRevalidation::Gone
+            | LoopConfigRevalidation::Disabled
+            | LoopConfigRevalidation::Changed,
+        ) => Some(stale_delivery_report(
             loop_storage_dir,
             target_fqn,
             session_id,

@@ -70,13 +70,12 @@ static RUNTIME_LEVEL: OnceLock<Arc<AtomicU8>> = OnceLock::new();
 /// `env_logger`) is the sole gate for `agentscommander*`.
 const GATE_INNER_FILTER: &str = "warn,agentscommander=trace";
 
-/// Lenient string -> Level for the runtime gate. None / legacy full-filter
-/// string / typo all fall back to Info (the historical default).
+/// Lenient string -> Level for the runtime gate. `info` and everything else
+/// (None / legacy full-filter string / typo) give Info (the historical default).
 fn level_from_str(s: &str) -> log::Level {
     match s.trim().to_ascii_lowercase().as_str() {
         "error" => log::Level::Error,
         "warn" => log::Level::Warn,
-        "info" => log::Level::Info,
         "debug" => log::Level::Debug,
         "trace" => log::Level::Trace,
         _ => log::Level::Info,

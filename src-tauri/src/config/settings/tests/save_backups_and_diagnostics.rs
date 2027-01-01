@@ -425,7 +425,7 @@ pub(super) fn expected_io_kind_from_literal_table(kind: std::io::ErrorKind) -> &
         std::io::ErrorKind::Unsupported => "unsupported",
         std::io::ErrorKind::UnexpectedEof => "unexpected_eof",
         std::io::ErrorKind::OutOfMemory => "out_of_memory",
-        std::io::ErrorKind::Other => "other",
+        // `Other`, and any kind without a name above.
         _ => "other",
     }
 }

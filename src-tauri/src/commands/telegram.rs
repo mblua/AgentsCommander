@@ -250,13 +250,13 @@ pub(crate) fn derive_reader(
             }
             SessionBackendKind::ContainerTransport => Ok(None),
         },
-        Some(CodingAgentKind::Pi) => Ok(None),
         // Muse has no reader and no PTY fallback contract; every caller
         // returns before any bridge or filter is created.
         Some(CodingAgentKind::Muse) => {
             Err("Telegram bridge does not support Muse sessions".to_string())
         }
-        None => Ok(None), // No agent detected - caller falls back to PTY mode.
+        // Pi, or no agent detected - caller falls back to PTY mode.
+        Some(CodingAgentKind::Pi) | None => Ok(None),
     }
 }
 

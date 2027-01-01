@@ -259,8 +259,8 @@ impl PiPositionState {
                 self.position = TokenizedCommandPosition::Head;
                 self.can_carry = true;
             }
-            '<' | '>' | ')' => self.can_carry = false,
             '(' => {}
+            // '<', '>', ')' and any other control.
             _ => self.can_carry = false,
         }
     }

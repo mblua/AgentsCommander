@@ -650,11 +650,10 @@ pub(crate) fn render_host_platform_rules_block(
     // one extra stat per render — negligible per materialization.
     if let Some(context_dir) = resolve_ac_root_context_dir(Path::new(agent_root)) {
         let path = context_dir.join(filename);
-        let missing = match crate::filesystem::session_context::inspect_context_source(&path) {
-            Ok(_) => false,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
-            Err(_) => false,
-        };
+        let missing = matches!(
+            crate::filesystem::session_context::inspect_context_source(&path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound
+        );
         if missing {
             if let Err(error) =
                 crate::config::seeded_context_templates::ensure_platform_context_templates(

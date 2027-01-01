@@ -25,9 +25,7 @@ impl ManagedContextTarget {
     pub fn filename(self) -> &'static str {
         match self {
             Self::Claude => CLAUDE_MD_FILE_NAME,
-            Self::Antigravity => AGENTS_MD_FILE_NAME,
-            Self::Codex => AGENTS_MD_FILE_NAME,
-            Self::Pi => AGENTS_MD_FILE_NAME,
+            Self::Antigravity | Self::Codex | Self::Pi => AGENTS_MD_FILE_NAME,
         }
     }
 }

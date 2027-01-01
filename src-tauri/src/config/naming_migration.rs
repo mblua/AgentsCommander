@@ -896,7 +896,6 @@ fn rename_prefix_family_with_faults(
         };
         match entry.file_name().into_string() {
             Ok(name) if in_family(&name) => names.push(name),
-            Ok(_) => {}
             Err(raw) if in_family(&raw.to_string_lossy()) => {
                 return refuse(format!(
                     "entry {} of {} is not valid UTF-8",
@@ -904,7 +903,7 @@ fn rename_prefix_family_with_faults(
                     dir.display()
                 ))
             }
-            Err(_) => {}
+            Ok(_) | Err(_) => {}
         }
     }
     names.sort();
