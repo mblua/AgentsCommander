@@ -6,7 +6,7 @@ import type {
   LoopUpdateInput,
 } from "../../shared/types";
 
-export interface LoopCoordinatorOption {
+interface LoopCoordinatorOption {
   workgroup: string;
   coordinatorName: string;
   label: string;
@@ -69,12 +69,12 @@ export function normalizeLoopError(error: unknown, fallback: string): string {
   return fallback;
 }
 
-export interface LoopEditBaseline {
+interface LoopEditBaseline {
   summary: AcLoopSummary;
   promptBody: string;
 }
 
-export interface LoopEditValues {
+interface LoopEditValues {
   name: string;
   expr: string;
   workgroup: string;
@@ -101,7 +101,7 @@ export function buildLoopUpdateInput(
   return input;
 }
 
-export const SCHEDULE_RESET_KEYS = [
+const SCHEDULE_RESET_KEYS = [
   "expr",
   "workgroup",
   "promptBody",
