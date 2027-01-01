@@ -8,7 +8,7 @@ import type {
 import { trimTrailingSlashes } from "../../shared/path-extractors";
 import type { RemoteActivityEntry } from "../stores/remote-activity";
 
-export function stripRepoPrefix(name: string): string {
+function stripRepoPrefix(name: string): string {
   return name.startsWith("repo-") ? name.slice(5) : name;
 }
 

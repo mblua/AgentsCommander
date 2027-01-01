@@ -4,7 +4,7 @@
 import type { Component } from "solid-js";
 import ContextMenuSurface from "./ContextMenuSurface";
 
-export interface SelectionCopyMenuProps {
+interface SelectionCopyMenuProps {
   open: boolean;
   x: number;
   y: number;

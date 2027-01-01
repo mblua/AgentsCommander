@@ -1,7 +1,7 @@
 // Moves the one sidebar filter row into the stuck group header.
 import { onCleanup, onMount } from "solid-js";
 
-export interface PanelBox {
+interface PanelBox {
   top: number;
   bottom: number;
 }

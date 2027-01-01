@@ -32,7 +32,7 @@ const TIMEOUT_HELP = "Default: 60 seconds. Each preflight has its own timeout. "
 const PROFILE_TIMEOUT_HELP = "The effective Profile uses its own timeout, including when "
   + "falling back to Profile A. It does not inherit the Coding Agent timeout.";
 
-export interface PreflightFieldsProps {
+interface PreflightFieldsProps {
   level: "agent" | "profile";
   command: string | undefined;
   timeoutText: string;

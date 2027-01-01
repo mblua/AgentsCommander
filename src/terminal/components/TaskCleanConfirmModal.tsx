@@ -1,7 +1,7 @@
 import { Component, onMount, onCleanup } from "solid-js";
 import { trapTabFocus } from "../../shared/focus-trap";
 
-export interface TaskCleanConfirmModalProps {
+interface TaskCleanConfirmModalProps {
   onCancel: () => void;
   onConfirm: () => void;
 }
