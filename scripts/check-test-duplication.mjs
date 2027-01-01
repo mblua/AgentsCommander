@@ -51,7 +51,7 @@ export { resolveGit };
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const JSCPD_RELATIVE = ['node_modules', 'jscpd', 'run-jscpd.js'];
 const CONFIG_RELATIVE = '.jscpd.json';
-const PINNED_VERSION = '5.4.4';
+const EXACT_VERSION = /^\d+\.\d+\.\d+$/;
 const DEFAULT_BASE_REF = 'origin/main';
 const DOC_PATH = 'docs/testing/test-code-duplication.md';
 // CreateProcess limit for the whole command line. The child is spawned with
@@ -72,6 +72,46 @@ function fail(message) {
 
 function resolveRunner(toolRoot) {
   return path.join(toolRoot, ...JSCPD_RELATIVE);
+}
+
+/**
+ * Why the installed jscpd is not the one `package.json` declares, or `null`
+ * when it is. `package.json` is the only place with the version, so an update
+ * changes one line; the self-test's exact clone counts catch an update that
+ * changes what jscpd finds. A range is an error, because it accepts more than
+ * one version.
+ */
+function installedVersionError(toolRoot, runner) {
+  const manifest = JSON.parse(fs.readFileSync(path.join(toolRoot, 'package.json'), 'utf8'));
+  const declared = String(manifest.devDependencies?.jscpd ?? '');
+  if (!EXACT_VERSION.test(declared)) {
+    return (
+      `package.json must declare one exact jscpd version in devDependencies, ` +
+      `found ${declared || '(nothing)'}.`
+    );
+  }
+  const version = spawnSync(process.execPath, [runner, '--version'], {
+    cwd: toolRoot,
+    shell: false,
+    encoding: 'utf8',
+  });
+  if (version.error) {
+    return `cannot spawn pinned jscpd at ${runner}: ${version.error.message}`;
+  }
+  if (version.status !== 0) {
+    return (
+      `pinned jscpd at ${runner} failed its --version probe (exit ${version.status}): ` +
+      `${String(version.stderr ?? '').trim()}`
+    );
+  }
+  const reported = String(version.stdout ?? '').trim().replace(/^jscpd\s+/i, '');
+  if (reported !== declared) {
+    return (
+      `pinned jscpd version assertion failed: resolved ${reported || '(no output)'}, ` +
+      `but package.json declares ${declared}; run 'npm ci' before this gate.`
+    );
+  }
+  return null;
 }
 
 /**
@@ -150,7 +190,7 @@ function buildScanArgs({ git, workRoot, configPath, runner, base, flags, maxComm
     return {
       error:
         `the jscpd command line for ${files.length} files is ${length} characters, over the ` +
-        `${maxCommandLine} limit; refusing to truncate the scan. jscpd ${PINNED_VERSION} has no ` +
+        `${maxCommandLine} limit; refusing to truncate the scan. jscpd has no ` +
         `file-list input, so the gate needs another way to pass the list (see ${DOC_PATH}).`,
     };
   }
@@ -203,27 +243,8 @@ export async function runGate({
     );
   }
 
-  const version = spawnSync(process.execPath, [runner, '--version'], {
-    cwd: toolRoot,
-    shell: false,
-    encoding: 'utf8',
-  });
-  if (version.error) {
-    return fail(`cannot spawn pinned jscpd at ${runner}: ${version.error.message}`);
-  }
-  if (version.status !== 0) {
-    return fail(
-      `pinned jscpd at ${runner} failed its --version probe (exit ${version.status}): ` +
-        `${String(version.stderr ?? '').trim()}`,
-    );
-  }
-  const reported = String(version.stdout ?? '').trim().replace(/^jscpd\s+/i, '');
-  if (reported !== PINNED_VERSION) {
-    return fail(
-      `pinned jscpd version assertion failed: resolved ${reported || '(no output)'}, ` +
-        `expected exactly ${PINNED_VERSION}.`,
-    );
-  }
+  const versionError = installedVersionError(toolRoot, runner);
+  if (versionError !== null) return fail(versionError);
 
   const requestedRef =
     baseRef ?? ((process.env.GATE_BASE_REF ?? '').trim() || DEFAULT_BASE_REF);
@@ -830,6 +851,23 @@ export async function runSelfTest() {
     );
     expectEqual('exit code', run.code, 1);
     expectContains('message', run.text, 'check:test-duplication FAILED');
+  });
+
+  await withCase('case 19: a jscpd that package.json does not declare is red', async (temp) => {
+    const toolRoot = temp('ac-dup-tool-');
+    const [folder, name, file] = JSCPD_RELATIVE;
+    writeFiles(toolRoot, { [`${folder}/${name}/${file}`]: "console.log('jscpd 1.2.3');\n" });
+    const messages = {
+      '1.2.4': 'resolved 1.2.3, but package.json declares 1.2.4',
+      '^1.2.3': 'must declare one exact jscpd version in devDependencies, found ^1.2.3',
+    };
+    for (const [declared, message] of Object.entries(messages)) {
+      const manifest = JSON.stringify({ devDependencies: { jscpd: declared } });
+      writeFiles(toolRoot, { 'package.json': manifest });
+      const run = await captureScriptStderr(() => runGate({ toolRoot }));
+      expectEqual(`exit code with ${declared}`, run.code, 1);
+      expectContains(`message with ${declared}`, run.text, message);
+    }
   });
 
   await withCase('pathspecs mirror the shipped pattern', async () => {
