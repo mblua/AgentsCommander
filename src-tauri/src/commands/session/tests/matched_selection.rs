@@ -2,7 +2,7 @@ use super::*;
 
 // Restart and drift read one matched selection.
 
-fn route_agent(id: &str, label: &str, command: &str) -> AgentConfig {
+pub(super) fn route_agent(id: &str, label: &str, command: &str) -> AgentConfig {
     AgentConfig {
         preflight: None,
         preflight_timeout_seconds: None,
@@ -25,7 +25,7 @@ fn route_agent(id: &str, label: &str, command: &str) -> AgentConfig {
 }
 
 /// One local `codex` agent with enabled cells `A` (`--a`) and `B` (`--b`).
-fn route_settings() -> AppSettings {
+pub(super) fn route_settings() -> AppSettings {
     let mut settings = AppSettings {
         agents: vec![route_agent("codex", "Codex", "codex")],
         ..AppSettings::default()
@@ -61,7 +61,7 @@ fn route_digest(settings: &AppSettings, letter: &str) -> String {
 }
 
 /// Merge `tooling` into `dir/config.json`, keeping every other key.
-fn merge_tooling(dir: &std::path::Path, tooling: serde_json::Value) {
+pub(super) fn merge_tooling(dir: &std::path::Path, tooling: serde_json::Value) {
     let path = dir.join("config.json");
     let mut value: serde_json::Value = std::fs::read_to_string(&path)
         .ok()
@@ -81,15 +81,15 @@ fn merge_tooling(dir: &std::path::Path, tooling: serde_json::Value) {
     std::fs::write(&path, value.to_string()).unwrap();
 }
 
-struct RouteHarness {
-    app: tauri::App<tauri::test::MockRuntime>,
-    manager: Arc<tokio::sync::RwLock<SessionManager>>,
-    pty: Arc<Mutex<crate::pty::manager::PtyManager>>,
-    backend: Arc<ScriptedSpawnBackend>,
+pub(super) struct RouteHarness {
+    pub(super) app: tauri::App<tauri::test::MockRuntime>,
+    pub(super) manager: Arc<tokio::sync::RwLock<SessionManager>>,
+    pub(super) pty: Arc<Mutex<crate::pty::manager::PtyManager>>,
+    pub(super) backend: Arc<ScriptedSpawnBackend>,
 }
 
 impl RouteHarness {
-    fn new(settings: AppSettings) -> Self {
+    pub(super) fn new(settings: AppSettings) -> Self {
         let manager = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
         let backend = Arc::new(ScriptedSpawnBackend::default());
         let pty = Arc::new(Mutex::new(crate::pty::manager::PtyManager::new_for_test(
@@ -105,7 +105,7 @@ impl RouteHarness {
     }
 
     /// A live session recorded with `agent_id` and the saved `shell`/`args`.
-    async fn live(
+    pub(super) async fn live(
         &self,
         cwd: &std::path::Path,
         agent_id: Option<&str>,
@@ -135,7 +135,7 @@ impl RouteHarness {
         Uuid::parse_str(&info.id).unwrap()
     }
 
-    async fn restart(
+    pub(super) async fn restart(
         &self,
         id: Uuid,
         requested_profile: Option<&str>,
@@ -158,7 +158,7 @@ impl RouteHarness {
         .await
     }
 
-    async fn close(self) {
+    pub(super) async fn close(self) {
         close_test_coordinator(&self.app).await;
     }
 }

@@ -51,6 +51,7 @@ mod memory_rotation;
 mod muse_resume;
 mod muse_spawn;
 mod restart_resume;
+mod restart_wake_fallback;
 mod restore_publication;
 mod resume_injection;
 mod resume_policy;

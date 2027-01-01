@@ -25,7 +25,9 @@ use crate::config::settings::SettingsState;
 use crate::pty::backend::ResolvedAgentHostShell;
 use crate::pty::manager::PtyManager;
 use crate::session::manager::SessionManager;
-use crate::session::selection::{RestartJobRequest, SelectionCause, SelectionTransaction};
+use crate::session::selection::{
+    RestartJobRequest, SelectionCause, SelectionTransaction, TrustedRestartIntent,
+};
 use crate::session::session::{SessionInfo, SessionStatus};
 use crate::session::warnings::emit_session_warning;
 use std::sync::{Arc, Mutex};
@@ -218,6 +220,7 @@ pub(crate) struct RestartPreparation {
     agent_id: Option<String>,
     requested_profile: Option<String>,
     skip_auto_resume: Option<bool>,
+    intent: TrustedRestartIntent,
     communication_override: Option<crate::session::session::SessionCommunication>,
     enforcement: crate::config::sessions_persistence::CreationGateEnforcement,
 }
@@ -299,6 +302,7 @@ async fn prepare_restart<R: tauri::Runtime>(
         agent_id,
         requested_profile,
         skip_auto_resume,
+        intent,
         communication_override,
         enforcement,
     } = input;
@@ -336,6 +340,7 @@ async fn prepare_restart<R: tauri::Runtime>(
             stored_agent_id.as_deref(),
             requested_profile,
             stored_requested_profile,
+            intent == TrustedRestartIntent::User && !is_root_agent,
         )
         .await?;
         // Prepare (isolated CODEX_HOME, OpenCode config dir) outside the
@@ -486,6 +491,7 @@ async fn read_restart_selection(
     stored_agent_id: Option<&str>,
     requested_profile: Option<String>,
     stored_requested_profile: Option<String>,
+    wake_fallback: bool,
 ) -> Result<selection::RestartSelection, String> {
     let selected_requested_profile =
         effective_restart_requested_profile(requested_profile, stored_requested_profile);
@@ -504,6 +510,7 @@ async fn read_restart_selection(
         requested_agent_id,
         stored_agent_id,
         selected_requested_profile.as_deref(),
+        wake_fallback,
     )
 }
 
