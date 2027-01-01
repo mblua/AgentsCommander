@@ -21,6 +21,7 @@ import type {
   WebServerOwnedStatus,
 } from "../../shared/types";
 import WebServerTailscaleHint from "./WebServerTailscaleHint";
+import WebServerTelegramAction from "./WebServerTelegramAction";
 
 interface WebServerMenuProps {
   open: boolean;
@@ -954,6 +955,11 @@ const WebServerMenu: Component<WebServerMenuProps> = (props) => {
           >
             Copied URL includes your access token — treat it like a password.
           </div>
+          <WebServerTelegramAction
+            open={props.open}
+            canSend={canOpenBrowser()}
+            busy={busy()}
+          />
         </div>
       </Show>
     </div>

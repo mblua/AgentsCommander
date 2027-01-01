@@ -65,6 +65,7 @@ export function baseSettings(overrides: Partial<AppSettings> = {}): AppSettings 
     webServerEnabled: false,
     webServerPort: 8765,
     webServerBind: "127.0.0.1",
+    webServerSendUrlToTelegramOnStart: true,
     apiServerEnabled: false,
     apiServerPort: 8766,
     apiServerBind: "127.0.0.1",

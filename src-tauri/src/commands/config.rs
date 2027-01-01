@@ -104,10 +104,10 @@ pub(crate) use profile_selection::{
 };
 
 mod web_remote;
-pub(crate) use self::web_remote::dispatch_web_remote;
 pub use self::web_remote::{
     __cmd__open_web_remote, __tauri_command_name_open_web_remote, open_web_remote,
 };
+pub(crate) use self::web_remote::{dispatch_web_remote, spawn_startup_web_url_telegram_send};
 
 mod web_server;
 pub use self::web_server::{

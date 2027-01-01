@@ -3282,11 +3282,9 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
             </div>
 
             <WebRemoteSettingsSection
-              enabled={settings.data!.webServerEnabled}
-              bind={settings.data!.webServerBind}
-              port={settings.data!.webServerPort}
+              data={settings.data!}
               running={webServerRunning()}
-              onEnabledChange={(checked) => updateField("webServerEnabled", checked)}
+              onFieldChange={updateField}
               onRunningChange={setWebServerRunning}
             />
           </>)}
