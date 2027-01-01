@@ -621,6 +621,14 @@ impl PtyManager {
 }
 
 impl PtyManager {
+    pub(crate) fn install_container_route_remover(pty_mgr: &Arc<Mutex<Self>>) {
+        Self::install_container_route_remover_with_clock(
+            pty_mgr,
+            std::time::Instant::now,
+            std::thread::sleep,
+        );
+    }
+
     /// Installs the container route remover; `now` and `wait` drive its polling loop.
     pub(crate) fn install_container_route_remover_with_clock(
         pty_mgr: &Arc<Mutex<Self>>,

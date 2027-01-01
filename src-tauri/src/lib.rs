@@ -1,12 +1,12 @@
 //! Crate root of `agentscommander_lib`: declares the top-level modules and
 //! re-exports the app owners, and holds the Tauri glue that `main.rs` calls.
 //!
-//! It owns the GUI entry point `run` (which hands off to `app_run::run`), the
-//! `invoke_handler` command table and the shared state
-//! aliases (`UpdateCheckState`, `SpecBoardState`). It also implements the
-//! subsystems' host traits for `tauri::AppHandle` and the production remote
-//! alert ports. It does not parse the command line (`cli` does) and does not
-//! own the startup sequence or the app state types (`app_run`, `app_state`).
+//! It owns the GUI entry point `run` (delegating preparation and managed-state
+//! registration to `app_run`), the `invoke_handler` command table and the
+//! shared state aliases (`UpdateCheckState`, `SpecBoardState`). It also
+//! implements the subsystems' host traits and the production remote alert
+//! ports. It does not parse the command line (`cli` does) and does not own
+//! startup preparation or the app state types (`app_run`, `app_state`).
 
 pub mod agent_update;
 pub mod agent_version;
@@ -63,21 +63,13 @@ mod window;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use commands::ac_discovery::DiscoveryBranchWatcher;
-use config::sessions_persistence;
 use config::settings::SettingsState;
-use pty::agent_quota::AgentQuotaEngine;
-use pty::context_scrape::ContextScraper;
-use pty::git_watcher::GitWatcher;
 use pty::idle_detector::IdleDetector;
 use pty::manager::PtyManager;
-use pty::watchers::WatcherEngine;
 use session::manager::SessionManager;
 use shutdown::ShutdownSignal;
-use telegram::manager::{OutputSenderMap, TelegramBridgeManager, TelegramBridgeState};
-use voice::tracker::{VoiceTracker, VoiceTrackingState};
+#[cfg(test)]
 use web::auth::WebAccessToken;
-use web::broadcast::WsBroadcaster;
 
 use crate::pty::ArchivePty;
 
@@ -94,22 +86,21 @@ impl<'a, R: tauri::Runtime> tauri::ipc::CommandArg<'a, R> for ArchivePty<'a> {
 pub use app_state::{
     AppOwners, ConfigSeedLockState, DetachedSessionsState, MasterToken, RestoreInProgress,
 };
-pub(crate) use co_managed::route::spawn_co_managed_supervisor;
 #[cfg(test)]
 pub(crate) use co_managed::CoManagedTestHooks;
 #[cfg(test)]
 pub(crate) use co_managed::{
     abstain_reason_label, co_managed_state_reason, co_managed_user_message, route_co_managed_wake,
-    CoManagedRoute,
+    CoManagedRoute, CoManagedTrigger,
 };
-pub(crate) use co_managed::{emit_session_idle_edge, CoManagedSupervisorHandle, CoManagedTrigger};
+pub(crate) use co_managed::{emit_session_idle_edge, CoManagedSupervisorHandle};
 pub(crate) use commands::quit_gate::{
     append_quit_diagnostic, quit_application, quit_gate_progress, quit_gate_register,
     quit_gate_resolve, quit_gate_unregister,
 };
+#[cfg(test)]
 pub(crate) use pty_wiring::{
-    codex_activity_factory, HistorySessions, QuotaRows, QuotaSink, QuotaSources, ScraperPatterns,
-    ScraperPersist, ScraperRows, ScraperSamples, ScraperSink, WatcherBackends, WatcherDelivery,
+    codex_activity_factory, QuotaSources, ScraperPatterns, ScraperSamples, WatcherDelivery,
     WatcherPatterns, WatcherSink,
 };
 pub use startup::AppOutbox;
@@ -123,27 +114,25 @@ pub use quit_gate::{
 pub(crate) use reader_demand::{reader_demand_pass, recovery_pass, watch_capture_slots};
 #[cfg(test)]
 pub(crate) use reader_demand::{tick_raise_calls, tick_recheck_calls};
-pub(crate) use restore::native::start_native_restore_startup;
-pub(crate) use restore::{
-    load_startup_sessions, normalize_persisted_active_flags, PersistedActiveFlagNormalization,
-    RestoreObserverStartBarrier,
-};
 #[cfg(test)]
 pub(crate) use restore::{
-    resolve_is_coord_for_restore, restore_session_should_become_active,
-    restore_session_should_wake, should_auto_create_root_agent_on_first_restore,
-    should_wake_root_agent_on_restore, skip_auto_resume_for_restore, spawn_restore_startup,
+    load_startup_sessions, normalize_persisted_active_flags, resolve_is_coord_for_restore,
+    restore_session_should_become_active, restore_session_should_wake,
+    should_auto_create_root_agent_on_first_restore, should_wake_root_agent_on_restore,
+    skip_auto_resume_for_restore, spawn_restore_startup, PersistedActiveFlagNormalization,
+    RestoreObserverStartBarrier,
 };
-pub(crate) use startup::prepare_app_outbox;
 pub use startup::{log_naming_migration_summary, preflight_config_startup, StartupError};
+#[cfg(test)]
 pub(crate) use web_server::WEB_SERVER_START_CANCELLED;
 pub use web_server::{
     ApiServerHandle, ApiServerTask, WebServerHandle, WebServerLifecycle,
     WebServerLifecycleSnapshot, WebServerStartWaiter, WebServerStopWaiter,
 };
+#[cfg(test)]
 pub(crate) use window::{
     apply_main_display_state, centered_default_main_geometry, effective_main_display_state,
-    is_visible_on_monitors, physical_to_logical, response_close_wiring_matches,
+    is_visible_on_monitors, physical_to_logical,
 };
 
 // Test-only names the `tests` tree reaches through `super::*`.
@@ -174,8 +163,8 @@ pub(crate) use reader_demand::{
 pub(crate) use restore::{should_wake_on_restore, should_wake_working_agent_on_restore};
 #[cfg(test)]
 pub(crate) use startup::{
-    preflight_config_startup_for, preflight_config_startup_in, take_naming_migration_summary,
-    StartupErrorKind,
+    preflight_config_startup_for, preflight_config_startup_in, prepare_app_outbox,
+    take_naming_migration_summary, StartupErrorKind,
 };
 
 /// Snapshot scanner terminality is deliberately not an input here.
@@ -233,21 +222,13 @@ pub(crate) fn combined_shutdown_retained_diagnostics_with_scanner(
     )
 }
 
-pub(crate) fn install_container_route_remover(pty_mgr: &Arc<Mutex<PtyManager>>) {
-    PtyManager::install_container_route_remover_with_clock(
-        pty_mgr,
-        std::time::Instant::now,
-        std::thread::sleep,
-    );
-}
-
 // Issue #609 - cached "npm update available" result. Set ONCE by the startup
 // check task; read by `get_update_status` so a late-mounting sidebar still
 // sees a pending update.
-pub type UpdateCheckState = Arc<std::sync::OnceLock<update_check::UpdateInfo>>;
+pub use update_check::UpdateCheckState;
 
 /// Floating Spec Board document state.
-pub type SpecBoardState = Arc<tokio::sync::RwLock<commands::spec_board::SpecBoardManager>>;
+pub use commands::spec_board::SpecBoardState;
 
 /// #632 - hard ceiling on the shutdown reaper cleanup. For jobbed sessions the Job
 /// Object kill already prevented orphans, so exceeding this just stops the
@@ -296,13 +277,125 @@ impl crate::loops::ipc_observer::IpcObserver {
     }
 }
 
+impl app_run::AppBuilderPort for AppBuilder {
+    fn manage_state<T: Send + Sync + 'static>(self, state: T) -> Self {
+        self.manage(state)
+    }
+}
+
+struct TauriSetupHost<'a> {
+    app: &'a tauri::App,
+}
+
+impl app_run::host::SetupHost for TauriSetupHost<'_> {
+    #[cfg(unix)]
+    type SignalExit = tauri::AppHandle;
+
+    fn remote_sweeper_seams(&self) -> pty::remote_watcher::RemoteSweeperSeams {
+        remote_sweeper_seams()
+    }
+
+    fn start_remote_alerts(
+        &self,
+        transitions: tokio::sync::mpsc::Receiver<pty::remote_watcher::RemoteTransition>,
+        shutdown: tokio_util::sync::CancellationToken,
+        messages: Arc<config::injected_messages::MessageWarnings>,
+    ) {
+        drop(start_remote_alerts(
+            self.app.handle().clone(),
+            transitions,
+            shutdown,
+            messages,
+        ));
+    }
+
+    fn start_context_history_runtime(
+        &self,
+        scopes: Arc<history_runtime::HistoryScopeState>,
+        shutdown: tokio_util::sync::CancellationToken,
+    ) -> history_runtime::HistoryIngress {
+        start_context_history_runtime(scopes, shutdown)
+    }
+
+    fn register_context_history_state(
+        &self,
+        ingress: history_runtime::HistoryIngress,
+        scopes: Arc<history_runtime::HistoryScopeState>,
+    ) -> Result<(), String> {
+        register_context_history_state(self.app, ingress, scopes)
+    }
+
+    #[cfg(unix)]
+    fn signal_exit_host(&self) -> tauri::AppHandle {
+        self.app.handle().clone()
+    }
+}
+
+#[cfg(unix)]
+impl app_run::host::SignalExitHost for tauri::AppHandle {
+    fn exit_closing_detached(self) {
+        quit_gate::exit_closing_detached(&TauriQuitHost::new(self));
+    }
+}
+
+/// Shared plugins plus the platform-gated ones, in the original order.
+fn plugin_builder(
+    #[cfg(target_os = "linux")] display_env: crate::screenshot::DisplayEnvSnapshot,
+) -> AppBuilder {
+    // Clipboard + global-shortcut plugins are referenced ONLY
+    // on Windows, Linux and macOS; every other target never links them. The
+    // rest of the builder chain is shared. This predicate must match
+    // `Cargo.toml` and `screenshot/mod.rs`.
+    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    let builder = builder
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
+                        crate::screenshot::begin_capture_from_hotkey(app.clone());
+                    }
+                })
+                .build(),
+        );
+
+    #[cfg(target_os = "linux")]
+    let builder = builder.manage(display_env);
+
+    commands::session::selection_executor::install(builder)
+}
+
+#[expect(clippy::exit, reason = "Tauri generated thread failure exits")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run(
     test_window_placement: Option<crate::testability::window_placement::TestWindowPlacement>,
     ui_automation_enabled: bool,
     owners: AppOwners,
 ) -> Result<(), StartupError> {
-    app_run::run(test_window_placement, ui_automation_enabled, owners)
+    // FIRST STATEMENT OF run(): capture WAYLAND_SOCKET before Tao/GTK init
+    // can unset it via wl_display_connect() (#2809).
+    #[cfg(target_os = "linux")]
+    let display_env = crate::screenshot::display_env_snapshot();
+
+    let (launch, exit_ctx) =
+        app_run::prepare_launch(&owners, test_window_placement, ui_automation_enabled)?;
+    let builder = plugin_builder(
+        #[cfg(target_os = "linux")]
+        display_env,
+    );
+    let (builder, setup_ctx, ipc_observer) = app_run::manage_launch(builder, &owners, launch);
+    builder
+        .setup(move |app| app_run::setup::setup(app, setup_ctx, &TauriSetupHost { app }))
+        .invoke_handler(invoke_handler(ipc_observer))
+        .build(tauri::generate_context!())
+        .expect("error while building application")
+        .run(exit_callback(
+            exit_ctx,
+            commands::spec_board::spec_board_close_all,
+        ));
+    Ok(())
 }
 
 /// #2374 - the remote sweeper's production seams. The snapshot destination is
@@ -481,30 +574,6 @@ impl<R: tauri::Runtime> loops::non_stop_watchdog::WatchdogHost for tauri::AppHan
         future: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'static>>,
     ) {
         drop(tauri::async_runtime::spawn(future));
-    }
-}
-
-impl web_server::ServerTask {
-    pub(crate) fn from_native(join: tauri::async_runtime::JoinHandle<()>) -> Self {
-        let abort = join.inner().abort_handle();
-        Self::new(
-            Box::pin(async move { join.await.map_err(|e| e.to_string()) }),
-            abort,
-        )
-    }
-}
-
-impl ApiServerTask {
-    pub fn new(
-        join: tauri::async_runtime::JoinHandle<()>,
-        shutdown: tokio_util::sync::CancellationToken,
-        bound_addr: std::net::SocketAddr,
-    ) -> Self {
-        Self::from_task(
-            web_server::ServerTask::from_native(join),
-            shutdown,
-            bound_addr,
-        )
     }
 }
 
@@ -695,10 +764,6 @@ fn start_context_history_runtime(
     let (ingress, actor) = history_runtime::HistoryRuntime::start(scopes, shutdown);
     tauri::async_runtime::spawn(actor);
     ingress
-}
-
-pub(crate) fn register_main_window_diagnostics<R: tauri::Runtime>(app: &impl tauri::Manager<R>) {
-    app.manage(commands::window::main_window_diagnostics::MainWindowDiagnostics::default());
 }
 
 /// #3532: manage the history ingress (restart) and the shared scope state
