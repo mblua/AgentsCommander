@@ -152,6 +152,12 @@ pub(crate) enum CoManagedCommit {
     Rejected(capture::state::AbstainReason),
 }
 
+/// An exited session stays listed, and its reader can follow the transcript of a live session in
+/// the same folder, so the reply that it holds may not be its own.
+fn has_exited(status: &crate::session::session::SessionStatus) -> bool {
+    matches!(status, crate::session::session::SessionStatus::Exited(_))
+}
+
 /// The preconditions, gathered fresh immediately before each attempt. No lock
 /// of ours is held across the awaits; the results travel in as a typed value.
 pub(crate) async fn gather_co_managed_preconditions<H: CoManagedHost + ?Sized>(
@@ -181,13 +187,10 @@ pub(crate) async fn gather_co_managed_preconditions<H: CoManagedHost + ?Sized>(
         let sessions = guard.list_sessions().await;
         let unique = sessions
             .iter()
-            .filter(|s| {
-                s.working_directory == anchor
-                    && !matches!(s.status, crate::session::session::SessionStatus::Exited(_))
-            })
+            .filter(|s| s.working_directory == anchor && !has_exited(&s.status))
             .count()
             == 1;
-        (session.is_some(), unique)
+        (session.is_some_and(|s| !has_exited(&s.status)), unique)
     };
 
     let no_pending_user_input = match app.input_optional() {
@@ -617,6 +620,15 @@ pub(crate) async fn handle_co_managed_trigger<H: CoManagedHost + ?Sized>(
         handle.armed.remove(&id);
         return;
     };
+    let was_armed = handle.armed.is_armed(&id);
+    if has_exited(&session.status) {
+        log::info!("[co-managed] trigger dropped [{id}]: session has exited; flag removed");
+        if was_armed {
+            emit_co_managed_state(app, session_id, false, Some("SessionExited"));
+        }
+        handle.armed.remove(&id);
+        return;
+    }
     let Some(room_root) =
         crate::config::co_managed::room_root_for_path(Path::new(&session.working_directory))
     else {
@@ -634,7 +646,6 @@ pub(crate) async fn handle_co_managed_trigger<H: CoManagedHost + ?Sized>(
         effective,
         Ok(crate::config::co_managed::CoManagedState::Ready)
     );
-    let was_armed = handle.armed.is_armed(&id);
     if !ready {
         let catalog_path = crate::config::co_managed::load_config(&room_root)
             .catalog_path

@@ -164,6 +164,27 @@ async fn assert_neutral_preconditions() {
     );
 }
 
+/// A session can exit while its reply is being classified, so the check before the commit counts.
+#[tokio::test]
+async fn an_exited_session_is_not_alive_beside_a_live_one() {
+    let host = host(true, vec![CoManagedState::Ready; 2]);
+    let (exited, live) = (session(&host).await, session(&host).await);
+    let manager = host.sessions_required().read().await;
+    manager.mark_exited(exited, 0).await;
+    drop(manager);
+    for (id, alive) in [(exited, false), (live, true)] {
+        let pre = gather_co_managed_preconditions(
+            &host,
+            id,
+            Path::new("unused-room"),
+            crate::capture::state::EffectKind::Automatic,
+        )
+        .await;
+        assert_eq!(pre.session_alive, alive);
+        assert!(pre.unique_live_session_for_cwd);
+    }
+}
+
 async fn assert_neutral_retries() {
     let host = host(
         true,
