@@ -504,7 +504,7 @@ The DejaVu and Bitstream Vera-derived license permits redistribution and embeddi
 - xcb 1.7.1 — MIT — texts: T364
 - xkeysym 0.2.1 — MIT OR Apache-2.0 OR Zlib — texts: T365, T366, T367
 - yoke 0.8.4 — Unicode-3.0 — texts: T140
-- zbus 5.19.2 — MIT — texts: T368
+- zbus 5.19.3 — MIT — texts: T368
 - zbus_names 4.3.5 — MIT — texts: T368
 - zcheapstr 1.2.0 — MIT — texts: T369
 - zerocopy 0.8.63 — BSD-2-Clause OR Apache-2.0 OR MIT — texts: T370, T371, T372
