@@ -456,6 +456,7 @@ fn invoke_handler(
         c::pty::preview_watcher_pattern, c::pty::preview_watcher_reach, c::config::get_settings,
         c::config::list_agent_file_sources, c::config::read_agent_file_source,
         c::config::save_agent_file_source, c::config::remember_agent_file_source,
+        c::config::preview_response_close_helper,
         c::config::get_agent_help, c::config::get_coding_agent_catalog,
         c::config::get_coding_agent_welcome_status, c::config::install_coding_agent,
         c::config::get_coding_agent_catalog_report, c::config::list_reseedable_agent_commands,

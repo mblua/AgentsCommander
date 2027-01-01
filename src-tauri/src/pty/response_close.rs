@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 mod admission;
 mod diagnostics;
+pub(crate) mod helper_pattern;
 mod returns;
 mod routes;
 
