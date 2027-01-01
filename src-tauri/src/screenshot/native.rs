@@ -883,8 +883,7 @@ pub async fn handle_overlay_window_destroyed<H: ScreenshotHost>(app: H, label: S
             ScreenshotCaptureLifecycle::Starting(s) => Some(s.id),
             // Finishing: `confirm_selection` owns teardown and will reset to
             // `Idle`, so the Destroyed events it triggers must not re-enter cleanup.
-            ScreenshotCaptureLifecycle::Finishing(_) => None,
-            ScreenshotCaptureLifecycle::Idle => None,
+            ScreenshotCaptureLifecycle::Finishing(_) | ScreenshotCaptureLifecycle::Idle => None,
         }
     };
     if let Some(id) = active_id {

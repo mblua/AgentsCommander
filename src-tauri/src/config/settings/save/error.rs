@@ -404,7 +404,7 @@ pub(crate) fn io_error_kind_as_str(kind: std::io::ErrorKind) -> &'static str {
         std::io::ErrorKind::Unsupported => "unsupported",
         std::io::ErrorKind::UnexpectedEof => "unexpected_eof",
         std::io::ErrorKind::OutOfMemory => "out_of_memory",
-        std::io::ErrorKind::Other => "other",
+        // `Other`, and any kind without a name above.
         _ => "other",
     }
 }

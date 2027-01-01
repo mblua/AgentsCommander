@@ -26,9 +26,9 @@ pub fn default_instructions_filename_for_command(command: &str) -> &'static str 
                 | CodingAgentKind::Pi
                 | CodingAgentKind::Antigravity
                 | CodingAgentKind::Muse,
-            ) => agents_md_filename,
+            )
             // OpenCode, custom, and unknown commands also use AGENTS.md.
-            None => agents_md_filename,
+            | None => agents_md_filename,
         },
         Err(_) => agents_md_filename,
     }

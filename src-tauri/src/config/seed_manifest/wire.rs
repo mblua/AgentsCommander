@@ -387,9 +387,8 @@ impl ManifestFileKind {
 
     pub(crate) fn is_canonical_output(self) -> bool {
         match self {
-            Self::ProjectContextTemplate => true,
+            Self::ProjectContextTemplate | Self::CodingAgentCatalog => true,
             Self::ReplicaConfigFile => false,
-            Self::CodingAgentCatalog => true,
         }
     }
 }

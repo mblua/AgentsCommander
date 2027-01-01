@@ -363,7 +363,7 @@ impl MenuGuard {
                 .unwrap_or_default();
 
             match self.read_screen_since_last_seen(pty_mgr_state, session_uuid) {
-                ScreenRowsSince::Unchanged => {}
+                ScreenRowsSince::Unchanged | ScreenRowsSince::Missing => {}
                 ScreenRowsSince::Frame(frame) => {
                     let stamp = frame.stamp;
                     {
@@ -424,7 +424,6 @@ impl MenuGuard {
                     sessions_guard.remove(&session_uuid);
                     self.publish_response_menu(session_uuid, None);
                 }
-                ScreenRowsSince::Missing => {}
             }
         }
     }

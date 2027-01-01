@@ -84,7 +84,7 @@ impl OutputReader {
                 let mut buf = [0u8; 4096];
                 loop {
                     match reader.read(&mut buf) {
-                        Ok(0) => break,
+                        Ok(0) | Err(_) => break,
                         Ok(n) => {
                             // Time-to-first-output and the retained head bytes. Hot
                             // path: once the first byte is stamped and the head buffer is
@@ -112,7 +112,6 @@ impl OutputReader {
                                 open_startup_gate();
                             }
                         }
-                        Err(_) => break,
                     }
                 }
             }

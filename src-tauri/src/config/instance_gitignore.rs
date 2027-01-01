@@ -127,9 +127,10 @@ fn escape_gitignore_path_segment(segment: &str) -> Result<String, String> {
 /// tries to decide its own anchoring.
 fn render(artifact: &InstanceArtifact) -> RenderedRule {
     let pattern = match artifact.kind {
-        ArtifactKind::File | ArtifactKind::Glob => format!("/{}", artifact.name),
+        ArtifactKind::File | ArtifactKind::Glob | ArtifactKind::RootRelativeGlob => {
+            format!("/{}", artifact.name)
+        }
         ArtifactKind::Dir => format!("/{}/", artifact.name),
-        ArtifactKind::RootRelativeGlob => format!("/{}", artifact.name),
         ArtifactKind::GlobAnyDepth => artifact.name.to_string(),
     };
     RenderedRule {

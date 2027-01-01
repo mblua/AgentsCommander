@@ -16,8 +16,9 @@ pub(crate) enum LifecycleExecutionContext<'a> {
 impl LifecycleExecutionContext<'_> {
     pub(crate) fn authority(&self) -> Option<&LifecycleEntryAuthority> {
         match self {
-            Self::ExternalEntry(authority) => Some(authority),
-            Self::RestoreEntry { authority, .. } => Some(authority),
+            Self::ExternalEntry(authority) | Self::RestoreEntry { authority, .. } => {
+                Some(authority)
+            }
         }
     }
 }

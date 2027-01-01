@@ -351,7 +351,6 @@ fn single_editor_resume_each_stale_physical_cas_rejects_before_effect() {
         };
         match stale {
             "source" => expected.source = wrong,
-            "journal" => expected.journal = wrong,
             _ => expected.journal = wrong,
         }
         let publishers = source_transition_effect_counts().1;

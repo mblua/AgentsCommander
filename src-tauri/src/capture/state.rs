@@ -535,8 +535,7 @@ pub fn is_actionable(
             return false;
         }
         match (room.watermarks.get(&key.path).copied(), record_start) {
-            (None, _) => true,
-            (Some(_), None) => true,
+            (None, _) | (Some(_), None) => true,
             (Some(mark), Some(start)) => start > mark,
         }
     })

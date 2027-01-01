@@ -800,9 +800,8 @@ impl ReplacementState {
                             && info.id == create.binding.session_id().to_string()
                     })
             }
-            (Err(_), Some(EntryCreateStage::RolledBack)) => true,
+            (Err(_), Some(EntryCreateStage::RolledBack | EntryCreateStage::Reserved)) => true,
             (Err(_), Some(EntryCreateStage::Finalized)) => published,
-            (Err(_), Some(EntryCreateStage::Reserved)) => true,
             (Err(_), None) => {
                 self.pre_teardown_failure
                     || published

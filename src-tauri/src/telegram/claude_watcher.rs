@@ -119,13 +119,12 @@ fn decide_attach(inputs: AttachInputs<'_>) -> AttachDecision {
     }
     match (inputs.first_poll, inputs.pinned) {
         (true, Some(_)) => by_mtime(),
-        (true, None) => AttachDecision::Wait,
         (false, Some(path)) => AttachDecision::Pinned(path.to_path_buf()),
         (false, None) if inputs.deadline_expired => match inputs.newest {
             Some(path) => AttachDecision::MtimeFallback(path.to_path_buf()),
             None => AttachDecision::Nothing,
         },
-        (false, None) => AttachDecision::Wait,
+        (_, None) => AttachDecision::Wait,
     }
 }
 

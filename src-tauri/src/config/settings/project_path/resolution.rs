@@ -214,9 +214,8 @@ impl ProjectPathPersistenceState {
             .iter()
             .filter_map(|p| match (&p.selected, p.issue) {
                 (Some(sel), _) => Some(sel.clone()),
-                (None, Some(IssueKind::Conflict)) => None,
+                (None, Some(IssueKind::Conflict) | None) => None,
                 (None, Some(_)) => p.raw_absolute.value.clone(),
-                (None, None) => None,
             })
             .collect()
     }

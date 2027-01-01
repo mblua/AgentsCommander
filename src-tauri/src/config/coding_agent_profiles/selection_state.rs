@@ -349,14 +349,13 @@ pub(crate) fn selection_state_from_value(config: &Value, identity: &str) -> Repl
         Err(diagnostic) => return ReplicaSelectionState::Invalid { diagnostic },
     };
     let profile_override_source = match tooling.get("instanceProfileOverrideSource") {
-        None => None,
         Some(Value::String(marker)) => Some(marker.clone()),
         Some(_) if configuration_ref.is_some() => {
             return ReplicaSelectionState::Invalid {
                 diagnostic: "instanceProfileOverrideSource must be a string".into(),
             }
         }
-        Some(_) => None,
+        None | Some(_) => None,
     };
     match (locked, pair) {
         (true, None) => ReplicaSelectionState::Invalid {

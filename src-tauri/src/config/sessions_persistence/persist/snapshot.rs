@@ -230,11 +230,10 @@ pub(crate) fn strip_auto_injected_args(shell: &str, args: &[String]) -> Vec<Stri
     let (is_claude, is_codex, is_antigravity) = match CodingAgentKind::detect(shell, args) {
         // Muse takes Pi's preserve path: `resume --last` in a persisted
         // recipe is user-authored (AC tokens live only in the effective vector).
-        Some(CodingAgentKind::Pi | CodingAgentKind::Muse) => return args.to_vec(),
+        Some(CodingAgentKind::Pi | CodingAgentKind::Muse) | None => return args.to_vec(),
         Some(CodingAgentKind::Claude) => (true, false, false),
         Some(CodingAgentKind::Codex) => (false, true, false),
         Some(CodingAgentKind::Antigravity) => (false, false, true),
-        None => return args.to_vec(),
     };
 
     let is_cmd = crate::path_utils::executable_basename(shell) == "cmd";
