@@ -33,6 +33,7 @@ pub(crate) use types::DuePtyInputCandidate;
 pub use types::{
     ClaimedPtyInputOperation, EnqueueRequest, EnqueueResult, HostPtyInputRejectionRequest,
     LeasedMessage, MessageStoreError, PtyInputEnqueueRequest, PtyInputEnqueueResult,
+    StaticErrorCause,
 };
 
 pub const DB_FILENAME: &str = crate::config::instance_artifacts::MESSAGE_BUS_DB_FILENAME;
@@ -68,7 +69,10 @@ impl MessageStoreState {
         let target_gate = PtyInputTargetGateState::at_config_dir().gate;
         let store = MessageStore::at_config_dir()
             .map(Arc::new)
-            .map_err(|_| "store_unavailable".to_string());
+            .map_err(|error| {
+                error.log_safe_diagnostic("message_store_init", "store_unavailable");
+                "store_unavailable".to_string()
+            });
         let target_locks = locks::target_locks_for_gate(&target_gate);
         Self {
             store,
@@ -86,7 +90,10 @@ impl MessageStoreState {
             .ok_or_else(|| MessageStoreError::UnsafePath("the store path has no parent".into()))
             .and_then(PtyInputTargetGate::new)
             .map(Arc::new)
-            .map_err(|_| "target_gate_unavailable".to_string());
+            .map_err(|error| {
+                error.log_safe_diagnostic("target_gate_ready", "target_gate_unavailable");
+                "target_gate_unavailable".to_string()
+            });
         Self::with_store_and_target_gate(Ok(store), lock_root)
     }
 
@@ -218,6 +225,7 @@ pub struct MessageStore {
     conn: Arc<Mutex<rusqlite::Connection>>,
     maintenance_cursors: Arc<Mutex<PtyInputMaintenanceCursors>>,
     response_close: Arc<std::sync::OnceLock<ResponseCloseState>>,
+    stripe_lock_warn_throttle: Arc<locks::StripeLockWarnThrottle>,
     #[cfg(test)]
     test_faults: Arc<Mutex<PtyInputStoreTestFaults>>,
 }
