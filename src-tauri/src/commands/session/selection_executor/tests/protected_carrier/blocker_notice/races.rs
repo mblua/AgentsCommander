@@ -5,8 +5,8 @@ use super::super::super::native_fixture::{test_busy, PortTestBackend};
 use super::super::closing::exact;
 use super::super::{complete_isolated, run_isolated};
 use super::{
-    assert_no_privacy_leaks, diag_records, inject_lines, install_notice_logger, run_cases,
-    NoticeHarness,
+    assert_barrier_untouched, assert_no_privacy_leaks, diag_records, inject_lines,
+    install_notice_logger, run_cases, NoticeHarness,
 };
 use crate::config::activity_log::ActivityCoalescer;
 use crate::config::sessions_persistence::register_published_carrier;
@@ -287,7 +287,11 @@ async fn run_guarded_writer_case(timeout_case: bool) {
 async fn guarded_writer_generation_swap_and_timeout() {
     let name = format!("{PREFIX}guarded_writer_generation_swap_and_timeout");
     run_cases(&name, 2, |case| async move {
-        run_guarded_writer_case(case == 1).await;
+        match case {
+            0 => run_guarded_writer_case(false).await,
+            1 => run_guarded_writer_case(true).await,
+            _ => unreachable!(),
+        }
     })
     .await;
 }
@@ -458,7 +462,7 @@ async fn run_hold_or_unsupported_case(case: usize) {
         1 => {
             {
                 let settings = h.f.native.app.state::<SettingsState>();
-                settings.write().await.typing_hold_seconds = 10;
+                settings.write().await.typing_hold_seconds = 60;
             }
             let hold = crate::pty::input_activity::new_typing_hold_state();
             assert!(h.f.native.app.manage(hold.clone()));
@@ -563,12 +567,13 @@ async fn write_failures_and_partial_outcome() {
 async fn run_barrier_10a_post_busy() {
     let h = NoticeHarness::start_codex().await;
     let id = h.member.session_id;
-    ResponseEffectRegistry::clear_post_busy_barrier_for_test();
-    let (entered_tx, mut entered_rx) = tokio::sync::oneshot::channel();
-    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
-    ResponseEffectRegistry::arm_post_busy_barrier_for_test(entered_tx, release_rx);
 
     // A non-Busy (Unknown) rejection must NOT consume the post-Busy barrier.
+    ResponseEffectRegistry::clear_post_busy_barrier_for_test();
+    let (probe_tx, mut probe_rx) = tokio::sync::oneshot::channel();
+    let (probe_release_tx, probe_release_rx) = tokio::sync::oneshot::channel();
+    drop(probe_release_tx);
+    ResponseEffectRegistry::arm_post_busy_barrier_for_test(probe_tx, probe_release_rx);
     h.report("m0").await;
     h.backend().script_work([
         DetachedWork::Clear,
@@ -577,12 +582,16 @@ async fn run_barrier_10a_post_busy() {
         },
     ]);
     h.poll().await;
-    assert!(
-        entered_rx.try_recv().is_err(),
-        "Unknown rejection consumed post-Busy barrier"
+    assert_barrier_untouched(
+        &mut probe_rx,
+        "Unknown rejection consumed post-Busy barrier",
     );
+    ResponseEffectRegistry::clear_post_busy_barrier_for_test();
 
     // Commit Busy pauses before stage=child_block.
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    ResponseEffectRegistry::arm_post_busy_barrier_for_test(entered_tx, release_rx);
     h.report("m1").await;
     h.backend().script_work([DetachedWork::Clear, test_busy(1)]);
     tokio::time::sleep(Duration::from_millis(1200)).await;
@@ -664,11 +673,26 @@ async fn run_barrier_10b_or_10c(pre_prepare: bool) {
     assert!(succ_policy.2, "successor must have success_at armed");
     assert_eq!(h.tracker.test_writer_count(id), 0);
 
+    let pre_prepare_rx = (!pre_prepare).then(|| {
+        PtyAuthorityRouteProof::clear_notice_pre_prepare_barrier_for_test();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (rel_tx, rel_rx) = tokio::sync::oneshot::channel();
+        drop(rel_tx);
+        PtyAuthorityRouteProof::arm_notice_pre_prepare_barrier_for_test(tx, rel_rx);
+        rx
+    });
     release_tx.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(10), task)
         .await
         .unwrap()
         .unwrap();
+    if let Some(mut rx) = pre_prepare_rx {
+        assert_barrier_untouched(
+            &mut rx,
+            "proof.rs:87 guard must reject before pre-prepare barrier",
+        );
+        PtyAuthorityRouteProof::clear_notice_pre_prepare_barrier_for_test();
+    }
 
     let blocks = diag_records(&h.log, "child_block");
     assert_eq!(blocks.len(), 1, "{blocks:?}");

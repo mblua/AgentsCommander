@@ -104,6 +104,16 @@ pub(super) fn assert_no_privacy_leaks(log: &NoticeLog, forbidden: &[&str]) {
     }
 }
 
+pub(super) fn assert_barrier_untouched(rx: &mut tokio::sync::oneshot::Receiver<()>, msg: &str) {
+    assert!(
+        matches!(
+            rx.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ),
+        "{msg}"
+    );
+}
+
 pub(super) fn expected_notice_text(label: &str, pid: u32, count: usize) -> String {
     format!(
         "Se intentó cerrar tu sesión. Lo impide {label} (PID {pid}). \
@@ -371,6 +381,13 @@ async fn negative_pre_commit_case(h: &NoticeHarness, case: usize) {
             h.poll().await;
         }
         5 => {
+            h.f.native
+                .app
+                .state::<SettingsState>()
+                .write()
+                .await
+                .response_close_idle_seconds = 60;
+            h.tracker.apply_settings(true, 60, Instant::now());
             h.report("m1").await;
             h.backend().set_work(test_busy(1));
             h.clear_logs();
@@ -857,16 +874,14 @@ async fn dedup_unit_cap_reset_and_aba() {
     let _ = h.tracker.test_seed_notified_to_cap(id);
     ResponseEffectRegistry::clear_post_busy_barrier_for_test();
     let (entered_tx, mut entered_rx) = tokio::sync::oneshot::channel();
-    let (_release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    drop(release_tx);
     ResponseEffectRegistry::arm_post_busy_barrier_for_test(entered_tx, release_rx);
     h.report("cap-e2e").await;
     h.backend().script_work([DetachedWork::Clear, new1]);
     h.clear_logs();
     h.poll().await;
-    assert!(
-        entered_rx.try_recv().is_err(),
-        "notice_cap consumed barrier"
-    );
+    assert_barrier_untouched(&mut entered_rx, "notice_cap consumed barrier");
     ResponseEffectRegistry::clear_post_busy_barrier_for_test();
     let sup = diag_records(&h.log, "child_block_suppressed");
     assert_eq!(sup.len(), 1, "{sup:?}");
@@ -886,10 +901,10 @@ async fn dedup_unit_cap_reset_and_aba() {
 async fn dedup_reset_cap_4096_repeat_at_cap_and_aba() {
     let name = format!("{PREFIX}dedup_reset_cap_4096_repeat_at_cap_and_aba");
     run_cases(&name, 2, |case| async move {
-        if case == 0 {
-            dedup_end_to_end().await;
-        } else {
-            dedup_unit_cap_reset_and_aba().await;
+        match case {
+            0 => dedup_end_to_end().await,
+            1 => dedup_unit_cap_reset_and_aba().await,
+            _ => unreachable!(),
         }
     })
     .await;
