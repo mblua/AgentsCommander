@@ -415,7 +415,7 @@ fn alternate_loader_resolves_absent_colour_to_the_last_overlay_window() {
         let path = seed(temp.path(), None, Some(&local));
         let overlay_path = temp.path().join("settings.50.personal.no-git.json");
         let overlay_bytes = std::fs::read(&overlay_path).unwrap();
-        let settings = load::default_settings_with_overlay_captured(&path, "test", &Map::new());
+        let settings = default_settings_with_overlay_captured(&path, "test", &Map::new());
         assert_eq!(settings.context_history_color_sessions, Some(expected));
         assert_eq!(
             settings.context_history_session_windows.counts(),

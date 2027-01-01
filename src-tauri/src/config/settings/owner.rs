@@ -7,21 +7,17 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::lock::SettingsFileLock;
 use super::project_path::{empty_project_transaction, ProjectPathsWriteTransaction};
-use super::save_error::SettingsSaveReason;
-use super::save_error::{
-    io_error_kind_as_str, json_error_category_as_str, SettingsSaveCause, SettingsSaveError,
-};
+use super::save_error::SettingsSaveError;
 use super::schema::AppSettings;
 use super::source::SourceReadContext;
-use crate::config::instance_artifacts::SETTINGS_OWNER_LOCK_FILE_NAME;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
 mod capture;
+mod contract;
 mod lease;
 
 #[cfg(all(test, windows))]
@@ -32,57 +28,9 @@ pub(crate) use capture::{
     capture_source_file, capture_sources_locked, compose_captured_sources, recover_composition,
     CapturedSource,
 };
-
-/// The lifecycle lease: an exclusive lock on the stable owner sidecar inside a
-/// retained physical directory. Dropping it unlocks; the sidecar is never
-/// unlinked.
-pub(crate) struct SettingsOwnerLease {
-    pub(crate) _lock: SettingsFileLock,
-    pub(crate) retained: crate::path_identity::RetainedDirectory,
-    pub(crate) settings_path: PathBuf,
-}
-
-impl SettingsOwnerLease {
-    pub(crate) fn acquire(
-        settings_path: &Path,
-        wait: std::time::Duration,
-    ) -> Result<Self, SettingsOwnerError> {
-        let identity = |reason: &str| SettingsOwnerError::Lifecycle(reason.to_string());
-        let (retained, physical) = self::lease::prepare_path(settings_path).map_err(identity)?;
-        let lock = SettingsFileLock::acquire_named(
-            &physical,
-            SETTINGS_OWNER_LOCK_FILE_NAME,
-            wait,
-            "settings_owner_lifecycle",
-        )
-        .map_err(|error| match error.cause {
-            SettingsSaveCause::Semantic(SettingsSaveReason::LockTimedOut) => {
-                SettingsOwnerError::LifecycleTimedOut
-            }
-            _ => SettingsOwnerError::Lifecycle(owner_save_error_text(&error)),
-        })?;
-        retained
-            .verify_current()
-            .map_err(|_| identity("lock_identity_rejected"))?;
-        Ok(Self {
-            _lock: lock,
-            retained,
-            settings_path: physical,
-        })
-    }
-
-    pub(crate) fn verify(&self) -> Result<(), SettingsOwnerError> {
-        #[cfg(all(test, windows))]
-        if self::lease::take_verify_fault(&self.settings_path) {
-            return Err(SettingsOwnerError::Lifecycle(
-                "lock_identity_rejected".to_string(),
-            ));
-        }
-        self.retained
-            .verify_current()
-            .map_err(|_| SettingsOwnerError::Lifecycle("lock_identity_rejected".to_string()))
-    }
-}
+use contract::{owner_save_error_text, SettingsOwnerCounters};
+pub use contract::{CapturePolicy, SettingsAvailability, SettingsOwnerError};
+use lease::SettingsOwnerLease;
 
 // ---------------------------------------------------------------------------
 // (E2992 P41) - the settings owner
@@ -93,79 +41,6 @@ impl SettingsOwnerLease {
 // keep their current paths through the forwarding methods below, and managed
 // operations stay disabled. `Active` owners hold the lifecycle lease and run the
 // complete operation contract; only tests construct them before P46.
-
-/// Lifecycle availability of a settings owner. Owner metadata, changed only under
-/// its control mutex. `Invalid` is sticky: it denies current reads, mutation and
-/// authorization, and leaves only diagnostics and a validated close or restart.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SettingsAvailability {
-    Starting,
-    Ready,
-    Invalid,
-    Draining,
-    Closed,
-}
-
-/// Errors of the owner contract. Messages carry stages and reason codes only,
-/// never payloads, tokens or paths.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SettingsOwnerError {
-    /// The owner is not `Ready`, or admission is sealed.
-    Unavailable(SettingsAvailability),
-    /// A try-acquisition found the state lock held.
-    Busy,
-    /// Managed operations are not enabled on this owner (`StagedCompatibility`).
-    OperationsNotEnabled,
-    /// The lifecycle lock is held by another owner past the wait deadline.
-    LifecycleTimedOut,
-    /// The lifecycle lock or its directory identity could not be established.
-    /// Never evidence that the authority is free.
-    Lifecycle(String),
-    /// The transactional lock could not be taken for an operation.
-    TransactionLock(String),
-    /// A source could not be captured; IO, identity or malformation, never absence.
-    Capture(String),
-    /// The captured sources do not compose under the requested policy.
-    Compose(String),
-    /// The blocking worker could not be joined.
-    Worker(String),
-}
-
-impl std::fmt::Display for SettingsOwnerError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Unavailable(availability) => {
-                write!(formatter, "settings owner unavailable ({availability:?})")
-            }
-            Self::Busy => formatter.write_str("settings owner state lock is busy"),
-            Self::OperationsNotEnabled => {
-                formatter.write_str("settings owner managed operations are not enabled")
-            }
-            Self::LifecycleTimedOut => {
-                formatter.write_str("settings owner lifecycle lock is held by another owner")
-            }
-            Self::Lifecycle(reason) => write!(formatter, "settings owner lifecycle: {reason}"),
-            Self::TransactionLock(reason) => {
-                write!(formatter, "settings owner transaction lock: {reason}")
-            }
-            Self::Capture(reason) => write!(formatter, "settings owner capture: {reason}"),
-            Self::Compose(reason) => write!(formatter, "settings owner composition: {reason}"),
-            Self::Worker(reason) => write!(formatter, "settings owner worker: {reason}"),
-        }
-    }
-}
-
-impl std::error::Error for SettingsOwnerError {}
-
-/// Stage and reason code of a settings save error, without its paths.
-pub(crate) fn owner_save_error_text(error: &SettingsSaveError) -> String {
-    let reason = match &error.cause {
-        SettingsSaveCause::Io(source) => io_error_kind_as_str(source.kind()),
-        SettingsSaveCause::Json(source) => json_error_category_as_str(source.classify()),
-        SettingsSaveCause::Semantic(reason) => reason.as_str(),
-    };
-    format!("{error} ({:?}: {reason})", error.stage)
-}
 
 pub(crate) fn owner_transaction_error(error: SettingsSaveError) -> SettingsOwnerError {
     SettingsOwnerError::TransactionLock(owner_save_error_text(&error))
@@ -221,15 +96,6 @@ pub enum SettingsPublisher {
     Stamp,
 }
 
-/// Composition policy. Startup keeps overlay and agents rejections as metadata;
-/// recovery requires every affected source to be valid. Both keep legitimate
-/// absence and neither turns IO or a base decode failure into defaults.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CapturePolicy {
-    Startup,
-    Recovery,
-}
-
 /// The result an operation returns once the owner has adopted (or refused) the
 /// effective reality.
 #[derive(Debug)]
@@ -255,15 +121,6 @@ pub(crate) struct SettingsOwnerControl {
     pub(crate) operations: usize,
     pub(crate) sealed: bool,
     pub(crate) managed_operations_enabled: bool,
-}
-
-/// Counters for tests and DEBUG diagnostics; no payloads.
-#[derive(Debug, Default)]
-pub(crate) struct SettingsOwnerCounters {
-    pub(crate) transaction_lock_attempts: AtomicU64,
-    pub(crate) captures: AtomicU64,
-    pub(crate) source_reads: AtomicU64,
-    pub(crate) operations: AtomicU64,
 }
 
 /// The single settings owner. `SettingsState` is `Arc<SettingsOwner>`.
@@ -384,7 +241,8 @@ impl SettingsOperationGuard<'_> {
     }
 
     pub(crate) fn verify_agent_file_context(&self, revision: &str) -> Result<(), String> {
-        let captured = capture_sources_locked(self).map_err(|_| "sourceContextUnavailable")?;
+        let captured = capture_sources_locked(self.settings_path(), self.lease, self.counters)
+            .map_err(|_| "sourceContextUnavailable")?;
         let fresh = compose_captured_sources(&captured, CapturePolicy::Recovery)
             .map_err(|_| "sourceContextUnavailable")?;
         let context = SourceReadContext::from_settings(&fresh, self.settings_path())
@@ -470,7 +328,8 @@ impl SettingsOwner {
                 SettingsAvailability::Closed,
             ))?;
             let guard = owner.operation_guard(lease)?;
-            let captured = capture_sources_locked(&guard)?;
+            let captured =
+                capture_sources_locked(guard.settings_path(), guard.lease, guard.counters)?;
             compose_captured_sources(&captured, CapturePolicy::Startup)?
         };
         // Not shared yet: the initial value replaces the placeholder without a lock.
@@ -794,7 +653,7 @@ impl SettingsOwner {
     ) -> Result<OperationParts<T>, SettingsOwnerError> {
         // Sources that do not compose at admission reject the operation before
         // any publisher; RAM keeps the last adopted value.
-        let captured = capture_sources_locked(guard)?;
+        let captured = capture_sources_locked(guard.settings_path(), guard.lease, guard.counters)?;
         let current = compose_captured_sources(&captured, CapturePolicy::Recovery)?;
         let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             builder(&current, &mut *guard)
@@ -823,7 +682,8 @@ impl SettingsOwner {
             self.control().epoch += 1;
             outcome
         } else {
-            let recaptured = capture_sources_locked(guard);
+            let recaptured =
+                capture_sources_locked(guard.settings_path(), guard.lease, guard.counters);
             match recaptured.and_then(|captured| recover_composition(&captured)) {
                 Ok(effective) => {
                     *state = effective;

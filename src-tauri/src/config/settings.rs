@@ -9,6 +9,7 @@ mod agents_layer;
 mod app_defaults;
 mod atomic_writer;
 mod backup;
+mod composition;
 pub(crate) mod context_history;
 mod debug;
 mod field;
@@ -130,13 +131,12 @@ pub(crate) use instance::{
 };
 #[cfg(test)]
 use load::{
-    actionable_profile_legacy_work, apply_issue_248_migration, capture_project_settings,
+    actionable_profile_legacy_work, capture_project_settings,
     capture_project_settings_with_startup, default_settings_with_overlay,
-    default_settings_with_overlay_captured, load_settings_for_cli_strict_from_path,
-    load_settings_from_path_with_blocking_menus_publish, parse_settings_json,
-    parse_settings_json_with_projection_labeled, read_activity_log_enabled_from_path,
-    read_ipc_blackbox_enabled_from_path, read_log_level_from_path, read_settings_for_startup,
-    startup_profile_legacy_work, PROJECT_SOURCE_CAPTURE_HOOK, SETTINGS_PRESERVE_LOCK_HOOK,
+    load_settings_for_cli_strict_from_path, load_settings_from_path_with_blocking_menus_publish,
+    parse_settings_json, read_activity_log_enabled_from_path, read_ipc_blackbox_enabled_from_path,
+    read_log_level_from_path, read_settings_for_startup, startup_profile_legacy_work,
+    PROJECT_SOURCE_CAPTURE_HOOK, SETTINGS_PRESERVE_LOCK_HOOK,
 };
 pub use load::{
     load_settings, load_settings_for_cli, load_settings_for_cli_strict,
@@ -347,6 +347,12 @@ use source::{
 pub(crate) use source::{list_active_sources, pair_identity_debug};
 #[cfg(test)]
 use std::sync::Arc;
+
+#[cfg(test)]
+use composition::{
+    apply_issue_248_migration, default_settings_with_overlay_captured,
+    parse_settings_json_with_projection_labeled,
+};
 
 #[cfg(test)]
 mod tests;
