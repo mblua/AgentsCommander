@@ -6,7 +6,7 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::error::{
+use super::save_error::{
     SettingsSaveCause, SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason,
     SettingsSaveStage,
 };
@@ -20,6 +20,8 @@ use std::sync::{Arc, OnceLock};
 // only place that formats or writes logs; an owner never waits for its sink.
 pub(crate) const SETTINGS_LOCK_DEBUG_CAPACITY: usize = 256;
 pub(crate) const SETTINGS_LOCK_DEBUG_PATH_BYTES: usize = 4096;
+const SETTINGS_LOCK_DEBUG_TARGET: &str =
+    concat!(env!("CARGO_CRATE_NAME"), "::config::settings::save::lock");
 static SETTINGS_LOCK_DEBUG_TRANSPORT: OnceLock<
     Option<std::sync::mpsc::SyncSender<SettingsLockDebugEvent>>,
 > = OnceLock::new();
@@ -194,11 +196,11 @@ pub(crate) fn settings_lock_debug_test_after_emit(event: &SettingsLockDebugEvent
 
 pub(crate) fn settings_lock_debug_emit(event: &SettingsLockDebugEvent) {
     // Reevaluate effective app/CLI filtering after a potentially stalled sink.
-    if !log::log_enabled!(target: module_path!(), log::Level::Debug) {
+    if !log::log_enabled!(target: SETTINGS_LOCK_DEBUG_TARGET, log::Level::Debug) {
         return;
     }
     let context = &event.context;
-    log::debug!(target: module_path!(),
+    log::debug!(target: SETTINGS_LOCK_DEBUG_TARGET,
         "settings-lock phase={} pid={} instance={} attempt={} operation={} origin={}:{}:{} \
             acquisition_thread={:?} event_thread={:?} target={} sidecar={} path_truncated={} \
             event_utc={} emitted_utc={} preparation_ms={:?} wait_ms={:?} hold_ms={:?} stage={} \
@@ -223,7 +225,7 @@ impl SettingsLockDebugAttempt {
     ) -> Option<Self> {
         let sender = settings_lock_debug_transport(
             &SETTINGS_LOCK_DEBUG_TRANSPORT,
-            log::log_enabled!(target: module_path!(), log::Level::Debug),
+            log::log_enabled!(target: SETTINGS_LOCK_DEBUG_TARGET, log::Level::Debug),
             |receiver| {
                 std::thread::Builder::new()
                     .name("settings-lock-debug".into())

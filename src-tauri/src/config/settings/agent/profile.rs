@@ -736,3 +736,42 @@ pub fn repair_coding_agent_profiles_config(
 
     changed
 }
+
+/// Legacy pre-v2 codingAgentProfiles are no longer migrated. Detection only;
+/// never mutates the value.
+pub(crate) fn legacy_profiles_shape_present(root: &Map<String, Value>) -> bool {
+    let Some(p) = root.get("codingAgentProfiles").and_then(Value::as_object) else {
+        return false;
+    };
+    if ["letters", "matrix", "agentDefaults"]
+        .iter()
+        .any(|key| p.contains_key(*key))
+    {
+        return true;
+    }
+    if matches!(p.get("schemaVersio\
+        n"), Some(Value::Number(n)) if n.as_f64().is_some_and(|v| v < 2.0))
+    {
+        return true;
+    }
+    if p.get("profileSlots")
+        .and_then(Value::as_object)
+        .is_some_and(|slots| {
+            slots
+                .values()
+                .any(|slot| slot.as_object().is_some_and(|s| s.contains_key("name")))
+        })
+    {
+        return true;
+    }
+    p.get("profilesByAgent")
+        .and_then(Value::as_object)
+        .is_some_and(|by_agent| {
+            by_agent.values().filter_map(Value::as_object).any(|cells| {
+                cells
+                    .values()
+                    .filter_map(Value::as_object)
+                    .any(|cell| cell.contains_key("argv") || cell.contains_key("args"))
+            })
+        })
+}

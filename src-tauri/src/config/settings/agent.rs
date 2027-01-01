@@ -82,23 +82,22 @@ pub fn refresh_shipped_agent_help_from_config_dir() {
 #[cfg(test)]
 pub(crate) use instance::absent_main_overlay_comparison;
 pub(crate) use instance::{
-    agents_instance_groups, agents_instance_path, agents_layer_state_at,
-    agents_layer_state_at_labeled, export_agents_to_instance_file, merge_agents_instance_file,
-    merge_agents_instance_groups, parse_agents_instance_contents, prepare_registered_profile_owner,
-    read_agents_instance_file, read_agents_instance_file_labeled,
-    restore_agents_groups_for_redecode, restore_codex_home_carrier,
-    restrict_split_profile_mutation_rows, retain_selected_legacy_profile_aliases,
-    retain_unknown_registered_agent_fields, save_agents_instance_file, set_agents_layer_state,
-    validate_registered_overlay_profile_edits, validate_split_canonical_profile_edits,
-    AGENTS_INSTANCE_KEYS,
+    agents_instance_groups, agents_layer_state_at, agents_layer_state_at_labeled,
+    export_agents_to_instance_file, merge_agents_instance_file, merge_agents_instance_groups,
+    parse_agents_instance_contents, prepare_registered_profile_owner, read_agents_instance_file,
+    read_agents_instance_file_labeled, restore_agents_groups_for_redecode,
+    restore_codex_home_carrier, restrict_split_profile_mutation_rows,
+    retain_selected_legacy_profile_aliases, retain_unknown_registered_agent_fields,
+    save_agents_instance_file, set_agents_layer_state, validate_registered_overlay_profile_edits,
+    validate_split_canonical_profile_edits, AgentsInstanceRead,
 };
 pub(crate) use profile::{
     adopt_orphaned_profiles, bootstrap_binding_revision, canonical_profile_source,
     capture_registered_profile_gate, captured_registered_profile_object,
     classify_registered_profile_inputs, coding_agent_identity_physical_from_raw,
     coding_agent_identity_with_physical_overlay, collect_registered_profile_gate,
-    duplicate_profile_document, normalized_profile_cells, physical_profile_rows,
-    physical_profile_sets, profile_container, project_physical_profiles,
+    duplicate_profile_document, legacy_profiles_shape_present, normalized_profile_cells,
+    physical_profile_rows, physical_profile_sets, profile_container, project_physical_profiles,
     recheck_registered_profile_gate, refresh_coding_agent_identity_at_locked_path,
     refresh_physical_source_rows, registered_profile_raw_gate, registered_profiles_for_read,
     selected_registered_profile_owner, write_identity_rows, RegisteredProfileCapture,

@@ -5,10 +5,10 @@
 //! Source selection and migration live in `project_path/migration.rs`.
 
 use super::super::agent::refresh_coding_agent_identity_at_locked_path;
-use super::super::load::replace_project_projection;
-use super::super::save::{
-    project_lists_from_projection, report_settings_save_error, write_value_atomic,
-    SettingsSaveError, SettingsSaveReportSurface, SettingsSaveStage,
+use super::super::atomic_writer::write_value_atomic;
+use super::super::save::project_lists_from_projection;
+use super::super::save_error::{
+    report_settings_save_error, SettingsSaveError, SettingsSaveReportSurface, SettingsSaveStage,
 };
 use super::super::schema::AppSettings;
 use super::migration::{
@@ -16,6 +16,7 @@ use super::migration::{
     project_paths_path, read_raw_project_source, select_project_source_locked,
     ProjectPathsRepairStage, ProjectPathsWriteTransaction,
 };
+use super::replace_project_projection;
 use super::{
     apply_selected_project_state, hidden_state_for_write, production_instance_base,
     write_active_group, write_archived_group,

@@ -11,11 +11,11 @@ use super::super::super::agent_schema::AgentFileSourcePreferences;
 use super::super::super::agent_schema::{
     is_valid_profile_letter, ProfileCellConfig, ProfileSlotConfig,
 };
+use super::super::super::atomic_writer::write_value_atomic_labeled;
+use super::super::super::field::SETTINGS_CAPTURE_LIMIT;
 use super::super::super::owner::{
     OperationOutcome, SettingsOperationGuard, SettingsPublisher, SettingsState,
-    SETTINGS_CAPTURE_LIMIT,
 };
-use super::super::super::save::write_value_atomic_labeled;
 use super::super::super::schema::AppSettings;
 use super::super::super::source::validate_configuration_identity_delta;
 use super::super::super::source::{

@@ -14,15 +14,17 @@ use super::super::agent_schema::AgentConfig;
 use super::super::agents_layer::{
     agents_unreadable_startup_notice, apply_agents_layer_state, AgentsLayerState,
 };
-use super::super::load::AgentsInstanceRead;
-use super::super::project_path::{ProjectWriteMode, OVERLAY_KEY_AGENTS};
 #[cfg(test)]
-use super::super::save::project_atomic_checkpoint;
-use super::super::save::replace_settings_file_atomic;
-use super::super::save::{
-    next_settings_save_op_id, read_disk_object_for_write_typed, serialize_settings_component,
-    SettingsFileLock, SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason,
-    SettingsSaveStage,
+use super::super::atomic_writer::project_atomic_checkpoint;
+use super::super::atomic_writer::replace_settings_file_atomic;
+use super::super::atomic_writer::{next_settings_save_op_id, serialize_settings_component};
+use super::super::field::ProjectWriteMode;
+use super::super::lock::SettingsFileLock;
+use super::super::naming::{agents_instance_path, AGENTS_INSTANCE_KEYS};
+use super::super::overlay::OVERLAY_KEY_AGENTS;
+use super::super::save::read_disk_object_for_write_typed;
+use super::super::save_error::{
+    SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage,
 };
 use super::super::schema::{AppSettings, CodingAgentProfilesConfig};
 use super::super::source::{refresh_physical_pair_id_hashes, validate_physical_identity_delta};
@@ -44,15 +46,6 @@ pub(crate) use overlay::{
 };
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
-
-/// The two top-level groups that live in `agents.30.instance.no-git.json`
-/// instead of the settings file. Serde names, so the file reuses the settings shape.
-pub(crate) const AGENTS_INSTANCE_KEYS: [&str; 2] = ["agents", "codingAgentProfiles"];
-
-/// The agents file sits beside the settings file.
-pub(crate) fn agents_instance_path(settings_path: &Path) -> PathBuf {
-    settings_path.with_file_name(AGENTS_INSTANCE_FILE_NAME)
-}
 
 /// `Ok(None)` when the file is absent. A file that is unreadable, is not
 /// a JSON object, or holds a group that does not decode as its `AppSettings` field is
@@ -680,3 +673,6 @@ pub(crate) fn collect_preserved_agents_groups(
     }
     Ok(groups)
 }
+
+/// One read of the agents file: `Ok(None)` is verified absence.
+pub(crate) type AgentsInstanceRead = Result<Option<Map<String, Value>>, String>;

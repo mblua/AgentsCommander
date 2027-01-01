@@ -1,7 +1,8 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+use super::super::agent::legacy_profiles_shape_present;
 use super::super::agent::{
-    agents_instance_path, capture_registered_profile_gate, captured_registered_profile_object,
+    capture_registered_profile_gate, captured_registered_profile_object,
     coding_agent_identity_with_physical_overlay, physical_profile_rows, physical_profile_sets,
     prepare_registered_profile_owner, project_physical_profiles, read_agents_instance_file,
     recheck_registered_profile_gate, registered_profiles_for_read,
@@ -13,16 +14,21 @@ use super::super::agent::{
     StartupAgentRows,
 };
 use super::super::agent_schema::AgentConfig;
-use super::super::load::{
-    legacy_profiles_shape_present, replace_project_projection, rotate_settings_backups,
-    write_pre_384_v1_backup,
+use super::super::atomic_writer::write_value_atomic;
+use super::super::backup::{rotate_settings_backups, write_pre_384_v1_backup};
+use super::super::field::{
+    MainWindowPlacementWriteMode, ProjectWriteMode, TerminalSnapshotGateWriteMode,
 };
+use super::super::naming::agents_instance_path;
+use super::super::project_path::replace_project_projection;
 use super::super::project_path::{
     apply_project_decode_to_value, ensure_project_paths_migrated_at_locked_path,
-    production_instance_base, select_project_source_at_locked_path, MainWindowPlacementWriteMode,
-    ProjectWriteMode, TerminalSnapshotGateWriteMode,
+    production_instance_base, select_project_source_at_locked_path,
 };
 use super::super::project_state as projects;
+use super::super::save_error::{
+    SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage,
+};
 use super::super::schema::{
     repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
     AppSettings,
@@ -35,8 +41,7 @@ use super::super::source::{
 use super::{
     apply_registered_main_disk_fields, preflight_duplicate_agents,
     prepare_registered_main_agent_groups, read_disk_object_and_contents_for_write_typed,
-    read_disk_object_for_write_typed, write_value_atomic, SettingsSaveError,
-    SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage,
+    read_disk_object_for_write_typed,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashSet};

@@ -6,8 +6,8 @@
 
 use super::super::agent_schema::raw_configuration_command;
 use super::super::agent_schema::{is_valid_profile_letter, AgentConfig};
-use super::super::load::{config_seed_dest_os_token_stem, validate_config_seed_dest};
 use super::super::schema::AppSettings;
+use super::super::validate::{config_seed_dest_os_token_stem, validate_config_seed_dest};
 use super::{agent_order_permutation, finalize_agent_order, validate_env_map, validate_env_rows};
 use crate::config::command_text::{
     command_token_basename, compose_effective_command, normalize_legacy_agent_command,

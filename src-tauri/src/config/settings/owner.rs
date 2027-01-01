@@ -7,11 +7,12 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+use super::lock::SettingsFileLock;
 use super::project_path::{empty_project_transaction, ProjectPathsWriteTransaction};
-use super::save::{
+use super::save_error::SettingsSaveReason;
+use super::save_error::{
     io_error_kind_as_str, json_error_category_as_str, SettingsSaveCause, SettingsSaveError,
 };
-use super::save::{SettingsFileLock, SettingsSaveReason};
 use super::schema::AppSettings;
 use super::source::SourceReadContext;
 use crate::config::instance_artifacts::SETTINGS_OWNER_LOCK_FILE_NAME;
@@ -29,7 +30,7 @@ pub(crate) use self::lease::SettingsOwnerLeaseVerifyFaultGuard;
 pub(crate) use capture::OWNER_CAPTURE_PANIC;
 pub(crate) use capture::{
     capture_source_file, capture_sources_locked, compose_captured_sources, recover_composition,
-    CapturedSource, SETTINGS_CAPTURE_LIMIT,
+    CapturedSource,
 };
 
 /// The lifecycle lease: an exclusive lock on the stable owner sidecar inside a

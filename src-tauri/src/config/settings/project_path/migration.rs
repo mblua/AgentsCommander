@@ -6,16 +6,17 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::super::load::rotate_settings_backups_labeled;
-use super::super::save::{
-    next_settings_save_op_id, write_value_atomic_labeled, SettingsFileLock, SettingsSaveError,
-    SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage,
-};
-use super::super::schema::AppSettings;
-use super::{
+use super::super::atomic_writer::{next_settings_save_op_id, write_value_atomic_labeled};
+use super::super::backup::rotate_settings_backups_labeled;
+use super::super::field::{
     FIELD_ARCHIVED, FIELD_ARCHIVED_REL, FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS,
     FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,
 };
+use super::super::lock::SettingsFileLock;
+use super::super::save_error::{
+    SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage,
+};
+use super::super::schema::AppSettings;
 use crate::filesystem::settings_sources;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};

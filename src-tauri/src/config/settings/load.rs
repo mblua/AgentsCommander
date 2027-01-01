@@ -6,77 +6,62 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::{
-    agent::{
-        adopt_orphaned_profiles, agents_instance_path, agents_layer_state_at,
-        agents_layer_state_at_labeled, canonical_profile_source,
-        coding_agent_identity_physical_from_raw, collect_registered_profile_gate,
-        duplicate_profile_document, export_agents_to_instance_file,
-        export_blocking_menus_with_startup, finalize_agent_order, merge_agents_instance_groups,
-        normalize_agent_backend_configs, physical_profile_rows, project_physical_profiles,
-        read_agents_instance_file, read_agents_instance_file_labeled,
-        recheck_registered_profile_gate, registered_profile_raw_gate, registered_profiles_for_read,
-        repair_coding_agent_profiles_config, restore_codex_home_carrier,
-        selected_registered_profile_owner, set_agents_layer_state, validate_agent_commands,
-        validate_preflight_timeouts, RegisteredProfileProblemKind, StartupAgentRows,
-        AGENTS_INSTANCE_KEYS,
-    },
-    agent_schema::CONFIGURATION_COMMAND_PAIRS,
-    agents_layer::AgentsLayerState,
-    field::{
-        default_zoom, RESPONSE_CLOSE_IDLE_SECONDS_MAX, RESPONSE_CLOSE_IDLE_SECONDS_MIN,
-        ROOM_IDLE_CONFIRMATION_SECONDS_MAX, ROOM_IDLE_CONFIRMATION_SECONDS_MIN,
-        TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
-    },
-    naming::settings_path,
-    project_path::{
-        apply_project_decode_to_value, empty_project_transaction,
-        ensure_project_paths_migrated_at_labeled_path, production_instance_base,
-        project_migration_error_labeled, read_merged_top_level_key,
-        read_raw_project_source_labeled_with_limit, report_overlay_diagnostics,
-        select_project_source_at_labeled_path_with_limit, ProjectWriteMode, FIELD_ARCHIVED,
-        FIELD_ARCHIVED_REL, FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL,
-        FIELD_PROJECT_PATH_REL, OVERLAY_DERIVED_ID_CLOSURES, OVERLAY_INELIGIBLE_DISK_KEYS,
-        OVERLAY_INELIGIBLE_LEGACY_KEYS, OVERLAY_KEY_MAIN_ALWAYS_ON_TOP, OVERLAY_KEY_MAIN_GEOMETRY,
-        OVERLAY_KEY_MAIN_ZOOM, OVERLAY_KEY_RESTORE_COORDINATOR_WAKE_STATE,
-    },
-    project_state as projects,
-    save::{
-        persist_loaded_settings_migrations, report_settings_save_error,
-        save_settings_value_with_startup, SettingsSaveError, SettingsSaveLegacyOutward,
-        SettingsSaveReason, SettingsSaveReportSurface, SettingsSaveStage,
-    },
-    schema::{
-        repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
-        unavailable_project_settings, unknown_path_defaults, AppSettings,
-    },
-    source::{refresh_agent_id_hashes, refresh_pair_id_hashes},
+use super::agent::{
+    adopt_orphaned_profiles, agents_layer_state_at, agents_layer_state_at_labeled,
+    canonical_profile_source, coding_agent_identity_physical_from_raw,
+    collect_registered_profile_gate, duplicate_profile_document, export_agents_to_instance_file,
+    export_blocking_menus_with_startup, finalize_agent_order, legacy_profiles_shape_present,
+    merge_agents_instance_groups, normalize_agent_backend_configs, physical_profile_rows,
+    project_physical_profiles, read_agents_instance_file, read_agents_instance_file_labeled,
+    recheck_registered_profile_gate, registered_profile_raw_gate, registered_profiles_for_read,
+    repair_coding_agent_profiles_config, restore_codex_home_carrier,
+    selected_registered_profile_owner, set_agents_layer_state, validate_agent_commands,
+    validate_preflight_timeouts, AgentsInstanceRead, RegisteredProfileProblemKind,
+    StartupAgentRows,
+};
+use super::agent_schema::CONFIGURATION_COMMAND_PAIRS;
+use super::agents_layer::AgentsLayerState;
+use super::field::{
+    default_zoom, ProjectWriteMode, RESPONSE_CLOSE_IDLE_SECONDS_MAX,
+    RESPONSE_CLOSE_IDLE_SECONDS_MIN, ROOM_IDLE_CONFIRMATION_SECONDS_MAX,
+    ROOM_IDLE_CONFIRMATION_SECONDS_MIN, TYPING_HOLD_SECONDS_MAX, TYPING_HOLD_SECONDS_MIN,
+};
+use super::naming::{agents_instance_path, settings_path, AGENTS_INSTANCE_KEYS};
+use super::overlay::{
+    read_merged_top_level_key, report_overlay_diagnostics, OVERLAY_DERIVED_ID_CLOSURES,
+    OVERLAY_INELIGIBLE_DISK_KEYS, OVERLAY_INELIGIBLE_LEGACY_KEYS, OVERLAY_KEY_MAIN_ALWAYS_ON_TOP,
+    OVERLAY_KEY_MAIN_GEOMETRY, OVERLAY_KEY_MAIN_ZOOM, OVERLAY_KEY_RESTORE_COORDINATOR_WAKE_STATE,
+};
+use super::project_path::{
+    apply_project_decode_to_value, empty_project_transaction,
+    ensure_project_paths_migrated_at_labeled_path, production_instance_base,
+    project_migration_error_labeled, read_raw_project_source_labeled_with_limit,
+    replace_project_projection, select_project_source_at_labeled_path_with_limit,
+};
+use super::project_state as projects;
+use super::save::{persist_loaded_settings_migrations, save_settings_value_with_startup};
+use super::save_error::{report_settings_save_error, SettingsSaveReportSurface};
+use super::schema::{
+    repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
+    unavailable_project_settings, unknown_path_defaults, AppSettings,
+};
+use super::source::{refresh_agent_id_hashes, refresh_pair_id_hashes};
+use super::validate::{
+    parse_api_server_socket_addr, validate_room_number_mask, validate_screenshot_hotkey,
+    validate_sidebar_compact_hotkey,
 };
 use crate::config::local_overlay::LocalSettingsOverlay;
 use serde_json::{Map, Value};
 use std::path::Path;
 use std::sync::Arc;
 
-mod backup;
 mod capture;
-mod validate;
 pub use self::capture::{load_settings_for_cli, load_settings_for_cli_strict};
 #[cfg(test)]
 pub(crate) use self::capture::{
     load_settings_for_cli_from_path, load_settings_for_cli_strict_from_path, parse_settings_json,
     parse_settings_json_with_projection,
 };
-pub(crate) use self::validate::parse_api_server_socket_addr;
-pub use self::validate::{
-    config_seed_dest_os_token_stem, validate_config_seed_dest, validate_room_number_mask,
-    validate_screenshot_hotkey, validate_sidebar_compact_hotkey, CONFIG_SEED_OS_TOKENS,
-    ROOM_NUMBER_MASK_MAX_WIDTH,
-};
-pub(crate) use backup::{
-    rotate_settings_backups, rotate_settings_backups_labeled, write_pre_384_v1_backup,
-};
-#[cfg(test)]
-pub(crate) use backup::{settings_backup_path, SETTINGS_BACKUP_KEEP};
 pub(crate) use capture::{capture_project_settings, capture_project_settings_with_startup};
 
 pub fn validate_and_repair_settings(settings: &mut AppSettings) -> Result<(), String> {
@@ -225,9 +210,6 @@ pub(crate) fn parse_settings_with_startup(
     repair_loaded_room_idle_confirmation_settings(&mut settings, source);
     Ok((settings, legacy_profiles))
 }
-
-/// One read of the agents file: `Ok(None)` is verified absence.
-pub(crate) type AgentsInstanceRead = Result<Option<Map<String, Value>>, String>;
 
 /// Settings, the legacy-profiles flag and the agents layer state, unregistered.
 pub(crate) type ComposedSettings = (AppSettings, bool, Option<AgentsLayerState>);
@@ -398,45 +380,6 @@ fn finalize_composed_settings(
     {
         *startup = None;
     }
-}
-
-/// Legacy pre-v2 codingAgentProfiles are no longer migrated. Detection only;
-/// never mutates the value.
-pub(crate) fn legacy_profiles_shape_present(root: &Map<String, Value>) -> bool {
-    let Some(p) = root.get("codingAgentProfiles").and_then(Value::as_object) else {
-        return false;
-    };
-    if ["letters", "matrix", "agentDefaults"]
-        .iter()
-        .any(|key| p.contains_key(*key))
-    {
-        return true;
-    }
-    if matches!(p.get("schemaVersio\
-        n"), Some(Value::Number(n)) if n.as_f64().is_some_and(|v| v < 2.0))
-    {
-        return true;
-    }
-    if p.get("profileSlots")
-        .and_then(Value::as_object)
-        .is_some_and(|slots| {
-            slots
-                .values()
-                .any(|slot| slot.as_object().is_some_and(|s| s.contains_key("name")))
-        })
-    {
-        return true;
-    }
-    p.get("profilesByAgent")
-        .and_then(Value::as_object)
-        .is_some_and(|by_agent| {
-            by_agent.values().filter_map(Value::as_object).any(|cells| {
-                cells
-                    .values()
-                    .filter_map(Value::as_object)
-                    .any(|cell| cell.contains_key("argv") || cell.contains_key("args"))
-            })
-        })
 }
 
 // A preview of this owner's profile property only. Retained opaque legacy
@@ -626,23 +569,6 @@ pub(crate) fn default_settings_with_overlay_captured(
             AppSettings::default()
         }
     }
-}
-
-pub(crate) fn replace_project_projection(
-    object: &mut Map<String, Value>,
-    projection: &Map<String, Value>,
-) {
-    for key in [
-        FIELD_PROJECT_PATH,
-        FIELD_PROJECT_PATH_REL,
-        FIELD_PROJECT_PATHS,
-        FIELD_PROJECT_PATHS_REL,
-        FIELD_ARCHIVED,
-        FIELD_ARCHIVED_REL,
-    ] {
-        object.remove(key);
-    }
-    object.extend(projection.clone());
 }
 
 #[cfg(test)]

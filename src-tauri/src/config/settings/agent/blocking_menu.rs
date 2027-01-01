@@ -8,7 +8,7 @@
 use super::super::agent_schema::AgentConfig;
 use super::super::agent_schema::{BlockingMenuConfig, BlockingMenuEntry};
 use super::super::naming::settings_path;
-use super::super::project_path::OVERLAY_KEY_AGENTS;
+use super::super::overlay::OVERLAY_KEY_AGENTS;
 use super::super::schema::AppSettings;
 use super::{registered_profile_raw_gate, StartupAgentRows};
 use crate::config::instance_artifacts::{

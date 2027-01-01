@@ -1,7 +1,6 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 use super::super::agent::agents_instance_groups;
-use super::super::agent::agents_instance_path;
 use super::super::agent::decode_physical_catalog;
 use super::super::agent::duplicate_profile_document;
 use super::super::agent::project_physical_profiles;
@@ -10,11 +9,12 @@ use super::super::agent::registered_profile_raw_gate;
 use super::super::agent_schema::is_valid_profile_letter;
 use super::super::agent_schema::AgentConfig;
 use super::super::agent_schema::CONFIGURATION_COMMAND_PAIRS;
+use super::super::naming::agents_instance_path;
+use super::super::overlay::OVERLAY_DERIVED_ID_CLOSURES;
+use super::super::overlay::OVERLAY_INELIGIBLE_DISK_KEYS;
+use super::super::overlay::OVERLAY_INELIGIBLE_LEGACY_KEYS;
 use super::super::project_path::apply_project_decode_to_value;
 use super::super::project_path::production_instance_base;
-use super::super::project_path::OVERLAY_DERIVED_ID_CLOSURES;
-use super::super::project_path::OVERLAY_INELIGIBLE_DISK_KEYS;
-use super::super::project_path::OVERLAY_INELIGIBLE_LEGACY_KEYS;
 use super::super::project_state as projects;
 use super::super::schema::primary_project_root;
 use super::super::schema::AppSettings;

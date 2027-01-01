@@ -10,7 +10,8 @@ use super::super::super::agent_schema::{
     empty_profile_cell, AgentConfig, ProfileCellConfig, ProfileSlotConfig,
     CONFIGURATION_COMMAND_PAIRS,
 };
-use super::super::super::project_path::{
+use super::super::super::naming::{agents_instance_path, AGENTS_INSTANCE_KEYS};
+use super::super::super::overlay::{
     OVERLAY_DERIVED_ID_CLOSURES, OVERLAY_INELIGIBLE_DISK_KEYS, OVERLAY_INELIGIBLE_LEGACY_KEYS,
 };
 use super::super::super::schema::{AppSettings, CodingAgentProfilesConfig};
@@ -24,7 +25,6 @@ use super::super::{
     registered_profiles_for_read, repair_coding_agent_profiles_config,
     retain_configuration_commands_with_startup, RegisteredProfileDocument, StartupAgentRows,
 };
-use super::{agents_instance_path, AGENTS_INSTANCE_KEYS};
 use crate::config::instance_artifacts::SETTINGS_LOCAL_OVERRIDE_FILE_NAME;
 use crate::config::local_overlay::LocalSettingsOverlay;
 use serde_json::{Map, Value};

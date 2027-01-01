@@ -7,11 +7,14 @@ pub(crate) mod agent_file_edit;
 mod agent_schema;
 mod agents_layer;
 mod app_defaults;
+mod atomic_writer;
+mod backup;
 pub(crate) mod context_history;
 mod debug;
 mod field;
 pub(crate) mod instance;
 mod load;
+mod lock;
 mod naming;
 mod overlay;
 mod owner;
@@ -20,10 +23,12 @@ pub(crate) mod project_skill_seeding;
 mod project_state;
 pub(crate) mod publication;
 mod save;
+mod save_error;
 mod schema;
 mod source;
 mod source_ref;
 mod temp_room_agent;
+mod validate;
 pub use self::context_history::{ContextHistoryRetentionDays, ContextHistorySessionWindows};
 pub(crate) use self::field::{
     default_room_number_mask, REMOTE_AGENT_HELP_URL, REMOTE_BLOCKING_MENUS_URL,
@@ -111,13 +116,18 @@ pub(crate) use agents_layer::{
 pub(crate) use agents_layer::{agents_unreadable_startup_notice, AgentsPublicationLockError};
 #[cfg(test)]
 use agents_layer::{hold_agents_layer_state_for_test, try_with_agents_layer_publication_state_in};
+#[cfg(all(test, windows))]
+use atomic_writer::replace_settings_file_atomic_with_retry;
+#[cfg(test)]
+use atomic_writer::PROJECT_MIGRATION_ATOMIC_FAULT;
+#[cfg(test)]
+use backup::{settings_backup_path, SETTINGS_BACKUP_KEEP};
 #[cfg(test)]
 pub(crate) use instance::{
     instance_settings_display_path, instance_settings_target, persisted_instance_token_matches,
     settings_fixture_path, SettingsFileTarget, SettingsProjectCheckpoint,
     SettingsProjectTransaction,
 };
-pub(crate) use load::parse_api_server_socket_addr;
 #[cfg(test)]
 use load::{
     actionable_profile_legacy_work, apply_issue_248_migration, capture_project_settings,
@@ -126,23 +136,32 @@ use load::{
     load_settings_from_path_with_blocking_menus_publish, parse_settings_json,
     parse_settings_json_with_projection_labeled, read_activity_log_enabled_from_path,
     read_ipc_blackbox_enabled_from_path, read_log_level_from_path, read_settings_for_startup,
-    settings_backup_path, startup_profile_legacy_work, PROJECT_SOURCE_CAPTURE_HOOK,
-    SETTINGS_BACKUP_KEEP, SETTINGS_PRESERVE_LOCK_HOOK,
+    startup_profile_legacy_work, PROJECT_SOURCE_CAPTURE_HOOK, SETTINGS_PRESERVE_LOCK_HOOK,
 };
 pub use load::{
-    config_seed_dest_os_token_stem, load_settings, load_settings_for_cli,
-    load_settings_for_cli_strict, merge_protected_coding_agent_settings,
-    read_activity_log_enabled_only, read_ipc_blackbox_enabled_only, read_log_level_only,
-    validate_and_repair_settings, validate_api_server_settings, validate_config_seed_dest,
-    validate_resource_settings, validate_room_number_mask, validate_screenshot_hotkey,
-    validate_sidebar_compact_hotkey, validate_typing_hold_settings, CONFIG_SEED_OS_TOKENS,
-    ROOM_NUMBER_MASK_MAX_WIDTH,
+    load_settings, load_settings_for_cli, load_settings_for_cli_strict,
+    merge_protected_coding_agent_settings, read_activity_log_enabled_only,
+    read_ipc_blackbox_enabled_only, read_log_level_only, validate_and_repair_settings,
+    validate_api_server_settings, validate_resource_settings, validate_typing_hold_settings,
 };
 #[cfg(test)]
 pub(crate) use load::{load_settings_for_cli_from_path, load_settings_from_path};
+#[cfg(test)]
+use lock::{
+    settings_lock_debug_lost_count, settings_lock_debug_path, settings_lock_debug_sender,
+    settings_lock_debug_set_attempt, settings_lock_debug_transport,
+    settings_lock_debug_transport_initialized, SettingsLockDebugAttempt, SettingsLockDebugContext,
+    SettingsLockDebugTestHooks, SETTINGS_LOCK_DEBUG_CAPACITY, SETTINGS_LOCK_DEBUG_PATH_BYTES,
+    SETTINGS_LOCK_DEBUG_TEST_HOOKS, SETTINGS_LOCK_DEBUG_TEST_UNLOCK_ERROR,
+};
 pub(crate) use naming::{migrate_instance_settings_families, SettingsNamingError};
 #[cfg(test)]
 pub(crate) use naming::{settings_path, INSTANCE_FAMILIES_RENAMES};
+pub(crate) use overlay::OVERLAY_KEY_AGENTS;
+#[cfg(test)]
+pub(crate) use overlay::OVERLAY_MIGRATION_DESTINATION_KEYS;
+#[cfg(test)]
+use overlay::OVERLAY_PREMIGRATION_UNSAFE_KEYS;
 #[cfg(test)]
 use owner::OWNER_CAPTURE_PANIC;
 pub use owner::{
@@ -152,19 +171,14 @@ pub use owner::{
     SettingsRetention, SettingsState,
 };
 #[cfg(test)]
+pub(crate) use project_path::reconcile_project_state_to_path;
+#[cfg(test)]
 use project_path::{
     absent_side, begin_project_paths_transaction_at_path, ensure_project_paths_migrated_locked,
     ensure_project_paths_migrated_with, project_migration_error, raw_project_projection,
     read_raw_project_source, repair_fresh_project_paths_at_path, select_project_source_at_path,
-    OVERLAY_PREMIGRATION_UNSAFE_KEYS,
 };
-#[cfg(test)]
-pub(crate) use project_path::{
-    reconcile_project_state_to_path, OVERLAY_MIGRATION_DESTINATION_KEYS,
-};
-pub(crate) use project_path::{
-    resync_project_state_from_runtime, ProjectPathsRepairStage, OVERLAY_KEY_AGENTS,
-};
+pub(crate) use project_path::{resync_project_state_from_runtime, ProjectPathsRepairStage};
 pub use project_skill_seeding::ProjectSkillSeeding;
 #[cfg(test)]
 pub(crate) use project_state::{
@@ -176,8 +190,6 @@ pub(crate) use project_state::{
     ProjectSource, RawJsonField, RawStringField, ResolvedPair, SideStatus, StructuralIssue,
 };
 pub(crate) use save::project_state_has_structural;
-#[cfg(all(test, windows))]
-use save::replace_settings_file_atomic_with_retry;
 #[cfg(test)]
 pub use save::save_settings_with_project_paths;
 #[cfg(test)]
@@ -192,18 +204,16 @@ pub(crate) use save::{
 use save::{
     preserve_main_window_placement_keys, read_project_paths_from_disk,
     read_pty_input_project_paths_strict_from_path,
-    read_terminal_snapshot_security_settings_strict_from_path, render_diagnostic_path,
-    render_settings_save_diagnostic, save_settings_to_path,
+    read_terminal_snapshot_security_settings_strict_from_path, save_settings_to_path,
     save_settings_to_path_preserving_project_paths_typed, save_settings_value,
-    save_settings_value_locked, settings_lock_debug_lost_count, settings_lock_debug_path,
-    settings_lock_debug_sender, settings_lock_debug_set_attempt, settings_lock_debug_transport,
-    settings_lock_debug_transport_initialized, SettingsLockDebugAttempt, SettingsLockDebugContext,
-    SettingsLockDebugTestHooks, SettingsSaveDiagnosticCapture, PROJECT_MIGRATION_ATOMIC_FAULT,
-    SETTINGS_LOCK_DEBUG_CAPACITY, SETTINGS_LOCK_DEBUG_PATH_BYTES, SETTINGS_LOCK_DEBUG_TEST_HOOKS,
-    SETTINGS_LOCK_DEBUG_TEST_UNLOCK_ERROR, SETTINGS_LOCK_UNAVAILABLE_CODE,
-    SETTINGS_SAVE_DIAGNOSTIC_CAPTURE,
+    save_settings_value_locked,
 };
 pub use save::{refresh_project_paths_from_disk, save_settings};
+#[cfg(test)]
+use save_error::{
+    render_diagnostic_path, render_settings_save_diagnostic, SettingsSaveDiagnosticCapture,
+    SETTINGS_LOCK_UNAVAILABLE_CODE, SETTINGS_SAVE_DIAGNOSTIC_CAPTURE,
+};
 pub(crate) use schema::primary_project_root;
 #[cfg(test)]
 use serde_json::Map;
@@ -250,9 +260,17 @@ use std::path::{Path, PathBuf};
 #[cfg(test)]
 use std::sync::atomic::Ordering;
 pub use temp_room_agent::TempRoomAgentChoice;
+pub(crate) use validate::parse_api_server_socket_addr;
+pub use validate::{
+    config_seed_dest_os_token_stem, validate_config_seed_dest, validate_room_number_mask,
+    validate_screenshot_hotkey, validate_sidebar_compact_hotkey, CONFIG_SEED_OS_TOKENS,
+    ROOM_NUMBER_MASK_MAX_WIDTH,
+};
 
 #[cfg(test)]
 use crate::config::local_overlay::LocalSettingsOverlay;
+#[cfg(test)]
+use agent::legacy_profiles_shape_present;
 #[cfg(test)]
 pub(crate) use agent::{
     adopt_orphaned_profiles, canonical_profile_source, export_agents_to_instance_file,
@@ -260,26 +278,43 @@ pub(crate) use agent::{
 };
 #[cfg(test)]
 use agent::{
-    agents_instance_path, capture_registered_profile_gate, collect_registered_profile_gate,
-    duplicate_profile_document, physical_profile_rows, read_agents_instance_file,
-    recheck_registered_profile_gate, registered_profile_raw_gate, save_agents_instance_file,
-    set_agents_layer_state, RegisteredProfileProblemKind, AGENTS_INSTANCE_KEYS,
+    capture_registered_profile_gate, collect_registered_profile_gate, duplicate_profile_document,
+    physical_profile_rows, read_agents_instance_file, recheck_registered_profile_gate,
+    registered_profile_raw_gate, save_agents_instance_file, set_agents_layer_state,
+    RegisteredProfileProblemKind,
 };
 #[cfg(test)]
 use agent_schema::CONFIGURATION_COMMAND_PAIRS;
 #[cfg(test)]
 pub(crate) use agents_layer::AgentsLayerState;
 #[cfg(test)]
-use load::{legacy_profiles_shape_present, replace_project_projection, rotate_settings_backups};
+use atomic_writer::{next_settings_save_op_id, write_value_atomic};
+#[cfg(test)]
+use backup::rotate_settings_backups;
+#[cfg(test)]
+pub(crate) use field::ProjectWriteMode;
+#[cfg(test)]
+use field::{
+    MainWindowPlacementWriteMode, TerminalSnapshotGateWriteMode, FIELD_ARCHIVED,
+    FIELD_ARCHIVED_REL, FIELD_MAIN_DISPLAY_STATE, FIELD_MAIN_GEOMETRY, FIELD_PROJECT_PATH,
+    FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,
+    FIELD_TERMINAL_SNAPSHOTS_ENABLED,
+};
+use lock::SettingsFileLock;
 #[cfg(not(test))]
 use naming::settings_path;
 #[cfg(test)]
-pub(crate) use project_path::{
-    apply_project_decode_to_value, decode_project_state, ProjectWriteMode,
+use naming::{agents_instance_path, AGENTS_INSTANCE_KEYS};
+#[cfg(test)]
+pub(crate) use overlay::{
     OVERLAY_DERIVED_ID_CLOSURES, OVERLAY_INELIGIBLE_DISK_KEYS, OVERLAY_INELIGIBLE_LEGACY_KEYS,
     OVERLAY_KEY_MAIN_ALWAYS_ON_TOP, OVERLAY_KEY_MAIN_DISPLAY_STATE, OVERLAY_KEY_MAIN_GEOMETRY,
     OVERLAY_KEY_MAIN_ZOOM, OVERLAY_KEY_RESTORE_COORDINATOR_WAKE_STATE,
 };
+#[cfg(test)]
+use project_path::replace_project_projection;
+#[cfg(test)]
+pub(crate) use project_path::{apply_project_decode_to_value, decode_project_state};
 use project_path::{
     apply_selected_project_state, select_project_source_at_locked_path,
     ProjectPathsWriteTransaction,
@@ -288,18 +323,18 @@ use project_path::{
 use project_path::{
     empty_project_transaction, ensure_project_paths_migrated_at_labeled_path, project_paths_path,
     select_project_source_at_labeled_path_with_limit, select_project_source_locked,
-    validate_non_project_settings, MainWindowPlacementWriteMode, TerminalSnapshotGateWriteMode,
-    FIELD_ARCHIVED, FIELD_ARCHIVED_REL, FIELD_MAIN_DISPLAY_STATE, FIELD_MAIN_GEOMETRY,
-    FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,
-    FIELD_TERMINAL_SNAPSHOTS_ENABLED,
 };
+use save::read_disk_object_for_write_typed;
 #[cfg(test)]
-use save::{
-    io_error_kind_as_str, next_settings_save_op_id, report_settings_save_error,
-    save_settings_value_with_startup, write_value_atomic, SettingsSaveCause, SettingsSaveError,
+use save::save_settings_value_with_startup;
+#[cfg(test)]
+use save::validate_non_project_settings;
+use save_error::SettingsSaveStage;
+#[cfg(test)]
+use save_error::{
+    io_error_kind_as_str, report_settings_save_error, SettingsSaveCause, SettingsSaveError,
     SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveReportSurface,
 };
-use save::{read_disk_object_for_write_typed, SettingsFileLock, SettingsSaveStage};
 pub use schema::{resolve_auto_self_clear, AppSettings, CodingAgentProfilesConfig};
 #[cfg(test)]
 use serde_json::Value;

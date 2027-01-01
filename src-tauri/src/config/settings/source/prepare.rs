@@ -14,15 +14,15 @@ use super::super::agent::retain_configuration_commands;
 #[cfg(test)]
 use super::super::agent_schema::CONFIGURATION_COMMAND_PAIRS;
 #[cfg(test)]
+use super::super::overlay::OVERLAY_DERIVED_ID_CLOSURES;
+#[cfg(test)]
+use super::super::overlay::OVERLAY_INELIGIBLE_DISK_KEYS;
+#[cfg(test)]
+use super::super::overlay::OVERLAY_INELIGIBLE_LEGACY_KEYS;
+#[cfg(test)]
 use super::super::project_path::apply_project_decode_to_value;
 #[cfg(test)]
 use super::super::project_path::production_instance_base;
-#[cfg(test)]
-use super::super::project_path::OVERLAY_DERIVED_ID_CLOSURES;
-#[cfg(test)]
-use super::super::project_path::OVERLAY_INELIGIBLE_DISK_KEYS;
-#[cfg(test)]
-use super::super::project_path::OVERLAY_INELIGIBLE_LEGACY_KEYS;
 #[cfg(test)]
 use super::super::project_state as projects;
 #[cfg(test)]

@@ -3,7 +3,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::config::instance_artifacts as names;
+use crate::config::instance_artifacts::{self as names, AGENTS_INSTANCE_FILE_NAME};
 use crate::filesystem::naming_journal;
 
 pub(crate) fn settings_path() -> Option<PathBuf> {
@@ -252,4 +252,13 @@ fn instance_families_summary(
         summary.push_str(&format!(", set aside: {}", set_aside.join(", ")));
     }
     summary
+}
+
+/// The two top-level groups that live in `agents.30.instance.no-git.json`
+/// instead of the settings file. Serde names, so the file reuses the settings shape.
+pub(crate) const AGENTS_INSTANCE_KEYS: [&str; 2] = ["agents", "codingAgentProfiles"];
+
+/// The agents file sits beside the settings file.
+pub(crate) fn agents_instance_path(settings_path: &Path) -> PathBuf {
+    settings_path.with_file_name(AGENTS_INSTANCE_FILE_NAME)
 }

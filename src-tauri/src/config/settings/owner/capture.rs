@@ -3,14 +3,18 @@
 //! and composes them into `AppSettings` through the same parsers the loaders use.
 //! Never creates directories, migrates or writes. Locking and lifecycle live in `owner.rs`.
 
-use super::super::agent::{agents_instance_path, parse_agents_instance_contents};
+use super::super::agent::parse_agents_instance_contents;
 use super::super::agent_schema::CONFIGURATION_COMMAND_PAIRS;
+use super::super::field::SETTINGS_CAPTURE_LIMIT;
 use super::super::load::compose_settings_parts;
-use super::super::project_path::{
-    project_paths_path, raw_project_source_from_bytes, select_project_source_from_raw,
+use super::super::naming::agents_instance_path;
+use super::super::overlay::{
     OVERLAY_DERIVED_ID_CLOSURES, OVERLAY_INELIGIBLE_DISK_KEYS, OVERLAY_INELIGIBLE_LEGACY_KEYS,
 };
-use super::super::save::{io_error_kind_as_str, SettingsSaveError};
+use super::super::project_path::{
+    project_paths_path, raw_project_source_from_bytes, select_project_source_from_raw,
+};
+use super::super::save_error::{io_error_kind_as_str, SettingsSaveError};
 use super::super::schema::{
     repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
     AppSettings,
@@ -69,8 +73,6 @@ pub(crate) struct CapturedSettingsSources {
     pub(crate) agents: CapturedSource,
     pub(crate) overlay: CapturedSource,
 }
-
-pub(crate) const SETTINGS_CAPTURE_LIMIT: usize = 16 * 1024 * 1024;
 
 pub(crate) fn capture_source_file(
     path: &Path,

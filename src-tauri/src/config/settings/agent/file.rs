@@ -23,8 +23,7 @@ use super::super::agent_schema::{
 };
 use super::super::agent_schema::{CodingAgentEnv, ProfileCellConfig};
 use super::super::field::ConfigSeedConfig;
-use super::super::load::validate_config_seed_dest;
-use super::super::owner::SETTINGS_CAPTURE_LIMIT;
+use super::super::field::SETTINGS_CAPTURE_LIMIT;
 use super::super::schema::{AppSettings, CodingAgentProfilesConfig};
 use super::super::source::{
     decode_registered_raw, refresh_agent_id_hashes, refresh_pair_id_hashes, source_bytes_revision,
@@ -33,6 +32,7 @@ use super::super::source::{
 };
 use super::super::source::{pair_identity, pair_identity_debug};
 use super::super::source_ref::{SourceKind, SourceRef, SourceScope};
+use super::super::validate::validate_config_seed_dest;
 use super::profile::PhysicalProfileSets;
 use super::{
     duplicate_profile_document, physical_profile_sets, profile_container,
