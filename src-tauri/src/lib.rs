@@ -123,6 +123,7 @@ pub(crate) use restore::{
     RestoreObserverStartBarrier,
 };
 pub use startup::{log_naming_migration_summary, preflight_config_startup, StartupError};
+#[cfg(test)]
 pub(crate) use web_server::WEB_SERVER_START_CANCELLED;
 pub use web_server::{
     ApiServerHandle, ApiServerTask, WebServerHandle, WebServerLifecycle,
@@ -573,30 +574,6 @@ impl<R: tauri::Runtime> loops::non_stop_watchdog::WatchdogHost for tauri::AppHan
         future: std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'static>>,
     ) {
         drop(tauri::async_runtime::spawn(future));
-    }
-}
-
-impl web_server::ServerTask {
-    pub(crate) fn from_native(join: tauri::async_runtime::JoinHandle<()>) -> Self {
-        let abort = join.inner().abort_handle();
-        Self::new(
-            Box::pin(async move { join.await.map_err(|e| e.to_string()) }),
-            abort,
-        )
-    }
-}
-
-impl ApiServerTask {
-    pub fn new(
-        join: tauri::async_runtime::JoinHandle<()>,
-        shutdown: tokio_util::sync::CancellationToken,
-        bound_addr: std::net::SocketAddr,
-    ) -> Self {
-        Self::from_task(
-            web_server::ServerTask::from_native(join),
-            shutdown,
-            bound_addr,
-        )
     }
 }
 

@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, Emitter, Manager, State};
 use uuid::Uuid;
 
+use crate::app_state::DetachedSessionsState;
 use crate::config::settings::{AppSettings, MainWindowDisplayState, WindowGeometry};
 use crate::session::manager::{CommitDecision, LifecycleMutations, SessionManager};
 use crate::session::selection::{
@@ -24,7 +25,6 @@ use crate::window::{
     resource_monitor_placement_for_main, MonitorWorkArea, PhysicalWindowRect, MAIN_WINDOW_LABEL,
     RESOURCE_MONITOR_MIN_HEIGHT, RESOURCE_MONITOR_WINDOW_LABEL,
 };
-use crate::DetachedSessionsState;
 use webview_data::InstanceDataDir;
 #[cfg(test)]
 #[derive(Default)]
