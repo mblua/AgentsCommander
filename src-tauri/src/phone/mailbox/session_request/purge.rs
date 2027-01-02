@@ -5,7 +5,7 @@
 
 use crate::filesystem::phone_mailbox as mailbox_disk;
 use crate::phone::mailbox::handoff::PURGE_WG_ACTION;
-use crate::phone::mailbox::poller::{PurgeDecision, PurgeGatePeer, PurgeGateSession};
+use crate::phone::mailbox::purge_gate::{PurgeDecision, PurgeGatePeer, PurgeGateSession};
 use crate::phone::mailbox::settle::filter_sessions_by_fqn;
 use crate::phone::mailbox::teardown;
 use crate::phone::types::OutboxMessage;
@@ -166,7 +166,7 @@ pub(crate) fn dry_run_response(
         "would_purge": decision.passed,
         "peers": decision.peers.iter().map(|p| serde_json::json!({
             "name": p.fqn,
-            "purgeable": p.purgeable,
+            "purgeable": p.purgeable(),
             "idle_ms": p.idle_ms,
             "silence_ms": p.silence_ms,
             "watcher_idle": p.watcher_idle,
@@ -192,8 +192,8 @@ pub(crate) fn busy_response(
         "quiet_period_ms": quiet.as_millis() as u64,
         "peers": decision.peers.iter().map(|p| serde_json::json!({
             "name": p.fqn,
-            "outcome": p.outcome,
-            "purgeable": p.purgeable,
+            "outcome": p.outcome.as_str(),
+            "purgeable": p.purgeable(),
             "idle_ms": p.idle_ms,
             "silence_ms": p.silence_ms,
             "watcher_idle": p.watcher_idle,
@@ -289,7 +289,7 @@ pub(crate) fn completion_response(
                 "name": p.fqn,
                 "outcome": outcome,
                 "session_ids": p.session_ids,
-                "purgeable": p.purgeable,
+                "purgeable": p.purgeable(),
             })
         }).collect::<Vec<_>>(),
     })

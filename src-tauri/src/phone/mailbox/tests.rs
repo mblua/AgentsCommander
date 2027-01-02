@@ -57,7 +57,7 @@ use crate::phone::mailbox::handoff::{
     ForgottenSummary, SettleAction, WakeAction, SELF_FORGET_SUMMARY_MAX_CHARS,
 };
 use crate::phone::mailbox::notice::OutboxOrigin;
-use crate::phone::mailbox::poller::{evaluate_gate, PurgeGatePeer, PurgeGateSession};
+use crate::phone::mailbox::purge_gate::{evaluate_gate, PurgeGatePeer, PurgeGateSession};
 use crate::phone::mailbox::settle::{
     err_is_pty_session_missing, filter_sessions_by_fqn, live_settle_action, live_wake_route,
     self_clear_gate_advance, settle_tick, wait_for_restore_or_session, wake_settle_ready,

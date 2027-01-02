@@ -1,5 +1,5 @@
 use super::*;
-use crate::phone::mailbox::poller::evaluate_gate;
+use crate::phone::mailbox::purge_gate::evaluate_gate;
 use crate::pty::idle_detector::PurgeReadiness;
 use serde_json::{json, Value};
 

@@ -642,7 +642,10 @@ fn gate_rejects_when_any_peer_busy() {
     let decision = evaluate_gate(&[peer_a, peer_b], quiet);
     assert!(!decision.passed, "gate must reject when a peer is busy");
     assert!(
-        !decision.peers.iter().any(|p| p.outcome == "closed"),
+        !decision
+            .peers
+            .iter()
+            .any(|p| p.outcome.as_str() == "closed"),
         "no peer should be 'closed' on a rejected gate"
     );
 }
@@ -660,7 +663,7 @@ fn gate_treats_no_live_session_peer_as_purgeable() {
         decision.passed,
         "a peer with no live sessions is vacuously purgeable"
     );
-    assert!(decision.peers[0].purgeable);
+    assert!(decision.peers[0].purgeable());
 }
 
 #[test]
@@ -679,7 +682,8 @@ fn gate_reports_untracked_not_busy() {
     let decision = evaluate_gate(&[peer], quiet);
     assert!(!decision.passed);
     assert_eq!(
-        decision.peers[0].outcome, "untracked",
+        decision.peers[0].outcome.as_str(),
+        "untracked",
         "a live record with activity_age: None must be 'untracked', not 'busy'"
     );
 }
@@ -758,7 +762,8 @@ fn gate_reports_busy_when_same_peer_has_busy_and_resize_unsettled_sessions() {
 
     assert!(!decision.passed);
     assert_eq!(
-        decision.peers[0].outcome, "busy",
+        decision.peers[0].outcome.as_str(),
+        "busy",
         "resize_unsettled must not mask a busy live session on the same peer"
     );
 }

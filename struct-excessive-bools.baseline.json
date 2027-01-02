@@ -129,13 +129,6 @@
       ]
     },
     {
-      "id": "rust:src-tauri/src/phone/mailbox/poller.rs::PurgePeerResult",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
       "id": "rust:src-tauri/src/phone/mailbox/pty_claim.rs::InternalSystemBookkeeping",
       "platforms": [
         "linux",
