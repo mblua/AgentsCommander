@@ -1,17 +1,11 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::super::agent::physical_profile_rows;
-use super::super::agent::project_physical_profiles;
-use super::super::agent::registered_profiles_for_read;
 use super::super::agent_schema::is_valid_profile_letter;
 use super::super::agent_schema::raw_configuration_command;
 use super::super::agent_schema::AgentConfig;
 use super::super::agent_schema::CodingAgentEnv;
 use super::super::agent_schema::ProfileCellConfig;
 use super::super::schema::CodingAgentProfilesConfig;
-use super::source_bytes_revision;
-use super::SourceCoordinationError;
-use super::SourceRevision;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Map;
@@ -535,63 +529,6 @@ pub(crate) fn identity_violation_message(
     )
 }
 
-#[allow(
-    clippy::unwrap_used,
-    reason = "both projections always build a JSON object"
-)]
-pub(crate) fn validate_physical_identity_delta(
-    before: &Map<String, Value>,
-    after: &Map<String, Value>,
-    configurations_editable: bool,
-    profiles_editable: bool,
-) -> Result<(), String> {
-    let project = |groups: &Map<String, Value>| {
-        let source = Value::Object(groups.clone());
-        if physical_profile_rows(&source, true).is_err() {
-            Ok(registered_profiles_for_read(&source))
-        } else {
-            project_physical_profiles(&source, true)
-        }
-    };
-    let before_view = project(before)?;
-    let after_view = project(after)?;
-    let old = physical_identity_violations(
-        before_view.as_object().unwrap(),
-        configurations_editable,
-        profiles_editable,
-    )?;
-    let new = physical_identity_violations(
-        after_view.as_object().unwrap(),
-        configurations_editable,
-        profiles_editable,
-    )?;
-    for (signature, (count, error)) in &new {
-        if *count > old.get(signature).map_or(0, |(count, _)| *count) {
-            let mut error = error.clone();
-            // A prepended new row must still name an incumbent from BEFORE.
-            if let PhysicalIdentityViolation::Configuration(pair) = signature {
-                let incumbent = before
-                    .get("agents")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|raw| serde_json::from_value::<AgentConfig>(raw.clone()).ok())
-                    .find(|agent| {
-                        pair.contains(&(
-                            agent.id.clone(),
-                            configuration_identity_preimage(&agent.command, &agent.envs),
-                        ))
-                    });
-                if let Some(incumbent) = incumbent {
-                    error.existing_name = incumbent.label;
-                }
-            }
-            return Err(identity_violation_message(signature, &error, &new));
-        }
-    }
-    Ok(())
-}
-
 /// Caller excludes the edited entry and supplies incumbent persisted names.
 /// This computes a proposed name only; notices belong after the later commit.
 pub fn identity_persisted_name(name: &str, occupied: &[String]) -> String {
@@ -611,18 +548,4 @@ pub fn identity_persisted_name(name: &str, occupied: &[String]) -> String {
         }
         suffix += 1;
     }
-}
-
-#[allow(
-    dead_code,
-    reason = "used by the dormant source transition (#2897) and tests"
-)]
-pub(crate) fn source_transition_digest<T: Serialize>(
-    value: &T,
-) -> Result<String, SourceCoordinationError> {
-    let bytes = serde_json::to_vec(value).map_err(|_| SourceCoordinationError::Invalid)?;
-    let SourceRevision::Bytes { sha256 } = source_bytes_revision(&bytes) else {
-        unreachable!("source_bytes_revision always returns SourceRevision::Bytes")
-    };
-    Ok(sha256)
 }

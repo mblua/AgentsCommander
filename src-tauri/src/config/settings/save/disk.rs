@@ -38,7 +38,8 @@ use super::super::schema::{
     AppSettings,
 };
 use super::super::source::{refresh_agent_id_hashes, refresh_pair_id_hashes};
-use super::{read_disk_object_for_write_typed, save_settings_value_locked};
+use super::disk_gate::read_disk_object_for_write_typed;
+use super::save_settings_value_locked;
 use crate::config::local_overlay::LocalSettingsOverlay;
 use crate::logging::payload_panic::{catch_payload_unwind, collapse_payload_task};
 use serde_json::{Map, Value};

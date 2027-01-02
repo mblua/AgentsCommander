@@ -15,16 +15,12 @@ use super::super::field::{
     MainWindowPlacementWriteMode, ProjectWriteMode, TerminalSnapshotGateWriteMode,
     FIELD_MAIN_DISPLAY_STATE, FIELD_MAIN_GEOMETRY, FIELD_TERMINAL_SNAPSHOTS_ENABLED,
 };
-#[cfg(test)]
-use super::super::load::SETTINGS_PRESERVE_LOCK_HOOK;
-use super::super::lock::SettingsFileLock;
 use super::super::naming::{agents_instance_path, AGENTS_INSTANCE_KEYS};
 use super::super::project_path::replace_project_projection;
 use super::super::save_error::{
     SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage,
 };
 use super::super::schema::{source_general_field_names, AppSettings};
-use super::save_settings_value_locked_with_startup;
 use crate::config::local_overlay::LocalSettingsOverlay;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
@@ -120,65 +116,6 @@ pub(crate) fn preflight_duplicate_agents(
     )
     .map_err(rejected)?;
     Ok(candidate.get("agents").cloned())
-}
-
-/// the project-aware atomic writer. Builds the output object per `mode`,
-/// writes it atomically, then re-decodes the exact written value so the returned
-/// `AppSettings` carries fresh runtime projections + hidden state (never the
-/// possibly-stale caller state). See §4.2/§4.3.
-pub(crate) fn save_settings_value(
-    settings: &AppSettings,
-    path: &Path,
-    mode: ProjectWriteMode,
-) -> Result<AppSettings, SettingsSaveError> {
-    save_settings_value_with_startup(settings, path, mode, None)
-}
-
-pub(crate) fn save_settings_value_with_startup(
-    settings: &AppSettings,
-    path: &Path,
-    mode: ProjectWriteMode,
-    startup: Option<&StartupAgentRows>,
-) -> Result<AppSettings, SettingsSaveError> {
-    let _lock = SettingsFileLock::acquire_contextual(
-        path,
-        std::time::Duration::from_secs(2),
-        "save_settings_value",
-    )?;
-    #[cfg(test)]
-    SETTINGS_PRESERVE_LOCK_HOOK.with(|hook| {
-        if let Some(callback) = hook.borrow().as_ref() {
-            callback(path);
-        }
-    });
-    save_settings_value_locked_with_startup(
-        settings,
-        path,
-        mode,
-        TerminalSnapshotGateWriteMode::Preserve,
-        MainWindowPlacementWriteMode::Preserve,
-        startup,
-    )
-}
-
-/// Locked half of the project-aware writer. Assumes `settings.json.lock` is
-/// already held by the caller (both production entry points acquire it before
-/// reaching here), and performs #2058 backup rotation after a successful write.
-pub(crate) fn save_settings_value_locked(
-    settings: &AppSettings,
-    path: &Path,
-    mode: ProjectWriteMode,
-    terminal_snapshot_gate_mode: TerminalSnapshotGateWriteMode,
-    main_window_placement_mode: MainWindowPlacementWriteMode,
-) -> Result<AppSettings, SettingsSaveError> {
-    save_settings_value_locked_with_startup(
-        settings,
-        path,
-        mode,
-        terminal_snapshot_gate_mode,
-        main_window_placement_mode,
-        None,
-    )
 }
 
 #[allow(

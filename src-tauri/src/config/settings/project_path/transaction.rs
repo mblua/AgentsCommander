@@ -4,9 +4,9 @@
 //! `repair_fresh_project_paths_at_path` runs the fresh-state repair.
 //! Source selection and migration live in `project_path/migration.rs`.
 
-use super::super::agent::refresh_coding_agent_identity_at_locked_path;
 use super::super::atomic_writer::write_value_atomic;
 use super::super::save::project_lists_from_projection;
+use super::super::save::refresh_coding_agent_identity_at_locked_path;
 use super::super::save_error::{
     report_settings_save_error, SettingsSaveError, SettingsSaveReportSurface, SettingsSaveStage,
 };
