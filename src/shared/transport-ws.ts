@@ -223,7 +223,7 @@ export class WsTransport implements Transport {
         try {
           cb(payload);
         } catch (e) {
-          console.error(`[ws-transport] Listener error for ${eventName}:`, e);
+          console.error("[ws-transport] Listener error:", eventName.replace(/[\r\n]/g, " "), e);
         }
       }
     }

@@ -384,6 +384,9 @@ describe("WsTransport listener isolation", () => {
 
       socket.message(JSON.stringify({ event: "listener_isolation", payload: { ok: true } }));
       expect(seen).toEqual([{ ok: true }]);
+      expect(consoleError.mock.calls).toEqual([
+        ["[ws-transport] Listener error:", "listener_isolation", new Error("listener boom")],
+      ]);
 
       const call = trackInvoke(transport.invoke("get_settings"));
       await flushInvoke();

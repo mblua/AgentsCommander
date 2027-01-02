@@ -12,7 +12,9 @@ const matrix = path.join(ac, '_agent_t');
 fs.mkdirSync(hooks, { recursive: true });
 fs.mkdirSync(matrix, { recursive: true });
 const source = path.join(__dirname, '..', 'docs', 'integrations', 'rtk', 'claude', 'hooks');
-for (const name of ['ac_rtk_shared.js', 'ac_rtk_claude_Bash.js', 'ac_rtk_claude_PowerShell.js']) {
+const HOOKS = ['ac_rtk_shared.js', 'ac_rtk_claude_Bash.js', 'ac_rtk_claude_PowerShell.js',
+  'ac_rtk_claude_Tools.js'];
+for (const name of HOOKS) {
   fs.copyFileSync(path.join(source, name), path.join(hooks, name));
 }
 const { NAG } = require(path.join(hooks, 'ac_rtk_shared.js'));
@@ -48,4 +50,41 @@ test('Bash leaves a builtin untouched and logs exactly one ignored command', () 
   assert.equal(run('Bash', 'cd x'), '');
   const log = fs.readFileSync(path.join(matrix, 'rtk-ignored-tools-claude.md'), 'utf8');
   assert.match(log, /^\d{8}_\d{6} Bash: cd x\r?\n$/);
+});
+
+function runTools(event, home, temp) {
+  const result = spawnSync(process.execPath, [path.join(hooks, 'ac_rtk_claude_Tools.js')], {
+    input: JSON.stringify({ hook_event_name: event, tool_name: 'Read', tool_use_id: 'call-1' }),
+    encoding: 'utf8',
+    timeout: 20000,
+    env: { ...process.env, HOME: home, USERPROFILE: home, TMPDIR: temp, TEMP: temp, TMP: temp,
+      RTK_DB_PATH: '' },
+  });
+  assert.ifError(result.error);
+  assert.deepEqual([result.status, result.stdout, result.stderr], [0, '', '']);
+}
+
+test('Tools keeps its marks in the home folder and nothing in the shared temp folder', () => {
+  const home = path.join(root, 'home');
+  const temp = path.join(root, 'temp');
+  const shared = path.join(temp, 'ac-rtk-claude-tools');
+  fs.mkdirSync(home);
+  fs.mkdirSync(shared, { recursive: true });
+  const foreign = path.join(shared, 'foreign');
+  fs.writeFileSync(foreign, 'x');
+  const old = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  fs.utimesSync(foreign, old, old);
+
+  const marks = path.join(home, '.cache', 'ac-rtk-claude-tools');
+  runTools('PreToolUse', home, temp);
+  assert.deepEqual(fs.readdirSync(marks), ['call-1']);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(marks).mode & 0o777, 0o700);
+  assert.deepEqual(fs.readdirSync(shared), ['foreign']);
+
+  fs.writeFileSync(path.join(marks, 'stale'), '1');
+  fs.utimesSync(path.join(marks, 'stale'), old, old);
+  runTools('PostToolUse', home, temp);
+  assert.deepEqual(fs.readdirSync(marks), ['stale']);
+  runTools('PreToolUse', home, temp);
+  assert.deepEqual(fs.readdirSync(marks), ['call-1']);
 });
