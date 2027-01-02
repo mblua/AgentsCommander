@@ -155,9 +155,66 @@ impl ResolvedPair {
     }
 }
 
+/// What lets a Reconcile write replace the groups on disk. The runtime lists and the
+/// repairs of a decoded file never count together, so they are one value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriteAuthority {
+    /// The state was built from the runtime lists: a direct-constructed
+    /// `AppSettings`, or an explicit project mutation. Both groups are written from
+    /// this state, never copied from disk.
+    Runtime,
+    /// The state was decoded from disk: a group is written only when it has a
+    /// dirty, eligible repair.
+    Decoded {
+        active_repair: bool,
+        archived_repair: bool,
+    },
+}
+
+impl WriteAuthority {
+    /// Decoded from disk, with nothing to repair.
+    pub(crate) const NO_REPAIR: Self = Self::Decoded {
+        active_repair: false,
+        archived_repair: false,
+    };
+
+    /// The active group has a repair of the decoded file to write.
+    pub(crate) const fn has_active_repair(self) -> bool {
+        matches!(
+            self,
+            Self::Decoded {
+                active_repair: true,
+                ..
+            }
+        )
+    }
+    /// The archived group has a repair of the decoded file to write.
+    pub(crate) const fn has_archived_repair(self) -> bool {
+        matches!(
+            self,
+            Self::Decoded {
+                archived_repair: true,
+                ..
+            }
+        )
+    }
+    pub(crate) const fn may_write_active(self) -> bool {
+        matches!(self, Self::Runtime) || self.has_active_repair()
+    }
+    pub(crate) const fn may_write_archived(self) -> bool {
+        matches!(self, Self::Runtime) || self.has_archived_repair()
+    }
+}
+
+impl Default for WriteAuthority {
+    fn default() -> Self {
+        Self::NO_REPAIR
+    }
+}
+
 /// Hidden persisted project-path state carried on `AppSettings` behind an
 /// `Arc` (`#[serde(skip)]`). Retains every resolved pair's source/order/raw
-/// values/selected path/identity/issue and the reconcile-eligibility bits, so
+/// values/selected path/identity/issue and the write authority, so
 /// writers can rebuild companion arrays and the snapshot can report issues
 /// without re-reading disk. Mutators use `Arc::make_mut` for copy-on-write.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -172,26 +229,12 @@ pub(crate) struct ProjectPathPersistenceState {
     pub active_registration_count: usize,
     /// Merged logical archived registration count.
     pub archived_registration_count: usize,
-    /// Whether the active plural companion array was present & aligned on disk.
-    pub active_companion_present: bool,
-    /// Whether the archived plural companion array was present & aligned on disk.
-    pub archived_companion_present: bool,
-    /// Whether a genuinely-different singular is appended to the active group.
-    pub has_genuine_singular: bool,
-    /// Whether the active group has a dirty, eligible repair to write.
-    pub active_reconcile_eligible: bool,
-    /// Whether the archived group has a dirty, eligible repair to write.
-    pub archived_reconcile_eligible: bool,
+    /// What a Reconcile write may replace on disk.
+    pub write_authority: WriteAuthority,
     /// Structural-schema corruptions found in the raw fields. Any entry blocks
     /// all reconciliation and project-list mutation while unrelated preserve
     /// saves remain allowed.
     pub structural_issues: Vec<StructuralIssue>,
-    /// Set for a state synthesized from a direct-constructed `AppSettings`'s
-    /// runtime lists (no decoder-produced hidden state). Such a state is legacy
-    /// runtime-authoritative: a Reconcile write emits its groups verbatim rather
-    /// than copying disk, matching the earlier verbatim-writer behavior until the
-    /// explicit mutators maintain a real hidden state.
-    pub runtime_authoritative: bool,
 }
 
 impl ProjectPathPersistenceState {
@@ -441,10 +484,14 @@ pub(crate) fn resolve_registrations(
     dedupe_selected(&mut active, &mut archived);
 
     // Reconcile eligibility per group (§4.2).
-    let active_reconcile_eligible =
-        group_reconcile_eligible(&active, active_companion_present, genuine_singular);
-    let archived_reconcile_eligible =
-        group_reconcile_eligible(&archived, archived_companion_present, false);
+    let write_authority = WriteAuthority::Decoded {
+        active_repair: group_reconcile_eligible(
+            &active,
+            active_companion_present,
+            genuine_singular,
+        ),
+        archived_repair: group_reconcile_eligible(&archived, archived_companion_present, false),
+    };
 
     let selected_head = active.iter().find_map(|p| p.selected.clone());
 
@@ -456,13 +503,8 @@ pub(crate) fn resolve_registrations(
         selected_head,
         active_registration_count,
         archived_registration_count,
-        active_companion_present,
-        archived_companion_present,
-        has_genuine_singular: genuine_singular,
-        active_reconcile_eligible,
-        archived_reconcile_eligible,
+        write_authority,
         structural_issues: Vec::new(),
-        runtime_authoritative: false,
     }
 }
 

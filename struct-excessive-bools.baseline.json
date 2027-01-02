@@ -87,13 +87,6 @@
       ]
     },
     {
-      "id": "rust:src-tauri/src/config/settings/project_state.rs::ProjectPathPersistenceState",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
       "id": "rust:src-tauri/src/config/settings/schema.rs::AppSettings",
       "platforms": [
         "linux",
