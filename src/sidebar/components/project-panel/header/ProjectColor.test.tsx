@@ -75,7 +75,7 @@ async function palette(root = path) {
   contextMenu(header(root));
   await tick();
   button("", root).click();
-  await waitFor(() => expect(menu().querySelector('[role="status"]')).toBeNull());
+  await waitFor(() => expect(menu().querySelector("output")).toBeNull());
 }
 
 function escape() {

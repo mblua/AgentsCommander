@@ -3,7 +3,7 @@
 // `restart_session` reject with the backend's unresolved-reference string (or
 // resolve), triggers the restart, and asserts the toast or its absence.
 import type { JSX } from "solid-js";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect } from "vitest";
 import ToastHost from "../../shared/components/ToastHost";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
@@ -39,16 +39,13 @@ async function expectNoToastAfterRestart(fake: FakeTransport): Promise<void> {
 }
 
 export interface RestartToastCase {
-  failName: string;
-  okName: string;
   setup: (fake: FakeTransport) => void;
   ui: () => JSX.Element;
   trigger: (root: HTMLElement) => Promise<void>;
 }
 
-/** Registers the failure test and its absence leg (a successful restart shows
- *  no toast, so the failure test cannot pass by toasting unconditionally). */
-export function describeRestartToast(c: RestartToastCase): void {
+/** Registers the DOM stub and store reset hooks shared by restart-toast suites. */
+export function setupRestartToastHooks(): void {
   let cleanupDom: (() => void) | null = null;
 
   beforeEach(() => {
@@ -62,30 +59,33 @@ export function describeRestartToast(c: RestartToastCase): void {
     resetUiStoresForTests();
     document.body.replaceChildren();
   });
+}
 
-  for (const outcome of ["reject", "resolve"] as const) {
-    it(outcome === "reject" ? c.failName : c.okName, async () => {
-      const fake = new FakeTransport();
-      c.setup(fake);
-      if (outcome === "reject") fake.reject("restart_session", UNRESOLVED_REJECT);
-      else fake.resolve("restart_session", session());
-      const rendered = renderWithFakeTransport(
-        () => (
-          <>
-            {c.ui()}
-            <ToastHost />
-          </>
-        ),
-        fake,
-      );
-      try {
-        await c.trigger(rendered.root);
-        if (outcome === "reject") await expectPlainErrorToast();
-        else await expectNoToastAfterRestart(fake);
-        expect(fake.callsFor("restart_session")).toHaveLength(1);
-      } finally {
-        rendered.cleanup();
-      }
-    });
+/** Runs one restart-toast leg (failure toast or silent success) and returns the
+ *  number of `restart_session` IPC calls made. */
+export async function runRestartToastCase(
+  c: RestartToastCase,
+  outcome: "reject" | "resolve",
+): Promise<number> {
+  const fake = new FakeTransport();
+  c.setup(fake);
+  if (outcome === "reject") fake.reject("restart_session", UNRESOLVED_REJECT);
+  else fake.resolve("restart_session", session());
+  const rendered = renderWithFakeTransport(
+    () => (
+      <>
+        {c.ui()}
+        <ToastHost />
+      </>
+    ),
+    fake,
+  );
+  try {
+    await c.trigger(rendered.root);
+    if (outcome === "reject") await expectPlainErrorToast();
+    else await expectNoToastAfterRestart(fake);
+    return fake.callsFor("restart_session").length;
+  } finally {
+    rendered.cleanup();
   }
 }

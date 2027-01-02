@@ -71,6 +71,7 @@ describe("SettingsModal shared identity warning", () => {
     const root = rendered.root;
     try {
       await waitFor(() => expect(q(root, "settings.agentRow.2")).toBeTruthy());
+      expect(warning(root, 0)?.tagName).toBe("OUTPUT");
       expect(warning(root, 0)?.textContent).toContain("Same command and envs as just codex");
       expect(warning(root, 1)?.textContent).toContain("Same command and envs as Codex 2");
       expect(warning(root, 2)).toBeNull();

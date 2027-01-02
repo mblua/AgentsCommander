@@ -120,17 +120,16 @@ const WebServerTelegramAction: Component<WebServerTelegramActionProps> = (props)
       </button>
       <Show when={feedback()}>
         {(item) => (
-          <div
+          <output
             class={
               item().tone === "ok"
                 ? "webserver-telegram-status ok"
                 : "webserver-telegram-status err"
             }
             data-ac-testid="titlebar.webserver.telegramStatus"
-            role="status"
           >
             {item().text}
-          </div>
+          </output>
         )}
       </Show>
     </>

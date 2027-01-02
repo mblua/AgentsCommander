@@ -1118,7 +1118,7 @@ const WatchersApp: Component<{ initialSessionId?: string }> = (props) => {
 function watcherHue(watcherId: string): number {
   let hash = 0;
   for (let i = 0; i < watcherId.length; i += 1) {
-    hash = (hash * 31 + watcherId.charCodeAt(i)) % 360;
+    hash = (hash * 31 + (watcherId.codePointAt(i) ?? 0)) % 360;
   }
   return hash;
 }

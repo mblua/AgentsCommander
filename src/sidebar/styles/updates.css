@@ -146,6 +146,7 @@ html.light-theme .updates-count.zero {
 }
 
 .updates-empty {
+  display: block;
   padding: 26px 18px;
   text-align: center;
   color: var(--sidebar-fg-dim);

@@ -75,7 +75,6 @@ const RTK_CMD = fs.existsSync(WRAPPER) ? WRAPPER : "rtk";
 // segment through the wrapper. Consumes whole separator runs (`&&`, `||`,
 // `;`, `|`) so compound syntax survives, and masks quoted regions so `rtk`
 // inside a string literal is never rewritten.
-const SEGMENT_RTK = /(^|[;&|]+)\s*rtk\s+/g;
 type QuoteState = { inS: boolean; inD: boolean; esc: boolean };
 
 // One step of the quote/escape scanner: whether `ch` is quoted, and the state
@@ -106,16 +105,55 @@ function overlapsQuoted(quoted: Set<number>, start: number, len: number): boolea
   return false;
 }
 
+function isSeparator(ch: string): boolean {
+  return ch === ";" || ch === "&" || ch === "|";
+}
+
+function skipSpaces(cmd: string, from: number): number {
+  let i = from;
+  while (i < cmd.length && /\s/.test(cmd[i])) i++;
+  return i;
+}
+
+function matchRtkToken(cmd: string, from: number): number {
+  const rtkStart = skipSpaces(cmd, from);
+  if (!cmd.startsWith("rtk", rtkStart)) return -1;
+  const afterRtk = rtkStart + 3;
+  const end = skipSpaces(cmd, afterRtk);
+  return end > afterRtk ? end : -1;
+}
+
+function findNextRtkSegment(
+  cmd: string,
+  from: number,
+): { start: number; sepEnd: number; end: number } | null {
+  let i = from;
+  while (i < cmd.length) {
+    let sepEnd = i;
+    while (sepEnd < cmd.length && isSeparator(cmd[sepEnd])) sepEnd++;
+    if (sepEnd > i || i === 0) {
+      const end = matchRtkToken(cmd, sepEnd);
+      if (end !== -1) return { start: i, sepEnd, end };
+    }
+    i = sepEnd > i ? sepEnd : i + 1;
+  }
+  return null;
+}
+
 const routeRtk = (cmd: string): string => {
   const quoted = quotedIndexes(cmd);
   let out = "";
   let last = 0;
-  for (const m of cmd.matchAll(SEGMENT_RTK)) {
-    const i = m.index;
-    if (i === undefined) break;
-    if (overlapsQuoted(quoted, i, m[0].length)) continue;
-    out += cmd.slice(last, i) + m[1] + (m[1] ? " " : "") + RTK_CMD + " ";
-    last = i + m[0].length;
+  let cursor = 0;
+  while (cursor < cmd.length) {
+    const seg = findNextRtkSegment(cmd, cursor);
+    if (!seg) break;
+    if (!overlapsQuoted(quoted, seg.start, seg.end - seg.start)) {
+      const sep = cmd.slice(seg.start, seg.sepEnd);
+      out += cmd.slice(last, seg.start) + sep + (sep ? " " : "") + RTK_CMD + " ";
+      last = seg.end;
+    }
+    cursor = seg.end;
   }
   return out + cmd.slice(last);
 };

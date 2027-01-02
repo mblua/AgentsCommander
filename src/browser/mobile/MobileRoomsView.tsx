@@ -266,10 +266,10 @@ const MobileRoomsView: Component<MobileRoomsViewProps> = (props) => {
         </Show>
       </div>
 
-      <div class="mr-list" role="list" data-ac-testid="mobile.rooms.list">
-        <Show
-          when={visibleRows().length > 0}
-          fallback={
+      <Show
+        when={visibleRows().length > 0}
+        fallback={
+          <div class="mr-list" data-ac-testid="mobile.rooms.list">
             <div class="mr-empty" data-ac-testid="mobile.rooms.empty">
               <Show
                 when={props.ready}
@@ -291,8 +291,10 @@ const MobileRoomsView: Component<MobileRoomsViewProps> = (props) => {
                 </Show>
               </Show>
             </div>
-          }
-        >
+          </div>
+        }
+      >
+        <ul class="mr-list" data-ac-testid="mobile.rooms.list">
           <For each={visibleRows()}>
             {(row) => {
               const agentPill = () => formatAgentPill(row);
@@ -301,15 +303,15 @@ const MobileRoomsView: Component<MobileRoomsViewProps> = (props) => {
                 agentPill() !== null ||
                 row.telegramBotLabel !== null;
               return (
-                <button
-                  type="button"
-                  role="listitem"
-                  class="mr-row"
-                  data-ac-testid="mobile.rooms.row"
-                  data-room-key={row.key}
-                  data-room-status={row.status}
-                  onClick={() => props.onOpenRoom(row)}
-                >
+                <li>
+                  <button
+                    type="button"
+                    class="mr-row"
+                    data-ac-testid="mobile.rooms.row"
+                    data-room-key={row.key}
+                    data-room-status={row.status}
+                    onClick={() => props.onOpenRoom(row)}
+                  >
                   <div class="mr-avatar" aria-hidden="true">
                     <span>{roomAvatarLabel(row)}</span>
                     <span
@@ -386,12 +388,13 @@ const MobileRoomsView: Component<MobileRoomsViewProps> = (props) => {
                       </div>
                     </Show>
                   </div>
-                </button>
+                  </button>
+                </li>
               );
             }}
           </For>
-        </Show>
-      </div>
+        </ul>
+      </Show>
     </section>
   );
 };
