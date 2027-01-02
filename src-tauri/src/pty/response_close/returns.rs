@@ -40,7 +40,7 @@ impl ResponseCloseState {
         now: std::time::Instant,
     ) -> Result<ResponseDeliveryContext, ResponseCloseError> {
         self.with_inner(|inner| {
-            if !inner.ready || !inner.work_bootstrapped || !inner.enabled {
+            if !inner.is_ready() || !inner.enabled {
                 return Err(ResponseCloseError::Unavailable);
             }
             if inner
@@ -125,7 +125,7 @@ impl ResponseCloseState {
         now: std::time::Instant,
     ) -> Result<(), ResponseCloseError> {
         self.with_inner(|inner| {
-            if !inner.ready || !inner.enabled {
+            if !inner.is_ready() || !inner.enabled {
                 return Err(ResponseCloseError::Unavailable);
             }
             let route = inner
@@ -170,7 +170,7 @@ impl ResponseCloseState {
         published_immediately: bool,
     ) -> Result<(ReturnObservationContext, Arc<AtomicBool>), ResponseCloseError> {
         self.with_inner(|inner| {
-            if !inner.ready || !inner.enabled {
+            if !inner.is_ready() || !inner.enabled {
                 return Err(ResponseCloseError::Unavailable);
             }
             let terminal_key = (member.clone(), coordinator.clone(), key.clone());
@@ -371,7 +371,7 @@ impl ResponseCloseState {
         coordinator: &ResponseRouteIdentity,
     ) -> Option<WorkMark> {
         self.with_inner(|inner| {
-            if !inner.ready || !inner.enabled {
+            if !inner.is_ready() || !inner.enabled {
                 return None;
             }
             let route = inner.routes.get(&member.session_id)?;
@@ -560,8 +560,7 @@ impl ResponseCloseState {
             .get(&policy.member.target)
             .is_none_or(|w| w.provisional == 0 && w.dispatch == 0 && w.pending.is_empty());
         inner.unknown_spawns == 0
-            && inner.ready
-            && inner.work_bootstrapped
+            && inner.is_ready()
             && inner.enabled
             && (1..=3600).contains(&inner.seconds)
             && !inner.failed
