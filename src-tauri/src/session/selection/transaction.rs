@@ -172,7 +172,7 @@ impl OwnedLifecycleEntry {
                 && state.executor_nonce == self.executor_nonce
                 && state.stage == ReplacementStage::Returned
             {
-                state.sidecar_released = released;
+                state.claim.record_sidecar_release(released);
             }
         }
         drop(permit);

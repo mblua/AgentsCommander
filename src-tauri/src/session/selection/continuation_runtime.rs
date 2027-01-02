@@ -145,7 +145,7 @@ impl OwnedReplacementContinuation {
         crate::config::activity_log::append_batch(&committed.activity, activity_owner);
         if let Ok(mut state) = self.owner.state.lock() {
             if let Some(progress) = state.replacement.as_mut() {
-                progress.activity_completed = true;
+                let _ = progress.phase.mark_activity_completed();
             }
             if !baseline {
                 self.owner
@@ -295,28 +295,32 @@ impl OwnedReplacementContinuation {
             .await;
         {
             let mut state = self.owner.state.lock().ok()?;
-            let progress = state.replacement.as_mut()?;
-            progress.retirement_cleanup_completed = true;
+            let p = state.replacement.as_mut()?;
+            p.phase.mark_retirement_cleanup_completed().then_some(())?;
             if let Some(current) = reusable.as_ref() {
-                progress.current_checkpoint = Some(current.clone());
+                p.current_checkpoint = Some(current.clone());
             }
         }
         effect.complete(Ok(Some(descriptor.previous.id.to_string())));
         Some(reusable.is_some())
     }
 
-    fn record_retirement(&self, retired: CommitResult, previous: uuid::Uuid) -> Option<()> {
+    pub(super) fn record_retirement(
+        &self,
+        retired: CommitResult,
+        previous: uuid::Uuid,
+    ) -> Option<()> {
         // Record the actual removal before any cleanup await. A missing A is
         // admissible on recovery only through this same-operation receipt.
         {
             let mut state = self.owner.state.lock().ok()?;
             let progress = state.replacement.as_mut()?;
-            progress.retired = retired
+            let was_retired = retired
                 .removed_rows
                 .iter()
                 .any(|row| row.id == previous.to_string());
             progress.retirement_result = Some(retired);
-            if !progress.retired {
+            if !was_retired || !progress.phase.mark_retired() {
                 return None;
             }
         }
@@ -395,7 +399,9 @@ impl OwnedReplacementContinuation {
         {
             let mut state = self.owner.state.lock().ok()?;
             let progress = state.replacement.as_mut()?;
-            progress.preparing_released = true;
+            if !progress.phase.mark_commit_preparing_released() {
+                return None;
+            }
             progress.current_checkpoint = Some(current.2);
             self.owner
                 .transition(&mut state, ReplacementStage::FinalizedPublish);

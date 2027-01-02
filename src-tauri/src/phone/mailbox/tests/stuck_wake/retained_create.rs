@@ -209,7 +209,7 @@ async fn prior_failure(
     metadata.send(()).unwrap();
     retained_source_wait_cut(c, Cut::BeforeRollback).await;
     let observed = c.observe_owner(&child.coordinator).unwrap();
-    assert!(observed.source_stop.is_some() && !observed.rollback_completed);
+    assert!(observed.source_stop.is_some() && !observed.rollback_completed());
     std::fs::remove_dir(cwd).unwrap();
     std::fs::rename(away, cwd).unwrap();
     rollback.send(()).unwrap();
@@ -290,9 +290,9 @@ async fn success(site: &'static str, second: bool, busy: bool) {
             error = &mut wake => panic!("wake ended before terminal removal: {error}"),
         };
         let owner = c.observe_owner(&child.coordinator).unwrap();
-        assert!(owner.rollback_completed && owner.preparing_released && owner.transferred);
-        assert!(owner.terminal && owner.cleanup_claimed);
-        assert_eq!(owner.source_returned_failed, Some(true));
+        assert!(owner.rollback_completed() && owner.preparing_released() && owner.transferred());
+        assert!(owner.terminal && owner.cleanup_claimed());
+        assert_eq!(owner.source_returned_failed(), Some(true));
         assert_eq!(owner.reservations, (false, false));
         c.check_no_launch(&child.coordinator);
         resume.send(()).unwrap();
@@ -367,9 +367,9 @@ async fn deadline(stage: &'static str, site: &'static str) {
         }
         assert_eq!(c.events(), expected);
     }
-    assert_eq!(obs.rollback_completed, handoff);
-    assert!(!obs.terminal && !obs.transferred);
-    assert_eq!(obs.cleanup_claimed, stage != "preclaim");
+    assert_eq!(obs.rollback_completed(), handoff);
+    assert!(!obs.terminal && !obs.transferred());
+    assert_eq!(obs.cleanup_claimed(), stage != "preclaim");
     let lines = log.log.lines.lock().unwrap().clone();
     assert!(lines
         .iter()
@@ -668,8 +668,8 @@ fn check_point(lines: &[String], point: &str) {
 }
 fn check_released_owner(child: &ChildFixture) {
     let owner = child.control.observe_owner(&child.coordinator).unwrap();
-    assert!(owner.rollback_completed && owner.preparing_released && owner.transferred);
-    assert!(owner.terminal && owner.cleanup_claimed);
+    assert!(owner.rollback_completed() && owner.preparing_released() && owner.transferred());
+    assert!(owner.terminal && owner.cleanup_claimed());
     assert_eq!(owner.reservations, (false, false));
 }
 fn check_released_report(log: &Window, c: &Control, point: &str, error: &str) {
@@ -888,8 +888,8 @@ async fn late_deadline(stage: &'static str) {
     child.check_refused(&log, &error, stage);
     let claimed = stage == "absence";
     let owner = c.observe_owner(&child.coordinator).unwrap();
-    assert_eq!(owner.cleanup_claimed, claimed);
-    assert!(!owner.rollback_completed && !owner.preparing_released);
+    assert_eq!(owner.cleanup_claimed(), claimed);
+    assert!(!owner.rollback_completed() && !owner.preparing_released());
     assert_eq!(child.activity().0, kills + usize::from(claimed));
     child.still_held().await;
     child.shutdown(false).await;
@@ -962,7 +962,7 @@ async fn create_error(observed: bool, closing: bool) {
             "nothing was killed before closing"
         );
         let owner = c.observe_owner(&child.coordinator).unwrap();
-        assert!(!owner.cleanup_claimed);
+        assert!(!owner.cleanup_claimed());
         child.protected(Some(receipt.operation)).await;
         child.shutdown(false).await;
     } else {

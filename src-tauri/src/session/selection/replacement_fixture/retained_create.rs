@@ -189,7 +189,7 @@ impl OwnedReplacementContinuation {
             return;
         };
         let p = s.replacement.as_ref().unwrap();
-        if !p.rollback_completed {
+        if !p.is_rollback_completed() {
             return;
         }
         let Authority::Claimed(nonce) = p.cleanup else {
@@ -278,7 +278,7 @@ impl OwnedReplacementContinuation {
             let s = self.owner.state.lock().unwrap();
             let p = s.replacement.as_ref().unwrap();
             assert!(p.launch.is_some());
-            assert_eq!(p.work_transferred, transferred);
+            assert_eq!(p.is_work_transferred(), transferred);
         }
         assert!(self
             .rollback_retained_wake(manager, pty, "postlaunch")

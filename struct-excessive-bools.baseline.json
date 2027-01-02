@@ -129,27 +129,6 @@
       ]
     },
     {
-      "id": "rust:src-tauri/src/session/selection/replacement.rs::ReplacementProgress",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
-      "id": "rust:src-tauri/src/session/selection/replacement.rs::ReplacementState",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
-      "id": "rust:src-tauri/src/session/selection/replacement_fixture.rs::ReplacementFixtureOwnerObservation",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
       "id": "rust:src-tauri/src/session/session.rs::Session",
       "platforms": [
         "linux",

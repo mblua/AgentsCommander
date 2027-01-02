@@ -7,6 +7,10 @@
 //! It stores no app, backend, task or future and runs no lifecycle work itself;
 //! execution lives in the continuation and worker modules.
 
+mod entry;
+mod phase;
+pub(super) use entry::EntryClaim;
+pub(super) use phase::ReplacementPhase;
 use std::any::Any;
 use std::collections::HashMap;
 use std::fmt;
@@ -303,7 +307,7 @@ pub(super) struct InitialFinalizationReceipt {
     pub(super) launch_generation: u64,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReplacementCleanupAuthority {
     Executor(Uuid),
     Claimed(Uuid),
@@ -320,7 +324,7 @@ pub(super) struct ReplacementProgress {
     pub(super) preparing_nonce: Uuid,
     pub(super) committed: Option<CommitResult>,
     pub(super) warnings: Vec<SessionWarning>,
-    pub(super) activity_completed: bool,
+    pub(super) phase: ReplacementPhase,
     pub(super) initial_b: Option<InitialFinalizationReceipt>,
     pub(super) launch: Option<OwnedLaunchReceipt>,
     pub(super) current_checkpoint: Option<crate::config::sessions_persistence::PublishedCarrier>,
@@ -328,9 +332,6 @@ pub(super) struct ReplacementProgress {
     /// until `current_checkpoint` holds a confirmed carrier. Never drop it earlier.
     pub(super) pending_carrier: Option<crate::config::sessions_persistence::PublishedCarrier>,
     pub(super) retirement_result: Option<CommitResult>,
-    pub(super) retirement_cleanup_completed: bool,
-    pub(super) preparing_released: bool,
-    pub(super) rollback_completed: bool,
     pub(super) create_reservation: Option<crate::pty::manager::CreateOwnerReservation>,
     pub(super) work_reservation: Option<crate::pty::manager::WorkDeliveryReservation>,
     pub(super) tracker: Option<crate::pty::manager::ResponseCloseState>,
@@ -341,14 +342,41 @@ pub(super) struct ReplacementProgress {
     )]
     pub(super) accepted_work: OwnedReplacementWork,
     pub(super) cleanup: ReplacementCleanupAuthority,
-    pub(super) retired: bool,
-    pub(super) work_transferred: bool,
-    pub(super) reservations_released: bool,
     pub(super) source_stop: Option<OwnedSourceStop>,
     pub(super) context_prerequisite: Option<OwnedEffectState>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+impl ReplacementProgress {
+    pub(super) fn is_settled_for_transfer(&self) -> bool {
+        self.phase == ReplacementPhase::Settled
+    }
+
+    pub(super) fn is_commit_preparing_released(&self) -> bool {
+        self.phase.is_commit_preparing_released()
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_preparing_released(&self) -> bool {
+        self.phase.preparing_released()
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_rollback_completed(&self) -> bool {
+        self.phase.rollback_completed()
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_work_transferred(&self) -> bool {
+        self.phase.work_transferred()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_preparing_released_for_fixture(&mut self) {
+        self.phase = ReplacementPhase::PreparingReleased;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SourceExecutorObservation {
     NotStarted,
     Active,
@@ -529,7 +557,7 @@ pub(crate) enum LifecycleEffectSlot {
     WorkTransfer,
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub(super) enum OwnedEffectState {
     NotStarted,
     Running(Uuid),
@@ -623,9 +651,7 @@ pub(super) struct ReplacementState {
     pub(super) completion: Option<Result<SessionInfo, String>>,
     pub(super) publication_observed: bool,
     pub(super) envelope_released: bool,
-    pub(super) sidecar_released: bool,
-    pub(super) claim_reached: bool,
-    pub(super) claim_released: bool,
+    pub(super) claim: EntryClaim,
     pub(super) pre_teardown_failure: bool,
     pub(super) reuse_live_result: Option<Result<SessionInfo, String>>,
     pub(super) body_result: Option<Result<SessionInfo, String>>,
@@ -657,13 +683,13 @@ impl ReplacementState {
         if !self.stage.is_replacement_terminal() {
             return Err("terminal-unverified");
         }
-        if !p.work_transferred {
+        if !p.phase.work_transferred() {
             return Err("work-not-transferred");
         }
-        if !p.reservations_released {
+        if !p.phase.reservations_released() {
             return Err("reservations-held");
         }
-        if !p.preparing_released {
+        if !p.phase.preparing_released() {
             return Err("preparing-held");
         }
         if p.create_reservation.is_some() {
@@ -679,11 +705,13 @@ impl ReplacementState {
             return Err("context-prerequisite");
         }
         match self.stage {
-            ReplacementStage::Completed if !p.retired => Err("not-retired"),
-            ReplacementStage::Completed if !p.retirement_cleanup_completed => {
+            ReplacementStage::Completed if !p.phase.retired() => Err("not-retired"),
+            ReplacementStage::Completed if !p.phase.retirement_cleanup_completed() => {
                 Err("retirement-cleanup")
             }
-            ReplacementStage::RolledBack if !p.rollback_completed => Err("rollback-incomplete"),
+            ReplacementStage::RolledBack if !p.phase.rollback_completed() => {
+                Err("rollback-incomplete")
+            }
             ReplacementStage::RolledBack if p.committed.is_some() => Err("committed-present"),
             ReplacementStage::RolledBack if !matches!(self.completion, Some(Err(_))) => {
                 Err("rollback-error-missing")
@@ -713,7 +741,7 @@ impl ReplacementState {
             return Err("entry-stage");
         }
         self.publication_proof()?;
-        if !self.claim_released {
+        if !self.claim.is_released() {
             return Err("claim-held");
         }
         let terminal = self
@@ -882,7 +910,7 @@ impl Drop for OwnedLifecycleEntry {
                 && state.stage == ReplacementStage::Returned
             {
                 if let Some(released) = released {
-                    state.sidecar_released = released;
+                    state.claim.record_sidecar_release(released);
                 }
             }
             if state.executor_nonce == self.executor_nonce
@@ -934,3 +962,6 @@ pub(crate) enum FixtureRootReservation {
     Normal65,
     RejectCapacity,
 }
+
+#[cfg(test)]
+mod tests;

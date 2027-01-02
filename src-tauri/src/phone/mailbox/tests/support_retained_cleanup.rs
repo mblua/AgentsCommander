@@ -491,7 +491,7 @@ pub(super) async fn retained_exited_respawn_receive_after_release_cell(pty: bool
             "actual helper receive loss and actual worker send error are distinct"
         );
     }
-    assert!(!control.observe_owner(&coordinator).unwrap().transferred);
+    assert!(!control.observe_owner(&coordinator).unwrap().transferred());
     let report = tokio::time::timeout(Duration::from_secs(5), coordinator.close_and_join())
         .await
         .expect("actual lost-receiver close");
@@ -546,7 +546,7 @@ pub(super) async fn retained_source_unknown_cleanup(
     let kills = backend.kill_attempts.load(Ordering::SeqCst);
     let owner = control.owner_weak(coordinator).unwrap();
     assert!(manager.get_pending_session(binding).await.is_some());
-    assert!(control.observe_owner(coordinator).unwrap().source_active);
+    assert!(control.observe_owner(coordinator).unwrap().source_active());
     control.poison_observed_owner(coordinator);
     assert!(
         control.observe_owner(coordinator).is_none(),
@@ -607,7 +607,7 @@ pub(super) async fn prepare_retained_cleanup_observation(
     runtime_changed: bool,
 ) {
     assert!(manager.get_pending_session(binding).await.is_some());
-    assert!(control.observe_owner(coordinator).unwrap().source_active);
+    assert!(control.observe_owner(coordinator).unwrap().source_active());
     assert!(
         !control
             .cleanup_observed_stopped(coordinator, manager, pty)
@@ -618,7 +618,7 @@ pub(super) async fn prepare_retained_cleanup_observation(
     loop {
         if control
             .observe_owner(coordinator)
-            .is_some_and(|owner| owner.source_stopped)
+            .is_some_and(|owner| owner.source_stopped())
         {
             break;
         }

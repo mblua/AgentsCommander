@@ -454,10 +454,7 @@ impl OwnedReplacementContinuation {
                 return None;
             }
             let progress = state.replacement.as_ref()?;
-            if !progress.preparing_released
-                || !progress.retired
-                || !progress.retirement_cleanup_completed
-            {
+            if !progress.is_commit_preparing_released() {
                 return None;
             }
             Some((
@@ -490,10 +487,7 @@ impl OwnedReplacementContinuation {
                 return None;
             }
             let progress = state.replacement.as_ref()?;
-            if !progress.preparing_released
-                || !progress.retired
-                || !progress.retirement_cleanup_completed
-            {
+            if !progress.is_commit_preparing_released() {
                 return None;
             }
             Some((
@@ -546,11 +540,7 @@ impl OwnedReplacementContinuation {
                 return None;
             }
             let progress = state.replacement.as_ref()?;
-            if !progress.preparing_released
-                || !progress.retired
-                || progress.source_stop.is_some()
-                || !progress.retirement_cleanup_completed
-            {
+            if !progress.is_commit_preparing_released() || progress.source_stop.is_some() {
                 return None;
             }
             Some((

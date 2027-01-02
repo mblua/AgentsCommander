@@ -232,7 +232,10 @@ async fn retained_source_root_prelude(
         assert_eq!(coordinator.fixture_root_count(), Some(1));
         if seal_insert_first {
             assert_eq!(
-                control.observe_owner(coordinator).unwrap().effects_started,
+                control
+                    .observe_owner(coordinator)
+                    .unwrap()
+                    .effects_started(),
                 0
             );
             let report = tokio::time::timeout(Duration::from_secs(5), coordinator.close_and_join())
@@ -252,7 +255,10 @@ async fn retained_source_root_prelude(
         assert_eq!(coordinator.fixture_root_count(), Some(1));
         assert!(weak.is_alive());
         assert_eq!(
-            control.observe_owner(coordinator).unwrap().effects_started,
+            control
+                .observe_owner(coordinator)
+                .unwrap()
+                .effects_started(),
             0
         );
         assert!(ctx
@@ -412,7 +418,7 @@ async fn retained_source_inline_release(
                 "actual source carry is still Running"
             );
             assert!(control.received.load(Ordering::Acquire));
-            assert!(!control.observe_owner(coordinator).unwrap().transferred);
+            assert!(!control.observe_owner(coordinator).unwrap().transferred());
         } else {
             resume_release.send(()).unwrap();
         }
@@ -437,7 +443,7 @@ async fn retained_source_walk_terminal(
         retained_source_wait_cut(control, Cut::BeforeTerminalRemoval).await;
         let actual = control.observe_owner(coordinator).unwrap();
         assert!(
-            actual.terminal && actual.transferred,
+            actual.terminal && actual.transferred(),
             "actual strict terminal proof precedes observer, outside U"
         );
         assert_eq!(coordinator.fixture_root_count(), Some(1));
@@ -733,13 +739,11 @@ pub(super) async fn assert_retained_native_paused(
     );
     assert_eq!(backend.kill_attempts.load(Ordering::SeqCst), kills);
     assert!(manager.get_pending_session(binding).await.is_some());
-    assert!(
-        !control
-            .observe_owner(coordinator)
-            .unwrap()
-            .rollback_completed
-    );
-    assert!(!control.observe_owner(coordinator).unwrap().transferred);
+    assert!(!control
+        .observe_owner(coordinator)
+        .unwrap()
+        .rollback_completed());
+    assert!(!control.observe_owner(coordinator).unwrap().transferred());
     // The operation deadline above has ended. This is the real product five-second close.
     let report = coordinator.close_and_join().await;
     assert!(!report.persistence_safe);

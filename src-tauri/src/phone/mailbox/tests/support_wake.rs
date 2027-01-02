@@ -87,7 +87,7 @@ async fn queued_select_housekeeping(
     tokio::select! {
         () = actual_delivery => {},
         () = housekeeping => assert!(second.observe_owner(coordinator)
-            .is_some_and(|owner| owner.source_stopped),
+            .is_some_and(|owner| owner.source_stopped()),
             "drop only the outer waiter after real accepted-core unwind"),
     }
 }
@@ -206,16 +206,16 @@ async fn queued_drain_close(
     let report = close.await.expect("actual queued-drain close");
     assert!(!report.persistence_safe);
     let owner = second.observe_owner(coordinator).unwrap();
-    assert!(!owner.terminal && !owner.transferred);
+    assert!(!owner.terminal && !owner.transferred());
     if inline {
-        assert_eq!(owner.effects_started, 0);
+        assert_eq!(owner.effects_started(), 0);
         assert!(manager.get_pending_session(binding).await.is_none());
     } else {
         assert!(
             manager.get_pending_session(binding).await.is_some(),
             "owned shutdown drain neither invents setup error nor rolls back B"
         );
-        assert!(!owner.rollback_completed);
+        assert!(!owner.rollback_completed());
     }
     assert!(!second
         .receipts
@@ -238,7 +238,7 @@ fn assert_queued_cell_outcome(
     if scenario == "cleanup-unknown-veto" {
         assert!(second.observe_owner(coordinator).is_none());
     } else {
-        assert!(!second.observe_owner(coordinator).unwrap().transferred);
+        assert!(!second.observe_owner(coordinator).unwrap().transferred());
     }
     assert!(shared_engine_writes(app, binding.session_id()).is_empty());
     if let Some(injection) = injection {
@@ -416,7 +416,7 @@ pub(super) async fn retained_exited_respawn_lifetime_cell(pty: bool, inline: boo
             loop {
                 if control
                     .observe_owner(&coordinator)
-                    .is_some_and(|owner| owner.source_stopped)
+                    .is_some_and(|owner| owner.source_stopped())
                 {
                     break;
                 }
@@ -444,7 +444,7 @@ pub(super) async fn retained_exited_respawn_lifetime_cell(pty: bool, inline: boo
         );
         assert!(control
             .observe_owner(&coordinator)
-            .is_some_and(|owner| !owner.terminal && !owner.transferred));
+            .is_some_and(|owner| !owner.terminal && !owner.transferred()));
         (coordinator, backend, owner)
     };
     drop(fixture);
