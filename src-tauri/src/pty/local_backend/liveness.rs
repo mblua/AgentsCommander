@@ -295,7 +295,7 @@ pub(super) fn service_rules(
             || r.agent.as_ref().is_some_and(|p| !procfs::canonical(p))
             || !matches!(r.effect.as_str(), "allow" | "deny")
             || procfs::catalog(&r.service).is_none()
-            || path.file_name().and_then(|n| n.to_str()) != Some(&r.service)
+            || path.file_name().and_then(std::ffi::OsStr::to_str) != Some(&r.service)
         {
             return vec![];
         }

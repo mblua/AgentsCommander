@@ -538,7 +538,7 @@ async fn already_clean_task_and_existing_markers_are_idempotent_and_still_save()
     task_ops::perform(&f.wg_root, TaskOp::Clean).unwrap();
     let is_bak = |p: &Path| {
         p.file_name()
-            .and_then(|n| n.to_str())
+            .and_then(std::ffi::OsStr::to_str)
             .is_some_and(|n| n.contains(".bak."))
     };
     for p in std::fs::read_dir(&f.wg_root)
