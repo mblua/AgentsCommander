@@ -668,7 +668,7 @@ const QuestionsApp: Component<QuestionsAppProps> = (props) => {
       <div class="qb-list" data-ac-testid="questions.list" ref={list}>
         <Show when={loaded() && groups().rows.length === 0}>
           <div class="qb-empty" data-ac-testid="questions.empty">
-            No questions match these filters.
+            <span>No questions match these filters.</span>
             <button type="button" onClick={() => setFilter(DEFAULT_FILTERS)}>Clear filters</button>
           </div>
         </Show>

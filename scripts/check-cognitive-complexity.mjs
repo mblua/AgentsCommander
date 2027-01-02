@@ -2404,12 +2404,54 @@ function historical3527Shrink({ baseRef, baseDocument, headDocument, diffSet,
 // An id names the file that declares the module, not the file that
 // holds the function. `mod x;` items are resolved to their out-of-line files
 // so a removal is credited when the pull request touched the real file.
-const OUT_OF_LINE_MOD_RE =
-  /((?:#\[[^\]]*\]\s*)*)(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+([A-Za-z_]\w*)\s*;/g;
+const OUT_OF_LINE_MOD_RE = /\bmod\s+([A-Za-z_]\w*)\s*;/g;
 const PATH_ATTRIBUTE_RE = /#\[\s*path\s*=\s*"([^"]+)"\s*\]/;
 
 function stripRustComments(source) {
   return source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+}
+
+function skipSpacesBack(source, pos) {
+  let i = pos;
+  while (i > 0 && /\s/.test(source[i - 1])) i -= 1;
+  return i;
+}
+
+function beforeVisibilityScope(source, pos) {
+  if (pos < 2 || source[pos - 1] !== ')') return pos;
+  const open = source.lastIndexOf('(', pos - 2);
+  if (open < 0 || source.indexOf(')', open + 1) !== pos - 1) return -1;
+  return skipSpacesBack(source, open);
+}
+
+function stripTrailingVisibility(source, end) {
+  const afterVis = skipSpacesBack(source, end);
+  if (afterVis === end) return end;
+  const i = beforeVisibilityScope(source, afterVis);
+  if (i < 3 || source.slice(i - 3, i) !== 'pub') return end;
+  return i > 3 && /\w/.test(source[i - 4]) ? end : i - 3;
+}
+
+function findLeadingAttrStart(source, close) {
+  let open = -1;
+  for (let i = close - 1; i >= 1; i -= 1) {
+    if (source[i] === ']') break;
+    if (source[i] === '[' && source[i - 1] === '#') open = i - 1;
+  }
+  return open;
+}
+
+function leadingModAttributes(source, modIndex) {
+  const attrEnd = stripTrailingVisibility(source, modIndex);
+  let cursor = attrEnd;
+  while (cursor > 2) {
+    const close = skipSpacesBack(source, cursor) - 1;
+    if (close < 2 || source[close] !== ']') break;
+    const open = findLeadingAttrStart(source, close);
+    if (open < 0) break;
+    cursor = open;
+  }
+  return source.slice(cursor, attrEnd);
 }
 
 /** Maps each `mod x;` of `file` to the workspace file it loads. */
@@ -2424,9 +2466,10 @@ function outOfLineModules(file, readWorkspace, existsWorkspace) {
   const ownsDirectory = ['mod.rs', 'lib.rs', 'main.rs'].includes(path.posix.basename(file));
   const moduleDirectory = ownsDirectory ? directory : file.slice(0, -'.rs'.length);
   const children = new Map();
-  for (const match of stripRustComments(source).matchAll(OUT_OF_LINE_MOD_RE)) {
-    const name = match[2];
-    const pathAttribute = PATH_ATTRIBUTE_RE.exec(match[1]);
+  const cleaned = stripRustComments(source);
+  for (const match of cleaned.matchAll(OUT_OF_LINE_MOD_RE)) {
+    const name = match[1];
+    const pathAttribute = PATH_ATTRIBUTE_RE.exec(leadingModAttributes(cleaned, match.index));
     const candidates = pathAttribute
       ? [path.posix.normalize(path.posix.join(directory, pathAttribute[1]))]
       : [`${moduleDirectory}/${name}.rs`, `${moduleDirectory}/${name}/mod.rs`];
@@ -4925,10 +4968,13 @@ impl Tr for [u8; 4] { fn m(&self) { let c = |y| y; } }
       const head = baselineJson([]);
       const sources = {
         'src/a.rs': '#[cfg(test)]\nmod tests;\n',
-        'src/a/tests.rs': 'mod frozen; // mod ignored;\n#[path = "../extra.rs"]\nmod extra;\n',
+        'src/a/tests.rs': 'mod frozen; // mod ignored;\n#[path = "../extra.rs"]\nmod extra;\n'
+          + '#[path = "../scoped.rs"]\n#[cfg(unix)]\npub(in crate::a) mod scoped;\n',
         'src/a/tests/frozen/mod.rs': 'fn heavy() {}\n',
       };
-      const children = ['src/a/tests.rs', 'src/a/tests/frozen/mod.rs', 'src/extra.rs'];
+      const children = [
+        'src/a/tests.rs', 'src/a/tests/frozen/mod.rs', 'src/extra.rs', 'src/scoped.rs',
+      ];
       const workingFiles = ['src/a.rs', ...children];
       for (const touched of children) {
         const diffPaths = [touched];

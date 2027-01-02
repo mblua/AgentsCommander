@@ -73,7 +73,7 @@ export interface QuestionBoardView {
 }
 
 /** Browser mode: open the board page in a new tab with the remote token. */
-async function openInNewTab(target?: QuestionBoardTarget): Promise<void> {
+function openInNewTab(target?: QuestionBoardTarget): Promise<void> {
   const token = resolveRemoteToken(new URLSearchParams(window.location.search), sessionStorage);
   const project = target ? `&project=${encodeURIComponent(target.project)}` : "";
   const room = target?.room ? `&room=${encodeURIComponent(target.room)}` : "";
@@ -82,6 +82,7 @@ async function openInNewTab(target?: QuestionBoardTarget): Promise<void> {
     "_blank",
     "noopener",
   );
+  return Promise.resolve();
 }
 
 /** Question-board commands over an injected transport (Tauri or WS). */

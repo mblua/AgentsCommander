@@ -226,9 +226,8 @@ export function renderAgentsRows({
                   Delete agent{" "}
                   <strong>
                     {deletingAgent()!.name.slice(deletingAgent()!.name.lastIndexOf("/") + 1)}
-                  </strong>
-                  ? This will remove the agent matrix, its room replicas, and team assignments.
-                  This action cannot be undone.
+                  </strong>? This will remove the agent matrix, its room replicas, and team
+                  assignments. This action cannot be undone.
                 </p>
                 <Show when={agentDeleteError()}>
                   <div

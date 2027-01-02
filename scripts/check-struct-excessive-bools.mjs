@@ -319,6 +319,22 @@ export function compareHost(observed, baseline, host) {
     stale: expected.filter(id => !got.has(id)) };
 }
 
+function priorPlatforms(id, prior, next) {
+  const direct = prior.get(id);
+  if (direct) return direct;
+  if (!Object.hasOwn(RELOCATIONS, id)) return undefined;
+  const oldId = RELOCATIONS[id];
+  return prior.has(oldId) && !next.has(oldId) ? prior.get(oldId) : undefined;
+}
+
+function checkRatchetEntry(entry, prior, next, failures) {
+  const was = priorPlatforms(entry.id, prior, next);
+  if (!was) { failures.push(`NEW baseline site ${entry.id}`); return; }
+  for (const h of entry.platforms) {
+    if (!was.includes(h)) failures.push(`NEW host ${h} for ${entry.id}`);
+  }
+}
+
 /** Policy failures of HEAD baseline versus base baseline (null base: initial adoption). */
 export function ratchet(head, base) {
   const failures = [];
@@ -331,16 +347,7 @@ export function ratchet(head, base) {
     if (!same(head[k], base[k])) failures.push(`baseline metadata ${k} changed`);
   const prior = new Map(base.entries.map(e => [e.id, e.platforms]));
   const next = new Set(head.entries.map(e => e.id));
-  for (const e of head.entries) {
-    let was = prior.get(e.id);
-    if (!was && Object.hasOwn(RELOCATIONS, e.id)) {
-      const oldId = RELOCATIONS[e.id];
-      if (prior.has(oldId) && !next.has(oldId)) was = prior.get(oldId);
-    }
-    if (!was) { failures.push(`NEW baseline site ${e.id}`); continue; }
-    for (const h of e.platforms)
-      if (!was.includes(h)) failures.push(`NEW host ${h} for ${e.id}`);
-  }
+  for (const e of head.entries) checkRatchetEntry(e, prior, next, failures);
   return failures;
 }
 
