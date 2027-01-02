@@ -12,6 +12,7 @@
 //! Without the guard, a second `env_logger::Builder::init()` would panic via
 //! `log::set_logger`'s "called twice" contract.
 
+mod home_path;
 pub(crate) mod payload_panic;
 mod payload_worker;
 
@@ -25,6 +26,7 @@ use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::filesystem::debug_logs;
+use crate::pty::spawn_diagnostics::secret_text::{mask_commands, mask_text};
 
 static INIT: OnceLock<()> = OnceLock::new();
 
@@ -439,8 +441,19 @@ pub fn init_gui_logger() {
     init_logger();
 }
 
-/// Apply the shared format closure (timestamp + universal secret scrub +
-/// error-sink tee + 50MB rotation) to `builder`. The body is the EXACT
+/// Hides the keys of a command that `text` has, from a log record of `target`.
+/// `portable_pty` writes the complete command line of a start that fails.
+fn mask_command_keys(target: &str, text: &str) -> String {
+    if target == "portable_pty" || target.starts_with("portable_pty::") {
+        mask_text(text)
+    } else {
+        mask_commands(text)
+    }
+}
+
+/// Apply the shared format closure (timestamp + universal secret scrub + keys of a
+/// command + `~` for the folder of the user + error-sink tee + 50MB rotation) to
+/// `builder`. The body is the EXACT
 /// closure that was inline in `init_logger_inner`; only the captured `log_state`
 /// moves to this parameter, so both the `RUST_LOG` path and the runtime-gated
 /// path build on one definition. Do NOT reorder: the capture stays BEFORE
@@ -450,6 +463,11 @@ fn install_format(
     log_state: Arc<Option<Arc<AppLogFile>>>,
     echo_stderr: bool,
 ) {
+    let home = home_path::HomePath::of_user();
+    let shorten = move |text: String| match &home {
+        Some(home) => home.shorten(&text),
+        None => text,
+    };
     builder.format(move |buf, record| {
         let ts = chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f");
         let line = format!(
@@ -465,14 +483,18 @@ fn install_format(
         // and voice.rs's redaction. Near-zero cost when the line
         // contains no "/bot" or "key=" substring (early-return
         // inside redact()).
-        let line = crate::telegram::redact::redact(&line);
+        let line = mask_command_keys(record.target(), &line);
+        let line = shorten(crate::telegram::redact::redact(&line));
         // Tee ERROR-level entries from AgentsCommander's own
         // targets into the process-wide sink for the UI error modal.
         // Placed BEFORE the `?` writes below so a failing stderr/app.log
         // write cannot skip capture (M1). MUST NOT call any log::* macro
         // — this runs inside the logger and would recurse.
         if should_capture(record) {
-            error_sink().capture(ErrorLogEntry::from_record(ts.to_string(), record));
+            let mut entry = ErrorLogEntry::from_record(ts.to_string(), record);
+            // The error window has a button that copies this text for a report.
+            entry.message = shorten(mask_command_keys(record.target(), &entry.message));
+            error_sink().capture(entry);
         }
         if echo_stderr && !machine_output_enabled() {
             buf.write_all(line.as_bytes())?;

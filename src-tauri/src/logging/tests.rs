@@ -2,6 +2,7 @@ use super::*;
 // The gate's enabled()/log() are `log::Log` trait methods; bring the
 // trait into scope so the tests can call them on a `LevelGateLogger` value.
 use log::Log;
+mod line_text;
 #[cfg(target_os = "linux")]
 mod stderr_capture;
 

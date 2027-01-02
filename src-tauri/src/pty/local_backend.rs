@@ -151,6 +151,11 @@ fn build_git_guard_env(sequence: &GitGuardTempSequence) -> Result<Option<GitGuar
     }))
 }
 
+/// On Windows the error of `portable_pty` has the complete command line.
+fn start_error(text: &str) -> AppError {
+    AppError::PtyError(crate::pty::spawn_diagnostics::mask_text(text))
+}
+
 fn spawn_local_child(
     slave: &dyn portable_pty::SlavePty,
     command: portable_pty::CommandBuilder,
@@ -159,7 +164,7 @@ fn spawn_local_child(
 ) -> Result<(Box<dyn portable_pty::Child + Send + Sync>, Option<u32>), AppError> {
     let child = slave
         .spawn_command(command)
-        .map_err(|e| AppError::PtyError(e.to_string()))?;
+        .map_err(|e| start_error(&e.to_string()))?;
     // A child exists from here on; every later `Err` is fenced.
     launch_witness.mark();
     let child_pid = child.process_id();

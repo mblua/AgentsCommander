@@ -57,6 +57,15 @@ fn backup_paths(task_path: &Path) -> Vec<PathBuf> {
     paths
 }
 
+/// `path` as a log line writes it: with `~` for the folder of the user. The temp dir
+/// is in that folder on Windows, and not on Linux. A canonical Windows path keeps
+/// what is before it: `\\?\~\AppData`.
+fn path_in_log(path: &Path) -> String {
+    let home = dirs::home_dir().expect("home dir");
+    let text = path.display().to_string();
+    text.replacen(&home.display().to_string(), "~", 1)
+}
+
 /// Build a workgroup fixture so `crate::phone::messaging::workgroup_root`
 /// resolves under `--root`.
 fn make_wg_fixture(tmp: &Path) -> PathBuf {
@@ -314,7 +323,10 @@ fn task_snapshot_write_replay_emit_real_audit_without_secrets() {
             .expect("actual INFO receipt for child");
         assert!(line.contains("[INFO]"));
         assert!(line.contains("sender=proj:wg-1-test/alice"));
-        assert!(line.contains(&format!("wg={}", room.display())));
+        assert!(
+            line.contains(&format!("wg={} ", path_in_log(&room))),
+            "{line}"
+        );
         assert!(line.contains(&format!("revision={}", value["revision"].as_str().unwrap())));
         assert!(!log.contains(token) && !log.contains("P2-audit-sensitive-body"));
         if index > 0 {

@@ -34,8 +34,14 @@ const KEY_PREFIXES: &[&str] = &[
     "AIza",
     "ghp_",
     "gho_",
+    "ghr_",
+    "ghs_",
+    "ghu_",
     "github_pat_",
+    "gsk_",
+    "hf_",
     "sk-",
+    "xai-",
 ];
 /// Chars after a prefix that make a word a key and not a short name.
 const MIN_KEY_TAIL: usize = 8;
@@ -109,6 +115,46 @@ pub(crate) fn mask_text(text: &str) -> String {
     out
 }
 
+/// [`mask_text`] for each command that `text` has as `command="..."`, the form of
+/// `command={:?}`. The rest of `text` does not change. Runs inside the logger: no
+/// `log::*` macro and no panic.
+pub(crate) fn mask_commands(text: &str) -> String {
+    const FIELD: &str = "command=";
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(found) = rest.find(FIELD) {
+        let (before, command) = rest.split_at(found + FIELD.len());
+        let end = end_of_quoted(command);
+        out.push_str(before);
+        out.push_str(&mask_text(&command[..end]));
+        rest = &command[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Where the quoted text at the start of `text` ends, before its closing quote.
+/// Zero when there is none there. All of `text` when it does not close, or when its
+/// quote is already escaped because an error was written with `{:?}` again.
+fn end_of_quoted(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    match bytes.first() {
+        Some(b'"') => {
+            let mut escaped = false;
+            bytes[1..]
+                .iter()
+                .position(|&byte| {
+                    let closes = byte == b'"' && !escaped;
+                    escaped = byte == b'\\' && !escaped;
+                    closes
+                })
+                .map_or(bytes.len(), |length| length + 1)
+        }
+        Some(b'\\') if after_quote(bytes, 0) > 0 => bytes.len(),
+        _ => 0,
+    }
+}
+
 fn is_secret_flag(arg: &str) -> bool {
     arg.starts_with('-') && arg.bytes().all(is_name_byte) && is_secret_env_key(arg)
 }
@@ -169,8 +215,13 @@ fn value_after(text: &str, name_end: usize, is_flag: bool) -> Option<Range<usize
         let credential = value_at(bytes, scan(bytes, value.end, is_space));
         return Some(value.start..credential.end.max(value.end));
     }
-    // `{"max_tokens":8192,"model":...}`: a number is a setting, not a secret.
-    let first = text[value.clone()].split([',', ';', '}', ']']).next()?;
+    // `{"max_tokens":8192,"model":...}`: a number is a setting, not a secret. Only after
+    // a quoted name does a `,` end the value: in `--password 1234,abc` it is part of it.
+    let first = if quoted > name_end {
+        text[value.clone()].split([',', '}', ']']).next()?
+    } else {
+        &text[value.clone()]
+    };
     is_redactable_value(first).then_some(value)
 }
 
@@ -186,13 +237,9 @@ fn value_at(bytes: &[u8], at: usize) -> Range<usize> {
     start..end
 }
 
-/// Past one quote, plain or escaped, when there is one at `at`.
+/// Past one quote, plain or escaped any number of times, when there is one at `at`.
 fn after_quote(bytes: &[u8], at: usize) -> usize {
-    let quote = if bytes.get(at) == Some(&b'\\') {
-        at + 1
-    } else {
-        at
-    };
+    let quote = scan(bytes, at, |byte| byte == b'\\');
     match bytes.get(quote) {
         Some(b'"' | b'\'') => quote + 1,
         _ => at,

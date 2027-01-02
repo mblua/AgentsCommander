@@ -487,3 +487,10 @@ fn issue_6153_settled_kill_empties_the_job() {
     drop(job);
     assert_eq!(settle(&backend, id), Err("exit-uncontained"));
 }
+
+#[test]
+fn the_error_of_a_failed_start_has_no_key() {
+    let text = "CreateProcessW `\"codex --api-key false-key-0123456789 -m x\"` failed";
+    let error = start_error(text).to_string();
+    assert!(error.contains("--api-key <redacted> -m x"), "{error}");
+}
