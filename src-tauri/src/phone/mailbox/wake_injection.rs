@@ -32,6 +32,8 @@ use uuid::Uuid;
 mod fixture;
 
 mod admission;
+#[cfg(test)]
+pub(crate) use admission::standard_payload_line;
 pub(crate) use admission::{
     admit_peer_text, body_depends_on_backend, checked_peer_payload, plan_is_container,
 };

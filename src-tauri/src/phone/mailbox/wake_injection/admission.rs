@@ -152,16 +152,16 @@ pub(crate) fn response_attempt(
 }
 
 pub(crate) fn log_standard_payload(session_id: Uuid, msg: &OutboxMessage, payload: &str) {
-    // SECURITY: this `first_100` log MUST NOT see credential values.
-    // Credentials are env-only and must never be routed through PTY payloads.
-    // Keep this log limited to standard message payloads.
-    log::debug!(
-        "[mailbox] Injecting into PTY session={} msg={} payload_len={} first_100={:?}",
-        session_id,
-        msg.id,
-        payload.len(),
-        payload.chars().take(100).collect::<String>()
-    );
+    log::debug!("{}", standard_payload_line(session_id, &msg.id, payload));
+}
+
+/// The delivery line names the message and its size. The text of the message
+/// stays in the message file.
+pub(crate) fn standard_payload_line(session_id: Uuid, msg_id: &str, payload: &str) -> String {
+    format!(
+        "[mailbox] Injecting into PTY session={session_id} msg={msg_id} payload_len={}",
+        payload.len()
+    )
 }
 
 /// Gate for rendered peer wake text. The fixed leading `\n` and trailing

@@ -448,6 +448,24 @@ async fn issue_3317_stop_false_when_task_panics() {
     assert!(!shutdown_of(vec![task]).wait_until_stopped().await);
 }
 
+#[tokio::test]
+async fn a_panicked_bridge_task_is_reported_without_its_message() {
+    let session_id = Uuid::new_v4();
+    let panicked = tokio::spawn(async { panic!("text of the session") })
+        .await
+        .expect_err("the task panics");
+    assert_eq!(
+        panicked_task_line(session_id, &panicked),
+        Some(format!(
+            "[telegram] Bridge task for session {session_id} panicked"
+        ))
+    );
+    let pending = tokio::spawn(std::future::pending::<()>());
+    pending.abort();
+    let cancelled = pending.await.expect_err("the task is cancelled");
+    assert_eq!(panicked_task_line(session_id, &cancelled), None);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn issue_3317_detach_carries_bridge_tasks() {
     let captures = Arc::new(CaptureRegistry::new());
