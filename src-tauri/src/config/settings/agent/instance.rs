@@ -1,7 +1,7 @@
 //! The agents file `agents.30.instance.no-git.json` beside `settings.json`.
 //! Owns reading and decoding it, merging its `agents` and `codingAgentProfiles` groups into the
-//! load base, the atomic write, the one-shot export from `settings.json`, and the agents half of
-//! a save in `save_agents_instance_file`.
+//! load base, the atomic write and the one-shot export from `settings.json`. The agents half
+//! of a save (`save_agents_instance_file`) lives in `save/agents_instance.rs`.
 //! This module reads the fallback state. `layer` maintains the readability registry.
 //! Overlay and profile comparison rules live in `overlay`.
 

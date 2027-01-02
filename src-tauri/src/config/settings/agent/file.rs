@@ -2,7 +2,7 @@
 //! Owns the wire types such as `SelectedAgentFileSnapshot`, `AgentFileEdits` and
 //! `AgentFileSaveReply`, the decode of a captured file into rows and profile sets, and the
 //! per-menu source choice in `agent_file_sources_reply`.
-//! Catalog schema, validation and physical catalog decoding also live here.
+//! Catalog schema, validation and physical catalog decoding live in `agent/catalog.rs`.
 //! Owner-locked reads and catalog saves live in `authority`; edit preparation and the
 //! registered save live in `edit`.
 
