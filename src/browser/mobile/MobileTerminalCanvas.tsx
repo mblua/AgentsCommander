@@ -73,6 +73,105 @@ function positionViewportOnActivePrompt(
   scrollEl.scrollTop = Math.min(maxOuterScroll, Math.max(0, desired));
 }
 
+interface TerminalScrollContext {
+  baseY: number;
+  viewportY: number;
+  rowHeight: number;
+  maxOuter: number;
+  canScrollInner: boolean;
+}
+
+function readTerminalScrollContext(
+  term: Terminal,
+  hostEl: HTMLDivElement,
+  scrollEl: HTMLDivElement,
+): TerminalScrollContext {
+  const activeBuf = term.buffer?.active;
+  const { rowHeight } = measureRowHeight(hostEl, term.rows);
+  const maxOuter = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+  if (activeBuf?.type === "alternate") {
+    return { baseY: 0, viewportY: 0, rowHeight, maxOuter, canScrollInner: false };
+  }
+  const baseY = activeBuf?.baseY ?? 0;
+  const viewportY = activeBuf?.viewportY ?? 0;
+  return { baseY, viewportY, rowHeight, maxOuter, canScrollInner: baseY > 0 };
+}
+
+function scrollTouchUp(
+  term: Terminal,
+  scrollEl: HTMLDivElement,
+  ctx: TerminalScrollContext,
+  distance: number,
+  pixelRemainder: number,
+): number {
+  let remaining = distance;
+  const outerStep = Math.min(scrollEl.scrollTop, remaining);
+  if (outerStep > 0) {
+    scrollEl.scrollTop -= outerStep;
+    remaining -= outerStep;
+  }
+  if (remaining <= 0) return pixelRemainder;
+  if (!ctx.canScrollInner || ctx.viewportY <= 0) return 0;
+  const nextRemainder = Math.min(0, pixelRemainder) - remaining;
+  const lines = Math.trunc(-nextRemainder / ctx.rowHeight);
+  if (lines <= 0) return nextRemainder;
+  const clamped = Math.min(lines, ctx.viewportY);
+  term.scrollLines(-clamped);
+  return clamped < lines ? 0 : nextRemainder + clamped * ctx.rowHeight;
+}
+
+function scrollInnerDown(
+  term: Terminal,
+  ctx: TerminalScrollContext,
+  remaining: number,
+  pixelRemainder: number,
+): { remaining: number; pixelRemainder: number } {
+  const startRemainder = Math.max(0, pixelRemainder);
+  const maxLines = ctx.baseY - ctx.viewportY;
+  const maxInnerPx = maxLines * ctx.rowHeight;
+  if (startRemainder + remaining >= maxInnerPx) {
+    term.scrollLines(maxLines);
+    return {
+      remaining: remaining - Math.max(0, maxInnerPx - startRemainder),
+      pixelRemainder: 0,
+    };
+  }
+  const nextRemainder = startRemainder + remaining;
+  const lines = Math.trunc(nextRemainder / ctx.rowHeight);
+  if (lines <= 0) return { remaining: 0, pixelRemainder: nextRemainder };
+  const clamped = Math.min(lines, maxLines);
+  term.scrollLines(clamped);
+  return { remaining: 0, pixelRemainder: nextRemainder - clamped * ctx.rowHeight };
+}
+
+function scrollTouchDown(
+  term: Terminal,
+  scrollEl: HTMLDivElement,
+  ctx: TerminalScrollContext,
+  deltaY: number,
+  pixelRemainder: number,
+): number {
+  let remaining = deltaY;
+  let nextRemainder = pixelRemainder;
+  if (ctx.canScrollInner && ctx.viewportY < ctx.baseY) {
+    const stepped = scrollInnerDown(term, ctx, remaining, nextRemainder);
+    remaining = stepped.remaining;
+    nextRemainder = stepped.pixelRemainder;
+  }
+  if (remaining > 0 && scrollEl.scrollTop < ctx.maxOuter) {
+    scrollEl.scrollTop = Math.min(ctx.maxOuter, scrollEl.scrollTop + remaining);
+  }
+  return nextRemainder;
+}
+
+function shouldResizeTerminal(
+  size: { cols: number; rows: number } | null,
+  term: Terminal,
+): size is { cols: number; rows: number } {
+  if (!size || size.cols <= 0 || size.rows <= 0) return false;
+  return size.cols !== term.cols || size.rows !== term.rows;
+}
+
 function attachTouchScrollBridge(
   scrollEl: HTMLDivElement,
   hostEl: HTMLDivElement,
@@ -84,53 +183,10 @@ function attachTouchScrollBridge(
   const resetGesture = (): void => { active = false; axis = "undecided"; pixelRemainder = 0; };
 
   const applyVerticalDelta = (term: Terminal, deltaY: number): void => {
-    const activeBuf = term.buffer?.active;
-    const isAlternate = activeBuf?.type === "alternate";
-    const baseY = isAlternate ? 0 : (activeBuf?.baseY ?? 0);
-    const viewportY = isAlternate ? 0 : (activeBuf?.viewportY ?? 0);
-    const { rowHeight } = measureRowHeight(hostEl, term.rows);
-    const maxOuter = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
-    const canScrollInner = !isAlternate && baseY > 0;
-
-    if (deltaY < 0) {
-      let remaining = -deltaY;
-      const outerStep = Math.min(scrollEl.scrollTop, remaining);
-      if (outerStep > 0) { scrollEl.scrollTop -= outerStep; remaining -= outerStep; }
-      if (remaining > 0 && canScrollInner && viewportY > 0) {
-        if (pixelRemainder > 0) pixelRemainder = 0;
-        pixelRemainder -= remaining;
-        const lines = Math.trunc(-pixelRemainder / rowHeight);
-        if (lines > 0) {
-          const clamped = Math.min(lines, viewportY);
-          term.scrollLines(-clamped);
-          pixelRemainder = clamped < lines ? 0 : pixelRemainder + clamped * rowHeight;
-        }
-      } else if (remaining > 0) { pixelRemainder = 0; }
-      return;
-    }
-
-    let remaining = deltaY;
-    if (canScrollInner && viewportY < baseY) {
-      if (pixelRemainder < 0) pixelRemainder = 0;
-      const maxInnerPx = (baseY - viewportY) * rowHeight;
-      if (pixelRemainder + remaining >= maxInnerPx) {
-        term.scrollLines(baseY - viewportY);
-        remaining -= Math.max(0, maxInnerPx - pixelRemainder);
-        pixelRemainder = 0;
-      } else {
-        pixelRemainder += remaining;
-        remaining = 0;
-        const lines = Math.trunc(pixelRemainder / rowHeight);
-        if (lines > 0) {
-          const clamped = Math.min(lines, baseY - viewportY);
-          term.scrollLines(clamped);
-          pixelRemainder -= clamped * rowHeight;
-        }
-      }
-    }
-    if (remaining > 0 && scrollEl.scrollTop < maxOuter) {
-      scrollEl.scrollTop = Math.min(maxOuter, scrollEl.scrollTop + remaining);
-    }
+    const ctx = readTerminalScrollContext(term, hostEl, scrollEl);
+    pixelRemainder = deltaY < 0
+      ? scrollTouchUp(term, scrollEl, ctx, -deltaY, pixelRemainder)
+      : scrollTouchDown(term, scrollEl, ctx, deltaY, pixelRemainder);
   };
 
   const onTouchStart = (e: TouchEvent): void => {
@@ -274,7 +330,66 @@ const MobileTerminalCanvas: Component<MobileTerminalCanvasProps> = (props) => {
     return term;
   };
 
-  const attachSession = async (sessionId: string, reason: "session" | "reconnect"): Promise<void> => {
+  const hydrateWithSnapshot = async (
+    generation: number,
+    sessionId: string,
+    snap: PtyScreenSnapshot,
+  ): Promise<void> => {
+    const term = await resetSessionForHydration(generation, sessionId, snap.cols, snap.rows);
+    if (!term) return;
+    if (snap.data.length > 0) term.write(new Uint8Array(snap.data));
+    flushBuffer(snap.sequence);
+    queuePostHydrationSettle(term, generation);
+  };
+
+  const hydrateSameSessionReconnect = async (
+    generation: number,
+    sessionId: string,
+  ): Promise<void> => {
+    const size = await PtyAPI.getPtySize(sessionId).catch(() => null);
+    const term = currentTerminal(generation);
+    if (!term) return;
+    if (shouldResizeTerminal(size, term)) term.resize(size.cols, size.rows);
+    flushBuffer(null);
+  };
+
+  const hydrateFreshSession = async (
+    generation: number,
+    sessionId: string,
+  ): Promise<void> => {
+    const size = (await PtyAPI.getPtySize(sessionId).catch(() => null)) ?? {
+      cols: DEFAULT_COLS,
+      rows: DEFAULT_ROWS,
+    };
+    const term = await resetSessionForHydration(generation, sessionId, size.cols, size.rows);
+    if (!term) return;
+    flushBuffer(null);
+    queuePostHydrationSettle(term, generation);
+  };
+
+  const recoverFromHydrationError = async (
+    generation: number,
+    sessionId: string,
+    isSameSessionReconnect: boolean,
+  ): Promise<void> => {
+    if (!currentTerminal(generation)) return;
+    if (isSameSessionReconnect) {
+      flushBuffer(null);
+      return;
+    }
+    const term = await resetSessionForHydration(
+      generation,
+      sessionId,
+      DEFAULT_COLS,
+      DEFAULT_ROWS,
+    );
+    if (term) flushBuffer(null);
+  };
+
+  const attachSession = async (
+    sessionId: string,
+    reason: "session" | "reconnect",
+  ): Promise<void> => {
     if (disposed || !terminal) return;
     const generation = ++attachGeneration;
     const isSameSessionReconnect = reason === "reconnect" && hydratedSessionId === sessionId;
@@ -286,39 +401,23 @@ const MobileTerminalCanvas: Component<MobileTerminalCanvasProps> = (props) => {
     lastAppliedSequence = null;
 
     try {
-      const snap = await transport.invoke<PtyScreenSnapshot | null>("get_replay_snapshot", { sessionId });
+      const snap = await transport.invoke<PtyScreenSnapshot | null>(
+        "get_replay_snapshot",
+        { sessionId },
+      );
       if (!currentTerminal(generation)) return;
       if (snap !== null) {
-        const term = await resetSessionForHydration(generation, sessionId, snap.cols, snap.rows);
-        if (!term) return;
-        if (snap.data.length > 0) term.write(new Uint8Array(snap.data));
-        flushBuffer(snap.sequence);
-        queuePostHydrationSettle(term, generation);
+        await hydrateWithSnapshot(generation, sessionId, snap);
         return;
       }
       if (isSameSessionReconnect) {
-        const q = await PtyAPI.getPtySize(sessionId).catch(() => null);
-        const term = currentTerminal(generation);
-        if (!term) return;
-        if (q && q.cols > 0 && q.rows > 0 && (q.cols !== term.cols || q.rows !== term.rows)) {
-          term.resize(q.cols, q.rows);
-        }
-        flushBuffer(null);
+        await hydrateSameSessionReconnect(generation, sessionId);
         return;
       }
-      const size = (await PtyAPI.getPtySize(sessionId).catch(() => null)) ?? {
-        cols: DEFAULT_COLS, rows: DEFAULT_ROWS,
-      };
-      const term = await resetSessionForHydration(generation, sessionId, size.cols, size.rows);
-      if (!term) return;
-      flushBuffer(null);
-      queuePostHydrationSettle(term, generation);
+      await hydrateFreshSession(generation, sessionId);
     } catch (err) {
       console.warn("[mobile-terminal] snapshot hydration failed:", err);
-      if (!currentTerminal(generation)) return;
-      if (isSameSessionReconnect) { flushBuffer(null); return; }
-      const term = await resetSessionForHydration(generation, sessionId, DEFAULT_COLS, DEFAULT_ROWS);
-      if (term) flushBuffer(null);
+      await recoverFromHydrationError(generation, sessionId, isSameSessionReconnect);
     }
   };
 

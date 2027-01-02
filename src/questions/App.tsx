@@ -82,9 +82,7 @@ function isSameQuestionInstance(
   previous: QuestionView | undefined,
   next: QuestionView,
 ): boolean {
-  return previous !== undefined &&
-    previous.createdAt === next.createdAt &&
-    previous.ownerFqn === next.ownerFqn;
+  return previous?.createdAt === next.createdAt && previous?.ownerFqn === next.ownerFqn;
 }
 
 const QuestionsApp: Component<QuestionsAppProps> = (props) => {

@@ -158,39 +158,61 @@ let confirmed: Target | undefined = null; // null = hidden, undefined = unknown
 let hideRequired = false;
 let placing = false;
 
+interface PlacementStep {
+  pane: Pane | undefined;
+  forced: boolean;
+  target: Target;
+  revision: number | undefined;
+  pageRevision: number | undefined;
+}
+
+function nextPlacementStep(): PlacementStep | null {
+  const pane = owner;
+  const forced = hideRequired;
+  const target = forced ? null : pane?.target;
+  if (target === undefined) return null;
+  const revision = pane?.revision;
+  if (!forced && (pane?.failedRevision === revision || sameTarget(confirmed, target))) {
+    return null;
+  }
+  return { pane, forced, target, revision, pageRevision: pane?.pageRevision };
+}
+
+async function applyPlacementTarget(target: Target): Promise<void> {
+  if (target) await WebBrowserAPI.show(target.bounds);
+  else await WebBrowserAPI.hide();
+  confirmed = target;
+}
+
+function handlePlacementError(step: PlacementStep, error: unknown): void {
+  confirmed = undefined;
+  if (step.target) hideRequired = true;
+  const { pane } = step;
+  if (step.forced || !pane || pane !== owner) return;
+  pane.measure();
+  if (pane.revision !== step.revision) return;
+  // Latch before the error banner can resize the viewport.
+  pane.failedRevision = step.revision;
+  if (pane.pageRevision === step.pageRevision && !pane.actions && !webBrowserStore.error) {
+    webBrowserStore.fail(error);
+  }
+}
+
 async function drainPlacement() {
   if (placing) return;
   placing = true;
   try {
     while (true) {
-      const pane = owner;
-      const forced = hideRequired;
-      const target = forced ? null : pane?.target;
-      if (target === undefined) return;
-      const revision = pane?.revision;
-      const pageRevision = pane?.pageRevision;
-      if (!forced && (pane?.failedRevision === revision || sameTarget(confirmed, target))) return;
+      const step = nextPlacementStep();
+      if (!step) return;
 
       hideRequired = false;
       try {
-        if (target) await WebBrowserAPI.show(target.bounds);
-        else await WebBrowserAPI.hide();
-        confirmed = target;
+        await applyPlacementTarget(step.target);
       } catch (error) {
-        confirmed = undefined;
-        if (target) hideRequired = true;
-        if (!forced && pane && pane === owner) {
-          pane.measure();
-          if (pane.revision === revision) {
-            // Latch before the error banner can resize the viewport.
-            pane.failedRevision = revision;
-            if (pane.pageRevision === pageRevision && !pane.actions && !webBrowserStore.error) {
-              webBrowserStore.fail(error);
-            }
-          }
-        }
+        handlePlacementError(step, error);
       }
-      if (forced && owner?.target !== undefined) owner.measure();
+      if (step.forced && owner?.target !== undefined) owner.measure();
     }
   } finally {
     placing = false;
