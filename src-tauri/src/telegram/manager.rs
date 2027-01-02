@@ -567,6 +567,16 @@ impl TelegramBridgeManager {
     }
 
     #[cfg(test)]
+    pub(crate) fn test_bridge_tasks(&self, session_id: Uuid) -> Vec<tokio::task::AbortHandle> {
+        let tasks = self.bridges.get(&session_id).map(|h| h.tasks.iter());
+        tasks
+            .into_iter()
+            .flatten()
+            .map(JoinHandle::abort_handle)
+            .collect()
+    }
+
+    #[cfg(test)]
     pub(crate) fn queue_test_bridge_task_on_attach(
         &mut self,
         session_id: Uuid,

@@ -484,7 +484,6 @@ async fn reader_keeps_capture_destination_and_cancellation_ownership() {
 
 #[tokio::test]
 async fn antigravity_spawn_reader_skips_capture_and_redacts_dest_sender() {
-    let _logs = crate::telegram::codex_watcher::lock_global_diagnostic_files().await;
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().join("workspace");
     std::fs::create_dir_all(&ws).unwrap();

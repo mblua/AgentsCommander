@@ -521,22 +521,6 @@ fn find_session_file(
     best.map(|(p, _)| p)
 }
 
-/// Process-wide lock for tests that read or write the three global diagnostic
-/// files (`telegram-bridge.log`, `diag-raw.log`, `diag-sent.log`).
-///
-/// `telegram::output` is preserved byte-for-byte this phase, and cargo runs
-/// every lib test in one process, so a logger-constructing test would race the
-/// room-only tests that assert those files are untouched. The lock lives here,
-/// a `#[cfg(test)]` item outside the tests module, so the Claude watcher can
-/// share it without a production arc.
-#[cfg(test)]
-pub(crate) async fn lock_global_diagnostic_files() -> tokio::sync::MutexGuard<'static, ()> {
-    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
-    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
-        .lock()
-        .await
-}
-
 macro_rules! bridge_log {
     ($state:ident, $tag:expr_2021, $msg:expr_2021) => {
         if let Some(bridge_logger) = $state.logger.as_mut() {

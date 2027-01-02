@@ -87,13 +87,21 @@ impl TelegramErrKind {
 
 // ── File logger ──────────────────────────────────────────────
 
+fn log_dir() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    if let Some(dir) = tests::isolated_log_dir() {
+        return Some(dir);
+    }
+    crate::config::config_dir()
+}
+
 pub(crate) struct BridgeLogger {
     file: Option<TelegramLogFile>,
 }
 
 impl BridgeLogger {
     pub(crate) fn new(session_id: &str) -> Self {
-        let file = crate::config::config_dir().and_then(|dir| {
+        let file = log_dir().and_then(|dir| {
             ensure_telegram_log_directory(&dir).ok()?;
             let path = dir.join(TELEGRAM_BRIDGE_LOG_FILE_NAME);
             open_telegram_bridge_log(&path).ok()
@@ -153,7 +161,7 @@ pub(crate) struct DiagLogger {
 
 impl DiagLogger {
     pub(crate) fn new() -> Self {
-        let dir = crate::config::config_dir();
+        let dir = log_dir();
 
         let open = |name: &str| -> Option<TelegramLogFile> {
             let dir = dir.as_ref()?;
@@ -434,3 +442,5 @@ impl TelegramEvents for RecordingEvents {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::IsolatedLogs;
