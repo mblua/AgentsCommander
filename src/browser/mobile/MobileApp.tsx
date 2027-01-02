@@ -62,38 +62,58 @@ function resolveProjectColor(
   return null;
 }
 
+interface LoadedQuestionRoom {
+  projectPath: string;
+  projectName: string;
+  room: AcWorkgroup;
+}
+
+interface QuestionRoomCandidateProject {
+  readonly path: string;
+  readonly folderName: string;
+  readonly workgroups: readonly AcWorkgroup[];
+}
+
+function findLoadedRoom(
+  candidates: readonly QuestionRoomCandidateProject[],
+  matches: (room: AcWorkgroup, projectName: string) => boolean,
+): LoadedQuestionRoom | null {
+  for (const project of candidates) {
+    const room = project.workgroups.find((item) => matches(item, project.folderName));
+    if (room) {
+      return {
+        projectPath: project.path,
+        projectName: project.folderName,
+        room,
+      };
+    }
+  }
+  return null;
+}
+
+function hasOrchestratorRoomKey(room: AcWorkgroup, targetRoomKey: string): boolean {
+  const orchestrator = orchestratorOf(room);
+  return orchestrator !== null && roomKey(orchestrator.path) === targetRoomKey;
+}
+
 function findLoadedRoomForQuestion(target: {
   project: string;
   room: string;
   roomKey?: string;
-}): { projectPath: string; projectName: string; room: AcWorkgroup } | null {
+}): LoadedQuestionRoom | null {
   const candidates = [...projectStore.projects, ...tempRoomsStore.railProjects()];
   if (target.roomKey) {
-    for (const project of candidates) {
-      for (const room of project.workgroups) {
-        const orchestrator = orchestratorOf(room);
-        if (orchestrator && roomKey(orchestrator.path) === target.roomKey) {
-          return {
-            projectPath: project.path,
-            projectName: project.folderName,
-            room,
-          };
-        }
-      }
-    }
+    const targetKey = target.roomKey;
+    const byKey = findLoadedRoom(
+      candidates,
+      (room) => hasOrchestratorRoomKey(room, targetKey),
+    );
+    if (byKey) return byKey;
   }
-  for (const project of candidates) {
-    for (const room of project.workgroups) {
-      if (project.folderName === target.project && room.name === target.room) {
-        return {
-          projectPath: project.path,
-          projectName: project.folderName,
-          room,
-        };
-      }
-    }
-  }
-  return null;
+  return findLoadedRoom(
+    candidates,
+    (room, projectName) => projectName === target.project && room.name === target.room,
+  );
 }
 
 const MobileApp: Component<MobileAppProps> = (props) => {

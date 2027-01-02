@@ -38,37 +38,57 @@ function clockField(field: string, max: number) {
   return /^\d{1,2}$/.test(field) && Number(field) <= max ? Number(field) : null;
 }
 
+function parseEverySchedule(
+  m: string,
+  h: string,
+  d: string,
+  dow: string,
+  minute: number | null,
+): Schedule | null {
+  if (d !== "*" || dow !== "*") return null;
+  const minutes = interval(m, "minutes");
+  if (minutes && h === "*") {
+    return { kind: "Every", unit: "minutes", count: minutes, minute: 0 };
+  }
+  const hours = interval(h, "hours");
+  if (hours && minute !== null) {
+    return { kind: "Every", unit: "hours", count: hours, minute };
+  }
+  return null;
+}
+
+function parseMonthlyOrDailySchedule(d: string, time: string): Schedule | null {
+  if (d === "*") return { kind: "Daily", time };
+  if (/^[1-9]\d?$/.test(d) && Number(d) <= 31) {
+    return { kind: "Monthly", day: Number(d), time };
+  }
+  return null;
+}
+
+function parseWeeklyDays(dow: string): number[] | null {
+  if (dow === "1-5") return [1, 2, 3, 4, 5];
+  if (!/^[0-6](,[0-6])*$/.test(dow)) return null;
+  const days = dow.split(",").map(Number);
+  return new Set(days).size === days.length ? days : null;
+}
+
 export function parseSchedule(expr: string): Schedule | null {
   const fields = expr.trim().split(/\s+/);
   const [m = "", h = "", d = "", month, dow = ""] = fields;
   if (fields.length !== 5 || month !== "*") return null;
 
   const minute = clockField(m, 59);
-  if (d === "*" && dow === "*") {
-    const minutes = interval(m, "minutes");
-    if (minutes && h === "*") {
-      return { kind: "Every", unit: "minutes", count: minutes, minute: 0 };
-    }
-    const hours = interval(h, "hours");
-    if (hours && minute !== null) {
-      return { kind: "Every", unit: "hours", count: hours, minute };
-    }
-  }
+  const every = parseEverySchedule(m, h, d, dow, minute);
+  if (every) return every;
 
   const hour = clockField(h, 23);
   if (minute === null || hour === null) return null;
   const time = `${pad(hour)}:${pad(minute)}`;
-  if (dow === "*") {
-    if (d === "*") return { kind: "Daily", time };
-    if (/^[1-9]\d?$/.test(d) && Number(d) <= 31) {
-      return { kind: "Monthly", day: Number(d), time };
-    }
-  }
+  if (dow === "*") return parseMonthlyOrDailySchedule(d, time);
   if (d !== "*") return null;
-  if (dow === "1-5") return { kind: "Weekly", time, days: [1, 2, 3, 4, 5] };
-  if (!/^[0-6](,[0-6])*$/.test(dow)) return null;
-  const days = dow.split(",").map(Number);
-  return new Set(days).size === days.length ? { kind: "Weekly", time, days } : null;
+
+  const days = parseWeeklyDays(dow);
+  return days ? { kind: "Weekly", time, days } : null;
 }
 
 export function scheduleExpr(schedule: Schedule): string {

@@ -5,6 +5,7 @@ import {
   cancelButton,
   catalogDef,
   confirmButton,
+  focusables,
   installBaseHooks,
   modalState,
   presetCards,
@@ -442,6 +443,48 @@ describe("CodingAgentQuickConfiguration", () => {
     expect(SettingsAPI.update).not.toHaveBeenCalled();
     expect(byTestId("onboarding.done")).toBeNull();
     expect(confirmButton()!.disabled).toBe(true);
+
+    dispose();
+  });
+
+  it("traps Tab and Shift+Tab across the modal focusables from overlay and ends", async () => {
+    const dispose = renderModal();
+    await settle();
+
+    const overlay = byTestId<HTMLElement>("onboarding.overlay")!;
+    const items = focusables();
+    expect(items.length).toBeGreaterThanOrEqual(2);
+    const first = items[0]!;
+    const last = items[items.length - 1]!;
+    const pressTab = (shiftKey: boolean) => {
+      const ev = new KeyboardEvent("keydown", {
+        key: "Tab",
+        shiftKey,
+        bubbles: true,
+        cancelable: true,
+      });
+      overlay.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+
+    overlay.focus();
+    expect(pressTab(false)).toBe(true);
+    expect(document.activeElement).toBe(first);
+
+    overlay.focus();
+    expect(pressTab(true)).toBe(true);
+    expect(document.activeElement).toBe(last);
+
+    last.focus();
+    expect(pressTab(false)).toBe(true);
+    expect(document.activeElement).toBe(first);
+
+    first.focus();
+    expect(pressTab(true)).toBe(true);
+    expect(document.activeElement).toBe(last);
+
+    first.focus();
+    expect(pressTab(false)).toBe(false);
 
     dispose();
   });
