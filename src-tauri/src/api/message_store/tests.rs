@@ -262,6 +262,48 @@ async fn store_failures_reach_the_log_once_and_without_private_text() {
     gate_constructor_warns_without_the_path();
 }
 
+/// Each of these errors quotes a private text, so its own message must not be in the log.
+#[test]
+fn an_error_with_private_text_logs_only_its_kind_and_detail() {
+    const PRIVATE: &str = "canary-private-text-6269";
+    const STAGE: &str = "private_text_test";
+    let busy = || {
+        let code = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY);
+        rusqlite::Error::SqliteFailure(code, Some(PRIVATE.into()))
+    };
+    let denied = std::io::Error::new(std::io::ErrorKind::PermissionDenied, PRIVATE);
+    let errors = [
+        MessageStoreError::Sqlite(busy()),
+        MessageStoreError::Io(denied),
+        MessageStoreError::BlockingTask(PRIVATE.into()),
+        MessageStoreError::corrupt(busy()),
+        MessageStoreError::corrupt(PRIVATE),
+    ];
+    crate::logging::test_install_logger();
+    for error in &errors {
+        assert!(format!("{error:?}").contains(PRIVATE));
+        error.log_safe_diagnostic(STAGE, "private_text_code");
+    }
+    let lines: Vec<String> = store_log_since(0)
+        .into_iter()
+        .filter(|line| line.contains(STAGE))
+        .collect();
+    let expected = [
+        "kind=sqlite detail=database_busy",
+        "kind=io detail=permission_denied",
+        "kind=blocking_task detail=join_failed",
+        "kind=store_corrupt detail=database_busy",
+        "kind=store_corrupt detail=corrupt",
+    ]
+    .map(|cause| {
+        format!(
+            "WARN agentscommander_lib::api::message_store::types [message-store] \
+             stage={STAGE} code=private_text_code {cause}"
+        )
+    });
+    assert_eq!(lines, expected);
+}
+
 fn store() -> MessageStore {
     let dir = tempfile::TempDir::new().unwrap();
     let path = dir.path().join(DB_FILENAME);
