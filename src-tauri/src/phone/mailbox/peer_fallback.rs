@@ -19,6 +19,7 @@ use super::settle::err_is_pty_session_missing;
 use crate::phone::mailbox::host::MailboxHost;
 use crate::phone::types::OutboxMessage;
 use crate::pty::manager::PtyManager;
+use crate::pty::spawn_diagnostics;
 use crate::session::manager::{PendingCreateBinding, SessionManager};
 use crate::session::session::SessionCommunicationKind;
 use std::sync::Arc;
@@ -648,15 +649,17 @@ impl MailboxPoller {
             resolved_agent_host_shell,
         } = plan;
         let spawn_source = resolved_command.source.clone();
-        let spawn_raw = resolved_command.raw_command.clone();
+        // Both go to the log and to the text of an error, so their keys are masked.
+        let raw_log = spawn_diagnostics::mask_text(&resolved_command.raw_command);
+        let args_log = spawn_diagnostics::mask_arguments(&spawn_args);
 
         log::info!(
             "[mailbox] wake: spawning '{}' from {}: raw_command={:?}, shell={:?}, args={:?}",
             msg.to,
             spawn_source,
-            spawn_raw,
+            raw_log,
             spawn_shell,
-            spawn_args
+            args_log
         );
 
         if let Some(spawn) = configured_spawn.as_ref() {
@@ -686,7 +689,7 @@ impl MailboxPoller {
                 format!(
                     "Failed to spawn session for '{}': command from {} resolved raw_command={:?}, \
                     shell={:?}, args={:?}: {}",
-                    msg.to, spawn_source, spawn_raw, spawn_shell, spawn_args, e
+                    msg.to, spawn_source, raw_log, spawn_shell, args_log, e
                 )
             })?;
 

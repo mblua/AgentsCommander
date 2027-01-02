@@ -9,50 +9,11 @@ use uuid::Uuid;
 
 use crate::session::profile::CodingAgentKind;
 
+use super::secret_text::{is_redactable_value, mask_arguments_with, secret_ranges};
 use super::thresholds::Thresholds;
 
 /// Safety net on the recent-spawn ring; only the time window is load-bearing.
 const RECENT_SPAWNS_CAP: usize = 128;
-/// Env keys whose VALUE is a secret and must never reach the log. Keyed on the name, not
-/// swept over every value: a coding-agent profile legitimately carries rows like
-/// `MODEL=gpt-5.6-sol`, and blanking those would shred the argv this module exists to
-/// record, and the Codex error text inside `head=`.
-const SECRET_KEY_MARKERS: &[&str] = &[
-    "token",
-    "key",
-    "secret",
-    "password",
-    "passwd",
-    "credential",
-    // `AUTHORIZATION=Bearer sk-...` is a secret and neither the other markers nor the
-    // URL-shape redactor catches it.
-    "auth",
-];
-
-/// True when an env row's value must be redacted out of anything we echo into the log.
-/// AC's own credential env is covered by this: the only secret it carries is
-/// `AGENTSCOMMANDER_TOKEN` (the other rows are paths and a binary name, which are not
-/// secrets and which we deliberately print in `cwd=` / `argv=`).
-pub fn is_secret_env_key(key: &str) -> bool {
-    let key = key.to_ascii_lowercase();
-    if SECRET_KEY_MARKERS.iter().any(|marker| key.contains(marker)) {
-        return true;
-    }
-    // A personal access token (`GH_PAT`). Matched as a whole segment, never as a
-    // substring: `PATH`, `PATHEXT` and `COMPATIBILITY` all contain "pat", and blanking a
-    // PATH across the log would shred every path in the evidence.
-    key.split(|c: char| !c.is_ascii_alphanumeric())
-        .any(|segment| segment == "pat")
-}
-
-/// A value from a secret-named row is redacted whatever its length: an explicitly named
-/// `*_TOKEN` row is a secret even when it is short. The one exclusion is a purely numeric
-/// value, because `MAX_TOKENS=8192` and `TOKEN_LIMIT=4096` are real config rows, and
-/// blanking `8192` everywhere it appears would corrupt the evidence while protecting
-/// nothing.
-fn is_redactable_value(value: &str) -> bool {
-    !value.trim().is_empty() && !value.chars().all(|c| c.is_ascii_digit())
-}
 
 /// What AC knows about a child process at the instant we ask.
 #[derive(Debug, Clone)]
@@ -315,14 +276,15 @@ impl SpawnRecord {
     /// a redaction that silently fails is worse than none, because it invites the log to
     /// be pasted in public.
     fn scrub(&self, text: &str) -> String {
-        // The exact secret-keyed env values this child was given AND the URL/credential
-        // shapes, masked in one pass over the original text.
-        crate::telegram::redact::redact_with_needles(text, &self.redact)
+        // The exact secret-keyed env values this child was given, the URL/credential
+        // shapes AND the keys written as arguments, masked in one pass over the
+        // original text.
+        crate::telegram::redact::redact_with_ranges(text, &self.redact, secret_ranges(text))
     }
 
     fn argv_log(&self) -> String {
         // Scrub each raw argument, THEN let Debug do the escaping.
-        let argv: Vec<String> = self.argv.iter().map(|arg| self.scrub(arg)).collect();
+        let argv = mask_arguments_with(&self.argv, |arg| self.scrub(arg));
         format!("{argv:?}")
     }
 
@@ -337,6 +299,28 @@ impl SpawnRecord {
         // Scrub the raw child output, THEN escape it for the log line.
         let scrubbed = self.scrub(&String::from_utf8_lossy(&head));
         format!("\"{}\"", scrubbed.escape_debug())
+    }
+
+    /// The head bytes are evidence of a start that failed. Of a session that came up
+    /// they are its content, so the line has only their count, in `bytes_read`.
+    fn head_log_if(&self, start_failed: bool) -> String {
+        if start_failed {
+            self.head_log()
+        } else {
+            "<omitted>".to_string()
+        }
+    }
+
+    /// A child that fails inside the startup window never came up, even when it
+    /// printed enough to look painted (an error text, for example).
+    fn ended_while_starting(&self, uptime: Duration) -> bool {
+        let window = self.thresholds.stall_timeout;
+        uptime
+            < if window.is_zero() {
+                Thresholds::DEFAULT.stall_timeout
+            } else {
+                window
+            }
     }
 
     pub fn saw_output(&self) -> bool {
@@ -636,8 +620,8 @@ impl SpawnRecord {
     }
 
     /// The startup verdict, emitted at most once, for EVERY session at the deadline:
-    /// WARN when the child never painted, INFO otherwise. It always carries the head
-    /// bytes, so a hang that painted past the floor still leaves its output on record.
+    /// WARN when the child never painted, INFO otherwise. Only the WARN carries the head
+    /// bytes.
     pub fn log_startup_report(&self, liveness: &ChildLiveness) -> bool {
         if self.startup_reported.swap(true, Ordering::SeqCst) {
             return false;
@@ -650,7 +634,21 @@ impl SpawnRecord {
         } else {
             "startup-checkpoint"
         };
-        let line = format!(
+        let line = self.startup_line(event, stalled, liveness);
+        if stalled {
+            log::warn!(
+                target: "agentscommander_lib::pty::spawn_diagnostics",
+                "{line}");
+        } else {
+            log::info!(
+                target: "agentscommander_lib::pty::spawn_diagnostics",
+                "{line}");
+        }
+        true
+    }
+
+    fn startup_line(&self, event: &str, stalled: bool, liveness: &ChildLiveness) -> String {
+        format!(
             "[pty] {} session={} pid={} cli={} agent_profile={} backend=local child={} stalled={} \
             elapsed_ms={} threshold_ms={} bytes_read={} paint_floor={} first_output_ms={} \
             first_paint_ms={} argv={} cwd={} codex_home={} recent_spawns={} recent_same_cli={} \
@@ -674,18 +672,8 @@ impl SpawnRecord {
             self.window.total,
             self.window.same_cli,
             self.window.window_ms,
-            self.head_log()
-        );
-        if stalled {
-            log::warn!(
-                target: "agentscommander_lib::pty::spawn_diagnostics",
-                "{line}");
-        } else {
-            log::info!(
-                target: "agentscommander_lib::pty::spawn_diagnostics",
-                "{line}");
-        }
-        true
+            self.head_log_if(stalled)
+        )
     }
 
     /// The one exit event for this session. Returns false when another path already
@@ -714,33 +702,7 @@ impl SpawnRecord {
         let with_evidence = unexpected || never_came_up;
 
         if with_evidence {
-            let line = format!(
-                "[pty] child-exit session={} pid={} cli={} agent_profile={} cause={} detail={} \
-                child={} came_up={} uptime_ms={} first_output_ms={} first_paint_ms={} \
-                bytes_read={} stop_source={} stop_age_ms={} argv={} cwd={} codex_home={} \
-                recent_spawns={} recent_same_cli={} window_ms={} head={}",
-                self.session_id,
-                self.pid_log(),
-                self.cli_log(),
-                self.profile_log(),
-                cause.as_log(),
-                detail,
-                liveness.as_log(),
-                !never_came_up,
-                uptime.as_millis(),
-                Self::ms_log(&self.first_output_us),
-                Self::ms_log(&self.first_paint_us),
-                bytes,
-                self.stop_source(),
-                self.stop_age_log(),
-                self.argv_log(),
-                self.cwd,
-                self.codex_home_log(),
-                self.window.total,
-                self.window.same_cli,
-                self.window.window_ms,
-                self.head_log()
-            );
+            let line = self.exit_line(cause, liveness, detail, uptime);
             if unexpected {
                 log::warn!(
                     target: "agentscommander_lib::pty::spawn_diagnostics",
@@ -774,10 +736,57 @@ impl SpawnRecord {
         true
     }
 
+    /// The exit line with its evidence. The head bytes go out when the session never
+    /// came up, or when the child failed while it was starting.
+    fn exit_line(
+        &self,
+        cause: ExitCause,
+        liveness: &ChildLiveness,
+        detail: &str,
+        uptime: Duration,
+    ) -> String {
+        let failed = cause == ExitCause::ChildInitiated && !liveness.exited_ok();
+        let start_failed = self.is_stalled() || (failed && self.ended_while_starting(uptime));
+        format!(
+            "[pty] child-exit session={} pid={} cli={} agent_profile={} cause={} detail={} \
+            child={} came_up={} uptime_ms={} first_output_ms={} first_paint_ms={} \
+            bytes_read={} stop_source={} stop_age_ms={} argv={} cwd={} codex_home={} \
+            recent_spawns={} recent_same_cli={} window_ms={} head={}",
+            self.session_id,
+            self.pid_log(),
+            self.cli_log(),
+            self.profile_log(),
+            cause.as_log(),
+            detail,
+            liveness.as_log(),
+            !self.is_stalled(),
+            uptime.as_millis(),
+            Self::ms_log(&self.first_output_us),
+            Self::ms_log(&self.first_paint_us),
+            self.bytes_read.load(Ordering::Relaxed),
+            self.stop_source(),
+            self.stop_age_log(),
+            self.argv_log(),
+            self.cwd,
+            self.codex_home_log(),
+            self.window.total,
+            self.window.same_cli,
+            self.window.window_ms,
+            self.head_log_if(start_failed)
+        )
+    }
+
     /// The full spawn record, one line, on every local spawn.
     fn log_spawn(&self) {
         log::info!(
             target: "agentscommander_lib::pty::spawn_diagnostics",
+            "{}",
+            self.spawn_line()
+        );
+    }
+
+    fn spawn_line(&self) -> String {
+        format!(
             "[pty] spawn-record session={} pid={} cli={} agent_profile={} backend=local argv={} \
             cwd={} codex_home={} env_configured={} env_removed={} recent_spawns={} \
             recent_same_cli={} window_ms={}",
@@ -793,7 +802,7 @@ impl SpawnRecord {
             self.window.total,
             self.window.same_cli,
             self.window.window_ms
-        );
+        )
     }
 }
 
