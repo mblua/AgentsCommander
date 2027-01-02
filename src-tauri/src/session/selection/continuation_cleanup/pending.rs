@@ -6,8 +6,8 @@ use crate::session::manager::{CarrierMutationPermit, PendingCreateBinding, Sessi
 use crate::session::selection::envelope::OwnedReplacementContinuation;
 use crate::session::selection::replacement::{
     LifecycleEffectGuard, LifecycleEffectSlot, OwnedEffectState, OwnedReplacementDescriptor,
-    OwnedReplacementWork, PendingCleanupEvidence, ReplacementCleanupAuthority, ReplacementStage,
-    ReplacementState, SourceExecutorObservation,
+    OwnedReplacementWork, PendingCleanupEvidence, ReplacementCleanupAuthority, ReplacementPhase,
+    ReplacementStage, ReplacementState, SourceExecutorObservation,
 };
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -33,7 +33,7 @@ impl ReplacementState {
                 .all(|s| matches!(self.effects[*s as usize], OwnedEffectState::NotStarted))
             && self.replacement.as_ref().is_some_and(|p| {
                 p.binding == binding
-                    && !p.work_transferred
+                    && !p.phase.work_transferred()
                     && p.initial_b.is_none()
                     && p.committed.is_none()
                     && p.launch.is_none()
@@ -51,6 +51,16 @@ impl ReplacementState {
         nonce: Uuid,
         binding: PendingCreateBinding,
         transfer: Option<(Uuid, bool)>,
+    ) -> Option<(Uuid, Uuid)> {
+        self.wake_rollback_at(nonce, binding, transfer, ReplacementPhase::RolledBack)
+    }
+
+    fn wake_rollback_at(
+        &self,
+        nonce: Uuid,
+        binding: PendingCreateBinding,
+        transfer: Option<(Uuid, bool)>,
+        expected: ReplacementPhase,
     ) -> Option<(Uuid, Uuid)> {
         use LifecycleEffectSlot::{PendingRollback, WorkTransfer};
         use OwnedEffectState::{Completed, NotStarted, Running};
@@ -81,8 +91,7 @@ impl ReplacementState {
         (self.wake_pre_spawn(nonce, binding)
             && tag == "wake-before-spawn"
             && handoff
-            && p.rollback_completed
-            && p.preparing_released
+            && p.phase == expected
             && matches!(self.completion, Some(Err(_)))
             && p.source_executor == source
             && p.work_reservation.is_none()
@@ -126,7 +135,7 @@ impl OwnedReplacementContinuation {
             }
             if marker {
                 Some(Some(proof(&s, false)?))
-            } else if p.preparing_released
+            } else if p.phase.preparing_released()
                 && p.create_reservation.is_none()
                 && p.work_reservation.is_none()
                 && matches!(
@@ -194,8 +203,7 @@ impl OwnedReplacementContinuation {
                 let p = s.replacement.as_ref().ok_or("progress")?;
                 if !s.effects_are_terminal()
                     || proof(&s) != mark
-                    || !p.rollback_completed
-                    || !p.preparing_released
+                    || !p.phase.rollback_completed()
                     || p.create_reservation.is_some()
                     || p.work_reservation.is_some()
                     || s.executor_nonce != self.executor_nonce
@@ -255,8 +263,9 @@ impl OwnedReplacementContinuation {
                 return Err("terminal-proof");
             }
             let progress = state.replacement.as_mut().ok_or("progress")?;
-            progress.work_transferred = true;
-            progress.reservations_released = true;
+            if !progress.phase.mark_rollback_settled() {
+                return Err("terminal-proof");
+            }
             state.publication_observed = true;
             state.envelope_released = true;
             self.owner
@@ -299,8 +308,7 @@ impl OwnedReplacementContinuation {
                 || state.completion.is_some()
                 || !state.replacement.as_ref().is_some_and(|p| {
                     p.source_executor == SourceExecutorObservation::Active
-                        && !p.rollback_completed
-                        && !p.preparing_released
+                        && p.phase == ReplacementPhase::Initial
                 })
                 || ![
                     LifecycleEffectSlot::PendingRollback,
@@ -533,7 +541,7 @@ impl OwnedReplacementContinuation {
             if result.is_ok() {
                 if let Ok(mut state) = self.owner.state.lock() {
                     if let Some(progress) = state.replacement.as_mut() {
-                        progress.rollback_completed = true;
+                        let _ = progress.phase.mark_rolled_back();
                     }
                 }
             }
@@ -569,13 +577,19 @@ impl OwnedReplacementContinuation {
         }
         effect.complete(Ok(Some("wake-before-spawn".into())));
         if let Ok(mut s) = self.owner.state.lock() {
-            if let Some(p) = s.replacement.as_mut() {
-                p.rollback_completed = true;
+            if s.wake_rollback_at(
+                self.executor_nonce,
+                binding,
+                None,
+                ReplacementPhase::RollbackPreparingReleased,
+            ) != Some((claim, attempt))
+            {
+                return Err("rollback-proof");
             }
-            if s.wake_rollback(self.executor_nonce, binding, None) != Some((claim, attempt)) {
-                if let Some(p) = s.replacement.as_mut() {
-                    p.rollback_completed = false;
-                }
+            let Some(p) = s.replacement.as_mut() else {
+                return Err("rollback-proof");
+            };
+            if !p.phase.mark_rolled_back() {
                 return Err("rollback-proof");
             }
         } else {
@@ -630,7 +644,9 @@ impl OwnedReplacementContinuation {
         }
         let reservations = self.owner.state.lock().ok().and_then(|mut state| {
             let progress = state.replacement.as_mut()?;
-            progress.preparing_released = true;
+            if !progress.phase.mark_rollback_preparing_released() {
+                return None;
+            }
             Some((
                 progress.create_reservation.take(),
                 progress.work_reservation.take(),
@@ -697,8 +713,7 @@ impl OwnedReplacementContinuation {
             if !s.wake_pre_spawn(self.executor_nonce, binding)
                 || p.cleanup != ReplacementCleanupAuthority::Claimed(claim)
                 || p.source_executor != SourceExecutorObservation::Active
-                || p.rollback_completed
-                || p.preparing_released
+                || p.phase != ReplacementPhase::Initial
                 || !matches!(s.completion, Some(Err(_)))
                 || !matches!(s.effects[WorkTransfer as usize], NotStarted)
                 || !s.effects.iter().enumerate().all(|(i, e)| {
@@ -747,7 +762,9 @@ impl OwnedReplacementContinuation {
             if p.cleanup != ReplacementCleanupAuthority::Claimed(claim) {
                 return None;
             }
-            p.preparing_released = true;
+            if !p.phase.mark_rollback_preparing_released() {
+                return None;
+            }
             Some((p.create_reservation.take(), p.work_reservation.take()))
         });
         drop(guard);

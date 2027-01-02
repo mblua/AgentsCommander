@@ -150,7 +150,7 @@ impl OwnedReplacementContinuation {
             Some((
                 progress.launch.clone()?,
                 progress.previous_carrier.clone(),
-                progress.retired,
+                progress.phase.retired(),
             ))
         });
         let Some((launch, previous, retired)) = captured else {
@@ -356,9 +356,7 @@ impl OwnedReplacementContinuation {
             state.executor_nonce == self.executor_nonce
                 && matches!(state.completion, Some(Err(_)))
                 && state.replacement.as_ref().is_some_and(|progress| {
-                    progress.rollback_completed
-                        && progress.preparing_released
-                        && progress.committed.is_none()
+                    progress.phase.rollback_completed() && progress.committed.is_none()
                 })
         })
     }
@@ -380,7 +378,9 @@ impl OwnedReplacementContinuation {
                 return None;
             }
             let progress = state.replacement.as_mut()?;
-            progress.work_transferred = true;
+            if !progress.phase.mark_work_transferred() {
+                return None;
+            }
             Some((
                 progress.create_reservation.take(),
                 progress.work_reservation.take(),
@@ -407,10 +407,13 @@ impl OwnedReplacementContinuation {
         if !released {
             return false;
         }
-        if let Ok(mut state) = self.owner.state.lock() {
-            if let Some(progress) = state.replacement.as_mut() {
-                progress.reservations_released = true;
-            }
+        if !self.owner.state.lock().is_ok_and(|mut state| {
+            state
+                .replacement
+                .as_mut()
+                .is_some_and(|progress| progress.phase.mark_reservations_released())
+        }) {
+            return false;
         }
         // Receipt of the finalizer result precedes a successful work transfer.
         // Unknown publication stays retained without parking another task.
@@ -568,8 +571,10 @@ impl OwnedReplacementContinuation {
         let cleanup_allows = match progress.cleanup {
             ReplacementCleanupAuthority::Executor(nonce) => nonce == self.executor_nonce,
             ReplacementCleanupAuthority::Claimed(_) => {
-                (slot == LifecycleEffectSlot::PendingRollback && !progress.rollback_completed)
-                    || (slot == LifecycleEffectSlot::WorkTransfer && progress.rollback_completed)
+                (slot == LifecycleEffectSlot::PendingRollback
+                    && !progress.phase.rollback_completed())
+                    || (slot == LifecycleEffectSlot::WorkTransfer
+                        && progress.phase.rollback_completed())
             }
             ReplacementCleanupAuthority::Disarmed => !matches!(
                 slot,

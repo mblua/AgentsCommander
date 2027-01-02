@@ -92,32 +92,25 @@ fn claim_flags(claim: EntryClaim) -> (bool, bool, bool) {
     )
 }
 
-fn reset_flags(p: &mut ReplacementProgress) {
-    p.activity_completed = false;
-    p.retired = false;
-    p.retirement_cleanup_completed = false;
-    p.preparing_released = false;
-    p.rollback_completed = false;
-    p.work_transferred = false;
-    p.reservations_released = false;
+fn advance_commit_to_work_transferred(p: &mut ReplacementProgress) {
+    p.phase = ReplacementPhase::Initial;
+    assert!(p.phase.mark_activity_completed());
+    assert!(p.phase.mark_retired());
+    assert!(p.phase.mark_retirement_cleanup_completed());
+    assert!(p.phase.mark_commit_preparing_released());
+    assert!(p.phase.mark_work_transferred());
 }
 
-fn set_commit_flags(p: &mut ReplacementProgress, settled: bool) {
-    reset_flags(p);
-    p.activity_completed = true;
-    p.retired = true;
-    p.retirement_cleanup_completed = true;
-    p.preparing_released = true;
-    p.work_transferred = true;
-    p.reservations_released = settled;
+fn advance_commit_to_settled(p: &mut ReplacementProgress) {
+    advance_commit_to_work_transferred(p);
+    assert!(p.phase.mark_reservations_released());
 }
 
-fn set_rollback_flags(p: &mut ReplacementProgress) {
-    reset_flags(p);
-    p.preparing_released = true;
-    p.rollback_completed = true;
-    p.work_transferred = true;
-    p.reservations_released = true;
+fn advance_rollback_to_settled(p: &mut ReplacementProgress) {
+    p.phase = ReplacementPhase::Initial;
+    assert!(p.phase.mark_rollback_preparing_released());
+    assert!(p.phase.mark_rolled_back());
+    assert!(p.phase.mark_rollback_settled());
 }
 
 fn completed_effect(outcome: Result<Option<&str>, &str>) -> OwnedEffectState {
@@ -139,7 +132,7 @@ async fn init_wake_rollback_case() -> (TestReplacement, Uuid, LifecycleEffectGua
         let p = state.replacement.as_mut().unwrap();
         p.cleanup = ReplacementCleanupAuthority::Claimed(claim);
         p.source_executor = SourceExecutorObservation::Active;
-        p.preparing_released = true;
+        assert!(p.phase.mark_rollback_preparing_released());
     }
     let effect = tr
         .continuation
@@ -279,10 +272,10 @@ async fn replacement_proof_distinguishes_milestones_and_rejects_cross_track_stat
     state.stage = ReplacementStage::Completed;
     assert_eq!(state.replacement_proof(), Err("work-not-transferred"));
 
-    set_commit_flags(state.replacement.as_mut().unwrap(), false);
+    advance_commit_to_work_transferred(state.replacement.as_mut().unwrap());
     assert_eq!(state.replacement_proof(), Err("reservations-held"));
 
-    set_rollback_flags(state.replacement.as_mut().unwrap());
+    advance_rollback_to_settled(state.replacement.as_mut().unwrap());
     assert_eq!(state.replacement_proof(), Err("not-retired"));
 
     state.stage = ReplacementStage::RolledBack;
@@ -290,7 +283,7 @@ async fn replacement_proof_distinguishes_milestones_and_rejects_cross_track_stat
     {
         let p = state.replacement.as_mut().unwrap();
         p.committed = None;
-        set_commit_flags(p, true);
+        advance_commit_to_settled(p);
     }
     assert_eq!(state.replacement_proof(), Err("rollback-incomplete"));
 
@@ -304,33 +297,35 @@ async fn replacement_proof_distinguishes_milestones_and_rejects_cross_track_stat
     {
         let p = state.replacement.as_mut().unwrap();
         p.committed = None;
-        set_rollback_flags(p);
+        advance_rollback_to_settled(p);
     }
     assert_eq!(state.replacement_proof(), Ok(()));
     let p = state.replacement.as_ref().unwrap();
     assert!(!p.is_settled_for_transfer() && !p.is_commit_preparing_released());
 
     let p = state.replacement.as_mut().unwrap();
-    reset_flags(p);
-    p.activity_completed = true;
-    p.retired = true;
-    p.retirement_cleanup_completed = true;
+    p.phase = ReplacementPhase::Initial;
+    assert!(p.phase.mark_activity_completed());
+    assert!(p.phase.mark_retired());
+    assert!(p.phase.mark_retirement_cleanup_completed());
     assert!(!p.is_commit_preparing_released());
-    p.preparing_released = true;
+    assert!(p.phase.mark_commit_preparing_released());
     assert!(p.is_commit_preparing_released());
 }
 
 #[tokio::test]
 async fn record_retirement_requires_previous_row_removal() {
     let tr = make_test_replacement().await;
-    tr.owner
+    assert!(tr
+        .owner
         .state
         .lock()
         .unwrap()
         .replacement
         .as_mut()
         .unwrap()
-        .activity_completed = true;
+        .phase
+        .mark_activity_completed());
 
     assert_eq!(
         tr.continuation
@@ -340,7 +335,7 @@ async fn record_retirement_requires_previous_row_removal() {
     {
         let state = tr.owner.state.lock().unwrap();
         let p = state.replacement.as_ref().unwrap();
-        assert!(!p.retired && p.retirement_result.is_some());
+        assert!(!p.phase.retired() && p.retirement_result.is_some());
     }
 
     let removed = CommitResult {
@@ -351,42 +346,107 @@ async fn record_retirement_requires_previous_row_removal() {
         tr.continuation.record_retirement(removed, tr.previous.id),
         Some(())
     );
-    assert!(
-        tr.owner
-            .state
-            .lock()
-            .unwrap()
-            .replacement
-            .as_ref()
-            .unwrap()
-            .retired
-    );
+    assert!(tr
+        .owner
+        .state
+        .lock()
+        .unwrap()
+        .replacement
+        .as_ref()
+        .unwrap()
+        .phase
+        .retired());
+}
+
+fn phase_flags(p: ReplacementPhase) -> [bool; 7] {
+    [
+        p.activity_completed(),
+        p.retired(),
+        p.retirement_cleanup_completed(),
+        p.preparing_released(),
+        p.rollback_completed(),
+        p.work_transferred(),
+        p.reservations_released(),
+    ]
 }
 
 #[tokio::test]
-async fn is_settled_for_transfer_requires_all_six_commit_flags() {
+async fn replacement_phase_enforces_exact_order_and_matches_seven_bool_projections() {
+    use ReplacementPhase as P;
+    assert_eq!(P::default(), P::Initial);
     let tr = make_test_replacement().await;
     let mut state = tr.owner.state.lock().unwrap();
     let p = state.replacement.as_mut().unwrap();
-    set_commit_flags(p, true);
-    assert!(p.is_settled_for_transfer());
-
-    type ProgressFlagClearer = fn(&mut ReplacementProgress);
-    let clearers: [(&str, ProgressFlagClearer); 6] = [
-        ("work_transferred", |p| p.work_transferred = false),
-        ("preparing_released", |p| p.preparing_released = false),
-        ("reservations_released", |p| p.reservations_released = false),
-        ("retired", |p| p.retired = false),
-        ("retirement_cleanup_completed", |p| {
-            p.retirement_cleanup_completed = false;
-        }),
-        ("activity_completed", |p| p.activity_completed = false),
+    let (f, t) = (false, true);
+    let rows = [
+        (P::Initial, [f, f, f, f, f, f, f], f, f),
+        (P::ActivityCompleted, [t, f, f, f, f, f, f], f, f),
+        (P::Retired, [t, t, f, f, f, f, f], f, f),
+        (P::RetirementCleaned, [t, t, t, f, f, f, f], f, f),
+        (P::PreparingReleased, [t, t, t, t, f, f, f], f, t),
+        (P::WorkTransferred, [t, t, t, t, f, t, f], f, t),
+        (P::Settled, [t, t, t, t, f, t, t], t, t),
+        (P::RollbackPreparingReleased, [f, f, f, t, f, f, f], f, f),
+        (P::RolledBack, [f, f, f, t, t, f, f], f, f),
+        (P::RollbackSettled, [f, f, f, t, t, t, t], f, f),
     ];
-    for (name, clear) in clearers {
-        set_commit_flags(p, true);
-        clear(p);
-        assert!(!p.is_settled_for_transfer(), "cleared {name}");
+    for (phase, flags, settled, commit_prep) in rows {
+        assert_eq!(phase_flags(phase), flags, "flags for {phase:?}");
+        p.phase = phase;
+        assert_eq!(p.is_settled_for_transfer(), settled, "settled {phase:?}");
+        assert_eq!(p.is_commit_preparing_released(), commit_prep, "{phase:?}");
     }
+    type Step = fn(&mut ReplacementPhase) -> bool;
+    let steps: [(Step, P, P); 9] = [
+        (P::mark_activity_completed, P::Initial, P::ActivityCompleted),
+        (P::mark_retired, P::ActivityCompleted, P::Retired),
+        (
+            P::mark_retirement_cleanup_completed,
+            P::Retired,
+            P::RetirementCleaned,
+        ),
+        (
+            P::mark_commit_preparing_released,
+            P::RetirementCleaned,
+            P::PreparingReleased,
+        ),
+        (
+            P::mark_work_transferred,
+            P::PreparingReleased,
+            P::WorkTransferred,
+        ),
+        (
+            P::mark_reservations_released,
+            P::WorkTransferred,
+            P::Settled,
+        ),
+        (
+            P::mark_rollback_preparing_released,
+            P::Initial,
+            P::RollbackPreparingReleased,
+        ),
+        (
+            P::mark_rolled_back,
+            P::RollbackPreparingReleased,
+            P::RolledBack,
+        ),
+        (P::mark_rollback_settled, P::RolledBack, P::RollbackSettled),
+    ];
+    let (mut valid, mut invalid) = (0usize, 0usize);
+    for (start, ..) in rows {
+        for (i, &(step, from, to)) in steps.iter().enumerate() {
+            let mut cur = start;
+            let ok = step(&mut cur);
+            if start == from {
+                assert!(ok && cur == to, "{start:?} step {i} -> {to:?}");
+                valid += 1;
+            } else {
+                assert!(!ok && cur == start, "{start:?} step {i} stayed {cur:?}");
+                invalid += 1;
+            }
+        }
+    }
+    assert_eq!((valid, invalid), (9, 81));
 }
 
 fn assert_source_and_cleanup_projections(
@@ -495,14 +555,13 @@ async fn observe_owner_projects_source_cleanup_phase_and_effects() {
     {
         let mut state = tr.owner.state.lock().unwrap();
         let p = state.replacement.as_mut().unwrap();
-        p.preparing_released = true;
-        p.rollback_completed = true;
+        assert!(p.phase.mark_rollback_preparing_released());
+        assert!(p.phase.mark_rolled_back());
     }
     let o = observe();
     assert!(o.preparing_released() && o.rollback_completed() && !o.transferred());
-    set_commit_flags(
+    advance_commit_to_work_transferred(
         tr.owner.state.lock().unwrap().replacement.as_mut().unwrap(),
-        false,
     );
     let o = observe();
     assert!(o.preparing_released() && !o.rollback_completed() && o.transferred());

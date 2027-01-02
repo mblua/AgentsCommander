@@ -18,8 +18,10 @@ use crate::pty::manager::PtyManager;
 use crate::session::manager::{PendingCreateBinding, SessionManager};
 
 use super::envelope::{EnvelopeHold, OwnedReplacementContinuation};
-use super::replacement::{LifecycleEffectSlot, OwnedEffectState, ReplacementOwner};
-use super::replacement::{OwnedSourceStop, ReplacementCleanupAuthority, SourceExecutorObservation};
+use super::replacement::{
+    LifecycleEffectSlot, OwnedEffectState, OwnedSourceStop, ReplacementCleanupAuthority,
+    ReplacementOwner, ReplacementPhase, SourceExecutorObservation,
+};
 use super::{SelectionCoordinator, COORDINATOR_ADMISSION_CAPACITY};
 
 #[cfg(test)]
@@ -132,78 +134,92 @@ impl ReplacementFixtureOwnerWeak {
 #[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct ReplacementFixtureOwnerObservation {
-    pub(crate) preparing_released: bool,
     pub(crate) reservations: (bool, bool),
     pub(crate) source_stop: Option<OwnedSourceStop>,
-    pub(crate) source_unwound: bool,
-    pub(crate) source_stopped: bool,
-    pub(crate) source_active: bool,
-    pub(crate) source_returned_failed: Option<bool>,
-    pub(crate) cleanup_disarmed: bool,
-    pub(crate) cleanup_claimed: bool,
-    pub(crate) rollback_completed: bool,
     pub(crate) initial_version: Option<u64>,
     pub(crate) terminal: bool,
-    pub(crate) transferred: bool,
-    pub(crate) carry_attempts: usize,
-    pub(crate) carry_recaptured: bool,
-    pub(crate) effects_started: usize,
-    pub(crate) rename_failed: bool,
     pub(crate) checkpoint_confirmed: bool,
+    phase: ReplacementPhase,
+    source_executor: SourceExecutorObservation,
+    cleanup: ReplacementCleanupAuthority,
+    effects: [OwnedEffectState; 11],
 }
 
 #[cfg(test)]
 impl ReplacementFixtureOwnerObservation {
     pub(crate) fn preparing_released(&self) -> bool {
-        self.preparing_released
+        self.phase.preparing_released()
     }
 
     pub(crate) fn source_unwound(&self) -> bool {
-        self.source_unwound
+        self.source_executor == SourceExecutorObservation::Stopped
     }
 
     pub(crate) fn source_stopped(&self) -> bool {
-        self.source_stopped
+        matches!(
+            self.source_executor,
+            SourceExecutorObservation::Stopped
+                | SourceExecutorObservation::Returned { failed: true }
+        )
     }
 
     pub(crate) fn source_active(&self) -> bool {
-        self.source_active
+        self.source_executor == SourceExecutorObservation::Active
     }
 
     pub(crate) fn source_returned_failed(&self) -> Option<bool> {
-        self.source_returned_failed
+        match self.source_executor {
+            SourceExecutorObservation::Returned { failed } => Some(failed),
+            _ => None,
+        }
     }
 
     pub(crate) fn cleanup_disarmed(&self) -> bool {
-        self.cleanup_disarmed
+        self.cleanup == ReplacementCleanupAuthority::Disarmed
     }
 
     pub(crate) fn cleanup_claimed(&self) -> bool {
-        self.cleanup_claimed
+        matches!(self.cleanup, ReplacementCleanupAuthority::Claimed(_))
     }
 
     pub(crate) fn rollback_completed(&self) -> bool {
-        self.rollback_completed
+        self.phase.rollback_completed()
     }
 
     pub(crate) fn transferred(&self) -> bool {
-        self.transferred
+        self.phase.work_transferred()
     }
 
     pub(crate) fn carry_attempts(&self) -> usize {
-        self.carry_attempts
+        usize::from(!matches!(
+            self.effects[LifecycleEffectSlot::Carry as usize],
+            OwnedEffectState::NotStarted
+        ))
     }
 
     pub(crate) fn carry_recaptured(&self) -> bool {
-        self.carry_recaptured
+        matches!(
+            &self.effects[LifecycleEffectSlot::Carry as usize],
+            OwnedEffectState::Completed { outcome: Err(error), .. }
+                if error == "carry recapture: newer B preserved"
+        )
     }
 
     pub(crate) fn effects_started(&self) -> usize {
-        self.effects_started
+        self.effects
+            .iter()
+            .filter(|effect| !matches!(effect, OwnedEffectState::NotStarted))
+            .count()
     }
 
     pub(crate) fn rename_failed(&self) -> bool {
-        self.rename_failed
+        matches!(
+            &self.effects[LifecycleEffectSlot::CarrierRename as usize],
+            OwnedEffectState::Completed {
+                outcome: Err(_),
+                ..
+            }
+        )
     }
 }
 
@@ -420,52 +436,21 @@ impl ReplacementFixtureControl {
         let state = owner.state.lock().ok()?;
         let progress = state.replacement.as_ref()?;
         Some(ReplacementFixtureOwnerObservation {
-            preparing_released: progress.is_preparing_released(),
             reservations: (
                 progress.create_reservation.is_some(),
                 progress.work_reservation.is_some(),
             ),
             source_stop: progress.source_stop,
-            source_unwound: progress.source_executor == SourceExecutorObservation::Stopped,
-            source_stopped: matches!(
-                progress.source_executor,
-                SourceExecutorObservation::Stopped
-                    | SourceExecutorObservation::Returned { failed: true }
-            ),
-            source_active: progress.source_executor == SourceExecutorObservation::Active,
-            source_returned_failed: match progress.source_executor {
-                SourceExecutorObservation::Returned { failed } => Some(failed),
-                _ => None,
-            },
-            cleanup_disarmed: progress.cleanup == ReplacementCleanupAuthority::Disarmed,
-            cleanup_claimed: matches!(progress.cleanup, ReplacementCleanupAuthority::Claimed(_)),
-            rollback_completed: progress.is_rollback_completed(),
             initial_version: progress
                 .initial_b
                 .as_ref()
                 .map(|initial| initial.carrier_version),
             terminal: state.replacement_terminal_is_verified(),
-            transferred: progress.is_work_transferred(),
-            carry_attempts: usize::from(!matches!(
-                state.effects[LifecycleEffectSlot::Carry as usize],
-                OwnedEffectState::NotStarted
-            )),
-            carry_recaptured: matches!(&state.effects[LifecycleEffectSlot::Carry as usize],
-                OwnedEffectState::Completed { outcome: Err(error), .. } if error == "carry \
-                    recapture: newer B preserved"),
-            effects_started: state
-                .effects
-                .iter()
-                .filter(|effect| !matches!(effect, OwnedEffectState::NotStarted))
-                .count(),
-            rename_failed: matches!(
-                &state.effects[LifecycleEffectSlot::CarrierRename as usize],
-                OwnedEffectState::Completed {
-                    outcome: Err(_),
-                    ..
-                }
-            ),
             checkpoint_confirmed: progress.current_checkpoint.is_some(),
+            phase: progress.phase,
+            source_executor: progress.source_executor,
+            cleanup: progress.cleanup,
+            effects: state.effects.clone(),
         })
     }
 

@@ -29,8 +29,9 @@ use super::payload::{SelectionCoordinatorError, SessionSelection};
 use super::replacement::{
     EntryClaim, EntryCreateStage, EntryReleaseReceipt, EntryTerminal, EntryTerminalDisposition,
     OwnedEffectState, OwnedReplacementDescriptor, PreparedOwnedReplacement,
-    ReplacementCleanupAuthority, ReplacementOwner, ReplacementProgress, ReplacementStage,
-    ReplacementState, ResolvedReplacement, RetainedReplacements, SourceExecutorObservation,
+    ReplacementCleanupAuthority, ReplacementOwner, ReplacementPhase, ReplacementProgress,
+    ReplacementStage, ReplacementState, ResolvedReplacement, RetainedReplacements,
+    SourceExecutorObservation,
 };
 use super::{
     CoordinatorInner, CoordinatorJob, SelectionCoordinator, SelectionRequest,
@@ -249,23 +250,17 @@ impl SelectionCoordinator {
             preparing_nonce: operation,
             committed: None,
             warnings: Vec::new(),
-            activity_completed: false,
+            phase: ReplacementPhase::Initial,
             initial_b: None,
             launch: None,
             current_checkpoint: None,
             pending_carrier: None,
             retirement_result: None,
-            retirement_cleanup_completed: false,
-            preparing_released: false,
-            rollback_completed: false,
             create_reservation: None,
             work_reservation: None,
             tracker: None,
             accepted_work: descriptor.work.clone(),
             cleanup: ReplacementCleanupAuthority::Executor(executor_nonce),
-            retired: false,
-            work_transferred: false,
-            reservations_released: false,
             source_stop: None,
             context_prerequisite: None,
         };
@@ -913,10 +908,10 @@ impl RetainedFlags {
             ],
             progress: state.replacement.as_ref().map(|p| {
                 [
-                    p.work_transferred,
+                    p.phase.work_transferred(),
                     state.stage.is_replacement_terminal(),
-                    p.reservations_released,
-                    p.preparing_released,
+                    p.phase.reservations_released(),
+                    p.phase.preparing_released(),
                 ]
             }),
             effect,
