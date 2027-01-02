@@ -8,13 +8,16 @@ import type {
 } from "../../../../shared/types";
 import { WindowAPI, TelegramAPI, SettingsAPI, CoManagedAPI } from "../../../../shared/ipc";
 import {
+  isInactiveResetCleanCloseInFlight,
   isResetCleanCloseInFlight,
   requestCoordinatorClose,
   requestCoordinatorResetCleanClose,
+  requestInactiveCoordinatorResetCleanClose,
 } from "../../../stores/coordinator-close";
 import { sessionsStore } from "../../../stores/sessions";
 import { bridgesStore } from "../../../stores/bridges";
 import { automationIdPart } from "../../replica-repo-badges";
+import { replicaSessionName } from "../../room-session";
 import {
   coManagedReasonTextOf,
   coManagedReasonFromState,
@@ -367,6 +370,24 @@ export function createReplicaActions({
     if (session) void requestCoordinatorResetCleanClose(session, wgPath);
   };
 
+  const handleInactiveReplicaResetCleanClose = (
+    event: MouseEvent,
+    wg: AcWorkgroup,
+    replica: AcAgentReplica,
+  ) => {
+    event.stopPropagation();
+    const menu = inactiveReplicaMenu();
+    if (!menu || menu.wg.path !== wg.path || menu.replica.path !== replica.path) return;
+    closeReplicaCtxMenu();
+    if (!replica.isCoordinator) return;
+    void requestInactiveCoordinatorResetCleanClose({
+      replicaPath: replica.path,
+      workgroupPath: wg.path,
+      name: replicaSessionName(wg, replica),
+      isCoordinator: replica.isCoordinator,
+    });
+  };
+
   return {
     startCoManagedMenu,
     activeReplicaMenu,
@@ -375,7 +396,9 @@ export function createReplicaActions({
     restartReplicaSession,
     handleReplicaContextClose,
     handleReplicaResetCleanClose,
+    handleInactiveReplicaResetCleanClose,
     isResetCleanCloseInFlight,
+    isInactiveResetCleanCloseInFlight,
     toggleReplicaDetach,
     handleReplicaTelegramAction,
     renderReplicaTelegramBotChoice,

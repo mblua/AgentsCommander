@@ -91,6 +91,17 @@ fn validate_wg_root(
     )
 }
 
+/// Validate a project workgroup root with temporary-room Gate T disabled.
+/// Returns the original validated `PathBuf` after enforcing canonical existence,
+/// directory, `room-*`/`wg-*` prefix, configured `project_paths` containment,
+/// and direct `.ac` parent checks.
+pub(crate) fn validate_project_wg_root(
+    workgroup_root: &str,
+    project_paths: &[String],
+) -> Result<std::path::PathBuf, String> {
+    validate_wg_root_in(workgroup_root, project_paths, None)
+}
+
 fn validate_wg_root_in(
     workgroup_root: &str,
     project_paths: &[String],

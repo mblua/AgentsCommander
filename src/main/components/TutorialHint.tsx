@@ -23,7 +23,7 @@ const TutorialHint: Component<{ tick: number }> = (props) => {
           data-ac-testid="tutorial.hint"
           style={{ top: `${r().bottom + 8}px`, left: `${Math.max(8, r().left)}px` }}
         >
-          Check the tutorials
+          <span>Check the tutorials</span>
           <button
             type="button"
             data-ac-testid="tutorial.hint.close"

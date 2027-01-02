@@ -81,7 +81,9 @@ export function renderReplicaMenu({
     restartReplicaSession,
     handleReplicaContextClose,
     handleReplicaResetCleanClose,
+    handleInactiveReplicaResetCleanClose,
     isResetCleanCloseInFlight,
+    isInactiveResetCleanCloseInFlight,
     toggleReplicaDetach,
     handleReplicaTelegramAction,
     renderReplicaTelegramBotChoice,
@@ -209,6 +211,32 @@ export function renderReplicaMenu({
                       </span>{" "}
                       Coding Agent
                     </button>
+                    <Show
+                      when={
+                        menu().replica.isCoordinator &&
+                        !!activeReplicaMenuSession()?.isCoordinator &&
+                        !activeReplicaMenuSession()!.isRootAgent
+                      }
+                    >
+                      <button
+                        data-ac-testid={`replica.${menu().sessionId}.menu.resetCleanClose`}
+                        data-ac-role="menuitem"
+                        class="session-context-option context-option-danger"
+                        classList={{
+                          "context-option-disabled": isResetCleanCloseInFlight(menu().sessionId),
+                        }}
+                        disabled={isResetCleanCloseInFlight(menu().sessionId)}
+                        title="Reset conversation for next open, clean TASK.md, and close session"
+                        onClick={(event) =>
+                          handleReplicaResetCleanClose(event, menu().sessionId, menu().wg.path)
+                        }
+                      >
+                        <span class="session-context-option-icon" aria-hidden="true">
+                          &#x21BA;
+                        </span>{" "}
+                        Reset - Clean - Close
+                      </button>
+                    </Show>
                     <button
                       data-ac-testid={`replica.${menu().sessionId}.menu.openFolder`}
                       class="session-context-option"
@@ -338,33 +366,6 @@ export function renderReplicaMenu({
                       Clear task title
                     </button>
                     {renderCoManagedMenuItem("active", menu)}
-                    <Show
-                      when={
-                        menu().replica.isCoordinator &&
-                        !!activeReplicaMenuSession()?.isCoordinator &&
-                        !activeReplicaMenuSession()!.isRootAgent
-                      }
-                    >
-                      <div class="context-separator" />
-                      <button
-                        data-ac-testid={`replica.${menu().sessionId}.menu.resetCleanClose`}
-                        data-ac-role="menuitem"
-                        class="session-context-option context-option-danger"
-                        classList={{
-                          "context-option-disabled": isResetCleanCloseInFlight(menu().sessionId),
-                        }}
-                        disabled={isResetCleanCloseInFlight(menu().sessionId)}
-                        title="Reset conversation for next open, clean TASK.md, and close session"
-                        onClick={(event) =>
-                          handleReplicaResetCleanClose(event, menu().sessionId, menu().wg.path)
-                        }
-                      >
-                        <span class="session-context-option-icon" aria-hidden="true">
-                          &#x21BA;
-                        </span>{" "}
-                        Reset - Clean - Close
-                      </button>
-                    </Show>
                   </>
                 );
               }}
@@ -400,6 +401,35 @@ export function renderReplicaMenu({
                       </span>{" "}
                       Coding Agent
                     </button>
+                    <Show when={menu().replica.isCoordinator}>
+                      <button
+                        data-ac-testid={inactiveId("resetCleanClose")}
+                        data-ac-role="menuitem"
+                        class="session-context-option context-option-danger"
+                        classList={{
+                          "context-option-disabled": isInactiveResetCleanCloseInFlight(
+                            menu().replica.path,
+                          ),
+                        }}
+                        disabled={isInactiveResetCleanCloseInFlight(menu().replica.path)}
+                        title={
+                          "Reset conversation for next open, clean TASK.md, " +
+                          "and close any live team sessions"
+                        }
+                        onClick={(event) =>
+                          handleInactiveReplicaResetCleanClose(
+                            event,
+                            menu().wg,
+                            menu().replica,
+                          )
+                        }
+                      >
+                        <span class="session-context-option-icon" aria-hidden="true">
+                          &#x21BA;
+                        </span>{" "}
+                        Reset - Clean - Close
+                      </button>
+                    </Show>
                     <button
                       data-ac-testid={inactiveId("openFolder")}
                       class="session-context-option"

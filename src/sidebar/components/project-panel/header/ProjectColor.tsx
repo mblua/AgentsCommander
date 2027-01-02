@@ -308,7 +308,7 @@ function Palette(props: Props) {
       </div>
       <Show when={loadFailed() || listenFailed() || snapshot()?.complete === false}>
         <div role="alert" class="session-context-error">
-          Could not verify color usage.
+          <span>Could not verify color usage.</span>
           <button
             type="button"
             data-ac-testid={`${props.id}.retry`}

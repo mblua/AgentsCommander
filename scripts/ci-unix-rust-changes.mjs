@@ -18,9 +18,9 @@ const SCOPE = new RegExp(String.raw`^(?:src-tauri\/|crates\/`
   + String.raw`(?:terminal-snapshot-renderer|rust-source-scrub)\/src\/).+\.rs$`);
 const GATED_SCOPE = /^src-tauri\/.+\.rs$/;
 const LINUX_RETAINED = new RegExp(
-  String.raw`^src-tauri/src/(?:session/selection(?:/.*)?`
-  + String.raw`|phone/mailbox/(?:wake_delivery|pty_validation|pty_authority(?:/.*)?`
-  + String.raw`|tests/(?:retained_exited|support_retained_.*|support_wake`
+  '^src-tauri/src/(?:session/selection(?:/.*)?'
+  + '|phone/mailbox/(?:wake_delivery|pty_validation|pty_authority(?:/.*)?'
+  + '|tests/(?:retained_exited|support_retained_.*|support_wake'
   + String.raw`|support_core(?:/.*)?)))\.rs$`,
 );
 const MANIFESTS = new Set(['Cargo.toml', 'Cargo.lock', 'src-tauri/Cargo.toml',

@@ -37,7 +37,7 @@ DIALOG_TITLE = "Select parent folder for the new agent"
 READY = "PROBE READY"
 PYTHON = "/usr/bin/python3"
 SPAWN_RE = re.compile(r"\[pty\] Spawned session (\S+) with child pid (.*)$")
-SPAWN_OK = re.compile(r"^Some\(([1-9][0-9]*)\)$")
+SPAWN_OK = re.compile(r"^Some\(([1-9]\d*)\)$", re.ASCII)
 LIVE = {"active", "idle", "running"}
 WORDS = [
     "ACE", "ARM", "BAY", "BOX", "CAP", "COD", "DEN", "DOT", "ELK", "EMU", "FIG", "FOX",
@@ -699,7 +699,7 @@ class Run:
             os.kill(self.child, signal.SIGKILL)
         return not dk.proc_alive(self.child, self.ticks)
 
-    def cleanup(self, failed):
+    def cleanup(self):
         ok = True
         try:
             final = self.final_counts() if self.child else None
@@ -821,7 +821,7 @@ def main(argv=None):
     finally:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-        if not run.cleanup(failed) and code == EXIT_PASS:
+        if not run.cleanup() and code == EXIT_PASS:
             code = EXIT_FAIL
             failed = True
             run.result["error"], run.result["stage"] = "cleanup_failed", "cleanup"
