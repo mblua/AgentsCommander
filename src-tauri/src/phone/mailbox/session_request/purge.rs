@@ -294,3 +294,6 @@ pub(crate) fn completion_response(
         }).collect::<Vec<_>>(),
     })
 }
+
+#[cfg(test)]
+mod tests;
