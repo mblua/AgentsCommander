@@ -16,7 +16,7 @@ use crate::window::{
 };
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
-use super::SetupApp;
+type SetupApp<'a> = super::setup_app::SetupApp<'a, tauri::App>;
 
 pub(crate) fn resolve_main_geometry(
     test: Option<&TestWindowPlacement>,
@@ -382,10 +382,10 @@ fn apply_test_window_placement(
         }
     }
 
-    if let Err(e) = win.set_size(tauri::Size::Physical(tauri::PhysicalSize { width, height })) {
+    if let Err(e) = win.set_size(tauri::PhysicalSize { width, height }) {
         log::warn!("[test-window] failed to set physical size: {e}");
     }
-    if let Err(e) = win.set_position(tauri::Position::Physical(tauri::PhysicalPosition { x, y })) {
+    if let Err(e) = win.set_position(tauri::PhysicalPosition { x, y }) {
         log::warn!("[test-window] failed to set physical position: {e}");
     }
     false
