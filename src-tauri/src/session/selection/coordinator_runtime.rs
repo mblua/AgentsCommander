@@ -392,14 +392,14 @@ impl SelectionCoordinator {
             Err(error) => return (Err(error), true),
         };
         if let Ok(mut state) = owner.state.lock() {
-            state.claim_reached = executor.has_claim(&authority);
+            state.claim.record_claim(executor.has_claim(&authority));
         }
         let (admission, slot) = match self.try_reserve_envelope() {
             Ok(capacity) => capacity,
             Err(error) => {
                 let released = executor.release(authority);
                 if let Ok(mut state) = owner.state.lock() {
-                    state.sidecar_released = released;
+                    state.claim.record_sidecar_release(released);
                 }
                 return (Err(error.to_string()), true);
             }

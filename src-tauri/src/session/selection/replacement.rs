@@ -7,6 +7,8 @@
 //! It stores no app, backend, task or future and runs no lifecycle work itself;
 //! execution lives in the continuation and worker modules.
 
+mod entry;
+pub(super) use entry::EntryClaim;
 use std::any::Any;
 use std::collections::HashMap;
 use std::fmt;
@@ -623,9 +625,7 @@ pub(super) struct ReplacementState {
     pub(super) completion: Option<Result<SessionInfo, String>>,
     pub(super) publication_observed: bool,
     pub(super) envelope_released: bool,
-    pub(super) sidecar_released: bool,
-    pub(super) claim_reached: bool,
-    pub(super) claim_released: bool,
+    pub(super) claim: EntryClaim,
     pub(super) pre_teardown_failure: bool,
     pub(super) reuse_live_result: Option<Result<SessionInfo, String>>,
     pub(super) body_result: Option<Result<SessionInfo, String>>,
@@ -713,7 +713,7 @@ impl ReplacementState {
             return Err("entry-stage");
         }
         self.publication_proof()?;
-        if !self.claim_released {
+        if !self.claim.is_released() {
             return Err("claim-held");
         }
         let terminal = self
@@ -882,7 +882,7 @@ impl Drop for OwnedLifecycleEntry {
                 && state.stage == ReplacementStage::Returned
             {
                 if let Some(released) = released {
-                    state.sidecar_released = released;
+                    state.claim.record_sidecar_release(released);
                 }
             }
             if state.executor_nonce == self.executor_nonce

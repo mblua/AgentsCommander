@@ -534,7 +534,7 @@ impl SelectionPortTestEntry {
     }
 
     pub(crate) fn sidecar_released(&self) -> bool {
-        self.owner.state.lock().unwrap().sidecar_released
+        self.owner.state.lock().unwrap().claim.sidecar_released()
     }
 
     pub(crate) fn attach_lease(&mut self, lease: LifecycleLease) {

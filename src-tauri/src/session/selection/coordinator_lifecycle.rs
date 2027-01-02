@@ -27,7 +27,7 @@ use super::envelope::{
 };
 use super::payload::{SelectionCoordinatorError, SessionSelection};
 use super::replacement::{
-    EntryCreateStage, EntryReleaseReceipt, EntryTerminal, EntryTerminalDisposition,
+    EntryClaim, EntryCreateStage, EntryReleaseReceipt, EntryTerminal, EntryTerminalDisposition,
     OwnedEffectState, OwnedReplacementDescriptor, PreparedOwnedReplacement,
     ReplacementCleanupAuthority, ReplacementOwner, ReplacementProgress, ReplacementStage,
     ReplacementState, ResolvedReplacement, RetainedReplacements, SourceExecutorObservation,
@@ -288,9 +288,7 @@ impl SelectionCoordinator {
                     completion: None,
                     publication_observed: false,
                     envelope_released: false,
-                    sidecar_released: false,
-                    claim_reached: false,
-                    claim_released: false,
+                    claim: EntryClaim::default(),
                     pre_teardown_failure: false,
                     reuse_live_result: None,
                     body_result: None,
@@ -531,9 +529,7 @@ impl SelectionCoordinator {
                 completion: None,
                 publication_observed: false,
                 envelope_released: false,
-                sidecar_released: false,
-                claim_reached: false,
-                claim_released: false,
+                claim: EntryClaim::default(),
                 pre_teardown_failure: false,
                 reuse_live_result: None,
                 body_result: None,
@@ -622,7 +618,7 @@ impl SelectionCoordinator {
                 .as_ref()
                 .map(|create| (create.binding, create.stage))
         });
-        let claim_reached = owner.state.lock().is_ok_and(|state| state.claim_reached);
+        let claim_reached = owner.state.lock().is_ok_and(|state| state.claim.reached());
         let permit = if claim_reached || binding.is_some() {
             Some(crate::session::manager::acquire_carrier_mutation_permit().await)
         } else {
@@ -640,7 +636,7 @@ impl SelectionCoordinator {
             _ => false,
         };
         let reused_live = if let Ok(mut state) = owner.state.lock() {
-            state.claim_released = !state.claim_reached || state.sidecar_released;
+            state.claim.settle();
             state.completion = Some(result.clone());
             state.envelope_released = true;
             Self::lifecycle_reused_live(&state, executor_nonce, &result)
@@ -658,11 +654,11 @@ impl SelectionCoordinator {
                     });
                 let body_terminal = state.entry_body_terminal(&terminal_result);
                 let worker_released = state.stage == ReplacementStage::Returned
-                    && state.sidecar_released
+                    && state.claim.sidecar_released()
                     && (state.pre_teardown_failure || reuse_live_returned || body_terminal);
                 if (never_sent && state.stage == ReplacementStage::EntryWaiting || worker_released)
                     && (terminal_result.is_err() || reuse_live_returned || body_terminal)
-                    && state.claim_released
+                    && state.claim.is_released()
                     && binding_released
                     && state.prerequisite_attempt().is_ok()
                     && state.effects.iter().all(|effect| {
@@ -912,7 +908,7 @@ impl RetainedFlags {
             common: [
                 state.publication_observed,
                 state.envelope_released,
-                state.claim_released,
+                state.claim.is_released(),
                 state.retained_reason.is_some(),
             ],
             progress: state.replacement.as_ref().map(|p| {
