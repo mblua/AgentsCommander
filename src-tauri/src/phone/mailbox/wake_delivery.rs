@@ -946,7 +946,7 @@ impl MailboxPoller {
         // Relocates the one existing create core around its owned work tail.
         // Common create borrows this lexical proof and never spawns another core.
         let (id, to) = (msg.id.clone(), msg.to.clone());
-        let result = crate::config::sessions_persistence::run_owned_persist_core(async move {
+        crate::config::sessions_persistence::run_owned_persist_core(async move {
             let mut source = crate::session::selection::SourceExecutorGuard::unbound();
             let result = if source.bind(&execution.continuation) {
                 let result = delivery
@@ -962,8 +962,7 @@ impl MailboxPoller {
             log_core_end(&result, &id, &to, previous);
             result
         })
-        .await;
-        result
+        .await
     }
 
     fn with_owned_source_validation<S: MailboxHost>(
