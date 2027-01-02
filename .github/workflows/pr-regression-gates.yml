@@ -335,6 +335,11 @@ jobs:
           npm run sanitizing:process_env -- --base-ref "${GATE_BASE_REF:-origin/main}"
           npm run sanitizing:lock_poison -- --base-ref "${GATE_BASE_REF:-origin/main}"
 
+      - name: "Run remaining Node script tests (#6342)"
+        shell: bash
+        timeout-minutes: 5
+        run: node --test scripts/rtk-claude-hooks.test.cjs scripts/loc-budget-report.test.mjs
+
   rust-regression-windows:
     name: rust-regression-windows
     # Skip branch-deletion push events while still requiring pull request validation.
