@@ -1,5 +1,46 @@
 use super::*;
 
+thread_local! {
+    static LOG_DIR: std::cell::RefCell<Option<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn isolated_log_dir() -> Option<std::path::PathBuf> {
+    LOG_DIR.with_borrow(Clone::clone)
+}
+
+/// Gives the loggers of this test their own empty folder, so that no other
+/// test can touch its files. It works by thread: a `#[tokio::test]` runs its
+/// tasks on its own thread.
+pub(crate) struct IsolatedLogs(tempfile::TempDir);
+
+impl IsolatedLogs {
+    pub(crate) fn new() -> Self {
+        let dir = tempfile::tempdir().expect("log dir");
+        LOG_DIR.set(Some(dir.path().to_path_buf()));
+        Self(dir)
+    }
+
+    /// The log files that exist now, in order. Each logger creates its files
+    /// when it is built, so an empty list proves that none was built and
+    /// that no file was truncated.
+    pub(crate) fn files(&self) -> Vec<String> {
+        let entries = std::fs::read_dir(self.0.path()).expect("read log dir");
+        let mut names: Vec<String> = entries
+            .map(|entry| entry.expect("log entry").file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+impl Drop for IsolatedLogs {
+    fn drop(&mut self) {
+        LOG_DIR.set(None);
+    }
+}
+
 #[test]
 fn classify_unauthorized() {
     assert_eq!(

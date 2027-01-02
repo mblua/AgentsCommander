@@ -1,5 +1,41 @@
 use super::*;
 
+/// Resolves no host name, so no test reaches a real server.
+pub(super) struct NoNames;
+
+impl reqwest::dns::Resolve for NoNames {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let refused = format!("tests must not reach {}", name.as_str());
+        Box::pin(async move { Err(refused.into()) })
+    }
+}
+
+#[tokio::test]
+async fn no_client_reaches_a_real_server_in_tests() {
+    for network in [
+        OutboundNetwork::new().unwrap(),
+        OutboundNetwork::new_for_tests(1),
+    ] {
+        for client in [
+            network.telegram(),
+            network.telegram_upload(),
+            network.gemini(),
+            network.general(),
+        ] {
+            let error = client
+                .get("https://api.telegram.org/")
+                .send()
+                .await
+                .expect_err("a test reached the real server");
+            let causes = format!("{error:?}");
+            assert!(
+                causes.contains("tests must not reach api.telegram.org"),
+                "{causes}"
+            );
+        }
+    }
+}
+
 #[tokio::test]
 async fn permit_is_released_on_drop() {
     let network = OutboundNetwork::new_for_tests(1);

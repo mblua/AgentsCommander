@@ -22,22 +22,22 @@
   "policy": "lint-platform-total-v1",
   "limits": {
     "linux": {
-      "clippy::doc_markdown": 626,
-      "clippy::implicit_clone": 20,
-      "clippy::map_unwrap_or": 243,
-      "clippy::match_same_arms": 39,
-      "clippy::semicolon_if_nothing_returned": 1,
-      "clippy::unnested_or_patterns": 19,
-      "clippy::map_err_ignore": 863
+      "clippy::doc_markdown": 0,
+      "clippy::implicit_clone": 0,
+      "clippy::map_unwrap_or": 1,
+      "clippy::match_same_arms": 0,
+      "clippy::semicolon_if_nothing_returned": 0,
+      "clippy::unnested_or_patterns": 0,
+      "clippy::map_err_ignore": 596
     },
     "windows": {
-      "clippy::doc_markdown": 661,
-      "clippy::implicit_clone": 20,
-      "clippy::map_unwrap_or": 244,
-      "clippy::match_same_arms": 40,
+      "clippy::doc_markdown": 12,
+      "clippy::implicit_clone": 0,
+      "clippy::map_unwrap_or": 1,
+      "clippy::match_same_arms": 1,
       "clippy::semicolon_if_nothing_returned": 0,
-      "clippy::unnested_or_patterns": 22,
-      "clippy::map_err_ignore": 853
+      "clippy::unnested_or_patterns": 1,
+      "clippy::map_err_ignore": 601
     }
   }
 }
