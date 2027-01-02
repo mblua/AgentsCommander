@@ -153,6 +153,61 @@ pub(crate) struct ReplacementFixtureOwnerObservation {
 }
 
 #[cfg(test)]
+impl ReplacementFixtureOwnerObservation {
+    pub(crate) fn preparing_released(&self) -> bool {
+        self.preparing_released
+    }
+
+    pub(crate) fn source_unwound(&self) -> bool {
+        self.source_unwound
+    }
+
+    pub(crate) fn source_stopped(&self) -> bool {
+        self.source_stopped
+    }
+
+    pub(crate) fn source_active(&self) -> bool {
+        self.source_active
+    }
+
+    pub(crate) fn source_returned_failed(&self) -> Option<bool> {
+        self.source_returned_failed
+    }
+
+    pub(crate) fn cleanup_disarmed(&self) -> bool {
+        self.cleanup_disarmed
+    }
+
+    pub(crate) fn cleanup_claimed(&self) -> bool {
+        self.cleanup_claimed
+    }
+
+    pub(crate) fn rollback_completed(&self) -> bool {
+        self.rollback_completed
+    }
+
+    pub(crate) fn transferred(&self) -> bool {
+        self.transferred
+    }
+
+    pub(crate) fn carry_attempts(&self) -> usize {
+        self.carry_attempts
+    }
+
+    pub(crate) fn carry_recaptured(&self) -> bool {
+        self.carry_recaptured
+    }
+
+    pub(crate) fn effects_started(&self) -> usize {
+        self.effects_started
+    }
+
+    pub(crate) fn rename_failed(&self) -> bool {
+        self.rename_failed
+    }
+}
+
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ReplacementFixtureReceipt {
     pub(crate) operation: Uuid,
@@ -365,7 +420,7 @@ impl ReplacementFixtureControl {
         let state = owner.state.lock().ok()?;
         let progress = state.replacement.as_ref()?;
         Some(ReplacementFixtureOwnerObservation {
-            preparing_released: progress.preparing_released,
+            preparing_released: progress.is_preparing_released(),
             reservations: (
                 progress.create_reservation.is_some(),
                 progress.work_reservation.is_some(),
@@ -384,13 +439,13 @@ impl ReplacementFixtureControl {
             },
             cleanup_disarmed: progress.cleanup == ReplacementCleanupAuthority::Disarmed,
             cleanup_claimed: matches!(progress.cleanup, ReplacementCleanupAuthority::Claimed(_)),
-            rollback_completed: progress.rollback_completed,
+            rollback_completed: progress.is_rollback_completed(),
             initial_version: progress
                 .initial_b
                 .as_ref()
                 .map(|initial| initial.carrier_version),
             terminal: state.replacement_terminal_is_verified(),
-            transferred: progress.work_transferred,
+            transferred: progress.is_work_transferred(),
             carry_attempts: usize::from(!matches!(
                 state.effects[LifecycleEffectSlot::Carry as usize],
                 OwnedEffectState::NotStarted
@@ -576,7 +631,7 @@ impl ReplacementFixtureControl {
                 state.effects[LifecycleEffectSlot::WorkTransfer as usize],
                 OwnedEffectState::NotStarted
             ),
-            state.replacement.as_ref()?.work_transferred,
+            state.replacement.as_ref()?.is_work_transferred(),
             COORDINATOR_ADMISSION_CAPACITY - coordinator.inner.admission.available_permits(),
         ))
     }
@@ -706,7 +761,7 @@ pub(super) fn shutdown_owner(
         state.completion = Some(Err("private-error".into()));
         let progress = state.replacement.as_mut().unwrap();
         if finalized {
-            progress.preparing_released = true;
+            progress.set_preparing_released_for_fixture();
             state.publication_observed = true;
             state.envelope_released = true;
             owner.transition(&mut state, FinalizedRetire);

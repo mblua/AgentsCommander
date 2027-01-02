@@ -46,7 +46,7 @@ impl ReplacementState {
             })
     }
 
-    fn wake_rollback(
+    pub(in crate::session::selection) fn wake_rollback(
         &self,
         nonce: Uuid,
         binding: PendingCreateBinding,
@@ -555,7 +555,7 @@ impl OwnedReplacementContinuation {
         self.complete_wake_rollback(result, effect, binding, claim)
     }
 
-    fn complete_wake_rollback(
+    pub(in crate::session::selection) fn complete_wake_rollback(
         &self,
         result: Result<(), &'static str>,
         effect: LifecycleEffectGuard,

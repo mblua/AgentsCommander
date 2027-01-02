@@ -65,12 +65,7 @@ impl OwnedReplacementContinuation {
             let launch = progress.launch.as_ref()?;
             if state.executor_nonce != self.executor_nonce
                 || state.stage != ReplacementStage::FinalizedPublish
-                || !progress.work_transferred
-                || !progress.preparing_released
-                || !progress.reservations_released
-                || !progress.retired
-                || !progress.retirement_cleanup_completed
-                || !progress.activity_completed
+                || !progress.is_settled_for_transfer()
                 || progress.initial_b.is_none()
                 || !matches!(
                     progress.context_prerequisite,

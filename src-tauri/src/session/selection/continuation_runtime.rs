@@ -305,7 +305,11 @@ impl OwnedReplacementContinuation {
         Some(reusable.is_some())
     }
 
-    fn record_retirement(&self, retired: CommitResult, previous: uuid::Uuid) -> Option<()> {
+    pub(super) fn record_retirement(
+        &self,
+        retired: CommitResult,
+        previous: uuid::Uuid,
+    ) -> Option<()> {
         // Record the actual removal before any cleanup await. A missing A is
         // admissible on recovery only through this same-operation receipt.
         {

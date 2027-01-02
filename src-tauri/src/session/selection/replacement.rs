@@ -350,6 +350,41 @@ pub(super) struct ReplacementProgress {
     pub(super) context_prerequisite: Option<OwnedEffectState>,
 }
 
+impl ReplacementProgress {
+    pub(super) fn is_settled_for_transfer(&self) -> bool {
+        self.work_transferred
+            && self.preparing_released
+            && self.reservations_released
+            && self.retired
+            && self.retirement_cleanup_completed
+            && self.activity_completed
+    }
+
+    pub(super) fn is_commit_preparing_released(&self) -> bool {
+        self.preparing_released && self.retired && self.retirement_cleanup_completed
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_preparing_released(&self) -> bool {
+        self.preparing_released
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_rollback_completed(&self) -> bool {
+        self.rollback_completed
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_work_transferred(&self) -> bool {
+        self.work_transferred
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_preparing_released_for_fixture(&mut self) {
+        self.preparing_released = true;
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum SourceExecutorObservation {
     NotStarted,
@@ -934,3 +969,6 @@ pub(crate) enum FixtureRootReservation {
     Normal65,
     RejectCapacity,
 }
+
+#[cfg(test)]
+mod tests;
