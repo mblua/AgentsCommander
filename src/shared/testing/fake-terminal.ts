@@ -14,18 +14,26 @@ export abstract class FakeTerminalBase {
     this.element = element;
   }
 
-  focus(): void {}
+  focus(): void {
+    // Inert: the double never takes the focus.
+  }
 
   dispose(): void {
     this.disposed = true;
     this.resizeHandlers.clear();
   }
 
-  scrollToBottom(): void {}
+  scrollToBottom(): void {
+    // Inert: the double has no viewport to scroll.
+  }
 
-  paste(): void {}
+  paste(): void {
+    // Inert: pasted text goes nowhere.
+  }
 
-  attachCustomKeyEventHandler(): void {}
+  attachCustomKeyEventHandler(): void {
+    // Inert: the double receives no key events.
+  }
 
   hasSelection(): boolean {
     return false;

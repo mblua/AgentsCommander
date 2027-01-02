@@ -8,6 +8,7 @@ import {
   commandText,
   confirmButton,
   copyButton,
+  currentUnlisten,
   emitFinished,
   failedLine,
   focusables,
@@ -26,7 +27,6 @@ import {
   settle,
   statusAfterCodexInstall,
   stubClipboard,
-  unlisten,
 } from "./CodingAgentQuickConfiguration.testkit";
 import { CodingAgentsAPI, onCodingAgentInstallFinished } from "../../shared/ipc";
 
@@ -360,7 +360,7 @@ describe("CodingAgentQuickConfiguration", () => {
       const calls = vi.mocked(CodingAgentsAPI.welcomeStatus).mock.calls.length;
 
       dispose();
-      expect(unlisten).toHaveBeenCalledTimes(1);
+      expect(currentUnlisten()).toHaveBeenCalledTimes(1);
       await emitFinished({
         key: "codex",
         command: CODEX_CMD,

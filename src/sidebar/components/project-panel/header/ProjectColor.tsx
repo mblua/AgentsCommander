@@ -252,8 +252,9 @@ function Palette(props: Props) {
         <For each={Array.from(counts().keys())}>
           {(token) => {
             const count = () => counts().get(token);
+            const plural = () => count() === 1 ? "" : "s";
             const usage = () => fresh()
-              ? `Used by ${count()} project${count() === 1 ? "" : "s"}`
+              ? `Used by ${count()} project${plural()}`
               : "Usage unavailable";
             const title = () => token + " · " + usage();
             const blocked = () => !fresh() || count() !== 0;
