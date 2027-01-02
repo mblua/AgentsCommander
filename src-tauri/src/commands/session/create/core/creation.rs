@@ -255,7 +255,6 @@ pub(crate) fn metadata_input(input: CreateInput) -> MetadataInput {
         session_name,
         agent_id,
         agent_label,
-        skip_auto_resume: _,
         ..
     } = input;
     MetadataInput {
