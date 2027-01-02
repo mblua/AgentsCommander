@@ -37,9 +37,7 @@ impl ResponseCloseState {
                 return false;
             }
         };
-        let emit = !inner.diagnostic_poll_initialized || inner.diagnostic_poll_modulo == 9;
-        inner.diagnostic_poll_initialized = true;
-        inner.diagnostic_poll_modulo = (inner.diagnostic_poll_modulo + 1) % 10;
+        let emit = inner.step_diagnostic_poll();
         if emit {
             log::debug!(
                 target: DIAG_TARGET,
@@ -48,9 +46,9 @@ impl ResponseCloseState {
                  tracker_effective_enabled={} tracker_effective_seconds={} settings_epoch={} \
                  unknown_spawns={}",
                 line!(),
-                inner.ready,
-                inner.publishers,
-                inner.work_bootstrapped,
+                inner.is_ready(),
+                inner.publishers(),
+                inner.is_work_bootstrapped(),
                 inner.failed,
                 inner.enabled,
                 inner.seconds,
@@ -98,9 +96,9 @@ impl ResponseCloseState {
                 first_false,
                 first_unknown,
                 actual_safe != (false_mask == 0 && unknown_mask == 0),
-                inner.ready,
-                inner.publishers,
-                inner.work_bootstrapped,
+                inner.is_ready(),
+                inner.publishers(),
+                inner.is_work_bootstrapped(),
                 inner.failed,
                 inner.enabled,
                 inner.seconds,
@@ -268,8 +266,8 @@ fn diagnostic_select_predicates(
             policy.is_some().then_some(success_present)
         },
         Some(inner.unknown_spawns == 0),
-        Some(inner.ready),
-        Some(inner.work_bootstrapped),
+        Some(inner.is_ready()),
+        Some(inner.is_work_bootstrapped()),
         Some(inner.enabled),
         Some((1..=3600).contains(&inner.seconds)),
         Some(!inner.failed),

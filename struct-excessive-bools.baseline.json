@@ -115,13 +115,6 @@
       ]
     },
     {
-      "id": "rust:src-tauri/src/pty/response_close.rs::ResponseCloseInner",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
       "id": "rust:src-tauri/src/resource_monitor/watchdog.rs::ResourceWatchdogDecision",
       "platforms": [
         "linux",
