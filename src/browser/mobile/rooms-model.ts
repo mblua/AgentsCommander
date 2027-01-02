@@ -482,8 +482,7 @@ function resolveWorkgroupQuestions(
   const summary =
     (qKey ? questionsByRoomKey?.get(qKey) : undefined) ??
     questionsByRoomKey?.get(normalizedRoomPath);
-  const count = summary?.count ?? 0;
-  const pendingQuestions = count > 0 ? count : 0;
+  const pendingQuestions = Math.max(0, summary?.count ?? 0);
   const hasBlockingQuestion = pendingQuestions > 0 && summary?.blocking === true;
   return { summary, pendingQuestions, hasBlockingQuestion };
 }
