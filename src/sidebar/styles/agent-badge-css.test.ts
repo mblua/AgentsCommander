@@ -477,6 +477,25 @@ describe("light-theme agent chip", () => {
       expect(ratio).toBeGreaterThanOrEqual(CONTRAST_FLOOR);
   });
 
+  // Deep Space paints its light rows a medium blue, dims the chip to 0.95 and lets the
+  // working wash cover it. The row is the darkest one measured in Chrome: selected, in a
+  // working room. The theme's own tint stays below the floor there.
+  it("the_deep_space_light_chip_clears_the_floor_on_a_selected_working_row", () => {
+    const row = "#909ec5";
+    const { tint: themeTint, text, used } = lightChip();
+    const own = ruleBody(
+      'html.light-theme[data-sidebar-style="deep-space"] .ac-discovery-badge.agent'
+    );
+    const tint = parseColour(declValue(own, "background-color"));
+    const wash = parseColour(declValue(ruleBody(".replica-item.working::after"), "background"));
+    const painted = (colour: Rgb) => stack(row, [{ rgb: colour, alpha: 0.95 }, wash]);
+    const ratio = (layers: Rgba[]) =>
+      contrastRatio(painted(text), painted(stack(row, layers)));
+    expect([ratio([themeTint]), ratio([themeTint, used])].map(round2)).toEqual([4.31, 3.8]);
+    expect([ratio([tint]), ratio([tint, used])].map(round2)).toEqual([5.55, 4.7]);
+    expect(ratio([tint, used])).toBeGreaterThanOrEqual(CONTRAST_FLOOR);
+  });
+
   // The dark fallback red (0.60) on the light active row costs contrast, which is why
   // light theme sets its own tint.
   it("the_light_red_keeps_more_contrast_than_the_dark_red", () => {
