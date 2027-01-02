@@ -143,13 +143,6 @@
       ]
     },
     {
-      "id": "rust:src-tauri/src/phone/mailbox/pty_dispatch/context.rs::SelectionCandidates",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
       "id": "rust:src-tauri/src/phone/mailbox/tests/support_retained_source.rs::RetainedSourceFlags",
       "platforms": [
         "linux",
