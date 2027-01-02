@@ -16,7 +16,7 @@ use crate::window::{
 };
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
-use super::SetupApp;
+type SetupApp<'a> = super::setup_app::SetupApp<'a, tauri::App>;
 
 pub(crate) fn resolve_main_geometry(
     test: Option<&TestWindowPlacement>,
