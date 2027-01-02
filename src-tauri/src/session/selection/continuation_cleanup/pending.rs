@@ -33,13 +33,11 @@ impl ReplacementState {
                 .all(|s| matches!(self.effects[*s as usize], OwnedEffectState::NotStarted))
             && self.replacement.as_ref().is_some_and(|p| {
                 p.binding == binding
-                    && p.preparing_started
                     && !p.work_transferred
                     && p.initial_b.is_none()
                     && p.committed.is_none()
                     && p.launch.is_none()
                     && p.pending_carrier.is_none()
-                    && p.first_checkpoint.is_none()
                     && p.current_checkpoint.is_none()
                     && matches!(
                         p.context_prerequisite,
@@ -83,7 +81,6 @@ impl ReplacementState {
         (self.wake_pre_spawn(nonce, binding)
             && tag == "wake-before-spawn"
             && handoff
-            && p.create_failed
             && p.rollback_completed
             && p.preparing_released
             && matches!(self.completion, Some(Err(_)))
@@ -260,7 +257,6 @@ impl OwnedReplacementContinuation {
             let progress = state.replacement.as_mut().ok_or("progress")?;
             progress.work_transferred = true;
             progress.reservations_released = true;
-            progress.terminal_verified = true;
             state.publication_observed = true;
             state.envelope_released = true;
             self.owner
@@ -303,7 +299,6 @@ impl OwnedReplacementContinuation {
                 || state.completion.is_some()
                 || !state.replacement.as_ref().is_some_and(|p| {
                     p.source_executor == SourceExecutorObservation::Active
-                        && !p.create_failed
                         && !p.rollback_completed
                         && !p.preparing_released
                 })
@@ -352,7 +347,6 @@ impl OwnedReplacementContinuation {
         if stage == ReplacementStage::PendingCreate && !pending_exists {
             return Err("pending-missing");
         }
-        progress.create_failed = true;
         progress.cleanup = ReplacementCleanupAuthority::Claimed(cleanup_nonce);
         let carrier = progress.previous_carrier.clone();
         if let PendingCleanupEvidence::ActualSetupFailure(error)
@@ -703,7 +697,6 @@ impl OwnedReplacementContinuation {
             if !s.wake_pre_spawn(self.executor_nonce, binding)
                 || p.cleanup != ReplacementCleanupAuthority::Claimed(claim)
                 || p.source_executor != SourceExecutorObservation::Active
-                || !p.create_failed
                 || p.rollback_completed
                 || p.preparing_released
                 || !matches!(s.completion, Some(Err(_)))
