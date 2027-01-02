@@ -86,7 +86,7 @@ In auto mode, Claude Code may deny a changed call after its initial review and r
 command hooks configured in settings are normally exempt, according to the
 [hook documentation](https://code.claude.com/docs/en/hooks#pretooluse-decision-control).
 
-Before **and** after every `Read`, `Grep`, `Glob`, `Edit`, `Write` and `NotebookEdit` call, Claude Code runs `ac_rtk_claude_Tools.js` with the same payload on stdin. That hook answers with **nothing at all**. It writes no stdout on any path, so it returns no `permissionDecision`, cannot change the tool input and cannot block the call, which proceeds through the normal permission flow untouched. It is observability only: the `PreToolUse` half leaves a start mark in the OS temp directory, and the `PostToolUse` half, which Claude Code runs only when the tool succeeded, writes one database row.
+Before **and** after every `Read`, `Grep`, `Glob`, `Edit`, `Write` and `NotebookEdit` call, Claude Code runs `ac_rtk_claude_Tools.js` with the same payload on stdin. That hook answers with **nothing at all**. It writes no stdout on any path, so it returns no `permissionDecision`, cannot change the tool input and cannot block the call, which proceeds through the normal permission flow untouched. It is observability only: the `PreToolUse` half leaves a start mark in `~/.cache/ac-rtk-claude-tools`, and the `PostToolUse` half, which Claude Code runs only when the tool succeeded, writes one database row.
 
 Two files come out of all this, both in the agent's **origin Agent Matrix**, not in the replica:
 

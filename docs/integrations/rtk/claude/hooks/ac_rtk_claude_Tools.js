@@ -44,11 +44,12 @@ const TOOLS = {
   NotebookEdit: "tool:notebookedit",
 };
 
-// Start marks live in their own directory under the OS temp dir, so the stale sweep
-// only ever lists this hook's files. A mark outlives its call only when PostToolUse
-// never ran (the tool failed, or the user interrupted), so anything older than an
-// hour is garbage.
-const MARK_DIR = path.join(os.tmpdir(), "ac-rtk-claude-tools");
+// Start marks live in their own directory under the user's home, never in the shared
+// temp dir, where another account could put a link with the same name. So the stale
+// sweep only ever lists this hook's files. A mark outlives its call only when
+// PostToolUse never ran (the tool failed, or the user interrupted), so anything older
+// than an hour is garbage.
+const MARK_DIR = [".cache", "ac-rtk-claude-tools"];
 const STALE_MS = 60 * 60 * 1000;
 
 // How long an insert waits for a busy database before giving up. Writers hold the
@@ -56,20 +57,26 @@ const STALE_MS = 60 * 60 * 1000;
 // holds a long write transaction, and then losing one row beats stalling the agent.
 const BUSY_MS = 500;
 
+// `null` when there is no id or no home directory: the row is then written without a
+// duration.
 function markPath(id) {
   if (typeof id !== "string" || !id) return null;
-  return path.join(MARK_DIR, id.replace(/[^A-Za-z0-9_-]/g, "_"));
+  try {
+    return path.join(os.homedir(), ...MARK_DIR, id.replace(/[^A-Za-z0-9_-]/g, "_"));
+  } catch {
+    return null;
+  }
 }
 
-function sweep(now) {
+function sweep(dir, now) {
   let names;
   try {
-    names = fs.readdirSync(MARK_DIR);
+    names = fs.readdirSync(dir);
   } catch {
     return;
   }
   for (const n of names) {
-    const p = path.join(MARK_DIR, n);
+    const p = path.join(dir, n);
     try {
       if (now - fs.statSync(p).mtimeMs > STALE_MS) fs.unlinkSync(p);
     } catch {
@@ -81,9 +88,10 @@ function sweep(now) {
 function onPre(data, now) {
   const p = markPath(data.tool_use_id);
   if (!p) return;
-  fs.mkdirSync(MARK_DIR, { recursive: true });
-  fs.writeFileSync(p, String(now), "utf8");
-  sweep(now);
+  const dir = path.dirname(p);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  sweep(dir, now);
+  fs.writeFileSync(p, String(now), { encoding: "utf8", flag: "wx", mode: 0o600 });
 }
 
 // Milliseconds since the matching PreToolUse, 0 when there is no usable mark. The

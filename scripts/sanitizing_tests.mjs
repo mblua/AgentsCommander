@@ -638,7 +638,7 @@ const regexImports='use std::sync::{LazyLock,OnceLock}; use regex::Regex; ';
 const lazyRegex='static RE: LazyLock<Regex> = LazyLock::new(|| { Regex::new("a").unwrap() });';
 const onceRegex='fn f() { static RE: OnceLock<Regex> = OnceLock::new(); RE.get_or_init(|| Regex::new("a").expect("valid")); }';
 test('08 only demonstrated literal Regex initialization/usage is exempt', () => {
-  for(const source of [lazyRegex,onceRegex,onceRegex.replace('RE.get_or_init','RE.get_or_init'),
+  for(const source of [lazyRegex,onceRegex,onceRegex.replace('RE.get_or_init','RE\n.get_or_init'),
     lazyRegex.replace('unwrap()','expect("valid")'),lazyRegex.replace('|| {',
         '|| {{{').replace(' });','}} });')]) {
     const r=globalsGate(trees({}, {[rustRoot+'x.rs']:regexImports+source}));
