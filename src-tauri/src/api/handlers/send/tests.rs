@@ -359,7 +359,7 @@ async fn post_headers_only(
     addr: SocketAddr,
     token: Option<&str>,
     content_length: usize,
-) -> (u16, serde_json::Value) {
+) -> (u16, String) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
@@ -376,9 +376,10 @@ async fn post_headers_only(
     );
     stream.write_all(head.as_bytes()).await.unwrap();
     let mut raw = Vec::new();
+    let mut bounded = stream.take(16 * 1024);
     tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        stream.read_to_end(&mut raw),
+        bounded.read_to_end(&mut raw),
     )
     .await
     .expect("server must respond without waiting for body bytes")
@@ -397,8 +398,8 @@ async fn post_headers_only(
         .unwrap()
         .parse()
         .unwrap();
-    let json: serde_json::Value = serde_json::from_slice(&raw[split + 4..]).unwrap();
-    (status_code, json)
+    let body = std::str::from_utf8(&raw[split + 4..]).unwrap().to_string();
+    (status_code, body)
 }
 
 fn peer_addr() -> ConnectInfo<SocketAddr> {
@@ -466,9 +467,9 @@ async fn unauthenticated_oversized_body_returns_401_without_reading_body() {
     let router = mount_router(fixture.state.clone()).await;
     let oversized = crate::phone::types::PTY_INPUT_HOST_ENVELOPE_MAX_BYTES + 1024;
     for token in [None, Some("invalid-token")] {
-        let (status, json) = post_headers_only(router.addr, token, oversized).await;
+        let (status, body) = post_headers_only(router.addr, token, oversized).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED.as_u16());
-        assert_eq!(json["error"], "unauthorized");
+        assert!(body.contains("\"error\":\"unauthorized\""), "body={body}");
     }
 }
 
@@ -527,9 +528,9 @@ async fn repeated_bad_token_with_bad_or_oversized_body_triggers_lockout() {
 
     // 3: invalid token + oversized Content-Length (> router limit) -> 401 (hits threshold 3)
     let oversized = crate::phone::types::PTY_INPUT_HOST_ENVELOPE_MAX_BYTES + 1024;
-    let (s3, j3) = post_headers_only(router.addr, Some("wrong-token"), oversized).await;
+    let (s3, b3) = post_headers_only(router.addr, Some("wrong-token"), oversized).await;
     assert_eq!(s3, StatusCode::UNAUTHORIZED.as_u16());
-    assert_eq!(j3["error"], "unauthorized");
+    assert!(b3.contains("\"error\":\"unauthorized\""), "body={b3}");
 
     // 4: subsequent request from same IP is locked out -> 429
     let r4 = client
@@ -610,13 +611,13 @@ async fn authenticated_oversized_and_boundary_bodies_preserve_contract() {
 
     // Content-Length above MAX_BODY_BYTES (and also above router limit) -> 413
     for len in [MAX_BODY_BYTES + 1, router_over] {
-        let (status, json) = post_headers_only(router.addr, Some(VALID_TOKEN), len).await;
+        let (status, body) = post_headers_only(router.addr, Some(VALID_TOKEN), len).await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE.as_u16());
-        assert_eq!(json["error"], "payload_too_large");
-        assert!(json["detail"]
-            .as_str()
-            .unwrap()
-            .contains("request body too large"));
+        assert!(
+            body.contains("\"error\":\"payload_too_large\""),
+            "body={body}"
+        );
+        assert!(body.contains("request body too large"), "body={body}");
     }
 
     // Chunked/streaming body (unknown size_hint) stops once MAX_BODY_BYTES is exceeded.
