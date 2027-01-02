@@ -41,7 +41,10 @@ fn no_peer_is_closed_on_a_non_purged_status() {
     let decision = evaluate_gate(&[busy_peer], quiet);
     assert!(!decision.passed);
     assert!(
-        !decision.peers.iter().any(|p| p.outcome == "closed"),
+        !decision
+            .peers
+            .iter()
+            .any(|p| p.outcome.as_str() == "closed"),
         "evaluate_gate must never produce outcome 'closed'"
     );
 }
@@ -835,10 +838,15 @@ fn gate_reports_exact_fields_for_skipped_and_resize_unsettled_peers() {
         .peers
         .iter()
         .map(|p| {
-            let flags = (p.purgeable, p.watcher_idle, p.mirror_idle, p.resize_settled);
+            let flags = (
+                p.purgeable(),
+                p.watcher_idle,
+                p.mirror_idle,
+                p.resize_settled,
+            );
             (
                 p.fqn.as_str(),
-                p.outcome,
+                p.outcome.as_str(),
                 p.idle_ms,
                 p.silence_ms,
                 flags,

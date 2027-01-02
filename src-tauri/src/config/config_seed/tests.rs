@@ -5,7 +5,7 @@ use super::copy::{
 };
 use super::perform::{
     perform_config_seed_recorded_with, perform_config_seed_with_clock,
-    perform_config_seed_with_clock_and_hooks, ConfigSeedTestHooks,
+    perform_config_seed_with_clock_and_hooks, ConfigSeedFault, ConfigSeedTestHooks,
 };
 use super::*;
 use crate::config::agent_command::compute_config_dir_warning;

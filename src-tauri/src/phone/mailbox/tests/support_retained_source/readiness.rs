@@ -160,7 +160,7 @@ pub(super) async fn retained_readiness_observer(
     delivery_gate: tokio::sync::oneshot::Receiver<()>,
 ) {
     use crate::session::selection::ReplacementFixtureCut as Cut;
-    if !ctx.flags.check_reacquire {
+    if !ctx.case.check_reacquire() {
         return;
     }
     let baseline = retained_source_wait_cut(ctx.control, Cut::Baseline).await;

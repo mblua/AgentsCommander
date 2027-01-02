@@ -737,3 +737,111 @@ async fn pty_input_boundary_yields_exactly_one_busy_record() {
         "the mark_busy the idle callback reaches must add nothing"
     );
 }
+
+/// Dispatches one operation to a target whose own session is `status`, beside other sessions
+/// of the same replica, and returns its status, its reason and the writes to the target.
+async fn dispatch_beside_other_sessions(
+    status: SessionStatus,
+    others: &[&str],
+) -> (
+    crate::phone::types::PtyInputPublicStatus,
+    Option<crate::phone::types::PtyInputReasonCode>,
+    usize,
+) {
+    use crate::pty::backend::SessionBackendKind;
+
+    let fixture = make_mailbox_fixture();
+    let app = fixture.app.handle().clone();
+    let cwd = &fixture.target_cwd;
+    let (route, sender_id, target_id) = seed_shared_pty_engine_sessions(&fixture, status).await;
+    for other in others {
+        let running = SessionStatus::Running;
+        match *other {
+            "temporary" => {
+                let name = format!("{}other", crate::session::session::TEMP_SESSION_PREFIX);
+                add_mailbox_session(&app, cwd, &name, running, None).await;
+            }
+            "inconsistent" => {
+                add_mailbox_session(&app, cwd, "no route", running, None).await;
+            }
+            "unsupported" => {
+                let id = add_mailbox_session_with_shape(
+                    &app, cwd, "shell", running, None, "bash", None, false,
+                )
+                .await;
+                let pty = app.state::<Arc<Mutex<PtyManager>>>();
+                let manager = pty.lock().unwrap();
+                manager
+                    .record_route_with_identities(
+                        id,
+                        SessionBackendKind::LocalProcess,
+                        Some(crate::path_identity::verify_directory(cwd).unwrap()),
+                        Some(route.target.replica_identity.clone()),
+                    )
+                    .unwrap();
+                manager
+                    .backend_for_kind(SessionBackendKind::LocalProcess)
+                    .as_any()
+                    .downcast_ref::<MailboxMockPtyBackend>()
+                    .unwrap()
+                    .set_live(id);
+            }
+            _ => unreachable!("unknown session kind {other}"),
+        }
+    }
+    let database = fixture._temp.path().join("selection-priority.sqlite3");
+    let store = Arc::new(crate::api::message_store::MessageStore::open(database).unwrap());
+    let state = crate::api::message_store::MessageStoreState::ready(Arc::clone(&store));
+    let injection_id = enqueue_shared_pty_engine_operation(&store, &route, sender_id, b"text");
+
+    MailboxPoller::default()
+        .dispatch_pty_input_operation(
+            &app,
+            &state,
+            &injection_id,
+            crate::phone::types::PtyInputSourcePlane::HostCli,
+            None,
+        )
+        .await;
+
+    let result = store
+        .query_pty_input_by_injection(&injection_id)
+        .unwrap()
+        .unwrap();
+    (
+        result.status,
+        result.reason.map(|reason| reason.code),
+        shared_engine_writes(&app, target_id).len(),
+    )
+}
+
+/// A replica with several live sessions gets one result, in a fixed order: an idle session, a
+/// busy one, a temporary one, one without its route, and one that is not a coding agent.
+#[tokio::test]
+async fn several_live_sessions_select_one_result_in_a_fixed_order() {
+    use crate::phone::types::{PtyInputPublicStatus as Status, PtyInputReasonCode as Code};
+
+    let all = ["unsupported", "inconsistent", "temporary"];
+
+    let (status, reason, writes) = dispatch_beside_other_sessions(SessionStatus::Idle, &all).await;
+    assert_eq!((status, reason), (Status::Injected, None));
+    assert!(writes > 0);
+
+    let rejected = |code| (Status::Rejected, Some(code), 0);
+    assert_eq!(
+        dispatch_beside_other_sessions(SessionStatus::Running, &all).await,
+        rejected(Code::Busy)
+    );
+    assert_eq!(
+        dispatch_beside_other_sessions(SessionStatus::Exited(0), &all).await,
+        rejected(Code::NonpersistentLiveSession)
+    );
+    assert_eq!(
+        dispatch_beside_other_sessions(SessionStatus::Exited(0), &all[..2]).await,
+        (Status::Queued, Some(Code::SessionRace), 0)
+    );
+    assert_eq!(
+        dispatch_beside_other_sessions(SessionStatus::Exited(0), &all[..1]).await,
+        rejected(Code::UnsupportedSession)
+    );
+}

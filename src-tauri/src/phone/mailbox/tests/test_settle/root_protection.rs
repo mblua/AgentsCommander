@@ -1,9 +1,8 @@
 use super::*;
 use crate::phone::mailbox::notice::OutboxOrigin;
-use crate::phone::mailbox::poller::{
-    evaluate_gate, MailboxPoller, PurgeGatePeer, PurgeGateSession,
-};
+use crate::phone::mailbox::poller::MailboxPoller;
 use crate::phone::mailbox::pty_claim::{MailboxTestEvent, MailboxTestHooks};
+use crate::phone::mailbox::purge_gate::{evaluate_gate, PurgeGatePeer, PurgeGateSession};
 use crate::phone::mailbox::tests::{
     add_mailbox_session, app_handle, make_mailbox_app, MailboxMockPtyBackend,
 };
