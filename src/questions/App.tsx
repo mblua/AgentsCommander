@@ -64,6 +64,29 @@ function initialFilters(
   return readFilters();
 }
 
+function keepRevealedProjects(
+  questions: readonly QuestionView[],
+  hidden: ReadonlySet<string>,
+  currentRevealed: ReadonlySet<string>,
+): Set<string> {
+  const keep = new Set<string>();
+  for (const q of questions) {
+    if (!q.roomKey || !hidden.has(q.roomKey)) continue;
+    const { project } = groupKeys(q);
+    if (currentRevealed.has(project)) keep.add(project);
+  }
+  return keep;
+}
+
+function isSameQuestionInstance(
+  previous: QuestionView | undefined,
+  next: QuestionView,
+): boolean {
+  return previous !== undefined &&
+    previous.createdAt === next.createdAt &&
+    previous.ownerFqn === next.ownerFqn;
+}
+
 const QuestionsApp: Component<QuestionsAppProps> = (props) => {
   const pageView = props.embedded
     ? { focused: null, inApp: false }
@@ -267,50 +290,54 @@ const QuestionsApp: Component<QuestionsAppProps> = (props) => {
     }
   };
 
-  const apply = (next: QuestionView[], keys: string[] = []) => preservePosition(() => {
-    const hidden = new Set(keys);
-    setHiddenKeys(hidden);
-    if (revealed().size) {
-      const keep = new Set<string>();
-      for (const q of next) {
-        if (!q.roomKey || !hidden.has(q.roomKey)) continue;
-        const { project } = groupKeys(q);
-        if (revealed().has(project)) keep.add(project);
-      }
-      setRevealed(keep);
-    }
+  const applyPendingFocusedRoom = (next: readonly QuestionView[]) => {
     const pending = pendingFocusedRoom;
     pendingFocusedRoom = null;
-    if (pending) {
-      pinnedFocusRoom = pending;
-      setFilters({ text: "", project: pending.project, room: pending.room, state: "open" });
-      setFocus(false);
-      expandMatchingRoom(pending, next);
-    }
-    const wasFocusOn = loaded() && focusOn();
+    if (!pending) return;
+    pinnedFocusRoom = pending;
+    setFilters({ text: "", project: pending.project, room: pending.room, state: "open" });
+    setFocus(false);
+    expandMatchingRoom(pending, next);
+  };
+
+  const reconcileActiveFilters = (next: QuestionView[]) => {
     const current = filters();
     const valid = isPinnedFocus(current) ? current : reconcileFilters(current, next);
     if (valid !== current) {
       setFilters(valid);
       saveFilters();
     }
+    return { valid, unchanged: valid === current };
+  };
+
+  const reconcileCardUi = (next: readonly QuestionView[]) => {
     // Reconcile mutates the old rows in place, including reused ids.
     const remaining = new Map(byId());
     for (const q of next) {
       const previous = remaining.get(q.id);
       remaining.delete(q.id);
-      if (previous?.createdAt !== q.createdAt || previous.ownerFqn !== q.ownerFqn) {
+      if (!isSameQuestionInstance(previous, q)) {
         const draft = drafts.read(q, pendingSends.get(q.id));
         setUi(q.id, { ...emptyCardUi(), ...draft });
-      } else {
-        const picks = uiOf(q.id).picks;
-        const kept = drafts.validPicks(q, picks);
-        if (kept.length !== picks.length) setUi(q.id, { picks: kept });
+        continue;
       }
+      const picks = uiOf(q.id).picks;
+      const kept = drafts.validPicks(q, picks);
+      if (kept.length !== picks.length) setUi(q.id, { picks: kept });
     }
     for (const id of remaining.keys()) setUi(id, undefined);
+  };
+
+  const apply = (next: QuestionView[], keys: string[] = []) => preservePosition(() => {
+    const hidden = new Set(keys);
+    setHiddenKeys(hidden);
+    if (revealed().size) setRevealed(keepRevealedProjects(next, hidden, revealed()));
+    applyPendingFocusedRoom(next);
+    const wasFocusOn = loaded() && focusOn();
+    const { valid, unchanged } = reconcileActiveFilters(next);
+    reconcileCardUi(next);
     setData("list", reconcile(next, { key: "id" }));
-    setOrder(loaded() && valid === current
+    setOrder(loaded() && unchanged
       ? mergeOrder(order(), next, valid) : sortedIds(next, valid));
     if (!wasFocusOn && focusOn()) enterFocus();
     setLoaded(true);

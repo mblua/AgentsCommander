@@ -69,6 +69,41 @@ const FOCUSABLE_SELECTOR =
   'button:not(:disabled), input:not(:disabled), select:not(:disabled), ' +
   '[tabindex]:not([tabindex="-1"])';
 
+function nextModalTabTarget(
+  shiftKey: boolean,
+  active: Element | null,
+  overlay: HTMLElement,
+  first: HTMLElement,
+  last: HTMLElement,
+): HTMLElement | null {
+  // Focus starts on the overlay, outside the list: enter the dialog at either end.
+  if (active === overlay) return shiftKey ? last : first;
+  if (shiftKey && active === first) return last;
+  if (!shiftKey && active === last) return first;
+  return null;
+}
+
+function trapModalTabKey(
+  e: KeyboardEvent,
+  modal: HTMLElement,
+  overlay: HTMLElement,
+): void {
+  const focusable = modal.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (!first || !last) return;
+  const target = nextModalTabTarget(
+    e.shiftKey,
+    document.activeElement,
+    overlay,
+    first,
+    last,
+  );
+  if (!target) return;
+  e.preventDefault();
+  target.focus();
+}
+
 /** The ONLY composer of the install output box text. One trailing line
  *  break per stream is dropped, so real output leaves no blank line before the
  *  exit-code line; everything else, the P3 truncation marker included, is kept. */
@@ -417,22 +452,7 @@ const CodingAgentQuickConfiguration: Component<CodingAgentQuickConfigurationProp
       return;
     }
     if (e.key === "Tab" && modalRef) {
-      const focusable = modalRef.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (!first || !last) return; // unreachable: length > 0 above
-      if (document.activeElement === overlayRef) {
-        // Focus starts on the overlay, outside the list: enter the dialog at either end.
-        e.preventDefault();
-        (e.shiftKey ? last : first).focus();
-      } else if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
-      }
+      trapModalTabKey(e, modalRef, overlayRef);
     }
   };
 

@@ -51,6 +51,64 @@ type BridgeDelta =
   | { kind: "attach"; info: BridgeInfo }
   | { kind: "detach"; sessionId: string };
 
+async function runBestEffort<T>(
+  task: () => Promise<T>,
+  label: string,
+  isDisposed: () => boolean,
+): Promise<T | null> {
+  try {
+    return await task();
+  } catch (error) {
+    if (!isDisposed()) console.warn(`[mobile-sync] ${label} failed:`, error);
+    return null;
+  }
+}
+
+async function initProjectsFromSettings(
+  appSettings: SettingsSnapshot,
+  isDisposed: () => boolean,
+): Promise<void> {
+  await runBestEffort(
+    () =>
+      projectStore.initFromSettings(
+        appSettings.projectPaths ?? [],
+        appSettings.projectPath ?? null,
+        appSettings.archivedProjectPaths ?? [],
+        appSettings.projectPathResolution,
+      ),
+    "initFromSettings",
+    isDisposed,
+  );
+}
+
+async function reloadLoadedProjects(isDisposed: () => boolean): Promise<void> {
+  const results = await Promise.allSettled(
+    projectStore.projects.map((project) => projectStore.reloadProject(project.path)),
+  );
+  for (const result of results) {
+    if (result.status === "rejected" && !isDisposed()) {
+      console.warn("[mobile-sync] reloadProject failed:", result.reason);
+    }
+  }
+}
+
+async function hydrateProjects(
+  appSettings: SettingsSnapshot | null,
+  isReconnect: boolean,
+  isStillCurrent: () => boolean,
+  isDisposed: () => boolean,
+): Promise<boolean> {
+  if (appSettings !== null) {
+    await initProjectsFromSettings(appSettings, isDisposed);
+    if (!isStillCurrent()) return false;
+  }
+  if (isReconnect && projectStore.projects.length > 0) {
+    await reloadLoadedProjects(isDisposed);
+    if (!isStillCurrent()) return false;
+  }
+  return true;
+}
+
 /** Live WebSocket store synchronization for the mobile shell without mounting
  *  desktop SidebarApp or mutating desktop selection authority. */
 export function useMobileSync(): MobileSyncHandle {
@@ -196,51 +254,32 @@ export function useMobileSync(): MobileSyncHandle {
     }
   };
 
+  const isDisposed = (): boolean => disposed;
+
   const hydrate = async (isReconnect: boolean, epoch: number): Promise<void> => {
-    let appSettings: SettingsSnapshot | null = null;
-    try {
-      appSettings = await SettingsAPI.get();
-    } catch (error) {
-      if (!disposed) console.warn("[mobile-sync] SettingsAPI.get failed:", error);
-    }
+    const appSettings = await runBestEffort(
+      () => SettingsAPI.get(),
+      "SettingsAPI.get",
+      isDisposed,
+    );
     if (!isCurrentEpoch(epoch)) return;
 
-    try {
-      await settingsStore.load();
-    } catch (error) {
-      if (!disposed) console.warn("[mobile-sync] settingsStore.load failed:", error);
-    }
+    await runBestEffort(() => settingsStore.load(), "settingsStore.load", isDisposed);
     if (!isCurrentEpoch(epoch)) return;
 
-    if (appSettings !== null) {
-      try {
-        await projectStore.initFromSettings(
-          appSettings.projectPaths ?? [],
-          appSettings.projectPath ?? null,
-          appSettings.archivedProjectPaths ?? [],
-          appSettings.projectPathResolution,
-        );
-      } catch (error) {
-        if (!disposed) console.warn("[mobile-sync] initFromSettings failed:", error);
-      }
-      if (!isCurrentEpoch(epoch)) return;
-    }
+    const projectsReady = await hydrateProjects(
+      appSettings,
+      isReconnect,
+      () => isCurrentEpoch(epoch),
+      isDisposed,
+    );
+    if (!projectsReady) return;
 
-    if (isReconnect && projectStore.projects.length > 0) {
-      const results = await Promise.allSettled(
-        projectStore.projects.map((project) => projectStore.reloadProject(project.path)),
-      );
-      for (const result of results) {
-        if (result.status === "rejected" && !disposed) {
-          console.warn("[mobile-sync] reloadProject failed:", result.reason);
-        }
-      }
-      if (!isCurrentEpoch(epoch)) return;
-    }
-
-    const tempRoomsTask = tempRoomsStore.refresh().catch((error) => {
-      if (!disposed) console.warn("[mobile-sync] tempRoomsStore.refresh failed:", error);
-    });
+    const tempRoomsTask = runBestEffort(
+      () => tempRoomsStore.refresh(),
+      "tempRoomsStore.refresh",
+      isDisposed,
+    );
     const colorsTask = Promise.allSettled(
       projectStore.projects.map((project) => refreshProjectColor(project.path)),
     );
