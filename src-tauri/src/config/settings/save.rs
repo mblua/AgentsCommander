@@ -9,36 +9,42 @@
 
 use super::agent::{
     agents_instance_groups, coding_agent_identity_with_physical_overlay, normalize_agent_order,
-    read_agents_instance_file, registered_profiles_for_read, set_agents_layer_state,
-    StartupAgentRows,
+    read_agents_instance_file, set_agents_layer_state, StartupAgentRows,
 };
 use super::agents_layer::AgentsLayerState;
 #[cfg(test)]
 use super::atomic_writer::write_value_atomic;
 use super::backup::write_pre_384_v1_backup;
 use super::field::{
-    ProjectWriteMode, FIELD_ARCHIVED, FIELD_ARCHIVED_REL, FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS,
-    FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,
+    MainWindowPlacementWriteMode, ProjectWriteMode, TerminalSnapshotGateWriteMode,
+    FIELD_PROJECT_PATH,
 };
-use super::naming::{agents_instance_path, settings_path, AGENTS_INSTANCE_KEYS};
+#[cfg(test)]
+use super::load::SETTINGS_PRESERVE_LOCK_HOOK;
+use super::lock::SettingsFileLock;
+use super::naming::{agents_instance_path, settings_path};
 use super::project_path::{empty_project_transaction, select_project_source_locked};
 #[cfg(test)]
 use super::reconcile_project_state_to_path;
+#[cfg(test)]
+use super::save_error::SettingsSaveLegacyOutward;
 use super::save_error::{
-    report_settings_save_error, SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason,
-    SettingsSaveReportSurface, SettingsSaveStage,
+    report_settings_save_error, SettingsSaveError, SettingsSaveReportSurface, SettingsSaveStage,
 };
 use super::schema::AppSettings;
 use crate::config::instance_artifacts::SETTINGS_FILE_NAME;
-use crate::filesystem::settings_file;
 use serde_json::{Map, Value};
 use std::path::Path;
 use std::sync::Arc;
 
+mod agents_instance;
 pub(crate) mod disk;
+mod disk_gate;
 mod locked;
 mod value;
 
+#[cfg(test)]
+pub(crate) use agents_instance::save_agents_instance_file;
 #[cfg(test)]
 pub(crate) use disk::{
     compare_and_set_terminal_snapshots_enabled_at_path,
@@ -48,14 +54,12 @@ pub(crate) use disk::{
     refresh_and_decode_project_paths_from_path, set_main_window_placement_at_path,
     TerminalSnapshotSecuritySettings,
 };
+pub(crate) use disk_gate::read_disk_object_for_write_typed;
+#[cfg(test)]
+pub(crate) use disk_gate::validate_non_project_settings;
 pub(crate) use locked::save_settings_value_locked_with_startup;
 #[cfg(test)]
 pub(crate) use value::preserve_main_window_placement_keys;
-pub(crate) use value::{
-    apply_registered_main_disk_fields, preflight_duplicate_agents,
-    prepare_registered_main_agent_groups, save_settings_value, save_settings_value_locked,
-    save_settings_value_with_startup,
-};
 
 /// Save unrelated settings under the shared settings lock. Migration completes
 /// first; afterward the sidecar bytes are preserved exactly and all six project
@@ -149,85 +153,6 @@ pub(crate) fn persist_loaded_settings_migrations(
             Err(error) => {
                 let _ =
                     report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings);
-            }
-        }
-    }
-}
-
-pub(crate) fn read_disk_object_for_write_typed(
-    path: &Path,
-    stage: SettingsSaveStage,
-) -> Result<Option<Map<String, Value>>, SettingsSaveError> {
-    read_disk_object_and_contents_for_write_typed(path, stage).map(|disk| disk.map(|(map, _)| map))
-}
-
-/// Same read and gates as `read_disk_object_for_write_typed`, plus the raw file
-/// contents, so a Preserve save can back up a legacy-shaped file verbatim.
-#[allow(
-    clippy::type_complexity,
-    reason = "returns parsed object plus raw text; used once, alias not worth it"
-)]
-pub(crate) fn read_disk_object_and_contents_for_write_typed(
-    path: &Path,
-    stage: SettingsSaveStage,
-) -> Result<Option<(Map<String, Value>, String)>, SettingsSaveError> {
-    match settings_file::read_settings_text(path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(source) => {
-            let outward = format!(
-                "Failed to read {} for a project-preserving save (aborting to avoid dropping a \
-                    project): {source}",
-                path.display()
-            );
-            Err(SettingsSaveError::io(
-                stage,
-                path,
-                None,
-                source,
-                SettingsSaveLegacyOutward::DiskRead(outward),
-            ))
-        }
-        Ok(contents) => {
-            let value: Value = serde_json::from_str(&contents).map_err(|source| {
-                let outward = format!(
-                    "Refusing to overwrite {}: the existing settings file is not valid JSON \
-                        ({source})",
-                    path.display()
-                );
-                SettingsSaveError::json(
-                    stage,
-                    path,
-                    None,
-                    source,
-                    SettingsSaveLegacyOutward::DiskJson(outward),
-                )
-            })?;
-            match value {
-                Value::Object(map) => {
-                    if let Err(outward) = validate_non_project_settings(&map) {
-                        return Err(SettingsSaveError::semantic(
-                            stage,
-                            path,
-                            None,
-                            SettingsSaveReason::DiskSettingsValidationRejected,
-                            SettingsSaveLegacyOutward::DiskValidation(outward),
-                        ));
-                    }
-                    Ok(Some((map, contents)))
-                }
-                _ => {
-                    let outward = format!(
-                        "Refusing to overwrite {}: the existing settings root is not a JSON object",
-                        path.display()
-                    );
-                    Err(SettingsSaveError::semantic(
-                        stage,
-                        path,
-                        None,
-                        SettingsSaveReason::DiskJsonNotObject,
-                        SettingsSaveLegacyOutward::DiskJsonNotObject(outward),
-                    ))
-                }
             }
         }
     }
@@ -379,31 +304,6 @@ pub(crate) fn project_state_has_structural(settings: &AppSettings) -> bool {
         || settings.project_path_state.has_structural()
 }
 
-/// Confirm the non-project part of a disk object still deserializes as
-/// `AppSettings` (after neutralizing the six project fields), so a present file
-/// with corrupt non-project settings is never silently overwritten.
-pub(crate) fn validate_non_project_settings(disk: &Map<String, Value>) -> Result<(), String> {
-    let mut probe = Value::Object(disk.clone());
-    if let Some(root) = probe.as_object_mut() {
-        root.insert(FIELD_PROJECT_PATH.to_string(), Value::Null);
-        root.insert(FIELD_PROJECT_PATHS.to_string(), Value::Array(Vec::new()));
-        root.insert(FIELD_ARCHIVED.to_string(), Value::Array(Vec::new()));
-        root.remove(FIELD_PROJECT_PATH_REL);
-        root.remove(FIELD_PROJECT_PATHS_REL);
-        root.remove(FIELD_ARCHIVED_REL);
-        // (B3) trap four: `agents` lives in the agents file once migrated.
-        root.entry(AGENTS_INSTANCE_KEYS[0])
-            .or_insert_with(|| Value::Array(Vec::new()));
-    }
-    serde_json::from_value::<AppSettings>(registered_profiles_for_read(&probe))
-        .map(|_| ())
-        .map_err(|e| {
-            format!(
-                "Refusing to overwrite present settings whose non-project fields are invalid: {e}"
-            )
-        })
-}
-
 /// Refresh clone-based state replacements while borrowing their file lock.
 /// Unavailable raw inputs clear transition evidence rather than retaining a stale seed source.
 #[allow(
@@ -451,4 +351,63 @@ pub(crate) fn refresh_coding_agent_identity_at_locked_path(
             settings.coding_agent_identity_physical = None;
         }
     }
+}
+
+/// the project-aware atomic writer. Builds the output object per `mode`,
+/// writes it atomically, then re-decodes the exact written value so the returned
+/// `AppSettings` carries fresh runtime projections + hidden state (never the
+/// possibly-stale caller state). See §4.2/§4.3.
+pub(crate) fn save_settings_value(
+    settings: &AppSettings,
+    path: &Path,
+    mode: ProjectWriteMode,
+) -> Result<AppSettings, SettingsSaveError> {
+    save_settings_value_with_startup(settings, path, mode, None)
+}
+
+pub(crate) fn save_settings_value_with_startup(
+    settings: &AppSettings,
+    path: &Path,
+    mode: ProjectWriteMode,
+    startup: Option<&StartupAgentRows>,
+) -> Result<AppSettings, SettingsSaveError> {
+    let _lock = SettingsFileLock::acquire_contextual(
+        path,
+        std::time::Duration::from_secs(2),
+        "save_settings_value",
+    )?;
+    #[cfg(test)]
+    SETTINGS_PRESERVE_LOCK_HOOK.with(|hook| {
+        if let Some(callback) = hook.borrow().as_ref() {
+            callback(path);
+        }
+    });
+    save_settings_value_locked_with_startup(
+        settings,
+        path,
+        mode,
+        TerminalSnapshotGateWriteMode::Preserve,
+        MainWindowPlacementWriteMode::Preserve,
+        startup,
+    )
+}
+
+/// Locked half of the project-aware writer. Assumes `settings.json.lock` is
+/// already held by the caller (both production entry points acquire it before
+/// reaching here), and performs #2058 backup rotation after a successful write.
+pub(crate) fn save_settings_value_locked(
+    settings: &AppSettings,
+    path: &Path,
+    mode: ProjectWriteMode,
+    terminal_snapshot_gate_mode: TerminalSnapshotGateWriteMode,
+    main_window_placement_mode: MainWindowPlacementWriteMode,
+) -> Result<AppSettings, SettingsSaveError> {
+    save_settings_value_locked_with_startup(
+        settings,
+        path,
+        mode,
+        terminal_snapshot_gate_mode,
+        main_window_placement_mode,
+        None,
+    )
 }

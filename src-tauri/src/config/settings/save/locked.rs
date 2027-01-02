@@ -8,10 +8,10 @@ use super::super::agent::{
     recheck_registered_profile_gate, registered_profiles_for_read,
     restore_agents_groups_for_redecode, restore_codex_home_carrier,
     restrict_split_profile_mutation_rows, retain_selected_legacy_profile_aliases,
-    retain_unknown_registered_agent_fields, save_agents_instance_file,
-    selected_registered_profile_owner, validate_physical_identity_delta,
-    validate_registered_overlay_profile_edits, validate_split_canonical_profile_edits,
-    write_identity_rows, RegisteredProfileDocument, StartupAgentRows,
+    retain_unknown_registered_agent_fields, selected_registered_profile_owner,
+    validate_physical_identity_delta, validate_registered_overlay_profile_edits,
+    validate_split_canonical_profile_edits, write_identity_rows, RegisteredProfileDocument,
+    StartupAgentRows,
 };
 use super::super::agent_schema::AgentConfig;
 use super::super::atomic_writer::write_value_atomic;
@@ -38,10 +38,13 @@ use super::super::source::{
     identity_violation_message, physical_identity_violations, refresh_agent_id_hashes,
     refresh_pair_id_hashes,
 };
-use super::{
+use super::agents_instance::save_agents_instance_file;
+use super::disk_gate::{
+    read_disk_object_and_contents_for_write_typed, read_disk_object_for_write_typed,
+};
+use super::value::{
     apply_registered_main_disk_fields, preflight_duplicate_agents,
-    prepare_registered_main_agent_groups, read_disk_object_and_contents_for_write_typed,
-    read_disk_object_for_write_typed,
+    prepare_registered_main_agent_groups,
 };
 use serde_json::{Map, Value};
 use std::collections::{BTreeSet, HashSet};

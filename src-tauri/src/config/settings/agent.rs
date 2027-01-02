@@ -75,11 +75,11 @@ pub(crate) use instance::{
     agents_instance_groups, agents_layer_state_at, agents_layer_state_at_labeled,
     export_agents_to_instance_file, merge_agents_instance_file, merge_agents_instance_groups,
     parse_agents_instance_contents, prepare_registered_profile_owner, read_agents_instance_file,
-    read_agents_instance_file_labeled, restore_agents_groups_for_redecode,
-    restrict_split_profile_mutation_rows, retain_selected_legacy_profile_aliases,
-    retain_unknown_registered_agent_fields, save_agents_instance_file, set_agents_layer_state,
-    validate_registered_overlay_profile_edits, validate_split_canonical_profile_edits,
-    AgentsInstanceRead,
+    read_agents_instance_file_labeled, refresh_registered_agent_row_metadata,
+    restore_agents_groups_for_redecode, restrict_split_profile_mutation_rows,
+    retain_selected_legacy_profile_aliases, retain_unknown_registered_agent_fields,
+    set_agents_layer_state, validate_registered_overlay_profile_edits,
+    validate_split_canonical_profile_edits, write_agents_instance_file, AgentsInstanceRead,
 };
 pub(crate) use profile::{
     adopt_orphaned_profiles, bootstrap_binding_revision, canonical_profile_source,

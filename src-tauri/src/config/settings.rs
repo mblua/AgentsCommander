@@ -295,8 +295,7 @@ pub(crate) use agent::{
 use agent::{
     capture_registered_profile_gate, collect_registered_profile_gate, duplicate_profile_document,
     physical_profile_rows, read_agents_instance_file, recheck_registered_profile_gate,
-    registered_profile_raw_gate, save_agents_instance_file, set_agents_layer_state,
-    RegisteredProfileProblemKind,
+    registered_profile_raw_gate, set_agents_layer_state, RegisteredProfileProblemKind,
 };
 #[cfg(test)]
 use agent::{legacy_profiles_shape_present, validate_physical_identity_delta};
@@ -343,9 +342,9 @@ use project_path::{
 };
 use save::read_disk_object_for_write_typed;
 #[cfg(test)]
-use save::save_settings_value_with_startup;
-#[cfg(test)]
 use save::validate_non_project_settings;
+#[cfg(test)]
+use save::{save_agents_instance_file, save_settings_value_with_startup};
 use save_error::SettingsSaveStage;
 #[cfg(test)]
 use save_error::{
