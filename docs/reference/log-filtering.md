@@ -91,6 +91,8 @@ set RUST_LOG=info,agentscommander_lib::pty=trace && agentscommander.exe
 
 The lines about a message delivery and its submit write identifiers, sizes and positions, at every level. They do not write the text of the message or of the screen.
 
+The lines about the start of a program mask the keys in its arguments as `<redacted>`. They include its first output only when the start fails, masked too; otherwise they say `head=<omitted>`. The mask recognizes names such as `--api-key` or `API_KEY=` and known key beginnings. A key in any other form stays visible.
+
 ## See also
 
 - [Settings reference: `logLevel`](settings.md#logging) - the field schema

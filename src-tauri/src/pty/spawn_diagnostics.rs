@@ -19,11 +19,13 @@
 //! concurrency.
 //!
 //! The startup report (`startup-stall` / `startup-checkpoint`) fires for **every**
-//! session at the deadline, whatever it painted and whoever launched it, and it always
-//! carries the retained head bytes. A hang that gets as far as entering the alt screen
-//! and clearing it (easily past the paint floor) would otherwise leave no trace at
-//! all, and "alt screen entered, nothing drawn" is exactly what a blank terminal looks
-//! like.
+//! session at the deadline, whatever it painted and whoever launched it. The retained
+//! head bytes go out only when the start failed (`startup-stall`, or a `child-exit` of a
+//! child that never came up); otherwise the line says `head=<omitted>`, because the
+//! output of a session that came up is its content. A hang that paints past the floor
+//! and then draws nothing therefore leaves its timings and byte count, not its bytes.
+//!
+//! Keys written as arguments or printed by the child are masked (`secret_text`).
 //!
 //! ## Two identities, and why the CLI one is load-bearing
 //!
@@ -105,11 +107,13 @@
 //! [`CodingAgentKind`]: crate::session::profile::CodingAgentKind
 
 mod registry;
+mod secret_text;
 mod thresholds;
 
 pub use registry::{
-    forget, is_secret_env_key, mark_ac_stop, note_spawn_attempt, record_for, register, watch_child,
-    ChildLiveness, ExitCause, SpawnRecord, SpawnRecordInit, SpawnRegistry, SpawnWindow,
-    StopSnapshot,
+    forget, mark_ac_stop, note_spawn_attempt, record_for, register, watch_child, ChildLiveness,
+    ExitCause, SpawnRecord, SpawnRecordInit, SpawnRegistry, SpawnWindow, StopSnapshot,
 };
+pub use secret_text::is_secret_env_key;
+pub(crate) use secret_text::{mask_arguments, mask_text};
 pub use thresholds::Thresholds;

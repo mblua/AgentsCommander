@@ -86,9 +86,21 @@ pub fn redact(input: &str) -> String {
 /// other's match and leave a secret tail in clear. A merged span that
 /// holds a needle prints `<redacted>`; one made only of redactor spans `***`.
 pub(crate) fn redact_with_needles(text: &str, needles: &[String]) -> String {
+    redact_with_ranges(text, needles, Vec::new())
+}
+
+/// [`redact_with_needles`] plus byte `ranges` of `text` that the caller found,
+/// in the same single pass. Each range is on char boundaries; they print
+/// `<redacted>`.
+pub(crate) fn redact_with_ranges(
+    text: &str,
+    needles: &[String],
+    ranges: Vec<std::ops::Range<usize>>,
+) -> String {
     let mut spans: Vec<(usize, usize, bool)> = secret_spans(text)
         .into_iter()
         .map(|(start, end)| (start, end, false))
+        .chain(ranges.into_iter().map(|r| (r.start, r.end, true)))
         .collect();
     for needle in needles.iter().filter(|s| !s.is_empty()) {
         spans.extend(

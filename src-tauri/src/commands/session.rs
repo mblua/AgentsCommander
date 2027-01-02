@@ -382,7 +382,8 @@ pub async fn create_session(
         };
 
     log::info!(
-        "[session] FINAL resolved: shell={shell:?}, args={shell_args:?}, label={agent_label:?}"
+        "[session] FINAL resolved: shell={shell:?}, args={:?}, label={agent_label:?}",
+        crate::pty::spawn_diagnostics::mask_arguments(&shell_args)
     );
 
     drop(cfg);

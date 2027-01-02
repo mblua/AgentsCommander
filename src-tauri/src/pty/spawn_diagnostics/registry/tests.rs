@@ -1,6 +1,9 @@
+use super::super::secret_text::is_secret_env_key;
 use super::super::thresholds::{env_u64, DEFAULT_PAINT_FLOOR_BYTES};
 use super::*;
 use std::sync::atomic::AtomicUsize;
+
+mod log_lines;
 
 /// Fast, deterministic, and above all NOT read from the process environment: a test
 /// must not change its verdict because someone exported a tunable.
