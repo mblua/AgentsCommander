@@ -249,28 +249,23 @@ impl SelectionCoordinator {
             preparing_nonce: operation,
             committed: None,
             warnings: Vec::new(),
-            activity_started: false,
             activity_completed: false,
             initial_b: None,
             launch: None,
             current_checkpoint: None,
-            first_checkpoint: None,
             pending_carrier: None,
             retirement_result: None,
             retirement_cleanup_completed: false,
             preparing_released: false,
-            create_failed: false,
             rollback_completed: false,
             create_reservation: None,
             work_reservation: None,
             tracker: None,
             accepted_work: descriptor.work.clone(),
             cleanup: ReplacementCleanupAuthority::Executor(executor_nonce),
-            preparing_started: false,
             retired: false,
             work_transferred: false,
             reservations_released: false,
-            terminal_verified: false,
             source_stop: None,
             context_prerequisite: None,
         };
@@ -417,24 +412,6 @@ impl SelectionCoordinator {
             // Drop only this refused attempt's claims, outside owner/root locks.
             drop(reservation);
             drop(work);
-            let released = tracker.publishers_bound();
-            if let Ok(mut state) = prepared.owner.state.lock() {
-                state.completion = Some(Err(error.clone()));
-                state.publication_observed = true;
-                state.envelope_released = true;
-                if let Some(progress) = state.replacement.as_mut() {
-                    progress.reservations_released = released;
-                    progress.terminal_verified = released;
-                }
-                prepared.owner.transition(
-                    &mut state,
-                    if released {
-                        ReplacementStage::Refused
-                    } else {
-                        ReplacementStage::Ambiguous
-                    },
-                );
-            }
             return Err(error);
         }
         let begun = crate::config::sessions_persistence::begin_carrier_replacement(
@@ -451,7 +428,6 @@ impl SelectionCoordinator {
                 progress.create_reservation = Some(reservation);
                 progress.work_reservation = Some(work);
                 progress.tracker = Some(tracker.clone());
-                progress.preparing_started = begun;
             }
             if !begun {
                 prepared
@@ -858,7 +834,6 @@ impl ReplacementOwner {
             ReplacementStage::FinalizedRecheckpoint,
             ReplacementStage::FinalizedPublish,
             ReplacementStage::Completed,
-            ReplacementStage::Refused,
             ReplacementStage::RolledBack,
             ReplacementStage::EntryWaiting,
             ReplacementStage::Queued,
@@ -943,7 +918,7 @@ impl RetainedFlags {
             progress: state.replacement.as_ref().map(|p| {
                 [
                     p.work_transferred,
-                    p.terminal_verified,
+                    state.stage.is_replacement_terminal(),
                     p.reservations_released,
                     p.preparing_released,
                 ]

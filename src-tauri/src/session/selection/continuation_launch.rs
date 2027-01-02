@@ -614,8 +614,7 @@ impl OwnedReplacementContinuation {
                 return None;
             }
             let progress = state.replacement.as_mut()?;
-            if !progress.preparing_started
-                || progress.cleanup != ReplacementCleanupAuthority::Executor(self.executor_nonce)
+            if progress.cleanup != ReplacementCleanupAuthority::Executor(self.executor_nonce)
                 || !progress
                     .tracker
                     .as_ref()
@@ -733,10 +732,10 @@ impl OwnedReplacementContinuation {
         {
             return false;
         }
-        if !state
+        if state
             .replacement
             .as_ref()
-            .is_some_and(|progress| progress.binding == binding && progress.preparing_started)
+            .is_none_or(|progress| progress.binding != binding)
         {
             return false;
         }
