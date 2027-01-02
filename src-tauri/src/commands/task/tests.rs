@@ -512,3 +512,34 @@ fn gate_t_without_a_base_keeps_rejecting_temp_rooms() {
     let room = temp_room(base.path(), "temp-room-tr01");
     assert!(validate_wg_root_in(&room, &[], None).is_err());
 }
+
+#[test]
+fn validate_project_wg_root_accepts_project_room_and_rejects_temp_room() {
+    use crate::test_support::{case_child, case_done, run_case};
+    const PATH: &str = concat!(
+        module_path!(),
+        "::validate_project_wg_root_accepts_project_room_and_rejects_temp_room"
+    );
+    let Some(scenario) = case_child(PATH, &["project-and-temp"]) else {
+        run_case(PATH, "project-and-temp", Vec::new(), |_| {});
+        return;
+    };
+
+    let proj = tempfile::tempdir().unwrap();
+    let room = proj.path().join(".ac").join("room-1-team");
+    std::fs::create_dir_all(&room).unwrap();
+    let room_str = room.to_string_lossy().into_owned();
+    let validated =
+        validate_project_wg_root(&room_str, &paths_of(proj.path())).expect("accept project room");
+    assert_eq!(validated, std::path::PathBuf::from(&room_str));
+
+    let config_dir = crate::config::config_dir().expect("isolated test config dir");
+    let tr = temp_room(&config_dir, "temp-room-tr01");
+    assert!(
+        validate_wg_root(&tr, &[]).is_ok(),
+        "sanity: real temp-room passes validate_wg_root Gate T"
+    );
+    assert!(validate_project_wg_root(&tr, &[]).is_err());
+    assert!(validate_project_wg_root(&tr, &paths_of(&config_dir)).is_err());
+    case_done(PATH, scenario);
+}

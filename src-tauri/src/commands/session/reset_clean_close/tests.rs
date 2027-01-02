@@ -136,9 +136,15 @@ type AppBundle = (
     CoordinatorClocksState,
 );
 
-fn build_test_app(cascade: bool, backend: Arc<dyn PtyBackend>, manage_clocks: bool) -> AppBundle {
+fn build_test_app_with_paths(
+    cascade: bool,
+    backend: Arc<dyn PtyBackend>,
+    manage_clocks: bool,
+    project_paths: Vec<String>,
+) -> AppBundle {
     let mut settings = test_settings();
     settings.coordinator_cascade_close_enabled = cascade;
+    settings.project_paths = project_paths;
     let session_mgr = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
     let pty_mgr = Arc::new(Mutex::new(PtyManager::new_for_test(backend)));
     let app = session_test_app_with_store(
@@ -152,6 +158,10 @@ fn build_test_app(cascade: bool, backend: Arc<dyn PtyBackend>, manage_clocks: bo
         app.manage(Arc::clone(&clocks));
     }
     (app, session_mgr, pty_mgr, clocks)
+}
+
+fn build_test_app(cascade: bool, backend: Arc<dyn PtyBackend>, manage_clocks: bool) -> AppBundle {
+    build_test_app_with_paths(cascade, backend, manage_clocks, Vec::new())
 }
 
 async fn spawn_codex(b: &AppBundle, cwd: &str, label: &str, skip_auto_resume: bool) -> SessionInfo {
@@ -194,10 +204,32 @@ impl RoomFixture {
         Self::new(cascade, Arc::new(ScriptedSpawnBackend::default()), true)
     }
     fn new(cascade: bool, backend: Arc<dyn PtyBackend>, manage_clocks: bool) -> Self {
+        Self::build(cascade, backend, manage_clocks, false)
+    }
+    fn with_registered_project(
+        cascade: bool,
+        backend: Arc<dyn PtyBackend>,
+        manage_clocks: bool,
+    ) -> Self {
+        Self::build(cascade, backend, manage_clocks, true)
+    }
+    fn build(
+        cascade: bool,
+        backend: Arc<dyn PtyBackend>,
+        manage_clocks: bool,
+        register_project: bool,
+    ) -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let wg_root = temp.path().join("project").join(".ac").join("room-1-team");
-        std::fs::create_dir_all(wg_root.join("__agent_lead")).unwrap();
-        std::fs::create_dir_all(wg_root.join("__agent_dev")).unwrap();
+        let project = temp.path().join("project");
+        let ac_root = project.join(".ac");
+        let wg_root = if register_project {
+            write_team_room_layout(&ac_root, "team", "room-1-team", "lead", &["dev"])
+        } else {
+            let root = ac_root.join("room-1-team");
+            std::fs::create_dir_all(root.join("__agent_lead")).unwrap();
+            std::fs::create_dir_all(root.join("__agent_dev")).unwrap();
+            root
+        };
         std::fs::write(wg_root.join("TASK.md"), DIRTY_TASK_BODY).unwrap();
         let snap = task_ops::read_snapshot(&wg_root).unwrap();
         let req_id = Uuid::new_v4().to_string();
@@ -211,7 +243,12 @@ impl RoomFixture {
         );
         let fqn = crate::config::teams::agent_fqn_from_path(&coord_cwd);
         let clocks_path = temp.path().join("clocks.json");
-        let b = build_test_app(cascade, backend, manage_clocks);
+        let paths = if register_project {
+            vec![project.to_string_lossy().into_owned()]
+        } else {
+            Vec::new()
+        };
+        let b = build_test_app_with_paths(cascade, backend, manage_clocks, paths);
         let (tx, rx) = std::sync::mpsc::channel();
         for name in [
             "coordinator_manual_close_changed",
@@ -329,6 +366,48 @@ impl RoomFixture {
         let path = self.clocks_path.clone();
         let res = self
             .run_with_save(id, confirmed, move |map| {
+                calls_ref.fetch_add(1, Ordering::SeqCst);
+                save_map_to(&path, map)
+            })
+            .await;
+        (res, calls.load(Ordering::SeqCst))
+    }
+    async fn run_at_with_save<F>(
+        &self,
+        replica_path: &str,
+        confirmed: bool,
+        save: F,
+    ) -> Result<ResetCleanCloseOutcome, String>
+    where
+        F: FnMut(&HashMap<String, ClockEntry>) -> Result<(), String>,
+    {
+        execute_reset_clean_close_coordinator_at_with_save(
+            self.b.0.handle().clone(),
+            replica_path.to_string(),
+            confirmed,
+            save,
+        )
+        .await
+    }
+    async fn run_at_default(
+        &self,
+        replica_path: &str,
+        confirmed: bool,
+    ) -> Result<ResetCleanCloseOutcome, String> {
+        let path = self.clocks_path.clone();
+        self.run_at_with_save(replica_path, confirmed, move |m| save_map_to(&path, m))
+            .await
+    }
+    async fn run_at_counting(
+        &self,
+        replica_path: &str,
+        confirmed: bool,
+    ) -> (Result<ResetCleanCloseOutcome, String>, usize) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_ref = Arc::clone(&calls);
+        let path = self.clocks_path.clone();
+        let res = self
+            .run_at_with_save(replica_path, confirmed, move |map| {
                 calls_ref.fetch_add(1, Ordering::SeqCst);
                 save_map_to(&path, map)
             })
@@ -833,19 +912,31 @@ async fn post_destroy_publish_committed_task_failure_keeps_task_cleaned_true() {
 // 9. Dispatch & lib.rs wiring guard
 #[test]
 fn dispatch_routes_reset_clean_close_and_forwards_other_commands() {
-    let (response, calls) = crate::test_support::invoke_counting_fallback(
-        tauri::test::mock_builder(),
-        |invoke, fallback| dispatch(invoke, &fallback),
-        "reset_clean_close_coordinator",
-        serde_json::json!({ "id": "not-a-uuid", "confirmed": false }),
-    );
-    assert!(calls == 0 && response.is_err());
+    for (cmd, payload) in [
+        (
+            "reset_clean_close_coordinator",
+            serde_json::json!({ "id": "not-a-uuid", "confirmed": false }),
+        ),
+        (
+            "reset_clean_close_coordinator_at",
+            serde_json::json!({ "replicaPath": "", "confirmed": false }),
+        ),
+    ] {
+        let (response, calls) = crate::test_support::invoke_counting_fallback(
+            tauri::test::mock_builder(),
+            |invoke, fallback| dispatch(invoke, &fallback),
+            cmd,
+            payload,
+        );
+        assert!(calls == 0 && response.is_err(), "{cmd} should route");
+    }
 
     for result in [false, true] {
         for cmd in [
             "list_sessions",
             "close_coordinator",
             "reset_clean_close_coordinators",
+            "reset_clean_close_coordinator_ats",
         ] {
             let calls = Arc::new(AtomicUsize::new(0));
             let counted = Arc::clone(&calls);
@@ -892,7 +983,9 @@ fn lib_routes_reset_clean_close_between_web_remote_and_history() {
         1
     );
     let handler = &lib[lib.find("fn invoke_handler(").expect("handler")..];
-    assert!(
-        !handler[..handler.find("\n}\n").expect("end")].contains("reset_clean_close_coordinator")
-    );
+    let handler_body = &handler[..handler.find("\n}\n").expect("end")];
+    assert!(!handler_body.contains("reset_clean_close_coordinator"));
+    assert!(!handler_body.contains("reset_clean_close_coordinator_at"));
 }
+
+mod inactive;
