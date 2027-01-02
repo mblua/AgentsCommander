@@ -94,7 +94,7 @@ async fn wait_failure_source_unwound(
     loop {
         if control
             .observe_owner(coordinator)
-            .is_some_and(|owner| owner.source_unwound)
+            .is_some_and(|owner| owner.source_unwound())
         {
             break;
         }
@@ -169,7 +169,7 @@ async fn assert_failure_cell_outcome(
         .await;
     } else {
         let owner = owner.as_ref().expect("incomplete owner remains retained");
-        assert!(!owner.terminal && !owner.transferred);
+        assert!(!owner.terminal && !owner.transferred());
         if scenario == "native-context-panic" || scenario == "native-seed-panic" {
             assert_retained_native_failure(
                 &ordinary,
@@ -505,7 +505,7 @@ fn assert_pty_held_observed(
         );
     } else if scenario == "pty-held-rollback" {
         assert!(
-            observed.rollback_completed,
+            observed.rollback_completed(),
             "actual setup rollback completed before bridge pause"
         );
     }
@@ -567,7 +567,7 @@ pub(super) async fn retained_exited_respawn_pty_held_cell(scenario: &str) {
         }
         assert!(!control.received.load(Ordering::Acquire));
         assert!(shared_engine_writes(app, binding.session_id()).is_empty());
-        assert!(!control.observe_owner(&coordinator).unwrap().transferred);
+        assert!(!control.observe_owner(&coordinator).unwrap().transferred());
         resume_bridge.send(()).unwrap();
         binding
     };
@@ -592,7 +592,7 @@ pub(super) async fn retained_exited_respawn_pty_held_cell(scenario: &str) {
         "inert restoration loss does not fabricate terminal/handoff"
     );
     assert!(shared_engine_writes(app, binding.session_id()).is_empty());
-    assert!(!control.observe_owner(&coordinator).unwrap().transferred);
+    assert!(!control.observe_owner(&coordinator).unwrap().transferred());
 }
 
 pub(super) async fn retained_exited_respawn_submit_refused_cell(pty: bool, close_first: bool) {
@@ -672,7 +672,7 @@ pub(super) async fn retained_exited_respawn_submit_refused_cell(pty: bool, close
         let owner = control
             .observe_owner(&coordinator)
             .expect("same admitted source owner");
-        assert!(!owner.transferred && !owner.terminal);
+        assert!(!owner.transferred() && !owner.terminal);
         let binding = entered.binding.unwrap();
         assert!(shared_engine_writes(app, binding.session_id()).is_empty());
         drop(reservations);

@@ -396,7 +396,7 @@ pub(super) async fn observe_retained_seed_fixture(
     let entered = retained_source_wait_cut(control, Cut::SeedNativeEnter).await;
     let id = entered.binding.unwrap().session_id();
     let actual_pty = app.state::<Arc<Mutex<PtyManager>>>().inner().clone();
-    assert!(control.observe_owner(coordinator).unwrap().source_active);
+    assert!(control.observe_owner(coordinator).unwrap().source_active());
     assert!(
         !control
             .cleanup_observed_stopped(coordinator, manager, &actual_pty)

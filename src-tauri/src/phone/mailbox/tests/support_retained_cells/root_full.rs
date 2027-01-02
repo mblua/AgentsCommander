@@ -76,7 +76,7 @@ async fn root_full_accepted(
         loop {
             if control
                 .observe_owner(coordinator)
-                .is_some_and(|owner| owner.source_stopped)
+                .is_some_and(|owner| owner.source_stopped())
             {
                 break;
             }
@@ -90,9 +90,10 @@ async fn root_full_accepted(
     }
     let receipt = retained_source_wait_cut(control, Cut::SourceCoreEntered).await;
     let owner = control.observe_owner(coordinator).unwrap();
-    assert!(owner.source_stopped && !owner.terminal && !owner.transferred);
+    assert!(owner.source_stopped() && !owner.terminal && !owner.transferred());
     assert_eq!(
-        owner.effects_started, 0,
+        owner.effects_started(),
+        0,
         "no finalization/native capacity consumed"
     );
     assert!(ctx

@@ -113,7 +113,7 @@ pub(super) async fn assert_retained_native_failure(
             "actual native JoinError precedence"
         );
     }
-    assert!(!owner.cleanup_claimed && !owner.rollback_completed);
+    assert!(!owner.cleanup_claimed() && !owner.rollback_completed());
     assert!(manager.get_pending_session(binding).await.is_some());
     assert_eq!(backend.kill_attempts.load(Ordering::SeqCst), kills_before);
 }
@@ -128,13 +128,13 @@ pub(super) fn assert_retained_failed_rollback(
 ) {
     if pty {
         assert_eq!(
-            owner.source_returned_failed,
+            owner.source_returned_failed(),
             Some(true),
             "actual create Err survives retained step and entire PTY core"
         );
-        assert!(!owner.source_unwound);
+        assert!(!owner.source_unwound());
     }
-    assert!(owner.cleanup_claimed && !owner.rollback_completed);
+    assert!(owner.cleanup_claimed() && !owner.rollback_completed());
     assert_eq!(
         backend.kill_attempts.load(Ordering::SeqCst),
         kills_before + 1
@@ -167,7 +167,7 @@ pub(super) async fn assert_retained_committed_failure(
     receipt: crate::session::selection::ReplacementFixtureReceipt,
 ) {
     if scenario == "panic-commit-before-disarm" {
-        assert!(!owner.cleanup_disarmed);
+        assert!(!owner.cleanup_disarmed());
         assert!(owner.initial_version.is_none());
         assert!(
             manager.get_pending_session(binding).await.is_none(),
@@ -185,18 +185,18 @@ pub(super) async fn assert_retained_committed_failure(
         assert_eq!(backend.kill_attempts.load(Ordering::SeqCst), kills_before);
     }
     if scenario == "base-missing" || scenario == "panic-baseline" {
-        assert!(owner.cleanup_disarmed && owner.initial_version.is_none());
-        assert_eq!(owner.carry_attempts, 0);
+        assert!(owner.cleanup_disarmed() && owner.initial_version.is_none());
+        assert_eq!(owner.carry_attempts(), 0);
     }
     if pty && scenario == "base-continue-loss" {
         assert_eq!(
-            owner.source_returned_failed,
+            owner.source_returned_failed(),
             Some(false),
             "actual Ok(Retained) is not a create failure"
         );
     }
     if scenario == "post-rename-physical" {
-        assert!(owner.rename_failed && !owner.checkpoint_confirmed);
+        assert!(owner.rename_failed() && !owner.checkpoint_confirmed);
         let directory = crate::config::config_dir().unwrap();
         let backup = directory.join(format!("p05-rename-backup-{}.json", receipt.operation));
         assert_eq!(std::fs::read(backup).unwrap(), old_publication.unwrap());
@@ -206,7 +206,7 @@ pub(super) async fn assert_retained_committed_failure(
         );
     }
     if scenario == "post-retire-runtime" || scenario == "post-carry-runtime" {
-        assert!(owner.cleanup_disarmed && !owner.rollback_completed);
+        assert!(owner.cleanup_disarmed() && !owner.rollback_completed());
         assert_eq!(
             backend.kill_attempts.load(Ordering::SeqCst),
             kills_before + 1
@@ -223,7 +223,7 @@ pub(super) async fn assert_retained_cleanup_runtime_veto(
     binding: crate::session::manager::PendingCreateBinding,
 ) {
     let owner = control.observe_owner(coordinator).unwrap();
-    assert!(!owner.cleanup_claimed && !owner.cleanup_disarmed && !owner.rollback_completed);
+    assert!(!owner.cleanup_claimed() && !owner.cleanup_disarmed() && !owner.rollback_completed());
     assert!(manager.get_pending_session(binding).await.is_some());
     assert!(pty.lock().unwrap().has_session(binding.session_id()));
 }
@@ -237,8 +237,8 @@ pub(super) async fn assert_retained_cleanup_claimed(
     binding: crate::session::manager::PendingCreateBinding,
 ) {
     let owner = control.observe_owner(coordinator).unwrap();
-    assert!(owner.cleanup_claimed && owner.rollback_completed);
-    assert!(!owner.cleanup_disarmed && owner.initial_version.is_none());
+    assert!(owner.cleanup_claimed() && owner.rollback_completed());
+    assert!(!owner.cleanup_disarmed() && owner.initial_version.is_none());
     assert!(manager.get_pending_session(binding).await.is_none());
     assert!(!pty.lock().unwrap().has_session(binding.session_id()));
 }
@@ -255,8 +255,8 @@ pub(super) async fn assert_retained_cleanup_finalized(
     assert!(manager.get_session(binding.session_id()).await.is_some());
     assert!(pty.lock().unwrap().has_session(binding.session_id()));
     let owner = control.observe_owner(coordinator).unwrap();
-    assert!(owner.cleanup_disarmed && !owner.cleanup_claimed);
-    assert!(!owner.rollback_completed);
+    assert!(owner.cleanup_disarmed() && !owner.cleanup_claimed());
+    assert!(!owner.rollback_completed());
 }
 
 #[cfg(test)]
@@ -289,8 +289,8 @@ pub(super) async fn assert_retained_cleanup_common(
         "exactly one real pending kill, or zero after finalize"
     );
     let owner = control.observe_owner(coordinator).unwrap();
-    assert!(!owner.terminal && !owner.transferred);
-    assert!(owner.source_stopped);
+    assert!(!owner.terminal && !owner.transferred());
+    assert!(owner.source_stopped());
     assert!(!control.received.load(Ordering::Acquire));
     assert!(!control
         .receipts
@@ -334,7 +334,7 @@ pub(super) fn assert_retained_source_inline_boundary(
         .observe_owner(coordinator)
         .expect("matching operation remains in the actual root");
     assert!(
-        !actual_owner.terminal && !actual_owner.transferred,
+        !actual_owner.terminal && !actual_owner.transferred(),
         "early adapter flags do not satisfy the actual terminal predicate"
     );
     if !newer_b {
@@ -363,8 +363,8 @@ pub(super) fn assert_retained_source_reconciliation(
         "recapture performs zero stale B assignments/version invalidations"
     );
     let observed = control.observe_owner(coordinator).unwrap();
-    assert!(observed.carry_recaptured);
-    assert_eq!(observed.carry_attempts, 1);
+    assert!(observed.carry_recaptured());
+    assert_eq!(observed.carry_attempts(), 1);
     assert_eq!(
         observed.initial_version, initial_version,
         "initial baseline remains immutable"

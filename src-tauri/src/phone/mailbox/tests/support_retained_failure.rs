@@ -645,7 +645,7 @@ pub(super) async fn observe_retained_native_source_unwind(
         Some((1, 1)),
         "actual tracker Started with installed completion guard"
     );
-    assert!(control.observe_owner(coordinator).unwrap().source_active);
+    assert!(control.observe_owner(coordinator).unwrap().source_active());
     if seed {
         assert!(control
             .native_results
@@ -662,7 +662,7 @@ pub(super) async fn observe_retained_native_source_unwind(
     }
     panic_source.send(()).unwrap();
     loop {
-        if control.observe_owner(coordinator).unwrap().source_unwound {
+        if control.observe_owner(coordinator).unwrap().source_unwound() {
             break;
         }
         tokio::task::yield_now().await;
@@ -671,7 +671,7 @@ pub(super) async fn observe_retained_native_source_unwind(
         control
             .observe_owner(coordinator)
             .unwrap()
-            .source_returned_failed,
+            .source_returned_failed(),
         None,
         "actual source unwind stays Stopped, never Returned"
     );
@@ -902,7 +902,7 @@ pub(super) async fn retained_failure_context_controller(
     use crate::session::selection::ReplacementFixtureCut as Cut;
     if scenario == "pre-context" {
         let entered = retained_source_wait_cut(control, Cut::ContextNativeEnter).await;
-        assert!(control.observe_owner(coordinator).unwrap().source_active);
+        assert!(control.observe_owner(coordinator).unwrap().source_active());
         assert!(
             !control
                 .cleanup_observed_stopped(coordinator, manager, pty_manager)
