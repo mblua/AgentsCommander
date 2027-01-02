@@ -6,6 +6,10 @@ use crate::config::settings::field::default_true;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
+/// A longer list approves nothing. Must match `MAX_RESPONSE_CLOSE_HELPERS` in
+/// `src/shared/response-close-helpers.ts`.
+const MAX_RESPONSE_CLOSE_HELPERS: usize = 16;
+
 /// Unknown keys make the entry `Invalid`, so a rule from a newer version never approves more
 /// than its author meant.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -51,6 +55,21 @@ impl<'de> Deserialize<'de> for ResponseCloseHelpers {
 impl ResponseCloseHelpers {
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    pub(crate) fn enabled_patterns(&self) -> Vec<String> {
+        if self.0.len() > MAX_RESPONSE_CLOSE_HELPERS {
+            return Vec::new();
+        }
+        self.0
+            .iter()
+            .filter_map(|entry| match entry {
+                ResponseCloseHelperEntry::Valid(helper) if helper.enabled => {
+                    Some(helper.pattern.clone())
+                }
+                _ => None,
+            })
+            .collect()
     }
 }
 

@@ -1,3 +1,4 @@
+use super::ResponseCloseHelpers;
 use crate::config::settings::agent::known_agent_field;
 use crate::config::settings::AppSettings;
 use serde_json::{json, Value};
@@ -56,6 +57,40 @@ fn an_empty_list_or_a_value_that_is_not_an_array_is_not_saved() {
         let saved = saved_agent(value.clone());
         assert_eq!(saved["id"], "one");
         assert!(saved.get("responseCloseHelpers").is_none(), "{value}");
+    }
+}
+
+#[test]
+fn only_enabled_readable_rules_of_the_same_agent_reach_the_probe() {
+    let mut settings = serde_json::to_value(AppSettings::default()).unwrap();
+    settings["agents"] = json!([
+        {
+            "id": "codex", "label": "Codex", "color": "blue", "baseCommand": "codex",
+            "responseCloseHelpers": [
+                {"pattern": "unreadable", "target": "path"},
+                {"pattern": "off", "enabled": false},
+                {"pattern": "codex-helper", "enabled": true},
+            ],
+        },
+        {"id": "claude", "label": "Claude", "color": "red", "baseCommand": "claude"},
+    ]);
+    let settings: AppSettings = serde_json::from_value(settings).unwrap();
+    assert_eq!(
+        settings.response_close_helper_patterns(Some("codex")),
+        ["codex-helper"]
+    );
+    for other in [Some("claude"), Some("Codex"), Some(""), None] {
+        let patterns = settings.response_close_helper_patterns(other);
+        assert!(patterns.is_empty(), "{other:?}: {patterns:?}");
+    }
+}
+
+#[test]
+fn more_than_sixteen_rules_approve_nothing() {
+    for (count, approved) in [(16, 16), (17, 0)] {
+        let rules = vec![json!({"pattern": "acme"}); count];
+        let helpers: ResponseCloseHelpers = serde_json::from_value(json!(rules)).unwrap();
+        assert_eq!(helpers.enabled_patterns().len(), approved, "{count} rules");
     }
 }
 

@@ -86,13 +86,20 @@ pub(super) fn probe_commit_work(
     tracker: &ResponseCloseState,
     member_authority: &PtyAuthorityRouteProof,
     member_row: &Session,
+    helper_patterns: Vec<String>,
 ) -> (Option<Uuid>, CommitProbeResult) {
     let Some(mark) = tracker.ticket_work_mark(owner.ticket()) else {
         return (None, CommitProbeResult::rejected());
     };
     let member = &owner.registration().member;
     let coordinator = &owner.registration().coordinator;
-    let work = probe_detached_work_sync(owner.backend().as_ref(), member, coordinator, member_row);
+    let work = probe_detached_work_sync(
+        owner.backend().as_ref(),
+        member,
+        coordinator,
+        member_row,
+        helper_patterns,
+    );
     let mut validated_busy = None;
     let committed = member_authority
         .try_commit_observed(

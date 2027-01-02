@@ -215,7 +215,7 @@ impl VetoHarness {
             team: "dev-team".to_owned(),
             agent: agent.to_str().unwrap().to_owned(),
             coding_agent: "codex".to_owned(),
-            helper_patterns: Vec::new(),
+            helper_patterns: vec!["codex-helper".to_owned()],
         }
     }
 
@@ -687,6 +687,7 @@ fn scope_matches(actual: Option<&ServiceScope>, expected: &ServiceScope) -> bool
             && s.team == expected.team
             && s.agent == expected.agent
             && s.coding_agent == expected.coding_agent
+            && s.helper_patterns == expected.helper_patterns
     })
 }
 
@@ -732,12 +733,14 @@ async fn codex_approved_and_query_selectors() {
     let expected = h.expected_codex_scope();
     let mut missing_agent = row.clone();
     missing_agent.agent_id = None;
-    assert!(work_query(&h.member, &h.leader, &missing_agent)
+    assert!(work_query(&h.member, &h.leader, &missing_agent, vec![])
         .scope
         .is_none());
     let mut bad_member = h.member.clone();
     bad_member.target = "other:wg-1-dev-team/dev-rust".to_owned();
-    assert!(work_query(&bad_member, &h.leader, &row).scope.is_none());
+    assert!(work_query(&bad_member, &h.leader, &row, vec![])
+        .scope
+        .is_none());
     h.report("m1").await;
     h.poll().await;
     h.closed().await;
