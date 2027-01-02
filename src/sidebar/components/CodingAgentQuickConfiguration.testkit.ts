@@ -238,8 +238,11 @@ export const statusAfterCodexInstall = (): CodingAgentWelcomeStatus[] => [
   row("mine", false, MINE_CMD),
 ];
 
-export let finishedHandler: ((payload: CodingAgentInstallFinished) => void) | null = null;
-export let unlisten: ReturnType<typeof vi.fn>;
+let finishedHandler: ((payload: CodingAgentInstallFinished) => void) | null = null;
+let unlisten: ReturnType<typeof vi.fn>;
+
+/** The unlisten double of the current test. */
+export const currentUnlisten = () => unlisten;
 
 export function setFinishedHandler(
   handler: ((payload: CodingAgentInstallFinished) => void) | null,

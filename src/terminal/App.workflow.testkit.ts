@@ -74,7 +74,7 @@ export class FakeTerminal extends FakeTerminalBase implements FakeTerminalInstan
     };
   } = { active: { viewportY: 0, baseY: 0, length: 0, type: "normal" } };
   resizes: { cols: number; rows: number }[] = [];
-  private dataHandlers = new Set<(data: string) => void>();
+  private readonly dataHandlers = new Set<(data: string) => void>();
 
   constructor() {
     super();

@@ -35,6 +35,11 @@ const ThemeButton: Component<ThemeButtonProps> = (props) => {
     }
   };
 
+  const themeState = () => {
+    if (!settingsStore.current) return "disabled";
+    return isLight() ? "light" : "dark";
+  };
+
   return (
     <button
       type="button"
@@ -45,7 +50,7 @@ const ThemeButton: Component<ThemeButtonProps> = (props) => {
       aria-label="Toggle theme"
       data-ac-testid="actionBar.theme"
       data-ac-role="button"
-      data-ac-state={!settingsStore.current ? "disabled" : isLight() ? "light" : "dark"}
+      data-ac-state={themeState()}
     >
       {isLight() ? "\uD83C\uDF19" : "\u2600\uFE0F"}
     </button>
