@@ -5,7 +5,7 @@ use gtk::prelude::ObjectExt;
 use gtk::prelude::{GtkWindowExt, WidgetExt};
 use std::sync::{
     atomic::{AtomicU64, Ordering::SeqCst},
-    Arc, Mutex,
+    Arc, Mutex, PoisonError,
 };
 use tauri::{AppHandle, Manager, Runtime, WebviewWindow};
 
@@ -199,7 +199,7 @@ fn listen_with<R: Runtime>(app: &tauri::App<R>, sink: impl Fn(String) + Send + S
 
 impl Storage {
     fn begin(&self) -> u64 {
-        let mut guard = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.last.lock().unwrap_or_else(PoisonError::into_inner);
         let generation = self.generation.fetch_add(1, SeqCst) + 1;
         let pending = Snapshot {
             generation,
@@ -224,12 +224,12 @@ impl Storage {
 
     #[cfg(target_os = "linux")]
     fn active(&self, generation: u64) -> bool {
-        let last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        let last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
         generation != 0 && last.generation == generation && !last.destroyed()
     }
 
     fn record(&self, generation: u64, last: Observation) {
-        let mut guard = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = self.last.lock().unwrap_or_else(PoisonError::into_inner);
         if generation != guard.generation || guard.destroyed() || last == guard.last {
             return;
         }
@@ -502,7 +502,7 @@ pub(crate) fn silence<R: Runtime>(app: &AppHandle<R>, episode: u64) {
 }
 
 fn immediate(store: Option<&Storage>, episode: u64) -> u64 {
-    let snapshot = store.map(|s| s.snapshot()).unwrap_or_default();
+    let snapshot = store.map(Storage::snapshot).unwrap_or_default();
     let age = number(snapshot.sampled.map(|at| episode.saturating_sub(at)));
     emit(format!(
         "[main-silence] label=main atMs={episode} source=last-observed ageMs={age} {}",

@@ -488,7 +488,7 @@ fn autoclose_child_mode() -> bool {
     assert_eq!(mark, "skip-recover", "unrecognized {AUTOCLOSE_CHILD}");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut expected = vec![AUTOCLOSE_FQN.to_string()];
-    expected.extend(AUTOCLOSE_ARGS.iter().map(|a| a.to_string()));
+    expected.extend(AUTOCLOSE_ARGS.iter().map(ToString::to_string));
     assert_eq!(args, expected, "child argv must select only this test");
     true
 }

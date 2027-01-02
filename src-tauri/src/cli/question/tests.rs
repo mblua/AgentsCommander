@@ -17,7 +17,7 @@ fn post(options: &[&str], multiple: bool, blocking: bool) -> QuestionAction {
         question: "Which?".to_string(),
         level1: "first".to_string(),
         level2: "more".to_string(),
-        options: options.iter().map(|option| option.to_string()).collect(),
+        options: options.iter().map(ToString::to_string).collect(),
         multiple,
         blocking,
     }
