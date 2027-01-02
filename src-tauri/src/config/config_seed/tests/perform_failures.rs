@@ -47,8 +47,7 @@ fn perform_failed_copy_leaves_dest_intact() {
 fn install_failure_restores_the_operation_owned_previous_scope() {
     let (_temp, resolved, replica) = seed_swap_fixture();
     let hooks = ConfigSeedTestHooks {
-        fail_install: true,
-        ..ConfigSeedTestHooks::default()
+        fault: Some(ConfigSeedFault::InstallOnly),
     };
 
     let report =
@@ -66,9 +65,9 @@ fn install_failure_restores_the_operation_owned_previous_scope() {
 fn install_and_restore_failure_reports_logical_removal_and_preserves_trash() {
     let (_temp, resolved, replica) = seed_swap_fixture();
     let hooks = ConfigSeedTestHooks {
-        fail_install: true,
-        fail_restore: true,
-        ..ConfigSeedTestHooks::default()
+        fault: Some(ConfigSeedFault::InstallAndRestore {
+            fail_staged_metadata: false,
+        }),
     };
 
     let report =
@@ -96,9 +95,9 @@ fn install_and_restore_failure_reports_logical_removal_and_preserves_trash() {
 fn destination_appearing_before_restore_cannot_collapse_logical_removal() {
     let (_temp, resolved, replica) = seed_swap_fixture();
     let hooks = ConfigSeedTestHooks {
-        fail_install: true,
-        destination_appears_before_restore: true,
-        ..ConfigSeedTestHooks::default()
+        fault: Some(ConfigSeedFault::DestinationAppearsBeforeRestore {
+            fail_staged_metadata: false,
+        }),
     };
 
     let report =
@@ -121,10 +120,9 @@ fn destination_appearing_before_restore_cannot_collapse_logical_removal() {
 fn staged_metadata_error_after_restore_failure_remains_logical_removal() {
     let (_temp, resolved, _replica) = seed_swap_fixture();
     let hooks = ConfigSeedTestHooks {
-        fail_install: true,
-        fail_restore: true,
-        fail_staged_metadata: true,
-        ..ConfigSeedTestHooks::default()
+        fault: Some(ConfigSeedFault::InstallAndRestore {
+            fail_staged_metadata: true,
+        }),
     };
 
     let report =

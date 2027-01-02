@@ -19,6 +19,7 @@ mod pty_claim;
 mod pty_dispatch;
 pub(crate) mod pty_observation;
 mod pty_validation;
+mod purge_gate;
 pub(crate) mod question;
 pub(crate) mod refresh;
 mod request_polling;
