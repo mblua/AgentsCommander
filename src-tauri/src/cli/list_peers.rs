@@ -85,7 +85,7 @@ NOTES:\n  \
     See issue #293.\n  \
   - Working-state visibility is bound to the binary instance writing\n    \
     sessions.json. Peers running under a different AgentsCommander binary\n    \
-    (e.g. agentscommander_mb_wg-20.exe vs agentscommander_mb.exe) will\n    \
+    (e.g. agentscommander_stage.exe vs agentscommander.exe) will\n    \
     always report sessionStatus=\"none\".\n  \
   - `pendingReview` is a frontend-only state, invisible to the CLI. A\n    \
     peer whose agent has finished but the user has not yet acknowledged in\n    \

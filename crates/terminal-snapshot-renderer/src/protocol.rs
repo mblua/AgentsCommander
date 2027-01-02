@@ -227,6 +227,7 @@ impl fmt::Debug for TerminalColor {
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[expect(clippy::struct_excessive_bools, reason = "fixed JSON fields (#6300)")]
 pub struct TerminalCellStyle {
     pub bold: bool,
     pub italic: bool,
@@ -405,6 +406,7 @@ impl fmt::Debug for TerminalSnapshotSession {
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[expect(clippy::struct_excessive_bools, reason = "fixed JSON fields (#6300)")]
 pub struct TerminalSnapshotFidelity {
     pub scope: String,
     pub backend_parser: String,

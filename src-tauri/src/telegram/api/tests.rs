@@ -30,6 +30,34 @@ async fn every_telegram_api_method_acquires_a_network_permit() {
     );
 }
 
+/// Every method fails before the request leaves the machine. The real server
+/// would answer "Not Found" or "Unauthorized" to this token instead.
+#[tokio::test]
+async fn no_telegram_api_method_reaches_the_real_server_in_tests() {
+    let network = OutboundNetwork::new_for_tests(1);
+    let (net, token) = (&network, "123456:FAKE_SECRET_TOKEN");
+    let errors = [
+        send_message(net, token, 7, "text").await.err(),
+        get_updates(net, token, 0, 0).await.err(),
+        get_file(net, token, "id").await.err(),
+        download_file(net, token, "path").await.err(),
+        send_photo(net, token, 7, vec![1], "a.png", "image/png", None)
+            .await
+            .err(),
+        send_document(net, token, 7, vec![1], "a.txt", "text/plain", None)
+            .await
+            .err(),
+    ];
+    for (method, error) in errors.into_iter().enumerate() {
+        let error = error.expect("the real server answered").to_string();
+        assert!(
+            error.contains("error sending request for url (https://api.telegram.org/"),
+            "method {method}: {error}"
+        );
+        assert!(!error.contains(token), "method {method}: {error}");
+    }
+}
+
 #[test]
 fn send_photo_error_redacts_fake_token() {
     let fake_token = "123456:FAKE_SECRET_TOKEN";

@@ -163,6 +163,31 @@ async fn a_live_restart_transfers_the_reader_to_the_new_uuid() {
     h.close().await;
 }
 
+/// A test that fails after a restart still stops the poll of the new session,
+/// which runs on the global runtime and would outlive the test.
+#[tokio::test]
+async fn a_failed_test_leaves_no_telegram_poll() {
+    let fixture = room_fixture();
+    let h = restart_harness(&fixture);
+    let old = h
+        .live_session(fixture.coordinator_path(), CodingAgentKind::Claude)
+        .await;
+    h.attach_bot(old).await;
+    let restarted = h.restart(old).await.expect("restart succeeds");
+    let new = Uuid::parse_str(&restarted.id).expect("replacement id");
+    let tasks = h.bridge().await.lock().await.test_bridge_tasks(new);
+    assert!(!tasks.is_empty(), "the restart attaches the bot again");
+    assert!(tasks.iter().all(|task| !task.is_finished()));
+
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _harness = h;
+        panic!("a failed assertion");
+    }));
+
+    assert!(failed.is_err());
+    assert!(tasks.iter().all(tokio::task::AbortHandle::is_finished));
+}
+
 /// Test 9 (Claude, same directory, fresh restart): a
 /// fresh restart mints a NEW transcript id, so the replacement never
 /// appends to the previous spawn's file. It pins its own minted file and

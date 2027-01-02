@@ -52,28 +52,7 @@
       ]
     },
     {
-      "id": "rust:src-tauri/src/commands/session/create/contracts.rs::PendingLaunch",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
-      "id": "rust:src-tauri/src/commands/session/create/contracts.rs::PublicationInput",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
       "id": "rust:src-tauri/src/commands/session/restart/settlement.rs::RestartFinalizeOptions",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
-      "id": "rust:src-tauri/src/config/config_seed/perform.rs::ConfigSeedTestHooks",
       "platforms": [
         "linux",
         "windows"
@@ -129,28 +108,7 @@
       ]
     },
     {
-      "id": "rust:src-tauri/src/phone/mailbox/poller.rs::PurgePeerResult",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
       "id": "rust:src-tauri/src/phone/mailbox/pty_claim.rs::InternalSystemBookkeeping",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
-      "id": "rust:src-tauri/src/phone/mailbox/pty_dispatch/context.rs::SelectionCandidates",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
-      "id": "rust:src-tauri/src/phone/mailbox/tests/support_retained_source.rs::RetainedSourceFlags",
       "platforms": [
         "linux",
         "windows"

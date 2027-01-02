@@ -49,14 +49,7 @@ impl<H: MailboxHost> PtyDispatcher<'_, H> {
 
             let session_manager = app.pty_sessions().clone();
             let pty_manager = app.pty_routes().clone();
-            let SelectionCandidates {
-                matching,
-                eligible,
-                saw_supported_busy,
-                saw_live_unsupported,
-                saw_live_inconsistent,
-                saw_live_temporary,
-            } = super::context::dispatch_selection_candidates(
+            let candidates = super::context::dispatch_selection_candidates(
                 context.claimed,
                 &session_manager,
                 &pty_manager,
@@ -64,47 +57,56 @@ impl<H: MailboxHost> PtyDispatcher<'_, H> {
                 || async { app.pty_settings().read().await.clone() },
             )
             .await;
-            let (selected, spawned) = if let Some(selected) = eligible.into_iter().next() {
-                (selected, false)
-            } else if saw_supported_busy {
-                self.dispatch_selection_reject(context, &mut guards, C::Busy)
-                    .await;
-                return Err(false);
-            } else if saw_live_temporary {
-                self.dispatch_selection_reject(context, &mut guards, C::NonpersistentLiveSession)
-                    .await;
-                return Err(false);
-            } else if saw_live_inconsistent {
-                return Err(self
-                    .dispatch_selection_inconsistent(context, &mut guards)
-                    .await);
-            } else if saw_live_unsupported {
-                self.dispatch_selection_reject(context, &mut guards, C::UnsupportedSession)
-                    .await;
-                return Err(false);
-            } else {
-                let spawn = self
-                    .dispatch_selection_spawn(
+            let (selected, spawned) = match candidates {
+                SelectionCandidates::Eligible(selected) => (*selected, false),
+                SelectionCandidates::Busy => {
+                    self.dispatch_selection_reject(context, &mut guards, C::Busy)
+                        .await;
+                    return Err(false);
+                }
+                SelectionCandidates::NonpersistentLiveSession => {
+                    self.dispatch_selection_reject(
                         context,
                         &mut guards,
-                        &matching,
-                        &verified_sender,
-                        &verified_target,
-                        &mut prepared_replacement,
+                        C::NonpersistentLiveSession,
                     )
-                    .await?;
-                match self
-                    .dispatch_selection_spawn_result(
-                        context,
-                        &mut guards,
-                        spawn,
-                        &verified_target,
-                        &mut prepared_replacement,
-                    )
-                    .await?
-                {
-                    Some(selected) => selected,
-                    None => continue,
+                    .await;
+                    return Err(false);
+                }
+                SelectionCandidates::Inconsistent => {
+                    return Err(self
+                        .dispatch_selection_inconsistent(context, &mut guards)
+                        .await);
+                }
+                SelectionCandidates::UnsupportedSession => {
+                    self.dispatch_selection_reject(context, &mut guards, C::UnsupportedSession)
+                        .await;
+                    return Err(false);
+                }
+                SelectionCandidates::NeedsSpawn { matching } => {
+                    let spawn = self
+                        .dispatch_selection_spawn(
+                            context,
+                            &mut guards,
+                            &matching,
+                            &verified_sender,
+                            &verified_target,
+                            &mut prepared_replacement,
+                        )
+                        .await?;
+                    match self
+                        .dispatch_selection_spawn_result(
+                            context,
+                            &mut guards,
+                            spawn,
+                            &verified_target,
+                            &mut prepared_replacement,
+                        )
+                        .await?
+                    {
+                        Some(selected) => selected,
+                        None => continue,
+                    }
                 }
             };
             let selected_id = Uuid::parse_str(&selected.id).ok();

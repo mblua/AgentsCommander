@@ -320,17 +320,16 @@ pub(super) struct ReplacementProgress {
     pub(super) preparing_nonce: Uuid,
     pub(super) committed: Option<CommitResult>,
     pub(super) warnings: Vec<SessionWarning>,
-    pub(super) activity_started: bool,
     pub(super) activity_completed: bool,
     pub(super) initial_b: Option<InitialFinalizationReceipt>,
     pub(super) launch: Option<OwnedLaunchReceipt>,
     pub(super) current_checkpoint: Option<crate::config::sessions_persistence::PublishedCarrier>,
-    pub(super) first_checkpoint: Option<crate::config::sessions_persistence::PublishedCarrier>,
+    /// Keeps B's publication protection alive (`PublishedCarrier` owns its lifetime)
+    /// until `current_checkpoint` holds a confirmed carrier. Never drop it earlier.
     pub(super) pending_carrier: Option<crate::config::sessions_persistence::PublishedCarrier>,
     pub(super) retirement_result: Option<CommitResult>,
     pub(super) retirement_cleanup_completed: bool,
     pub(super) preparing_released: bool,
-    pub(super) create_failed: bool,
     pub(super) rollback_completed: bool,
     pub(super) create_reservation: Option<crate::pty::manager::CreateOwnerReservation>,
     pub(super) work_reservation: Option<crate::pty::manager::WorkDeliveryReservation>,
@@ -342,11 +341,9 @@ pub(super) struct ReplacementProgress {
     )]
     pub(super) accepted_work: OwnedReplacementWork,
     pub(super) cleanup: ReplacementCleanupAuthority,
-    pub(super) preparing_started: bool,
     pub(super) retired: bool,
     pub(super) work_transferred: bool,
     pub(super) reservations_released: bool,
-    pub(super) terminal_verified: bool,
     pub(super) source_stop: Option<OwnedSourceStop>,
     pub(super) context_prerequisite: Option<OwnedEffectState>,
 }
@@ -477,7 +474,6 @@ pub(super) enum ReplacementStage {
     FinalizedRecheckpoint,
     FinalizedPublish,
     Completed,
-    Refused,
     RolledBack,
     EntryWaiting,
     Queued,
@@ -485,6 +481,13 @@ pub(super) enum ReplacementStage {
     Returned,
     Ambiguous,
     EntryTerminal,
+}
+
+impl ReplacementStage {
+    /// The two verified ends of a replacement; entry owners never reach them.
+    pub(super) fn is_replacement_terminal(self) -> bool {
+        matches!(self, Self::Completed | Self::RolledBack)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -651,7 +654,7 @@ impl ReplacementState {
             return Err("effect-nonterminal");
         }
         let p = self.replacement.as_ref().ok_or("progress-missing")?;
-        if !p.terminal_verified {
+        if !self.stage.is_replacement_terminal() {
             return Err("terminal-unverified");
         }
         if !p.work_transferred {

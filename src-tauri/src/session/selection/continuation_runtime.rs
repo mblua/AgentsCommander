@@ -142,14 +142,6 @@ impl OwnedReplacementContinuation {
         activity_owner: &crate::config::activity_log::ActivityCoalescer,
     ) -> Option<CommitResult> {
         let committed = self.retained_commit_copy()?;
-        {
-            let mut state = self.owner.state.lock().ok()?;
-            let progress = state.replacement.as_mut()?;
-            if progress.activity_started {
-                return None;
-            }
-            progress.activity_started = true;
-        }
         crate::config::activity_log::append_batch(&committed.activity, activity_owner);
         if let Ok(mut state) = self.owner.state.lock() {
             if let Some(progress) = state.replacement.as_mut() {

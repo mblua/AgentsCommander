@@ -62,13 +62,15 @@ pub(super) struct BoundaryWriteGuards {
     pub(super) permit: crate::pty::manager::PtyInputPermit,
 }
 
-pub(super) struct SelectionCandidates {
-    pub(super) matching: Vec<SessionInfo>,
-    pub(super) eligible: Vec<SessionInfo>,
-    pub(super) saw_supported_busy: bool,
-    pub(super) saw_live_unsupported: bool,
-    pub(super) saw_live_inconsistent: bool,
-    pub(super) saw_live_temporary: bool,
+/// What the sessions of the target allow. With several live sessions, the first variant that
+/// applies wins.
+pub(super) enum SelectionCandidates {
+    Eligible(Box<SessionInfo>),
+    Busy,
+    NonpersistentLiveSession,
+    Inconsistent,
+    UnsupportedSession,
+    NeedsSpawn { matching: Vec<SessionInfo> },
 }
 
 pub(super) type SpawnAttempt =
@@ -162,7 +164,6 @@ pub(super) async fn dispatch_selection_candidates<
     sort_dispatch_candidates(&mut matching);
 
     let pty_profile_settings = settings().await;
-    let mut eligible = Vec::new();
     let mut saw_supported_busy = false;
     let mut saw_live_unsupported = false;
     let mut saw_live_inconsistent = false;
@@ -223,19 +224,21 @@ pub(super) async fn dispatch_selection_candidates<
             continue;
         }
         if session.waiting_for_input {
-            eligible.push(session.clone());
-        } else {
-            saw_supported_busy = true;
+            return SelectionCandidates::Eligible(Box::new(session.clone()));
         }
+        saw_supported_busy = true;
     }
 
-    SelectionCandidates {
-        matching,
-        eligible,
-        saw_supported_busy,
-        saw_live_unsupported,
-        saw_live_inconsistent,
-        saw_live_temporary,
+    if saw_supported_busy {
+        SelectionCandidates::Busy
+    } else if saw_live_temporary {
+        SelectionCandidates::NonpersistentLiveSession
+    } else if saw_live_inconsistent {
+        SelectionCandidates::Inconsistent
+    } else if saw_live_unsupported {
+        SelectionCandidates::UnsupportedSession
+    } else {
+        SelectionCandidates::NeedsSpawn { matching }
     }
 }
 

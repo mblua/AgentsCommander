@@ -7,6 +7,8 @@
 
 use crate::commands::session::create::admission::CreateCapacityContext;
 use crate::commands::session::create::contracts::CreateSelectionIntent;
+use crate::commands::session::create::contracts::LaunchResumeMode;
+use crate::commands::session::create::contracts::LaunchRole;
 use crate::config::settings::SettingsState;
 use crate::pty::backend::SessionBackendKind;
 use crate::resource_monitor::ResourceMonitorState;
@@ -34,9 +36,8 @@ pub(crate) struct CreateInput {
     pub(crate) create_target_replica_identity: Option<crate::path_identity::VerifiedPathIdentity>,
 }
 pub(crate) struct LaunchState {
-    pub(crate) is_coordinator: bool,
-    pub(crate) is_root_agent: bool,
-    pub(crate) fresh_forced_by_mirror: bool,
+    pub(crate) role: LaunchRole,
+    pub(crate) resume: LaunchResumeMode,
     pub(crate) agent_kind: Option<CodingAgentKind>,
     pub(crate) resource_monitor: Arc<ResourceMonitorState>,
     pub(crate) resource_permit: Option<crate::resource_monitor::AgentLaunchPermit>,
@@ -47,9 +48,8 @@ pub(crate) struct LaunchState {
     pub(crate) container_repos: Option<crate::pty::container_repos::RepoMountResolution>,
 }
 pub(crate) struct PendingState {
-    pub(crate) is_coordinator: bool,
-    pub(crate) is_root_agent: bool,
-    pub(crate) fresh_forced_by_mirror: bool,
+    pub(crate) role: LaunchRole,
+    pub(crate) resume: LaunchResumeMode,
     pub(crate) agent_kind: Option<CodingAgentKind>,
     pub(crate) resource_monitor: Arc<ResourceMonitorState>,
     pub(crate) resource_permit: Option<crate::resource_monitor::AgentLaunchPermit>,
@@ -67,7 +67,6 @@ pub(crate) struct MetadataInput {
     pub(crate) session_name: Option<String>,
     pub(crate) agent_id: Option<String>,
     pub(crate) agent_label: Option<String>,
-    pub(crate) skip_auto_resume: bool,
 }
 
 // Single detector (session/profile.rs). Replaces the old
@@ -186,7 +185,7 @@ pub(crate) async fn apply_pending_binding<R: tauri::Runtime>(
     carrier_u0: crate::session::manager::CarrierMutationPermit,
     pending_binding: crate::session::manager::PendingCreateBinding,
     session: &mut crate::session::session::Session,
-    skip_auto_resume: &mut bool,
+    resume: &mut LaunchResumeMode,
     coding_agent_binding: Option<crate::session::manager::CodingAgentBinding>,
 ) -> Result<Option<crate::session::manager::CarrierMutationPermit>, String> {
     let owned_replacement = ctx.owned_replacement;
@@ -206,7 +205,8 @@ pub(crate) async fn apply_pending_binding<R: tauri::Runtime>(
         // exact persisted carry after B's real finalization/version receipt.
         // The producer requests resume; A's unconsumed durable fresh intent
         // still determines the actual runtime argv before launch.
-        *skip_auto_resume = previous.start_fresh_on_restore;
+        // Open defect AC-6300-001: preserves mirror-fresh override to resume.
+        *resume = resume.with_previous_start_fresh(previous.start_fresh_on_restore);
         session.telegram_bot_id = previous.telegram_bot_id;
         session.communication = previous.communication;
         session.start_fresh_on_restore = previous.start_fresh_on_restore;
@@ -255,7 +255,6 @@ pub(crate) fn metadata_input(input: CreateInput) -> MetadataInput {
         session_name,
         agent_id,
         agent_label,
-        skip_auto_resume,
         ..
     } = input;
     MetadataInput {
@@ -264,7 +263,6 @@ pub(crate) fn metadata_input(input: CreateInput) -> MetadataInput {
         session_name,
         agent_id,
         agent_label,
-        skip_auto_resume,
     }
 }
 
@@ -273,8 +271,8 @@ pub(crate) async fn record_pending_designation(
     carrier_u1: &crate::session::manager::CarrierMutationPermit,
     pending_binding: crate::session::manager::PendingCreateBinding,
     session: &mut crate::session::session::Session,
-    fresh_forced_by_mirror: bool,
-    is_root_agent: bool,
+    resume: LaunchResumeMode,
+    role: LaunchRole,
 ) -> Result<(), String> {
     // Propagate the mirror-forced intent onto the NEW record: the
     // startup-restore path reads ONLY the record, so without this an app close
@@ -284,7 +282,7 @@ pub(crate) async fn record_pending_designation(
     // fine because the mirror is already persisted and re-consumed by the
     // guard above on every later create, and the record stamp reaches disk
     // with the next persist-any.
-    if fresh_forced_by_mirror {
+    if resume.fresh_forced_by_mirror() {
         mgr.set_pending_start_fresh_on_restore_with_carrier_permit(
             carrier_u1,
             pending_binding,
@@ -294,7 +292,7 @@ pub(crate) async fn record_pending_designation(
         .map_err(|error| error.to_string())?;
     }
 
-    if is_root_agent {
+    if role.is_root_agent() {
         mgr.set_pending_is_root_agent_with_carrier_permit(carrier_u1, pending_binding, true)
             .await
             .map_err(|error| error.to_string())?;
@@ -375,9 +373,8 @@ pub(crate) fn pending_state(
     spawn_mark: crate::pty::manager::SpawnMark,
 ) -> PendingState {
     PendingState {
-        is_coordinator: state.is_coordinator,
-        is_root_agent: state.is_root_agent,
-        fresh_forced_by_mirror: state.fresh_forced_by_mirror,
+        role: state.role,
+        resume: state.resume,
         agent_kind: state.agent_kind,
         resource_monitor: state.resource_monitor,
         resource_permit: state.resource_permit,
@@ -401,10 +398,8 @@ pub(crate) fn pending_launch(
         agent_id: input.agent_id,
         agent_label: input.agent_label,
         agent_kind: state.agent_kind,
-        is_coordinator: state.is_coordinator,
-        is_root_agent: state.is_root_agent,
-        fresh_forced_by_mirror: state.fresh_forced_by_mirror,
-        skip_auto_resume: input.skip_auto_resume,
+        role: state.role,
+        resume: state.resume,
         pending_binding: state.pending_binding,
         shell_args: input.shell_args,
         container_path_context: state.container_path_context,

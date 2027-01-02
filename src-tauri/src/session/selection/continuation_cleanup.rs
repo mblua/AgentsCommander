@@ -169,8 +169,8 @@ impl OwnedReplacementContinuation {
     }
 
     fn reset_recheckpoint_effects(&self) {
-        // Recheckpoint is a new required native publication; retain the first
-        // strict receipt separately before reusing this fixed effect slot.
+        // Recheckpoint is a new required native publication; `current_checkpoint` keeps the
+        // strict receipt while this fixed effect slot is reused.
         if let Ok(mut state) = self.owner.state.lock() {
             if state.stage == ReplacementStage::FinalizedRecheckpoint {
                 state.effects[LifecycleEffectSlot::CarrierRename as usize] =
@@ -336,9 +336,6 @@ impl OwnedReplacementContinuation {
                 let Some(progress) = state.replacement.as_mut() else {
                     return false;
                 };
-                if progress.first_checkpoint.is_none() {
-                    progress.first_checkpoint = Some(confirmed.clone());
-                }
                 progress.current_checkpoint = Some(confirmed);
                 progress.pending_carrier = None;
                 return true;
@@ -359,8 +356,7 @@ impl OwnedReplacementContinuation {
             state.executor_nonce == self.executor_nonce
                 && matches!(state.completion, Some(Err(_)))
                 && state.replacement.as_ref().is_some_and(|progress| {
-                    progress.create_failed
-                        && progress.rollback_completed
+                    progress.rollback_completed
                         && progress.preparing_released
                         && progress.committed.is_none()
                 })
@@ -454,7 +450,6 @@ impl OwnedReplacementContinuation {
                 return false;
             };
             progress.current_checkpoint = Some(current);
-            progress.terminal_verified = true;
             self.owner
                 .transition(&mut state, ReplacementStage::Completed);
             true
@@ -591,7 +586,6 @@ impl OwnedReplacementContinuation {
             || matches!(
                 state.stage,
                 ReplacementStage::Completed
-                    | ReplacementStage::Refused
                     | ReplacementStage::RolledBack
                     | ReplacementStage::Ambiguous
             )
@@ -623,9 +617,6 @@ impl OwnedReplacementContinuation {
         let Some(progress) = state.replacement.as_mut() else {
             return false;
         };
-        if progress.first_checkpoint.is_none() {
-            progress.first_checkpoint = Some(carrier.clone());
-        }
         progress.current_checkpoint = Some(carrier);
         progress.pending_carrier = None;
         true

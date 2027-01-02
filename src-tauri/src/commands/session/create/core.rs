@@ -12,6 +12,7 @@ use crate::commands::session::create::contracts::CreateBodyContext;
 use crate::commands::session::create::contracts::CreateCompletion;
 use crate::commands::session::create::contracts::CreateSelectionIntent;
 use crate::commands::session::create::contracts::InitialLastPrompt;
+use crate::commands::session::create::contracts::LaunchRole;
 use crate::commands::session::create::publication::acquire_create_target_lease;
 use crate::commands::session::create::publication::finish_create_core_result;
 use crate::commands::session::create::publication::resolve_create_destination;
@@ -277,16 +278,18 @@ pub(crate) async fn reserve_launch<R: tauri::Runtime>(
     let is_root_agent = crate::config::root_agent::is_root_agent_path(cwd);
     #[cfg(test)]
     let is_root_agent = is_root_agent || coordinator_create_seam::forced_root(cwd);
-    if is_coordinator {
+    let role = LaunchRole::from_flags(is_coordinator, is_root_agent);
+    if role.is_coordinator() {
         *marker_ticket
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
             note_coordinator_create_on_app(app, cwd);
     }
-    let (skip_auto_resume, fresh_forced_by_mirror) =
-        publication::mirror_fresh_intent(app, cwd, is_coordinator, input.skip_auto_resume);
+    let resume =
+        publication::mirror_fresh_intent(app, cwd, role.is_coordinator(), input.skip_auto_resume);
     let agent_kind = CodingAgentKind::detect(shell, &input.shell_args);
-    let is_agent_owned_launch = input.agent_id.is_some() || agent_kind.is_some() || is_root_agent;
+    let is_agent_owned_launch =
+        input.agent_id.is_some() || agent_kind.is_some() || role.is_root_agent();
     let coding_agent_binding = creation::resolve_coding_agent_binding(
         app,
         input.coding_agent_binding.clone(),
@@ -323,17 +326,15 @@ pub(crate) async fn reserve_launch<R: tauri::Runtime>(
         .unwrap_or_default();
     let (container_path_context, container_repos) = resolve_container_launch(
         cwd,
-        is_root_agent,
+        role.is_root_agent(),
         backend_kind,
         &resource_monitor,
         &mut resource_permit,
     )?;
-    input.skip_auto_resume = skip_auto_resume;
     input.coding_agent_binding = coding_agent_binding;
     let state = LaunchState {
-        is_coordinator,
-        is_root_agent,
-        fresh_forced_by_mirror,
+        role,
+        resume,
         agent_kind,
         resource_monitor,
         resource_permit,
@@ -423,7 +424,7 @@ pub(crate) async fn create_pending<R: tauri::Runtime>(
             input.agent_id.clone(),
             input.agent_label.clone(),
             std::mem::take(&mut input.git_repos),
-            state.is_coordinator,
+            state.role.is_coordinator(),
             state.backend_kind,
         )
         .await
@@ -451,7 +452,7 @@ pub(crate) async fn create_pending<R: tauri::Runtime>(
         carrier_u0,
         pending_binding,
         &mut session,
-        &mut input.skip_auto_resume,
+        &mut state.resume,
         input.coding_agent_binding.take(),
     )
     .await
@@ -523,8 +524,8 @@ pub(crate) async fn prepare_metadata<R: tauri::Runtime>(
         &carrier_u1,
         pending_binding,
         session,
-        state.fresh_forced_by_mirror,
-        state.is_root_agent,
+        state.resume,
+        state.role,
     )
     .await?;
     if let Some(name) = input.session_name.as_ref() {

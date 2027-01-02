@@ -3,8 +3,7 @@ use super::*;
 use std::fs::{self, FileTimes, OpenOptions};
 use std::io::Write;
 
-use crate::telegram::codex_watcher::lock_global_diagnostic_files;
-use crate::telegram::output::RecordingEvents;
+use crate::telegram::output::{IsolatedLogs, RecordingEvents};
 
 const CID_A: &str = "11111111-1111-4111-8111-111111111111";
 const CID_B: &str = "22222222-2222-4222-8222-222222222222";
@@ -111,10 +110,6 @@ fn message_permits(network: &OutboundNetwork) -> usize {
         .iter()
         .filter(|label| **label == "telegram.send_message")
         .count()
-}
-
-fn file_byte_len(path: &Path) -> u64 {
-    fs::metadata(path).map_or(0, |m| m.len())
 }
 
 // ── 1. Sanitized agy 1.6.4 fixture extractor tests ──────────
@@ -378,7 +373,6 @@ fn missing_history_waits_without_bridge_error_and_read_error_reports_event() {
 
 #[tokio::test]
 async fn async_watch_task_sends_zero_permits_on_noise_and_sends_on_valid_reply() {
-    let _logs = lock_global_diagnostic_files().await;
     let (dir, ws_str) = make_workspace();
     let now = Utc::now();
     let ts = now.to_rfc3339();
@@ -876,7 +870,6 @@ fn live_preamble_starts_match_raw_bytes_for_utf8_and_crlf_and_debug_redacts_toke
 
 #[tokio::test]
 async fn hot_attach_buffers_only_below_offset_and_detach_clears_buffer() {
-    let _logs = lock_global_diagnostic_files().await;
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().join("workspace");
     fs::create_dir_all(&ws).unwrap();
@@ -910,7 +903,7 @@ async fn hot_attach_buffers_only_below_offset_and_detach_clears_buffer() {
 
 #[tokio::test]
 async fn dest_none_watcher_never_truncates_global_diagnostic_logs() {
-    let _logs = lock_global_diagnostic_files().await;
+    let logs = IsolatedLogs::new();
     let (dir, ws_str) = make_workspace();
     let now = Utc::now();
     let sid = format!("dest-none-agy-{}", uuid::Uuid::new_v4());
@@ -933,13 +926,7 @@ async fn dest_none_watcher_never_truncates_global_diagnostic_logs() {
     state.finish().await;
     assert!(state.logger.is_none() && state.diag.is_none() && state.buffer.is_empty());
 
-    // End-to-end spawn_watch_task proof safe under concurrent threads and nextest
-    // processes: assert only race-free invariants on append-only telegram-bridge.log
-    // (never read shared truncating diag-raw.log/diag-sent.log across processes;
-    // DiagLogger non-construction is proven deterministically above).
-    let bridge_path = crate::config::config_dir().map(|d| d.join("telegram-bridge.log"));
-    let bridge_before = bridge_path.as_deref().map(file_byte_len);
-
+    // The same proof end to end, with the spawned watcher.
     let events = Arc::new(RecordingEvents::default());
     let network = OutboundNetwork::new_for_tests(1);
     let cancel = CancellationToken::new();
@@ -965,18 +952,9 @@ async fn dest_none_watcher_never_truncates_global_diagnostic_logs() {
         .expect("watcher joins");
 
     assert!(network.acquired_labels_for_tests().is_empty());
-    if let (Some(bridge_log), Some(before_len)) = (bridge_path, bridge_before) {
-        let after_len = file_byte_len(&bridge_log);
-        assert!(
-            after_len >= before_len,
-            "{} shrank while dest is None (before={before_len}, after={after_len})",
-            bridge_log.display()
-        );
-        if let Ok(raw) = fs::read(&bridge_log) {
-            assert!(
-                !String::from_utf8_lossy(&raw).contains(&format!("sid={sid}")),
-                "dest=None watcher wrote BridgeLogger entry for {sid}"
-            );
-        }
-    }
+    assert!(
+        logs.files().is_empty(),
+        "a watcher without a bot must build no logger: {:?}",
+        logs.files()
+    );
 }

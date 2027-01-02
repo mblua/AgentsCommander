@@ -1,5 +1,5 @@
 use super::*;
-use crate::telegram::output::RecordingEvents;
+use crate::telegram::output::{IsolatedLogs, RecordingEvents};
 
 // The extractor tests drive the kernel directly; production now reads
 // through `read_new_lines_with_starts` (`#2232` phase 1), so the wrapper
@@ -67,37 +67,17 @@ fn room_only_fixture(cwd: &str) -> (tempfile::TempDir, PathBuf) {
     (tmp, path)
 }
 
-/// The three global diagnostic files `BridgeLogger::new` and
-/// `DiagLogger::new` truncate (`telegram/output.rs:140`). `None` when this
-/// process has no config dir, in which case the constructors write nothing
-/// at all and the size check is trivially satisfied.
-fn global_log_sizes() -> Vec<(PathBuf, u64)> {
-    let Some(dir) = crate::config::config_dir() else {
-        return Vec::new();
-    };
-    ["telegram-bridge.log", "diag-raw.log", "diag-sent.log"]
-        .into_iter()
-        .map(|name| {
-            let path = dir.join(name);
-            let len = fs::metadata(&path).map_or(0, |m| m.len());
-            (path, len)
-        })
-        .collect()
-}
-
 /// Test 14: **room-only Codex reader, no bot anywhere.** Records reach the
 /// sink, no `BridgeLogger` is constructed, no HTTP request is attempted and
-/// the global log files' sizes are unchanged. This is the executable form
+/// no log file is created. This is the executable form
 /// of "never requires a bot".
 #[tokio::test]
 async fn a_room_only_codex_reader_emits_records_with_no_bot_anywhere() {
-    // Serialized against every other test that touches the global logs.
-    let _logs = lock_global_diagnostic_files().await;
+    let logs = IsolatedLogs::new();
     let work = tempfile::tempdir().unwrap();
     let cwd = work.path().to_string_lossy().replace('\\', "\\\\");
     let (_fixture, _path) = room_only_fixture(&cwd);
     let search_root = _fixture.path().to_path_buf();
-    let before = global_log_sizes();
 
     let events = Arc::new(RecordingEvents::default());
     let network = OutboundNetwork::new_for_tests(1);
@@ -135,15 +115,11 @@ async fn a_room_only_codex_reader_emits_records_with_no_bot_anywhere() {
         network.acquired_labels_for_tests().is_empty(),
         "no HTTP request may be attempted without a bot target"
     );
-    for (path, len) in before {
-        let now = fs::metadata(&path).map_or(0, |m| m.len());
-        assert_eq!(
-            now,
-            len,
-            "{} must not be truncated by a room-only reader",
-            path.display()
-        );
-    }
+    assert!(
+        logs.files().is_empty(),
+        "a room-only reader must build no logger: {:?}",
+        logs.files()
+    );
 }
 
 /// Test 17: **no per-poll cost for a room without the flag.** A watcher run
@@ -153,8 +129,6 @@ async fn a_room_only_codex_reader_emits_records_with_no_bot_anywhere() {
 /// from the watcher side.
 #[tokio::test]
 async fn a_watcher_without_a_sink_touches_no_co_managed_state() {
-    // Serialized against every other test that touches the global logs.
-    let _logs = lock_global_diagnostic_files().await;
     let work = tempfile::tempdir().unwrap();
     let cwd = work.path().to_string_lossy().replace('\\', "\\\\");
     let (_fixture, _path) = room_only_fixture(&cwd);

@@ -410,7 +410,7 @@ impl ReplacementFixtureControl {
                     ..
                 }
             ),
-            checkpoint_confirmed: progress.first_checkpoint.is_some(),
+            checkpoint_confirmed: progress.current_checkpoint.is_some(),
         })
     }
 

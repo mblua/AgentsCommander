@@ -295,7 +295,6 @@ impl OwnedReplacementContinuation {
         let executor_nonce = {
             let mut s = owner.state.lock().unwrap();
             let p = s.replacement.as_mut().unwrap();
-            p.preparing_started = true;
             p.source_executor = SourceExecutorObservation::Active;
             s.stage = ReplacementStage::PendingCreate;
             s.executor_nonce
