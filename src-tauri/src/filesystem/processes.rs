@@ -14,11 +14,11 @@ pub(crate) fn wayland_socket_metadata(
 
 #[cfg(target_os = "linux")]
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
     fs, io,
     os::unix::fs::{FileTypeExt, MetadataExt},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
 #[cfg(target_os = "linux")]
 pub(crate) type FileId = (u64, u64);
@@ -311,12 +311,12 @@ fn peer_reply(data: &[u8], inode: u32) -> Option<u32> {
     }
     peer.filter(|p| pos == data.len() && *p != 0 && *p != inode)
 }
+/// No time limit: the kernel answers inside `sendto`, so the reply is already queued when it
+/// returns. A limit could only discard a good answer, for example when that first call also had
+/// to load the `unix_diag` module. `scan_settled` covers what changes during that wait.
 #[cfg(target_os = "linux")]
-fn socket_peer(inode: u32, deadline: Instant) -> Option<u32> {
+fn socket_peer(inode: u32) -> Option<u32> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-    if Instant::now() >= deadline {
-        return None;
-    }
     // SAFETY: constant socket parameters, no borrowed memory.
     let raw = unsafe {
         libc::socket(
@@ -359,16 +359,6 @@ fn socket_peer(inode: u32, deadline: Instant) -> Option<u32> {
     if sent != 40 {
         return None;
     }
-    let mut poll = libc::pollfd {
-        fd: fd.as_raw_fd(),
-        events: libc::POLLIN,
-        revents: 0,
-    };
-    let ms = deadline.checked_duration_since(Instant::now())?.as_millis() as i32;
-    // SAFETY: one writable pollfd, descriptor owned through receive.
-    if unsafe { libc::poll(&mut poll, 1, ms) } != 1 || poll.revents != libc::POLLIN {
-        return None;
-    }
     let mut data = [0u8; 4096];
     // SAFETY: writable buffers sized as supplied. MSG_TRUNC returns full datagram length.
     let n = unsafe {
@@ -385,24 +375,56 @@ fn socket_peer(inode: u32, deadline: Instant) -> Option<u32> {
         || addr.nl_family != libc::AF_NETLINK as u16
         || addr.nl_pid != 0
         || addr.nl_groups != 0
-        || Instant::now() > deadline
+        || i32::from(data[17]) != libc::SOCK_STREAM
     {
         return None;
     }
     peer_reply(data.get(..usize::try_from(n).ok()?)?, inode)
 }
+/// Whether the root still holds the other end of a socket. The other end of a connected stream
+/// socket never changes, so it is looked up once; what the root holds is read every time.
 #[cfg(target_os = "linux")]
 pub(crate) fn root_peer(root: u32) -> impl Fn(FileId) -> bool {
-    let deadline = Instant::now() + Duration::from_millis(50);
+    let peers = RefCell::new(HashMap::new());
     move |(dev, ino)| {
-        u32::try_from(ino)
-            .ok()
-            .and_then(|i| socket_peer(i, deadline))
-            .is_some_and(|peer| {
-                descriptors(root)
-                    .any(|m| m.file_type().is_socket() && identity(&m) == (dev, u64::from(peer)))
-            })
+        let peer = *peers
+            .borrow_mut()
+            .entry(ino)
+            .or_insert_with(|| u32::try_from(ino).ok().and_then(socket_peer));
+        peer.is_some_and(|peer| {
+            descriptors(root)
+                .any(|m| m.file_type().is_socket() && identity(&m) == (dev, u64::from(peer)))
+        })
     }
+}
+
+/// A peer lookup may take long, and meanwhile anything that excused a process may stop being true.
+/// So, when a lookup was needed to find no work, applies every rule of `scan_tree` again to a new
+/// reading. That second scan looks up nothing: a socket that the first one did not approve is work.
+#[cfg(target_os = "linux")]
+pub(crate) fn scan_settled(
+    root: u32,
+    root_fifos: &dyn Fn() -> HashSet<FileId>,
+    limit: usize,
+    approved: &dyn Fn(&ProcNode) -> bool,
+    root_peer: &dyn Fn(FileId) -> bool,
+    read: &mut dyn FnMut(u32) -> NodeRead,
+) -> TreeScan {
+    let attached = RefCell::new(HashSet::new());
+    let look_up = |id| {
+        let held = root_peer(id);
+        if held {
+            attached.borrow_mut().insert(id);
+        }
+        held
+    };
+    let scan = scan_tree(root, &root_fifos(), limit, approved, &look_up, read);
+    let attached = attached.borrow();
+    if scan.work > 0 || scan.uncertain.is_some() || attached.is_empty() {
+        return scan;
+    }
+    let still = |id| attached.contains(&id) && root_peer(id);
+    scan_tree(root, &root_fifos(), limit, approved, &still, read)
 }
 
 #[cfg(target_os = "linux")]

@@ -393,9 +393,9 @@ pub(super) fn detached_work_for_pid(
             reason: "pid_missing",
         };
     };
-    let scan = procfs::scan_tree(
+    let scan = procfs::scan_settled(
         pid,
-        &procfs::held_fifos(pid),
+        &|| procfs::held_fifos(pid),
         procfs::PROC_TREE_LIMIT,
         &|node| {
             node.exe
