@@ -3,18 +3,50 @@ use super::*;
 mod readiness;
 use readiness::retained_readiness_observer;
 
+/// One source operation: the test scenario and the two inputs that the caller varies.
 #[derive(Clone, Copy)]
-struct RetainedSourceFlags {
-    reclaim: bool,
-    check_reacquire: bool,
-    newer_b: bool,
-    walk_terminal: bool,
-    shutdown_executing: bool,
-    seal_insert_first: bool,
-    seed_scenario: bool,
-    full: bool,
-    under_commit: bool,
+struct RetainedSourceCase<'a> {
+    scenario: &'a str,
+    pty_source: bool,
     inline: bool,
+}
+
+impl RetainedSourceCase<'_> {
+    fn reclaim(self) -> bool {
+        self.scenario == "reclaim-66"
+    }
+
+    fn check_reacquire(self) -> bool {
+        self.pty_source && self.scenario == "positive"
+    }
+
+    fn newer_b(self) -> bool {
+        self.scenario.starts_with("newer-") || self.scenario.starts_with("under-commit-")
+    }
+
+    fn walk_terminal(self) -> bool {
+        self.scenario == "walk-terminal"
+    }
+
+    fn shutdown_executing(self) -> bool {
+        self.scenario == "shutdown-executing"
+    }
+
+    fn seal_insert_first(self) -> bool {
+        self.scenario == "seal-insert-first"
+    }
+
+    fn seed_scenario(self) -> bool {
+        self.scenario.starts_with("seed-")
+    }
+
+    fn full(self) -> bool {
+        self.scenario.ends_with("full")
+    }
+
+    fn under_commit(self) -> bool {
+        self.scenario.starts_with("under-commit")
+    }
 }
 
 struct RetainedSourceResumes {
@@ -35,8 +67,7 @@ struct RetainedSourceCtx<'a> {
     route: &'a crate::config::teams::VerifiedPtyInputRoute,
     sender: uuid::Uuid,
     previous: uuid::Uuid,
-    scenario: &'a str,
-    flags: RetainedSourceFlags,
+    case: RetainedSourceCase<'a>,
     control: &'a Arc<crate::session::selection::ReplacementFixtureControl>,
     hooks: &'a MailboxTestHooks,
     poller: &'a MailboxPoller,
@@ -52,40 +83,9 @@ type RetainedSourceOutcome = (
     crate::session::selection::ReplacementFixtureOwnerWeak,
 );
 
-fn retained_source_flags(
-    scenario: &str,
-    pty_source: bool,
-    inline: bool,
-) -> (RetainedSourceFlags, &str) {
-    let reclaim = scenario == "reclaim-66";
-    let check_reacquire = pty_source && scenario == "positive";
-    let newer_b = scenario.starts_with("newer-") || scenario.starts_with("under-commit-");
-    let walk_terminal = scenario == "walk-terminal";
-    let shutdown_executing = scenario == "shutdown-executing";
-    let seal_insert_first = scenario == "seal-insert-first";
-    let seed_scenario = scenario.starts_with("seed-");
-    let full = scenario.ends_with("full");
-    let under_commit = scenario.starts_with("under-commit");
-    let scenario = if reclaim { "positive" } else { scenario };
-    let flags = RetainedSourceFlags {
-        reclaim,
-        check_reacquire,
-        newer_b,
-        walk_terminal,
-        shutdown_executing,
-        seal_insert_first,
-        seed_scenario,
-        full,
-        under_commit,
-        inline,
-    };
-    (flags, scenario)
-}
-
 fn retained_source_control(
     app: &tauri::AppHandle<tauri::test::MockRuntime>,
-    flags: RetainedSourceFlags,
-    scenario: &str,
+    case: RetainedSourceCase<'_>,
 ) -> (
     Arc<crate::session::selection::ReplacementFixtureControl>,
     RetainedSourceResumes,
@@ -93,7 +93,7 @@ fn retained_source_control(
     use crate::session::selection::{ReplacementFixtureControl, ReplacementFixtureCut as Cut};
     let control = Arc::new(ReplacementFixtureControl::default());
     let (resume_terminal, terminal_gate) = tokio::sync::oneshot::channel();
-    if flags.walk_terminal {
+    if case.walk_terminal() {
         control.actions.lock().unwrap().push(
             crate::session::selection::ReplacementFixtureAction::Pause {
                 cut: Cut::BeforeTerminalRemoval,
@@ -102,7 +102,7 @@ fn retained_source_control(
         );
     }
     let (resume_tail, tail_gate) = tokio::sync::oneshot::channel();
-    if flags.shutdown_executing {
+    if case.shutdown_executing() {
         control.actions.lock().unwrap().push(
             crate::session::selection::ReplacementFixtureAction::Pause {
                 cut: Cut::BeforeCarry,
@@ -119,9 +119,9 @@ fn retained_source_control(
         assert!(backend.as_any().is::<MailboxMockPtyBackend>());
     }
     control.mock_backend.store(true, Ordering::Release);
-    control.ticket_only.store(!flags.inline, Ordering::Release);
+    control.ticket_only.store(!case.inline, Ordering::Release);
     let (resume_insertion, insertion_gate) = tokio::sync::oneshot::channel();
-    if scenario == "root-duplicate" || flags.seal_insert_first {
+    if case.scenario == "root-duplicate" || case.seal_insert_first() {
         control.actions.lock().unwrap().push(
             crate::session::selection::ReplacementFixtureAction::Pause {
                 cut: Cut::SourceCoreEntered,
@@ -130,7 +130,7 @@ fn retained_source_control(
         );
     }
     let (resume_native, native_gate) = tokio::sync::oneshot::channel();
-    if flags.seed_scenario {
+    if case.seed_scenario() {
         control.actions.lock().unwrap().push(
             crate::session::selection::ReplacementFixtureAction::Pause {
                 cut: Cut::SeedNativeEnter,
@@ -141,7 +141,7 @@ fn retained_source_control(
     let (resume_baseline, baseline_gate) = tokio::sync::oneshot::channel();
     *control.baseline_gate.lock().unwrap() = Some(baseline_gate);
     let (resume_commit, commit_gate) = tokio::sync::oneshot::channel();
-    if flags.under_commit {
+    if case.under_commit() {
         control.actions.lock().unwrap().push(
             crate::session::selection::ReplacementFixtureAction::Pause {
                 cut: Cut::AfterDisarm,
@@ -151,7 +151,7 @@ fn retained_source_control(
     }
     let (resume_release, release_gate) = tokio::sync::oneshot::channel();
     let (resume_publication, publication_gate) = tokio::sync::oneshot::channel();
-    if flags.newer_b {
+    if case.newer_b() {
         control.actions.lock().unwrap().push(
             crate::session::selection::ReplacementFixtureAction::Pause {
                 cut: Cut::BeforePublication,
@@ -159,7 +159,7 @@ fn retained_source_control(
             },
         );
     }
-    if flags.inline {
+    if case.inline {
         *control.before_release_gate.lock().unwrap() = Some(release_gate);
     }
     let resumes = RetainedSourceResumes {
@@ -182,7 +182,7 @@ async fn retained_source_delivery(
     delivery_finished: tokio::sync::oneshot::Sender<()>,
 ) {
     let (app, poller, control) = (ctx.app, ctx.poller, ctx.control);
-    let (seal_insert_first, inline) = (ctx.flags.seal_insert_first, ctx.flags.inline);
+    let (seal_insert_first, inline) = (ctx.case.seal_insert_first(), ctx.case.inline);
     if let Some(injection) = injection {
         poller
             .dispatch_pty_input_operation(
@@ -210,7 +210,7 @@ async fn retained_source_delivery(
                             .to_string()
                     ));
             }
-        } else if !ctx.flags.newer_b {
+        } else if !ctx.case.newer_b() {
             result
                 .expect("actual ordinary result")
                 .expect("actual ordinary source tail");
@@ -225,8 +225,8 @@ async fn retained_source_root_prelude(
 ) -> Option<RetainedSourceOutcome> {
     use crate::session::selection::ReplacementFixtureCut as Cut;
     let (control, coordinator) = (ctx.control, ctx.coordinator);
-    let seal_insert_first = ctx.flags.seal_insert_first;
-    if ctx.scenario == "root-duplicate" || seal_insert_first {
+    let seal_insert_first = ctx.case.seal_insert_first();
+    if ctx.case.scenario == "root-duplicate" || seal_insert_first {
         let entered = retained_source_wait_cut(control, Cut::SourceCoreEntered).await;
         let weak = control.owner_weak(coordinator).unwrap();
         assert_eq!(coordinator.fixture_root_count(), Some(1));
@@ -272,14 +272,14 @@ async fn retained_source_seed_and_commit(
     resume_native: tokio::sync::oneshot::Sender<()>,
     resume_commit: tokio::sync::oneshot::Sender<()>,
 ) -> Option<crate::session::session::SessionCommunication> {
-    if ctx.flags.seed_scenario {
+    if ctx.case.seed_scenario() {
         observe_retained_seed_fixture(
             ctx.fixture,
             ctx.coordinator,
             ctx.control,
             ctx.manager,
             resume_native,
-            ctx.scenario,
+            ctx.case.scenario,
             ctx.seed_source,
         )
         .await;
@@ -287,10 +287,14 @@ async fn retained_source_seed_and_commit(
         drop(resume_native);
     }
     let mut expected_communication = None;
-    if ctx.flags.under_commit {
-        expected_communication =
-            observe_retained_commit_setter(ctx.control, ctx.manager, resume_commit, ctx.flags.full)
-                .await;
+    if ctx.case.under_commit() {
+        expected_communication = observe_retained_commit_setter(
+            ctx.control,
+            ctx.manager,
+            resume_commit,
+            ctx.case.full(),
+        )
+        .await;
     } else {
         drop(resume_commit);
     }
@@ -309,7 +313,7 @@ async fn retained_source_baseline_and_publication(
 ) {
     use crate::session::selection::ReplacementFixtureCut as Cut;
     let (control, coordinator, manager) = (ctx.control, ctx.coordinator, ctx.manager);
-    let (newer_b, under_commit) = (ctx.flags.newer_b, ctx.flags.under_commit);
+    let (newer_b, under_commit) = (ctx.case.newer_b(), ctx.case.under_commit());
     let baseline = retained_source_wait_cut(control, Cut::Baseline).await;
     let id = baseline.binding.unwrap().session_id();
     let owner_weak = control
@@ -327,7 +331,7 @@ async fn retained_source_baseline_and_publication(
     let setter_version = if newer_b {
         if !under_commit {
             *expected_communication =
-                set_retained_fixture_communication(manager, id, ctx.flags.full).await;
+                set_retained_fixture_communication(manager, id, ctx.case.full()).await;
         }
         let permit = crate::session::manager::acquire_carrier_mutation_permit().await;
         let changed = manager
@@ -346,7 +350,7 @@ async fn retained_source_baseline_and_publication(
     idle.register_session(id, crate::session::profile::IdleTuning::DEFAULT);
     idle.set_pty_input_ready_for_test(id);
     ctx.hooks.real_inject_sessions.lock().unwrap().insert(id);
-    if ctx.flags.check_reacquire {
+    if ctx.case.check_reacquire() {
         wait_gate.await.expect("real not-ready observation");
     }
     resume_baseline.send(()).unwrap();
@@ -380,15 +384,15 @@ async fn retained_source_inline_release(
     use crate::session::selection::ReplacementFixtureCut as Cut;
     use std::future::Future;
     let (control, coordinator) = (ctx.control, ctx.coordinator);
-    let shutdown_executing = ctx.flags.shutdown_executing;
-    if ctx.flags.inline {
+    let shutdown_executing = ctx.case.shutdown_executing();
+    if ctx.case.inline {
         retained_source_wait_cut(control, Cut::AdapterReturned).await;
         assert_retained_source_inline_boundary(
             control,
             coordinator,
             ctx.app,
             id,
-            ctx.flags.newer_b,
+            ctx.case.newer_b(),
         );
         if shutdown_executing {
             let close = tokio::time::timeout(Duration::from_secs(5), coordinator.close_and_join());
@@ -429,7 +433,7 @@ async fn retained_source_walk_terminal(
 ) {
     use crate::session::selection::ReplacementFixtureCut as Cut;
     let (control, coordinator) = (ctx.control, ctx.coordinator);
-    if ctx.flags.walk_terminal {
+    if ctx.case.walk_terminal() {
         retained_source_wait_cut(control, Cut::BeforeTerminalRemoval).await;
         let actual = control.observe_owner(coordinator).unwrap();
         assert!(
@@ -492,9 +496,9 @@ async fn retained_source_finish(
 ) -> bool {
     let (fixture, coordinator, control, manager) =
         (ctx.fixture, ctx.coordinator, ctx.control, ctx.manager);
-    let (previous, flags) = (ctx.previous, ctx.flags);
+    let (previous, case) = (ctx.previous, ctx.case);
     let (id, expected_communication, owner_weak) = outcome;
-    if flags.seal_insert_first {
+    if case.seal_insert_first() {
         assert_retained_source_sealed(
             fixture,
             coordinator,
@@ -509,10 +513,10 @@ async fn retained_source_finish(
         .await;
         return true;
     }
-    if flags.inline {
+    if case.inline {
         assert_retained_source_receipt_order(control);
     }
-    if flags.newer_b {
+    if case.newer_b() {
         assert_retained_source_newer_result(
             fixture,
             coordinator,
@@ -520,7 +524,7 @@ async fn retained_source_finish(
             manager,
             previous,
             id,
-            flags.full,
+            case.full(),
             expected_communication,
         )
         .await;
@@ -530,7 +534,7 @@ async fn retained_source_finish(
         )
         .await;
     }
-    if flags.reclaim {
+    if case.reclaim() {
         coordinator
             .snapshot()
             .await
@@ -551,9 +555,9 @@ async fn retained_source_finish(
         coordinator,
         &report,
         &owner_weak,
-        flags.full,
-        flags.shutdown_executing,
-        flags.walk_terminal,
+        case.full(),
+        case.shutdown_executing(),
+        case.walk_terminal(),
     );
     false
 }
@@ -576,7 +580,11 @@ pub(super) async fn retained_source_operation(
 ) -> bool {
     let app = fixture.app.handle();
     let previous = *previous_slot;
-    let (flags, scenario) = retained_source_flags(outer_scenario, pty_source, inline);
+    let case = RetainedSourceCase {
+        scenario: outer_scenario,
+        pty_source,
+        inline,
+    };
     let seed_source = fixture
         .target_cwd
         .parent()
@@ -584,10 +592,10 @@ pub(super) async fn retained_source_operation(
         .parent()
         .unwrap()
         .join("default.p05-seed");
-    if flags.seed_scenario {
+    if case.seed_scenario() {
         configure_retained_seed_fixture(fixture, &seed_source).await;
     }
-    let (control, resumes) = retained_source_control(app, flags, scenario);
+    let (control, resumes) = retained_source_control(app, case);
     let hooks = MailboxTestHooks::default();
     *hooks.replacement_fixture.lock().unwrap() = Some(control.clone());
     let poller = MailboxPoller::new_with_test_hooks(hooks.clone());
@@ -612,8 +620,7 @@ pub(super) async fn retained_source_operation(
         route,
         sender,
         previous,
-        scenario,
-        flags,
+        case,
         control: &control,
         hooks: &hooks,
         poller: &poller,

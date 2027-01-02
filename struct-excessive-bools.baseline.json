@@ -129,13 +129,6 @@
       ]
     },
     {
-      "id": "rust:src-tauri/src/phone/mailbox/tests/support_retained_source.rs::RetainedSourceFlags",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
       "id": "rust:src-tauri/src/pty/response_close.rs::ResponseCloseInner",
       "platforms": [
         "linux",
