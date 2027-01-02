@@ -72,9 +72,7 @@ export function createRailReveal(options: RailRevealOptions) {
   /** Starts the wait to show; asking again while waiting does not restart it. */
   const waitToShow = (): void => {
     if (out()) cancelWait();
-    else if (timer === undefined) {
-      timer = window.setTimeout(() => settle(true), SHOW_AFTER_MS);
-    }
+    else timer ??= window.setTimeout(() => settle(true), SHOW_AFTER_MS);
   };
   /** Starts the wait to hide; asking again while waiting does not restart it. */
   const waitToHide = (): void => {
