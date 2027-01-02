@@ -7,16 +7,25 @@ import {
 } from "../../shared/reset-clean-close";
 import { toastStore } from "../../shared/stores/toasts";
 import { projectStore } from "./project";
+import { normalizeProjectPathForCompare } from "./project-refresh";
 import { sessionsStore } from "./sessions"; // sidebar->sidebar, mirrors team-idle-watcher.ts
 
 export type CoordinatorCloseMode = "close" | "reset-clean-close";
 
 export interface PendingCoordinatorClose {
-  sessionId: string;
+  sessionId?: string;
+  replicaPath?: string;
   name: string;
   workingCount: number;
   mode?: CoordinatorCloseMode;
   workgroupPath?: string;
+}
+
+export interface InactiveCoordinatorResetTarget {
+  replicaPath: string;
+  workgroupPath: string;
+  name: string;
+  isCoordinator: boolean;
 }
 
 const [pendingCoordinatorClose, setPendingCoordinatorClose] =
@@ -26,26 +35,53 @@ export { pendingCoordinatorClose, setPendingCoordinatorClose };
 const [resetCleanCloseInFlightIds, setResetCleanCloseInFlightIds] =
   createSignal<ReadonlySet<string>>(new Set());
 
-function addResetCleanCloseInFlight(sessionId: string): void {
+function inactiveResetCleanCloseKey(replicaPath: string): string {
+  return `path:${normalizeProjectPathForCompare(replicaPath)}`;
+}
+
+function activeResetCleanCloseKeys(sessionId: string, workingDirectory?: string): string[] {
+  return workingDirectory
+    ? [sessionId, inactiveResetCleanCloseKey(workingDirectory)]
+    : [sessionId];
+}
+
+function addResetCleanCloseInFlightKeys(keys: readonly string[]): void {
   setResetCleanCloseInFlightIds((prev) => {
     const next = new Set(prev);
-    next.add(sessionId);
+    for (const key of keys) next.add(key);
     return next;
   });
 }
 
-function removeResetCleanCloseInFlight(sessionId: string): void {
+function removeResetCleanCloseInFlightKeys(keys: readonly string[]): void {
   setResetCleanCloseInFlightIds((prev) => {
-    if (!prev.has(sessionId)) return prev;
+    let changed = false;
+    for (const key of keys) {
+      if (prev.has(key)) {
+        changed = true;
+        break;
+      }
+    }
+    if (!changed) return prev;
     const next = new Set(prev);
-    next.delete(sessionId);
+    for (const key of keys) next.delete(key);
     return next;
   });
+}
+
+function anyResetCleanCloseInFlight(keys: readonly string[]): boolean {
+  const active = resetCleanCloseInFlightIds();
+  return keys.some((key) => active.has(key));
 }
 
 /** Reactive per-session in-flight check for Reset - Clean - Close. */
 export function isResetCleanCloseInFlight(sessionId: string): boolean {
   return resetCleanCloseInFlightIds().has(sessionId);
+}
+
+/** Reactive per-replica-path in-flight check for inactive Reset - Clean - Close. */
+export function isInactiveResetCleanCloseInFlight(replicaPath: string): boolean {
+  return resetCleanCloseInFlightIds().has(inactiveResetCleanCloseKey(replicaPath));
 }
 
 /** Test-only: clear in-flight Reset - Clean - Close tracking between tests. */
@@ -163,25 +199,21 @@ async function settleResetCleanCloseOutcome(
   }
 }
 
-/** Entry point for the active coordinator Reset - Clean - Close menu action. */
-export async function requestCoordinatorResetCleanClose(
-  session: Session,
-  workgroupPath: string,
-): Promise<void> {
-  if (!session.isCoordinator || session.isRootAgent) return;
-  if (isResetCleanCloseInFlight(session.id)) return;
-  addResetCleanCloseInFlight(session.id);
+async function runInitialResetCleanClose(params: {
+  keys: readonly string[];
+  logLabel: string;
+  workgroupPath: string;
+  execute: () => Promise<ResetCleanCloseOutcome>;
+  pendingForBusy: (workingCount: number) => PendingCoordinatorClose;
+}): Promise<void> {
+  const { keys, logLabel, workgroupPath, execute, pendingForBusy } = params;
+  if (keys.length === 0 || anyResetCleanCloseInFlight(keys)) return;
+  addResetCleanCloseInFlightKeys(keys);
   try {
-    const outcome = await ResetCleanCloseAPI.coordinator(session.id, false);
+    const outcome = await execute();
     if (!outcome.closed) {
       if (coordinatorCloseModalHostAvailable()) {
-        setPendingCoordinatorClose({
-          sessionId: session.id,
-          name: session.name,
-          workingCount: outcome.workingCount,
-          mode: "reset-clean-close",
-          workgroupPath,
-        });
+        setPendingCoordinatorClose(pendingForBusy(outcome.workingCount));
       } else {
         toastStore.error(
           "Cannot confirm Reset - Clean - Close while team agents are still working.",
@@ -191,12 +223,53 @@ export async function requestCoordinatorResetCleanClose(
     }
     await settleResetCleanCloseOutcome(outcome, workgroupPath);
   } catch (err) {
-    console.error("reset_clean_close_coordinator failed:", err);
+    console.error(`${logLabel} failed:`, err);
     const detail = err instanceof Error ? err.message : String(err);
     toastStore.error(`Reset - Clean - Close failed: ${detail}`);
   } finally {
-    removeResetCleanCloseInFlight(session.id);
+    removeResetCleanCloseInFlightKeys(keys);
   }
+}
+
+/** Entry point for the active coordinator Reset - Clean - Close menu action. */
+export async function requestCoordinatorResetCleanClose(
+  session: Session,
+  workgroupPath: string,
+): Promise<void> {
+  if (!session.isCoordinator || session.isRootAgent) return;
+  await runInitialResetCleanClose({
+    keys: activeResetCleanCloseKeys(session.id, session.workingDirectory),
+    logLabel: "reset_clean_close_coordinator",
+    workgroupPath,
+    execute: () => ResetCleanCloseAPI.coordinator(session.id, false),
+    pendingForBusy: (workingCount) => ({
+      sessionId: session.id,
+      name: session.name,
+      workingCount,
+      mode: "reset-clean-close",
+      workgroupPath,
+    }),
+  });
+}
+
+/** Entry point for the inactive coordinator Reset - Clean - Close menu action. */
+export async function requestInactiveCoordinatorResetCleanClose(
+  target: InactiveCoordinatorResetTarget,
+): Promise<void> {
+  if (!target.isCoordinator || !target.replicaPath) return;
+  await runInitialResetCleanClose({
+    keys: [inactiveResetCleanCloseKey(target.replicaPath)],
+    logLabel: "reset_clean_close_coordinator_at",
+    workgroupPath: target.workgroupPath,
+    execute: () => ResetCleanCloseAPI.coordinatorAt(target.replicaPath, false),
+    pendingForBusy: (workingCount) => ({
+      name: target.name,
+      workingCount,
+      mode: "reset-clean-close",
+      workgroupPath: target.workgroupPath,
+      replicaPath: target.replicaPath,
+    }),
+  });
 }
 
 /** Confirm the pending cascade close (called from the modal). Consume-and-clear:
@@ -206,6 +279,7 @@ export async function confirmPendingCoordinatorClose(): Promise<void> {
   const pending = pendingCoordinatorClose();
   if (!pending) return;
   if (pending.mode !== "reset-clean-close") {
+    if (!pending.sessionId) return;
     setPendingCoordinatorClose(null);
     try {
       await SessionAPI.closeCoordinator(pending.sessionId, true);
@@ -214,21 +288,37 @@ export async function confirmPendingCoordinatorClose(): Promise<void> {
     }
     return;
   }
-  if (isResetCleanCloseInFlight(pending.sessionId)) return;
+  const { sessionId, replicaPath } = pending;
+  let keys: string[];
+  let logLabel: string;
+  let execute: () => Promise<ResetCleanCloseOutcome>;
+  if (sessionId) {
+    const live = sessionsStore.sessions.find((s) => s.id === sessionId);
+    keys = activeResetCleanCloseKeys(sessionId, live?.workingDirectory);
+    logLabel = "reset_clean_close_coordinator";
+    execute = () => ResetCleanCloseAPI.coordinator(sessionId, true);
+  } else if (replicaPath) {
+    keys = [inactiveResetCleanCloseKey(replicaPath)];
+    logLabel = "reset_clean_close_coordinator_at";
+    execute = () => ResetCleanCloseAPI.coordinatorAt(replicaPath, true);
+  } else {
+    return;
+  }
+  if (anyResetCleanCloseInFlight(keys)) return;
   setPendingCoordinatorClose(null);
-  addResetCleanCloseInFlight(pending.sessionId);
+  addResetCleanCloseInFlightKeys(keys);
   try {
-    const outcome = await ResetCleanCloseAPI.coordinator(pending.sessionId, true);
+    const outcome = await execute();
     if (outcome.closed) {
       await settleResetCleanCloseOutcome(outcome, pending.workgroupPath);
     } else {
       toastStore.error("Reset - Clean - Close did not complete.");
     }
   } catch (err) {
-    console.error("reset_clean_close_coordinator (confirmed) failed:", err);
+    console.error(`${logLabel} (confirmed) failed:`, err);
     const detail = err instanceof Error ? err.message : String(err);
     toastStore.error(`Reset - Clean - Close failed: ${detail}`);
   } finally {
-    removeResetCleanCloseInFlight(pending.sessionId);
+    removeResetCleanCloseInFlightKeys(keys);
   }
 }
