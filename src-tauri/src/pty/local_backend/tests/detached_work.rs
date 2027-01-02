@@ -531,11 +531,19 @@ fn a_deny_or_an_invalid_variable_beats_a_helper_pattern() {
         assert_eq!(approvals.allows(&path, id), expected, "{case}");
     }
 }
+/// What the service and the helper do. They are a copy of `/bin/bash` (1.2 MB) with another
+/// name, not of this test binary (1.4 GB). `read` waits on the peer and starts no process.
+const STAND_IN: &str = r#"echo $$ > ready
+while [[ ! -f release ]]; do
+  if [[ -f worker && -z $child ]]; then sleep 20 & child=$!; echo "$child" > workerpid; fi
+  read -r -t 0.05
+done
+if [[ -n $child ]]; then kill "$child"; wait "$child"; fi
+exit 0"#;
 const SERVER: &str = r#"import subprocess,sys,socket,time,os
 a,b=socket.socketpair()
 x,y=socket.socketpair()
-open("standin","w").close()
-p=subprocess.Popen([sys.argv[1],"--exact",sys.argv[2]],
+p=subprocess.Popen([sys.argv[1],"-c",sys.argv[2]],
     stdin=a if sys.argv[3]=="socket" else subprocess.PIPE)
 a.close()
 while not os.path.exists("ready"): time.sleep(.01)
@@ -557,7 +565,7 @@ fn approved_services() {
         let mut q = query();
         q.scope = Some(scope(dir));
         for mode in ["socket", "pipe", "replacement"] {
-            let s = Session::spawn("python3", SERVER, &[path.to_str().unwrap(), SENDER, mode]);
+            let s = Session::spawn("python3", SERVER, &[path.to_str().unwrap(), STAND_IN, mode]);
             let pid = s.pid("ready");
             s.stable(Some(&q), None);
             let mut other = q.clone();
@@ -588,12 +596,11 @@ fn approved_services() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(SERVICE);
     fs::create_dir(dir.path().join("agent")).unwrap();
-    let exe = std::env::current_exe().unwrap();
-    fs::copy(&exe, &path).unwrap();
+    fs::copy("/bin/bash", &path).unwrap();
     let rule = rule(&scope(dir.path()), &path);
     let owner = Uuid::new_v4().to_string();
     fs::write(dir.path().join("owner"), &owner).unwrap();
-    let result = Command::new(exe)
+    let result = Command::new(std::env::current_exe().unwrap())
         .env("AC_TEST_SERVICE_OWNER", owner)
         .args([
             "--exact",
@@ -614,7 +621,7 @@ fn a_configured_helper_is_ignored_only_while_it_is_an_idle_attached_child() {
     supported();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("acme-helper");
-    fs::copy(std::env::current_exe().unwrap(), &path).unwrap();
+    fs::copy("/bin/bash", &path).unwrap();
     let with = |patterns: &[&str]| {
         let mut scope = scope(dir.path());
         scope.helper_patterns = patterns.iter().map(|p| p.to_string()).collect();
@@ -625,7 +632,7 @@ fn a_configured_helper_is_ignored_only_while_it_is_an_idle_attached_child() {
     };
     let q = with(&["(", "acme-.*"]);
     for mode in ["socket", "pipe", "replacement"] {
-        let s = Session::spawn("python3", SERVER, &[path.to_str().unwrap(), SENDER, mode]);
+        let s = Session::spawn("python3", SERVER, &[path.to_str().unwrap(), STAND_IN, mode]);
         let pid = s.pid("ready");
         s.stable(Some(&q), None);
         for patterns in [&[][..], &["acme"], &[SERVICE], &["("]] {
