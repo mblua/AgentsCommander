@@ -98,13 +98,21 @@ pub(super) fn perform_config_seed_recorded_with(
 #[derive(Default)]
 pub(super) struct ConfigSeedTestHooks {
     #[cfg(test)]
-    pub(super) fail_install: bool,
-    #[cfg(test)]
-    pub(super) fail_restore: bool,
-    #[cfg(test)]
-    pub(super) destination_appears_before_restore: bool,
-    #[cfg(test)]
-    pub(super) fail_staged_metadata: bool,
+    pub(super) fault: Option<ConfigSeedFault>,
+}
+
+/// The install fails in every variant, because the later steps run only after that failure.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(super) enum ConfigSeedFault {
+    InstallOnly,
+    /// The real restore fails, because the destination exists again.
+    DestinationAppearsBeforeRestore {
+        fail_staged_metadata: bool,
+    },
+    InstallAndRestore {
+        fail_staged_metadata: bool,
+    },
 }
 
 impl ConfigSeedTestHooks {
@@ -118,7 +126,7 @@ impl ConfigSeedTestHooks {
     )]
     fn install(&self, staging: &Path, dest: &Path) -> std::io::Result<()> {
         #[cfg(test)]
-        if self.fail_install {
+        if self.fault.is_some() {
             return Err(std::io::Error::other(
                 "injected config-seed install failure",
             ));
@@ -136,7 +144,10 @@ impl ConfigSeedTestHooks {
     )]
     fn before_restore(&self, dest: &Path) {
         #[cfg(test)]
-        if self.destination_appears_before_restore {
+        if matches!(
+            self.fault,
+            Some(ConfigSeedFault::DestinationAppearsBeforeRestore { .. })
+        ) {
             seed_disk::ensure_seed_directory(dest).expect("inject replacement destination");
             seed_disk::write_seed_file(dest.join("foreign.txt"), b"FOREIGN")
                 .expect("populate replacement destination");
@@ -155,7 +166,7 @@ impl ConfigSeedTestHooks {
     )]
     fn restore(&self, trash: &Path, dest: &Path) -> std::io::Result<()> {
         #[cfg(test)]
-        if self.fail_restore {
+        if matches!(self.fault, Some(ConfigSeedFault::InstallAndRestore { .. })) {
             return Err(std::io::Error::other(
                 "injected config-seed restore failure",
             ));
@@ -173,7 +184,15 @@ impl ConfigSeedTestHooks {
     )]
     fn staged_diagnostic(&self, staged: &PinnedDirectory, trash: &Path) -> String {
         #[cfg(test)]
-        if self.fail_staged_metadata {
+        if let Some(
+            ConfigSeedFault::DestinationAppearsBeforeRestore {
+                fail_staged_metadata: true,
+            }
+            | ConfigSeedFault::InstallAndRestore {
+                fail_staged_metadata: true,
+            },
+        ) = self.fault
+        {
             return "staged-tree metadata inspection failed: injected metadata failure".to_string();
         }
         match staged.revalidate_at(trash) {

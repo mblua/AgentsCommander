@@ -73,13 +73,6 @@
       ]
     },
     {
-      "id": "rust:src-tauri/src/config/config_seed/perform.rs::ConfigSeedTestHooks",
-      "platforms": [
-        "linux",
-        "windows"
-      ]
-    },
-    {
       "id": "rust:src-tauri/src/config/sessions_persistence/record.rs::PersistedSession",
       "platforms": [
         "linux",
