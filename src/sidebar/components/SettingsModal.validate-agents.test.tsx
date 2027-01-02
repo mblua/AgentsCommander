@@ -4,6 +4,7 @@ import SettingsModal from "./SettingsModal";
 import { FakeTransport } from "../../shared/testing/fake-transport";
 import {
   baseSettings,
+  input,
   installBrowserDomStubs,
   renderWithFakeTransport,
   resetUiStoresForTests,
@@ -188,6 +189,26 @@ describe("SettingsModal maximum instructions size", () => {
     try {
       await typeMaxBytes(rendered.root, "30000", "");
       expect(await savedAgent(fake, rendered.root)).not.toHaveProperty("instructionsMaxBytes");
+    } finally {
+      rendered.cleanup();
+    }
+  });
+
+  it("saves the unreadable and the typed helper rules, without the blank one", async () => {
+    const unreadable = { pattern: "old", enabled: "yes" };
+    const { fake, rendered } = render([{ ...agent("codex"), responseCloseHelpers: [unreadable] }]);
+    fake.resolve("preview_response_close_helper", { error: null, broad: false });
+    try {
+      await ready(rendered.root);
+      q<HTMLButtonElement>(rendered.root, "settings.agentRow.0.toggle")!.click();
+      const testId = "settings.agentRow.0.responseCloseHelpers";
+      await waitFor(() => expect(q(rendered.root, `${testId}.add`)).toBeTruthy());
+      q<HTMLButtonElement>(rendered.root, `${testId}.add`)!.click();
+      q<HTMLButtonElement>(rendered.root, `${testId}.add`)!.click();
+      input(q<HTMLInputElement>(rendered.root, `${testId}.2.pattern`)!, "mcp-.*");
+      expect((await savedAgent(fake, rendered.root)).responseCloseHelpers).toEqual([
+        unreadable, { pattern: "mcp-.*", enabled: true },
+      ]);
     } finally {
       rendered.cleanup();
     }

@@ -27,6 +27,7 @@ import { reorderedIds } from "./settings/agentReorderDnd";
 import { createAgentDragReorder } from "./settings/agentDragReorder";
 import { GripIcon } from "./settings/GripIcon";
 import { InstructionsFields } from "./settings/InstructionsFields";
+import { ResponseCloseHelpersFields } from "./settings/ResponseCloseHelpersFields";
 import { PreflightFields } from "./settings/PreflightFields";
 import { PreflightTestPanel } from "./settings/PreflightTestPanel";
 import { CodingAgentsTransfer, type TransferImportHandler } from "./settings/CodingAgentsTransfer";
@@ -3854,14 +3855,12 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                 onInput={(e) => updateAgent(i(), "contextRegex", e.currentTarget.value)}
                 placeholder={suggestedContextRegex(agent.command) ?? ""}
                 data-ac-testid={`settings.agentRow.${i()}.contextRegex`}
-                data-ac-role="textbox"
-                spellcheck={false}
+                data-ac-role="textbox" spellcheck={false}
               />
             </label>
             <Show when={suggestedContextRegex(agent.command)}>
               {(suggested) => (
-                <button
-                  class="settings-add-btn"
+                <button class="settings-add-btn"
                   onClick={() => updateAgent(i(), "contextRegex", suggested())}
                   data-ac-testid={`settings.agentRow.${i()}.contextRegex.suggest`}
                   data-ac-role="button"
@@ -3884,14 +3883,12 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                 onInput={(e) => setQuotaPattern(agent.id, e.currentTarget.value)}
                 placeholder={suggestedQuotaSource(agent.command)?.pattern ?? ""}
                 data-ac-testid={`settings.agentRow.${i()}.quotaPattern`}
-                data-ac-role="textbox"
-                spellcheck={false}
+                data-ac-role="textbox" spellcheck={false}
               />
             </label>
             <Show when={suggestedQuotaSource(agent.command)}>
               {(suggested) => (
-                <button
-                  class="settings-add-btn"
+                <button class="settings-add-btn"
                   onClick={() => setQuotaSource(agent.id, suggested())}
                   data-ac-testid={`settings.agentRow.${i()}.quotaPattern.suggest`}
                   data-ac-role="button"
@@ -3911,6 +3908,9 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
                 : "Capture group 1 is the USED percentage."}{" "}
               The reading can be unavailable or stale; then the chip looks as it does with this field blank.
             </div>
+            <ResponseCloseHelpersFields
+              helpers={agent.responseCloseHelpers} testid={`settings.agentRow.${i()}`}
+              onChange={(value) => updateAgent(i(), "responseCloseHelpers", value)} />
             <label class="settings-checkbox-field">
               <input
                 type="checkbox"
