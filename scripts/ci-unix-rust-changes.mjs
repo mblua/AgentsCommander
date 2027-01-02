@@ -17,6 +17,12 @@ const gated = name => new RegExp(String.raw`#\[\s*cfg\s*\([^\]]*?` + PRED
 const SCOPE = new RegExp(String.raw`^(?:src-tauri\/|crates\/`
   + String.raw`(?:terminal-snapshot-renderer|rust-source-scrub)\/src\/).+\.rs$`);
 const GATED_SCOPE = /^src-tauri\/.+\.rs$/;
+const LINUX_RETAINED = new RegExp(
+  String.raw`^src-tauri/src/(?:session/selection(?:/.*)?`
+  + String.raw`|phone/mailbox/(?:wake_delivery|pty_validation|pty_authority(?:/.*)?`
+  + String.raw`|tests/(?:retained_exited|support_retained_.*|support_wake`
+  + String.raw`|support_core(?:/.*)?)))\.rs$`,
+);
 const MANIFESTS = new Set(['Cargo.toml', 'Cargo.lock', 'src-tauri/Cargo.toml',
   'crates/terminal-snapshot-renderer/Cargo.toml', 'crates/rust-source-scrub/Cargo.toml']);
 const DETECTOR = 'scripts/ci-unix-rust-changes.mjs';
@@ -101,6 +107,7 @@ function detector(repo, env = process.env) {
     if (file === WORKFLOW || file === CATALOG || data.has(file)) return 'workflow';
     if (MANIFESTS.has(file)) return 'manifest';
     if (!SCOPE.test(file)) return null;
+    if (LINUX_RETAINED.test(file)) return 'linux-retained-scenarios';
     for (const rev of [head, base]) {
       const reason = reasonAt(rev, file);
       if (reason) return reason;
@@ -149,6 +156,7 @@ function runCliCase(repo, env, base, [id, head, event, expected, status]) {
   assert.equal(fs.readFileSync(output, 'utf8'), expected, id);
   if (id === 'C3') assert.ok(stdout.includes('(event push)'), id);
   if (id === 'C4') assert.ok(stdout.includes(`  ${CATALOG}: workflow\n`), id);
+  if (id === 'C5') assert.ok(stdout.includes('linux-retained-scenarios'), id);
 }
 
 function selfTest() {
@@ -181,6 +189,7 @@ function selfTest() {
     [`${src}a/b/mod.rs`]: 'pub fn b() {}\n',
     [`${src}old.rs`]: '#[cfg(unix)]\nfn o() {}\n',
     [`${src}win.rs`]: 'fn w() {}\n',
+    [`${src}phone/mailbox/tests/support_retained_asserts.rs`]: 'fn a() {}\n',
     'Cargo.toml': '[workspace]\n', 'Cargo.lock': 'version = 4\n',
     'src-tauri/Cargo.toml': '[package]\nname = "t"\n',
     'crates/rust-source-scrub/Cargo.toml': '[package]\nname = "s"\n',
@@ -189,6 +198,9 @@ function selfTest() {
   };
   const own = (id, file, text) => [id, { [src + file]: text }, [`${src + file}: own-cfg`]];
   const cfg = (id, file, text) => [id, { [src + file]: text }, [`${src + file}: cfg-macro`]];
+  const ret = (id, file, text = 'fn r() {}\n') => [
+    id, { [src + file]: text }, [`${src + file}: linux-retained-scenarios`],
+  ];
   const manifest = file => `${file}: manifest`;
   const cases = [
     own('P1', 'x.rs', '#[cfg(unix)]\nfn x() {}'),
@@ -239,6 +251,24 @@ function selfTest() {
     ['K7', { [DATA]: null, [CATALOG]: catalog([]) }, [flow(DATA), flow(CATALOG)]],
     ['K8', { [DATA]: null, '.github/actions/fixture/renamed.yml': 'name: d\n' }, [flow(DATA)]],
     ['N7', { [NEIGHBOUR]: 'name: n2\n' }, []],
+    ret('R1', 'session/selection.rs'),
+    ret('R2', 'session/selection/replacement/phase.rs'),
+    ret('R3', 'phone/mailbox/wake_delivery.rs'),
+    ret('R4', 'phone/mailbox/pty_validation.rs'),
+    ret('R5', 'phone/mailbox/pty_authority.rs'),
+    ret('R6', 'phone/mailbox/pty_authority/target.rs'),
+    ret('R7', 'phone/mailbox/tests/retained_exited.rs'),
+    ret('R8', 'phone/mailbox/tests/support_retained_asserts.rs', 'fn a2() {}\n'),
+    ret('R9', 'phone/mailbox/tests/support_retained_cells/root_full.rs'),
+    ret('R10', 'phone/mailbox/tests/support_wake.rs'),
+    ret('R11', 'phone/mailbox/tests/support_core.rs'),
+    ret('R12', 'phone/mailbox/tests/support_core/recording.rs'),
+    ret('R13', 'phone/mailbox/tests/support_retained_asserts.rs', null),
+    ['N8', { [`${src}phone/mailbox/tests/deliver_wake.rs`]: 'fn n() {}\n' }, []],
+    ['N9', { [`${src}session/selection_extra.rs`]: 'fn n() {}\n' }, []],
+    ['N10', { [`${src}session/selection/notes.md`]: '# note\n' }, []],
+    ['N11', { [`${src}phone/mailbox/tests/support_core_extra.rs`]: 'fn n() {}\n' }, []],
+    ['N12', { [`${src}phone/mailbox/pty_authority_extra.rs`]: 'fn n() {}\n' }, []],
   ];
   const broken = [
     ['B1', ''], ['B2', '{"a": 1}\n'], ['B3', 'not json\n'], ['B4', catalog([DATA, DATA])],
@@ -285,6 +315,7 @@ function selfTest() {
       ['C3', heads.P1, 'push', 'match=false\n', 0],
       ['E1', 'deadbeef', 'pull_request', '', 2],
       ['C4', heads.K4, 'pull_request', 'match=true\n', 0],
+      ['C5', heads.R2, 'pull_request', 'match=true\n', 0],
       ['E2', heads.B3, 'pull_request', '', 2],
     ];
     const total = cases.length + broken.length + 2 + cliCases.length;
