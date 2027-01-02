@@ -89,6 +89,8 @@ set RUST_LOG=info,agentscommander_lib::pty=trace && agentscommander.exe
 
 `<config-dir>` is the configuration directory selected by the exact binary version, the same directory as `settings.30.instance.no-git.json` (see the [settings reference](settings.md#file-location)). Attach `app.log` to any bug report. For a Linux crash report, also attach `stderr.log` and `stderr.prev.log`.
 
+The lines about a message delivery and its submit write identifiers, sizes and positions, at every level. They do not write the text of the message or of the screen.
+
 ## See also
 
 - [Settings reference: `logLevel`](settings.md#logging) - the field schema

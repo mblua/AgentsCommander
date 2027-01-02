@@ -142,7 +142,7 @@ async fn seam_observations_are_emitted_in_order() {
             "{observation}"
         );
         assert!(
-            observation.ends_with("idx=0:? for shortcuts"),
+            observation.ends_with("idx=0:<screen> chars=15 marker=false"),
             "{observation}"
         );
     }
@@ -199,8 +199,9 @@ fn seam_observation_keeps_the_last_six_non_empty_rows() {
     assert_eq!(
         rendered,
         "[inject] seam=T0 settle=Ready rows=20 payload_on_screen=false payload_rows=0 \
-         | idx=8:chrome 8 | idx=10:chrome 10 | idx=12:chrome 12 | idx=14:chrome 14 \
-         | idx=16:chrome 16 | idx=18:chrome 18"
+         | idx=8:<screen> chars=8 marker=false | idx=10:<screen> chars=9 marker=false \
+         | idx=12:<screen> chars=9 marker=false | idx=14:<screen> chars=9 marker=false \
+         | idx=16:<screen> chars=9 marker=false | idx=18:<screen> chars=9 marker=false"
     );
 }
 
@@ -239,8 +240,8 @@ fn seam_redaction_hides_each_row_of_a_multirow_body() {
     assert!(rendered.contains(" payload_on_screen=true payload_rows=2 "));
     assert!(rendered.contains("idx=0:<payload> chars=20 marker=false"));
     assert!(rendered.contains("idx=1:<payload> chars=20 marker=false"));
-    assert!(rendered.contains("idx=2:? for shortcuts"));
-    assert!(rendered.contains("idx=3:\u{273B} Welcome to Claude Code!"));
+    assert!(rendered.contains("idx=2:<screen> chars=15 marker=false"));
+    assert!(rendered.contains("idx=3:<screen> chars=25 marker=false"));
 }
 
 /// T7b - a wrapped row: a 120-char body cut at char 47 into two rows.
@@ -286,17 +287,19 @@ fn seam_redaction_hides_a_suffix_only_overlap() {
     assert!(!rendered.contains("deliver"));
 }
 
-/// T7e - the STATED leak limit, not a no-leak guarantee: a row sharing only
-/// six consecutive body chars is printed verbatim. Strengthening the rule
-/// must edit this test deliberately.
+/// T7e - the STATED limit of the match: a row sharing only six consecutive
+/// body chars is a `<screen>` row, and its text stays out of the line too.
 #[test]
-fn seam_redaction_leak_limit_prints_a_six_char_fragment() {
+fn seam_match_limit_keeps_a_six_char_fragment_out_of_the_line() {
     let body = "deliver the parcel to the north gate";
     let screen = rows(&["Tokens:parcel|42"]);
     assert!(screen[0].contains("parcel") && body.contains("parcel"));
     let rendered = observe(body, &screen);
     assert!(rendered.contains(" payload_on_screen=false payload_rows=0 "));
-    assert!(rendered.ends_with("idx=0:Tokens:parcel|42"), "{rendered}");
+    assert!(
+        rendered.ends_with("idx=0:<screen> chars=16 marker=false"),
+        "{rendered}"
+    );
 }
 
 /// T7f - a redacted row keeps its composer-marker signal.
@@ -316,9 +319,10 @@ fn seam_redaction_keeps_the_composer_marker() {
     );
 }
 
-/// T7g - the absence leg: chrome-only rows all survive verbatim.
+/// T7g - the absence leg: rows without the payload keep their index, length
+/// and composer marker, and none of their text.
 #[test]
-fn seam_redaction_leaves_chrome_only_rows_verbatim() {
+fn seam_observation_has_no_text_of_rows_without_the_payload() {
     let body = "deliver the parcel to the north gate";
     let screen = rows(&[
         "? for shortcuts",
@@ -332,6 +336,7 @@ fn seam_redaction_leaves_chrome_only_rows_verbatim() {
     assert_eq!(
         observe(body, &screen),
         "[inject] seam=T0 settle=Ready rows=3 payload_on_screen=false payload_rows=0 \
-         | idx=0:? for shortcuts | idx=1:\u{273B} Welcome to Claude Code! | idx=2:\u{276F}"
+         | idx=0:<screen> chars=15 marker=false | idx=1:<screen> chars=25 marker=false \
+         | idx=2:<screen> chars=1 marker=true"
     );
 }

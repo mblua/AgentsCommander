@@ -945,3 +945,13 @@ async fn local_recipient_ignores_unsafe_file_content() {
     assert_eq!(hooks.spawn_calls.lock().unwrap().len(), 1);
     assert_eq!(hooks.inject_calls.lock().unwrap().len(), 1);
 }
+
+/// The delivery line has the size of the payload and none of its text.
+#[test]
+fn standard_payload_line_has_the_length_and_no_text() {
+    let session_id = Uuid::new_v4();
+    assert_eq!(
+        super::super::wake_injection::standard_payload_line(session_id, "msg-1", "\nbody\n\r"),
+        format!("[mailbox] Injecting into PTY session={session_id} msg=msg-1 payload_len=7")
+    );
+}

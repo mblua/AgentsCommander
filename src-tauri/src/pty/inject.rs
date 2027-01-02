@@ -174,9 +174,10 @@ pub(crate) enum SettleReadiness {
     Unknown,
 }
 
-/// D2 - chars in one redaction window. A row sharing any run of this many
-/// consecutive chars with the payload (after whitespace collapsing) is redacted.
-const REDACTION_WINDOW: usize = 8;
+/// D2 - chars in one match window. A row sharing any run of this many
+/// consecutive chars with the payload (after whitespace collapsing) is a
+/// payload row.
+const PAYLOAD_MATCH_WINDOW: usize = 8;
 
 /// D2 - rows kept per observation: the last non-empty ones.
 const SEAM_OBSERVATION_ROWS: usize = 6;
@@ -199,12 +200,12 @@ fn contains_chars(haystack: &[char], needle: &[char]) -> bool {
             .any(|window| window == needle)
 }
 
-/// A row leaks when any `REDACTION_WINDOW`-char window of it occurs in the
-/// payload, or, for a shorter row, when the whole row is a payload substring.
+/// A row shows the payload when any `PAYLOAD_MATCH_WINDOW`-char window of it
+/// occurs in the payload, or, for a shorter row, when the whole row is a payload substring.
 /// Windows are taken over chars, never bytes, so no multi-byte char is split.
-fn seam_row_leaks(row: &[char], payload: &[char]) -> bool {
-    if row.len() >= REDACTION_WINDOW {
-        row.windows(REDACTION_WINDOW)
+fn seam_row_shows_payload(row: &[char], payload: &[char]) -> bool {
+    if row.len() >= PAYLOAD_MATCH_WINDOW {
+        row.windows(PAYLOAD_MATCH_WINDOW)
             .any(|window| contains_chars(payload, window))
     } else {
         contains_chars(payload, row)
@@ -227,10 +228,11 @@ fn strip_seam_row_decoration(row: &str) -> &str {
 
 /// D2 - render one submit-seam observation. Pure: no timer, no PTY.
 ///
-/// Stated leak limit, not a no-leak guarantee: no run of `REDACTION_WINDOW` or
-/// more consecutive payload chars (modulo whitespace collapsing) survives, and
-/// no row that is itself a payload substring survives. A row sharing only a
-/// shorter fragment with the payload is printed verbatim.
+/// No row text is rendered, at any log level: the screen can show anything the
+/// session printed. Each row keeps its index, its length, whether it starts
+/// with a prompt marker, and its class. `<payload>` and `<screen>` are a match
+/// by text, so a row sharing only a fragment shorter than
+/// `PAYLOAD_MATCH_WINDOW` with the payload is a `<screen>` row.
 pub(crate) fn format_submit_seam_observation(
     instant: &str,
     settle: SettleReadiness,
@@ -254,16 +256,17 @@ pub(crate) fn format_submit_seam_observation(
     let mut rendered = Vec::with_capacity(kept.len());
     for (idx, row) in kept {
         let text = row.trim();
-        if seam_row_leaks(&seam_compare_form(text), &payload) {
+        let class = if seam_row_shows_payload(&seam_compare_form(text), &payload) {
             payload_rows += 1;
-            let marker = matches!(text.chars().next(), Some('\u{276F}' | '>'));
-            rendered.push(format!(
-                "idx={idx}:<payload> chars={} marker={marker}",
-                text.chars().count()
-            ));
+            "payload"
         } else {
-            rendered.push(format!("idx={idx}:{text}"));
-        }
+            "screen"
+        };
+        let marker = matches!(text.chars().next(), Some('\u{276F}' | '>'));
+        rendered.push(format!(
+            "idx={idx}:<{class}> chars={} marker={marker}",
+            text.chars().count()
+        ));
     }
     let mut out = format!(
         "[inject] seam={instant} settle={settle:?} rows={} \
