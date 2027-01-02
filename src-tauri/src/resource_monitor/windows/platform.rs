@@ -1,5 +1,5 @@
 //! Windows `PlatformProcessTreeBackend`: process tree walk, identity, memory and termination.
-//! Uses ToolHelp snapshots and Win32 process APIs; `build_observed_tree` walks from the root and
+//! Uses `ToolHelp` snapshots and Win32 process APIs; `build_observed_tree` walks from the root and
 //! drops its subtree when the root identity cannot be proven (PID reuse guard).
 //! `observe_identity` is corpse-aware for kill paths; `observe_identity_queryable` serves the walk.
 //! `terminate_with_calls` runs termination through the `TerminationCalls` port, with optional

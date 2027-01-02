@@ -308,9 +308,8 @@ fn issue_3029_cursor_reply_order_and_failure() {
         assert_eq!(&*raw.lock().unwrap(), b"\x1b[3;4Hhi\x1b[6nTAIL\x1b[6nFINAL");
         assert!(replacement_bytes.lock().unwrap().is_empty());
         match fail {
-            0 => assert_eq!(&*bytes.lock().unwrap(), b"\x1b[3;6R"),
+            0 | 2 => assert_eq!(&*bytes.lock().unwrap(), b"\x1b[3;6R"),
             1 => assert_eq!(&*bytes.lock().unwrap(), &[27]),
-            2 => assert_eq!(&*bytes.lock().unwrap(), b"\x1b[3;6R"),
             _ => assert!(bytes.lock().unwrap().is_empty()),
         }
     }
