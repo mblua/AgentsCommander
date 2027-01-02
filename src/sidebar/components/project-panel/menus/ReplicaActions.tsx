@@ -377,7 +377,7 @@ export function createReplicaActions({
   ) => {
     event.stopPropagation();
     const menu = inactiveReplicaMenu();
-    if (!menu || menu.wg.path !== wg.path || menu.replica.path !== replica.path) return;
+    if (menu?.wg.path !== wg.path || menu.replica.path !== replica.path) return;
     closeReplicaCtxMenu();
     if (!replica.isCoordinator) return;
     void requestInactiveCoordinatorResetCleanClose({

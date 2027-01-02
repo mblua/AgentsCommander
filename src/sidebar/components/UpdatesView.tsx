@@ -303,7 +303,7 @@ const UpdatesView: Component<UpdatesViewProps> = (viewProps) => {
         </Show>
         <Switch>
           <Match when={roomStopsStore.status() === "loading"}>
-            <p class="updates-empty" role="status">Loading updates...</p>
+            <output class="updates-empty">Loading updates...</output>
           </Match>
           <Match when={roomStopsStore.status() === "error"}>
             <div class="updates-empty" role="alert">

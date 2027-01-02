@@ -151,6 +151,7 @@ describe("what Updates shows", () => {
     }));
     const { root } = await mount();
     expect(root.textContent).toBe("Loading updates...");
+    expect(root.querySelector("output.updates-empty")?.textContent).toBe("Loading updates...");
     answer();
     await settled();
     expect(root.textContent?.trim()).toBe(EMPTY);

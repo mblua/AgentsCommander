@@ -769,6 +769,7 @@ html, body, #root {
 }
 
 .webserver-telegram-status {
+  display: block;
   padding: 2px 12px 6px;
   font-size: 10px;
   line-height: 1.35;
@@ -2261,6 +2262,7 @@ html.light-theme .root-agent-avatar {
 
 .session-context-note,
 .session-context-error {
+  display: block;
   padding: 5px var(--spacing-md);
   color: var(--sidebar-fg-dim);
   font-size: 10px;
@@ -2622,6 +2624,7 @@ html.light-theme .session-context-title-btn:hover:not(:disabled) {
 
 /* Settings hint text */
 .settings-hint {
+  display: block;
   font-size: 11px;
   color: var(--sidebar-fg-dim);
   line-height: 1.4;

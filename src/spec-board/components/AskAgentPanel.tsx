@@ -1,5 +1,5 @@
 
-import { Component, createSignal, createResource } from "solid-js";
+import { Component, For, createSignal, createResource } from "solid-js";
 import { specBoardStore, setSpecBoardStore } from "../stores/spec-board";
 import { SessionAPI, PtyAPI } from "../../shared/ipc";
 import { Session } from "../../shared/types";
@@ -38,9 +38,9 @@ const AskAgentPanel: Component = () => {
         onChange={(e) => setSelectedSessionId(e.currentTarget.value)}
       >
         <option value="">Select a session...</option>
-        {sessions()?.map(s => (
-          <option value={s.id}>{s.name || s.id}</option>
-        ))}
+        <For each={sessions()}>
+          {(s) => <option value={s.id}>{s.name || s.id}</option>}
+        </For>
       </select>
       <textarea 
         placeholder="Instructions..."

@@ -2508,7 +2508,7 @@ const SettingsModal: Component<{ onClose: () => void; section?: string }> = (pro
             <p class="settings-general-result-count">
               {generalResults().length} {generalResults().length === 1 ? "result" : "results"}
             </p>
-            <ul role="list" class="settings-general-results">
+            <ul class="settings-general-results">
               <For each={generalResults()}>
                 {(entry, i) => (
                   <li>

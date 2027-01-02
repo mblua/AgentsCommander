@@ -206,7 +206,7 @@ describe("MobileRoomsView", () => {
     expect(pills).toContain("Hide exited");
 
     // Only 2 live rows visible while hideExited is ON; zero WG- text anywhere.
-    expect(mounted.root.querySelectorAll(".mr-row")).toHaveLength(2);
+    expect(mounted.root.querySelectorAll("ul.mr-list > li > button.mr-row")).toHaveLength(2);
     expect(mounted.root.textContent ?? "").not.toMatch(/\bwg-/i);
 
     // High context chip + null context chip + metadata pills rendered accurately.

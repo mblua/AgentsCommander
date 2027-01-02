@@ -208,7 +208,7 @@ describe("WebServerMenu Send URL to Telegram", () => {
       await vi.advanceTimersByTimeAsync(0);
 
       const banner = ctx.statusEl()!;
-      expect(banner.getAttribute("role")).toBe("status");
+      expect(banner.tagName).toBe("OUTPUT");
       expect(banner.classList.contains("webserver-telegram-status")).toBe(true);
       expect(banner.classList.contains("ok")).toBe(true);
       expect(banner.textContent).toBe(expectedText);

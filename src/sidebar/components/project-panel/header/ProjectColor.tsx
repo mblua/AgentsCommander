@@ -246,7 +246,7 @@ function Palette(props: Props) {
   return (
     <div ref={group} role="group" aria-label="Project color">
       <Show when={loading() && !snapshot()}>
-        <div class="session-context-note" role="status">Loading colors…</div>
+        <output class="session-context-note">Loading colors…</output>
       </Show>
       <div data-color-grid="" data-ac-testid={`${props.id}.grid`}>
         <For each={Array.from(counts().keys())}>
