@@ -16,7 +16,9 @@ class ClosedWebSocket {
     this.url = url;
   }
 
-  send(): void {}
+  send(): void {
+    // A closed socket drops what it is given.
+  }
 
   close(): void {
     this.readyState = ClosedWebSocket.CLOSED;

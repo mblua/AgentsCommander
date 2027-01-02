@@ -30,7 +30,8 @@ function pathParts(root: string, depth: number) {
     return;
   }
   const parts = path.split("/").filter(Boolean);
-  return parts.length < (windows ? 2 : 1) + depth ? undefined : { prefix, parts };
+  const rootParts = windows ? 2 : 1;
+  return parts.length < rootParts + depth ? undefined : { prefix, parts };
 }
 
 function hashPath(path: string) {
@@ -69,7 +70,8 @@ export function QuestionCount(props: {
     const text = props.count === 1
       ? `1 question in this ${props.scope} needs your answer`
       : `${props.count} questions in this ${props.scope} need your answer`;
-    const state = props.hidden ? " (hidden)" : props.blocking ? " (blocking)" : "";
+    const blocking = props.blocking ? " (blocking)" : "";
+    const state = props.hidden ? " (hidden)" : blocking;
     return `${text}${state}. Open the question board`;
   };
   return (
