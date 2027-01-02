@@ -12,7 +12,7 @@ export type * from "./types/project-records";
 import type { SavedPair, SelectionState } from "./types/profile-selection";
 import type { ResourceWatchdogAction } from "./types/resource-watchdog";
 import type { Session, SessionBackendKind, SessionSelection } from "./types/session";
-import type { ProjectPathResolution } from "./types/settings-path-report";
+import type { JsonValue, ProjectPathResolution } from "./types/settings-path-report";
 import type { QuotaSourceEntry, WatcherEntry } from "./types/watchers";
 
 export interface ConfigSeedConfig {
@@ -23,6 +23,21 @@ export interface ConfigSeedConfig {
 export interface AgentBackendConfig {
   kind?: SessionBackendKind;
   image?: string;
+}
+
+/** One approved helper program of a coding agent; `pattern` must match its whole file name. */
+export interface ResponseCloseHelper {
+  pattern: string;
+  enabled: boolean;
+}
+
+/** Any other JSON value is kept verbatim and approves nothing. */
+export type ResponseCloseHelperEntry = ResponseCloseHelper | JsonValue;
+
+/** `error` says why the pattern is ignored; `broad` that it also matches ordinary programs. */
+export interface ResponseCloseHelperPreview {
+  error: string | null;
+  broad: boolean;
 }
 
 export interface AgentConfig {
@@ -41,6 +56,7 @@ export interface AgentConfig {
   instructionsMaxBytes?: number;
   configSeed?: ConfigSeedConfig;
   contextRegex?: string;
+  responseCloseHelpers?: ResponseCloseHelperEntry[];
   backend?: AgentBackendConfig;
   /** Backend-owned zero-based position in the registered `agents` vector.
    *  Read-only mirror of P1's serialized Rust field; the UI renders the vector
