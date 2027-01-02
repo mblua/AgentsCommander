@@ -420,6 +420,33 @@ AC also warns in two cases where Antigravity may not load everything:
 - **The generated files add up to more than 54000 bytes.** Antigravity gives all always-on and global rules one shared budget of 20,000 tokens. Above it, the largest files are shown only as paths. AC estimates this from the size: it does not count tokens or your global rules.
 - **The instructions contain `@[label](path)` includes.** Antigravity expands them after AC measures the files. In parts 2 and up, a relative path is looked up from `.agents/rules/`. Use absolute paths, or paste the content.
 
+## Response-close helpers
+
+On Linux, a session does not close after its response while the coding agent still has live child processes. Some agents keep a helper open all the time, such as an MCP server, and that helper would block every close.
+
+To ignore one, open **Settings > Coding Agents**, expand the agent and use **Helpers that do not block response close**. The rule is saved on the registered agent:
+
+```json
+"responseCloseHelpers": [{ "pattern": "codebase-memory-mcp", "enabled": true }]
+```
+
+- `pattern` is a [Rust regular expression](https://docs.rs/regex/latest/regex/#syntax). It must match the whole file name of the program, not its path or its arguments: `memory` does not match `codebase-memory-mcp`.
+- A rule applies only to its own coding agent. The next check uses it, without restarting the session. A session that is already blocked does not close right away: it closes only after the agent's next response.
+- Limits: 16 rules per agent, 256 bytes per pattern and 256 KiB once compiled. With more than 16 rules, none applies. An invalid rule is ignored, and Settings says why.
+- Settings warns about a pattern that also matches ordinary programs, such as `.*` or `node`. With such a rule, a session can close while real work is still running.
+
+A matching program is ignored only while all of this is true: it is a direct child of the agent, in the same terminal session, its standard input is still connected to the agent, its file on disk has not changed, and it has no child processes. A helper started through a shell or another program still blocks the close.
+
+A helper that runs inside an interpreter has the name of the interpreter, for example `node`. Approving that name also approves any other `node` the agent starts the same way.
+
+Do not put `responseCloseHelpers` in `agents.40.project.json` or `agents.50.personal.no-git.json`: their `schemaVersion: 1` format does not recognize it, and an unknown field invalidates that whole layer.
+
+### `AC_RESPONSE_CLOSE_SERVICES`
+
+This environment variable still works. Set it before AC starts. It holds a JSON list of rules for an exact program path, and accepts only three program names: `codebase-memory-mcp`, `codebase-memory` and `codex-code-mode-host`. A program is ignored if the variable or a helper rule approves it. A `deny` in the variable wins over a helper rule for the same path.
+
+If the variable has a value and any part of it is invalid, AC ignores the whole variable **and every helper rule**, because it could contain a `deny` that AC cannot read. Helpers then block the close again. A rule is invalid, for example, when its program is no longer installed or is not one of those three names. Settings does not show this: correct or remove the variable and restart AC.
+
 ## Switching the coding agent per session
 
 When you launch a session AC shows a dropdown listing every entry in `agents[]`. Pick one. The choice is remembered as the session's `lastCodingAgent` so subsequent wakeups use the same CLI without asking.
