@@ -1,5 +1,5 @@
 use super::*;
-use crate::telegram::output::RecordingEvents;
+use crate::telegram::output::{IsolatedLogs, RecordingEvents};
 
 use std::io::Write;
 
@@ -70,14 +70,12 @@ fn loop_bodies_from(path: &Path, offset: u64) -> Vec<String> {
 
 /// Test 11 (Claude half; the Codex half lives in `codex_watcher`): with no
 /// Bot demand no `JSONL_EXTRACT` line is written and **no global log file
-/// is truncated**. Each file's size is asserted unchanged, not merely that
-/// no line matched — `BridgeLogger::new` truncates on construction
-/// (`telegram/output.rs:140`), so "not constructed" is the only safe state.
+/// is truncated**. The test asserts that no log file is created, not merely
+/// that no line matched: `DiagLogger::new` truncates on construction, so
+/// "not constructed" is the only safe state.
 #[tokio::test]
 async fn a_room_only_claude_reader_truncates_no_global_log_and_still_emits() {
-    // Serialized against the Codex hot-attach test, which constructs the
-    // loggers and writes to the same global files.
-    let _logs = crate::telegram::codex_watcher::lock_global_diagnostic_files().await;
+    let logs = IsolatedLogs::new();
     let dir = tempfile::tempdir().expect("projects dir");
     let now = Utc::now();
     std::fs::write(
@@ -85,18 +83,6 @@ async fn a_room_only_claude_reader_truncates_no_global_log_and_still_emits() {
         format!("{}\n", stamped_line("room-only body", now)),
     )
     .expect("write transcript");
-
-    let before: Vec<(PathBuf, u64)> = match crate::config::config_dir() {
-        Some(config) => ["telegram-bridge.log", "diag-raw.log", "diag-sent.log"]
-            .into_iter()
-            .map(|name| {
-                let path = config.join(name);
-                let len = std::fs::metadata(&path).map_or(0, |m| m.len());
-                (path, len)
-            })
-            .collect(),
-        None => Vec::new(),
-    };
 
     let events = Arc::new(RecordingEvents::default());
     let network = crate::network::OutboundNetwork::new_for_tests(1);
@@ -129,15 +115,11 @@ async fn a_room_only_claude_reader_truncates_no_global_log_and_still_emits() {
         network.acquired_labels_for_tests().is_empty(),
         "no HTTP request may be attempted without a bot demand"
     );
-    for (path, len) in before {
-        let after = std::fs::metadata(&path).map_or(0, |m| m.len());
-        assert_eq!(
-            after,
-            len,
-            "{} must not be truncated by a room-only reader",
-            path.display()
-        );
-    }
+    assert!(
+        logs.files().is_empty(),
+        "a room-only reader must build no logger: {:?}",
+        logs.files()
+    );
 }
 
 /// Test 4: preamble line starts index back to the exact raw bytes,

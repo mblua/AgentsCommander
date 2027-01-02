@@ -104,11 +104,14 @@ impl OutboundNetwork {
 }
 
 fn build_client(timeout: Duration) -> Result<reqwest::Client, reqwest::Error> {
-    reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .timeout(timeout)
         .pool_idle_timeout(Some(POOL_IDLE_TIMEOUT))
-        .pool_max_idle_per_host(POOL_MAX_IDLE_PER_HOST)
-        .build()
+        .pool_max_idle_per_host(POOL_MAX_IDLE_PER_HOST);
+    // A test must never leave the machine: only IP addresses work there.
+    #[cfg(test)]
+    let builder = builder.no_proxy().dns_resolver(Arc::new(tests::NoNames));
+    builder.build()
 }
 
 pub struct NetworkBackoff {

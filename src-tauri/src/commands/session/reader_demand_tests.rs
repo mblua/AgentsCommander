@@ -124,6 +124,36 @@ impl Harness {
     }
 }
 
+/// Stops every bridge and reader of one test app. A restart attaches the bot
+/// on the global Tauri runtime, which outlives the test, so without this its
+/// poll would go on until the process ends.
+struct StopTelegram(TelegramBridgeState);
+
+impl StopTelegram {
+    async fn stop(state: &TelegramBridgeState) {
+        let shutdowns = state.lock().await.cancel_all();
+        for shutdown in shutdowns {
+            shutdown.wait_or_abort().await;
+        }
+    }
+}
+
+/// Covers the test that fails and never reaches `RestartHarness::close`.
+impl Drop for StopTelegram {
+    fn drop(&mut self) {
+        let state = Arc::clone(&self.0);
+        let stopped = std::thread::spawn(move || {
+            tauri::async_runtime::block_on(async move {
+                tokio::time::timeout(CAPTURE_WAIT_BUDGET, Self::stop(&state)).await
+            })
+        })
+        .join();
+        if !matches!(stopped, Ok(Ok(()))) && !std::thread::panicking() {
+            panic!("the Telegram tasks of this test did not stop");
+        }
+    }
+}
+
 const PHASE4_BOT_ID: &str = "phase4-bot";
 
 /// The heavy harness test 9 needs: the scripted-session app, extended with
@@ -144,6 +174,7 @@ struct RestartHarness {
     settings: AppSettings,
     claude_config_dir: PathBuf,
     codex_home: PathBuf,
+    telegram: StopTelegram,
 }
 
 fn claude_env_row(dir: &std::path::Path) -> crate::config::settings::CodingAgentEnv {
@@ -204,6 +235,7 @@ fn restart_harness(fixture: &RoomFixture) -> RestartHarness {
     );
     let captures = app.state::<Arc<CaptureRegistry>>().inner().clone();
     let network = app.state::<OutboundNetwork>().inner().clone();
+    let telegram = StopTelegram(Arc::clone(app.state::<TelegramBridgeState>().inner()));
     RestartHarness {
         app,
         manager,
@@ -214,6 +246,7 @@ fn restart_harness(fixture: &RoomFixture) -> RestartHarness {
         settings,
         claude_config_dir,
         codex_home,
+        telegram,
     }
 }
 
@@ -389,6 +422,7 @@ impl RestartHarness {
 
     async fn close(self) {
         crate::commands::session::tests::close_test_coordinator(&self.app).await;
+        StopTelegram::stop(&self.telegram.0).await;
     }
 }
 

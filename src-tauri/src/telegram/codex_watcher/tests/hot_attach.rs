@@ -95,9 +95,7 @@ fn codex_preamble_line_starts_index_back_to_the_exact_raw_bytes() {
 /// pending buffer never flushes to a detached reader.
 #[tokio::test]
 async fn a_codex_hot_attach_sends_once_and_a_detach_stops_without_restarting() {
-    // This test constructs the loggers on attach; keep the global log files
-    // to itself while the room-only tests assert they are untouched.
-    let _logs = lock_global_diagnostic_files().await;
+    let logs = IsolatedLogs::new();
     let work = tempfile::tempdir().unwrap();
     let cwd = work.path().to_string_lossy().replace('\\', "\\\\");
     // Taken before the fixture so its tail record (fixture time - 1 s) stays
@@ -128,6 +126,7 @@ async fn a_codex_hot_attach_sends_once_and_a_detach_stops_without_restarting() {
     let first = recv_record(&mut rx, "room-only preamble").await;
     assert_eq!(first.origin, RecordOrigin::Preamble);
     assert_eq!(message_permits(&network), 0);
+    assert!(logs.files().is_empty(), "no bot, no logger");
 
     // Attach the bot over the running reader. No restart: the task stays up.
     dest_tx
@@ -138,6 +137,11 @@ async fn a_codex_hot_attach_sends_once_and_a_detach_stops_without_restarting() {
         .expect("the reader watch stays open");
     tokio::time::sleep(Duration::from_millis(POLL_INTERVAL_MS * 2)).await;
     assert!(!task.is_finished(), "attach must not restart the reader");
+    assert_eq!(
+        logs.files(),
+        ["diag-raw.log", "diag-sent.log", "telegram-bridge.log"],
+        "the attach builds both loggers in the folder of this test"
+    );
 
     // A line appended after the attach is sent exactly once.
     append_final(&path, "live after attach").unwrap();
