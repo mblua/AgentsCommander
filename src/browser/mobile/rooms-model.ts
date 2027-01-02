@@ -459,84 +459,140 @@ interface RoomRowContext {
   stopEntryByRoomPath: ReadonlyMap<string, RoomStopEntry>;
 }
 
-function buildWorkgroupRow(ctx: RoomRowContext): MobileRoomRow {
-  const { room, input } = ctx;
-  const normalizedRoomPath = normalizeProjectPathForCompare(room.path);
-  const orchestrator = orchestratorOf(room) ?? null;
-  const orchestratorSession = orchestrator
-    ? matchReplicaSession(room, orchestrator, input.sessions) ?? null
-    : null;
-  const orchestratorLive = isLiveSession(orchestratorSession);
-  const snapshot = input.taskSnapshot?.(room.path);
-  const effectiveTaskTitle = snapshot?.taskTitle?.trim() || room.taskTitle?.trim() || null;
+interface WorkgroupReplicaSignals {
+  blockedMenuMessage: string | null;
+  hasBlockedMenu: boolean;
+  hasRaisedHand: boolean;
+  anyLiveWorkerWorking: boolean;
+  activeWorkers: string[];
+}
 
+interface WorkgroupQuestionInfo {
+  summary: MobileRoomQuestionSummary | undefined;
+  pendingQuestions: number;
+  hasBlockingQuestion: boolean;
+}
+
+function resolveWorkgroupQuestions(
+  orchestrator: AcAgentReplica | null,
+  normalizedRoomPath: string,
+  questionsByRoomKey: ReadonlyMap<string, MobileRoomQuestionSummary> | undefined,
+): WorkgroupQuestionInfo {
   const qKey = orchestrator ? roomKeyForReplicaPath(orchestrator.path) : undefined;
-  const questionSummary =
-    (qKey ? input.questionsByRoomKey?.get(qKey) : undefined) ??
-    input.questionsByRoomKey?.get(normalizedRoomPath);
-  const pendingQuestions =
-    questionSummary && questionSummary.count > 0 ? questionSummary.count : 0;
-  const hasBlockingQuestion = pendingQuestions > 0 && questionSummary?.blocking === true;
+  const summary =
+    (qKey ? questionsByRoomKey?.get(qKey) : undefined) ??
+    questionsByRoomKey?.get(normalizedRoomPath);
+  const pendingQuestions = Math.max(0, summary?.count ?? 0);
+  const hasBlockingQuestion = pendingQuestions > 0 && summary?.blocking === true;
+  return { summary, pendingQuestions, hasBlockingQuestion };
+}
 
-  let blockedMenuMessage: string | null = null;
-  let hasBlockedMenu = false;
-  let hasRaisedHand = false;
-  let anyLiveWorkerWorking = false;
-  const activeWorkers: string[] = [];
+function hasVisibleCommunication(
+  session: Session,
+  kind: "blockedMenu" | "raiseHand",
+): boolean {
+  return session.communication?.kind === kind && session.communication.visible === true;
+}
 
+function isSessionWorking(
+  session: Session,
+  comanagedBySessionId: BuildMobileRoomRowsInput["comanagedBySessionId"],
+): boolean {
+  const comanaged = Boolean(comanagedBySessionId?.[session.id]);
+  const activity = sessionActivity(session, { comanaged });
+  return isWorkingActivity(activity) || activity === "comanaged";
+}
+
+function recordLiveReplicaSignal(
+  signals: WorkgroupReplicaSignals,
+  replica: AcAgentReplica,
+  matched: Session,
+  opts: {
+    orchestrator: AcAgentReplica | null;
+    effectiveTaskTitle: string | null;
+    comanagedBySessionId: BuildMobileRoomRowsInput["comanagedBySessionId"];
+  },
+): void {
+  if (hasVisibleCommunication(matched, "blockedMenu")) {
+    signals.hasBlockedMenu = true;
+    signals.blockedMenuMessage ??=
+      matched.communication?.message?.trim() || BLOCKED_MENU_FALLBACK_TEXT;
+  }
+  if (
+    replica.isCoordinator &&
+    opts.effectiveTaskTitle !== null &&
+    hasVisibleCommunication(matched, "raiseHand")
+  ) {
+    signals.hasRaisedHand = true;
+  }
+  if (opts.orchestrator?.path === replica.path) return;
+  signals.activeWorkers.push(cleanAgentName(replica.name));
+  if (isSessionWorking(matched, opts.comanagedBySessionId)) {
+    signals.anyLiveWorkerWorking = true;
+  }
+}
+
+function collectReplicaSignals(
+  room: AcWorkgroup,
+  orchestrator: AcAgentReplica | null,
+  effectiveTaskTitle: string | null,
+  input: BuildMobileRoomRowsInput,
+): WorkgroupReplicaSignals {
+  const signals: WorkgroupReplicaSignals = {
+    blockedMenuMessage: null,
+    hasBlockedMenu: false,
+    hasRaisedHand: false,
+    anyLiveWorkerWorking: false,
+    activeWorkers: [],
+  };
+  const opts = {
+    orchestrator,
+    effectiveTaskTitle,
+    comanagedBySessionId: input.comanagedBySessionId,
+  };
   for (const replica of room.agents) {
     const matched = matchReplicaSession(room, replica, input.sessions);
-    if (!isLiveSession(matched)) continue;
-    const isOrch = orchestrator !== null && replica.path === orchestrator.path;
-    if (matched.communication?.kind === "blockedMenu" && matched.communication.visible === true) {
-      hasBlockedMenu = true;
-      blockedMenuMessage ??=
-        matched.communication.message?.trim() || BLOCKED_MENU_FALLBACK_TEXT;
-    }
-    if (
-      replica.isCoordinator &&
-      effectiveTaskTitle !== null &&
-      matched.communication?.kind === "raiseHand" &&
-      matched.communication.visible === true
-    ) {
-      hasRaisedHand = true;
-    }
-    if (!isOrch) {
-      activeWorkers.push(cleanAgentName(replica.name));
-      const workerComanaged = Boolean(input.comanagedBySessionId?.[matched.id]);
-      const workerActivity = sessionActivity(matched, { comanaged: workerComanaged });
-      if (isWorkingActivity(workerActivity) || workerActivity === "comanaged") {
-        anyLiveWorkerWorking = true;
-      }
+    if (isLiveSession(matched)) {
+      recordLiveReplicaSignal(signals, replica, matched, opts);
     }
   }
+  return signals;
+}
 
-  const comanaged =
-    orchestratorSession !== null && Boolean(input.comanagedBySessionId?.[orchestratorSession.id]);
+function resolveWorkgroupStatus(
+  orchestratorSession: Session | null,
+  pendingQuestions: number,
+  signals: WorkgroupReplicaSignals,
+  comanagedBySessionId: BuildMobileRoomRowsInput["comanagedBySessionId"],
+): MobileRoomStatus {
+  if (!isLiveSession(orchestratorSession)) return "exited";
+  const comanaged = Boolean(comanagedBySessionId?.[orchestratorSession.id]);
   const orchActivity = sessionActivity(orchestratorSession, { comanaged });
-
-  let status: MobileRoomStatus;
-  if (!orchestratorLive) {
-    status = "exited";
-  } else if (
+  if (
     pendingQuestions > 0 ||
-    hasBlockedMenu ||
-    hasRaisedHand ||
+    signals.hasBlockedMenu ||
+    signals.hasRaisedHand ||
     orchActivity === "pendingReview"
   ) {
-    status = "needs-you";
-  } else if (
+    return "needs-you";
+  }
+  if (
     isWorkingActivity(orchActivity) ||
     orchActivity === "comanaged" ||
-    anyLiveWorkerWorking
+    signals.anyLiveWorkerWorking
   ) {
-    status = "running";
-  } else {
-    status = "waiting";
+    return "running";
   }
+  return "waiting";
+}
 
-  const stopEntry = ctx.stopEntryByRoomPath.get(normalizedRoomPath);
-  const activityAtMs = maxEpochMs([
+function resolveWorkgroupActivityMs(
+  stopEntry: RoomStopEntry | undefined,
+  orchestrator: AcAgentReplica | null,
+  orchestratorSession: Session | null,
+  snapshot: TaskSnapshot | undefined,
+): number | null {
+  return maxEpochMs([
     stopEntry?.stoppedAt,
     orchestrator ? effectiveLastUserMessageAt(orchestrator) : undefined,
     orchestratorSession?.communication?.updatedAt,
@@ -545,29 +601,84 @@ function buildWorkgroupRow(ctx: RoomRowContext): MobileRoomRow {
     orchestrator ? effectiveManuallyClosedAt(orchestrator) : undefined,
     orchestratorSession?.createdAt,
   ]);
+}
 
-  const rawCtx =
-    orchestratorLive && orchestratorSession
-      ? input.contextPercentBySessionId?.[orchestratorSession.id]
-      : null;
-  const contextPercent =
-    typeof rawCtx === "number" && Number.isFinite(rawCtx) ? Math.round(rawCtx) : null;
+function resolveContextPercent(
+  session: Session | null,
+  contextPercentBySessionId: BuildMobileRoomRowsInput["contextPercentBySessionId"],
+): number | null {
+  if (!isLiveSession(session)) return null;
+  const raw = contextPercentBySessionId?.[session.id];
+  return typeof raw === "number" && Number.isFinite(raw) ? Math.round(raw) : null;
+}
 
+function resolveWorkgroupPreview(opts: {
+  questions: WorkgroupQuestionInfo;
+  blockedMenuMessage: string | null;
+  snapshot: TaskSnapshot | undefined;
+  orchestratorSession: Session | null;
+  lastPrompts: BuildMobileRoomRowsInput["lastPrompts"];
+  status: MobileRoomStatus;
+}): string {
   const questionPreview =
-    pendingQuestions > 0 ? questionSummary?.question?.trim() || null : null;
-  const statusLine = firstNonEmptyLine(snapshot?.status);
-  const lastPrompt = resolveLastPrompt(orchestratorSession, input.lastPrompts);
-  const preview =
+    opts.questions.pendingQuestions > 0
+      ? opts.questions.summary?.question?.trim() || null
+      : null;
+  const statusLine = firstNonEmptyLine(opts.snapshot?.status);
+  const lastPrompt = resolveLastPrompt(opts.orchestratorSession, opts.lastPrompts);
+  return (
     questionPreview ??
-    blockedMenuMessage ??
+    opts.blockedMenuMessage ??
     statusLine ??
     lastPrompt ??
-    (status === "exited" ? EXITED_PREVIEW_TEXT : READY_PREVIEW_TEXT);
+    (opts.status === "exited" ? EXITED_PREVIEW_TEXT : READY_PREVIEW_TEXT)
+  );
+}
 
+function buildWorkgroupRow(ctx: RoomRowContext): MobileRoomRow {
+  const { room, input } = ctx;
+  const normalizedRoomPath = normalizeProjectPathForCompare(room.path);
+  const orchestrator = orchestratorOf(room) ?? null;
+  const orchestratorSession = orchestrator
+    ? matchReplicaSession(room, orchestrator, input.sessions) ?? null
+    : null;
+  const snapshot = input.taskSnapshot?.(room.path);
+  const effectiveTaskTitle = snapshot?.taskTitle?.trim() || room.taskTitle?.trim() || null;
+
+  const questions = resolveWorkgroupQuestions(
+    orchestrator,
+    normalizedRoomPath,
+    input.questionsByRoomKey,
+  );
+  const signals = collectReplicaSignals(room, orchestrator, effectiveTaskTitle, input);
+  const status = resolveWorkgroupStatus(
+    orchestratorSession,
+    questions.pendingQuestions,
+    signals,
+    input.comanagedBySessionId,
+  );
+  const stopEntry = ctx.stopEntryByRoomPath.get(normalizedRoomPath);
+  const activityAtMs = resolveWorkgroupActivityMs(
+    stopEntry,
+    orchestrator,
+    orchestratorSession,
+    snapshot,
+  );
+  const contextPercent = resolveContextPercent(
+    orchestratorSession,
+    input.contextPercentBySessionId,
+  );
+  const preview = resolveWorkgroupPreview({
+    questions,
+    blockedMenuMessage: signals.blockedMenuMessage,
+    snapshot,
+    orchestratorSession,
+    lastPrompts: input.lastPrompts,
+    status,
+  });
   const bridge = orchestratorSession
     ? ctx.bridgesBySessionId.get(orchestratorSession.id)
     : undefined;
-
   const title = effectiveTaskTitle ?? displayRoomName(room.name);
 
   return {
@@ -588,12 +699,12 @@ function buildWorkgroupRow(ctx: RoomRowContext): MobileRoomRow {
     sessionId: orchestratorSession?.id ?? null,
     activityAtMs,
     contextPercent,
-    pendingQuestions,
-    hasBlockingQuestion,
-    hasBlockedMenu,
-    hasRaisedHand,
+    pendingQuestions: questions.pendingQuestions,
+    hasBlockingQuestion: questions.hasBlockingQuestion,
+    hasBlockedMenu: signals.hasBlockedMenu,
+    hasRaisedHand: signals.hasRaisedHand,
     preview,
-    activeWorkers,
+    activeWorkers: signals.activeWorkers,
     agentLabel: resolveAgentLabel(orchestratorSession, orchestrator, input.agents),
     profileBadge: resolveProfileBadge(orchestratorSession, orchestrator),
     telegramBotLabel: bridge?.botLabel ?? null,
