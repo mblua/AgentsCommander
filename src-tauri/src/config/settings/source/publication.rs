@@ -1,3 +1,4 @@
+use super::super::source_read::SourceReadContext;
 use super::coordination::coordination_parent;
 use super::coordination::coordination_publication_error;
 use super::coordination::coordination_read;
@@ -10,11 +11,10 @@ use super::coordination::SourceLocalProgress;
 use super::coordination::SourcePrivateJournal;
 use super::coordination::SourceStoredIntent;
 use super::coordination::SourceWriteContext;
-use super::identity::source_transition_digest;
 use super::inventory::source_inventory_digest;
-use super::read::SourceReadContext;
 use super::read_identity_reference_physical;
 use super::source_bytes_revision;
+use super::source_transition_digest;
 use super::SourceCoordinationError;
 use super::SourceRevision;
 use crate::config::local_config_io::PairCompleteProof as IdentityReferenceCompleteProof;

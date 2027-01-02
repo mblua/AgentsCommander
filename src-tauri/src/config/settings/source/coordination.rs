@@ -4,12 +4,12 @@
 //! `read_source_transition` reports a transition's phase without any write.
 //! Inventory building lives in `source/inventory.rs`; proof checks in `source/proof.rs`.
 
+use super::super::source_read::OriginBinding;
+use super::super::source_read::SourceReadContext;
 use super::super::source_ref::SourceKind;
 use super::super::source_ref::SourceRef;
-use super::identity::source_transition_digest;
-use super::read::OriginBinding;
-use super::read::SourceReadContext;
 use super::source_bytes_revision;
+use super::source_transition_digest;
 use super::SourceCoordinationError;
 use super::SourceIdentityMapping;
 use super::SourceInventoryTarget;

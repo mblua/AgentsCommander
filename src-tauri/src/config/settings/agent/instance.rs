@@ -27,11 +27,13 @@ use super::super::save_error::{
     SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason, SettingsSaveStage,
 };
 use super::super::schema::{AppSettings, CodingAgentProfilesConfig};
-use super::super::source::{refresh_physical_pair_id_hashes, validate_physical_identity_delta};
-use super::{
-    duplicate_profile_document, registered_profile_raw_gate, registered_profiles_for_read,
-    retain_configuration_commands, StartupAgentRows,
+use super::super::source::refresh_physical_pair_id_hashes;
+use super::command::{retain_configuration_commands, StartupAgentRows};
+use super::profile::duplicate_profile_document;
+use super::registered_profile::{
+    registered_profile_raw_gate, registered_profiles_for_read, validate_physical_identity_delta,
 };
+use super::rules::restore_codex_home_carrier;
 use crate::config::instance_artifacts::{
     AGENTS_INSTANCE_FILE_NAME, SETTINGS_LOCAL_OVERRIDE_FILE_NAME,
 };
@@ -39,10 +41,9 @@ use crate::config::instance_artifacts::{
 pub(crate) use overlay::absent_main_overlay_comparison;
 pub(crate) use overlay::{
     prepare_registered_profile_owner, refresh_registered_agent_row_metadata,
-    restore_agents_groups_for_redecode, restore_codex_home_carrier,
-    restrict_split_profile_mutation_rows, retain_selected_legacy_profile_aliases,
-    retain_unknown_registered_agent_fields, validate_registered_overlay_profile_edits,
-    validate_split_canonical_profile_edits,
+    restore_agents_groups_for_redecode, restrict_split_profile_mutation_rows,
+    retain_selected_legacy_profile_aliases, retain_unknown_registered_agent_fields,
+    validate_registered_overlay_profile_edits, validate_split_canonical_profile_edits,
 };
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};

@@ -22,11 +22,11 @@ use super::super::super::project_state as projects;
 use super::super::super::save_error::io_error_kind_as_str;
 use super::super::super::schema::AppSettings;
 use super::super::super::source::{
-    list_active_sources, source_bytes_revision, source_diagnostic, SourceAvailability,
-    SourceCapabilities, SourceReadContext, SourceRevision,
+    source_bytes_revision, SourceAvailability, SourceCapabilities, SourceRevision,
 };
+use super::super::super::source_read::{list_active_sources, source_diagnostic, SourceReadContext};
 use super::super::super::source_ref::{SourceKind, SourceRef, SourceScope};
-use super::super::{
+use super::super::registered_profile::{
     classify_registered_profile_inputs, collect_registered_profile_gate, RegisteredProfileCapture,
 };
 #[cfg(test)]

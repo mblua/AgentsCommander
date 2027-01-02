@@ -10,7 +10,7 @@
 use super::project_path::{empty_project_transaction, ProjectPathsWriteTransaction};
 use super::save_error::SettingsSaveError;
 use super::schema::AppSettings;
-use super::source::SourceReadContext;
+use super::source_read::SourceReadContext;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;

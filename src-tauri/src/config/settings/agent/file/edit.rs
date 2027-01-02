@@ -17,16 +17,21 @@ use super::super::super::owner::{
     OperationOutcome, SettingsOperationGuard, SettingsPublisher, SettingsState,
 };
 use super::super::super::schema::AppSettings;
-use super::super::super::source::validate_configuration_identity_delta;
 use super::super::super::source::{
-    list_active_sources, source_bytes_revision, source_diagnostic, SourceAvailability,
-    SourceReadContext, SourceRevision,
+    source_bytes_revision, validate_configuration_identity_delta, SourceAvailability,
+    SourceRevision,
 };
+use super::super::super::source_read::{list_active_sources, source_diagnostic, SourceReadContext};
 use super::super::super::source_ref::{SourceKind, SourceRef, SourceScope};
-use super::super::{
-    canonical_profile_source, capture_registered_profile_gate, captured_registered_profile_object,
-    normalized_profile_cells, physical_profile_rows, project_physical_profiles,
-    recheck_registered_profile_gate, validate_agent_commands,
+use super::super::catalog::parse_catalog_schema2;
+use super::super::command::validate_agent_commands;
+use super::super::profile::{
+    canonical_profile_source, normalized_profile_cells, physical_profile_rows,
+    project_physical_profiles,
+};
+use super::super::registered_profile::{
+    capture_registered_profile_gate, captured_registered_profile_object,
+    recheck_registered_profile_gate,
 };
 use super::authority::{agent_file_checkpoint, read_agent_file_snapshot, CatalogDraft};
 use super::{
@@ -122,10 +127,8 @@ fn apply_agent_row_edits(
         }
         if index.is_none() && !registered {
             let complete = serde_json::json!({"schemaVersion":2,"agents":[row.clone()]});
-            super::parse_catalog_schema2(
-                &serde_json::to_vec(&complete).map_err(|_| "invalidAgentRow")?,
-            )
-            .map_err(|_| "incompleteNewCatalogRow")?;
+            parse_catalog_schema2(&serde_json::to_vec(&complete).map_err(|_| "invalidAgentRow")?)
+                .map_err(|_| "incompleteNewCatalogRow")?;
         }
         if let Some(index) = index {
             rows[index] = row;

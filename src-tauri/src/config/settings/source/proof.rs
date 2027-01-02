@@ -3,22 +3,22 @@
 //! `SourceInventoryProof` on resume, and checks discovery and classification against it.
 //! Holds no state and writes nothing; capture lives in `source/inventory.rs`.
 
+use super::super::source_read::source_snapshot_from_original;
+use super::super::source_read::LegacyCompatibilityOrigin;
+use super::super::source_read::OriginInputs;
+use super::super::source_read::SourceReadContext;
 use super::super::source_ref::SourceKind;
 use super::coordination::SourceLocalInventory;
 use super::coordination::SourcePrivateJournal;
-use super::identity::source_transition_digest;
 use super::identity_reference_protected_revision;
 use super::inventory::source_inventory_digest;
 use super::inventory::SourceInventoryCapture;
 use super::inventory::SourceInventoryInputs;
 use super::inventory::SourceInventoryProof;
 use super::inventory::SourceOriginalSlotParser;
-use super::read::source_snapshot_from_original;
-use super::read::LegacyCompatibilityOrigin;
-use super::read::OriginInputs;
-use super::read::SourceReadContext;
 use super::read_identity_reference_physical;
 use super::source_bytes_revision;
+use super::source_transition_digest;
 use super::OriginPhysicalInput;
 use super::SourceCoordinationError;
 use super::SourceDiscoveredTargetEvidence;

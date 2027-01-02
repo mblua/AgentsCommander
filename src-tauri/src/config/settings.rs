@@ -27,6 +27,7 @@ mod save;
 mod save_error;
 mod schema;
 mod source;
+mod source_read;
 mod source_ref;
 mod temp_room_agent;
 mod validate;
@@ -59,31 +60,43 @@ pub(crate) use crate::config::local_config_io::{
 #[cfg(test)]
 use crate::pty::backend::SessionBackendKind;
 #[cfg(test)]
+use agent::file::AGENT_FILE_CHECKPOINT;
+pub(crate) use agent::file::{agent_file_projection, AgentFileReadReply, AgentFileReadRequest};
+#[cfg(test)]
+pub(crate) use agent::file::{
+    agent_file_read, list_agent_files, prepare_agent_file_edits, read_agent_file_snapshot,
+    remember_agent_file_locked, save_agent_file_locked,
+};
+pub use agent::file::{
+    AgentFileEdits, AgentFileProfileEdit, AgentFileRow, AgentFileRowAction, AgentFileRowEdit,
+    AgentFileRowKind, AgentFileSaveOutcome, AgentFileSaveReply, AgentFileSourceFormat,
+    AgentFileSourceMenu, AgentFileSourceOption, AgentFileSources, SelectedAgentFileSnapshot,
+};
+#[cfg(test)]
 use agent::{
     absent_main_overlay_comparison, classify_registered_profile_inputs, codex_hooks_review_menu,
     comparable_agent, is_profile_gap, known_agent_field, normalized_profile_cells,
-    refresh_shipped_agent_help_file_with_publish, validate_profile_orphans, AGENT_FILE_CHECKPOINT,
+    refresh_shipped_agent_help_file_with_publish, validate_profile_orphans,
     EMBEDDED_AGENT_HELP_JSON, EMBEDDED_BLOCKING_MENUS_JSON,
 };
 pub(crate) use agent::{
     accept_remote_agent_help_response, accept_remote_blocking_menus_response,
-    agent_file_projection, bootstrap_binding_revision, command_executable_basename,
-    parse_catalog_schema2, physical_profile_sets, validate_agent_command_text, validate_definition,
-    validate_env_rows, validate_idle_burst_config, validate_install_commands, AgentFileReadReply,
-    AgentFileReadRequest, CodingAgentCatalogSchema2, CodingAgentDefinition, IdentityCatalogError,
-    IdleBurstConfig, InstallCommands, REMOTE_AGENT_HELP_MAX_BYTES, REMOTE_BLOCKING_MENUS_MAX_BYTES,
+    bootstrap_binding_revision, command_executable_basename, parse_catalog_schema2,
+    physical_profile_sets, validate_agent_command_text, validate_definition, validate_env_rows,
+    validate_idle_burst_config, validate_install_commands, CodingAgentCatalogSchema2,
+    CodingAgentDefinition, IdentityCatalogError, IdleBurstConfig, InstallCommands,
+    REMOTE_AGENT_HELP_MAX_BYTES, REMOTE_BLOCKING_MENUS_MAX_BYTES,
 };
 #[cfg(test)]
 pub(crate) use agent::{
-    agent_file_read, agent_help_local_path, agent_help_remote_check_path, agent_help_remote_path,
+    agent_help_local_path, agent_help_remote_check_path, agent_help_remote_path,
     agent_help_shipped_path, blocking_menus_local_path, blocking_menus_remote_check_path,
     blocking_menus_remote_path, blocking_menus_shipped_path, bootstrap_identity_revision,
-    export_blocking_menus_to_local_file, list_agent_files, load_local_agent_help_file,
+    export_blocking_menus_to_local_file, load_local_agent_help_file,
     load_local_blocking_menus_file, load_remote_agent_help_file, load_remote_blocking_menus_file,
-    parse_agent_help_file, parse_blocking_menus_file, prepare_agent_file_edits, pretty_json_bytes,
-    read_agent_file_snapshot, read_remote_agent_help_check_stamp,
-    read_remote_blocking_menus_check_stamp, refresh_shipped_agent_help_file,
-    refresh_shipped_blocking_menus_file, remember_agent_file_locked, save_agent_file_locked,
+    parse_agent_help_file, parse_blocking_menus_file, pretty_json_bytes,
+    read_remote_agent_help_check_stamp, read_remote_blocking_menus_check_stamp,
+    refresh_shipped_agent_help_file, refresh_shipped_blocking_menus_file,
     validate_remote_agent_help_file, validate_remote_blocking_menus_file,
     write_remote_agent_help_cache, write_remote_agent_help_check_stamp,
     write_remote_blocking_menus_cache, write_remote_blocking_menus_check_stamp,
@@ -97,11 +110,8 @@ pub use agent::{
     shipped_agent_help, shipped_blocking_menus, validate_agent_commands,
     validate_codex_home_template_value, validate_expanded_codex_home_value,
     validate_preflight_timeout_seconds, validate_preflight_timeouts, validate_user_env_key,
-    AgentFileEdits, AgentFileProfileEdit, AgentFileRow, AgentFileRowAction, AgentFileRowEdit,
-    AgentFileRowKind, AgentFileSaveOutcome, AgentFileSaveReply, AgentFileSourceFormat,
-    AgentFileSourceMenu, AgentFileSourceOption, AgentFileSources, AgentHelpEntry, AgentHelpFile,
-    AgentHelpLink, AgentHelpTip, BlockingMenusFile, BlockingMenusStore, SelectedAgentFileSnapshot,
-    AGENT_HELP_SCHEMA_VERSION, BLOCKING_MENUS_SCHEMA_VERSION,
+    AgentHelpEntry, AgentHelpFile, AgentHelpLink, AgentHelpTip, BlockingMenusFile,
+    BlockingMenusStore, AGENT_HELP_SCHEMA_VERSION, BLOCKING_MENUS_SCHEMA_VERSION,
 };
 pub(crate) use agent_schema::{deserialize_present_command, select_configuration_command};
 pub use agent_schema::{
@@ -233,24 +243,31 @@ pub(crate) use source::{
     read_own_source_journal, source_factory_guard_calls, source_factory_guard_cut_armed,
     source_transition_effect_counts, source_transition_publication_counts,
     source_transition_test_locator, source_transition_test_root, IdentityWriteLease,
-    LegacyOriginUnit, OriginPhysicalInput, PreparedSourceCandidate, SourceInventoryCapture,
-    SourceInventoryInputs, SourceInventoryProof, SourceLocalInventory, SourceLocalProgress,
-    SourceOriginalProofAggregate, SourceReceipt, SourceWriteContext,
+    OriginPhysicalInput, PreparedSourceCandidate, SourceInventoryCapture, SourceInventoryInputs,
+    SourceInventoryProof, SourceLocalInventory, SourceLocalProgress, SourceOriginalProofAggregate,
+    SourceReceipt, SourceWriteContext,
 };
 pub(crate) use source::{
     execute_identity_reference_pair_guarded, identity_reference_pair_paths, pair_identity,
-    read_identity_reference_physical, read_source_snapshot,
-    release_identity_reference_pair_guarded, source_protocol_active, source_transition_digest,
-    source_transition_digest_bytes, verify_identity_reference_pair_guarded,
-    LegacyCompatibilityOrigin, OriginInputs, RawSourceSnapshot, SourceCoordinationError,
+    read_identity_reference_physical, release_identity_reference_pair_guarded,
+    source_protocol_active, source_transition_digest, source_transition_digest_bytes,
+    verify_identity_reference_pair_guarded, SourceCoordinationError,
     SourceDiscoveredTargetEvidence, SourceDiscoveryWitness, SourceIdentityMapping,
-    SourceInventoryTarget, SourceOriginalSlot, SourcePreparationError, SourceReadContext,
+    SourceInventoryTarget, SourceOriginalSlot, SourcePreparationError,
 };
 #[cfg(test)]
 use source::{
     identity_digest, require_source_original_units, source_inventory_digest,
     source_inventory_projection, validate_identity_snapshot_with_digest, SourceMembershipTopology,
     SOURCE_GENERAL_PROTECTED,
+};
+#[cfg(test)]
+use source_read::decode_registered_raw;
+#[cfg(test)]
+pub(crate) use source_read::{list_active_sources, LegacyOriginUnit};
+pub(crate) use source_read::{
+    read_source_snapshot, LegacyCompatibilityOrigin, OriginInputs, RawSourceSnapshot,
+    SourceReadContext,
 };
 pub use source_ref::{SourceFamily, SourceKind, SourceRef, SourceRole, SourceScope};
 #[cfg(test)]
@@ -270,8 +287,6 @@ pub use validate::{
 #[cfg(test)]
 use crate::config::local_overlay::LocalSettingsOverlay;
 #[cfg(test)]
-use agent::legacy_profiles_shape_present;
-#[cfg(test)]
 pub(crate) use agent::{
     adopt_orphaned_profiles, canonical_profile_source, export_agents_to_instance_file,
     project_physical_profiles, retain_configuration_commands,
@@ -283,6 +298,8 @@ use agent::{
     registered_profile_raw_gate, save_agents_instance_file, set_agents_layer_state,
     RegisteredProfileProblemKind,
 };
+#[cfg(test)]
+use agent::{legacy_profiles_shape_present, validate_physical_identity_delta};
 #[cfg(test)]
 use agent_schema::CONFIGURATION_COMMAND_PAIRS;
 #[cfg(test)]
@@ -339,12 +356,9 @@ pub use schema::{resolve_auto_self_clear, AppSettings, CodingAgentProfilesConfig
 #[cfg(test)]
 use serde_json::Value;
 #[cfg(test)]
-use source::{
-    decode_registered_raw, refresh_pair_id_hashes, refresh_physical_pair_id_hashes,
-    source_bytes_revision, validate_physical_identity_delta,
-};
+pub(crate) use source::pair_identity_debug;
 #[cfg(test)]
-pub(crate) use source::{list_active_sources, pair_identity_debug};
+use source::{refresh_pair_id_hashes, refresh_physical_pair_id_hashes, source_bytes_revision};
 #[cfg(test)]
 use std::sync::Arc;
 

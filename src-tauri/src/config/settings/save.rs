@@ -7,18 +7,20 @@
 //! Owns the save op-id counter. Errors live in `save/error.rs`, the file lock in
 //! `save/lock.rs`, narrow disk operations in `save/disk.rs`, the value builder in `save/value.rs`.
 
-use super::agent::registered_profiles_for_read;
-use super::agent::{normalize_agent_order, StartupAgentRows};
+use super::agent::{
+    agents_instance_groups, coding_agent_identity_with_physical_overlay, normalize_agent_order,
+    read_agents_instance_file, registered_profiles_for_read, set_agents_layer_state,
+    StartupAgentRows,
+};
+use super::agents_layer::AgentsLayerState;
 #[cfg(test)]
 use super::atomic_writer::write_value_atomic;
 use super::backup::write_pre_384_v1_backup;
-use super::field::{ProjectWriteMode, FIELD_PROJECT_PATH};
 use super::field::{
-    FIELD_ARCHIVED, FIELD_ARCHIVED_REL, FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL,
-    FIELD_PROJECT_PATH_REL,
+    ProjectWriteMode, FIELD_ARCHIVED, FIELD_ARCHIVED_REL, FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS,
+    FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,
 };
-use super::naming::settings_path;
-use super::naming::AGENTS_INSTANCE_KEYS;
+use super::naming::{agents_instance_path, settings_path, AGENTS_INSTANCE_KEYS};
 use super::project_path::{empty_project_transaction, select_project_source_locked};
 #[cfg(test)]
 use super::reconcile_project_state_to_path;
@@ -31,6 +33,7 @@ use crate::config::instance_artifacts::SETTINGS_FILE_NAME;
 use crate::filesystem::settings_file;
 use serde_json::{Map, Value};
 use std::path::Path;
+use std::sync::Arc;
 
 pub(crate) mod disk;
 mod locked;
@@ -399,4 +402,53 @@ pub(crate) fn validate_non_project_settings(disk: &Map<String, Value>) -> Result
                 "Refusing to overwrite present settings whose non-project fields are invalid: {e}"
             )
         })
+}
+
+/// Refresh clone-based state replacements while borrowing their file lock.
+/// Unavailable raw inputs clear transition evidence rather than retaining a stale seed source.
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "serialized settings are always a JSON object"
+)]
+pub(crate) fn refresh_coding_agent_identity_at_locked_path(
+    settings: &mut AppSettings,
+    path: &Path,
+) {
+    let captured = (|| {
+        let Some(object) =
+            read_disk_object_for_write_typed(path, SettingsSaveStage::PreserveDiskGate)?
+        else {
+            return Ok(None);
+        };
+        let groups = read_agents_instance_file(&agents_instance_path(path));
+        let layer = match &groups {
+            Ok(_) => AgentsLayerState::Readable,
+            Err(reason) => AgentsLayerState::Unreadable {
+                path: agents_instance_path(path),
+                reason: reason.clone(),
+            },
+        };
+        let mut value = Value::Object(object);
+        let groups = groups
+            .ok()
+            .flatten()
+            .map(|groups| agents_instance_groups(&groups))
+            .unwrap_or_default();
+        let physical_groups = groups.keys().cloned().collect::<Vec<_>>();
+        value.as_object_mut().unwrap().extend(groups);
+        let raw = coding_agent_identity_with_physical_overlay(value, path, &physical_groups);
+        Ok::<_, SettingsSaveError>(Some((raw, layer)))
+    })();
+    match captured {
+        Ok(Some((raw, layer))) => {
+            settings.coding_agent_identity_physical = Some(Arc::new(raw));
+            set_agents_layer_state(settings, path, layer);
+        }
+        Ok(None) => settings.coding_agent_identity_physical = None,
+        Err(error) => {
+            log::warn!("[settings] binding physical refresh unavailable: {error:?}");
+            settings.coding_agent_identity_physical = None;
+        }
+    }
 }

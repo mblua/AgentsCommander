@@ -10,7 +10,8 @@ use super::super::agent_schema::{BlockingMenuConfig, BlockingMenuEntry};
 use super::super::naming::settings_path;
 use super::super::overlay::OVERLAY_KEY_AGENTS;
 use super::super::schema::AppSettings;
-use super::{registered_profile_raw_gate, StartupAgentRows};
+use super::command::StartupAgentRows;
+use super::registered_profile::registered_profile_raw_gate;
 use crate::config::instance_artifacts::{
     BLOCKING_MENUS_LOCAL_FILE_NAME, BLOCKING_MENUS_REMOTE_CHECK_FILE_NAME,
     BLOCKING_MENUS_REMOTE_FILE_NAME, BLOCKING_MENUS_SHIPPED_FILE_NAME,

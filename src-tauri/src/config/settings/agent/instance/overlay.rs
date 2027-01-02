@@ -19,12 +19,15 @@ use super::super::super::source::{
     configuration_identity, configuration_identity_debug, raw_entries, refresh_agent_id_hashes,
     refresh_pair_id_hashes,
 };
-use super::super::{
-    canonical_profile_source, comparable_agent, finalize_agent_order, normalized_profile_cells,
-    physical_profile_rows, physical_profile_sets, project_physical_profiles,
-    registered_profiles_for_read, repair_coding_agent_profiles_config,
-    retain_configuration_commands_with_startup, RegisteredProfileDocument, StartupAgentRows,
+use super::super::command::{
+    comparable_agent, retain_configuration_commands_with_startup, StartupAgentRows,
 };
+use super::super::profile::{
+    canonical_profile_source, normalized_profile_cells, physical_profile_rows,
+    physical_profile_sets, project_physical_profiles, repair_coding_agent_profiles_config,
+};
+use super::super::registered_profile::{registered_profiles_for_read, RegisteredProfileDocument};
+use super::super::rules::{finalize_agent_order, restore_codex_home_carrier};
 use crate::config::instance_artifacts::SETTINGS_LOCAL_OVERRIDE_FILE_NAME;
 use crate::config::local_overlay::LocalSettingsOverlay;
 use serde_json::{Map, Value};
@@ -40,35 +43,6 @@ pub(crate) fn restore_agents_groups_for_redecode(written: &mut Value, groups: Ma
         object
             .entry(AGENTS_INSTANCE_KEYS[0])
             .or_insert_with(|| Value::Array(Vec::new()));
-    }
-}
-
-/// Restore only the backend-owned carrier; ordinary profile edits still apply.
-/// Absence in the physical base removes a forged client/overlay carrier.
-pub(crate) fn restore_codex_home_carrier(
-    out: &mut Map<String, Value>,
-    base_profiles: Option<&Value>,
-) {
-    const KEY: &str = "codexHomeKeyByAgent";
-    let carrier = base_profiles
-        .and_then(Value::as_object)
-        .and_then(|profiles| profiles.get(KEY));
-    if carrier.is_some() {
-        out.entry("codingAgentProfiles")
-            .or_insert_with(|| Value::Object(Map::new()));
-    }
-    if let Some(profiles) = out
-        .get_mut("codingAgentProfiles")
-        .and_then(Value::as_object_mut)
-    {
-        match carrier {
-            Some(value) => {
-                profiles.insert(KEY.to_string(), value.clone());
-            }
-            None => {
-                profiles.remove(KEY);
-            }
-        }
     }
 }
 

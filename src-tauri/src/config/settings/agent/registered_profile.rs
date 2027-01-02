@@ -4,8 +4,13 @@
 //! choosing the selected owner, and the byte-equal recheck in `recheck_registered_profile_gate`.
 //! It never writes; callers use the captured documents to authorize their own publication.
 
-use super::super::super::naming::{agents_instance_path, AGENTS_INSTANCE_KEYS};
-use super::{
+use super::super::agent_schema::AgentConfig;
+use super::super::naming::{agents_instance_path, AGENTS_INSTANCE_KEYS};
+use super::super::source::{
+    configuration_identity_preimage, identity_violation_message, physical_identity_violations,
+    PhysicalIdentityViolation,
+};
+use super::profile::{
     duplicate_profile_document, physical_profile_rows, physical_profile_sets,
     project_physical_profiles,
 };
@@ -321,4 +326,61 @@ pub(crate) fn recheck_registered_profile_gate(
 pub(crate) fn registered_profile_raw_gate(path: &Path) -> Result<(), String> {
     let captured = capture_registered_profile_gate(path)?;
     recheck_registered_profile_gate(&captured)
+}
+
+#[allow(
+    clippy::unwrap_used,
+    reason = "both projections always build a JSON object"
+)]
+pub(crate) fn validate_physical_identity_delta(
+    before: &Map<String, Value>,
+    after: &Map<String, Value>,
+    configurations_editable: bool,
+    profiles_editable: bool,
+) -> Result<(), String> {
+    let project = |groups: &Map<String, Value>| {
+        let source = Value::Object(groups.clone());
+        if physical_profile_rows(&source, true).is_err() {
+            Ok(registered_profiles_for_read(&source))
+        } else {
+            project_physical_profiles(&source, true)
+        }
+    };
+    let before_view = project(before)?;
+    let after_view = project(after)?;
+    let old = physical_identity_violations(
+        before_view.as_object().unwrap(),
+        configurations_editable,
+        profiles_editable,
+    )?;
+    let new = physical_identity_violations(
+        after_view.as_object().unwrap(),
+        configurations_editable,
+        profiles_editable,
+    )?;
+    for (signature, (count, error)) in &new {
+        if *count > old.get(signature).map_or(0, |(count, _)| *count) {
+            let mut error = error.clone();
+            // A prepended new row must still name an incumbent from BEFORE.
+            if let PhysicalIdentityViolation::Configuration(pair) = signature {
+                let incumbent = before
+                    .get("agents")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|raw| serde_json::from_value::<AgentConfig>(raw.clone()).ok())
+                    .find(|agent| {
+                        pair.contains(&(
+                            agent.id.clone(),
+                            configuration_identity_preimage(&agent.command, &agent.envs),
+                        ))
+                    });
+                if let Some(incumbent) = incumbent {
+                    error.existing_name = incumbent.label;
+                }
+            }
+            return Err(identity_violation_message(signature, &error, &new));
+        }
+    }
+    Ok(())
 }

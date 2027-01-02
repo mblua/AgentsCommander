@@ -6,27 +6,20 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::super::super::agent_schema::empty_profile_cell;
-use super::super::super::agent_schema::{AgentConfig, CONFIGURATION_COMMAND_PAIRS};
-use super::super::super::agents_layer::AgentsLayerState;
-use super::super::super::naming::agents_instance_path;
+use super::super::super::agent_schema::{
+    empty_profile_cell, AgentConfig, CONFIGURATION_COMMAND_PAIRS,
+};
 use super::super::super::overlay::{
     OVERLAY_DERIVED_ID_CLOSURES, OVERLAY_INELIGIBLE_DISK_KEYS, OVERLAY_INELIGIBLE_LEGACY_KEYS,
 };
 use super::super::super::project_path::{apply_project_decode_to_value, production_instance_base};
 use super::super::super::project_state as projects;
-use super::super::super::save::read_disk_object_for_write_typed;
-use super::super::super::save_error::{SettingsSaveError, SettingsSaveStage};
 use super::super::super::schema::{AppSettings, CodingAgentProfilesConfig};
-use super::super::{
-    agents_instance_groups, read_agents_instance_file, restore_codex_home_carrier,
-    set_agents_layer_state,
-};
+use super::super::rules::restore_codex_home_carrier;
 use crate::config::local_overlay::LocalSettingsOverlay;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
-use std::sync::Arc;
 
 /// Stable, local-only identity of an agent, used to re-bind orphaned
 /// profiles. NOT the per-cell digest: a cell's own hash changes whenever that cell
@@ -212,55 +205,6 @@ pub(crate) fn coding_agent_identity_with_physical_overlay(
         }
     }
     coding_agent_identity_physical_from_raw(&value, physical_groups, &overlay)
-}
-
-/// Refresh clone-based state replacements while borrowing their file lock.
-/// Unavailable raw inputs clear transition evidence rather than retaining a stale seed source.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    reason = "serialized settings are always a JSON object"
-)]
-pub(crate) fn refresh_coding_agent_identity_at_locked_path(
-    settings: &mut AppSettings,
-    path: &Path,
-) {
-    let captured = (|| {
-        let Some(object) =
-            read_disk_object_for_write_typed(path, SettingsSaveStage::PreserveDiskGate)?
-        else {
-            return Ok(None);
-        };
-        let groups = read_agents_instance_file(&agents_instance_path(path));
-        let layer = match &groups {
-            Ok(_) => AgentsLayerState::Readable,
-            Err(reason) => AgentsLayerState::Unreadable {
-                path: agents_instance_path(path),
-                reason: reason.clone(),
-            },
-        };
-        let mut value = Value::Object(object);
-        let groups = groups
-            .ok()
-            .flatten()
-            .map(|groups| agents_instance_groups(&groups))
-            .unwrap_or_default();
-        let physical_groups = groups.keys().cloned().collect::<Vec<_>>();
-        value.as_object_mut().unwrap().extend(groups);
-        let raw = coding_agent_identity_with_physical_overlay(value, path, &physical_groups);
-        Ok::<_, SettingsSaveError>(Some((raw, layer)))
-    })();
-    match captured {
-        Ok(Some((raw, layer))) => {
-            settings.coding_agent_identity_physical = Some(Arc::new(raw));
-            set_agents_layer_state(settings, path, layer);
-        }
-        Ok(None) => settings.coding_agent_identity_physical = None,
-        Err(error) => {
-            log::warn!("[settings] binding physical refresh unavailable: {error:?}");
-            settings.coding_agent_identity_physical = None;
-        }
-    }
 }
 
 /// Canonical identity-only projection of backend physical inputs. Never infer

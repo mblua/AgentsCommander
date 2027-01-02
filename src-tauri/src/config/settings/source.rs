@@ -1,4 +1,6 @@
 use super::agent_schema::ProfileCellConfig;
+#[cfg(test)]
+use super::source_read::SourceReadContext;
 use super::source_ref::{SourceKind, SourceRef};
 use crate::config::coding_agents_catalog::publication as catalog_publication;
 use crate::config::instance_artifacts::CODING_AGENTS_BASE_FILENAME;
@@ -18,7 +20,6 @@ pub(crate) mod inventory;
 pub(crate) mod prepare;
 mod proof;
 pub(crate) mod publication;
-mod read;
 
 #[cfg(test)]
 pub(crate) use coordination::read_own_source_journal;
@@ -38,6 +39,7 @@ pub(crate) use coordination::SourceReceipt;
 pub(crate) use coordination::SourceWriteContext;
 pub use identity::configuration_identity;
 pub(crate) use identity::configuration_identity_debug;
+pub(crate) use identity::configuration_identity_preimage;
 #[cfg(test)]
 pub(crate) use identity::identity_digest;
 pub use identity::identity_persisted_name;
@@ -49,15 +51,14 @@ pub use identity::profile_identity;
 pub use identity::refresh_agent_id_hashes;
 pub(crate) use identity::refresh_pair_id_hashes;
 pub(crate) use identity::refresh_physical_pair_id_hashes;
-pub(crate) use identity::source_transition_digest;
 pub(crate) use identity::validate_configuration_identity_delta;
 pub use identity::validate_identity_snapshot;
 #[cfg(test)]
 pub(crate) use identity::validate_identity_snapshot_with_digest;
-pub(crate) use identity::validate_physical_identity_delta;
 pub use identity::IdentitySnapshotEntry;
 pub use identity::IdentityValidationCode;
 pub use identity::IdentityValidationError;
+pub(crate) use identity::PhysicalIdentityViolation;
 #[cfg(test)]
 pub(crate) use inventory::source_inventory_digest;
 #[cfg(test)]
@@ -84,16 +85,6 @@ pub(crate) use prepare::SourceOriginalProofAggregate;
 pub(crate) use prepare::SOURCE_GENERAL_PROTECTED;
 #[cfg(test)]
 pub(crate) use publication::read_own_source_intent;
-pub(crate) use read::decode_registered_raw;
-pub(crate) use read::list_active_sources;
-pub(crate) use read::read_source_snapshot;
-pub(crate) use read::source_diagnostic;
-pub(crate) use read::LegacyCompatibilityOrigin;
-#[cfg(test)]
-pub(crate) use read::LegacyOriginUnit;
-pub(crate) use read::OriginInputs;
-pub(crate) use read::RawSourceSnapshot;
-pub(crate) use read::SourceReadContext;
 
 pub(crate) fn independent_catalog_path(ac_dir: &Path, kind: SourceKind) -> Option<PathBuf> {
     match kind {
@@ -599,4 +590,18 @@ pub(crate) fn source_transition_test_locator(
     source: &SourceRef,
 ) -> Result<PathBuf, SourcePreparationError> {
     context.locator(source)
+}
+
+#[allow(
+    dead_code,
+    reason = "used by the dormant source transition (#2897) and tests"
+)]
+pub(crate) fn source_transition_digest<T: Serialize>(
+    value: &T,
+) -> Result<String, SourceCoordinationError> {
+    let bytes = serde_json::to_vec(value).map_err(|_| SourceCoordinationError::Invalid)?;
+    let SourceRevision::Bytes { sha256 } = source_bytes_revision(&bytes) else {
+        unreachable!("source_bytes_revision always returns SourceRevision::Bytes")
+    };
+    Ok(sha256)
 }

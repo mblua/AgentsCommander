@@ -1,45 +1,24 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
-use super::super::agent::agents_instance_groups;
-use super::super::agent::decode_physical_catalog;
-use super::super::agent::duplicate_profile_document;
-use super::super::agent::project_physical_profiles;
-use super::super::agent::refresh_physical_source_rows;
-use super::super::agent::registered_profile_raw_gate;
-use super::super::agent_schema::is_valid_profile_letter;
-use super::super::agent_schema::AgentConfig;
-use super::super::agent_schema::CONFIGURATION_COMMAND_PAIRS;
-use super::super::naming::agents_instance_path;
-use super::super::overlay::OVERLAY_DERIVED_ID_CLOSURES;
-use super::super::overlay::OVERLAY_INELIGIBLE_DISK_KEYS;
-use super::super::overlay::OVERLAY_INELIGIBLE_LEGACY_KEYS;
-use super::super::project_path::apply_project_decode_to_value;
-use super::super::project_path::production_instance_base;
-use super::super::project_state as projects;
-use super::super::schema::primary_project_root;
-use super::super::schema::AppSettings;
-use super::super::schema::CodingAgentProfilesConfig;
-use super::super::source_ref::SourceFamily;
-use super::super::source_ref::SourceKind;
-use super::super::source_ref::SourceRef;
-use super::super::source_ref::SourceRole;
-use super::super::source_ref::SourceScope;
-use super::identity::configuration_identity;
-use super::identity::profile_identity;
-use super::identity::refresh_agent_id_hashes;
-use super::identity::refresh_pair_id_hashes;
-use super::identity::validate_identity_snapshot;
-use super::identity::IdentitySnapshotEntry;
-use super::source_bytes_revision;
-use super::ConfigurationRef;
-use super::OriginPhysicalInput;
-use super::SourceAvailability;
-use super::SourceCapabilities;
-use super::SourceDiagnostic;
-use super::SourceOriginalSlot;
-use super::SourcePreparationError;
-use super::SourceRevision;
-use super::SourceSnapshot;
+use super::agent::{
+    agents_instance_groups, decode_physical_catalog, duplicate_profile_document,
+    project_physical_profiles, refresh_physical_source_rows, registered_profile_raw_gate,
+};
+use super::agent_schema::{is_valid_profile_letter, AgentConfig, CONFIGURATION_COMMAND_PAIRS};
+use super::naming::agents_instance_path;
+use super::overlay::{
+    OVERLAY_DERIVED_ID_CLOSURES, OVERLAY_INELIGIBLE_DISK_KEYS, OVERLAY_INELIGIBLE_LEGACY_KEYS,
+};
+use super::project_path::{apply_project_decode_to_value, production_instance_base};
+use super::project_state as projects;
+use super::schema::{primary_project_root, AppSettings, CodingAgentProfilesConfig};
+use super::source::{
+    configuration_identity, independent_catalog_path, profile_identity, refresh_agent_id_hashes,
+    refresh_pair_id_hashes, source_bytes_revision, validate_identity_snapshot, ConfigurationRef,
+    IdentitySnapshotEntry, OriginPhysicalInput, SourceAvailability, SourceCapabilities,
+    SourceDiagnostic, SourceOriginalSlot, SourcePreparationError, SourceRevision, SourceSnapshot,
+};
+use super::source_ref::{SourceFamily, SourceKind, SourceRef, SourceRole, SourceScope};
 use crate::config::instance_artifacts::SETTINGS_FILE_NAME;
 use crate::config::instance_artifacts::SETTINGS_LOCAL_OVERRIDE_FILE_NAME;
 use crate::config::local_overlay::LocalSettingsOverlay;
@@ -161,8 +140,7 @@ impl SourceReadContext {
         } else {
             self.catalog_root.clone()
         };
-        super::independent_catalog_path(&ac, source.kind)
-            .ok_or(SourcePreparationError::ContextUnavailable)
+        independent_catalog_path(&ac, source.kind).ok_or(SourcePreparationError::ContextUnavailable)
     }
 }
 

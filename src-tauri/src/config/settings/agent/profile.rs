@@ -7,7 +7,6 @@
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
 mod identity;
-mod registered;
 
 use super::super::agent_schema::{
     empty_profile_cell, is_valid_profile_letter, ProfileCellConfig, ProfileSlotConfig,
@@ -16,22 +15,14 @@ use super::super::agent_schema::{raw_configuration_command, AgentConfig, CodingA
 use super::super::field::default_profiles_schema_version;
 use super::super::schema::CodingAgentProfilesConfig;
 use super::super::source::{configuration_identity, configuration_identity_debug};
-use super::validate_agent_command_text;
+use super::command::validate_agent_command_text;
 pub use identity::agent_profile_identity;
 pub(crate) use identity::{
     adopt_orphaned_profiles, bootstrap_binding_revision, coding_agent_identity_physical_from_raw,
-    coding_agent_identity_with_physical_overlay, refresh_coding_agent_identity_at_locked_path,
-    write_identity_rows,
+    coding_agent_identity_with_physical_overlay, write_identity_rows,
 };
 #[cfg(test)]
 pub(crate) use identity::{bootstrap_identity_revision, is_profile_gap};
-pub(crate) use registered::{
-    capture_registered_profile_gate, captured_registered_profile_object,
-    classify_registered_profile_inputs, collect_registered_profile_gate,
-    recheck_registered_profile_gate, registered_profile_raw_gate, registered_profiles_for_read,
-    selected_registered_profile_owner, RegisteredProfileCapture, RegisteredProfileDocument,
-    RegisteredProfileProblemKind,
-};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
