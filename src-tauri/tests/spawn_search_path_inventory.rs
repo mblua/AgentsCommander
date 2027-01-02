@@ -635,9 +635,9 @@ const INVENTORY: &[Row] = &[
     ),
     (
         "src-tauri/src/pty/local_backend/tests/detached_work.rs",
-        3,
+        2,
         0,
-        &[(TestOnly, 3)],
+        &[(TestOnly, 2)],
     ),
     (
         "src-tauri/src/pty/local_backend/tests/unleash_git_brakes.rs",

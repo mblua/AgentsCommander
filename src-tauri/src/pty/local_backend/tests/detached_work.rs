@@ -56,6 +56,7 @@ fn supported() {
         "kernel lacks /proc children"
     );
 }
+#[track_caller]
 fn until(seconds: u64, mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(seconds);
     while !ready() {
@@ -93,12 +94,14 @@ impl Session {
     fn mark(&self, name: &str) {
         fs::write(self.path(name), "").unwrap();
     }
+    #[track_caller]
     fn marker(&self, name: &str) {
         until(5, || {
             assert!(!self.path("err").exists(), "python3 missing");
             self.path(name).exists()
         });
     }
+    #[track_caller]
     fn pid(&self, name: &str) -> u32 {
         self.marker(name);
         let mut pid = None;
@@ -115,6 +118,7 @@ impl Session {
     fn probe(&self, q: Option<&WorkQuery>) -> DetachedWork {
         self.backend.detached_work(self.id, q).unwrap()
     }
+    #[track_caller]
     fn busy(&self, seconds: u64) {
         until(seconds, || {
             assert!(!self.path("err").exists(), "setsid missing");
@@ -232,19 +236,7 @@ fn sender_stand_in() {
         return;
     }
     let mut extra = None;
-    if here("fake") {
-        let args = fs::read_to_string("launch").unwrap();
-        extra = Some(
-            Command::new(fs::read_to_string("binary").unwrap())
-                .current_dir("child")
-                .args(args.split('\n'))
-                .spawn()
-                .unwrap(),
-        );
-        fs::write("fakepid", std::process::id().to_string()).unwrap();
-    } else {
-        fs::write("ready", std::process::id().to_string()).unwrap();
-    }
+    fs::write("ready", std::process::id().to_string()).unwrap();
     until(30, || {
         if here("worker") && extra.is_none() {
             let child = Command::new("sleep").arg("20").spawn().unwrap();
@@ -254,9 +246,7 @@ fn sender_stand_in() {
         here("release")
     });
     if let Some(mut child) = extra {
-        if here("worker") {
-            let _ = child.kill();
-        }
+        let _ = child.kill();
         child.wait().unwrap();
     }
 }
@@ -270,31 +260,31 @@ fn check_sender(pid: u32, exe: &Path) {
     );
     assert!(matches!(read_node(pid,None),NodeRead::Node(n) if !matches!(n.state,'Z'|'X')));
 }
+/// The process sleeps in the system call that waits for a child, as a shell in `wait` does.
+fn in_do_wait(pid: u32) -> bool {
+    matches!(read_node(pid, None), NodeRead::Node(n) if n.state == 'S')
+        && fs::read_to_string(format!("/proc/{pid}/wchan")).is_ok_and(|s| s == "do_wait")
+}
+/// In the case `fake`, the shell is a copy of `/bin/bash`: same name and behavior, another file.
 const LAUNCH: &str = r#"import os,sys,subprocess,time,shutil
 exe,case=sys.argv[1:3]
 args=sys.argv[3:]
 open("standin","w").close()
-if case in ("wait","compute"):
+if case in ("wait","compute","fake"):
+    shell="/bin/bash"
+    if case=="fake":
+        os.mkdir("copy")
+        shell=shutil.copy(shell,"copy/bash")
     tail='wait "$!"'
     if case=="compute":
         tail='echo x > computing; while [[ ! -f release ]]; do ((i++)); done; wait'
-    p=subprocess.Popen(["/bin/bash","-c",'"$@" & '+tail,"bash",exe,*args])
+    p=subprocess.Popen([shell,"-c",'"$@" & '+tail,"bash",exe,*args])
     open("parent","w").write(str(p.pid))
 elif case=="python":
     p=subprocess.Popen([sys.executable,"-c",'''import sys,subprocess
 p=subprocess.Popen(sys.argv[1:])
 while p.poll() is None: pass''',exe,*args])
     open("parent","w").write(str(p.pid))
-elif case=="fake":
-    os.mkdir("parentdir")
-    shutil.copy(exe,"parentdir/bash")
-    os.mkdir("parentdir/child")
-    open("parentdir/child/standin","w").close()
-    for name,value in (("fake",""),("launch","\n".join(args)),("binary",exe),("standin","")):
-        open("parentdir/"+name,"w").write(value)
-    os.chdir("parentdir")
-    p=subprocess.Popen(["./bash","--exact",args[2]])
-    open("../parent","w").write(str(p.pid))
 else:
     p=subprocess.Popen([exe,*args])
 if case=="parallel":
@@ -352,11 +342,7 @@ fn a_waiting_sender_alone_is_clear_and_parallel_work_is_busy() {
             args.push(case);
         }
         let s = Session::spawn("python3", LAUNCH, &args);
-        let pid = s.pid(if case == "fake" {
-            "parentdir/child/ready"
-        } else {
-            "ready"
-        });
+        let pid = s.pid("ready");
         check_sender(pid, &exe);
         match case {
             "parallel" => {
@@ -385,6 +371,9 @@ fn a_waiting_sender_alone_is_clear_and_parallel_work_is_busy() {
                 if case == "compute" {
                     s.marker("computing");
                 }
+                if matches!(case, "wait" | "fake") {
+                    until(5, || in_do_wait(parent));
+                }
                 for pass in 0..2 {
                     let NodeRead::Node(n) = read_node(parent, None) else {
                         panic!("parent missing")
@@ -392,6 +381,9 @@ fn a_waiting_sender_alone_is_clear_and_parallel_work_is_busy() {
                     assert_eq!(n.children, [pid]);
                     if case == "wait" {
                         assert!(n.waiting, "expected S and do_wait");
+                    }
+                    if case == "fake" {
+                        assert!(!n.waiting, "a copy of bash is not bash");
                     }
                     if pass == 0 {
                         s.stable(Some(&q), (case != "wait").then_some(parent));
@@ -401,10 +393,6 @@ fn a_waiting_sender_alone_is_clear_and_parallel_work_is_busy() {
             _ => s.stable(Some(&q), Some(pid)),
         }
         check_sender(pid, &exe);
-        if case == "fake" {
-            s.mark("parentdir/child/release");
-            s.mark("parentdir/release");
-        }
         s.mark("release");
         until(5, || !Path::new(&format!("/proc/{pid}")).exists());
     }
@@ -543,11 +531,19 @@ fn a_deny_or_an_invalid_variable_beats_a_helper_pattern() {
         assert_eq!(approvals.allows(&path, id), expected, "{case}");
     }
 }
+/// What the service and the helper do. They are a copy of `/bin/bash` (1.2 MB) with another
+/// name, not of this test binary (1.4 GB). `read` waits on the peer and starts no process.
+const STAND_IN: &str = r#"echo $$ > ready
+while [[ ! -f release ]]; do
+  if [[ -f worker && -z $child ]]; then sleep 20 & child=$!; echo "$child" > workerpid; fi
+  read -r -t 0.05
+done
+if [[ -n $child ]]; then kill "$child"; wait "$child"; fi
+exit 0"#;
 const SERVER: &str = r#"import subprocess,sys,socket,time,os
 a,b=socket.socketpair()
 x,y=socket.socketpair()
-open("standin","w").close()
-p=subprocess.Popen([sys.argv[1],"--exact",sys.argv[2]],
+p=subprocess.Popen([sys.argv[1],"-c",sys.argv[2]],
     stdin=a if sys.argv[3]=="socket" else subprocess.PIPE)
 a.close()
 while not os.path.exists("ready"): time.sleep(.01)
@@ -569,7 +565,7 @@ fn approved_services() {
         let mut q = query();
         q.scope = Some(scope(dir));
         for mode in ["socket", "pipe", "replacement"] {
-            let s = Session::spawn("python3", SERVER, &[path.to_str().unwrap(), SENDER, mode]);
+            let s = Session::spawn("python3", SERVER, &[path.to_str().unwrap(), STAND_IN, mode]);
             let pid = s.pid("ready");
             s.stable(Some(&q), None);
             let mut other = q.clone();
@@ -600,12 +596,11 @@ fn approved_services() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(SERVICE);
     fs::create_dir(dir.path().join("agent")).unwrap();
-    let exe = std::env::current_exe().unwrap();
-    fs::copy(&exe, &path).unwrap();
+    fs::copy("/bin/bash", &path).unwrap();
     let rule = rule(&scope(dir.path()), &path);
     let owner = Uuid::new_v4().to_string();
     fs::write(dir.path().join("owner"), &owner).unwrap();
-    let result = Command::new(exe)
+    let result = Command::new(std::env::current_exe().unwrap())
         .env("AC_TEST_SERVICE_OWNER", owner)
         .args([
             "--exact",
@@ -626,7 +621,7 @@ fn a_configured_helper_is_ignored_only_while_it_is_an_idle_attached_child() {
     supported();
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("acme-helper");
-    fs::copy(std::env::current_exe().unwrap(), &path).unwrap();
+    fs::copy("/bin/bash", &path).unwrap();
     let with = |patterns: &[&str]| {
         let mut scope = scope(dir.path());
         scope.helper_patterns = patterns.iter().map(|p| p.to_string()).collect();
@@ -637,7 +632,7 @@ fn a_configured_helper_is_ignored_only_while_it_is_an_idle_attached_child() {
     };
     let q = with(&["(", "acme-.*"]);
     for mode in ["socket", "pipe", "replacement"] {
-        let s = Session::spawn("python3", SERVER, &[path.to_str().unwrap(), SENDER, mode]);
+        let s = Session::spawn("python3", SERVER, &[path.to_str().unwrap(), STAND_IN, mode]);
         let pid = s.pid("ready");
         s.stable(Some(&q), None);
         for patterns in [&[][..], &["acme"], &[SERVICE], &["("]] {
