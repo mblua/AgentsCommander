@@ -83,7 +83,7 @@ impl Session {
         let backend = test_backend();
         let mut spec = spawn_spec(cmd, dir.path());
         spec.args = vec!["-c".into(), script.into()];
-        spec.args.extend(args.iter().map(|s| s.to_string()));
+        spec.args.extend(args.iter().copied().map(str::to_owned));
         let id = spec.id;
         backend.spawn_sync(spec).expect("spawn own PTY");
         Self { backend, id, dir }

@@ -868,103 +868,129 @@ fn assert_ws_event(rx: &mut tokio::sync::mpsc::Receiver<WsOutMsg>, event: &str, 
     assert_eq!(msg["payload"], payload);
 }
 
+struct RefreshHarness<'a> {
+    handle: &'a tauri::AppHandle,
+    state: &'a SettingsState,
+    rx: tokio::sync::mpsc::Receiver<WsOutMsg>,
+    desktop: std::sync::mpsc::Receiver<Value>,
+    original: std::sync::mpsc::Receiver<Value>,
+}
+
+impl RefreshHarness<'_> {
+    async fn assert_reopen(
+        &mut self,
+        t: &SettingsFileTarget,
+        sidecar: &std::path::Path,
+        (path, raw): (&str, &str),
+        late: bool,
+    ) {
+        for window in 0..2 {
+            let opt = Some(t.clone());
+            let result =
+                open_project_inner_with_event_and_settings_path(self.handle, self.state, path, opt)
+                    .await
+                    .unwrap();
+            if late && window == 0 {
+                assert!(result.registered);
+                let obj: Value = serde_json::from_slice(&std::fs::read(sidecar).unwrap()).unwrap();
+                let list = obj["projectPaths"].as_array().unwrap();
+                assert!(list.contains(&json!(path)) && list.contains(&json!(raw)));
+            }
+        }
+        if late {
+            let opt = Some(t.clone());
+            project_registry::remove_with_event(self.handle, self.state, raw, opt)
+                .await
+                .unwrap();
+            assert!(self.desktop.try_recv().is_err() && self.rx.try_recv().is_err());
+        }
+    }
+
+    async fn assert_follow_up(&mut self, t: &SettingsFileTarget, p: &str, init: usize, late: bool) {
+        use crate::phone::events::MailboxRequestEvents;
+        let mut payload = registration_payload(p);
+        payload.reason = "agent-created".into();
+        assert!(self.handle.project_refresh(&payload));
+        assert_eq!(self.original.try_recv().unwrap(), json!(payload));
+        assert_eq!(rose_count(self.state, t).await, init + 1);
+        assert_ws_event(&mut self.rx, "ac_project_refresh_requested", json!(payload));
+        assert!(self.desktop.try_recv().is_err() && self.rx.try_recv().is_err());
+        if late {
+            let opt = Some(t.clone());
+            project_registry::remove_with_event(self.handle, self.state, p, opt)
+                .await
+                .unwrap();
+            assert_eq!(self.desktop.try_recv().unwrap(), json!({}));
+            let ev = recv_ws_event(&mut self.rx);
+            assert_eq!(ev["event"], "project_registry_changed");
+            assert_eq!(rose_count(self.state, t).await, init);
+            assert!(self.desktop.try_recv().is_err() && self.rx.try_recv().is_err());
+        }
+    }
+
+    async fn assert_case(&mut self, initial: usize, snapshot: usize, alias: bool) {
+        use crate::commands::config::settings_snapshot_helper;
+        use crate::phone::events::MailboxRequestEvents;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let file = crate::config::settings::settings_fixture_path(root);
+        let target = SettingsFileTarget::for_test_path(&file);
+        let (path, raw) = refresh_project_paths(root, alias);
+        let mut paths = vec![rose_project(&root.join("other"))];
+        paths.truncate(initial);
+        std::fs::write(&file, br#"{"defaultShell":"sh","defaultShellArgs":[]}"#).unwrap();
+        let sc = root.join("project-paths.json");
+        let write = |paths: &[String]| {
+            std::fs::write(&sc, json!({"projectPaths":paths}).to_string()).unwrap();
+        };
+        write(&paths);
+        *self.state.write().await = AppSettings {
+            project_paths: paths.clone(),
+            ..Default::default()
+        };
+        assert_eq!(rose_count(self.state, &target).await, initial);
+        paths.push(raw.clone());
+        write(&paths);
+        let payload = registration_payload(&path);
+        let refresh = || settings_snapshot_helper(self.state, Some(target.clone()));
+        if snapshot == 0 {
+            refresh().await;
+            assert!(self.state.read().await.project_paths.contains(&path));
+        }
+        assert!(self.handle.project_refresh(&payload));
+        assert_eq!(self.original.try_recv().unwrap(), json!(payload));
+        assert_eq!(self.desktop.try_recv().unwrap(), json!({}));
+        assert_ws_event(&mut self.rx, "project_registry_changed", json!({}));
+        assert_ws_event(&mut self.rx, "ac_project_refresh_requested", json!(payload));
+        assert!(self.rx.try_recv().is_err());
+        assert_eq!(rose_count(self.state, &target).await, initial + 1);
+        if snapshot == 1 {
+            refresh().await;
+        }
+        let late = alias && snapshot == 2;
+        self.assert_reopen(&target, &sc, (&path, &raw), late).await;
+        if snapshot == 2 {
+            refresh().await;
+        }
+        self.assert_follow_up(&target, &path, initial, late).await;
+    }
+}
+
 #[tokio::test]
 async fn project_refresh_snapshot_reopen_order_and_alias() {
-    use crate::commands::config::settings_snapshot_helper;
-    use crate::phone::events::MailboxRequestEvents;
-    let (app, state, mut rx, _, _) = archive_command_app(AppSettings::default());
+    let (app, state, rx, _, _) = archive_command_app(AppSettings::default());
     let handle = app.handle();
-    let desktop = registry_listener(handle, "project_registry_changed");
-    let original = registry_listener(handle, "ac_project_refresh_requested");
-    for initial in 0..=1 {
-        for snapshot in 0..=2 {
-            for alias in [false, true]
-                .into_iter()
-                .filter(|alias| !alias || cfg!(unix))
-            {
-                let temp = tempfile::tempdir().unwrap();
-                let root = temp.path();
-                let file = crate::config::settings::settings_fixture_path(root);
-                let target = SettingsFileTarget::for_test_path(&file);
-                let (path, raw) = refresh_project_paths(root, alias);
-                let mut paths = vec![rose_project(&root.join("other"))];
-                paths.truncate(initial);
-                std::fs::write(&file, br#"{"defaultShell":"sh","defaultShellArgs":[]}"#).unwrap();
-                let sidecar = root.join("project-paths.json");
-                let write = |paths: &[String]| {
-                    std::fs::write(&sidecar, json!({"projectPaths":paths}).to_string()).unwrap();
-                };
-                write(&paths);
-                *state.write().await = AppSettings {
-                    project_paths: paths.clone(),
-                    ..Default::default()
-                };
-                assert_eq!(rose_count(&state, &target).await, initial);
-                paths.push(raw.clone());
-                write(&paths);
-                let mut payload = registration_payload(&path);
-                let refresh = || settings_snapshot_helper(&state, Some(target.clone()));
-                if snapshot == 0 {
-                    refresh().await;
-                    assert!(state.read().await.project_paths.contains(&path));
-                }
-                assert!(handle.project_refresh(&payload));
-                assert_eq!(original.try_recv().unwrap(), json!(payload));
-                assert_eq!(desktop.try_recv().unwrap(), json!({}));
-                assert_ws_event(&mut rx, "project_registry_changed", json!({}));
-                assert_ws_event(&mut rx, "ac_project_refresh_requested", json!(payload));
-                assert!(rx.try_recv().is_err());
-                assert_eq!(rose_count(&state, &target).await, initial + 1);
-                if snapshot == 1 {
-                    refresh().await;
-                }
-                for window in 0..2 {
-                    let result = open_project_inner_with_event_and_settings_path(
-                        handle,
-                        &state,
-                        &path,
-                        Some(target.clone()),
-                    )
-                    .await
-                    .unwrap();
-                    if alias && snapshot == 2 && window == 0 {
-                        assert!(result.registered);
-                        let obj: Value =
-                            serde_json::from_slice(&std::fs::read(&sidecar).unwrap()).unwrap();
-                        let list = obj["projectPaths"].as_array().unwrap();
-                        assert!(list.contains(&json!(path)) && list.contains(&json!(raw)));
-                    }
-                }
-                if alias && snapshot == 2 {
-                    project_registry::remove_with_event(handle, &state, &raw, Some(target.clone()))
-                        .await
-                        .unwrap();
-                    assert!(desktop.try_recv().is_err() && rx.try_recv().is_err());
-                }
-                if snapshot == 2 {
-                    refresh().await;
-                }
-                payload.reason = "agent-created".into();
-                assert!(handle.project_refresh(&payload));
-                assert_eq!(original.try_recv().unwrap(), json!(payload));
-                assert_eq!(rose_count(&state, &target).await, initial + 1);
-                assert_ws_event(&mut rx, "ac_project_refresh_requested", json!(payload));
-                assert!(desktop.try_recv().is_err() && rx.try_recv().is_err());
-                if alias && snapshot == 2 {
-                    project_registry::remove_with_event(
-                        handle,
-                        &state,
-                        &path,
-                        Some(target.clone()),
-                    )
-                    .await
-                    .unwrap();
-                    assert_eq!(desktop.try_recv().unwrap(), json!({}));
-                    assert_eq!(recv_ws_event(&mut rx)["event"], "project_registry_changed");
-                    assert_eq!(rose_count(&state, &target).await, initial);
-                    assert!(desktop.try_recv().is_err() && rx.try_recv().is_err());
-                }
-            }
+    let mut harness = RefreshHarness {
+        handle,
+        state: &state,
+        rx,
+        desktop: registry_listener(handle, "project_registry_changed"),
+        original: registry_listener(handle, "ac_project_refresh_requested"),
+    };
+    let aliases: &[bool] = if cfg!(unix) { &[false, true] } else { &[false] };
+    for (initial, snapshot) in [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)] {
+        for &alias in aliases {
+            harness.assert_case(initial, snapshot, alias).await;
         }
     }
 }

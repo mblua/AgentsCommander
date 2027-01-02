@@ -681,6 +681,57 @@ fn board_archive_status_skips_blocking_and_preserves_history() {
     assert_eq!(status_json(&store), before);
 }
 
+fn resolve_archive_owner(
+    path: &Path,
+    mode: &str,
+    case: (&str, &str, &str, &str),
+) -> std::io::Result<PathBuf> {
+    let (alias, _, canonical, neighbor) = case;
+    if path == Path::new(neighbor) {
+        return Ok(if mode == "chain" {
+            alias.into()
+        } else {
+            path.to_owned()
+        });
+    }
+    assert_eq!(path.to_str().unwrap(), alias);
+    match mode {
+        "failed" => Err(std::io::Error::other("gone")),
+        "different" => Ok(PathBuf::from(neighbor)),
+        "repaired" => Ok(PathBuf::from(canonical)),
+        _ => panic!("unexpected resolution"),
+    }
+}
+
+fn assert_archive_owner_mode(roots: &[String; 4], mode: &str, case: (&str, &str, &str, &str)) {
+    let (alias, real, _, neighbor) = case;
+    let mut calls = Vec::new();
+    let mut resolve = |path: &Path| {
+        calls.push(path.to_str().unwrap().to_owned());
+        resolve_archive_owner(path, mode, case)
+    };
+    let registry = if mode == "empty" {
+        vec![]
+    } else {
+        vec![real.into()]
+    };
+    let valid = matches!(mode, "valid" | "chain");
+    let aliases = if valid { vec![alias.into()] } else { vec![] };
+    let mut archived = ArchivedProjects::from_paths(&registry, &aliases, &mut resolve);
+    archived.prepare(roots.iter().map(String::as_str), &mut resolve);
+    let expected = match mode {
+        "empty" => vec![],
+        "valid" | "chain" => vec![neighbor],
+        _ => vec![alias, neighbor],
+    };
+    assert_eq!(calls, expected);
+    for root in &roots[..2] {
+        assert_eq!(archived.excludes(root), valid || mode == "repaired");
+    }
+    assert_eq!(archived.excludes(&roots[2]), mode != "empty");
+    assert!(!archived.excludes(&roots[3]));
+}
+
 #[test]
 fn board_archive_resolves_only_distinct_unverified_native_owners() {
     #[cfg(unix)]
@@ -700,7 +751,8 @@ fn board_archive_resolves_only_distinct_unverified_native_owners() {
             r"\\host\share\neighbor\foo",
         ),
     ];
-    for (alias, real, canonical, neighbor) in cases {
+    for case in cases {
+        let (alias, real, _, neighbor) = case;
         let roots = [
             format!("{alias}/.ac/room-one/__agent_a"),
             format!("{alias}/.ac/wg-two/__agent_b"),
@@ -708,44 +760,7 @@ fn board_archive_resolves_only_distinct_unverified_native_owners() {
             format!("{neighbor}/.ac/_agent_a"),
         ];
         for mode in ["valid", "repaired", "failed", "different", "empty", "chain"] {
-            let mut calls = Vec::new();
-            let mut resolve = |path: &Path| {
-                calls.push(path.to_str().unwrap().to_owned());
-                if path == Path::new(neighbor) {
-                    return Ok(if mode == "chain" {
-                        alias.into()
-                    } else {
-                        path.to_owned()
-                    });
-                }
-                assert_eq!(path.to_str().unwrap(), alias);
-                match mode {
-                    "failed" => Err(std::io::Error::other("gone")),
-                    "different" => Ok(PathBuf::from(neighbor)),
-                    "repaired" => Ok(PathBuf::from(canonical)),
-                    _ => panic!("unexpected resolution"),
-                }
-            };
-            let registry = if mode == "empty" {
-                vec![]
-            } else {
-                vec![real.into()]
-            };
-            let valid = matches!(mode, "valid" | "chain");
-            let aliases = if valid { vec![alias.into()] } else { vec![] };
-            let mut archived = ArchivedProjects::from_paths(&registry, &aliases, &mut resolve);
-            archived.prepare(roots.iter().map(String::as_str), &mut resolve);
-            let expected = match mode {
-                "empty" => vec![],
-                "valid" | "chain" => vec![neighbor],
-                _ => vec![alias, neighbor],
-            };
-            assert_eq!(calls, expected);
-            for root in &roots[..2] {
-                assert_eq!(archived.excludes(root), valid || mode == "repaired");
-            }
-            assert_eq!(archived.excludes(&roots[2]), mode != "empty");
-            assert!(!archived.excludes(&roots[3]));
+            assert_archive_owner_mode(&roots, mode, case);
         }
     }
 }
