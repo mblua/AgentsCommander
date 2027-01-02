@@ -918,9 +918,16 @@ async fn privacy_seam_observation_counter() {
             .unwrap();
         assert_eq!(seam_observation_entry_count(), 3);
         let ordinary_logs = inject_lines(&log);
+        let sentinel_row = format!("<screen> chars={} ", ROW_SENTINEL.chars().count());
+        let observed = |l: &&String| l.contains(&sentinel_row);
+        assert_eq!(
+            ordinary_logs.iter().filter(observed).count(),
+            3,
+            "control must observe the sentinel row: {ordinary_logs:?}"
+        );
         assert!(
-            ordinary_logs.iter().any(|l| l.contains(ROW_SENTINEL)),
-            "control must capture sentinel row: {ordinary_logs:?}"
+            !ordinary_logs.iter().any(|l| l.contains(ROW_SENTINEL)),
+            "the text of a row stays out of the log: {ordinary_logs:?}"
         );
         assert!(
             ordinary_logs.iter().any(|l| l.contains("codex")),

@@ -456,6 +456,7 @@ fn invoke_handler(
         c::pty::preview_watcher_pattern, c::pty::preview_watcher_reach, c::config::get_settings,
         c::config::list_agent_file_sources, c::config::read_agent_file_source,
         c::config::save_agent_file_source, c::config::remember_agent_file_source,
+        c::config::preview_response_close_helper,
         c::config::get_agent_help, c::config::get_coding_agent_catalog,
         c::config::get_coding_agent_welcome_status, c::config::install_coding_agent,
         c::config::get_coding_agent_catalog_report, c::config::list_reseedable_agent_commands,
@@ -518,11 +519,10 @@ fn invoke_handler(
         c::ac_discovery::list_archived_projects, c::ac_discovery::discover_project,
         c::ac_discovery::get_project_file_difference, c::project_settings::get_project_groups,
         c::project_settings::get_project_color_palette,
-        c::project_settings::edit_project_color_palette,
-        c::project_settings::get_project_color, c::project_settings::set_project_color,
-        c::project_settings::update_project_groups, c::non_stop::non_stop_report,
-        c::ipc_blackbox::ipc_blackbox_enabled, c::ipc_blackbox::ipc_blackbox_report,
-        c::ac_discovery::keep_custom_context_template,
+        c::project_settings::edit_project_color_palette, c::project_settings::get_project_color,
+        c::project_settings::set_project_color, c::project_settings::update_project_groups,
+        c::non_stop::non_stop_report, c::ipc_blackbox::ipc_blackbox_enabled,
+        c::ipc_blackbox::ipc_blackbox_report, c::ac_discovery::keep_custom_context_template,
         c::ac_discovery::overwrite_context_template_with_default,
         c::ac_discovery::get_replica_context_files, c::ac_discovery::set_replica_context_files,
         c::loops::create_loop, c::loops::update_loop, c::loops::delete_loop, c::loops::toggle_loop,
@@ -903,8 +903,7 @@ impl app_run::exit::ExitHost for tauri::AppHandle {
 fn log_native_close(host: &tauri::AppHandle, stage: &str, details: std::fmt::Arguments<'_>) {
     let claim = host
         .try_state::<Arc<QuitGate>>()
-        .map(|gate| gate.exit_snapshot())
-        .unwrap_or_else(|| "unknown".into());
+        .map_or_else(|| "unknown".into(), |gate| gate.exit_snapshot());
     log::info!(
         "[main-close] pid={} source=native stage={stage} claim={claim} {details}",
         std::process::id()

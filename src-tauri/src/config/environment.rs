@@ -108,8 +108,8 @@ pub(crate) fn resume_expansion_value(name: &str) -> Result<String, std::env::Var
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn response_close_services() -> Option<String> {
-    std::env::var("AC_RESPONSE_CLOSE_SERVICES").ok()
+pub(crate) fn response_close_services() -> Result<String, std::env::VarError> {
+    std::env::var("AC_RESPONSE_CLOSE_SERVICES")
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ pub(crate) mod file;
 mod help;
 mod instance;
 mod profile;
+pub(crate) mod response_close_helper;
 
 use super::agent_schema::{AgentBackendConfig, AgentConfig, CodingAgentEnv};
 use super::schema::AppSettings;
@@ -108,6 +109,17 @@ pub use profile::{agent_profile_identity, repair_coding_agent_profiles_config};
 pub(crate) use profile::{bootstrap_identity_revision, is_profile_gap, validate_profile_orphans};
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
+
+impl AppSettings {
+    /// Enabled response-close helper patterns of exactly this coding agent.
+    pub(crate) fn response_close_helper_patterns(&self, agent_id: Option<&str>) -> Vec<String> {
+        self.agents
+            .iter()
+            .find(|agent| Some(agent.id.as_str()) == agent_id)
+            .map(|agent| agent.response_close_helpers.enabled_patterns())
+            .unwrap_or_default()
+    }
+}
 
 /// #2306 P1 - sort `agents` into their effective order and rewrite every
 /// `order` as a unique contiguous `0..n-1` value.

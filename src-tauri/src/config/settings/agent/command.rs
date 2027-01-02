@@ -237,6 +237,7 @@ pub(crate) fn known_agent_field(key: &str) -> bool {
             | "instructionsMaxBytes"
             | "configSeed"
             | "contextRegex"
+            | "responseCloseHelpers"
             | "blockingMenus"
             | "order"
             | "backend"

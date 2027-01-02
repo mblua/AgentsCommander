@@ -43,14 +43,13 @@ export interface MountedTitlebar extends TransportControl {
 
 export const cleanups: Array<() => void> = [];
 
+const defaultState = (overrides: Partial<WebServerOwnedStatus>): WebServerOwnedStatus["state"] => {
+  if (overrides.owned) return "ownedRunning";
+  return overrides.externalListening ? "externalListening" : "stopped";
+};
+
 export const status = (overrides: Partial<WebServerOwnedStatus> = {}): WebServerOwnedStatus => {
-  const state =
-    overrides.state ??
-    (overrides.owned
-      ? "ownedRunning"
-      : overrides.externalListening
-        ? "externalListening"
-        : "stopped");
+  const state = overrides.state ?? defaultState(overrides);
   const owned = overrides.owned ?? ["starting", "ownedRunning", "stopping"].includes(state);
   const externalListening = overrides.externalListening ?? state === "externalListening";
   const listening =

@@ -15,6 +15,7 @@ use crate::commands::session::create::admission::with_create_resource_region;
 use crate::commands::session::create::contracts::CreateBodyContext;
 use crate::commands::session::create::contracts::CreateCompletion;
 use crate::commands::session::create::contracts::DeferredCreateOutput;
+use crate::commands::session::create::contracts::LaunchResumeMode;
 use crate::commands::session::create::contracts::PublicationInput;
 use crate::commands::session::create::publication::register_session_samplers;
 use crate::commands::session::lifecycle::LifecycleEntryAuthority;
@@ -57,9 +58,7 @@ pub(crate) async fn complete<'a: 'b, 'b, R: tauri::Runtime>(
         agent_label,
         agent_kind: _agent_kind,
         is_coordinator,
-        is_root_agent: _is_root_agent,
-        fresh_forced_by_mirror,
-        skip_auto_resume,
+        resume,
         configured_identity,
         mut effective_continuation,
         pending_binding,
@@ -96,11 +95,12 @@ pub(crate) async fn complete<'a: 'b, 'b, R: tauri::Runtime>(
     // A configured selector is never evidence of AC-attributed continuation,
     // even when an injector also happened to add a control of its own.
     effective_continuation &= !configured_identity;
-    let prompt_fresh = !configured_identity
-        && (!effective_continuation
-            || skip_auto_resume
-            || pending_start_fresh == Some(true)
-            || fresh_forced_by_mirror);
+    let prompt_fresh = prompt_is_fresh(
+        configured_identity,
+        effective_continuation,
+        resume,
+        pending_start_fresh,
+    );
     let (key, initial) = prompt_initialization(cwd, &session, initial_last_prompt);
     let carrier_prompt = match with_create_resource_region(
         create_owner,
@@ -141,6 +141,19 @@ pub(crate) async fn complete<'a: 'b, 'b, R: tauri::Runtime>(
         id,
     )
     .await
+}
+
+fn prompt_is_fresh(
+    configured_identity: bool,
+    effective_continuation: bool,
+    resume: LaunchResumeMode,
+    pending_start_fresh: Option<bool>,
+) -> bool {
+    !configured_identity
+        && (!effective_continuation
+            || resume.skip_auto_resume()
+            || pending_start_fresh == Some(true)
+            || resume.fresh_forced_by_mirror())
 }
 
 fn session_env_finalization_warnings(
@@ -465,8 +478,8 @@ pub(crate) fn mirror_fresh_intent<R: tauri::Runtime>(
     app: &AppHandle<R>,
     cwd: &str,
     is_coordinator: bool,
-    mut skip_auto_resume: bool,
-) -> (bool, bool) {
+    skip_auto_resume: bool,
+) -> LaunchResumeMode {
     // Durable fresh-intent mirror, consumed at the create path: the
     // caller requested resume (reopen passes skipAutoResume=false), but
     // this cwd's coordinator carries a pending fresh boundary (restart or
@@ -476,7 +489,6 @@ pub(crate) fn mirror_fresh_intent<R: tauri::Runtime>(
     // provider-agnostic by construction. The mirror is deliberately NOT cleared
     // here: only post-boundary content (typed input or AC-injected content)
     // drops it, so repeated close/reopen cycles with no content stay fresh.
-    let mut fresh_forced_by_mirror = false;
     if is_coordinator && !skip_auto_resume {
         if let Some(clocks) =
             app.try_state::<crate::config::coordinator_clocks::CoordinatorClocksState>()
@@ -495,13 +507,16 @@ pub(crate) fn mirror_fresh_intent<R: tauri::Runtime>(
                     fqn,
                     pending.map(|d| d.to_rfc3339()).unwrap_or_default()
                 );
-                skip_auto_resume = true;
-                fresh_forced_by_mirror = true;
+                return LaunchResumeMode::FreshForcedByMirror;
             }
         }
     }
 
-    (skip_auto_resume, fresh_forced_by_mirror)
+    if skip_auto_resume {
+        LaunchResumeMode::Fresh
+    } else {
+        LaunchResumeMode::Resume
+    }
 }
 
 fn prompt_initialization(
@@ -532,3 +547,6 @@ fn prompt_initialization(
     let key = key.filter(|candidate| Some(candidate) == revalidated.as_ref());
     (key, initial)
 }
+
+#[cfg(test)]
+mod tests;

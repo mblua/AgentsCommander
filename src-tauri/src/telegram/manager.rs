@@ -119,6 +119,19 @@ pub struct BridgeShutdown {
     tasks: Vec<JoinHandle<()>>,
 }
 
+/// The line of a bridge task that did not end well, or `None` for a cancelled
+/// one. The message of the panic can carry text of the session, so it stays out.
+fn panicked_task_line(session_id: Uuid, error: &tokio::task::JoinError) -> Option<String> {
+    (!error.is_cancelled())
+        .then(|| format!("[telegram] Bridge task for session {session_id} panicked"))
+}
+
+fn warn_if_panicked(session_id: Uuid, error: &tokio::task::JoinError) {
+    if let Some(line) = panicked_task_line(session_id, error) {
+        log::warn!("{line}");
+    }
+}
+
 impl BridgeShutdown {
     pub fn abort_now(self) {
         for task in self.tasks {
@@ -136,14 +149,7 @@ impl BridgeShutdown {
 
             match timeout_at(deadline, &mut task).await {
                 Ok(Ok(())) => {}
-                Ok(Err(e)) if e.is_cancelled() => {}
-                Ok(Err(e)) => {
-                    log::warn!(
-                        "[telegram] Bridge task for session {} ended with error: {}",
-                        self.session_id,
-                        e
-                    );
-                }
+                Ok(Err(e)) => warn_if_panicked(self.session_id, &e),
                 Err(_) => {
                     task.abort();
                     log::warn!(
@@ -179,12 +185,8 @@ impl BridgeShutdown {
                     (&mut task).await
                 }
             };
-            if let Some(e) = joined.as_ref().err().filter(|e| !e.is_cancelled()) {
-                log::warn!(
-                    "[telegram] Bridge task for session {} ended with error: {}",
-                    self.session_id,
-                    e
-                );
+            if let Err(e) = &joined {
+                warn_if_panicked(self.session_id, e);
             }
             stopped &= joined.is_ok() || joined.as_ref().is_err_and(|e| e.is_cancelled());
         }

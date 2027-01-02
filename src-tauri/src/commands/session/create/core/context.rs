@@ -192,7 +192,7 @@ pub(crate) async fn prepare_resume<'a: 'b, 'b, R: tauri::Runtime>(
     }
     let will_inject_continue = should_inject_continue(
         is_claude,
-        input.pending.skip_auto_resume,
+        input.pending.resume.skip_auto_resume(),
         claude_project_exists,
         &input.pending.full_cmd,
     );
@@ -311,7 +311,7 @@ pub(crate) async fn prepare_instructions<'a: 'b, 'b, R: tauri::Runtime>(
         // Eligibility is an explicit direct-shell capability, independent of
         // CodingAgentKind provider tuning.
         let auto_self_clear =
-            resolve_launch_auto_self_clear(&cfg, shell, cwd, input.pending.is_coordinator);
+            resolve_launch_auto_self_clear(&cfg, shell, cwd, input.pending.role.is_coordinator());
         (target, auto_self_clear, size_limit)
     };
 
@@ -345,8 +345,8 @@ pub(crate) async fn prepare_instructions<'a: 'b, 'b, R: tauri::Runtime>(
             ContextWorkInput {
                 target,
                 container_repos: &input.pending.container_repos,
-                skip_auto_resume: input.pending.skip_auto_resume,
-                is_coordinator: input.pending.is_coordinator,
+                skip_auto_resume: input.pending.resume.skip_auto_resume(),
+                is_coordinator: input.pending.role.is_coordinator(),
                 auto_self_clear,
                 context_effect,
             },
@@ -870,7 +870,7 @@ fn log_resume_decision(
             resolved_claude_projects_dir,
             probe.filesystem,
             claude_project_exists,
-            pending.skip_auto_resume,
+            pending.resume.skip_auto_resume(),
             will_inject_continue
         );
     } else if let Some(kind) = pending.agent_kind {
@@ -879,7 +879,7 @@ fn log_resume_decision(
             &pending.session.id.to_string()[..8],
             kind.as_str(),
             cwd,
-            pending.skip_auto_resume
+            pending.resume.skip_auto_resume()
         );
     }
 }
@@ -908,7 +908,7 @@ fn apply_resume_args(
     // the veto scan sees user-configured identity flags, never AC's own.
     if should_inject_fresh_session_id(
         is_claude,
-        input.pending.skip_auto_resume,
+        input.pending.resume.skip_auto_resume(),
         &input.pending.full_cmd,
     ) {
         inject_claude_fresh_args(
@@ -921,7 +921,7 @@ fn apply_resume_args(
     input.effective_continuation |= inject_other_provider_resume_args(
         input.pending.agent_kind,
         resolved_spawn,
-        input.pending.skip_auto_resume,
+        input.pending.resume.skip_auto_resume(),
         shell,
         input.pending.agent_id.as_deref(),
         &mut input.pending.shell_args,

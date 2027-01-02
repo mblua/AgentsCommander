@@ -276,6 +276,7 @@ fn heuristic_agent_metadata_cannot_authorize_pi_mutation() {
             instructions_max_bytes: None,
             config_seed: None,
             context_regex: None,
+            response_close_helpers: Default::default(),
             blocking_menus: None,
             backend: Default::default(),
         }],
@@ -580,6 +581,7 @@ fn resolve_actual_agent_keeps_requested_agent_when_normalized_command_matches() 
         instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
+        response_close_helpers: Default::default(),
         blocking_menus: None,
         backend: Default::default(),
     });
@@ -665,6 +667,7 @@ fn resolve_agent_from_shell_skips_invalid_configured_command() {
         instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
+        response_close_helpers: Default::default(),
         blocking_menus: None,
         backend: Default::default(),
     }];

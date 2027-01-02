@@ -54,16 +54,21 @@ function readFilters() {
   }
 }
 
+// An opening on a project or room, or embedded in mobile, neither reads nor writes saved filters.
+function initialFilters(
+  embedded: boolean | undefined,
+  focused: ReturnType<typeof parsePageView>["focused"],
+) {
+  if (embedded) return { filters: { ...DEFAULT_FILTERS }, focus: false };
+  if (focused) return { filters: { ...DEFAULT_FILTERS, ...focused }, focus: false };
+  return readFilters();
+}
+
 const QuestionsApp: Component<QuestionsAppProps> = (props) => {
   const pageView = props.embedded
     ? { focused: null, inApp: false }
     : parsePageView(window.location.search);
-  // An opening on a project or room, or embedded in mobile, neither reads nor writes saved filters.
-  const saved = props.embedded
-    ? { filters: { ...DEFAULT_FILTERS }, focus: false }
-    : pageView.focused
-      ? { filters: { ...DEFAULT_FILTERS, ...pageView.focused }, focus: false }
-      : readFilters();
+  const saved = initialFilters(props.embedded, pageView.focused);
   const drafts = createDrafts();
   const [data, setData] = createStore<{ list: QuestionView[] }>({ list: [] });
   const [ui, setUi] = createStore<Record<number, CardUi | undefined>>({});

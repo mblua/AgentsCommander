@@ -144,7 +144,8 @@ impl SelectionCoordinator {
         let tracker = host.response_close_required().clone();
         let pty = host.pty_required().clone();
         let manager = self.inner.manager.read().await.clone();
-        Self::sample_response_close_work(&tracker, &pty, &manager, registration).await;
+        let settings = host.settings_required();
+        Self::sample_response_close_work(&tracker, &pty, &manager, settings, registration).await;
         let key = CriticalAdmissionKey {
             session_id: registration.member.session_id,
             kind: CriticalAdmissionKind::ResponseClose,
@@ -168,7 +169,6 @@ impl SelectionCoordinator {
         let (admission, slot) = self.try_reserve_envelope().inspect_err(|_| {
             registration.diagnostic_poll_outcome(5, "reserve_envelope_error");
         })?;
-        let settings = host.settings_required();
         let settings = settings.read().await;
         let carrier_permit = crate::session::manager::acquire_carrier_mutation_permit().await;
         if self.restore_is_active() {
@@ -254,6 +254,7 @@ impl SelectionCoordinator {
         tracker: &crate::pty::manager::ResponseCloseState,
         pty: &Arc<Mutex<PtyManager>>,
         manager: &crate::session::manager::SessionManager,
+        settings: &crate::config::settings::SettingsState,
         registration: &ResponseCloseRegistration,
     ) {
         let Some(mark) = tracker.sample_work_mark(&registration.member, &registration.coordinator)
@@ -262,6 +263,10 @@ impl SelectionCoordinator {
         };
         let work = match manager.get_session(registration.member.session_id).await {
             Some(row) => {
+                let helpers = settings
+                    .read()
+                    .await
+                    .response_close_helper_patterns(row.agent_id.as_deref());
                 let backend = pty
                     .lock()
                     .ok()
@@ -271,6 +276,7 @@ impl SelectionCoordinator {
                     registration.member.clone(),
                     registration.coordinator.clone(),
                     row,
+                    helpers,
                 )
                 .await
             }

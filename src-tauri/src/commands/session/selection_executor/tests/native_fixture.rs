@@ -870,7 +870,8 @@ impl NativeFixture {
         let mut cfg = settings.write().await;
         if !cfg.agents.iter().any(|agent| agent.id == "codex") {
             let json = serde_json::json!({
-                "id": "codex", "label": "Codex", "command": "codex", "color": "#445566"
+                "id": "codex", "label": "Codex", "command": "codex", "color": "#445566",
+                "responseCloseHelpers": [{ "pattern": "codex-helper" }]
             });
             cfg.agents.push(serde_json::from_value(json).unwrap());
         }

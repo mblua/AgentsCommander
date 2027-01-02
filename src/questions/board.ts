@@ -115,13 +115,16 @@ export function mergeOrder(
   return result;
 }
 
+function roomPart(q: QuestionView) {
+  if (q.room === null) return ["none"];
+  return q.roomKey == null ? ["name", q.room] : ["key", q.roomKey];
+}
+
 export function groupKeys(q: QuestionView) {
   const project = q.projectKey == null
     ? JSON.stringify(["project", "name", q.project])
     : JSON.stringify(["project", "key", q.projectKey]);
-  const room = q.room === null ? ["none"]
-    : q.roomKey == null ? ["name", q.room] : ["key", q.roomKey];
-  return { project, room: JSON.stringify(["room", project, ...room]) };
+  return { project, room: JSON.stringify(["room", project, ...roomPart(q)]) };
 }
 
 interface ProjectGroup {

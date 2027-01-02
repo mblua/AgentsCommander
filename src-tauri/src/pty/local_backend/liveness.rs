@@ -235,12 +235,51 @@ pub(super) fn kill_all_jobs_in(
 #[cfg(target_os = "linux")]
 use crate::{
     filesystem::processes as procfs,
-    pty::response_close::{Blocker, DetachedWork, ServiceScope, WorkQuery},
+    pty::response_close::{helper_pattern, Blocker, DetachedWork, ServiceScope, WorkQuery},
 };
+#[cfg(target_os = "linux")]
+use std::{collections::HashSet, env::VarError};
 #[cfg(target_os = "linux")]
 pub(super) struct ApprovedService {
     path: String,
     id: procfs::FileId,
+}
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+pub(super) struct ServiceRules {
+    pub(super) allowed: Vec<ApprovedService>,
+    denied: HashSet<String>,
+}
+
+/// Which direct children `scan_tree` may ignore once its structural checks pass.
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+pub(super) struct Approvals {
+    pub(super) services: ServiceRules,
+    pub(super) helpers: Vec<regex::Regex>,
+}
+
+#[cfg(target_os = "linux")]
+impl Approvals {
+    pub(super) fn allows(&self, path: &std::path::Path, id: procfs::FileId) -> bool {
+        let Some(exe) = path.to_str() else {
+            return false;
+        };
+        let service = || {
+            self.services
+                .allowed
+                .iter()
+                .any(|rule| rule.id == id && rule.path == exe)
+        };
+        let helper = || {
+            !self.services.denied.contains(exe)
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| self.helpers.iter().any(|helper| helper.is_match(name)))
+        };
+        (service() || helper()) && procfs::executable(path) == Some(id)
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -264,20 +303,15 @@ struct Rule {
 }
 
 #[cfg(target_os = "linux")]
-pub(super) fn service_rules(
-    raw: Option<&str>,
-    scope: Option<&ServiceScope>,
-) -> Vec<ApprovedService> {
-    let (Some(raw), Some(scope)) = (raw.filter(|s| s.len() <= 65536), scope) else {
-        return vec![];
-    };
-    let Ok(rules) = serde_json::from_str::<Vec<Rule>>(raw) else {
-        return vec![];
-    };
-    if rules.len() > 128 {
-        return vec![];
+fn service_rules(raw: &str, scope: &ServiceScope) -> Option<ServiceRules> {
+    if raw.len() > 65536 {
+        return None;
     }
-    let mut allowed = HashMap::new();
+    let rules = serde_json::from_str::<Vec<Rule>>(raw).ok()?;
+    if rules.len() > 128 {
+        return None;
+    }
+    let mut permits = HashMap::new();
     for r in rules {
         let path = std::path::Path::new(&r.exe);
         if [
@@ -295,9 +329,9 @@ pub(super) fn service_rules(
             || r.agent.as_ref().is_some_and(|p| !procfs::canonical(p))
             || !matches!(r.effect.as_str(), "allow" | "deny")
             || procfs::catalog(&r.service).is_none()
-            || path.file_name().and_then(|n| n.to_str()) != Some(&r.service)
+            || path.file_name().and_then(std::ffi::OsStr::to_str) != Some(&r.service)
         {
-            return vec![];
+            return None;
         }
         if r.project == scope.project
             && r.team.as_ref().is_none_or(|v| *v == scope.team)
@@ -306,43 +340,67 @@ pub(super) fn service_rules(
                 .as_ref()
                 .is_none_or(|v| *v == scope.coding_agent)
         {
-            let permit = allowed.entry(r.exe).or_insert(true);
+            let permit = permits.entry(r.exe).or_insert(true);
             *permit &= r.effect == "allow";
         }
     }
-    allowed
-        .into_iter()
-        .filter(|(_, permit)| *permit)
-        .filter_map(|(path, _)| {
-            let id = procfs::executable(std::path::Path::new(&path))?;
-            Some(ApprovedService { path, id })
-        })
-        .collect()
+    let mut result = ServiceRules::default();
+    for (path, permit) in permits {
+        if !permit {
+            result.denied.insert(path);
+        } else if let Some(id) = procfs::executable(std::path::Path::new(&path)) {
+            result.allowed.push(ApprovedService { path, id });
+        }
+    }
+    Some(result)
+}
+
+/// A set but invalid variable approves nothing and also turns the helper patterns off.
+#[cfg(target_os = "linux")]
+pub(super) fn approvals(
+    variable: Result<String, VarError>,
+    scope: Option<&ServiceScope>,
+) -> Approvals {
+    let Some(scope) = scope else {
+        return Approvals::default();
+    };
+    let services = match variable {
+        Ok(raw) if !raw.trim().is_empty() => service_rules(&raw, scope),
+        Ok(_) | Err(VarError::NotPresent) => Some(ServiceRules::default()),
+        Err(VarError::NotUnicode(_)) => None,
+    };
+    let Some(services) = services else {
+        return Approvals::default();
+    };
+    Approvals {
+        services,
+        helpers: scope
+            .helper_patterns
+            .iter()
+            .filter_map(|pattern| helper_pattern::compile(pattern).ok())
+            .collect(),
+    }
 }
 
 #[cfg(target_os = "linux")]
 pub(super) fn detached_work_for_pid(
     pid: Option<u32>,
     sender: Option<&procfs::SenderMatch>,
-    approved: &[ApprovedService],
+    approvals: &Approvals,
 ) -> DetachedWork {
     let Some(pid) = pid else {
         return DetachedWork::Unknown {
             reason: "pid_missing",
         };
     };
-    let scan = procfs::scan_tree(
+    let scan = procfs::scan_settled(
         pid,
-        &procfs::held_fifos(pid),
+        &|| procfs::held_fifos(pid),
         procfs::PROC_TREE_LIMIT,
         &|node| {
-            node.exe.as_ref().is_some_and(|(path, id)| {
-                approved.iter().any(|rule| {
-                    rule.id == *id
-                        && path.to_str() == Some(&rule.path)
-                        && procfs::executable(path) == Some(*id)
-                })
-            })
+            node.exe
+                .as_ref()
+                .is_some_and(|(path, id)| approvals.allows(path, *id))
         },
         &procfs::root_peer(pid),
         &mut |p| procfs::read_node(p, sender),
@@ -394,11 +452,11 @@ pub(super) fn detached_work_in(
                     q.to.clone(),
                 )
             });
-            let approved = service_rules(
-                crate::config::environment::response_close_services().as_deref(),
+            let approvals = approvals(
+                crate::config::environment::response_close_services(),
                 query.and_then(|q| q.scope.as_ref()),
             );
-            detached_work_for_pid(pid, sender.as_ref(), &approved)
+            detached_work_for_pid(pid, sender.as_ref(), &approvals)
         }
     };
     match work {

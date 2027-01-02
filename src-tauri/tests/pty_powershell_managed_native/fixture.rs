@@ -208,8 +208,10 @@ fn listen_pty_output(
     app.listen_any("pty_output", move |event| {
         let raw = event.payload().to_string();
         match serde_json::from_str::<TestPtyOutputDelivery>(&raw) {
-            Ok(TestPtyOutputDelivery::Data { session_id, .. })
-            | Ok(TestPtyOutputDelivery::ResyncRequired { session_id, .. }) => {
+            Ok(
+                TestPtyOutputDelivery::Data { session_id, .. }
+                | TestPtyOutputDelivery::ResyncRequired { session_id, .. },
+            ) => {
                 deliveries
                     .lock()
                     .unwrap()
@@ -342,6 +344,7 @@ pub(crate) fn agent_config(
         instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
+        response_close_helpers: Default::default(),
         blocking_menus: None,
         backend: Default::default(),
     }

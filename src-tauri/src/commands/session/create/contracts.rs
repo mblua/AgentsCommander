@@ -114,14 +114,93 @@ pub(crate) struct CreateBodyContext<'a, R: tauri::Runtime> {
     pub(crate) inline_pending_for_body: &'a Mutex<Option<PendingCreateBinding>>,
 }
 
+/// Session role resolved at create launch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LaunchRole {
+    Standard,
+    Coordinator,
+    RootAgent,
+    /// Open defect `AC-6300-004`: a team `config.json` referencing
+    /// `<config_dir>/ac-root-agent` (or a config-dir basename collision with
+    /// `../_agent_ac-root-agent`) sets both flags on one launch. Preserves
+    /// exact current behavior across close, auto-close, clocks, mailbox
+    /// browser checks, sidebar, and persisted sessions. Delete this variant
+    /// when `AC-6300-004` is fixed.
+    RootAgentAndCoordinator,
+}
+
+impl LaunchRole {
+    pub(crate) const fn from_flags(is_coordinator: bool, is_root_agent: bool) -> Self {
+        match (is_coordinator, is_root_agent) {
+            (false, false) => Self::Standard,
+            (true, false) => Self::Coordinator,
+            (false, true) => Self::RootAgent,
+            (true, true) => Self::RootAgentAndCoordinator,
+        }
+    }
+
+    pub(crate) const fn is_coordinator(self) -> bool {
+        matches!(self, Self::Coordinator | Self::RootAgentAndCoordinator)
+    }
+
+    pub(crate) const fn is_root_agent(self) -> bool {
+        matches!(self, Self::RootAgent | Self::RootAgentAndCoordinator)
+    }
+}
+
+/// Resume vs fresh-start decision for a session create launch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LaunchResumeMode {
+    /// Caller requested resume and no coordinator mirror forced fresh.
+    Resume,
+    /// Caller (or carried previous record) requested a fresh launch.
+    Fresh,
+    /// Coordinator fresh-intent mirror forced a fresh launch (`#756`).
+    FreshForcedByMirror,
+    /// Open defect `AC-6300-001`: the mirror forced fresh, then owned-replacement
+    /// binding (`creation.rs:209`) replaced the resume flag with
+    /// `previous.start_fresh_on_restore == false`. Preserves exact current behavior
+    /// without hiding the defect: `skip_auto_resume()` is `false` (provider argv
+    /// resumes, origin `memory/` does not rotate), while `fresh_forced_by_mirror()`
+    /// stays `true` (pending record designation and prompt init treat it as mirror-fresh).
+    /// Delete this variant when `AC-6300-001` is fixed.
+    MirrorFreshOverriddenToResume,
+}
+
+impl LaunchResumeMode {
+    pub(crate) const fn skip_auto_resume(self) -> bool {
+        matches!(self, Self::Fresh | Self::FreshForcedByMirror)
+    }
+
+    pub(crate) const fn fresh_forced_by_mirror(self) -> bool {
+        matches!(
+            self,
+            Self::FreshForcedByMirror | Self::MirrorFreshOverriddenToResume
+        )
+    }
+
+    /// Apply `previous.start_fresh_on_restore` during owned-replacement binding.
+    /// `FreshForcedByMirror` + `false` yields `MirrorFreshOverriddenToResume` (`AC-6300-001`).
+    pub(crate) const fn with_previous_start_fresh(self, start_fresh: bool) -> Self {
+        match (self, start_fresh) {
+            (Self::FreshForcedByMirror | Self::MirrorFreshOverriddenToResume, true) => {
+                Self::FreshForcedByMirror
+            }
+            (Self::FreshForcedByMirror | Self::MirrorFreshOverriddenToResume, false) => {
+                Self::MirrorFreshOverriddenToResume
+            }
+            (Self::Resume | Self::Fresh, true) => Self::Fresh,
+            (Self::Resume | Self::Fresh, false) => Self::Resume,
+        }
+    }
+}
+
 pub(crate) struct PendingLaunch {
     pub(crate) agent_id: Option<String>,
     pub(crate) agent_label: Option<String>,
     pub(crate) agent_kind: Option<CodingAgentKind>,
-    pub(crate) is_coordinator: bool,
-    pub(crate) is_root_agent: bool,
-    pub(crate) fresh_forced_by_mirror: bool,
-    pub(crate) skip_auto_resume: bool,
+    pub(crate) role: LaunchRole,
+    pub(crate) resume: LaunchResumeMode,
     pub(crate) pending_binding: PendingCreateBinding,
     pub(crate) shell_args: Vec<String>,
     pub(crate) container_path_context: Option<ContainerPathContext>,
@@ -150,9 +229,7 @@ pub(crate) struct PublicationInput {
     pub(crate) agent_label: Option<String>,
     pub(crate) agent_kind: Option<CodingAgentKind>,
     pub(crate) is_coordinator: bool,
-    pub(crate) is_root_agent: bool,
-    pub(crate) fresh_forced_by_mirror: bool,
-    pub(crate) skip_auto_resume: bool,
+    pub(crate) resume: LaunchResumeMode,
     pub(crate) configured_identity: bool,
     pub(crate) effective_continuation: bool,
     pub(crate) pending_binding: PendingCreateBinding,
@@ -162,3 +239,6 @@ pub(crate) struct PublicationInput {
     pub(crate) resource_permit: Option<AgentLaunchPermit>,
     pub(crate) resource_monitor: Arc<ResourceMonitorState>,
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,4 +1,5 @@
 use super::*;
+use std::os::fd::AsRawFd;
 use StdinKind::{Fifo, Other, Socket};
 
 fn node(children: &[u32]) -> ProcNode {
@@ -90,7 +91,6 @@ fn services_require_approval_and_peer() {
             assert_eq!(scan(nodes, true, false, 10).work, 1);
         }
     }
-    assert!(socket_peer(7, Instant::now()).is_none());
     let mut reply = [0u8; 40];
     reply[..4].copy_from_slice(&40u32.to_ne_bytes());
     reply[4..6].copy_from_slice(&20u16.to_ne_bytes());
@@ -371,4 +371,171 @@ fn read_node_of_self_reports_its_session() {
     // SAFETY: zero requests the calling process's session, no pointers.
     assert_eq!(n.session, unsafe { libc::getsid(0) } as u32);
     assert!(!n.sender);
+}
+/// The tree is read between creating the lookup and using it, and the first lookup may load a
+/// kernel module: a slow start must not turn an attached socket into work.
+#[test]
+fn a_slow_start_does_not_lose_the_socket_peer() {
+    let (stdin, root_end) = std::os::unix::net::UnixStream::pair().unwrap();
+    let id = identity(&fs::metadata(format!("/proc/self/fd/{}", stdin.as_raw_fd())).unwrap());
+    let attached = root_peer(std::process::id());
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    assert!(attached(id));
+    assert!(!root_peer(std::os::unix::process::parent_id())(id));
+    // A second lookup would fail now: the answer is remembered, and what the root holds is not.
+    drop(stdin);
+    assert!(attached(id));
+    drop(root_end);
+    assert!(!attached(id));
+}
+/// Only the peer of a connected stream socket is fixed, and the lookup is remembered.
+#[test]
+fn a_datagram_stdin_is_not_attached() {
+    let (stdin, _root_end) = std::os::unix::net::UnixDatagram::pair().unwrap();
+    let id = identity(&fs::metadata(format!("/proc/self/fd/{}", stdin.as_raw_fd())).unwrap());
+    assert!(!root_peer(std::process::id())(id));
+}
+/// What the root holds and the tree: 11 is on a socket and 12 on a pipe; 13 is a shell that waits
+/// for the sender 31. 12 and 13 are excused before the peer of 11 is looked up.
+struct World {
+    fifos: HashSet<FileId>,
+    sockets: HashSet<FileId>,
+    nodes: HashMap<u32, NodeRead>,
+}
+impl World {
+    fn set(&mut self, id: u32, n: ProcNode) {
+        self.nodes.insert(id, NodeRead::Node(n));
+    }
+}
+fn on_socket(id: u64) -> ProcNode {
+    ProcNode {
+        stdin: Socket((2, id)),
+        ..node(&[])
+    }
+}
+type Change<'a> = &'a dyn Fn(&mut World);
+/// `change` happens during the first peer lookup.
+fn scan_with_a_change(change: Change) -> TreeScan {
+    let world = RefCell::new(World {
+        fifos: HashSet::from([(1, 5)]),
+        sockets: HashSet::from([(2, 7), (2, 8)]),
+        nodes: HashMap::new(),
+    });
+    for (id, n) in [
+        (10, node(&[11, 12, 13])),
+        (11, on_socket(7)),
+        (12, pipe()),
+        (13, wrapper(&[31])),
+        (31, sender()),
+    ] {
+        world.borrow_mut().set(id, n);
+    }
+    let asked = std::cell::Cell::new(false);
+    scan_settled(
+        10,
+        &|| world.borrow().fifos.clone(),
+        10,
+        &|n| n.exe.is_none(),
+        &|id| {
+            if !asked.replace(true) {
+                change(&mut world.borrow_mut());
+                return true;
+            }
+            world.borrow().sockets.contains(&id)
+        },
+        &mut |id| {
+            let world = world.borrow();
+            world.nodes.get(&id).cloned().unwrap_or(NodeRead::Vanished)
+        },
+    )
+}
+fn blocker_after(change: Change) -> Option<u32> {
+    let scan = scan_with_a_change(change);
+    assert_eq!(scan.uncertain, None);
+    scan.first.map(|f| f.0)
+}
+#[test]
+fn nothing_that_changes_during_the_peer_lookup_is_free() {
+    assert_eq!(blocker_after(&|_| {}), None);
+    let pipe_in = |session| ProcNode { session, ..pipe() };
+    let with_child = |n| ProcNode {
+        children: vec![21],
+        ..n
+    };
+    let changes: [(&str, u32, Change); 11] = [
+        ("the root starts a process", 21, &|w| {
+            w.set(10, node(&[11, 12, 13, 21]));
+            w.set(21, node(&[]));
+        }),
+        ("the queried helper starts one", 21, &|w| {
+            w.set(11, with_child(on_socket(7)));
+            w.set(21, node(&[]));
+        }),
+        ("another helper starts one", 21, &|w| {
+            w.set(12, with_child(pipe()));
+            w.set(21, node(&[]));
+        }),
+        ("a helper leaves its stdin", 12, &|w| w.set(12, node(&[]))),
+        ("a helper leaves session", 12, &|w| w.set(12, pipe_in(12))),
+        ("a helper becomes another program", 12, &|w| {
+            let exe = Some((PathBuf::from("/other"), (1, 9)));
+            w.set(12, ProcNode { exe, ..pipe() });
+        }),
+        ("the root closes a pipe", 12, &|w| w.fifos.clear()),
+        ("the root closes a socket", 11, &|w| w.sockets.clear()),
+        ("the shell goes on by itself", 13, &|w| w.set(13, node(&[]))),
+        ("the sender is replaced", 13, &|w| w.set(31, node(&[]))),
+        ("a helper appears on a new socket", 14, &|w| {
+            w.set(10, node(&[11, 12, 13, 14]));
+            w.set(14, on_socket(8));
+        }),
+    ];
+    for (what, pid, change) in changes {
+        assert_eq!(blocker_after(change), Some(pid), "{what}");
+    }
+}
+#[test]
+fn the_second_scan_keeps_doubts_and_the_helper_name() {
+    let scan = scan_with_a_change(&|w| {
+        w.nodes.insert(12, NodeRead::Unreadable("stat"));
+    });
+    assert_eq!((scan.work, scan.uncertain), (0, Some("stat")));
+    let scan = scan_with_a_change(&|w| {
+        let exe = Some((PathBuf::from("/x/codebase-memory-mcp"), (1, 9)));
+        w.set(12, ProcNode { exe, ..node(&[]) });
+    });
+    assert_eq!(scan.first, Some((12, 100, Some("codebase-memory-mcp"))));
+}
+/// A doubt or a blocker of the first scan stays, even if the second would not find it.
+#[test]
+fn the_second_scan_does_not_clear_the_first() {
+    for (first, expected) in [
+        (NodeRead::Unreadable("stat"), (0, Some("stat"))),
+        (NodeRead::Node(node(&[])), (1, None)),
+    ] {
+        let mut first = Some(first);
+        let read = &mut |id: u32| match id {
+            10 => NodeRead::Node(node(&[11, 12])),
+            11 => NodeRead::Node(on_socket(7)),
+            _ => first.take().unwrap_or(NodeRead::Vanished),
+        };
+        let scan = scan_settled(10, &HashSet::new, 10, &|_| true, &|_| true, read);
+        assert_eq!((scan.work, scan.uncertain), expected);
+    }
+}
+#[test]
+fn without_a_socket_the_tree_is_read_once() {
+    let fifos = || HashSet::from([(1, 5)]);
+    for (stdin, reads) in [(Fifo((1, 5)), 2), (Socket((2, 7)), 6)] {
+        let mut calls = 0;
+        let read = &mut |id: u32| {
+            calls += 1;
+            NodeRead::Node(match id {
+                10 => node(&[11]),
+                _ => ProcNode { stdin, ..node(&[]) },
+            })
+        };
+        let scan = scan_settled(10, &fifos, 10, &|_| true, &|_| true, read);
+        assert_eq!((scan.work, calls), (0, reads));
+    }
 }

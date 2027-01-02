@@ -258,6 +258,7 @@ pub(super) fn settings_with_agents(commands: &[(&str, &str)]) -> AppSettings {
                 instructions_max_bytes: None,
                 config_seed: None,
                 context_regex: None,
+                response_close_helpers: Default::default(),
                 blocking_menus: None,
                 backend: Default::default(),
             })
@@ -368,6 +369,7 @@ fn config_seed_serde_round_trips_camel_case_and_omits_when_absent() {
             dest: ".claude".to_string(),
         }),
         context_regex: None,
+        response_close_helpers: Default::default(),
         blocking_menus: None,
         backend: Default::default(),
     };

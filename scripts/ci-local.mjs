@@ -132,6 +132,7 @@ function main() {
       'Note: you have uncommitted changes. The --base-ref checks read the last commit, not them.');
   }
 
+  /** @type {[string, { ok: boolean, seconds: number }][]} */
   const results = [];
   for (const command of testDebtCommands(fs.readFileSync(WORKFLOW, 'utf8'), opts.baseRef)) {
     results.push([command, run(command)]);
@@ -141,7 +142,7 @@ function main() {
   console.log('\n=== Summary');
   for (const [name, result] of results) {
     console.log(
-      `${result.ok ? 'ok  ' : 'FAIL'} ${result.seconds.toFixed(0).padStart(4)}s  ${String(name)}`);
+      `${result.ok ? 'ok  ' : 'FAIL'} ${result.seconds.toFixed(0).padStart(4)}s  ${name}`);
   }
   const failed = failedCount(results);
   console.log(failed === 0 ? 'All checks passed.' : `${failed} check(s) failed.`);

@@ -603,6 +603,7 @@ pub(crate) fn snapshot_settings() -> crate::config::settings::AppSettings {
         instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
+        response_close_helpers: Default::default(),
         blocking_menus: None,
         backend: Default::default(),
     };

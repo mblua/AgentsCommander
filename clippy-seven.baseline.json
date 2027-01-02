@@ -24,19 +24,19 @@
     "linux": {
       "clippy::doc_markdown": 0,
       "clippy::implicit_clone": 0,
-      "clippy::map_unwrap_or": 1,
+      "clippy::map_unwrap_or": 0,
       "clippy::match_same_arms": 0,
       "clippy::semicolon_if_nothing_returned": 0,
       "clippy::unnested_or_patterns": 0,
       "clippy::map_err_ignore": 596
     },
     "windows": {
-      "clippy::doc_markdown": 12,
+      "clippy::doc_markdown": 0,
       "clippy::implicit_clone": 0,
-      "clippy::map_unwrap_or": 1,
-      "clippy::match_same_arms": 1,
+      "clippy::map_unwrap_or": 0,
+      "clippy::match_same_arms": 0,
       "clippy::semicolon_if_nothing_returned": 0,
-      "clippy::unnested_or_patterns": 1,
+      "clippy::unnested_or_patterns": 0,
       "clippy::map_err_ignore": 601
     }
   }
