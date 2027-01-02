@@ -275,7 +275,7 @@ impl Approvals {
             !self.services.denied.contains(exe)
                 && path
                     .file_name()
-                    .and_then(|name| name.to_str())
+                    .and_then(std::ffi::OsStr::to_str)
                     .is_some_and(|name| self.helpers.iter().any(|helper| helper.is_match(name)))
         };
         (service() || helper()) && procfs::executable(path) == Some(id)

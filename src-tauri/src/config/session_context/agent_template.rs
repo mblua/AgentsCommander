@@ -656,6 +656,78 @@ impl SessionParts {
         log::warn!("Ambiguous section in {root}/{name}");
     }
 
+    fn is_top_level_markdown(line: &str) -> bool {
+        let rest = line.trim_start_matches(' ');
+        line.len() - rest.len() <= 3 && !rest.starts_with('\t')
+    }
+
+    fn strip_tokens(line: &str, values: &[(&str, &str)]) -> String {
+        let mut literal = line.to_owned();
+        for &(token, _) in values {
+            literal = literal.replace(token, "");
+        }
+        literal
+    }
+
+    fn is_title_line(top_level: bool, leading: bool, trimmed: &str) -> bool {
+        top_level && leading && trimmed.starts_with("# ") && trimmed != "# Agent Repos"
+    }
+
+    fn next_heading_section<'a>(
+        line: &str,
+        trimmed: &str,
+        current: &str,
+        template: &str,
+        values: &[(&'a str, &str)],
+    ) -> Option<&'a str> {
+        let discovery = current == "{{CLI_CONTEXT}}" && trimmed == "## Self-discovery via --help";
+        if discovery || (!trimmed.starts_with("## ") && !trimmed.starts_with("# ")) {
+            return None;
+        }
+        if trimmed == "## Answering" {
+            return Some("## Answering");
+        }
+        let matched = values
+            .iter()
+            .find(|v| !template.contains(v.0) && mandatory_section_present_inline(line, v.0))
+            .map_or("", |v| v.0);
+        Some(matched)
+    }
+
+    fn record_section<'a>(seen: &mut Vec<&'a str>, section: &'a str, root: &str, local: bool) {
+        if !section.is_empty() {
+            if seen.contains(&section) {
+                Self::warn_duplicate(root, local);
+            }
+            seen.push(section);
+        }
+    }
+
+    fn match_default_intro<'a>(
+        block: &'a str,
+        trimmed: &str,
+        section: &str,
+        intro: &str,
+    ) -> Option<(&'a str, &'a str)> {
+        if !section.is_empty() || trimmed != intro.lines().next().unwrap_or("") {
+            return None;
+        }
+        let size = block
+            .split_inclusive('\n')
+            .take(intro.lines().count())
+            .map(str::len)
+            .sum::<usize>();
+        (block[..size].trim_end().replace("\r\n", "\n") == intro).then(|| block.split_at(size))
+    }
+
+    fn line_slot<'a>(section: &'a str, line: &str, literal: &str) -> &'a str {
+        if literal != line && section != "## Answering" {
+            ""
+        } else {
+            section
+        }
+    }
+
     fn partition(
         template: &str,
         values: &[(&str, &str)],
@@ -678,21 +750,17 @@ impl SessionParts {
         let mut leading = true;
         let mut seen = Vec::new();
         while !source.is_empty() {
+            let block = source;
             let line = source.split_inclusive('\n').next().unwrap_or(source);
             source = &source[line.len()..];
             let trimmed = line.trim();
-            let standalone = Self::is_token(line, values);
-            let top_level = line.len() - line.trim_start_matches(' ').len() <= 3
-                && !line.trim_start_matches(' ').starts_with('\t');
-            let mut literal = line.to_owned();
-            for &(token, _) in values {
-                literal = literal.replace(token, "");
-            }
-            if standalone && fence.is_none() {
+            if Self::is_token(line, values) && fence.is_none() {
                 section = "";
                 continue;
             }
-            if top_level && leading && trimmed.starts_with("# ") && trimmed != "# Agent Repos" {
+            let top_level = Self::is_top_level_markdown(line);
+            let literal = Self::strip_tokens(line, values);
+            if Self::is_title_line(top_level, leading, trimmed) {
                 parts.title = fine(&literal);
                 leading = false;
                 continue;
@@ -702,43 +770,21 @@ impl SessionParts {
                 Self::update_fence(&mut fence, trimmed);
             }
             if top_level && fence.is_none() {
-                let discovery =
-                    section == "{{CLI_CONTEXT}}" && trimmed == "## Self-discovery via --help";
-                if !discovery && (trimmed.starts_with("## ") || trimmed.starts_with("# ")) {
-                    section = "";
-                    if trimmed == "## Answering" {
-                        section = "## Answering";
-                    } else if let Some(&(token, _)) = values.iter().find(|v| {
-                        !template.contains(v.0) && mandatory_section_present_inline(line, v.0)
-                    }) {
-                        section = token;
-                    }
-                    if !section.is_empty() {
-                        if seen.contains(&section) {
-                            Self::warn_duplicate(root, local);
-                        }
-                        seen.push(section);
-                    }
+                if let Some(next) =
+                    Self::next_heading_section(line, trimmed, section, template, values)
+                {
+                    section = next;
+                    Self::record_section(&mut seen, section, root, local);
                 }
-                if section.is_empty() && trimmed == intro.lines().next().unwrap_or("") {
-                    let block = &clean[clean.len() - source.len() - line.len()..];
-                    let size = block
-                        .split_inclusive('\n')
-                        .take(intro.lines().count())
-                        .map(str::len)
-                        .sum::<usize>();
-                    if block[..size].trim_end().replace("\r\n", "\n") == intro {
-                        parts.intro.push_str(&block[..size]);
-                        source = &block[size..];
-                        continue;
-                    }
+                if let Some((matched, rest)) =
+                    Self::match_default_intro(block, trimmed, section, intro)
+                {
+                    parts.intro.push_str(matched);
+                    source = rest;
+                    continue;
                 }
             }
-            let dest = if literal != line && section != "## Answering" {
-                ""
-            } else {
-                section
-            };
+            let dest = Self::line_slot(section, line, &literal);
             parts.slot(dest).push_str(&fine(&literal));
         }
         if parts.title.is_empty() {

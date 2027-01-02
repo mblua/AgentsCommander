@@ -125,7 +125,7 @@ type PreProofBarrier = (
 static PRE_PROOF_BARRIER: Mutex<Option<PreProofBarrier>> = Mutex::new(None);
 
 #[cfg(test)]
-static GUARDED_REJECTION: Mutex<Option<&'static str>> = Mutex::new(None);
+static GUARDED_REJECTION: Mutex<Option<&str>> = Mutex::new(None);
 
 #[cfg(test)]
 impl BlockedCloseTarget {

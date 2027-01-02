@@ -818,6 +818,38 @@ impl MailboxPoller {
         }
     }
 
+    fn deferred_delivery_holder(error: &str) -> Option<&'static str> {
+        if crate::pty::menu_guard::is_menu_guard_deferred_error(error) {
+            Some("menu guard")
+        } else if crate::pty::menu_guard::is_typing_hold_deferred_error(error) {
+            Some("typing hold")
+        } else if crate::api::message_store::is_response_closing_deferred(error) {
+            Some("response close")
+        } else if super::root_policy::is_root_wake_deferred_error(error) {
+            Some("root wake")
+        } else {
+            None
+        }
+    }
+
+    async fn reject_undeliverable_outbox(&mut self, path: &Path, reason: &str) {
+        // §130-stuck-file: on read failure (e.g. non-UTF-8 non-BOM file),
+        // fall back to `reject_raw_file` so the file is moved to `rejected/`
+        // instead of looping forever with `attempt_count >= MAX`.
+        let parsed = read_text_bom_tolerant(path)
+            .ok()
+            .and_then(|content| serde_json::from_str::<OutboxMessage>(&content).ok());
+        let rejected = match parsed {
+            Some(msg) => self.reject_message(path, &msg, reason).await.is_ok(),
+            None => Self::reject_raw_file(path, reason).is_ok(),
+        };
+        if rejected {
+            self.retry_tracker.remove(path);
+        } else {
+            log::error!("Failed to reject outbox message {path:?}; will retry");
+        }
+    }
+
     /// The retry/reject bookkeeping for one outbox message: `Ok`
     /// clears retry state, `Err` counts an attempt and rejects at the attempt
     /// ceiling. Called inline for a message the scanner settled itself, and
@@ -828,90 +860,57 @@ impl MailboxPoller {
         path: PathBuf,
         outcome: Result<(), String>,
     ) {
-        match outcome {
-            Ok(()) => {
-                self.retry_tracker.remove(&path);
+        let Err(e) = outcome else {
+            self.retry_tracker.remove(&path);
+            return;
+        };
+        // The typing hold shares the menu guard's exemption: a
+        // deferred wake is "not yet", never an attempt, and the file is
+        // already back at its original path (the claim restore ran
+        // before this bookkeeping).
+        if let Some(held_by) = Self::deferred_delivery_holder(&e) {
+            log::debug!("[mailbox] message delivery deferred by {held_by} {path:?}: {e}");
+            return;
+        }
+        let is_permanent = is_permanent_delivery_error(&e);
+        let should_reject = is_permanent || {
+            let state = self
+                .retry_tracker
+                .entry(path.clone())
+                .or_insert(RetryState {
+                    attempt_count: 0,
+                    logged: false,
+                });
+            state.attempt_count += 1;
+
+            if state.logged {
+                log::debug!(
+                    "Retry {} for outbox message {:?}: {}",
+                    state.attempt_count,
+                    path,
+                    e
+                );
+            } else {
+                log::warn!(
+                    "Failed to process outbox message {:?} (attempt {}): {}",
+                    path,
+                    state.attempt_count,
+                    e
+                );
+                state.logged = true;
             }
-            Err(e) => {
-                // The typing hold shares the menu guard's exemption: a
-                // deferred wake is "not yet", never an attempt, and the file is
-                // already back at its original path (the claim restore ran
-                // before this bookkeeping).
-                let held_by = if crate::pty::menu_guard::is_menu_guard_deferred_error(&e) {
-                    Some("menu guard")
-                } else if crate::pty::menu_guard::is_typing_hold_deferred_error(&e) {
-                    Some("typing hold")
-                } else if crate::api::message_store::is_response_closing_deferred(&e) {
-                    Some("response close")
-                } else if super::root_policy::is_root_wake_deferred_error(&e) {
-                    Some("root wake")
-                } else {
-                    None
-                };
-                if let Some(held_by) = held_by {
-                    log::debug!("[mailbox] message delivery deferred by {held_by} {path:?}: {e}");
-                    return;
-                }
-                let is_permanent = is_permanent_delivery_error(&e);
-                let should_reject = is_permanent || {
-                    let state = self
-                        .retry_tracker
-                        .entry(path.clone())
-                        .or_insert(RetryState {
-                            attempt_count: 0,
-                            logged: false,
-                        });
-                    state.attempt_count += 1;
 
-                    if state.logged {
-                        log::debug!(
-                            "Retry {} for outbox message {:?}: {}",
-                            state.attempt_count,
-                            path,
-                            e
-                        );
-                    } else {
-                        log::warn!(
-                            "Failed to process outbox message {:?} (attempt {}): {}",
-                            path,
-                            state.attempt_count,
-                            e
-                        );
-                        state.logged = true;
-                    }
+            state.attempt_count >= MAX_DELIVERY_ATTEMPTS
+        };
 
-                    state.attempt_count >= MAX_DELIVERY_ATTEMPTS
-                };
-
-                if should_reject {
-                    let reason = if is_permanent {
-                        e.clone()
-                    } else {
-                        let attempts = self.retry_tracker.get(&path).map_or(0, |s| s.attempt_count);
-                        format!("Undeliverable after {attempts} attempts. Last error: {e}")
-                    };
-
-                    // §130-stuck-file: on read failure (e.g. non-UTF-8 non-BOM file),
-                    // fall back to `reject_raw_file` so the file is moved to `rejected/`
-                    // instead of looping forever with `attempt_count >= MAX`.
-                    let rejected = match read_text_bom_tolerant(&path) {
-                        Ok(content) => {
-                            if let Ok(msg) = serde_json::from_str::<OutboxMessage>(&content) {
-                                self.reject_message(&path, &msg, &reason).await.is_ok()
-                            } else {
-                                Self::reject_raw_file(&path, &reason).is_ok()
-                            }
-                        }
-                        Err(_) => Self::reject_raw_file(&path, &reason).is_ok(),
-                    };
-
-                    if rejected {
-                        self.retry_tracker.remove(&path);
-                    } else {
-                        log::error!("Failed to reject outbox message {path:?}; will retry");
-                    }
-                }
-            }
+        if should_reject {
+            let reason = if is_permanent {
+                e
+            } else {
+                let attempts = self.retry_tracker.get(&path).map_or(0, |s| s.attempt_count);
+                format!("Undeliverable after {attempts} attempts. Last error: {e}")
+            };
+            self.reject_undeliverable_outbox(&path, &reason).await;
         }
     }
 }

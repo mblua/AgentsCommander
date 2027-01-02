@@ -947,6 +947,35 @@ fn ordered_hybrid_keeps_discovery_with_inline_cli() {
     );
 }
 
+fn assert_skill_combination(nl: &str, report: &str, cli: &str, mask: u8) {
+    let (project, team, agent) = (mask & 1 != 0, mask & 2 != 0, mask & 4 != 0);
+    let skills = if agent { "Agent" } else { "" };
+    let raw = format!("Title{nl}## GOLDEN RULE{report}{nl}{nl}{skills}{nl}{nl}{cli}");
+    let mut parts = SessionParts::current(&raw, skills);
+    parts.roles = "Role".into();
+    let grant = if project { "\n\nGRANT" } else { "" };
+    let mut shared = String::new();
+    if project {
+        let grants = std::iter::once(3..8).collect();
+        parts.add_index(&format!("ProGRANTject{nl}Body"), grants);
+        shared.push_str(&format!("Project{nl}Body"));
+    }
+    if team {
+        parts.add_index("\n\nTeam", vec![]);
+        shared.push_str(if project { "\n\nTeam" } else { "Team" });
+    }
+    let mut want =
+        format!("Title{nl}\n## GOLDEN RULE{grant}\n\n{cli}\n\n{report}\n\nRole\n\nCoord");
+    if !shared.is_empty() {
+        want.push_str(&format!("\n\n{shared}"));
+    }
+    if agent {
+        let pad = if nl == "\r\n" { "\n\n" } else { "" };
+        want.push_str(&format!("{pad}{nl}{nl}Agent{nl}{nl}"));
+    }
+    assert_eq!(parts.join(false, false, "", "", "Coord"), want);
+}
+
 #[test]
 fn session_parts_order_all_skill_combinations() {
     let report = concat!(
@@ -960,39 +989,9 @@ fn session_parts_order_all_skill_combinations() {
         "Your AgentsCommander session credentials are available as environment variables:"
     );
     for nl in ["\n", "\r\n"] {
-        let report = report.replace('\n', nl);
-        let cli = cli.replace('\n', nl);
+        let (report, cli) = (report.replace('\n', nl), cli.replace('\n', nl));
         for mask in 0..8 {
-            let project = mask & 1 != 0;
-            let team = mask & 2 != 0;
-            let agent = mask & 4 != 0;
-            let skills = if agent { "Agent" } else { "" };
-            let raw = format!("Title{nl}## GOLDEN RULE{report}{nl}{nl}{skills}{nl}{nl}{cli}");
-            let mut parts = SessionParts::current(&raw, skills);
-            parts.roles = "Role".into();
-            let grant = if project { "\n\nGRANT" } else { "" };
-            let mut shared = String::new();
-            if project {
-                parts.add_index(
-                    &format!("ProGRANTject{nl}Body"),
-                    std::iter::once(3..8).collect(),
-                );
-                shared.push_str(&format!("Project{nl}Body"));
-            }
-            if team {
-                parts.add_index("\n\nTeam", vec![]);
-                shared.push_str(if project { "\n\nTeam" } else { "Team" });
-            }
-            let mut want =
-                format!("Title{nl}\n## GOLDEN RULE{grant}\n\n{cli}\n\n{report}\n\nRole\n\nCoord");
-            if !shared.is_empty() {
-                want.push_str(&format!("\n\n{shared}"));
-            }
-            if agent {
-                let pad = if nl == "\r\n" { "\n\n" } else { "" };
-                want.push_str(&format!("{pad}{nl}{nl}Agent{nl}{nl}"));
-            }
-            assert_eq!(parts.join(false, false, "", "", "Coord"), want);
+            assert_skill_combination(nl, &report, &cli, mask);
         }
     }
 }
