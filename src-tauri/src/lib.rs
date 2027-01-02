@@ -903,8 +903,7 @@ impl app_run::exit::ExitHost for tauri::AppHandle {
 fn log_native_close(host: &tauri::AppHandle, stage: &str, details: std::fmt::Arguments<'_>) {
     let claim = host
         .try_state::<Arc<QuitGate>>()
-        .map(|gate| gate.exit_snapshot())
-        .unwrap_or_else(|| "unknown".into());
+        .map_or_else(|| "unknown".into(), |gate| gate.exit_snapshot());
     log::info!(
         "[main-close] pid={} source=native stage={stage} claim={claim} {details}",
         std::process::id()
