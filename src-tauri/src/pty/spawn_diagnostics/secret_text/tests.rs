@@ -30,6 +30,8 @@ fn mask_text_hides_the_value_after_a_secret_name() {
         ),
         ("--password 'a b' end", "--password '<redacted>' end"),
         (r"--password a\b;c,d end", "--password <redacted> end"),
+        ("--password 1234,abc end", "--password <redacted> end"),
+        ("--password ;abc end", "--password <redacted> end"),
         (
             "GET /v1?key=abc&alt=json",
             "GET /v1?key=<redacted>&alt=json",
@@ -47,6 +49,12 @@ fn mask_text_hides_a_word_that_is_a_known_key() {
     for key in [
         "sk-ant-abcdefgh.ijk",
         "ghp_abcdefghij",
+        "ghr_abcdefghij",
+        "ghs_abcdefghij",
+        "ghu_abcdefghij",
+        "gsk_abcdefghij",
+        "hf_abcdefghij",
+        "xai-abcdefghij",
         "github_pat_abcdefghij",
         "AIzaabcdefghij",
     ] {
@@ -63,7 +71,7 @@ fn mask_text_keeps_what_is_not_a_secret() {
         "codex --model gpt-5.6-sol --max-tokens 8192 resume",
         r#"{"max_tokens":8192,"model":"m"}"#,
         "--api-key --model x",
-        "PATH=/usr/bin:/bin task-force sk-short",
+        "PATH=/usr/bin:/bin task-force sk-short hf_model gsk_x",
         "the token is missing",
         "\u{e9}t\u{e9} \u{276F}",
     ] {

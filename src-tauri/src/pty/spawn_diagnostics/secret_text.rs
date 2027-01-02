@@ -34,8 +34,14 @@ const KEY_PREFIXES: &[&str] = &[
     "AIza",
     "ghp_",
     "gho_",
+    "ghr_",
+    "ghs_",
+    "ghu_",
     "github_pat_",
+    "gsk_",
+    "hf_",
     "sk-",
+    "xai-",
 ];
 /// Chars after a prefix that make a word a key and not a short name.
 const MIN_KEY_TAIL: usize = 8;
@@ -169,8 +175,13 @@ fn value_after(text: &str, name_end: usize, is_flag: bool) -> Option<Range<usize
         let credential = value_at(bytes, scan(bytes, value.end, is_space));
         return Some(value.start..credential.end.max(value.end));
     }
-    // `{"max_tokens":8192,"model":...}`: a number is a setting, not a secret.
-    let first = text[value.clone()].split([',', ';', '}', ']']).next()?;
+    // `{"max_tokens":8192,"model":...}`: a number is a setting, not a secret. Only after
+    // a quoted name does a `,` end the value: in `--password 1234,abc` it is part of it.
+    let first = if quoted > name_end {
+        text[value.clone()].split([',', '}', ']']).next()?
+    } else {
+        &text[value.clone()]
+    };
     is_redactable_value(first).then_some(value)
 }
 
