@@ -6,9 +6,11 @@ import type {
   CodingAgentProfilesConfig,
   ProfileCellConfig,
   ProfileSlotConfig,
+  ResponseCloseHelper,
   SessionBackendKind,
 } from "./types";
 import { PROFILE_LETTERS } from "./profile-utils";
+import { isResponseCloseHelper } from "./response-close-helpers";
 
 export const TRANSFER_FORMAT = "agentscommander.coding-agents-export";
 export const TRANSFER_FORMAT_VERSION = 1;
@@ -16,7 +18,7 @@ const MAX_U32 = 4_294_967_295;
 const AGENT_FIELDS = [
   "label", "command", "color", "envs", "isolatedHome", "instructionsFilename",
   "configSeed", "contextRegex", "backend", "preflight", "preflightTimeoutSeconds",
-  "instructionsMaxBytes",
+  "instructionsMaxBytes", "responseCloseHelpers",
 ] as const;
 const CELL_FIELDS = [
   "enabled", "command", "env", "notes", "preflight", "preflightTimeoutSeconds",
@@ -84,7 +86,9 @@ export function buildTransferFile(
       };
       profileSlots[letter] = { label: profiles.profileSlots[letter]?.label ?? "" };
     }
-    return { agent: pick(agent, AGENT_FIELDS), profiles: out };
+    // An unreadable rule would make the import reject the whole file.
+    const responseCloseHelpers = agent.responseCloseHelpers?.filter(isResponseCloseHelper);
+    return { agent: pick({ ...agent, responseCloseHelpers }, AGENT_FIELDS), profiles: out };
   });
   return {
     format: TRANSFER_FORMAT,
@@ -125,6 +129,8 @@ export const isPositiveU32 = (v: unknown): v is number =>
   Number.isInteger(v) && (v as number) >= 1 && (v as number) <= MAX_U32;
 const isBackendKind = (v: unknown): v is SessionBackendKind =>
   v === "localProcess" || v === "containerTransport";
+const isHelperList = (v: unknown): v is ResponseCloseHelper[] =>
+  Array.isArray(v) && v.every(isResponseCloseHelper);
 const isLetter = (k: string) => PROFILE_LETTERS.includes(k);
 const defined = <T extends Json>(o: T): T =>
   Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
@@ -163,6 +169,7 @@ function readAgent(o: Json, where: string): TransferAgent {
       dest: req(seed, "dest", `${where}configSeed.`, isString),
     },
     contextRegex: opt(o, "contextRegex", where, isString),
+    responseCloseHelpers: opt(o, "responseCloseHelpers", where, isHelperList),
     backend: backend && defined({ kind, image: opt(backend, "image", at, isString) }),
     preflight: opt(o, "preflight", where, isString),
     preflightTimeoutSeconds: opt(o, "preflightTimeoutSeconds", where, isPositiveU32),

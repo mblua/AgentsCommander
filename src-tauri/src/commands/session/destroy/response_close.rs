@@ -257,8 +257,13 @@ fn commit_response_close_in_snapshot(
             current,
             CarrierCheckpointTransition::BeginClosing,
             |_| {
-                let (committed, result) =
-                    blocker_notice::probe_commit_work(owner, tracker, member_authority, member_row);
+                let (committed, result) = blocker_notice::probe_commit_work(
+                    owner,
+                    tracker,
+                    member_authority,
+                    member_row,
+                    settings.response_close_helper_patterns(member_row.agent_id.as_deref()),
+                );
                 probe = result;
                 committed
             },

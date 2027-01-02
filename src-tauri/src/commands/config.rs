@@ -146,6 +146,12 @@ pub(crate) use preferences::{
     set_theme_light_inner,
 };
 
+mod response_close_helper;
+pub use response_close_helper::{
+    __cmd__preview_response_close_helper, __tauri_command_name_preview_response_close_helper,
+    preview_response_close_helper,
+};
+
 mod agent_update;
 pub use agent_update::{
     __cmd__agent_update_answer, __cmd__agent_update_cancel, __cmd__agent_updates_cancel_all,

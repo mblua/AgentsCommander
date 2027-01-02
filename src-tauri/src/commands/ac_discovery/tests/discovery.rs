@@ -168,6 +168,7 @@ fn discovery_selection_fixture() -> DiscoverySelectionFixture {
             instructions_max_bytes: None,
             config_seed: None,
             context_regex: None,
+            response_close_helpers: Default::default(),
             blocking_menus: None,
             backend: Default::default(),
         }],
@@ -447,6 +448,7 @@ fn matcher_agent(id: &str, label: &str, command: &str) -> crate::config::setting
         instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
+        response_close_helpers: Default::default(),
         blocking_menus: None,
         backend: Default::default(),
     }

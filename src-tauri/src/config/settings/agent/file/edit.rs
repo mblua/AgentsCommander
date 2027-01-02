@@ -158,6 +158,7 @@ fn apply_agent_row_field(
                 "preflight",
                 "preflightTimeoutSeconds",
                 "contextRegex",
+                "responseCloseHelpers",
                 "backend",
                 "order",
                 "blockingMenus",
@@ -184,6 +185,7 @@ fn apply_agent_row_field(
             "instructionsFilename",
             "configSeed",
             "contextRegex",
+            "responseCloseHelpers",
             "order",
             "blockingMenus",
         ]

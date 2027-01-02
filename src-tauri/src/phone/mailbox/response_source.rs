@@ -17,16 +17,14 @@ use super::pty_observation::PtyAuthorityState;
 use super::response_observation::{ResponseAdmissionState, ResponseCompletionState};
 use crate::config::teams;
 use crate::phone::types::OutboxMessage;
-use crate::pty::backend::SessionBackendKind;
+use crate::pty::backend::{probe_detached_work, SessionBackendKind};
 use crate::pty::manager::ResponseRouteIdentity;
 use crate::pty::response_close::{PendingReturnLease, ReturnLeasePublish};
 use crate::session::session::Session;
 use crate::session::session::SessionStatus;
 use crate::HashMap;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::Mutex;
-use std::sync::PoisonError;
+use std::sync::{Arc, Mutex, PoisonError};
 use uuid::Uuid;
 
 const HOST_PTY_CORE_LIMIT: usize = 8;
@@ -880,9 +878,11 @@ async fn admit_authenticated_return<S: ResponseAdmissionState + ?Sized>(
         .lock()
         .ok()
         .map(|pty| pty.backend_for_kind(member.backend));
+    let settings = app.pty_settings().read().await;
+    let helpers = settings.response_close_helper_patterns(row.agent_id.as_deref());
+    drop(settings);
     let observed =
-        crate::pty::backend::probe_detached_work(backend, member.clone(), coordinator.clone(), row)
-            .await;
+        probe_detached_work(backend, member.clone(), coordinator.clone(), row, helpers).await;
     let _ = state.note_detached_work(lease.work_mark(), observed, "admission");
     Some((lease, member, coordinator))
 }

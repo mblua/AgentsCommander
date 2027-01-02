@@ -1,5 +1,6 @@
 import type { AgentConfig, AppSettings } from "../../shared/types";
 import type { TempRoomAgentChoice } from "../../shared/temp-rooms";
+import { isResponseCloseHelper } from "../../shared/response-close-helpers";
 import { readTutorialFlags } from "../../shared/tutorial-settings";
 import { FEATURE_FLAGS, featureFlagValue } from "./settings/featureFlags";
 
@@ -90,6 +91,16 @@ function normalizeAgentConfigSeed(agent: AgentConfig): AgentConfig {
 function normalizeAgentContextRegex(agent: AgentConfig): AgentConfig {
   if (agent.contextRegex?.trim()) return agent; // kept BYTE-FOR-BYTE
   const { contextRegex: _drop, ...rest } = agent;
+  return rest;
+}
+
+/** Drops readable rules with a blank pattern; unreadable entries and pattern text stay as is. */
+function normalizeAgentResponseCloseHelpers(agent: AgentConfig): AgentConfig {
+  const helpers = agent.responseCloseHelpers?.filter(
+    (entry) => !isResponseCloseHelper(entry) || entry.pattern.trim() !== "",
+  );
+  if (helpers?.length) return { ...agent, responseCloseHelpers: helpers };
+  const { responseCloseHelpers: _drop, ...rest } = agent;
   return rest;
 }
 
@@ -202,6 +213,7 @@ export function mergeSettingsForSavePreservingProjects(
       .map(normalizeAgentInstructionsFilename)
       .map(normalizeAgentConfigSeed)
       .map(normalizeAgentContextRegex)
+      .map(normalizeAgentResponseCloseHelpers)
       .map((agent) => draft.containerOptionsEnabled === true
         ? normalizeAgentBackend(agent)
         : agent),

@@ -385,6 +385,7 @@ async fn run_startup_updates_unavailable_catalog_spawns_nothing_and_finishes_the
             instructions_max_bytes: None,
             config_seed: None,
             context_regex: None,
+            response_close_helpers: Default::default(),
             blocking_menus: None,
             backend: Default::default(),
         }],
@@ -446,6 +447,7 @@ fn mise_pass_agent(id: &str, command: &str) -> AgentConfig {
         instructions_max_bytes: None,
         config_seed: None,
         context_regex: None,
+        response_close_helpers: Default::default(),
         blocking_menus: None,
         backend: Default::default(),
     }

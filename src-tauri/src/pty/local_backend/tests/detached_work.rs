@@ -39,6 +39,8 @@ use crate::filesystem::processes::{executable, proc_children_supported, read_nod
 use crate::pty::response_close::{DetachedWork, ServiceScope, WorkQuery};
 use serde_json::{json, Value};
 use std::{
+    env::VarError,
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     process::Command,
@@ -208,7 +210,7 @@ fn an_unknown_session_is_clear() {
 fn pid_missing_is_unknown() {
     supported();
     assert_eq!(
-        liveness::detached_work_for_pid(None, None, &[]),
+        liveness::detached_work_for_pid(None, None, &Default::default()),
         DetachedWork::Unknown {
             reason: "pid_missing"
         }
@@ -413,6 +415,7 @@ fn scope(dir: &Path) -> ServiceScope {
         team: "qa".into(),
         agent: dir.join("agent").display().to_string(),
         coding_agent: "codex".into(),
+        helper_patterns: Vec::new(),
     }
 }
 fn rule(scope: &ServiceScope, exe: &Path) -> Value {
@@ -428,11 +431,17 @@ fn strict_service_rules() {
     fs::copy("/bin/true", &path).unwrap();
     let scope = scope(dir.path());
     let allow = rule(&scope, &path);
-    let valid = |raw: &str| !liveness::service_rules(Some(raw), Some(&scope)).is_empty();
+    let allowed = |variable: Result<String, VarError>, scope: Option<&ServiceScope>| {
+        !liveness::approvals(variable, scope)
+            .services
+            .allowed
+            .is_empty()
+    };
+    let valid = |raw: &str| allowed(Ok(raw.into()), Some(&scope));
     let ok = |rules: Value| valid(&rules.to_string());
     assert!(ok(json!([allow])));
-    assert!(liveness::service_rules(None, Some(&scope)).is_empty());
-    assert!(liveness::service_rules(Some(&json!([allow]).to_string()), None).is_empty());
+    assert!(!allowed(Err(VarError::NotPresent), Some(&scope)));
+    assert!(!allowed(Ok(json!([allow]).to_string()), None));
     for k in ["team", "agent", "codingAgent"] {
         let mut x = allow.clone();
         x.as_object_mut().unwrap().remove(k);
@@ -487,7 +496,52 @@ fn strict_service_rules() {
     assert!(!ok(Value::Array(vec![allow.clone(); 129])));
     let mut homonym = scope.clone();
     homonym.project = format!("/different{}", scope.project);
-    assert!(liveness::service_rules(Some(&raw), Some(&homonym)).is_empty());
+    assert!(!allowed(Ok(raw), Some(&homonym)));
+}
+#[test]
+fn a_deny_or_an_invalid_variable_beats_a_helper_pattern() {
+    supported();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(SERVICE);
+    fs::create_dir(dir.path().join("agent")).unwrap();
+    fs::copy("/bin/true", &path).unwrap();
+    let id = executable(&path).unwrap();
+    let mut scope = scope(dir.path());
+    scope.helper_patterns = vec![SERVICE.into()];
+    let mut deny = rule(&scope, &path);
+    deny["effect"] = json!("deny");
+    let mut other_team = deny.clone();
+    other_team["team"] = json!("else");
+    let mut missing = deny.clone();
+    missing["exe"] = json!(dir.path().join("missing").join(SERVICE));
+    let set = |rules: Value| Ok(rules.to_string());
+    for (case, variable, expected) in [
+        ("absent", Err(VarError::NotPresent), true),
+        ("blank", Ok(" ".into()), true),
+        ("other team", set(json!([other_team])), true),
+        ("deny", set(json!([deny])), false),
+        ("deny and missing", set(json!([deny, missing])), false),
+        ("missing", set(json!([missing])), false),
+        ("not JSON", Ok("[".into()), false),
+        (
+            "not UTF-8",
+            Err(VarError::NotUnicode(OsString::from("x"))),
+            false,
+        ),
+        (
+            "over 64 KiB",
+            Ok(format!("{}{}", json!([other_team]), " ".repeat(65536))),
+            false,
+        ),
+        (
+            "over 128 rules",
+            set(Value::Array(vec![other_team.clone(); 129])),
+            false,
+        ),
+    ] {
+        let approvals = liveness::approvals(variable, Some(&scope));
+        assert_eq!(approvals.allows(&path, id), expected, "{case}");
+    }
 }
 const SERVER: &str = r#"import subprocess,sys,socket,time,os
 a,b=socket.socketpair()
@@ -566,4 +620,48 @@ fn approved_services() {
         result.success(),
         "required socket peer or FIFO proof unavailable"
     );
+}
+#[test]
+fn a_configured_helper_is_ignored_only_while_it_is_an_idle_attached_child() {
+    supported();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("acme-helper");
+    fs::copy(std::env::current_exe().unwrap(), &path).unwrap();
+    let with = |patterns: &[&str]| {
+        let mut scope = scope(dir.path());
+        scope.helper_patterns = patterns.iter().map(|p| p.to_string()).collect();
+        WorkQuery {
+            scope: Some(scope),
+            ..query()
+        }
+    };
+    let q = with(&["(", "acme-.*"]);
+    for mode in ["socket", "pipe", "replacement"] {
+        let s = Session::spawn("python3", SERVER, &[path.to_str().unwrap(), SENDER, mode]);
+        let pid = s.pid("ready");
+        s.stable(Some(&q), None);
+        for patterns in [&[][..], &["acme"], &[SERVICE], &["("]] {
+            s.stable(Some(&with(patterns)), Some(pid));
+        }
+        match mode {
+            "socket" => {
+                s.mark("disconnect");
+                s.marker("closed");
+                s.stable(Some(&q), Some(pid));
+            }
+            "pipe" => {
+                s.mark("worker");
+                s.stable(Some(&q), Some(s.pid("workerpid")));
+            }
+            _ => {
+                // Not renamed: `/proc/<pid>/exe` must still match `acme-.*`, so that only the
+                // check of the file on disk can block.
+                fs::remove_file(&path).unwrap();
+                fs::copy("/bin/true", &path).unwrap();
+                s.stable(Some(&q), Some(pid));
+            }
+        }
+        s.mark("release");
+        until(5, || !Path::new(&format!("/proc/{pid}")).exists());
+    }
 }

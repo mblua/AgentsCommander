@@ -97,6 +97,17 @@ describe("coding agents transfer format", () => {
     expect(without.agents[0].agent).not.toHaveProperty("instructionsMaxBytes");
   });
 
+  it("round-trips only the readable response-close helpers", () => {
+    const rule = { pattern: " mcp-.* ", enabled: false };
+    const source = { ...agent("a1", "Claude"), responseCloseHelpers: [7, rule] };
+    const built = buildTransferFile([source], profiles(), NOW);
+    expect(built.agents[0].agent.responseCloseHelpers).toEqual([rule]);
+    const parsed = parseTransferFile(JSON.stringify(built));
+    const merged = mergeTransferFile([], profiles(), parsed, () => "new1");
+    expect(merged.added[0].responseCloseHelpers).toEqual([rule]);
+    expect(source.responseCloseHelpers).toEqual([7, rule]);
+  });
+
   it.each([
     ["not json", "not valid JSON"],
     [JSON.stringify({ ...validFile(), format: "x" }), "format is not"],
@@ -110,6 +121,8 @@ describe("coding agents transfer format", () => {
     [withAgent({ preflightTimeoutSeconds: 4294967296 }), "preflightTimeoutSeconds"],
     [withAgent({ instructionsMaxBytes: 0 }), "instructionsMaxBytes"],
     [withAgent({ instructionsMaxBytes: 1.5 }), "instructionsMaxBytes"],
+    [withAgent({ responseCloseHelpers: {} }), "responseCloseHelpers"],
+    [withAgent({ responseCloseHelpers: [{ pattern: "a" }] }), "responseCloseHelpers"],
     [JSON.stringify({ ...validFile(), profileSlots: [] }), "profileSlots is missing"],
     [JSON.stringify({ ...validFile(), profileSlots: { 1: { label: "" } } }), "profileSlots.1."],
     [JSON.stringify({ ...validFile(), profileSlots: { C: 7 } }), "profileSlots.C."],

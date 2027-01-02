@@ -446,6 +446,7 @@ pub(crate) fn raw_writer(
 fn verified_service_scope(
     member: &crate::pty::response_close::ResponseRouteIdentity,
     row: &crate::session::session::Session,
+    helper_patterns: Vec<String>,
 ) -> Option<crate::pty::response_close::ServiceScope> {
     if row.id != member.session_id
         || row.token != member.token
@@ -487,6 +488,7 @@ fn verified_service_scope(
         team: team.to_owned(),
         agent,
         coding_agent,
+        helper_patterns,
     })
 }
 
@@ -494,11 +496,12 @@ pub(crate) fn work_query(
     member: &crate::pty::response_close::ResponseRouteIdentity,
     coordinator: &crate::pty::response_close::ResponseRouteIdentity,
     row: &crate::session::session::Session,
+    helper_patterns: Vec<String>,
 ) -> crate::pty::response_close::WorkQuery {
     crate::pty::response_close::WorkQuery {
         token: member.token,
         to: coordinator.target.clone(),
-        scope: verified_service_scope(member, row),
+        scope: verified_service_scope(member, row, helper_patterns),
     }
 }
 
@@ -507,8 +510,9 @@ pub(crate) fn probe_detached_work_sync(
     member: &crate::pty::response_close::ResponseRouteIdentity,
     coordinator: &crate::pty::response_close::ResponseRouteIdentity,
     row: &crate::session::session::Session,
+    helper_patterns: Vec<String>,
 ) -> crate::pty::response_close::DetachedWork {
-    let query = work_query(member, coordinator, row);
+    let query = work_query(member, coordinator, row, helper_patterns);
     let session_id = member.session_id;
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         backend.detached_work(session_id, Some(&query))
@@ -524,6 +528,7 @@ pub(crate) async fn probe_detached_work(
     member: crate::pty::response_close::ResponseRouteIdentity,
     coordinator: crate::pty::response_close::ResponseRouteIdentity,
     row: crate::session::session::Session,
+    helper_patterns: Vec<String>,
 ) -> crate::pty::response_close::DetachedWork {
     let Some(backend) = backend else {
         return crate::pty::response_close::DetachedWork::Unknown {
@@ -531,7 +536,13 @@ pub(crate) async fn probe_detached_work(
         };
     };
     tokio::task::spawn_blocking(move || {
-        probe_detached_work_sync(backend.as_ref(), &member, &coordinator, &row)
+        probe_detached_work_sync(
+            backend.as_ref(),
+            &member,
+            &coordinator,
+            &row,
+            helper_patterns,
+        )
     })
     .await
     .unwrap_or(crate::pty::response_close::DetachedWork::Unknown {

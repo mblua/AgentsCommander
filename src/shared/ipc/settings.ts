@@ -21,6 +21,7 @@ import type {
   GetReplicaSelectionDefaultRequest,
   SetReplicaSelectionDefaultRequest,
   ReplicaSelectionDefaultResult,
+  ResponseCloseHelperPreview,
   WebServerOwnedStatus,
   WebServerInterfaceInfo,
   ApiClientMintRequest,
@@ -156,6 +157,9 @@ export const createSettingsAPI = (transport: IpcTransport) => ({
       agentId,
       requestedProfile: requestedProfile ?? null,
     }),
+  /** The only syntax and size check of a helper pattern; Rust has the final word. */
+  previewResponseCloseHelper: (pattern: string) =>
+    transport.invoke<ResponseCloseHelperPreview>("preview_response_close_helper", { pattern }),
   getUpdateStatus: () =>
     transport.invoke<UpdateInfo | null>("get_update_status"),
 });

@@ -449,6 +449,27 @@ describe("mergeSettingsForSavePreservingProjects api-server seed rebasing", () =
   );
 });
 
+describe("mergeSettingsForSavePreservingProjects (response-close helpers)", () => {
+  function savedHelpers(responseCloseHelpers?: AgentConfig["responseCloseHelpers"]) {
+    const draft = settings({ agents: [agent({ responseCloseHelpers })] });
+    return mergeSettingsForSavePreservingProjects(draft, settings()).agents[0];
+  }
+
+  it("does not save a list that is absent, empty or has only blank patterns", () => {
+    const blank = [{ pattern: "", enabled: true }, { pattern: "  ", enabled: false }];
+    for (const helpers of [undefined, [], blank]) {
+      expect(savedHelpers(helpers)).not.toHaveProperty("responseCloseHelpers");
+    }
+  });
+
+  it("keeps unreadable entries and the pattern text untrimmed, in order", () => {
+    const unreadable = { pattern: "", enabled: true, scope: "all" };
+    const rule = { pattern: " mcp-.* ", enabled: false };
+    const saved = savedHelpers([7, { pattern: " ", enabled: true }, unreadable, rule]);
+    expect(saved.responseCloseHelpers).toEqual([7, unreadable, rule]);
+  });
+});
+
 describe("mergeSettingsForSavePreservingProjects (restart-resume fields)", () => {
   it("carries the three restart-resume fields through a save", () => {
     // The guard against the save path dropping an unknown key: all three are
