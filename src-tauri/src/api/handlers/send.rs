@@ -4,11 +4,12 @@
 
 use std::net::SocketAddr;
 
-use axum::body::Bytes;
+use axum::body::{Body, HttpBody};
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use futures_util::StreamExt;
 
 use crate::api::actuation;
 use crate::api::auth::SCOPE_SEND;
@@ -23,15 +24,15 @@ use crate::api::state::ApiState;
 /// Max buffered JSON request body: inline cap plus envelope overhead.
 const MAX_BODY_BYTES: usize = INLINE_BODY_MAX_BYTES + (16 * 1024);
 
-/// Axum entry point. Buffers the body (bounded by a router layer), then defers
-/// to `handle_inner`, mapping its `(StatusCode, SendResponse)` or `ApiError`.
+/// Axum entry point. Authenticates before reading or parsing the bounded
+/// request body, then maps its `(StatusCode, SendResponse)` or `ApiError`.
 pub async fn handle(
     State(state): State<ApiState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
-    match handle_inner(&state, addr.ip(), &headers, &body).await {
+    match handle_inner(&state, addr.ip(), &headers, body).await {
         Ok((status, resp)) => (status, Json(resp)).into_response(),
         Err(e) => e.into_response(),
     }
@@ -41,21 +42,18 @@ async fn handle_inner(
     state: &ApiState,
     ip: std::net::IpAddr,
     headers: &HeaderMap,
-    body: &Bytes,
+    body: Body,
 ) -> Result<(StatusCode, SendResponse), ApiError> {
-    if body.len() > MAX_BODY_BYTES {
-        return Err(ApiError::PayloadTooLarge(format!(
-            "request body too large (>{MAX_BODY_BYTES} bytes)"
-        )));
-    }
-
-    // deny_unknown_fields rejects forbidden identity fields at parse time.
-    let req: SendRequest = serde_json::from_slice(body)
-        .map_err(|e| ApiError::BadRequest(format!("invalid request body: {e}")))?;
-
-    // Auth + scope. Identity comes from the token, never the body.
+    // Auth + scope first, before reading/buffering or parsing the body.
+    // Identity comes from the token, never the body.
     let client = handlers::authenticate(state, headers, ip, SCOPE_SEND)?;
     let from = crate::api::identity::resolve_from(&client)?;
+
+    let body = read_body_bounded(body, MAX_BODY_BYTES).await?;
+
+    // deny_unknown_fields rejects forbidden identity fields at parse time.
+    let req: SendRequest = serde_json::from_slice(&body)
+        .map_err(|e| ApiError::BadRequest(format!("invalid request body: {e}")))?;
 
     let target =
         actuation::resolve_api_send_target(state.resources.as_ref(), &from, &req.to).await?;
@@ -109,6 +107,28 @@ fn queued_response(
     let mut response = SendResponse::queued(op_id, target, message_id);
     response.detail = warning.map(|warning| crate::api::error::scrub_host_paths(&warning));
     (StatusCode::ACCEPTED, response)
+}
+
+async fn read_body_bounded(body: Body, max_bytes: usize) -> Result<Vec<u8>, ApiError> {
+    let max_bytes_u64 = u64::try_from(max_bytes).unwrap_or(u64::MAX);
+    if body.size_hint().lower() > max_bytes_u64 {
+        return Err(ApiError::PayloadTooLarge(format!(
+            "request body too large (>{max_bytes} bytes)"
+        )));
+    }
+    let mut stream = body.into_data_stream();
+    let mut buf = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk =
+            chunk.map_err(|e| ApiError::BadRequest(format!("failed to read request body: {e}")))?;
+        if chunk.len() > max_bytes.saturating_sub(buf.len()) {
+            return Err(ApiError::PayloadTooLarge(format!(
+                "request body too large (>{max_bytes} bytes)"
+            )));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
 }
 
 #[derive(Debug)]
