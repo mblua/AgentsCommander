@@ -8,6 +8,12 @@ import {
   baseSettings, click, contextMenu, discovery, renderWithFakeTransport, session, waitFor,
 } from "../../shared/testing/ui-harness";
 import type { AcWorkgroup, Session } from "../../shared/types";
+import { toastStore } from "../../shared/stores/toasts";
+import {
+  setPendingCoordinatorClose,
+  __resetCoordinatorCloseInFlightForTests,
+  __resetCoordinatorCloseModalHostForTests,
+} from "../stores/coordinator-close";
 import { projectStore } from "../stores/project";
 import { projectCollapseStore } from "../stores/project-collapse";
 import { roomStopsStore } from "../stores/room-stops";
@@ -39,7 +45,7 @@ const TEMP = { name: "temp-room-1", path: "/config/temp-room-1", unleashed: fals
 const leadPath = (room: AcWorkgroup) => `${room.path}/__agent_lead`;
 const leadSession = (room: AcWorkgroup): Session => session({
   id: `${room.name}-lead`, name: `${room.name}/lead`, workingDirectory: leadPath(room),
-  status: "idle",
+  status: "idle", isCoordinator: true,
 });
 const SESSIONS = [
   leadSession(LIVE), leadSession(OTHER),
@@ -67,6 +73,7 @@ const texts = () => {
   return [...menus()[0].querySelectorAll("button")]
     .map((option) => option.textContent!.replace(/\s+/g, " ").trim());
 };
+const stripIcon = (label: string) => label.replace(/^[^\p{L}\p{N}]+/u, "").trim();
 const option = (text: string) =>
   [...menus()[0].querySelectorAll("button")].find((b) => b.textContent!.includes(text))!;
 
@@ -85,6 +92,10 @@ describe("menu of an Updates entry", () => {
   installProjectPanelHooks();
 
   beforeEach(() => {
+    setPendingCoordinatorClose(null);
+    __resetCoordinatorCloseInFlightForTests();
+    __resetCoordinatorCloseModalHostForTests();
+    toastStore.clear();
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
     entryRect = ENTRY;
@@ -110,6 +121,16 @@ describe("menu of an Updates entry", () => {
     fake.resolve("get_settings", baseSettings());
     fake.resolve("get_project_groups", { groups: [], showAll: true, showUngrouped: true });
     fake.resolve("open_in_explorer", null);
+    fake.onInvoke("task_get_snapshot_at", ({ workgroupRoot }) => ({
+      workgroupRoot: String(workgroupRoot),
+      task: null,
+      taskTitle: "Clean",
+      description: "",
+      status: null,
+      revision: "topic:1",
+      statusRecord: null,
+      tailIncomplete: false,
+    }));
     fake.resolve("question_board_status", {
       openCount: 1,
       rooms: [{ roomKey: ROOM_1_KEY, count: 1, blocking: false, question: "Merge the PR?" }],
@@ -119,6 +140,10 @@ describe("menu of an Updates entry", () => {
   });
   afterEach(() => {
     cleanups.splice(0).reverse().forEach((cleanup) => cleanup());
+    setPendingCoordinatorClose(null);
+    __resetCoordinatorCloseInFlightForTests();
+    __resetCoordinatorCloseModalHostForTests();
+    toastStore.clear();
     roomStopsStore.resetForTests();
     sidebarViewStore.resetForTests();
     tempRoomsStore.resetForTests();
@@ -313,6 +338,112 @@ describe("menu of an Updates entry", () => {
       expect(heard).not.toHaveBeenCalled();
       await rightClick(entry(OTHER));
       expect(heard).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("Reset - Clean - Close", () => {
+    const okOutcome = (overrides: Record<string, unknown> = {}) => ({
+      closed: true,
+      workingCount: 0,
+      taskCleaned: true,
+      taskError: null,
+      clocksWarning: null,
+      ...overrides,
+    });
+
+    it("places Reset - Clean - Close 3rd for an open project room in Updates", async () => {
+      const { entry } = await mount();
+      await rightClick(entry(LIVE));
+      expect(texts().slice(0, 4).map(stripIcon)).toEqual([
+        "Restart Session",
+        "Coding Agent",
+        "Reset - Clean - Close",
+        "Open Replica's Folder",
+      ]);
+    });
+
+    it(
+      "places Reset - Clean - Close 2nd for a closed project room and runs coordinatorAt",
+      async () => {
+        const { entry } = await mount();
+        fake.resolve("reset_clean_close_coordinator_at", okOutcome());
+        fake.clearCalls();
+
+        await rightClick(entry(CLOSED));
+        expect(texts().slice(0, 3).map(stripIcon)).toEqual([
+          "Coding Agent",
+          "Reset - Clean - Close",
+          "Open Replica's Folder",
+        ]);
+
+        click(option("Reset - Clean - Close"));
+        expect(menus()).toEqual([]);
+        await waitFor(() =>
+          expect(fake.callsFor("reset_clean_close_coordinator_at")).toEqual([
+            {
+              cmd: "reset_clean_close_coordinator_at",
+              args: { replicaPath: leadPath(CLOSED), confirmed: false },
+            },
+          ]),
+        );
+        await waitFor(() =>
+          expect(fake.callsFor("task_get_snapshot_at")).toEqual([
+            { cmd: "task_get_snapshot_at", args: { workgroupRoot: CLOSED.path } },
+          ]),
+        );
+        expect(fake.callsFor("room_stops_mark")).toEqual([]);
+      },
+    );
+
+    it("shows the busy modal over Updates for a closed room and confirms via coordinatorAt",
+      async () => {
+        const { entry } = await mount();
+        fake.onInvoke("reset_clean_close_coordinator_at", ({ confirmed }) =>
+          confirmed
+            ? okOutcome()
+            : okOutcome({ closed: false, workingCount: 2, taskCleaned: false }),
+        );
+        fake.clearCalls();
+
+        await rightClick(entry(CLOSED));
+        click(option("Reset - Clean - Close"));
+
+        const modalQuery = () =>
+          document.querySelector<HTMLElement>('[data-ac-testid="coordinatorClose.modal"]');
+        await waitFor(() => expect(modalQuery()).not.toBeNull());
+        const modal = modalQuery()!;
+        const roomsPanel = document.querySelector("#sidebar-rooms-panel");
+        expect(roomsPanel?.contains(modal)).toBe(false);
+        expect(modal.textContent).toContain("Reset, clean, and close room?");
+        expect(modal.textContent).toContain("2 team agents are still working.");
+
+        click(document.querySelector('[data-ac-testid="coordinatorClose.confirm"]')!);
+        await waitFor(() => expect(modalQuery()).toBeNull());
+        await waitFor(() =>
+          expect(
+            fake
+              .callsFor("reset_clean_close_coordinator_at")
+              .filter((c) => c.args.confirmed === true),
+          ).toEqual([
+            {
+              cmd: "reset_clean_close_coordinator_at",
+              args: { replicaPath: leadPath(CLOSED), confirmed: true },
+            },
+          ]),
+        );
+        await waitFor(() =>
+          expect(fake.callsFor("task_get_snapshot_at")).toEqual([
+            { cmd: "task_get_snapshot_at", args: { workgroupRoot: CLOSED.path } },
+          ]),
+        );
+        expect(fake.callsFor("room_stops_mark")).toEqual([]);
+      },
+    );
+
+    it("omits Reset - Clean - Close on a temporary room in Updates", async () => {
+      const { entry } = await mount();
+      await rightClick(entry(TEMP));
+      expect(texts().some((t) => t.includes("Reset - Clean - Close"))).toBe(false);
     });
   });
 });

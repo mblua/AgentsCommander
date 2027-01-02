@@ -34,12 +34,29 @@ const WORKER_ROW_ID =
 const ORCH_SESSION_ID = "orch-9";
 const WORKER_SESSION_ID = "worker-9";
 const RESET_TEST_ID = `replica.${ORCH_SESSION_ID}.menu.resetCleanClose`;
+const INACTIVE_PART = "C-Workspace-.ac-room-9-ops-__agent_orchestrator";
+const INACTIVE_RESET_TEST_ID = `replica.inactive.${INACTIVE_PART}.menu.resetCleanClose`;
+const INACTIVE_CLEAR_TEST_ID = `replica.inactive.${INACTIVE_PART}.menu.clearTaskTitle`;
+const INACTIVE_WORKER_RESET_TEST_ID =
+  "replica.inactive.C-Workspace-.ac-room-9-ops-__agent_worker.menu.resetCleanClose";
 
 const settleTick = () => new Promise((resolve) => setTimeout(resolve, 0));
 const queryId = (id: string) =>
   document.querySelector<HTMLElement>(`[data-ac-testid="${id}"]`);
 const openMenuEl = () =>
   document.querySelector<HTMLElement>(".session-context-menu");
+const menuLabels = (menuEl: HTMLElement) =>
+  Array.from(menuEl.querySelectorAll("button")).map((b) =>
+    (b.textContent ?? "").replace(/^[^\p{L}\p{N}]+/u, "").replace(/\s+/g, " ").trim(),
+  );
+const rccOutcome = (overrides: Record<string, unknown> = {}) => ({
+  closed: true,
+  workingCount: 0,
+  taskCleaned: true,
+  taskError: null,
+  clocksWarning: null,
+  ...overrides,
+});
 
 function resetAllState(): void {
   resetUiStoresForTests();
@@ -160,7 +177,8 @@ describe("ProjectPanel Reset - Clean - Close menu item", () => {
     return openMenuEl()!;
   }
 
-  it("places Reset - Clean - Close at the bottom of a live coordinator menu", async () => {
+  it("places Reset - Clean - Close 3rd in live coordinator menu with no trailing separator",
+    async () => {
     await mountPanel();
     const menuEl = await openRowMenu(ORCH_ROW_ID);
     const btn = queryId(RESET_TEST_ID) as HTMLButtonElement | null;
@@ -168,26 +186,34 @@ describe("ProjectPanel Reset - Clean - Close menu item", () => {
     expect(btn!.textContent).toContain("Reset - Clean - Close");
     expect(btn!.getAttribute("data-ac-role")).toBe("menuitem");
     expect(btn!.classList.contains("context-option-danger")).toBe(true);
-    expect(btn!.previousElementSibling?.classList.contains("context-separator")).toBe(true);
+    expect(btn!.previousElementSibling?.classList.contains("context-separator")).toBe(false);
     const buttons = Array.from(menuEl.querySelectorAll("button"));
-    const clearIdx = buttons.findIndex((b) => b.textContent?.includes("Clear task title"));
-    const resetIdx = buttons.indexOf(btn!);
-    expect(clearIdx).toBeGreaterThanOrEqual(0);
-    expect(resetIdx).toBeGreaterThan(clearIdx);
+    expect(buttons.indexOf(btn!)).toBe(2);
+    expect(menuLabels(menuEl).slice(0, 4)).toEqual([
+      "Restart Session",
+      "Coding Agent",
+      "Reset - Clean - Close",
+      "Open Replica's Folder",
+    ]);
+    const clearBtn = queryId(`replica.${ORCH_SESSION_ID}.menu.clearTaskTitle`);
+    expect(clearBtn).not.toBeNull();
+    expect(clearBtn!.nextElementSibling).toBeNull();
   });
 
-  it("renders on exited (red) coordinator rows and invokes the backend command", async () => {
+  it("places Reset - Clean - Close 3rd on exited (red) coordinator rows and invokes IPC",
+    async () => {
     const fake = await mountPanel({ orchSession: { status: { exited: 0 } } });
-    fake.resolve("reset_clean_close_coordinator", {
-      closed: true,
-      workingCount: 0,
-      taskCleaned: true,
-      taskError: null,
-      clocksWarning: null,
-    });
-    await openRowMenu(ORCH_ROW_ID);
+    fake.resolve("reset_clean_close_coordinator", rccOutcome());
+    const menuEl = await openRowMenu(ORCH_ROW_ID);
     const btn = queryId(RESET_TEST_ID) as HTMLButtonElement | null;
     expect(btn).not.toBeNull();
+    expect(Array.from(menuEl.querySelectorAll("button")).indexOf(btn!)).toBe(2);
+    expect(menuLabels(menuEl).slice(0, 4)).toEqual([
+      "Restart Session",
+      "Coding Agent",
+      "Reset - Clean - Close",
+      "Open Replica's Folder",
+    ]);
     click(btn!);
     await waitFor(() =>
       expect(fake.callsFor("reset_clean_close_coordinator")).toEqual([
@@ -197,7 +223,7 @@ describe("ProjectPanel Reset - Clean - Close menu item", () => {
   });
 
   it(
-    "hides the option for workers, non-coord sessions, inactive rows, and Root Agent",
+    "hides the option for active/inactive workers, non-coord sessions, and Root Agent",
     async () => {
     // 1. Active non-coordinator worker row.
     await mountPanel();
@@ -212,11 +238,12 @@ describe("ProjectPanel Reset - Clean - Close menu item", () => {
     await openRowMenu(ORCH_ROW_ID);
     expect(queryId(RESET_TEST_ID)).toBeNull();
 
-    // 3. Inactive (gray) coordinator row (no session).
+    // 3. Inactive (gray) worker row (no sessions).
     mounted?.cleanup();
     resetAllState();
-    await mountPanel({ orchSession: null });
-    await openRowMenu(ORCH_ROW_ID);
+    await mountPanel({ orchSession: null, workerSession: null });
+    await openRowMenu(WORKER_ROW_ID);
+    expect(queryId(INACTIVE_WORKER_RESET_TEST_ID)).toBeNull();
     expect(openMenuEl()!.textContent).not.toContain("Reset - Clean - Close");
 
     // 4. Root Agent session.
@@ -406,5 +433,179 @@ describe("ProjectPanel Reset - Clean - Close menu item", () => {
     });
     await waitFor(() => expect(disabledBtn?.disabled).toBe(false));
     expect(disabledBtn?.classList.contains("context-option-disabled")).toBe(false);
+  });
+
+  describe("inactive coordinator menu", () => {
+    it("places Reset - Clean - Close 2nd with expected testid, role, and danger class",
+      async () => {
+      await mountPanel({ orchSession: null, workerSession: null });
+      const menuEl = await openRowMenu(ORCH_ROW_ID);
+      const btn = queryId(INACTIVE_RESET_TEST_ID) as HTMLButtonElement | null;
+      expect(btn).not.toBeNull();
+      expect(btn!.textContent).toContain("Reset - Clean - Close");
+      expect(btn!.getAttribute("data-ac-role")).toBe("menuitem");
+      expect(btn!.classList.contains("context-option-danger")).toBe(true);
+      const buttons = Array.from(menuEl.querySelectorAll("button"));
+      expect(buttons.indexOf(btn!)).toBe(1);
+      expect(menuLabels(menuEl).slice(0, 3)).toEqual([
+        "Coding Agent",
+        "Reset - Clean - Close",
+        "Open Replica's Folder",
+      ]);
+    });
+
+    it("stays enabled when TASK.md is Clean while Clear task title is disabled", async () => {
+      const fake = await mountPanel({ orchSession: null, taskTitle: "Clean" });
+      fake.resolve("reset_clean_close_coordinator_at", rccOutcome());
+      await openRowMenu(ORCH_ROW_ID);
+      const clearBtn = queryId(INACTIVE_CLEAR_TEST_ID) as HTMLButtonElement | null;
+      const resetBtn = queryId(INACTIVE_RESET_TEST_ID) as HTMLButtonElement | null;
+      expect(clearBtn?.disabled).toBe(true);
+      expect(resetBtn?.disabled).toBe(false);
+      click(resetBtn!);
+      await waitFor(() =>
+        expect(fake.callsFor("reset_clean_close_coordinator_at")).toEqual([
+          {
+            cmd: "reset_clean_close_coordinator_at",
+            args: { replicaPath: ORCH_DIR, confirmed: false },
+          },
+        ]),
+      );
+    });
+
+    it("closes menu synchronously, calls coordinatorAt, and refreshes snapshot", async () => {
+      const fake = await mountPanel({ orchSession: null });
+      let release!: (val: unknown) => void;
+      fake.onInvoke(
+        "reset_clean_close_coordinator_at",
+        () => new Promise((res) => { release = res; }),
+      );
+      await openRowMenu(ORCH_ROW_ID);
+      const beforeRefreshCount = fake.callsFor("task_get_snapshot_at").length;
+      click(queryId(INACTIVE_RESET_TEST_ID)!);
+      expect(openMenuEl()).toBeNull();
+      await waitFor(() =>
+        expect(fake.callsFor("reset_clean_close_coordinator_at")).toEqual([
+          {
+            cmd: "reset_clean_close_coordinator_at",
+            args: { replicaPath: ORCH_DIR, confirmed: false },
+          },
+        ]),
+      );
+      release(rccOutcome());
+      await waitFor(() =>
+        expect(fake.callsFor("task_get_snapshot_at").length).toBeGreaterThan(beforeRefreshCount),
+      );
+      expect(toastStore.items).toHaveLength(0);
+    });
+
+    it("opens busy modal, respects Cancel, and confirms with confirmed:true", async () => {
+      const fake = await mountPanel({ orchSession: null });
+      fake.onInvoke("reset_clean_close_coordinator_at", ({ confirmed }) =>
+        confirmed
+          ? rccOutcome()
+          : rccOutcome({ closed: false, workingCount: 2, taskCleaned: false }),
+      );
+
+      await openRowMenu(ORCH_ROW_ID);
+      click(queryId(INACTIVE_RESET_TEST_ID)!);
+
+      await waitFor(() => expect(queryId("coordinatorClose.modal")).not.toBeNull());
+      const modal = queryId("coordinatorClose.modal")!;
+      expect(modal.textContent).toContain("Reset, clean, and close room?");
+      expect(modal.textContent).toContain("2 team agents are still working.");
+      expect(modal.textContent).toContain("room-9-ops/orchestrator");
+
+      click(queryId("coordinatorClose.cancel")!);
+      await waitFor(() => expect(queryId("coordinatorClose.modal")).toBeNull());
+      expect(
+        fake.callsFor("reset_clean_close_coordinator_at").filter((c) => c.args.confirmed === true),
+      ).toHaveLength(0);
+
+      const beforeRefreshCount = fake.callsFor("task_get_snapshot_at").length;
+      await openRowMenu(ORCH_ROW_ID);
+      click(queryId(INACTIVE_RESET_TEST_ID)!);
+      await waitFor(() => expect(queryId("coordinatorClose.modal")).not.toBeNull());
+      click(queryId("coordinatorClose.confirm")!);
+      await waitFor(() => expect(queryId("coordinatorClose.modal")).toBeNull());
+      await waitFor(() =>
+        expect(
+          fake
+            .callsFor("reset_clean_close_coordinator_at")
+            .filter((c) => c.args.confirmed === true),
+        ).toEqual([
+          {
+            cmd: "reset_clean_close_coordinator_at",
+            args: { replicaPath: ORCH_DIR, confirmed: true },
+          },
+        ]),
+      );
+      await waitFor(() =>
+        expect(fake.callsFor("task_get_snapshot_at").length).toBeGreaterThan(beforeRefreshCount),
+      );
+    });
+
+    it("surfaces inactive failure and partial-failure toasts via toastStore", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const fake = await mountPanel({ orchSession: null });
+
+      fake.resolve(
+        "reset_clean_close_coordinator_at",
+        rccOutcome({ taskCleaned: false, taskError: "lock busy" }),
+      );
+      await openRowMenu(ORCH_ROW_ID);
+      click(queryId(INACTIVE_RESET_TEST_ID)!);
+      await waitFor(() => expect(toastStore.items).toHaveLength(1));
+      expect(toastStore.items[0].kind).toBe("error");
+      expect(toastStore.items[0].message).toContain("lock busy");
+      expect(toastStore.items[0].message).toContain("Clear task title");
+
+      toastStore.clear();
+      fake.resolve(
+        "reset_clean_close_coordinator_at",
+        rccOutcome({ taskCleaned: true, taskError: "event delivery failed" }),
+      );
+      await openRowMenu(ORCH_ROW_ID);
+      click(queryId(INACTIVE_RESET_TEST_ID)!);
+      await waitFor(() => expect(toastStore.items).toHaveLength(1));
+      expect(toastStore.items[0].kind).toBe("warning");
+      expect(toastStore.items[0].message).toContain("event delivery failed");
+      expect(toastStore.items[0].message).not.toContain("Clear task title");
+
+      toastStore.clear();
+      fake.reject("reset_clean_close_coordinator_at", "replica missing");
+      await openRowMenu(ORCH_ROW_ID);
+      click(queryId(INACTIVE_RESET_TEST_ID)!);
+      await waitFor(() => expect(toastStore.items).toHaveLength(1));
+      expect(toastStore.items[0].kind).toBe("error");
+      expect(toastStore.items[0].message).toContain("replica missing");
+    });
+
+    it("disables the inactive button while in flight and re-enables on settle", async () => {
+      const fake = await mountPanel({ orchSession: null });
+      let release!: (val: unknown) => void;
+      fake.onInvoke(
+        "reset_clean_close_coordinator_at",
+        () => new Promise((res) => { release = res; }),
+      );
+
+      await openRowMenu(ORCH_ROW_ID);
+      click(queryId(INACTIVE_RESET_TEST_ID)!);
+      await waitFor(() =>
+        expect(fake.callsFor("reset_clean_close_coordinator_at")).toHaveLength(1),
+      );
+
+      await openRowMenu(ORCH_ROW_ID);
+      const disabledBtn = queryId(INACTIVE_RESET_TEST_ID) as HTMLButtonElement | null;
+      expect(disabledBtn?.disabled).toBe(true);
+      expect(disabledBtn?.classList.contains("context-option-disabled")).toBe(true);
+      click(disabledBtn!);
+      await settleTick();
+      expect(fake.callsFor("reset_clean_close_coordinator_at")).toHaveLength(1);
+
+      release(rccOutcome());
+      await waitFor(() => expect(disabledBtn?.disabled).toBe(false));
+      expect(disabledBtn?.classList.contains("context-option-disabled")).toBe(false);
+    });
   });
 });

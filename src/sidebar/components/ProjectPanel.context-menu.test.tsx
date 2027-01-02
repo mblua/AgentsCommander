@@ -761,7 +761,7 @@ describe("ProjectPanel replica context menu — gray/red", () => {
     expect(items[3].textContent).not.toContain("main");
     expect(menuButtonLabels(replicaMenu()!)).toEqual([
       "Restart Session",
-      "Coding Agent",
+      "Coding Agent", "Reset - Clean - Close",
       "Open Replica's Folder",
       "AgentsCommander",
       "docs",
@@ -775,7 +775,7 @@ describe("ProjectPanel replica context menu — gray/red", () => {
       "New loop",
       "Add to Group",
       "Edit TASK title",
-      "Clear task title", "Reset - Clean - Close",
+      "Clear task title",
     ]);
 
     click(document.querySelector('[data-ac-testid="replica.coord-session.menu.repo.2"]')!);
@@ -862,7 +862,7 @@ describe("ProjectPanel replica context menu — gray/red", () => {
       expect(items[0].title).toBe(repos[0]);
       expect(items[1].title).toBe(repos[1]);
       expect(menuButtonLabels(menu!)).toEqual([
-        "Coding Agent",
+        "Coding Agent", "Reset - Clean - Close",
         "Open Replica's Folder",
         "AgentsCommander",
         "docs",

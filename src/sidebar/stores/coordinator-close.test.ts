@@ -10,13 +10,16 @@ import {
   requestCoordinatorClose,
   requestCoordinatorCloseById,
   requestCoordinatorResetCleanClose,
+  requestInactiveCoordinatorResetCleanClose,
   confirmPendingCoordinatorClose,
   pendingCoordinatorClose,
   setPendingCoordinatorClose,
   isResetCleanCloseInFlight,
+  isInactiveResetCleanCloseInFlight,
   registerCoordinatorCloseModalHost,
   __resetCoordinatorCloseInFlightForTests,
   __resetCoordinatorCloseModalHostForTests,
+  type InactiveCoordinatorResetTarget,
 } from "./coordinator-close";
 
 // The single by-id helper funnels all three close paths (ProjectPanel
@@ -531,6 +534,275 @@ describe("coordinator-close helper", () => {
       await requestCoordinatorResetCleanClose(coord(), WG_PATH);
 
       expect(errSpy).toHaveBeenCalledOnce();
+      expect(toastStore.items).toHaveLength(1);
+      expect(toastStore.items[0].kind).toBe("warning");
+      expect(toastStore.items[0].message).toContain("clock warn");
+    });
+  });
+
+  describe("Inactive Reset - Clean - Close", () => {
+    const WG_PATH = String.raw`C:\Project\.ac\room-10-dev-team`;
+    const REPLICA_PATH = String.raw`${WG_PATH}\__agent_dev-webpage-ui`;
+    const REPLICA_VARIANT = "c:/project/.ac/room-10-dev-team/__agent_dev-webpage-ui/";
+    const target = (
+      overrides: Partial<InactiveCoordinatorResetTarget> = {},
+    ): InactiveCoordinatorResetTarget => ({
+      replicaPath: REPLICA_PATH,
+      workgroupPath: WG_PATH,
+      name: COORD_NAME,
+      isCoordinator: true,
+      ...overrides,
+    });
+    const okOutcome = (overrides: Record<string, unknown> = {}) => ({
+      closed: true,
+      workingCount: 0,
+      taskCleaned: true,
+      taskError: null,
+      clocksWarning: null,
+      ...overrides,
+    });
+    const pendingBusy = (overrides: Record<string, unknown> = {}) => ({
+      name: COORD_NAME,
+      workingCount: 2,
+      mode: "reset-clean-close" as const,
+      workgroupPath: WG_PATH,
+      replicaPath: REPLICA_PATH,
+      ...overrides,
+    });
+
+    function createDeferred() {
+      let resolve!: (value: unknown) => void;
+      const promise = new Promise((res) => {
+        resolve = res;
+      });
+      return { promise, resolve };
+    }
+
+    it("resets and cleans an inactive orchestrator on the cold happy path", async () => {
+      const refresh = vi.spyOn(projectStore, "refreshTaskSnapshot").mockResolvedValue(undefined);
+      fake.resolve("reset_clean_close_coordinator_at", okOutcome());
+
+      await requestInactiveCoordinatorResetCleanClose(target());
+
+      expect(fake.callsFor("reset_clean_close_coordinator_at").map((c) => c.args)).toEqual([
+        { replicaPath: REPLICA_PATH, confirmed: false },
+      ]);
+      expect(fake.callsFor("reset_clean_close_coordinator")).toHaveLength(0);
+      expect(refresh).toHaveBeenCalledWith(WG_PATH);
+      expect(toastStore.items).toHaveLength(0);
+      expect(pendingCoordinatorClose()).toBeNull();
+      expect(isInactiveResetCleanCloseInFlight(REPLICA_PATH)).toBe(false);
+    });
+
+    it("handles busy modal open, cancel, confirm, and confirmed closed:false", async () => {
+      disposeModalHost = registerCoordinatorCloseModalHost();
+      const refresh = vi.spyOn(projectStore, "refreshTaskSnapshot").mockResolvedValue(undefined);
+      fake.resolve(
+        "reset_clean_close_coordinator_at",
+        okOutcome({ closed: false, workingCount: 2, taskCleaned: false }),
+      );
+
+      await requestInactiveCoordinatorResetCleanClose(target());
+
+      expect(pendingCoordinatorClose()).toEqual(pendingBusy());
+      expect(refresh).not.toHaveBeenCalled();
+      expect(toastStore.items).toHaveLength(0);
+
+      // Cancel clears the modal with zero confirmed or destroy invokes.
+      setPendingCoordinatorClose(null);
+      expect(pendingCoordinatorClose()).toBeNull();
+      expect(fake.callsFor("reset_clean_close_coordinator_at")).toHaveLength(1);
+      expect(fake.callsFor("close_coordinator")).toHaveLength(0);
+      expect(fake.callsFor("destroy_session")).toHaveLength(0);
+
+      // Confirm invokes coordinatorAt with confirmed:true and refreshes snapshot.
+      setPendingCoordinatorClose(pendingBusy());
+      fake.resolve("reset_clean_close_coordinator_at", okOutcome());
+
+      await confirmPendingCoordinatorClose();
+
+      expect(pendingCoordinatorClose()).toBeNull();
+      expect(
+        fake.callsFor("reset_clean_close_coordinator_at").filter((c) => c.args.confirmed === true),
+      ).toEqual([
+        {
+          cmd: "reset_clean_close_coordinator_at",
+          args: { replicaPath: REPLICA_PATH, confirmed: true },
+        },
+      ]);
+      expect(refresh).toHaveBeenCalledWith(WG_PATH);
+      expect(toastStore.items).toHaveLength(0);
+
+      // Confirmed closed:false emits an error toast and skips snapshot refresh.
+      refresh.mockClear();
+      setPendingCoordinatorClose(pendingBusy({ workingCount: 1 }));
+      fake.resolve(
+        "reset_clean_close_coordinator_at",
+        okOutcome({ closed: false, workingCount: 1, taskCleaned: false }),
+      );
+
+      await confirmPendingCoordinatorClose();
+
+      expect(refresh).not.toHaveBeenCalled();
+      expect(toastStore.items).toHaveLength(1);
+      expect(toastStore.items[0].kind).toBe("error");
+      expect(toastStore.items[0].message).toBe("Reset - Clean - Close did not complete.");
+    });
+
+    it("refuses silent destroy and toasts error when busy without a modal host", async () => {
+      const refresh = vi.spyOn(projectStore, "refreshTaskSnapshot").mockResolvedValue(undefined);
+      fake.resolve(
+        "reset_clean_close_coordinator_at",
+        okOutcome({ closed: false, workingCount: 3, taskCleaned: false }),
+      );
+
+      await requestInactiveCoordinatorResetCleanClose(target());
+
+      expect(fake.callsFor("destroy_session")).toHaveLength(0);
+      expect(pendingCoordinatorClose()).toBeNull();
+      expect(refresh).not.toHaveBeenCalled();
+      expect(toastStore.items).toHaveLength(1);
+      expect(toastStore.items[0].kind).toBe("error");
+      expect(toastStore.items[0].message).toBe(
+        "Cannot confirm Reset - Clean - Close while team agents are still working.",
+      );
+    });
+
+    it("ignores non-coordinator and empty replicaPath targets without IPC calls", async () => {
+      await requestInactiveCoordinatorResetCleanClose(target({ isCoordinator: false }));
+      await requestInactiveCoordinatorResetCleanClose(target({ replicaPath: "" }));
+
+      expect(fake.callsFor("reset_clean_close_coordinator_at")).toHaveLength(0);
+      expect(toastStore.items).toHaveLength(0);
+    });
+
+    it("normalizes path variants and cross-locks active and inactive in-flight calls", async () => {
+      const refresh = vi.spyOn(projectStore, "refreshTaskSnapshot").mockResolvedValue(undefined);
+      const first = createDeferred();
+      fake.onInvoke("reset_clean_close_coordinator_at", () => first.promise);
+
+      const p1 = requestInactiveCoordinatorResetCleanClose(target());
+      expect(isInactiveResetCleanCloseInFlight(REPLICA_PATH)).toBe(true);
+      expect(isInactiveResetCleanCloseInFlight(REPLICA_VARIANT)).toBe(true);
+
+      // Duplicate inactive invoke with Windows case/slash variant is suppressed.
+      await requestInactiveCoordinatorResetCleanClose(target({ replicaPath: REPLICA_VARIANT }));
+      expect(fake.callsFor("reset_clean_close_coordinator_at")).toHaveLength(1);
+
+      // Concurrent confirmed modal invoke for variant path is also suppressed.
+      setPendingCoordinatorClose(pendingBusy({ replicaPath: REPLICA_VARIANT }));
+      await confirmPendingCoordinatorClose();
+      expect(fake.callsFor("reset_clean_close_coordinator_at")).toHaveLength(1);
+      setPendingCoordinatorClose(null);
+
+      first.resolve(okOutcome());
+      await p1;
+      expect(isInactiveResetCleanCloseInFlight(REPLICA_PATH)).toBe(false);
+      expect(isInactiveResetCleanCloseInFlight(REPLICA_VARIANT)).toBe(false);
+
+      // Active in-flight call locks its normalized workingDirectory for inactive checks too.
+      const second = createDeferred();
+      fake.onInvoke("reset_clean_close_coordinator", () => second.promise);
+      const activeCoord = session({
+        id: "s-active-cross",
+        name: COORD_NAME,
+        workingDirectory: REPLICA_PATH,
+        isCoordinator: true,
+        isRootAgent: false,
+      });
+
+      const p2 = requestCoordinatorResetCleanClose(activeCoord, WG_PATH);
+      expect(isResetCleanCloseInFlight("s-active-cross")).toBe(true);
+      expect(isInactiveResetCleanCloseInFlight(REPLICA_PATH)).toBe(true);
+      expect(isInactiveResetCleanCloseInFlight(REPLICA_VARIANT)).toBe(true);
+
+      await requestInactiveCoordinatorResetCleanClose(target({ replicaPath: REPLICA_VARIANT }));
+      expect(fake.callsFor("reset_clean_close_coordinator_at")).toHaveLength(1);
+
+      second.resolve(okOutcome());
+      await p2;
+      expect(isResetCleanCloseInFlight("s-active-cross")).toBe(false);
+      expect(isInactiveResetCleanCloseInFlight(REPLICA_PATH)).toBe(false);
+      expect(refresh).toHaveBeenCalledTimes(2);
+    });
+
+    it("surfaces task clean errors, publish warnings, and clock warnings via toasts", async () => {
+      const refresh = vi.spyOn(projectStore, "refreshTaskSnapshot").mockResolvedValue(undefined);
+
+      // Uncommitted task clean failure -> error toast with retry guidance.
+      fake.resolve(
+        "reset_clean_close_coordinator_at",
+        okOutcome({ taskCleaned: false, taskError: "conflict" }),
+      );
+      await requestInactiveCoordinatorResetCleanClose(target());
+      expect(refresh).toHaveBeenCalledWith(WG_PATH);
+      expect(toastStore.items).toHaveLength(1);
+      expect(toastStore.items[0].kind).toBe("error");
+      expect(toastStore.items[0].message).toContain("conflict");
+      expect(toastStore.items[0].message).toContain("Clear task title");
+
+      // Committed publish failure -> warning toast without retry guidance.
+      toastStore.clear();
+      const publishErr = "task mutation already committed; event delivery failed";
+      fake.resolve(
+        "reset_clean_close_coordinator_at",
+        okOutcome({ taskCleaned: true, taskError: publishErr }),
+      );
+      await requestInactiveCoordinatorResetCleanClose(target());
+      expect(toastStore.items).toHaveLength(1);
+      expect(toastStore.items[0].kind).toBe("warning");
+      expect(toastStore.items[0].message).toContain(publishErr);
+      expect(toastStore.items[0].message).not.toContain("Clear task title");
+
+      // Clocks warning -> warning toast.
+      toastStore.clear();
+      fake.resolve(
+        "reset_clean_close_coordinator_at",
+        okOutcome({ clocksWarning: "io error" }),
+      );
+      await requestInactiveCoordinatorResetCleanClose(target());
+      expect(toastStore.items).toHaveLength(1);
+      expect(toastStore.items[0].kind).toBe("warning");
+      expect(toastStore.items[0].message).toContain("io error");
+    });
+
+    it(
+      "clears in-flight on initial/confirmed rejection and survives refresh failures",
+      async () => {
+      const errSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      fake.reject("reset_clean_close_coordinator_at", "replica missing");
+
+      await requestInactiveCoordinatorResetCleanClose(target());
+
+      expect(isInactiveResetCleanCloseInFlight(REPLICA_PATH)).toBe(false);
+      expect(toastStore.items).toHaveLength(1);
+      expect(toastStore.items[0].kind).toBe("error");
+      expect(toastStore.items[0].message).toContain("replica missing");
+
+      toastStore.clear();
+      setPendingCoordinatorClose(pendingBusy({ workingCount: 1 }));
+      fake.onInvoke("reset_clean_close_coordinator_at", () => {
+        throw new Error("confirm at boom");
+      });
+
+      await confirmPendingCoordinatorClose();
+
+      expect(isInactiveResetCleanCloseInFlight(REPLICA_PATH)).toBe(false);
+      expect(toastStore.items).toHaveLength(1);
+      expect(toastStore.items[0].kind).toBe("error");
+      expect(toastStore.items[0].message).toContain("confirm at boom");
+
+      // refreshTaskSnapshot failure does not mask backend outcome warnings.
+      toastStore.clear();
+      vi.spyOn(projectStore, "refreshTaskSnapshot").mockRejectedValue(new Error("snap fail"));
+      fake.resolve(
+        "reset_clean_close_coordinator_at",
+        okOutcome({ clocksWarning: "clock warn" }),
+      );
+
+      await requestInactiveCoordinatorResetCleanClose(target());
+
+      expect(errSpy).toHaveBeenCalledTimes(3);
       expect(toastStore.items).toHaveLength(1);
       expect(toastStore.items[0].kind).toBe("warning");
       expect(toastStore.items[0].message).toContain("clock warn");

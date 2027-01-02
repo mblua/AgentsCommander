@@ -713,7 +713,9 @@ pub(crate) enum PreparedCoordinatorClose {
 pub(crate) async fn coordinator_cascade_close_enabled<R: tauri::Runtime>(
     app: &AppHandle<R>,
 ) -> Result<bool, String> {
-    let settings = app.state::<SettingsState>();
+    let settings = app
+        .try_state::<SettingsState>()
+        .ok_or_else(|| "Settings state is unavailable".to_string())?;
     let enabled = settings
         .current_read()
         .await
@@ -728,7 +730,21 @@ pub(crate) async fn prepare_coordinator_close_plan<R: tauri::Runtime>(
     cwd: &str,
     confirmed: bool,
 ) -> Result<PreparedCoordinatorClose, String> {
-    let session_mgr = app.state::<Arc<tokio::sync::RwLock<SessionManager>>>();
+    prepare_coordinator_close_plan_for_target(app, Some(uuid), cwd, confirmed).await
+}
+
+pub(crate) async fn prepare_coordinator_close_plan_for_target<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    coordinator_id: Option<Uuid>,
+    cwd: &str,
+    confirmed: bool,
+) -> Result<PreparedCoordinatorClose, String> {
+    let session_mgr = app
+        .try_state::<Arc<tokio::sync::RwLock<SessionManager>>>()
+        .ok_or_else(|| "Session manager is unavailable".to_string())?;
+    let pty_mgr = app
+        .try_state::<Arc<Mutex<PtyManager>>>()
+        .ok_or_else(|| "PTY manager is unavailable".to_string())?;
     let fqn = crate::config::teams::agent_fqn_from_path(cwd);
     let team_key = match fqn.rsplit_once('/') {
         Some((team, _agent)) => team.to_string(),
@@ -736,7 +752,6 @@ pub(crate) async fn prepare_coordinator_close_plan<R: tauri::Runtime>(
     };
 
     let cascade = coordinator_cascade_close_enabled(app).await?;
-    let pty_mgr = app.state::<Arc<Mutex<PtyManager>>>();
 
     let live_ids: Vec<Uuid> = {
         let mgr = session_mgr.read().await;
@@ -747,7 +762,15 @@ pub(crate) async fn prepare_coordinator_close_plan<R: tauri::Runtime>(
         members
             .into_iter()
             .filter(|(mid, tk)| {
-                *mid != uuid && !team_key.is_empty() && *tk == team_key && pm.has_session(*mid)
+                let team_matches = if cfg!(windows) {
+                    tk.eq_ignore_ascii_case(&team_key)
+                } else {
+                    *tk == team_key
+                };
+                Some(*mid) != coordinator_id
+                    && !team_key.is_empty()
+                    && team_matches
+                    && pm.has_session(*mid)
             })
             .map(|(mid, _)| mid)
             .collect()
@@ -855,6 +878,26 @@ pub(crate) async fn execute_manual_coordinator_destroy<R: tauri::Runtime>(
         }
     }
     outcome.clone().into_single_result(coordinator_id)?;
+    Ok(outcome)
+}
+
+pub(crate) async fn execute_manual_members_destroy<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    member_ids: Vec<Uuid>,
+) -> Result<DestroyOutcome, String> {
+    if member_ids.is_empty() {
+        return Ok(DestroyOutcome::default());
+    }
+    let outcome =
+        destroy_sessions_with_source(app, member_ids, DestructionSource::ManualClose, false)
+            .await?;
+    for (failed_id, error) in &outcome.failed {
+        log::warn!(
+            "[manual-close] member destroy {} failed: {}",
+            &failed_id.to_string()[..8],
+            error
+        );
+    }
     Ok(outcome)
 }
 

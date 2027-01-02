@@ -10,8 +10,16 @@ export interface ResetCleanCloseOutcome {
   clocksWarning: string | null;
 }
 
-// Literal command name: `ipc-contract.test.ts` checks name and arg keys against Rust.
+// Literal command names: `ipc-contract.test.ts` checks names and arg keys against Rust.
 export const ResetCleanCloseAPI = {
   coordinator: (id: string, confirmed: boolean): Promise<ResetCleanCloseOutcome> =>
     transport.invoke<ResetCleanCloseOutcome>("reset_clean_close_coordinator", { id, confirmed }),
+  coordinatorAt: (
+    replicaPath: string,
+    confirmed: boolean,
+  ): Promise<ResetCleanCloseOutcome> =>
+    transport.invoke<ResetCleanCloseOutcome>("reset_clean_close_coordinator_at", {
+      replicaPath,
+      confirmed,
+    }),
 };
