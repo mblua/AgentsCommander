@@ -5090,6 +5090,13 @@ html.light-theme[data-sidebar-style="deep-space"] .replica-item-name {
   box-shadow: inset 0 0 12px rgba(60, 130, 255, 0.06);
 }
 
+/* Lighter green: the rows of the light panel are a medium blue, and the working wash
+   covers the badge too. On a light row this looks the same as the theme's own tint.
+   Measured in Chrome on selected working rows: 4.5:1 or more, also over the quota red. */
+html.light-theme[data-sidebar-style="deep-space"] .ac-discovery-badge.agent {
+  background-color: rgba(156, 208, 195, 0.5);
+}
+
 [data-sidebar-style="deep-space"] .ac-discovery-badge.coord {
   background: rgba(255, 180, 40, 0.2);
   color: #fee2b6;
