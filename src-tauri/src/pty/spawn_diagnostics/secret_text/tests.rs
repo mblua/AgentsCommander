@@ -106,3 +106,49 @@ fn mask_arguments_hides_the_argument_after_a_secret_flag() {
         ])
     );
 }
+
+#[test]
+fn mask_commands_hides_only_what_is_in_the_quoted_command() {
+    for (text, masked) in [
+        (
+            r#"effective_command="codex --api-key abc" env_keys=[A, B] token=abc"#,
+            r#"effective_command="codex --api-key <redacted>" env_keys=[A, B] token=abc"#,
+        ),
+        (
+            r#"command="sh -c \"a b\" --token abc -m x" key=abc"#,
+            r#"command="sh -c \"a b\" --token <redacted> -m x" key=abc"#,
+        ),
+        (
+            r#"command="--token abc C:\\" key=abc"#,
+            r#"command="--token <redacted> C:\\" key=abc"#,
+        ),
+        (
+            "\u{e9} command=\"\u{e9} --token abc\u{e9} \u{e9}\" key=\u{e9}",
+            "\u{e9} command=\"\u{e9} --token <redacted> \u{e9}\" key=\u{e9}",
+        ),
+        // No closing quote, and an error written with `{:?}` again.
+        (
+            "command=\"codex --token abc -m x",
+            "command=\"codex --token <redacted> -m x",
+        ),
+        (
+            r#"error="command=\"codex --token \\\"a b\\\" -m x\"""#,
+            r#"error="command=\"codex --token \\\"<redacted>" -m x\"""#,
+        ),
+        (
+            r#"command="--token a -m x" command="--token b -m x""#,
+            r#"command="--token <redacted> -m x" command="--token <redacted> -m x""#,
+        ),
+    ] {
+        assert_eq!(mask_commands(text), masked, "{text}");
+    }
+    for text in [
+        "[selection-timing] command=select token=abc",
+        "command='select' token=abc",
+        "command=",
+        r#"command="""#,
+        "token=abc \u{e9}",
+    ] {
+        assert_eq!(mask_commands(text), text);
+    }
+}

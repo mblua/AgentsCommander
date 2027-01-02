@@ -107,7 +107,7 @@
 //! [`CodingAgentKind`]: crate::session::profile::CodingAgentKind
 
 mod registry;
-mod secret_text;
+pub(crate) mod secret_text;
 mod thresholds;
 
 pub use registry::{

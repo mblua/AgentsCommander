@@ -26,6 +26,7 @@ use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::filesystem::debug_logs;
+use crate::pty::spawn_diagnostics::secret_text::{mask_commands, mask_text};
 
 static INIT: OnceLock<()> = OnceLock::new();
 
@@ -440,8 +441,19 @@ pub fn init_gui_logger() {
     init_logger();
 }
 
-/// Apply the shared format closure (timestamp + universal secret scrub + `~` for
-/// the folder of the user + error-sink tee + 50MB rotation) to `builder`. The body is the EXACT
+/// Hides the keys of a command that `text` has, from a log record of `target`.
+/// `portable_pty` writes the complete command line of a start that fails.
+fn mask_command_keys(target: &str, text: &str) -> String {
+    if target == "portable_pty" || target.starts_with("portable_pty::") {
+        mask_text(text)
+    } else {
+        mask_commands(text)
+    }
+}
+
+/// Apply the shared format closure (timestamp + universal secret scrub + keys of a
+/// command + `~` for the folder of the user + error-sink tee + 50MB rotation) to
+/// `builder`. The body is the EXACT
 /// closure that was inline in `init_logger_inner`; only the captured `log_state`
 /// moves to this parameter, so both the `RUST_LOG` path and the runtime-gated
 /// path build on one definition. Do NOT reorder: the capture stays BEFORE
@@ -471,6 +483,7 @@ fn install_format(
         // and voice.rs's redaction. Near-zero cost when the line
         // contains no "/bot" or "key=" substring (early-return
         // inside redact()).
+        let line = mask_command_keys(record.target(), &line);
         let line = shorten(crate::telegram::redact::redact(&line));
         // Tee ERROR-level entries from AgentsCommander's own
         // targets into the process-wide sink for the UI error modal.
@@ -480,7 +493,7 @@ fn install_format(
         if should_capture(record) {
             let mut entry = ErrorLogEntry::from_record(ts.to_string(), record);
             // The error window has a button that copies this text for a report.
-            entry.message = shorten(entry.message);
+            entry.message = shorten(mask_command_keys(record.target(), &entry.message));
             error_sink().capture(entry);
         }
         if echo_stderr && !machine_output_enabled() {
