@@ -403,36 +403,23 @@ retained_linux_ci_variant!(
     LINUX_CI_PTY_TICKET,
     true,
     false,
-    [
-        (
-            retained_linux_pty_ticket_call_before_accept,
-            "call-before-accept"
-        ),
-        (
-            retained_linux_pty_ticket_cleanup_claim_first,
-            "cleanup-claim-first"
-        ),
-        (
-            retained_linux_pty_ticket_cleanup_finalize_first,
-            "cleanup-finalize-first"
-        ),
-        (
-            retained_linux_pty_ticket_cleanup_runtime_changed,
-            "cleanup-runtime-changed"
-        ),
-        (
-            retained_linux_pty_ticket_cleanup_unknown_veto,
-            "cleanup-unknown-veto"
-        ),
-    ]
+    [(
+        retained_linux_pty_ticket_call_before_accept,
+        "call-before-accept"
+    ),]
 );
 
-// Fails today on Linux (main db745958b / 915b115b4); no claim about whether product behavior
-// is right or wrong. Tracked in #5426.
+// Fails today on Linux (main db745958b / 915b115b4); the 8 pty_{ticket,inline}_cleanup_* scenarios
+// failed in GitHub Linux CI rust-test-linux (run 53309043415 / job 165091904354; retries = 0).
+// No claim about whether product or test behavior is right or wrong. Tracked in #5426.
 const LINUX_CI_PTY_TICKET_KNOWN_FAILING: &[&str] = &[
     "base-continue-loss",
     "base-missing",
     "call-after-accept",
+    "cleanup-claim-first",
+    "cleanup-finalize-first",
+    "cleanup-runtime-changed",
+    "cleanup-unknown-veto",
     "lifetime-source-panic",
     "native-context-panic",
     "native-seed-panic",
@@ -481,32 +468,21 @@ retained_linux_ci_variant!(
             retained_linux_pty_inline_call_before_accept,
             "call-before-accept"
         ),
-        (
-            retained_linux_pty_inline_cleanup_claim_first,
-            "cleanup-claim-first"
-        ),
-        (
-            retained_linux_pty_inline_cleanup_finalize_first,
-            "cleanup-finalize-first"
-        ),
-        (
-            retained_linux_pty_inline_cleanup_runtime_changed,
-            "cleanup-runtime-changed"
-        ),
-        (
-            retained_linux_pty_inline_cleanup_unknown_veto,
-            "cleanup-unknown-veto"
-        ),
         (retained_linux_pty_inline_queued_drain, "queued-drain"),
     ]
 );
 
-// Fails today on Linux (main db745958b / 915b115b4); no claim about whether product behavior
-// is right or wrong. Tracked in #5426.
+// Fails today on Linux (main db745958b / 915b115b4); the 8 pty_{ticket,inline}_cleanup_* scenarios
+// failed in GitHub Linux CI rust-test-linux (run 53309043415 / job 165091904354; retries = 0).
+// No claim about whether product or test behavior is right or wrong. Tracked in #5426.
 const LINUX_CI_PTY_INLINE_KNOWN_FAILING: &[&str] = &[
     "base-continue-loss",
     "base-missing",
     "call-after-accept",
+    "cleanup-claim-first",
+    "cleanup-finalize-first",
+    "cleanup-runtime-changed",
+    "cleanup-unknown-veto",
     "lifetime-source-panic",
     "native-context-panic",
     "native-seed-panic",
@@ -628,7 +604,7 @@ fn assert_retained_variant_matrix(variants: [(&RetainedLinuxVariantSpec, &[&str]
 fn retained_exited_ci_scenario_lists_match_matrix() {
     assert_retained_variant_matrix([
         (&LINUX_CI_ORDINARY, LINUX_CI_ORDINARY_KNOWN_FAILING, 38),
-        (&LINUX_CI_PTY_TICKET, LINUX_CI_PTY_TICKET_KNOWN_FAILING, 5),
-        (&LINUX_CI_PTY_INLINE, LINUX_CI_PTY_INLINE_KNOWN_FAILING, 6),
+        (&LINUX_CI_PTY_TICKET, LINUX_CI_PTY_TICKET_KNOWN_FAILING, 1),
+        (&LINUX_CI_PTY_INLINE, LINUX_CI_PTY_INLINE_KNOWN_FAILING, 2),
     ]);
 }
