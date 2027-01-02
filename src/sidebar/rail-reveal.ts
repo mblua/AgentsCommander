@@ -69,13 +69,16 @@ export function createRailReveal(options: RailRevealOptions) {
     if (rail.contains(document.activeElement)) strip.focus({ preventScroll: true });
     settle(false);
   };
-  /** Starts the wait to show or hide; asking again for the same does not restart it. */
-  const waitFor = (next: boolean): void => {
-    if (next === out()) cancelWait();
-    else if (timer === undefined && (next || !options.held())) {
-      timer = next
-        ? window.setTimeout(() => settle(true), SHOW_AFTER_MS)
-        : window.setTimeout(hide, HIDE_AFTER_MS);
+  /** Starts the wait to show; asking again while waiting does not restart it. */
+  const waitToShow = (): void => {
+    if (out()) cancelWait();
+    else timer ??= window.setTimeout(() => settle(true), SHOW_AFTER_MS);
+  };
+  /** Starts the wait to hide; asking again while waiting does not restart it. */
+  const waitToHide = (): void => {
+    if (!out()) cancelWait();
+    else if (timer === undefined && !options.held()) {
+      timer = window.setTimeout(hide, HIDE_AFTER_MS);
     }
   };
 
@@ -94,23 +97,30 @@ export function createRailReveal(options: RailRevealOptions) {
   /** Out, and free to hide without a wait. */
   const canHide = (): boolean => out() && !options.held();
 
-  const followMouse = (near: boolean): void => {
-    mouseAway = !near;
-    waitFor(near);
+  const leaveMouse = (): void => {
+    mouseAway = true;
+    waitToHide();
+  };
+  const followMouseAt = (clientX: number, clientY: number): void => {
+    if (inZone(clientX, clientY)) {
+      mouseAway = false;
+      waitToShow();
+    } else {
+      leaveMouse();
+    }
   };
   const onPointerMove = (event: PointerEvent): void => {
     if (noticesRule || event.pointerType !== "mouse") return;
-    followMouse(inZone(event.clientX, event.clientY));
+    followMouseAt(event.clientX, event.clientY);
   };
   const onPointerLeave = (event: PointerEvent): void => {
     if (noticesRule || event.pointerType !== "mouse") return;
-    followMouse(false);
+    leaveMouse();
   };
   const onWindowEdge = (point: WindowEdgePoint | null): void => {
     noticesRule = point === null || point.edge;
-    followMouse(
-      point !== null && inZone(point.x * window.innerWidth, point.y * window.innerHeight),
-    );
+    if (point === null) leaveMouse();
+    else followMouseAt(point.x * window.innerWidth, point.y * window.innerHeight);
   };
   const onPointerDown = (event: PointerEvent): void => {
     if (canHide() && !inside(event.target)) hide();
@@ -155,7 +165,7 @@ export function createRailReveal(options: RailRevealOptions) {
   });
   createEffect(on(options.held, (held) => {
     if (held) cancelWait();
-    else if (mouseAway) waitFor(false);
+    else if (mouseAway) waitToHide();
   }, { defer: true }));
 
   /** A click or a touch on the strip. Keys and screen readers click with `detail` 0. */

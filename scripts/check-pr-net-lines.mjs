@@ -15,13 +15,14 @@ const CLASSES = ['source', 'tests', 'other', 'docs', 'generated', 'lockfile'];
 const COUNTED = new Set(['source', 'tests', 'other']);
 const anyOf = (...parts) => new RegExp(parts.map((part) => part.source).join('|'));
 const RULES = [
-  ['lockfile', /(^|\/)(cargo\.lock|package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/],
-  ['generated', anyOf(/(^|\/)(gen|generated|bindings)\//, /\.generated\./, /\.snap$/,
-    /schemas?\/.*\.json$/, /(^|\/)tml-baseline/, /baseline.*\.json$/)],
-  ['tests', anyOf(/(^|\/)(tests?|__tests__|e2e|fixtures?)\//, /\.(test|spec)\.[cm]?[jt]sx?$/,
-    /_tests?\.rs$/, /(^|\/)tests?\.rs$/)],
-  ['docs', /\.(md|mdx|txt)$|(^|\/)docs?\//],
-  ['source', /^(src|src-tauri\/src|crates\/[^/]+\/src)\/.*\.(rs|ts|tsx|js|jsx|css|html)$/],
+  { name: 'lockfile', rule: /(^|\/)(cargo\.lock|package-lock\.json|pnpm-lock\.yaml|yarn\.lock)$/ },
+  { name: 'generated', rule: anyOf(/(^|\/)(gen|generated|bindings)\//, /\.generated\./, /\.snap$/,
+    /schemas?\/.*\.json$/, /(^|\/)tml-baseline/, /baseline.*\.json$/) },
+  { name: 'tests', rule: anyOf(/(^|\/)(tests?|__tests__|e2e|fixtures?)\//,
+    /\.(test|spec)\.[cm]?[jt]sx?$/, /_tests?\.rs$/, /(^|\/)tests?\.rs$/) },
+  { name: 'docs', rule: /\.(md|mdx|txt)$|(^|\/)docs?\// },
+  { name: 'source',
+    rule: /^(src|src-tauri\/src|crates\/[^/]+\/src)\/.*\.(rs|ts|tsx|js|jsx|css|html)$/ },
 ];
 const HEADING = /^#{2,3}\s+net line growth justification\s*$/im;
 const ANY_HEADING = /^#{1,6}\s/m;
@@ -30,7 +31,7 @@ const NUMSTAT = /^(-|\d+)\t(-|\d+)\t([^]*)$/;
 
 export function classifyPath(path) {
   const lower = path.toLowerCase();
-  for (const [name, rule] of RULES) if (rule.test(lower)) return name;
+  for (const { name, rule } of RULES) if (rule.test(lower)) return name;
   return 'other';
 }
 

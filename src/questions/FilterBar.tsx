@@ -128,7 +128,7 @@ const FilterBar: Component<FilterBarProps> = (props) => {
             checked={props.focus}
             onChange={(e) => props.onFocusChange(e.currentTarget.checked)}
           />
-          Focus: one room at a time
+          <span>Focus: one room at a time</span>
         </label>
         <Show when={props.collapsible}>
           <button

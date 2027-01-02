@@ -15,7 +15,13 @@ const LITERAL_RE = /https?:\/\/raw\.githubusercontent\.com\/([^/\s"'`<>()\\]+)\/
 const SCAN_PREFIXES = ['src-tauri/', 'src/'];
 const OWNER = 'mblua';
 const REPO = 'agentscommander';
-const TRAILING_PATH_PUNCTUATION = /[.,;:]+$/;
+const TRAILING_PATH_PUNCTUATION = new Set(['.', ',', ';', ':']);
+
+function stripTrailingPathPunctuation(value) {
+  let end = value.length;
+  while (end > 0 && TRAILING_PATH_PUNCTUATION.has(value[end - 1])) end -= 1;
+  return end === value.length ? value : value.slice(0, end);
+}
 
 const USAGE = `Usage: node scripts/check-served-paths.mjs [--inventory <file>] [--self-test] [--help]
 
@@ -165,7 +171,7 @@ function scanLiterals(trackedFiles, readSource, warnings) {
           file,
           line: input.line ?? lineOf(source, match.index),
           ref: match[3],
-          path: match[4].replace(TRAILING_PATH_PUNCTUATION, ''),
+          path: stripTrailingPathPunctuation(match[4]),
         });
       }
     }
@@ -408,7 +414,7 @@ function selfTestCases() {
     }],
     ['case 10: a trailing dot after a literal path still matches its row', () => {
       const result = runServedPathsFixture({
-        sources: { 'src/main.ts': `// see ${HOME_LITERAL}.\n` },
+        sources: { 'src/main.ts': `// see ${HOME_LITERAL}.\n// also ${MENUS_LITERAL}.,;:\n` },
       });
       expectNoErrors(result);
     }],
