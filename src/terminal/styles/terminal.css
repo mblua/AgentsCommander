@@ -143,8 +143,8 @@ html, body, #root {
 /* Light-theme overrides — WCAG AA on --titlebar-bg #e8e8ec.
    Calculated contrast ratios per WCAG 2.1 (luminance formula): */
 html.light-theme .titlebar-wg-badge {
-  /* #0a6e48 on #e8e8ec → 5.14:1 (AA) */
-  color: #0a6e48;
+  /* #106a46 on #e8e8ec → 5.42:1 (AA) */
+  color: #106a46;
   background: rgba(10, 110, 72, 0.12);
 }
 

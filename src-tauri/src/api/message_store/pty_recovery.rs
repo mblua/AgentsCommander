@@ -2,7 +2,7 @@
 //! `recover_pty_input_runtime` settle stale `preparing`, `actuating` and expired rows.
 //! Also exposes `try_operation_lock` and `try_target_lock` built on stripe locks from `locks`.
 
-use super::locks::{try_stripe_lock_at, PtyInputStripeGuard};
+use super::locks::{try_stripe_lock_throttled, PtyInputStripeGuard};
 use super::rows::{insert_pty_audit, reason_code_string};
 use super::{
     MessageStore, MessageStoreError, PTY_STATUS_ACTUATING, PTY_STATUS_PREPARING, PTY_STATUS_RETRY,
@@ -266,11 +266,12 @@ impl MessageStore {
         value: &str,
         operation: bool,
     ) -> Result<Option<PtyInputStripeGuard>, MessageStoreError> {
-        let parent = self
-            .path
-            .parent()
-            .ok_or_else(|| MessageStoreError::UnsafePath("the store path has no parent".into()))?;
-        try_stripe_lock_at(parent, value, operation)
+        let Some(parent) = self.path.parent() else {
+            let error = MessageStoreError::UnsafePath("the store path has no parent".into());
+            self.stripe_lock_warn_throttle.log_error(&error);
+            return Err(error);
+        };
+        try_stripe_lock_throttled(parent, value, operation, &self.stripe_lock_warn_throttle)
     }
 
     pub(super) fn expire_pty_input_for_admission_page(

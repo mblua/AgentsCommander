@@ -3,19 +3,28 @@
 //! and composes them into `AppSettings` through the same parsers the loaders use.
 //! Never creates directories, migrates or writes. Locking and lifecycle live in `owner.rs`.
 
-use super::{
-    owner_save_error_text, CapturePolicy, SettingsOperationGuard, SettingsOwnerCounters,
-    SettingsOwnerError,
-};
-use crate::config::instance_artifacts::SETTINGS_LOCAL_OVERRIDE_FILE_NAME;
-use crate::config::local_overlay::LocalSettingsOverlay;
-use crate::config::settings::{
-    agents_instance_path, compose_settings_parts, io_error_kind_as_str,
-    parse_agents_instance_contents, project_paths_path, raw_project_source_from_bytes,
-    repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
-    select_project_source_from_raw, AppSettings, SettingsSaveError, CONFIGURATION_COMMAND_PAIRS,
+use super::super::agent::parse_agents_instance_contents;
+use super::super::agent_schema::CONFIGURATION_COMMAND_PAIRS;
+use super::super::composition::compose_settings_parts;
+use super::super::field::SETTINGS_CAPTURE_LIMIT;
+use super::super::naming::agents_instance_path;
+use super::super::overlay::{
     OVERLAY_DERIVED_ID_CLOSURES, OVERLAY_INELIGIBLE_DISK_KEYS, OVERLAY_INELIGIBLE_LEGACY_KEYS,
 };
+use super::super::project_path::{
+    project_paths_path, raw_project_source_from_bytes, select_project_source_from_raw,
+};
+use super::super::save_error::{io_error_kind_as_str, SettingsSaveError};
+use super::super::schema::{
+    repair_loaded_response_close_settings, repair_loaded_room_idle_confirmation_settings,
+    AppSettings,
+};
+use super::contract::{
+    owner_save_error_text, CapturePolicy, SettingsOwnerCounters, SettingsOwnerError,
+};
+use super::lease::SettingsOwnerLease;
+use crate::config::instance_artifacts::SETTINGS_LOCAL_OVERRIDE_FILE_NAME;
+use crate::config::local_overlay::LocalSettingsOverlay;
 use crate::filesystem::settings_file;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -65,8 +74,6 @@ pub(crate) struct CapturedSettingsSources {
     pub(crate) overlay: CapturedSource,
 }
 
-pub(crate) const SETTINGS_CAPTURE_LIMIT: usize = 16 * 1024 * 1024;
-
 pub(crate) fn capture_source_file(
     path: &Path,
     counters: &SettingsOwnerCounters,
@@ -103,27 +110,28 @@ thread_local! {
 /// Captures base, project-paths, agents and overlay exactly once while the guard
 /// holds the transactional lock. No directory creation, migration or write.
 pub(crate) fn capture_sources_locked(
-    guard: &SettingsOperationGuard<'_>,
+    path: &Path,
+    lease: &SettingsOwnerLease,
+    counters: &SettingsOwnerCounters,
 ) -> Result<CapturedSettingsSources, SettingsOwnerError> {
-    guard.counters.captures.fetch_add(1, Ordering::Relaxed);
+    counters.captures.fetch_add(1, Ordering::Relaxed);
     #[cfg(test)]
     OWNER_CAPTURE_PANIC.with(|armed| {
         if armed.replace(false) {
             panic!("injected settings owner capture panic");
         }
     });
-    let path = guard.settings_path();
     let captured = CapturedSettingsSources {
         settings_path: path.to_path_buf(),
-        base: capture_source_file(path, guard.counters)?,
-        project_paths: capture_source_file(&project_paths_path(path), guard.counters)?,
-        agents: capture_source_file(&agents_instance_path(path), guard.counters)?,
+        base: capture_source_file(path, counters)?,
+        project_paths: capture_source_file(&project_paths_path(path), counters)?,
+        agents: capture_source_file(&agents_instance_path(path), counters)?,
         overlay: capture_source_file(
             &path.with_file_name(SETTINGS_LOCAL_OVERRIDE_FILE_NAME),
-            guard.counters,
+            counters,
         )?,
     };
-    guard.lease.verify()?;
+    lease.verify()?;
     log::debug!(
         "[settings-owner] captured base={} project={} agents={} overlay={}",
         captured.base.witness_label(),

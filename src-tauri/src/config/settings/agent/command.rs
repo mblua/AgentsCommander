@@ -4,87 +4,17 @@
 //! `validate_agent_commands`, which rejects manual resume flags for Claude, Codex and Antigravity.
 //! Command composition lives in `crate::config::command_text`.
 
-use super::super::{config_seed_dest_os_token_stem, validate_config_seed_dest, AppSettings};
-use super::{
-    agent_order_permutation, finalize_agent_order, is_valid_profile_letter, validate_env_map,
-    validate_env_rows, AgentConfig,
-};
+use super::super::agent_schema::raw_configuration_command;
+use super::super::agent_schema::{is_valid_profile_letter, AgentConfig};
+use super::super::schema::AppSettings;
+use super::super::validate::{config_seed_dest_os_token_stem, validate_config_seed_dest};
+use super::{agent_order_permutation, finalize_agent_order, validate_env_map, validate_env_rows};
 use crate::config::command_text::{
     command_token_basename, compose_effective_command, normalize_legacy_agent_command,
 };
-use crate::config::local_overlay::PairedLeaf;
 use crate::session::profile::CodingAgentKind;
-use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashSet};
-
-/// Configuration selection uses the frozen cross-runtime set, never Rust trim.
-pub(crate) fn configuration_command_has_content(value: &str) -> bool {
-    value.chars().any(|c| {
-        !matches!(c,
-            '\u{0009}'..='\u{000D}' | '\u{0020}' | '\u{00A0}' | '\u{1680}' |
-            '\u{2000}'..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' |
-            '\u{205F}' | '\u{3000}' | '\u{FEFF}'
-        )
-    })
-}
-
-pub(crate) fn select_configuration_command<'a>(
-    new: Option<&'a str>,
-    old: Option<&'a str>,
-) -> Option<&'a str> {
-    new.filter(|value| configuration_command_has_content(value))
-        .or_else(|| old.filter(|value| configuration_command_has_content(value)))
-        .or(new)
-        .or(old)
-}
-
-/// Absent is optional; a present null or any other non-string is an error.
-pub(crate) fn deserialize_present_command<'de, D>(
-    deserializer: D,
-) -> Result<Option<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    String::deserialize(deserializer).map(Some)
-}
-
-pub(crate) fn raw_configuration_command<'a>(
-    row: &'a Map<String, Value>,
-    key: &str,
-) -> Result<Option<&'a str>, String> {
-    for name in [key, "command"] {
-        if row.get(name).is_some_and(|value| !value.is_string()) {
-            return Err(format!("{name} must be a string"));
-        }
-    }
-    Ok(select_configuration_command(
-        row.get(key).and_then(Value::as_str),
-        row.get("command").and_then(Value::as_str),
-    ))
-}
-
-pub(crate) fn overlay_configuration_command(
-    row: &Map<String, Value>,
-    key: &str,
-) -> Result<Option<String>, String> {
-    raw_configuration_command(row, key).map(|value| value.map(str::to_owned))
-}
-
-pub(crate) const CONFIGURATION_COMMAND_PAIRS: &[PairedLeaf] = &[
-    PairedLeaf {
-        path: &["agents", "*"],
-        canonical: "baseCommand",
-        legacy: "command",
-        select: overlay_configuration_command,
-    },
-    PairedLeaf {
-        path: &["codingAgentProfiles", "profilesByAgent", "*", "*"],
-        canonical: "additionalArguments",
-        legacy: "command",
-        select: overlay_configuration_command,
-    },
-];
 
 /// An edit owns the canonical leaf only. The locked physical source owns the
 /// legacy leaf, including its absence; a caller never supplies that authority.

@@ -1,37 +1,22 @@
-use super::project_path as projects;
 #[cfg(test)]
-use super::{
-    project_state_has_structural, report_settings_save_error, save_settings_value_locked,
-    SettingsSaveReportSurface,
+use super::field::{MainWindowPlacementWriteMode, ProjectWriteMode, TerminalSnapshotGateWriteMode};
+use super::field::{
+    FIELD_ARCHIVED, FIELD_ARCHIVED_REL, FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS,
+    FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,
 };
-use super::{
-    registered_profiles_for_read, AppSettings, MainWindowDisplayState, WindowGeometry,
-    AGENTS_INSTANCE_KEYS, CONFIGURATION_COMMAND_PAIRS,
-};
-use crate::config::local_overlay::{DerivedIdClosure, LocalSettingsOverlay};
-use crate::filesystem::settings_sources;
-pub(crate) use resolution::{
+use super::project_state as projects;
+use super::project_state::{
     ProjectPathPersistenceState, ProjectSource, RawJsonField, RawPair, RawStringField, RepairKind,
-    ResolvedPair, StructuralIssue,
+    ResolvedPair, SideOutcome, SideStatus, StructuralIssue, WriteAuthority,
 };
+#[cfg(test)]
+use super::save::{project_state_has_structural, save_settings_value_locked};
+#[cfg(test)]
+use super::save_error::{report_settings_save_error, SettingsSaveReportSurface};
+use super::schema::AppSettings;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-mod codec;
-mod identity;
-mod resolution;
-pub(crate) use codec::encode_instance_relative;
-#[cfg(test)]
-pub(crate) use codec::{decode_instance_relative, RelDecodeError};
-pub(crate) use identity::display_canonical;
-#[cfg(test)]
-pub(crate) use identity::DirectoryIdentity;
-pub(crate) use identity::{CandidateResolver, FsCandidateResolver, SideOutcome, SideStatus};
-pub(crate) use resolution::resolve_registrations;
-pub(crate) use resolution::IssueKind;
-
-pub(crate) use resolution::normalize_for_compare;
 
 mod migration;
 pub(crate) mod transaction;
@@ -73,154 +58,6 @@ pub(crate) fn absent_side() -> SideOutcome {
         canonical_path: None,
         identity: None,
     }
-}
-
-pub(crate) const FIELD_PROJECT_PATH: &str = "projectPath";
-pub(crate) const FIELD_PROJECT_PATH_REL: &str = "projectPathRelativeToInstance";
-pub(crate) const FIELD_PROJECT_PATHS: &str = "projectPaths";
-pub(crate) const FIELD_PROJECT_PATHS_REL: &str = "projectPathsRelativeToInstance";
-pub(crate) const FIELD_ARCHIVED: &str = "archivedProjectPaths";
-pub(crate) const FIELD_ARCHIVED_REL: &str = "archivedProjectPathsRelativeToInstance";
-pub(crate) const FIELD_TERMINAL_SNAPSHOTS_ENABLED: &str = "terminalSnapshotsEnabled";
-/// The two keys owned by `commands::window::set_main_window_placement`.
-/// A whole-settings `Preserve` write copies a PRESENT disk value for each key
-/// independently, and never removes one that disk does not have.
-pub(crate) const FIELD_MAIN_GEOMETRY: &str = "mainGeometry";
-pub(crate) const FIELD_MAIN_DISPLAY_STATE: &str = "mainWindowDisplayState";
-
-/// (D7a) - top-level settings keys whose authority is the on-disk file, not
-/// the in-memory struct, and which `settings.local.json` therefore may not override.
-pub(crate) const OVERLAY_INELIGIBLE_DISK_KEYS: &[&str] = &[
-    "agentFileSourceByMenu",
-    FIELD_ARCHIVED,
-    FIELD_ARCHIVED_REL,
-    FIELD_PROJECT_PATH,
-    FIELD_PROJECT_PATH_REL,
-    FIELD_PROJECT_PATHS,
-    FIELD_PROJECT_PATHS_REL,
-    "projectSkillSeeding",
-    "rootToken",
-    FIELD_TERMINAL_SNAPSHOTS_ENABLED,
-];
-
-/// (D7b) - legacy keys that exist only as a one-time migration source. AC
-/// translates each into a different key, and one of them is removed from memory by
-/// the migration itself, so an override would write a key the restore plan does not
-/// own or would resurrect a key the migration exists to delete.
-pub(crate) const OVERLAY_INELIGIBLE_LEGACY_KEYS: &[&str] = &[
-    "agentFileSourceByMenu",
-    "sidebarAlwaysOnTop",
-    "sidebarZoom",
-    "startOnlyCoordinators",
-    "terminalGeometry",
-];
-
-/// (D13) - a repair that creates one object per element id of a source
-/// array. When the overlay introduces an id into `source_key` that the base
-/// array did not carry, `<derived_prefix>/<id>` joins the restore plan with the
-/// base file's value at that path, so a repair driven by an overlay value can
-/// never be persisted into the base file. Deliberately narrower than the whole
-/// `codingAgentProfiles` key: that key has three other production writers whose
-/// payloads the operator did not override. See plan D13 and evidence 2.11.
-/// `identityByAgent` needs its own closure, since a sibling key does not
-/// inherit the protection.
-pub(crate) const OVERLAY_DERIVED_ID_CLOSURES: &[DerivedIdClosure] = &[
-    DerivedIdClosure {
-        source_key: "agents",
-        id_field: "id",
-        derived_prefix: &["codingAgentProfiles", "profilesByAgent"],
-    },
-    DerivedIdClosure {
-        source_key: "agents",
-        id_field: "id",
-        derived_prefix: &["codingAgentProfiles", "identityByAgent"],
-    },
-];
-
-/// (D7c) - migration destination keys. Each names a top-level key that a
-/// migration WRITES after the merge, so a migration whose destination the overlay
-/// owns would silently overwrite the override in memory. Owning the destination
-/// suppresses the migration (plan D7c, evidence 2.11b). Four of the five are
-/// written from a legacy source key on the typed struct; `agents` is the
-/// exception, rewritten in place by `apply_issue_1757_migration` (D12).
-/// Every suppression names one of these constants; the array is what S29 pins
-/// and what a future author greps.
-pub(crate) const OVERLAY_KEY_AGENTS: &str = "agents";
-pub(crate) const OVERLAY_KEY_MAIN_ALWAYS_ON_TOP: &str = "mainAlwaysOnTop";
-pub(crate) const OVERLAY_KEY_MAIN_GEOMETRY: &str = "mainGeometry";
-/// The placement command refuses while the overlay owns this key or
-/// `mainGeometry`, because `restore_base` is the last writer over the base file.
-pub(crate) const OVERLAY_KEY_MAIN_DISPLAY_STATE: &str = "mainWindowDisplayState";
-pub(crate) const OVERLAY_KEY_MAIN_ZOOM: &str = "mainZoom";
-pub(crate) const OVERLAY_KEY_RESTORE_COORDINATOR_WAKE_STATE: &str = "restoreCoordinatorWakeState";
-// Read only from test code: the suppressions name the five constants individually.
-#[cfg_attr(not(test), allow(dead_code, reason = "read only from test code"))]
-pub(crate) const OVERLAY_MIGRATION_DESTINATION_KEYS: &[&str] = &[
-    OVERLAY_KEY_AGENTS,
-    OVERLAY_KEY_MAIN_ALWAYS_ON_TOP,
-    OVERLAY_KEY_MAIN_GEOMETRY,
-    OVERLAY_KEY_MAIN_ZOOM,
-    OVERLAY_KEY_RESTORE_COORDINATOR_WAKE_STATE,
-];
-
-/// (D16) - top-level keys whose value before the project decode differs from
-/// the value `parse_settings_json` produces, so `read_merged_top_level_key` may not
-/// serve them. The six project keys are rewritten or removed by
-/// `apply_project_decode_to_value`. S26 derives this set from that function and fails
-/// if it starts writing a key that is not listed.
-pub(crate) const OVERLAY_PREMIGRATION_UNSAFE_KEYS: &[&str] = &[
-    FIELD_ARCHIVED,
-    FIELD_ARCHIVED_REL,
-    FIELD_PROJECT_PATH,
-    FIELD_PROJECT_PATH_REL,
-    FIELD_PROJECT_PATHS,
-    FIELD_PROJECT_PATHS_REL,
-];
-
-/// (D22) - the single site in this file that renders overlay diagnostics.
-/// `local_overlay` returns typed state and never logs, which is what lets the
-/// tests assert the level and the text of every record without installing a
-/// global logger. `session_context.rs` has the twin of this three-line match for
-/// the Markdown side; those two matches are the only deliberately unasserted
-/// code this design leaves.
-pub(crate) fn report_overlay_diagnostics(source: &str, overlay: &LocalSettingsOverlay) {
-    use crate::config::local_overlay::OverlayDiagnosticLevel;
-    for diagnostic in overlay.diagnostics(source) {
-        match diagnostic.level() {
-            OverlayDiagnosticLevel::Error => log::error!("{}", diagnostic.render()),
-            OverlayDiagnosticLevel::Info => log::info!("{}", diagnostic.render()),
-        }
-    }
-}
-
-/// (D16) - one top-level key of the effective (base plus overlay) settings
-/// object, read without migrations, without auto-token-gen and without any save.
-/// Deliberately pre-migration AND pre-project-decode, exactly as these readers
-/// were before #1737. Valid ONLY for keys outside
-/// `OVERLAY_PREMIGRATION_UNSAFE_KEYS`: `apply_project_decode_to_value` rewrites
-/// or removes the six project keys, so for those six the value here is not the
-/// value `parse_settings_json` produces. Renders no diagnostics: the load path already
-/// reports the same records and this runs twice per startup, and
-/// `read_log_level_only` additionally runs before the logger exists.
-pub(crate) fn read_merged_top_level_key(path: &Path, key: &str) -> Option<Value> {
-    debug_assert!(
-        !OVERLAY_PREMIGRATION_UNSAFE_KEYS.contains(&key),
-        "#1737 D16: {key} is rewritten after the merge; read it through parse_settings_json"
-    );
-    let mut value = settings_sources::text(path)
-        .ok()
-        .and_then(|contents| serde_json::from_str::<Value>(&contents).ok())
-        .filter(Value::is_object)
-        .unwrap_or_else(|| Value::Object(Map::new()));
-    let _ = crate::config::settings::overlay::load_settings_overlay(
-        path,
-        &mut value,
-        OVERLAY_INELIGIBLE_DISK_KEYS,
-        OVERLAY_INELIGIBLE_LEGACY_KEYS,
-        OVERLAY_DERIVED_ID_CLOSURES,
-        CONFIGURATION_COMMAND_PAIRS,
-    );
-    value.get(key).cloned()
 }
 
 /// The authoritative instance base for path pairing, canonicalized at the codec
@@ -451,8 +288,7 @@ pub(crate) fn decode_project_state(
     structural.extend(singular_structural);
     if !structural.is_empty() {
         // Any structural corruption blocks all reconciliation/mutation.
-        state.active_reconcile_eligible = false;
-        state.archived_reconcile_eligible = false;
+        state.write_authority = WriteAuthority::NO_REPAIR;
     }
     state.structural_issues = structural;
     state
@@ -505,41 +341,6 @@ pub(crate) fn apply_project_decode_to_value(
         root.remove(FIELD_ARCHIVED_REL);
     }
     state
-}
-
-/// The project-field write mode. `Preserve` copies the six raw fields from the
-/// fresh disk object (materializing a group only when disk has no truth for it);
-/// `Reconcile` rebuilds the requested eligible group(s) from hidden state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ProjectWriteMode {
-    Preserve,
-    #[cfg(test)]
-    Reconcile {
-        active: bool,
-        archived: bool,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TerminalSnapshotGateWriteMode {
-    Preserve,
-    Explicit(bool),
-}
-
-/// The main-window placement write mode, parallel to
-/// `TerminalSnapshotGateWriteMode`. `Preserve` is for every whole-settings
-/// caller: a present disk value wins per key, while an absent one does not erase
-/// the caller value (the load-time `terminalGeometry` -> `mainGeometry`
-/// migration synthesizes a value the disk object may not have). `Explicit` is
-/// used only by the narrow placement command and writes both keys from its own
-/// arguments.
-#[derive(Debug, Clone)]
-pub(crate) enum MainWindowPlacementWriteMode {
-    Preserve,
-    Explicit {
-        geometry: WindowGeometry,
-        display_state: MainWindowDisplayState,
-    },
 }
 
 /// A slot value for a retained (unresolved/conflict/missing) raw field: string
@@ -676,13 +477,8 @@ pub(crate) fn synthesize_legacy_state(settings: &AppSettings) -> ProjectPathPers
         selected_head: settings.project_paths.first().cloned(),
         active_registration_count,
         archived_registration_count: settings.archived_project_paths.len(),
-        active_companion_present: false,
-        archived_companion_present: false,
-        has_genuine_singular: false,
-        active_reconcile_eligible: false,
-        archived_reconcile_eligible: false,
+        write_authority: WriteAuthority::Runtime,
         structural_issues: Vec::new(),
-        runtime_authoritative: true,
     }
 }
 
@@ -755,13 +551,8 @@ pub(crate) fn resync_project_state_from_runtime(settings: &mut AppSettings) {
         selected_head: settings.project_paths.first().cloned(),
         active_registration_count,
         archived_registration_count,
-        active_companion_present: old.active_companion_present,
-        archived_companion_present: old.archived_companion_present,
-        has_genuine_singular: false,
-        active_reconcile_eligible: false,
-        archived_reconcile_eligible: false,
+        write_authority: WriteAuthority::Runtime,
         structural_issues: old.structural_issues.clone(),
-        runtime_authoritative: true,
     });
 }
 
@@ -802,31 +593,6 @@ pub(crate) fn reconcile_group_with_retained(
     }
     // Any retained record not matched by the runtime list was removed; drop it.
     out
-}
-
-/// Confirm the non-project part of a disk object still deserializes as
-/// `AppSettings` (after neutralizing the six project fields), so a present file
-/// with corrupt non-project settings is never silently overwritten.
-pub(crate) fn validate_non_project_settings(disk: &Map<String, Value>) -> Result<(), String> {
-    let mut probe = Value::Object(disk.clone());
-    if let Some(root) = probe.as_object_mut() {
-        root.insert(FIELD_PROJECT_PATH.to_string(), Value::Null);
-        root.insert(FIELD_PROJECT_PATHS.to_string(), Value::Array(Vec::new()));
-        root.insert(FIELD_ARCHIVED.to_string(), Value::Array(Vec::new()));
-        root.remove(FIELD_PROJECT_PATH_REL);
-        root.remove(FIELD_PROJECT_PATHS_REL);
-        root.remove(FIELD_ARCHIVED_REL);
-        // (B3) trap four: `agents` lives in the agents file once migrated.
-        root.entry(AGENTS_INSTANCE_KEYS[0])
-            .or_insert_with(|| Value::Array(Vec::new()));
-    }
-    serde_json::from_value::<AppSettings>(registered_profiles_for_read(&probe))
-        .map(|_| ())
-        .map_err(|e| {
-            format!(
-                "Refusing to overwrite present settings whose non-project fields are invalid: {e}"
-            )
-        })
 }
 
 pub(crate) fn apply_selected_project_state(
@@ -872,4 +638,21 @@ pub(crate) fn reconcile_project_state_to_path(
         MainWindowPlacementWriteMode::Preserve,
     )
     .map_err(|error| report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings))
+}
+
+pub(crate) fn replace_project_projection(
+    object: &mut Map<String, Value>,
+    projection: &Map<String, Value>,
+) {
+    for key in [
+        FIELD_PROJECT_PATH,
+        FIELD_PROJECT_PATH_REL,
+        FIELD_PROJECT_PATHS,
+        FIELD_PROJECT_PATHS_REL,
+        FIELD_ARCHIVED,
+        FIELD_ARCHIVED_REL,
+    ] {
+        object.remove(key);
+    }
+    object.extend(projection.clone());
 }

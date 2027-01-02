@@ -1,6 +1,10 @@
 //! Prepare the retained physical path before the owner locks its sidecar.
 //! Windows tests can inject a single verification failure for that path.
 
+use super::super::lock::SettingsFileLock;
+use super::super::save_error::{SettingsSaveCause, SettingsSaveReason};
+use super::contract::{owner_save_error_text, SettingsOwnerError};
+use crate::config::instance_artifacts::SETTINGS_OWNER_LOCK_FILE_NAME;
 use crate::filesystem::settings_file;
 use std::path::{Path, PathBuf};
 
@@ -99,4 +103,55 @@ pub(crate) fn take_verify_fault(path: &Path) -> bool {
             false
         }
     })
+}
+
+/// The lifecycle lease: an exclusive lock on the stable owner sidecar inside a
+/// retained physical directory. Dropping it unlocks; the sidecar is never
+/// unlinked.
+pub(crate) struct SettingsOwnerLease {
+    pub(crate) _lock: SettingsFileLock,
+    pub(crate) retained: crate::path_identity::RetainedDirectory,
+    pub(crate) settings_path: PathBuf,
+}
+
+impl SettingsOwnerLease {
+    pub(crate) fn acquire(
+        settings_path: &Path,
+        wait: std::time::Duration,
+    ) -> Result<Self, SettingsOwnerError> {
+        let identity = |reason: &str| SettingsOwnerError::Lifecycle(reason.to_string());
+        let (retained, physical) = prepare_path(settings_path).map_err(identity)?;
+        let lock = SettingsFileLock::acquire_named(
+            &physical,
+            SETTINGS_OWNER_LOCK_FILE_NAME,
+            wait,
+            "settings_owner_lifecycle",
+        )
+        .map_err(|error| match error.cause {
+            SettingsSaveCause::Semantic(SettingsSaveReason::LockTimedOut) => {
+                SettingsOwnerError::LifecycleTimedOut
+            }
+            _ => SettingsOwnerError::Lifecycle(owner_save_error_text(&error)),
+        })?;
+        retained
+            .verify_current()
+            .map_err(|_| identity("lock_identity_rejected"))?;
+        Ok(Self {
+            _lock: lock,
+            retained,
+            settings_path: physical,
+        })
+    }
+
+    pub(crate) fn verify(&self) -> Result<(), SettingsOwnerError> {
+        #[cfg(all(test, windows))]
+        if take_verify_fault(&self.settings_path) {
+            return Err(SettingsOwnerError::Lifecycle(
+                "lock_identity_rejected".to_string(),
+            ));
+        }
+        self.retained
+            .verify_current()
+            .map_err(|_| SettingsOwnerError::Lifecycle("lock_identity_rejected".to_string()))
+    }
 }

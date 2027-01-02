@@ -1,9 +1,11 @@
-use super::{
-    AppSettings, IdentityReferenceCompleteProof, IdentityReferenceError,
-    IdentityReferencePhysicalState, IdentityReferenceProtectedRevision, ProfileCellConfig,
-};
+use super::agent_schema::ProfileCellConfig;
+use super::source_ref::{SourceKind, SourceRef};
 use crate::config::coding_agents_catalog::publication as catalog_publication;
 use crate::config::instance_artifacts::CODING_AGENTS_BASE_FILENAME;
+use crate::config::local_config_io::PairCompleteProof as IdentityReferenceCompleteProof;
+use crate::config::local_config_io::PhysicalState as IdentityReferencePhysicalState;
+use crate::config::local_config_io::PreparedPairError as IdentityReferenceError;
+use crate::config::local_config_io::ProtectedRevision as IdentityReferenceProtectedRevision;
 use crate::filesystem::settings_sources;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -93,58 +95,6 @@ pub(crate) use read::OriginInputs;
 pub(crate) use read::RawSourceSnapshot;
 pub(crate) use read::SourceReadContext;
 
-// P01: additive source-aware contracts. These are data and pure helpers;
-// none of them changes the legacy selection, settings or persistence paths.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum SourceFamily {
-    Agents,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum SourceRole {
-    Catalog,
-    Registered,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum SourceScope {
-    Project,
-    Instance,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum SourceKind {
-    CatalogBase,
-    CatalogProject,
-    CatalogPersonal,
-    RegisteredInstance,
-}
-
-/// The first non-empty trimmed entry of `project_paths`, else the legacy
-/// `project_path` (non-empty trimmed), else `None`. Single deterministic head
-/// rule, mirroring the canonical `selected_head: project_paths.first()`
-/// semantics (`settings.rs`). No canonicalization: a stale raw path is reported
-/// as `baseUnavailable` at read time (absent file -> unavailable, absent dir ->
-/// fail-soft seed skip). Archived projects are never the primary.
-pub(crate) fn primary_project_root(settings: &super::AppSettings) -> Option<PathBuf> {
-    for entry in &settings.project_paths {
-        let trimmed = entry.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed));
-        }
-    }
-    settings
-        .project_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|entry| !entry.is_empty())
-        .map(PathBuf::from)
-}
-
 pub(crate) fn independent_catalog_path(ac_dir: &Path, kind: SourceKind) -> Option<PathBuf> {
     match kind {
         SourceKind::CatalogBase => {
@@ -154,18 +104,6 @@ pub(crate) fn independent_catalog_path(ac_dir: &Path, kind: SourceKind) -> Optio
         SourceKind::CatalogPersonal => Some(catalog_publication::local_catalog_path(ac_dir)),
         SourceKind::RegisteredInstance => None,
     }
-}
-
-/// Logical source only. A backend resolver must derive and authorize its locator
-/// and capabilities; a deserialized reference grants no filesystem authority.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SourceRef {
-    pub family: SourceFamily,
-    pub role: SourceRole,
-    pub scope: SourceScope,
-    pub kind: SourceKind,
-    pub context_root: String,
 }
 
 /// Physical absence is distinct from every byte revision, including empty bytes.
@@ -457,36 +395,6 @@ pub(crate) fn raw_entries(value: &Value, key_name: &str) -> BTreeMap<String, Val
                 .map(|key| (key.into(), entry.clone()))
         })
         .collect()
-}
-
-pub(crate) fn source_general_field_names() -> Vec<&'static str> {
-    struct Fields<'a>(&'a mut Vec<&'static str>);
-    impl<'de> serde::Deserializer<'de> for Fields<'_> {
-        type Error = serde::de::value::Error;
-        fn deserialize_any<V: serde::de::Visitor<'de>>(
-            self,
-            _: V,
-        ) -> Result<V::Value, Self::Error> {
-            Err(serde::de::Error::custom("field table only"))
-        }
-        fn deserialize_struct<V: serde::de::Visitor<'de>>(
-            self,
-            _: &'static str,
-            fields: &'static [&'static str],
-            _: V,
-        ) -> Result<V::Value, Self::Error> {
-            self.0.extend_from_slice(fields);
-            Err(serde::de::Error::custom("field table captured"))
-        }
-        serde::forward_to_deserialize_any! {
-            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-            bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct
-            map enum identifier ignored_any
-        }
-    }
-    let mut names = Vec::new();
-    let _ = AppSettings::deserialize(Fields(&mut names));
-    names
 }
 
 /// Unknown evidence is not physical absence and is never a CAS precondition.

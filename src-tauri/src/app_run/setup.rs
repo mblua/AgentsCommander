@@ -24,25 +24,9 @@ use crate::{agent_update, api, commands, config, loops, resource_monitor};
 use super::host::SetupHost;
 
 mod geometry;
+mod setup_app;
 
-/// The single owner of the live Tauri `App` that the setup helpers borrow.
-pub(super) struct SetupApp<'a, A = tauri::App>(&'a A);
-
-impl<A> Clone for SetupApp<'_, A> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<A> Copy for SetupApp<'_, A> {}
-
-impl<A> std::ops::Deref for SetupApp<'_, A> {
-    type Target = A;
-
-    fn deref(&self) -> &A {
-        self.0
-    }
-}
+type SetupApp<'a> = setup_app::SetupApp<'a, tauri::App>;
 
 pub(crate) struct SetupCtx {
     pub(super) owners: AppOwners,
@@ -83,7 +67,7 @@ pub(crate) fn setup(
     ctx: SetupCtx,
     host: &impl SetupHost,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let app = SetupApp(app);
+    let app = setup_app::SetupApp(app);
     let messages = ctx.owners.messages;
     // Make AppHandle available to idle detector callbacks
     let _ = ctx.app_handle_lock.set(app.handle().clone());

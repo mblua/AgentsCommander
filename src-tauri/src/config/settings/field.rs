@@ -537,3 +537,61 @@ pub(crate) const REMOTE_AGENT_HELP_URL: &str = concat!(
     "https://raw.githubusercontent.com/mblua/AgentsCommander/main/",
     "remote-resources/agent-help/v1/agent-help.json",
 );
+
+pub(crate) const FIELD_PROJECT_PATH: &str = "projectPath";
+
+pub(crate) const FIELD_PROJECT_PATH_REL: &str = "projectPathRelativeToInstance";
+
+pub(crate) const FIELD_PROJECT_PATHS: &str = "projectPaths";
+
+pub(crate) const FIELD_PROJECT_PATHS_REL: &str = "projectPathsRelativeToInstance";
+
+pub(crate) const FIELD_ARCHIVED: &str = "archivedProjectPaths";
+
+pub(crate) const FIELD_ARCHIVED_REL: &str = "archivedProjectPathsRelativeToInstance";
+
+pub(crate) const FIELD_TERMINAL_SNAPSHOTS_ENABLED: &str = "terminalSnapshotsEnabled";
+
+/// The two keys owned by `commands::window::set_main_window_placement`.
+/// A whole-settings `Preserve` write copies a PRESENT disk value for each key
+/// independently, and never removes one that disk does not have.
+pub(crate) const FIELD_MAIN_GEOMETRY: &str = "mainGeometry";
+
+pub(crate) const FIELD_MAIN_DISPLAY_STATE: &str = "mainWindowDisplayState";
+
+/// The project-field write mode. `Preserve` copies the six raw fields from the
+/// fresh disk object (materializing a group only when disk has no truth for it);
+/// `Reconcile` rebuilds the requested eligible group(s) from hidden state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProjectWriteMode {
+    Preserve,
+    #[cfg(test)]
+    Reconcile {
+        active: bool,
+        archived: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TerminalSnapshotGateWriteMode {
+    Preserve,
+    Explicit(bool),
+}
+
+/// The main-window placement write mode, parallel to
+/// `TerminalSnapshotGateWriteMode`. `Preserve` is for every whole-settings
+/// caller: a present disk value wins per key, while an absent one does not erase
+/// the caller value (the load-time `terminalGeometry` -> `mainGeometry`
+/// migration synthesizes a value the disk object may not have). `Explicit` is
+/// used only by the narrow placement command and writes both keys from its own
+/// arguments.
+#[derive(Debug, Clone)]
+pub(crate) enum MainWindowPlacementWriteMode {
+    Preserve,
+    Explicit {
+        geometry: WindowGeometry,
+        display_state: MainWindowDisplayState,
+    },
+}
+
+pub(crate) const SETTINGS_CAPTURE_LIMIT: usize = 16 * 1024 * 1024;

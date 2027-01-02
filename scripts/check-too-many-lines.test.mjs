@@ -291,6 +291,14 @@ const APT_JOBS = ['clippy-linux', 'rust-test-linux', 'rust-regression-linux',
   'rust-release-parity-linux'];
 const RELEASE_SCRIPTS = ['build', 'unix', 'windows']
   .map(kind => `scripts/pr-regression/issue1850-release-${kind}.sh`);
+// Duplication and complexity checks of test-debt: a finding must fail the job.
+const TEXT_GATES = [
+  ['Check test-code duplication (#2155)', 'npm run dup:changed:self\nnpm run dup:changed'],
+  ['Check cognitive-complexity detector and suppression scan (#2234)',
+    'npm run cog:self\nnpm run cog:scan'],
+  ['Check cognitive-complexity baseline growth (#2234)',
+    'npm run cog:baseline -- --base-ref "${GATE_BASE_REF:-origin/main}"'],
+];
 // The catalog lists the local action manifests the workflow calls and the release
 // scripts its steps load; the inventory is pinned here independently of the catalog.
 function catalogContract(workflow, catalog) {
@@ -373,6 +381,11 @@ function workflowContract(workflow, warm, action = aptAction, catalog = pathCata
     assert.ok(run(clippy).includes(`> "\${RUNNER_TEMP}/cog-${p}.jsonl"`));
     assert.match(run(clippy), /code=\$\?/); assert.match(run(clippy), /exit "\$code"$/);
     assert.ok(run(clippy).includes('echo "COG_CLIPPY_EXIT=$code" >> "$GITHUB_ENV"'));
+    const cog = exactly(all, /^      - name: Complexity check$/m); blocking(cog);
+    assert.doesNotMatch(cog, /^        if:/m);
+    for (const part of ['node scripts/check-cognitive-complexity.mjs ',
+      `--capture "\${RUNNER_TEMP}/cog-${p}.jsonl"`, '--clippy-exit "$COG_CLIPPY_EXIT"',
+      `--platform ${p}`]) assert.ok(run(cog).includes(part), part);
     const gate = exactly(all, /^      - name: Length gate$/m); blocking(gate);
     assert.match(gate, /^        shell: bash$/m);
     assert.doesNotMatch(gate, /^        if:/m);
@@ -396,6 +409,11 @@ function workflowContract(workflow, warm, action = aptAction, catalog = pathCata
   const ratchet = exactly(debt, /^      - name: Length baseline ratchet$/m); blocking(ratchet);
   assert.equal(run(ratchet),
     'npm run tml:baseline -- --base-ref "${GATE_BASE_REF:-origin/main}"');
+  for (const [name, commands] of TEXT_GATES) {
+    const gate = debt.filter(s => s.startsWith(`      - name: "${name}"\n`));
+    assert.equal(gate.length, 1, name); blocking(gate[0]);
+    assert.equal(run(gate[0]), commands); assert.doesNotMatch(gate[0], /^        if:/m);
+  }
   assert.match(parsed.get('test-debt').join('\n'), /fetch-depth: 0/);
   const warmClippy = steps(jobs(warm).get('warm-debug'))
     .filter(s => /^      - name: cargo clippy$/m.test(s));
@@ -459,6 +477,20 @@ for (const [name, mutate] of mutants) test(`workflow mutant: ${name}`, () => {
   const changed = mutate(workflow); assert.notEqual(changed, workflow);
   assert.throws(() => workflowContract(changed, warm));
 });
+for (const [name] of TEXT_GATES) test(`workflow mutant: nonblocking ${name}`, () => {
+  const head = `      - name: "${name}"\n`;
+  const changed = workflow.replace(head, `${head}        continue-on-error: true\n`);
+  assert.notEqual(changed, workflow);
+  assert.throws(() => workflowContract(changed, warm));
+});
+for (const p of ['windows', 'linux', 'macos'])
+  test(`workflow mutant: nonblocking ${p} complexity check`, () => {
+    const head = '      - name: Complexity check\n';
+    const at = workflow.lastIndexOf(head, workflow.indexOf(`/cog-observed-${p}.json"`));
+    const changed = `${workflow.slice(0, at)}${head}        continue-on-error: true\n` +
+      workflow.slice(at + head.length);
+    assert.throws(() => workflowContract(changed, warm));
+  });
 test('cache warm mutant drops length flag', () => {
   const changed = warm.replace('--force-warn clippy::too_many_lines', '');
   assert.notEqual(changed, warm);

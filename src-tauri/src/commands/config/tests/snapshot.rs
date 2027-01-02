@@ -67,13 +67,8 @@ fn state_with(
         selected_head: None,
         active_registration_count,
         archived_registration_count: 0,
-        active_companion_present: true,
-        archived_companion_present: false,
-        has_genuine_singular: false,
-        active_reconcile_eligible: false,
-        archived_reconcile_eligible: false,
         structural_issues: structural,
-        runtime_authoritative: false,
+        ..ProjectPathPersistenceState::default()
     }
 }
 

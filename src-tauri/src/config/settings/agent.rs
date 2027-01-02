@@ -10,9 +10,10 @@ pub(crate) mod file;
 mod help;
 mod instance;
 mod profile;
-mod response_close_helper;
+pub(crate) mod response_close_helper;
 
-use super::{default_true, AppSettings, ConfigSeedConfig};
+use super::agent_schema::{AgentBackendConfig, AgentConfig, CodingAgentEnv};
+use super::schema::AppSettings;
 #[cfg(test)]
 pub(crate) use crate::config::local_config_io::pretty_json_bytes;
 use crate::config::placeholders::AC_PLACEHOLDER_TOKENS;
@@ -24,8 +25,7 @@ pub(crate) use blocking_menu::{
 };
 pub use blocking_menu::{
     apply_issue_1757_migration, default_blocking_menus_for_command, shipped_blocking_menus,
-    BlockingMenuConfig, BlockingMenuEntry, BlockingMenusFile, BlockingMenusStore,
-    BLOCKING_MENUS_SCHEMA_VERSION,
+    BlockingMenusFile, BlockingMenusStore, BLOCKING_MENUS_SCHEMA_VERSION,
 };
 #[cfg(test)]
 pub(crate) use blocking_menu::{
@@ -39,16 +39,14 @@ pub(crate) use blocking_menu::{
 pub(crate) use command::known_agent_field;
 pub use command::validate_agent_commands;
 pub(crate) use command::{
-    command_executable_basename, comparable_agent, deserialize_present_command,
-    raw_configuration_command, retain_configuration_commands,
-    retain_configuration_commands_with_startup, select_configuration_command,
-    validate_agent_command_text, StartupAgentRows, CONFIGURATION_COMMAND_PAIRS,
+    command_executable_basename, comparable_agent, retain_configuration_commands,
+    retain_configuration_commands_with_startup, validate_agent_command_text, StartupAgentRows,
 };
 pub(crate) use file::{
-    agent_file_projection, decode_physical_catalog, deserialize_agent_file_source_preferences,
-    parse_catalog_schema2, validate_definition, validate_idle_burst_config,
-    validate_install_commands, AgentFileReadReply, AgentFileReadRequest, CodingAgentCatalogSchema2,
-    CodingAgentDefinition, IdentityCatalogError, IdleBurstConfig, InstallCommands,
+    agent_file_projection, decode_physical_catalog, parse_catalog_schema2, validate_definition,
+    validate_idle_burst_config, validate_install_commands, AgentFileReadReply,
+    AgentFileReadRequest, CodingAgentCatalogSchema2, CodingAgentDefinition, IdentityCatalogError,
+    IdleBurstConfig, InstallCommands,
 };
 #[cfg(test)]
 pub(crate) use file::{
@@ -58,8 +56,7 @@ pub(crate) use file::{
 pub use file::{
     AgentFileEdits, AgentFileProfileEdit, AgentFileRow, AgentFileRowAction, AgentFileRowEdit,
     AgentFileRowKind, AgentFileSaveOutcome, AgentFileSaveReply, AgentFileSourceFormat,
-    AgentFileSourceMenu, AgentFileSourceOption, AgentFileSourcePreferences, AgentFileSources,
-    SelectedAgentFileSnapshot,
+    AgentFileSourceMenu, AgentFileSourceOption, AgentFileSources, SelectedAgentFileSnapshot,
 };
 pub(crate) use help::{
     accept_remote_agent_help_response, load_local_agent_help_file, load_remote_agent_help_file,
@@ -80,315 +77,38 @@ pub use help::{
 
 /// The startup entry point; the only agent-help function that resolves the config dir.
 pub fn refresh_shipped_agent_help_from_config_dir() {
-    self::help::refresh_shipped_agent_help_at(crate::config::settings::settings_path());
+    self::help::refresh_shipped_agent_help_at(super::naming::settings_path());
 }
 
 #[cfg(test)]
+pub(crate) use instance::absent_main_overlay_comparison;
 pub(crate) use instance::{
-    absent_main_overlay_comparison, agents_unreadable_startup_notice,
-    hold_agents_layer_state_for_test, try_with_agents_layer_publication_state_in,
-    AgentsPublicationLockError,
-};
-pub(crate) use instance::{
-    agents_instance_groups, agents_instance_path, agents_layer_state_at,
-    agents_layer_state_at_labeled, agents_layer_unreadable_for_dir, agents_unreadable_cli_error,
-    agents_unreadable_session_error, export_agents_to_instance_file, merge_agents_instance_file,
-    merge_agents_instance_groups, parse_agents_instance_contents, prepare_registered_profile_owner,
-    read_agents_instance_file, read_agents_instance_file_labeled,
-    restore_agents_groups_for_redecode, restore_codex_home_carrier,
-    restrict_split_profile_mutation_rows, retain_selected_legacy_profile_aliases,
-    retain_unknown_registered_agent_fields, save_agents_instance_file, set_agents_layer_state,
-    try_with_agents_layer_publication_state, validate_registered_overlay_profile_edits,
-    validate_split_canonical_profile_edits, AgentsLayerState, AGENTS_INSTANCE_KEYS,
+    agents_instance_groups, agents_layer_state_at, agents_layer_state_at_labeled,
+    export_agents_to_instance_file, merge_agents_instance_file, merge_agents_instance_groups,
+    parse_agents_instance_contents, prepare_registered_profile_owner, read_agents_instance_file,
+    read_agents_instance_file_labeled, restore_agents_groups_for_redecode,
+    restore_codex_home_carrier, restrict_split_profile_mutation_rows,
+    retain_selected_legacy_profile_aliases, retain_unknown_registered_agent_fields,
+    save_agents_instance_file, set_agents_layer_state, validate_registered_overlay_profile_edits,
+    validate_split_canonical_profile_edits, AgentsInstanceRead,
 };
 pub(crate) use profile::{
     adopt_orphaned_profiles, bootstrap_binding_revision, canonical_profile_source,
     capture_registered_profile_gate, captured_registered_profile_object,
     classify_registered_profile_inputs, coding_agent_identity_physical_from_raw,
     coding_agent_identity_with_physical_overlay, collect_registered_profile_gate,
-    duplicate_profile_document, normalized_profile_cells, physical_profile_rows,
-    physical_profile_sets, profile_container, project_physical_profiles,
+    duplicate_profile_document, legacy_profiles_shape_present, normalized_profile_cells,
+    physical_profile_rows, physical_profile_sets, profile_container, project_physical_profiles,
     recheck_registered_profile_gate, refresh_coding_agent_identity_at_locked_path,
     refresh_physical_source_rows, registered_profile_raw_gate, registered_profiles_for_read,
     selected_registered_profile_owner, write_identity_rows, RegisteredProfileCapture,
     RegisteredProfileDocument, RegisteredProfileProblemKind,
 };
-pub use profile::{
-    agent_profile_identity, empty_profile_cell, is_valid_profile_letter, normalize_profile_letter,
-    repair_coding_agent_profiles_config, ProfileCellConfig, ProfileSlotConfig,
-};
+pub use profile::{agent_profile_identity, repair_coding_agent_profiles_config};
 #[cfg(test)]
 pub(crate) use profile::{bootstrap_identity_revision, is_profile_gap, validate_profile_orphans};
-use response_close_helper::ResponseCloseHelpers;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentBackendConfig {
-    #[serde(default)]
-    pub kind: SessionBackendKind,
-    /// #868 - optional per-agent Docker image override for container runtime.
-    /// `None` falls back to `AGENTSCOMMANDER_CONTAINER_IMAGE` at launch.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub image: Option<String>,
-}
-
-impl Default for AgentBackendConfig {
-    fn default() -> Self {
-        Self {
-            kind: SessionBackendKind::LocalProcess,
-            image: None,
-        }
-    }
-}
-
-impl AgentBackendConfig {
-    pub(crate) fn is_default(&self) -> bool {
-        self.kind == SessionBackendKind::LocalProcess
-    }
-}
-
-impl From<&AgentBackendConfig> for SessionBackendKind {
-    fn from(config: &AgentBackendConfig) -> Self {
-        config.kind
-    }
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentConfig {
-    pub id: String,
-    #[serde(
-        default,
-        rename = "id_hash",
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_agent_id_hash"
-    )]
-    // Base-command legacy metadata; profile-cell id_hash identifies a command/profile pair.
-    pub id_hash: Option<String>,
-    #[serde(
-        default,
-        rename = "id_hash_debug",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub id_hash_debug: Option<Vec<String>>,
-    pub label: String,
-    #[serde(rename = "baseCommand")]
-    pub command: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preflight: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preflight_timeout_seconds: Option<u32>,
-    pub color: String,
-    /// Base environment rows applied to every launch of this coding agent.
-    #[serde(default)]
-    pub envs: Vec<CodingAgentEnv>,
-    /// When true for Codex, AC provides an isolated `CODEX_HOME` at spawn time.
-    #[serde(default, alias = "isolateCodexHome")]
-    pub isolated_home: bool,
-    /// #529 - filename AC writes into the agent root at launch (content = AC
-    /// context + Role.md). `None`/empty falls back to the command-derived default
-    /// (Claude -> CLAUDE.md, Codex/Pi/Antigravity/else -> AGENTS.md). Serialized as
-    /// `instructionsFilename`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instructions_filename: Option<String>,
-    /// #6205 - size limit in bytes for this agent's instructions file; `None` uses the default.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instructions_max_bytes: Option<u32>,
-    /// #598 - optional config-folder seed (e.g. `.claude`) copied from a
-    /// convention-chosen template into the replica at spawn. `None`/inactive
-    /// means no seeding. Serialized as `configSeed`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config_seed: Option<ConfigSeedConfig>,
-    /// #1032 - per-agent regex run over this agent's screen rows to read its
-    /// context-window usage. Capture group 1 is the percentage. `None`/absent means
-    /// the feature is off for this agent: no event, no reading, no PTY lock, no
-    /// #1032 - per-agent regex run over this agent's screen rows to read its
-    /// context-window usage. Capture group 1 is the percentage. `None`/absent means
-    /// the feature is off for this agent: no event, no reading, no PTY lock, no
-    /// compile. Serialized as `contextRegex`.
-    ///
-    /// The engine ships no anchoring rules of its own; every rule that makes a
-    /// pattern trustworthy lives in the pattern, because only the user knows what
-    /// their agent renders. A reading may enqueue an informational notice to the exact
-    /// workgroup coordinator, but it never drives remedial or destructive session action.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context_regex: Option<String>,
-    /// #6299 - child processes that do not block this agent's response close (Linux).
-    #[serde(default, skip_serializing_if = "ResponseCloseHelpers::is_empty")]
-    pub response_close_helpers: ResponseCloseHelpers,
-    /// #1905 - legacy. Read by `export_blocking_menus_to_local_file`, which moves it to
-    /// `settings-blocking-menus.local.json` and sets it to `None`, and by the menu guard as
-    /// layer 0 while it is still present. No production writer sets `Some`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blocking_menus: Option<Vec<BlockingMenuEntry>>,
-    /// #2306 P1 - explicit zero-based position of this tool inside
-    /// `settings.agents`. `None` means no usable stored position: the record
-    /// predates the field, or its JSON value was not a nonnegative 32-bit
-    /// integer. Leaving `order` absent never fails the settings decode.
-    ///
-    /// Loading finalizes every record to a unique contiguous `Some(0..n-1)`
-    /// position and loading alone never writes; the next authorized save
-    /// persists what the loader derived.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_agent_order"
-    )]
-    pub order: Option<u32>,
-    /// Backend used for future non-local session transports. Omitted/default
-    /// keeps today's local-process behavior.
-    #[serde(default, skip_serializing_if = "AgentBackendConfig::is_default")]
-    pub backend: AgentBackendConfig,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AgentConfigWire {
-    pub id: String,
-    #[serde(
-        default,
-        rename = "id_hash",
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_agent_id_hash"
-    )]
-    pub id_hash: Option<String>,
-    #[serde(
-        default,
-        rename = "id_hash_debug",
-        deserialize_with = "deserialize_agent_id_hash_debug"
-    )]
-    pub id_hash_debug: Option<Vec<String>>,
-    pub label: String,
-    #[serde(
-        default,
-        deserialize_with = "crate::config::settings::deserialize_present_command"
-    )]
-    pub command: Option<String>,
-    #[serde(
-        default,
-        rename = "baseCommand",
-        deserialize_with = "crate::config::settings::deserialize_present_command"
-    )]
-    pub canonical_command: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preflight: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preflight_timeout_seconds: Option<u32>,
-    pub color: String,
-    #[serde(default)]
-    pub envs: Vec<CodingAgentEnv>,
-    #[serde(default, alias = "isolateCodexHome")]
-    pub isolated_home: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub instructions_filename: Option<String>,
-    #[serde(default, deserialize_with = "deserialize_agent_order")]
-    pub instructions_max_bytes: Option<u32>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub config_seed: Option<ConfigSeedConfig>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub context_regex: Option<String>,
-    #[serde(default)]
-    pub response_close_helpers: ResponseCloseHelpers,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub blocking_menus: Option<Vec<BlockingMenuEntry>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_agent_order"
-    )]
-    pub order: Option<u32>,
-    #[serde(default, skip_serializing_if = "AgentBackendConfig::is_default")]
-    pub backend: AgentBackendConfig,
-}
-
-impl<'de> Deserialize<'de> for AgentConfig {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        let wire = AgentConfigWire::deserialize(deserializer)?;
-        let command = crate::config::settings::select_configuration_command(
-            wire.canonical_command.as_deref(),
-            wire.command.as_deref(),
-        )
-        .ok_or_else(|| <D::Error as serde::de::Error>::missing_field("baseCommand"))?
-        .to_owned();
-        Ok(Self {
-            id: wire.id,
-            id_hash: wire.id_hash,
-            id_hash_debug: wire.id_hash_debug,
-            label: wire.label,
-            command,
-            preflight: wire.preflight,
-            preflight_timeout_seconds: wire.preflight_timeout_seconds,
-            color: wire.color,
-            envs: wire.envs,
-            isolated_home: wire.isolated_home,
-            instructions_filename: wire.instructions_filename,
-            instructions_max_bytes: wire.instructions_max_bytes,
-            config_seed: wire.config_seed,
-            context_regex: wire.context_regex,
-            response_close_helpers: wire.response_close_helpers,
-            blocking_menus: wire.blocking_menus,
-            order: wire.order,
-            backend: wire.backend,
-        })
-    }
-}
-
-/// #2306 P1 - tolerant decode for [`AgentConfig::order`], also used by
-/// [`AgentConfig::instructions_max_bytes`] (#6205).
-///
-/// Only a nonnegative integer that fits `u32` decodes as `Some`. `null`,
-/// negative, fractional, string and overflowing values become `None` so one
-/// hand-edited ordinal cannot make the whole settings file unreadable; absent
-/// and invalid are indistinguishable after decode by design.
-pub(crate) fn deserialize_agent_order<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value = Option::<Value>::deserialize(deserializer)?;
-    Ok(value
-        .as_ref()
-        .and_then(Value::as_u64)
-        .and_then(|raw| u32::try_from(raw).ok()))
-}
-
-/// Optional, non-authoritative metadata: preserve strings and ignore other JSON types.
-pub(crate) fn deserialize_agent_id_hash<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value = Option::<Value>::deserialize(deserializer)?;
-    Ok(value.and_then(|value| match value {
-        Value::String(hash) => Some(hash),
-        _ => None,
-    }))
-}
-
-/// Optional debug leaves are accepted only as a complete array of strings.
-pub(crate) fn deserialize_agent_id_hash_debug<'de, D>(
-    deserializer: D,
-) -> Result<Option<Vec<String>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    let value = Option::<Value>::deserialize(deserializer)?;
-    Ok(value.and_then(|value| match value {
-        Value::Array(values) => values
-            .into_iter()
-            .map(|value| match value {
-                Value::String(value) => Some(value),
-                _ => None,
-            })
-            .collect(),
-        _ => None,
-    }))
-}
 
 /// #2306 P1 - sort `agents` into their effective order and rewrite every
 /// `order` as a unique contiguous `0..n-1` value.
@@ -444,26 +164,6 @@ pub fn normalize_agent_order(agents: &mut [AgentConfig]) {
     for (position, agent) in agents.iter_mut().enumerate() {
         agent.order = Some(position as u32);
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct CodingAgentEnv {
-    pub key: String,
-    pub value: String,
-    #[serde(default)]
-    pub source: CodingAgentEnvSource,
-    #[serde(default = "default_true")]
-    pub enabled: bool,
-}
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
-#[serde(rename_all = "camelCase")]
-pub enum CodingAgentEnvSource {
-    #[default]
-    User,
-    #[serde(alias = "agentsCommander")]
-    System,
 }
 
 pub use crate::pty::container_paths::normalize_env_key_for_platform;

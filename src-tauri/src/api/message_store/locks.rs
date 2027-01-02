@@ -10,10 +10,50 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const PTY_INPUT_OPERATION_LOCK_STRIPES: usize = 4096;
 pub const PTY_INPUT_TARGET_LOCK_STRIPES: usize = 1024;
+pub(super) const STRIPE_LOCK_WARN_COOLDOWN: Duration = Duration::from_secs(60);
+
+/// Stripe locks are tried in polling loops. This limits the log to one warning for each
+/// cause in `STRIPE_LOCK_WARN_COOLDOWN`. The causes are a closed set, so the map stays small.
+#[derive(Default)]
+pub(super) struct StripeLockWarnThrottle {
+    last_logged: Mutex<HashMap<(&'static str, &'static str), Instant>>,
+}
+
+impl StripeLockWarnThrottle {
+    pub(super) fn should_log_at(
+        &self,
+        key: (&'static str, &'static str),
+        now: Instant,
+        cooldown: Duration,
+    ) -> bool {
+        let mut last_logged = self
+            .last_logged
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if last_logged
+            .get(&key)
+            .is_some_and(|previous| now.saturating_duration_since(*previous) < cooldown)
+        {
+            return false;
+        }
+        last_logged.insert(key, now);
+        true
+    }
+
+    pub(super) fn log_error_at(&self, error: &MessageStoreError, now: Instant, cooldown: Duration) {
+        if self.should_log_at(error.safe_diagnostic(), now, cooldown) {
+            error.log_safe_diagnostic("stripe_lock", "stripe_lock_failed");
+        }
+    }
+
+    pub(super) fn log_error(&self, error: &MessageStoreError) {
+        self.log_error_at(error, Instant::now(), STRIPE_LOCK_WARN_COOLDOWN);
+    }
+}
 
 #[derive(Default)]
 pub struct PtyInputActiveOperations {
@@ -174,6 +214,7 @@ impl Drop for PtyInputTargetGuard {
 pub struct PtyInputTargetGate {
     lock_root: PathBuf,
     exact_locks: Arc<PtyInputTargetLocks>,
+    stripe_lock_warn_throttle: Arc<StripeLockWarnThrottle>,
 }
 
 impl PtyInputTargetGate {
@@ -185,6 +226,7 @@ impl PtyInputTargetGate {
         Ok(Self {
             lock_root,
             exact_locks: Arc::new(PtyInputTargetLocks::default()),
+            stripe_lock_warn_throttle: Arc::new(StripeLockWarnThrottle::default()),
         })
     }
 
@@ -192,7 +234,12 @@ impl PtyInputTargetGate {
         &self,
         target_key: &str,
     ) -> Result<Option<PtyInputStripeGuard>, MessageStoreError> {
-        try_stripe_lock_at(&self.lock_root, target_key, false)
+        try_stripe_lock_throttled(
+            &self.lock_root,
+            target_key,
+            false,
+            &self.stripe_lock_warn_throttle,
+        )
     }
 
     pub async fn acquire_target_lock(
@@ -251,14 +298,20 @@ impl PtyInputTargetGateState {
             .ok_or(MessageStoreError::MissingConfigDir)
             .and_then(PtyInputTargetGate::new)
             .map(Arc::new)
-            .map_err(|_| "target_gate_unavailable".to_string());
+            .map_err(|error| {
+                error.log_safe_diagnostic("target_gate_init", "target_gate_unavailable");
+                "target_gate_unavailable".to_string()
+            });
         Self { gate }
     }
 
     pub fn for_root(lock_root: PathBuf) -> Self {
         let gate = PtyInputTargetGate::new(lock_root)
             .map(Arc::new)
-            .map_err(|_| "target_gate_unavailable".to_string());
+            .map_err(|error| {
+                error.log_safe_diagnostic("target_gate_for_root", "target_gate_unavailable");
+                "target_gate_unavailable".to_string()
+            });
         Self { gate }
     }
 }
@@ -330,4 +383,14 @@ pub(super) fn try_stripe_lock_at(
         MessagePathError::UnsafePath(cause) => MessageStoreError::UnsafePath(cause.into()),
     })?;
     Ok(lease.map(|lease| PtyInputStripeGuard { _lease: lease }))
+}
+
+/// [`try_stripe_lock_at`], with the cause of a failure in the log.
+pub(super) fn try_stripe_lock_throttled(
+    parent: &Path,
+    value: &str,
+    operation: bool,
+    throttle: &StripeLockWarnThrottle,
+) -> Result<Option<PtyInputStripeGuard>, MessageStoreError> {
+    try_stripe_lock_at(parent, value, operation).inspect_err(|error| throttle.log_error(error))
 }

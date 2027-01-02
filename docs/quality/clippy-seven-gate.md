@@ -188,7 +188,9 @@ The accepted native conversion records these distinct historical identities:
 
 R differs from Q by the temporary acquisition workflow; other tracked bytes are
 Q-equivalent. Q is not R. Historical #3511 path counts and repeated raw warning
-counts are not capacity values. The accepted deduplicated limits are:
+counts are not capacity values. The deduplicated limits accepted at adoption were the
+ones below. They only went down since then: the current ones are in
+`clippy-seven.baseline.json`, and #6319 set them to the findings of `main`, without slack.
 
 | Code (clippy::) | Linux | Windows |
 | --- | ---: | ---: |

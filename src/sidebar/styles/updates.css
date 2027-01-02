@@ -301,7 +301,10 @@ html.light-theme .updates-count.zero {
 }
 
 /* An opened entry stays in the list, dimmed. Its mark keeps full contrast. */
-.update-entry.dimmed .update-entry-info > :not(:first-child),
+.update-entry.dimmed .update-entry-info > :not(:first-child) {
+  opacity: 0.8;
+}
+
 .update-entry.dimmed .update-state,
 .update-entry.dimmed .update-time {
   opacity: 0.5;

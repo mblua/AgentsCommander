@@ -504,3 +504,70 @@ async fn absent_session_outcomes_for_route_loss_and_background_destroy_are_uncha
     assert!(coordinator.inner.critical_keys.lock().unwrap().is_empty());
     coordinator.close_and_join().await;
 }
+
+async fn run_queue_full_claim_case(has_claim: bool, release_ok: bool) -> SelectionShutdownReport {
+    let manager = Arc::new(tokio::sync::RwLock::new(SessionManager::new()));
+    let pty = Arc::new(Mutex::new(PtyManager::new_for_test(Arc::new(
+        LifecycleTestBackend::default(),
+    ))));
+    let coordinator = SelectionCoordinator::new(Arc::clone(&manager), CancellationToken::new());
+    let app = build_critical_capacity_app(&manager, &pty);
+    let held_permits = Arc::new(Mutex::new(None));
+    let admission = Arc::clone(&coordinator.inner.admission);
+    let permits_slot = Arc::clone(&held_permits);
+    let executor: Arc<dyn LifecycleExecutor<MockTx>> = Arc::new(FakeLifecycleExec {
+        has_claim,
+        release_ok,
+        on_prepare: Some(Box::new(move || {
+            let count = u32::try_from(COORDINATOR_ADMISSION_CAPACITY).unwrap();
+            let permits = Arc::clone(&admission)
+                .try_acquire_many_owned(count)
+                .expect("saturate admission permits during prepare");
+            *permits_slot.lock().unwrap() = Some(permits);
+        })),
+        root: None,
+    });
+    coordinator
+        .start_with_host::<MockRt>(app.handle().clone(), Some(Arc::clone(&executor)))
+        .unwrap();
+    coordinator.submit_restore_first().await.unwrap().finish();
+    coordinator.snapshot().await.unwrap();
+    let request = RestartJobRequest {
+        session_id: Uuid::new_v4(),
+        agent_id: None,
+        requested_profile: None,
+        skip_auto_resume: None,
+        activate_after: false,
+        intent: TrustedRestartIntent::Background,
+        communication_override: None,
+        enforcement: crate::config::sessions_persistence::CreationGateEnforcement::Enforce,
+    };
+    let error = coordinator
+        .restart_lifecycle_with_host::<MockRt>(app.handle().clone(), request, Some(executor))
+        .await
+        .expect_err("saturated admission must fail envelope enqueue");
+    assert_eq!(error, SelectionCoordinatorError::Busy.to_string());
+    drop(held_permits.lock().unwrap().take());
+    coordinator.close_and_join().await
+}
+
+#[tokio::test]
+async fn queue_full_entry_records_claim_reached_and_sidecar_release() {
+    let retained = run_queue_full_claim_case(true, false).await;
+    assert!(!retained.persistence_safe, "{retained:?}");
+    assert_eq!(retained.retained.len(), 1, "{retained:?}");
+    assert!(
+        retained.retained[0].contains("stage=Ambiguous")
+            && retained.retained[0].contains("claim=false"),
+        "unexpected retained line: {}",
+        retained.retained[0]
+    );
+
+    let released = run_queue_full_claim_case(true, true).await;
+    assert!(released.persistence_safe, "{released:?}");
+    assert!(released.retained.is_empty(), "{released:?}");
+
+    let unclaimed = run_queue_full_claim_case(false, false).await;
+    assert!(unclaimed.persistence_safe, "{unclaimed:?}");
+    assert!(unclaimed.retained.is_empty(), "{unclaimed:?}");
+}

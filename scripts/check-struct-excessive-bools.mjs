@@ -57,6 +57,15 @@ export const SEED = Object.freeze([
   'rust:src-tauri/src/telegram/claude_watcher.rs::ClaudeReader',
 ]);
 
+// Pure-move relocations of seed structs whose fields did not change (#6287).
+// Valid only 1-to-1: old id present in base and absent in head, hosts never grow.
+const CFG = 'rust:src-tauri/src/config/settings';
+export const RELOCATIONS = Object.freeze({
+  [`${CFG}/project_state.rs::ProjectPathPersistenceState`]:
+    `${CFG}/project_path/resolution.rs::ProjectPathPersistenceState`,
+  [`${CFG}/schema.rs::AppSettings`]: `${CFG}.rs::AppSettings`,
+});
+
 export class InputError extends Error { constructor(m) { super(m); this.exit = 2; } }
 export class PolicyError extends Error { constructor(m) { super(m); this.exit = 1; } }
 const need = (ok, m) => { if (!ok) throw new InputError(m); };
@@ -321,8 +330,13 @@ export function ratchet(head, base) {
   for (const k of FIELDS.filter(k => k !== 'entries'))
     if (!same(head[k], base[k])) failures.push(`baseline metadata ${k} changed`);
   const prior = new Map(base.entries.map(e => [e.id, e.platforms]));
+  const next = new Set(head.entries.map(e => e.id));
   for (const e of head.entries) {
-    const was = prior.get(e.id);
+    let was = prior.get(e.id);
+    if (!was && Object.hasOwn(RELOCATIONS, e.id)) {
+      const oldId = RELOCATIONS[e.id];
+      if (prior.has(oldId) && !next.has(oldId)) was = prior.get(oldId);
+    }
     if (!was) { failures.push(`NEW baseline site ${e.id}`); continue; }
     for (const h of e.platforms)
       if (!was.includes(h)) failures.push(`NEW host ${h} for ${e.id}`);

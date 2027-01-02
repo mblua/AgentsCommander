@@ -1,7 +1,7 @@
 //! #4638 - manual `Debug` for `AppSettings`: secrets print as `"[REDACTED]"`,
 //! every other field prints as the derived `Debug` did.
 
-use super::AppSettings;
+use super::schema::AppSettings;
 use std::fmt;
 
 const REDACTED: &str = "[REDACTED]";

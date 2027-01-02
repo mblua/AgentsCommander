@@ -4,16 +4,19 @@
 //! `repair_fresh_project_paths_at_path` runs the fresh-state repair.
 //! Source selection and migration live in `project_path/migration.rs`.
 
-use super::super::{
-    project_lists_from_projection, refresh_coding_agent_identity_at_locked_path,
-    replace_project_projection, report_settings_save_error, write_value_atomic, AppSettings,
-    SettingsSaveError, SettingsSaveReportSurface, SettingsSaveStage,
+use super::super::agent::refresh_coding_agent_identity_at_locked_path;
+use super::super::atomic_writer::write_value_atomic;
+use super::super::save::project_lists_from_projection;
+use super::super::save_error::{
+    report_settings_save_error, SettingsSaveError, SettingsSaveReportSurface, SettingsSaveStage,
 };
+use super::super::schema::AppSettings;
 use super::migration::{
     empty_project_transaction, ensure_project_paths_migrated_locked, project_migration_error,
     project_paths_path, read_raw_project_source, select_project_source_locked,
     ProjectPathsRepairStage, ProjectPathsWriteTransaction,
 };
+use super::replace_project_projection;
 use super::{
     apply_selected_project_state, hidden_state_for_write, production_instance_base,
     write_active_group, write_archived_group,
@@ -127,10 +130,10 @@ impl ProjectPathsWriteTransaction {
             ));
         }
         let base = production_instance_base();
-        if active && (state.runtime_authoritative || state.active_reconcile_eligible) {
+        if active && state.write_authority.may_write_active() {
             write_active_group(&mut out, &state, base.as_deref());
         }
-        if archived && (state.runtime_authoritative || state.archived_reconcile_eligible) {
+        if archived && state.write_authority.may_write_archived() {
             write_archived_group(&mut out, &state, base.as_deref());
         }
         if out
@@ -220,8 +223,8 @@ pub(crate) fn repair_fresh_project_paths_at_path(
     };
     let candidate = transaction.fresh_settings().clone();
     let state = &candidate.project_path_state;
-    let active = state.active_reconcile_eligible;
-    let archived = state.archived_reconcile_eligible;
+    let active = state.write_authority.has_active_repair();
+    let archived = state.write_authority.has_archived_repair();
     if state.has_structural() || !(active || archived) {
         *current = candidate;
         return Ok(());

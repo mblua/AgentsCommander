@@ -3,8 +3,7 @@
 //! `SourceInventoryProof` on resume, and checks discovery and classification against it.
 //! Holds no state and writes nothing; capture lives in `source/inventory.rs`.
 
-use super::super::IdentityReferenceError;
-use super::super::IdentityReferencePhysicalState;
+use super::super::source_ref::SourceKind;
 use super::coordination::SourceLocalInventory;
 use super::coordination::SourcePrivateJournal;
 use super::identity::source_transition_digest;
@@ -25,9 +24,10 @@ use super::SourceCoordinationError;
 use super::SourceDiscoveredTargetEvidence;
 use super::SourceDiscoveryWitness;
 use super::SourceInventoryTarget;
-use super::SourceKind;
 use super::SourcePreparationError;
 use super::SourceRevision;
+use crate::config::local_config_io::PhysicalState as IdentityReferencePhysicalState;
+use crate::config::local_config_io::PreparedPairError as IdentityReferenceError;
 use std::path::PathBuf;
 
 impl SourceInventoryCapture {

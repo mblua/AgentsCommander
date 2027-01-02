@@ -249,6 +249,72 @@ fn verify_directory_reason_names_the_failing_rule() {
     );
 }
 
+#[test]
+fn verify_regular_file_reason_names_the_failing_rule() {
+    let temp = tempfile::TempDir::new().unwrap();
+    for path in ["", "/"] {
+        assert_eq!(
+            verify_regular_file_reason(Path::new(path)),
+            Err(PathRule::MissingParent)
+        );
+    }
+    assert_eq!(
+        verify_regular_file_reason(&temp.path().join("absent")),
+        Err(PathRule::ComponentUnreadable)
+    );
+
+    let dir = temp.path().join("child");
+    std::fs::create_dir(&dir).unwrap();
+    assert_eq!(
+        verify_regular_file_reason(&dir),
+        Err(PathRule::NotARegularFile)
+    );
+    assert_eq!(verify_regular_file(&dir), Err("unsafe_path".to_string()));
+
+    let path = temp.path().join("regular");
+    std::fs::write(&path, b"x").unwrap();
+    let file = std::fs::File::open(&path).unwrap();
+    assert!(verify_regular_file_reason(&path).is_ok());
+    assert!(verify_opened_regular_file_reason(&path, &file, false).is_ok());
+    assert_eq!(
+        verify_opened_regular_file_reason(&path, &file, true),
+        Err(PathRule::NotEmpty)
+    );
+
+    let parent = dir.join("..");
+    assert_eq!(
+        verify_regular_file_reason(&parent),
+        Err(PathRule::ParentComponent)
+    );
+    assert_eq!(
+        verify_opened_regular_file_reason(&parent, &file, false),
+        Err(PathRule::ParentComponent)
+    );
+
+    std::fs::hard_link(&path, temp.path().join("alias")).unwrap();
+    assert_eq!(
+        verify_regular_file_reason(&path),
+        Err(PathRule::MultipleHardLinks)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_regular_file_reason_rejects_symlinks() {
+    let temp = tempfile::TempDir::new().unwrap();
+    let real = temp.path().join("real");
+    std::fs::write(&real, b"x").unwrap();
+    for target in [real, temp.path().join("absent")] {
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_eq!(
+            verify_regular_file_reason(&link),
+            Err(PathRule::ComponentIsLink)
+        );
+        std::fs::remove_file(&link).unwrap();
+    }
+}
+
 /// The executable form of "a path can never become a rule name".
 #[test]
 fn path_rule_vocabulary_is_closed_and_literal() {
@@ -261,6 +327,10 @@ fn path_rule_vocabulary_is_closed_and_literal() {
         PathRule::HandleIdentityUnavailable,
         PathRule::CanonicalizeFailed,
         PathRule::IdentityChangedDuringCheck,
+        PathRule::MissingParent,
+        PathRule::NotARegularFile,
+        PathRule::MultipleHardLinks,
+        PathRule::NotEmpty,
     ] {
         let rendered = rule.as_str();
         assert!(!rendered.is_empty(), "{rule:?} renders empty");

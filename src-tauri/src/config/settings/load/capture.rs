@@ -6,26 +6,39 @@
 
 #![cfg_attr(not(test), warn(clippy::unwrap_used, clippy::expect_used))]
 
+use super::super::agent::{
+    agents_layer_state_at_labeled, collect_registered_profile_gate,
+    recheck_registered_profile_gate, set_agents_layer_state, RegisteredProfileCapture,
+    RegisteredProfileProblemKind, StartupAgentRows,
+};
+use super::super::composition::{
+    default_settings_with_overlay_captured, parse_settings_json_with_projection_labeled,
+    parse_settings_with_startup,
+};
+use super::super::field::{
+    FIELD_ARCHIVED, FIELD_ARCHIVED_REL, FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS,
+    FIELD_PROJECT_PATHS_REL, FIELD_PROJECT_PATH_REL,
+};
+use super::super::project_path::{
+    apply_project_decode_to_value, empty_project_transaction,
+    ensure_project_paths_migrated_at_labeled_path, production_instance_base,
+    project_migration_error_labeled, read_raw_project_source_labeled_with_limit,
+    select_project_source_at_labeled_path_with_limit,
+};
+use super::super::project_state as projects;
+use super::super::save_error::{
+    report_settings_save_error, SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason,
+    SettingsSaveReportSurface, SettingsSaveStage,
+};
+use super::super::schema::{unavailable_project_settings, AppSettings};
 #[cfg(test)]
 use super::PROJECT_SOURCE_CAPTURE_HOOK;
-use super::{
-    agents_layer_state_at_labeled, apply_project_decode_to_value, collect_registered_profile_gate,
-    default_settings_with_overlay_captured, empty_project_transaction,
-    ensure_project_paths_migrated_at_labeled_path, parse_settings_json_with_projection_labeled,
-    parse_settings_with_startup, production_instance_base, project_migration_error_labeled,
-    projects, read_raw_project_source_labeled_with_limit, recheck_registered_profile_gate,
-    report_settings_save_error, select_project_source_at_labeled_path_with_limit,
-    set_agents_layer_state, unavailable_project_settings, AppSettings, Map, Path,
-    RegisteredProfileProblemKind, SettingsSaveError, SettingsSaveLegacyOutward, SettingsSaveReason,
-    SettingsSaveReportSurface, SettingsSaveStage, StartupAgentRows, Value, FIELD_ARCHIVED,
-    FIELD_ARCHIVED_REL, FIELD_PROJECT_PATH, FIELD_PROJECT_PATHS, FIELD_PROJECT_PATHS_REL,
-    FIELD_PROJECT_PATH_REL,
-};
-use crate::config::settings::agent::RegisteredProfileCapture;
 use crate::filesystem::settings_file;
+use serde_json::{Map, Value};
+use std::path::Path;
 
 #[cfg(test)]
-use crate::config::settings::select_project_source_locked;
+use super::super::project_path::select_project_source_locked;
 
 /// (D5): `settings_path` is `Some` on every production loader and `None` on
 /// the in-module test call sites. `None` means "no overlay lookup".
@@ -36,9 +49,7 @@ pub(crate) fn parse_settings_json(
     settings_path: Option<&Path>,
 ) -> Result<(AppSettings, bool), String> {
     match settings_path {
-        None => crate::config::settings::load::parse_settings_json_with_projection(
-            contents, source, None, None,
-        ),
+        None => parse_settings_json_with_projection(contents, source, None, None),
         Some(path) => {
             let transaction =
                 empty_project_transaction(path, "parse_settings_json").map_err(|error| {
@@ -47,7 +58,7 @@ pub(crate) fn parse_settings_json(
             let selected = select_project_source_locked(&transaction).map_err(|error| {
                 report_settings_save_error(error, SettingsSaveReportSurface::GeneralSettings)
             })?;
-            crate::config::settings::load::parse_settings_json_with_projection(
+            parse_settings_json_with_projection(
                 contents,
                 source,
                 Some(path),
@@ -414,11 +425,15 @@ fn lock_rejected_capture(
     }
 }
 
-use crate::config::settings::load::{
-    adopt_orphaned_profiles, apply_issue_248_migration, default_zoom, refresh_pair_id_hashes,
-    repair_coding_agent_profiles_config, settings_path, unknown_path_defaults,
+use super::super::agent::{adopt_orphaned_profiles, repair_coding_agent_profiles_config};
+use super::super::composition::apply_issue_248_migration;
+use super::super::field::default_zoom;
+use super::super::naming::settings_path;
+use super::super::overlay::{
     OVERLAY_KEY_MAIN_ALWAYS_ON_TOP, OVERLAY_KEY_MAIN_GEOMETRY, OVERLAY_KEY_MAIN_ZOOM,
 };
+use super::super::schema::unknown_path_defaults;
+use super::super::source::refresh_pair_id_hashes;
 
 /// CLI-only variant of `load_settings`. Reads disk and applies the same
 /// in-memory migrations as `load_settings`, but does NOT auto-generate or
