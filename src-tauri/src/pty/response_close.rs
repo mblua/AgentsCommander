@@ -104,15 +104,64 @@ pub(crate) enum ResponseClosePublisher {
     Hold = 32,
 }
 
+const ALL_PUBLISHERS_MASK: u8 = ResponseClosePublisher::Manager as u8
+    | ResponseClosePublisher::Pty as u8
+    | ResponseClosePublisher::RawOutput as u8
+    | ResponseClosePublisher::Detector as u8
+    | ResponseClosePublisher::Menu as u8
+    | ResponseClosePublisher::Hold as u8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResponseCloseReadiness {
+    Bootstrapping {
+        publishers: u8,
+        work_bootstrapped: bool,
+    },
+    Ready,
+}
+
+impl Default for ResponseCloseReadiness {
+    fn default() -> Self {
+        Self::Bootstrapping {
+            publishers: 0,
+            work_bootstrapped: false,
+        }
+    }
+}
+
+impl ResponseCloseReadiness {
+    fn bind_publisher(&mut self, publisher: ResponseClosePublisher) {
+        if let Self::Bootstrapping { publishers, .. } = self {
+            *publishers |= publisher as u8;
+        }
+    }
+    fn mark_work_bootstrapped(&mut self) {
+        if let Self::Bootstrapping {
+            work_bootstrapped, ..
+        } = self
+        {
+            *work_bootstrapped = true;
+        }
+    }
+    fn try_enable(&mut self) -> Result<(), ResponseCloseError> {
+        match *self {
+            Self::Ready => Ok(()),
+            Self::Bootstrapping {
+                publishers: ALL_PUBLISHERS_MASK,
+                work_bootstrapped: true,
+            } => {
+                *self = Self::Ready;
+                Ok(())
+            }
+            Self::Bootstrapping { .. } => Err(ResponseCloseError::Unavailable),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ResponseCloseInner {
-    pub(in crate::pty) diagnostic_poll_modulo: u8,
-    pub(in crate::pty) diagnostic_poll_initialized: bool,
-    // Dormant until P05 integration; remove with real callers.
-    pub(in crate::pty) ready: bool,
-    pub(in crate::pty) publishers: u8,
-    // Dormant until P05 integration; remove with real callers.
-    pub(in crate::pty) work_bootstrapped: bool,
+    diagnostic_poll_modulo: Option<u8>,
+    readiness: ResponseCloseReadiness,
     pub(in crate::pty) enabled: bool,
     pub(in crate::pty) seconds: u32,
     pub(in crate::pty) settings_epoch: u64,
@@ -629,6 +678,28 @@ pub(crate) struct ResponseCloseSettlementEvidence {
 pub(crate) struct StaleOrInvalidSettlement;
 
 impl ResponseCloseInner {
+    pub(in crate::pty) fn step_diagnostic_poll(&mut self) -> bool {
+        let emit = self.diagnostic_poll_modulo.is_none_or(|m| m == 9);
+        self.diagnostic_poll_modulo = Some((self.diagnostic_poll_modulo.unwrap_or(0) + 1) % 10);
+        emit
+    }
+    pub(in crate::pty) const fn is_ready(&self) -> bool {
+        matches!(self.readiness, ResponseCloseReadiness::Ready)
+    }
+    pub(in crate::pty) const fn publishers(&self) -> u8 {
+        match self.readiness {
+            ResponseCloseReadiness::Bootstrapping { publishers, .. } => publishers,
+            ResponseCloseReadiness::Ready => ALL_PUBLISHERS_MASK,
+        }
+    }
+    pub(in crate::pty) const fn is_work_bootstrapped(&self) -> bool {
+        match self.readiness {
+            ResponseCloseReadiness::Bootstrapping {
+                work_bootstrapped, ..
+            } => work_bootstrapped,
+            ResponseCloseReadiness::Ready => true,
+        }
+    }
     pub(in crate::pty) fn target_is_closing(&self, target: &str) -> bool {
         self.routes
             .values()
@@ -638,24 +709,18 @@ impl ResponseCloseInner {
 
 impl ResponseCloseState {
     pub(crate) fn bind_publisher(&self, publisher: ResponseClosePublisher) {
-        let _ = self.with_inner(|inner| inner.publishers |= publisher as u8);
+        let _ = self.with_inner(|inner| inner.readiness.bind_publisher(publisher));
     }
     pub(crate) fn publishers_bound(&self) -> bool {
-        self.with_inner(|inner| inner.publishers == 63)
+        self.with_inner(|inner| inner.publishers() == ALL_PUBLISHERS_MASK)
             .unwrap_or(false)
     }
     // Dormant until P05 integration; remove with real callers.
     pub(crate) fn mark_work_bootstrapped(&self) {
-        let _ = self.with_inner(|inner| inner.work_bootstrapped = true);
+        let _ = self.with_inner(|inner| inner.readiness.mark_work_bootstrapped());
     }
     pub(crate) fn try_enable_readiness(&self) -> Result<(), ResponseCloseError> {
-        self.with_inner(|inner| {
-            if inner.publishers != 63 || !inner.work_bootstrapped {
-                return Err(ResponseCloseError::Unavailable);
-            }
-            inner.ready = true;
-            Ok(())
-        })?
+        self.with_inner(|inner| inner.readiness.try_enable())?
     }
     pub(crate) fn fail_closed(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(PoisonError::into_inner);

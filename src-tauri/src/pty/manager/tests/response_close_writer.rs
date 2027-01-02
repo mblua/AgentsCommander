@@ -508,7 +508,7 @@ async fn late_bind_dispatch(
                 copy.bind_response_close(bound.clone());
                 let inner = bound.inner.lock().unwrap();
                 assert!(!inner.failed);
-                assert!(inner.work_bootstrapped);
+                assert!(inner.is_work_bootstrapped());
                 assert_eq!(
                     inner.work["project:room/coordinator"].pending[&first_key],
                     crate::phone::types::sha256_hex(b"first-body")

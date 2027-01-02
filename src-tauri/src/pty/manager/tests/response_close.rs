@@ -5,6 +5,15 @@ mod finish;
 mod ordinary_ack;
 mod routes;
 
+const ALL_PUBLISHERS: [ResponseClosePublisher; 6] = [
+    ResponseClosePublisher::Manager,
+    ResponseClosePublisher::Pty,
+    ResponseClosePublisher::RawOutput,
+    ResponseClosePublisher::Detector,
+    ResponseClosePublisher::Menu,
+    ResponseClosePublisher::Hold,
+];
+
 #[test]
 fn response_close_readiness_requires_all_publishers_and_work_bootstrap() {
     let state = ResponseCloseState::default();
@@ -48,6 +57,10 @@ fn response_close_readiness_requires_all_publishers_and_work_bootstrap() {
     assert!(state.same_state(&state.clone()));
 
     let state = ResponseCloseState::default();
+    for publisher in ALL_PUBLISHERS {
+        state.bind_publisher(publisher);
+    }
+    state.mark_work_bootstrapped();
     let poisoned = state.clone();
     let joined = std::thread::spawn(move || {
         let _guard = poisoned.inner.lock().unwrap();
@@ -55,6 +68,10 @@ fn response_close_readiness_requires_all_publishers_and_work_bootstrap() {
     })
     .join();
     assert!(joined.is_err());
+    assert_eq!(
+        state.try_enable_readiness(),
+        Err(ResponseCloseError::Unavailable)
+    );
     assert!(!state.is_healthy());
     assert!(
         state
@@ -65,6 +82,89 @@ fn response_close_readiness_requires_all_publishers_and_work_bootstrap() {
             .into_inner()
             .failed
     );
+}
+
+#[test]
+fn response_close_readiness_rejects_missing_publisher_even_after_bootstrap() {
+    for (omitted, _) in ALL_PUBLISHERS.iter().enumerate() {
+        let state = ResponseCloseState::default();
+        for (idx, &publisher) in ALL_PUBLISHERS.iter().enumerate() {
+            if idx != omitted {
+                state.bind_publisher(publisher);
+            }
+        }
+        state.mark_work_bootstrapped();
+        assert!(!state.publishers_bound());
+        assert_eq!(
+            state.try_enable_readiness(),
+            Err(ResponseCloseError::Unavailable)
+        );
+        let inner = state.inner.lock().unwrap();
+        assert!(!inner.is_ready());
+        assert!(inner.is_work_bootstrapped());
+    }
+}
+
+#[test]
+fn response_close_readiness_transitions_and_diagnostic_poll_cadence() {
+    let state = ResponseCloseState::default();
+    {
+        let inner = state.inner.lock().unwrap();
+        assert!(!inner.is_ready());
+        assert_eq!(inner.publishers(), 0);
+        assert!(!inner.is_work_bootstrapped());
+    }
+    state.mark_work_bootstrapped();
+    state.mark_work_bootstrapped();
+    assert!(state.inner.lock().unwrap().is_work_bootstrapped());
+    for publisher in ALL_PUBLISHERS {
+        state.bind_publisher(publisher);
+    }
+    assert_eq!(state.try_enable_readiness(), Ok(()));
+    assert_eq!(state.try_enable_readiness(), Ok(()));
+    state.bind_publisher(ResponseClosePublisher::Manager);
+    state.mark_work_bootstrapped();
+    assert!(state.publishers_bound());
+    {
+        let inner = state.inner.lock().unwrap();
+        assert!(inner.is_ready());
+        assert_eq!(inner.publishers(), 63);
+        assert!(inner.is_work_bootstrapped());
+    }
+    state.fail_closed();
+    assert!(!state.publishers_bound());
+    assert_eq!(
+        state.try_enable_readiness(),
+        Err(ResponseCloseError::Unavailable)
+    );
+    {
+        let inner = state.inner.lock().unwrap();
+        assert!(inner.failed);
+        assert!(inner.is_ready());
+        assert_eq!(inner.publishers(), 63);
+        assert!(inner.is_work_bootstrapped());
+    }
+    let partial = ResponseCloseState::default();
+    partial.bind_publisher(ResponseClosePublisher::Manager);
+    partial.fail_closed();
+    partial.bind_publisher(ResponseClosePublisher::Pty);
+    partial.mark_work_bootstrapped();
+    assert!(!partial.publishers_bound());
+    assert_eq!(
+        partial.try_enable_readiness(),
+        Err(ResponseCloseError::Unavailable)
+    );
+    {
+        let inner = partial.inner.lock().unwrap();
+        assert!(inner.failed);
+        assert!(!inner.is_ready());
+        assert_eq!(inner.publishers(), ResponseClosePublisher::Manager as u8);
+        assert!(!inner.is_work_bootstrapped());
+    }
+    let cadence = ResponseCloseState::default();
+    let mut inner = cadence.inner.lock().unwrap();
+    let emitted: Vec<usize> = (1..=30).filter(|_| inner.step_diagnostic_poll()).collect();
+    assert_eq!(emitted, vec![1, 10, 20, 30]);
 }
 
 #[tokio::test]
@@ -433,7 +533,7 @@ fn response_close_counter_overflow_disables_feature_but_preserves_ordinary_write
     }
 }
 
-fn routes(
+fn routes_unready(
     now: Instant,
 ) -> (
     ResponseCloseState,
@@ -442,8 +542,6 @@ fn routes(
 ) {
     let state = ResponseCloseState::default();
     state.apply_settings(true, 30, now);
-    state.inner.lock().unwrap().ready = true;
-    state.mark_work_bootstrapped();
     let member = ResponseRouteIdentity {
         target: "project:room/member".into(),
         session_id: Uuid::new_v4(),
@@ -476,6 +574,22 @@ fn routes(
     state.observe_detector(member.session_id, false, now);
     state.publish_menu(member.session_id, Some(false), now);
     state.publish_hold(member.session_id, None, true, now);
+    (state, member, coordinator)
+}
+
+fn routes(
+    now: Instant,
+) -> (
+    ResponseCloseState,
+    ResponseRouteIdentity,
+    ResponseRouteIdentity,
+) {
+    let (state, member, coordinator) = routes_unready(now);
+    for publisher in ALL_PUBLISHERS {
+        state.bind_publisher(publisher);
+    }
+    state.mark_work_bootstrapped();
+    state.try_enable_readiness().unwrap();
     (state, member, coordinator)
 }
 
@@ -545,11 +659,11 @@ fn arm(
 #[test]
 fn response_close_readiness_is_disabled_even_with_enabled_settings() {
     let now = Instant::now();
-    let (state, member, coordinator) = routes(now);
-    state.inner.lock().unwrap().ready = false;
-    assert!(state
-        .reserve_policy_candidate(member, coordinator, "req".into(), "digest".into(), now)
-        .is_err());
+    let (state, member, coordinator) = routes_unready(now);
+    assert!(matches!(
+        state.reserve_policy_candidate(member, coordinator, "req".into(), "digest".into(), now),
+        Err(ResponseCloseError::Unavailable)
+    ));
 }
 
 #[test]

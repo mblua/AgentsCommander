@@ -147,6 +147,131 @@ interface RoomGroup {
   ids: number[];
 }
 
+interface GroupAccumulator {
+  projects: Map<string, ProjectGroup>;
+  rooms: Map<string, RoomGroup>;
+  openKeys: ReadonlySet<string>;
+  hiddenKeys: ReadonlySet<string>;
+  filters: BoardFilters;
+}
+
+function collectOpenRoomKeys(byId: ReadonlyMap<number, QuestionView>): Set<string> {
+  const openKeys = new Set<string>();
+  for (const q of byId.values()) {
+    if (q.room !== null && q.roomKey && isOpen(q)) openKeys.add(q.roomKey);
+  }
+  return openKeys;
+}
+
+function getOrCreateProjectGroup(
+  projects: Map<string, ProjectGroup>,
+  key: string,
+  q: QuestionView,
+): ProjectGroup {
+  const existing = projects.get(key);
+  if (existing) return existing;
+  const created: ProjectGroup = {
+    name: q.project,
+    color: q.projectColor,
+    total: 0,
+    rooms: [],
+    hasHidden: false,
+    hiddenWaiting: 0,
+  };
+  projects.set(key, created);
+  return created;
+}
+
+function roomGroupTitle(q: QuestionView): string {
+  if (q.room === null) return "No room";
+  return q.taskTitle?.trim() || "Untitled task";
+}
+
+function getOrCreateRoomGroup(
+  rooms: Map<string, RoomGroup>,
+  project: ProjectGroup,
+  key: { project: string; room: string },
+  q: QuestionView,
+  meta: { hidden: boolean; actionKey: string | undefined },
+): RoomGroup {
+  const existing = rooms.get(key.room);
+  if (existing) return existing;
+  const created: RoomGroup = {
+    project: key.project,
+    hidden: meta.hidden,
+    actionKey: meta.actionKey,
+    name: q.room ?? "Project agents",
+    title: roomGroupTitle(q),
+    waiting: 0,
+    blocking: 0,
+    ids: [],
+  };
+  project.rooms.push(key.room);
+  rooms.set(key.room, created);
+  return created;
+}
+
+function updateProjectCounts(project: ProjectGroup, hidden: boolean, waiting: boolean): void {
+  if (hidden) {
+    project.hasHidden = true;
+    if (waiting) project.hiddenWaiting++;
+    return;
+  }
+  project.total++;
+}
+
+function resolveActionKey(
+  roomKey: string | null | undefined,
+  openKeys: ReadonlySet<string>,
+): string | undefined {
+  return roomKey && openKeys.has(roomKey) ? roomKey : undefined;
+}
+
+function recordQuestionInGroups(id: number, q: QuestionView, acc: GroupAccumulator): void {
+  const roomKey = q.room === null ? undefined : q.roomKey;
+  const hidden = !!roomKey && acc.hiddenKeys.has(roomKey);
+  // mergeOrder retains stale cards. Only reveal hidden rows still matching this view.
+  if (hidden && !matches(q, acc.filters)) return;
+
+  const key = groupKeys(q);
+  const project = getOrCreateProjectGroup(acc.projects, key.project, q);
+  const open = isOpen(q);
+  const waiting = open && q.turn === "user";
+  updateProjectCounts(project, hidden, waiting);
+
+  const actionKey = resolveActionKey(roomKey, acc.openKeys);
+  const room = getOrCreateRoomGroup(acc.rooms, project, key, q, { hidden, actionKey });
+  room.ids.push(id);
+  if (waiting) room.waiting++;
+  if (open && q.blocking) room.blocking++;
+}
+
+function appendProjectRows(
+  rows: (string | number)[],
+  projectKey: string,
+  project: ProjectGroup,
+  rooms: ReadonlyMap<string, RoomGroup>,
+): void {
+  rows.push(projectKey);
+  for (const roomKey of project.rooms) {
+    rows.push(roomKey);
+    const ids = rooms.get(roomKey)?.ids;
+    if (!ids) continue;
+    for (const id of ids) rows.push(id);
+  }
+}
+
+function flattenGroupedRows(
+  projects: ReadonlyMap<string, ProjectGroup>,
+  rooms: ReadonlyMap<string, RoomGroup>,
+): (string | number)[] {
+  const rows: (string | number)[] = [];
+  for (const [key, project] of projects) {
+    appendProjectRows(rows, key, project, rooms);
+  }
+  return rows;
+}
+
 /** Stable primitive keys let a single keyed list move headers and cards independently. */
 export function groupRows(
   order: readonly number[],
@@ -154,63 +279,23 @@ export function groupRows(
   hiddenKeys: ReadonlySet<string> = new Set(),
   filters: BoardFilters = DEFAULT_FILTERS,
 ) {
-  const openKeys = new Set<string>();
-  for (const q of byId.values()) {
-    if (q.room !== null && q.roomKey && isOpen(q)) openKeys.add(q.roomKey);
-  }
-  const projects = new Map<string, ProjectGroup>();
-  const rooms = new Map<string, RoomGroup>();
+  const acc: GroupAccumulator = {
+    projects: new Map<string, ProjectGroup>(),
+    rooms: new Map<string, RoomGroup>(),
+    openKeys: collectOpenRoomKeys(byId),
+    hiddenKeys,
+    filters,
+  };
   for (const id of order) {
     const q = byId.get(id);
     if (!q) continue;
-    const roomKey = q.room === null ? undefined : q.roomKey;
-    const hidden = !!roomKey && hiddenKeys.has(roomKey);
-    // mergeOrder retains stale cards. Only reveal hidden rows still matching this view.
-    if (hidden && !matches(q, filters)) continue;
-    const key = groupKeys(q);
-    let project = projects.get(key.project);
-    if (!project) {
-      project = {
-        name: q.project, color: q.projectColor, total: 0, rooms: [],
-        hasHidden: false, hiddenWaiting: 0,
-      };
-      projects.set(key.project, project);
-    }
-    const waiting = isOpen(q) && q.turn === "user";
-    if (hidden) {
-      project.hasHidden = true;
-      if (waiting) project.hiddenWaiting++;
-    } else {
-      project.total++;
-    }
-    let room = rooms.get(key.room);
-    if (!room) {
-      room = {
-        project: key.project,
-        hidden,
-        actionKey: roomKey && openKeys.has(roomKey) ? roomKey : undefined,
-        name: q.room ?? "Project agents",
-        title: q.room === null ? "No room" : q.taskTitle?.trim() || "Untitled task",
-        waiting: 0,
-        blocking: 0,
-        ids: [],
-      };
-      project.rooms.push(key.room);
-      rooms.set(key.room, room);
-    }
-    room.ids.push(id);
-    if (waiting) room.waiting++;
-    if (isOpen(q) && q.blocking) room.blocking++;
+    recordQuestionInGroups(id, q, acc);
   }
-  const rows: (string | number)[] = [];
-  for (const [key, project] of projects) {
-    rows.push(key);
-    for (const room of project.rooms) {
-      rows.push(room);
-      for (const id of rooms.get(room)!.ids) rows.push(id);
-    }
-  }
-  return { projects, rooms, rows };
+  return {
+    projects: acc.projects,
+    rooms: acc.rooms,
+    rows: flattenGroupedRows(acc.projects, acc.rooms),
+  };
 }
 
 /** First question in `order`, other than `sentId`, that is open and waiting for the user. */
